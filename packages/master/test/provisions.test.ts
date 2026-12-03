@@ -436,7 +436,12 @@ describe('provisioning sessions (task 509)', () => {
     expect(recipe.prompt).not.toContain(secret!);
     expect(JSON.stringify(mdb.repos.provisionSessions.get(created.id)!.plan)).not.toContain(secret!);
     const notice = mdb.repos.inbox.list({ status: 'open' }).find((i) => i.type === 'node')!;
-    expect(notice).toMatchObject({ title: 'Node "gpu-box" provisioned — smoke test passed', urgency: 'low' });
+    // Linked to the node: removing it resolves the item (task VM-326).
+    expect(notice).toMatchObject({
+      title: 'Node "gpu-box" provisioned — smoke test passed',
+      urgency: 'low',
+      node_id: joined.node.id,
+    });
     probe.stop();
   });
 

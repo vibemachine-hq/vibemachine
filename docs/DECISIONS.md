@@ -2513,3 +2513,67 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   unknown message, and a node arms the timeout only after the first ack on a connection, so it never times out on an
   older master that sends none. The master side (closing a connection whose node stopped heartbeating, so the node
   can be declared lost) is a separate task.
+- **2026-12-03 — A poison transcript entry must never take the node channel down (task VM-630).** The master redacted
+  the *serialized JSON* of an entry's events and parsed it back; a secret value next to an escape (`\n` + value, a
+  value splitting `\uXXXX`) broke the JSON, the throw closed the channel (4400), the node replayed the same entry on
+  every reconnect (each second, because a `welcome` reset its backoff) and each reconnect's `hello` ended runs that
+  had finished meanwhile as lost (their queued `run.exit` came after the `hello`). Fixed: redaction walks the strings
+  (raw line + every event string), an entry that still fails is stored as one `error` event and acknowledged, a batch
+  that cannot be stored is acknowledged and dropped (losing a transcript entry beats losing the node), a message
+  failing in the master raises one `health` item per node, the node's backoff resets only after 30 s of stable
+  connection, and `hello`'s `active_runs` include runs whose `run.exit` is still queued. No protocol change.
+- **2026-12-03 — Owner: root commands on nodes keep the per-call approval, also in danger mode (VM-631, for VM-462).**
+  The node opt-in `runtime.allow_host_exec` allows root commands (`POST /nodes/:id/exec` as host) in principle; each
+  such command from a controller still needs the owner's approval, and danger mode does not drop it (as VM-472: danger
+  mode keeps confirmations). This settles the question VM-462 left open; the behaviour was already implemented
+  (VM-347) and is covered by `packages/master/test/node-exec.test.ts`.
+- **2026-12-03 — Owner checks taken by the global controller in danger mode (task VM-460).** "Take this check" is
+  its own owner-scope route (`POST /inbox/:id/take`), not a variant of Discuss: Discuss tells the controller to answer
+  only on the owner's word, Take tells it to run the check and answer it; danger mode opens the route to the global
+  controller too (VM-472), so it can work through a batch itself. Refused unless the mode is on, only for open
+  `owner_task` items. "Never answer a check it did not run" cannot be proven by the master, so it enforces what it can
+  see: every controller's answer to an owner check — project controllers too, which could already answer them — needs
+  a text of at least 40 characters (the evidence), the owner's own answers are unchanged; the rest is the skill
+  `owner-checks`, always in the global controller's set (≈ 100 tokens) and telling it to only discuss checks outside
+  danger mode. Gap left open: a throwaway machine's bootstrap line still goes to the owner's inbox for the global
+  controller (decision of VM-437, not reversed here), so a fresh-machine check needs the owner for that line until a
+  follow-up decides whether danger mode may receive it; the skill says so.
+- **2026-12-03 — Database maintenance through the master, not raw SQLite (task VM-461).** Choices the task left
+  open: copies are `VACUUM INTO` files next to the pre-migration copies (`<backups dir>/<db>.bak-<stamp>`, newest 10),
+  not the full backup job (a repair needs only the database, at once); only actions that change data take one — the
+  integrity check, the migration list, the secret scan and reads do not (a copy before a read protects nothing). Applying
+  migrations runs the same out-of-order-aware migrator as the start (VM-455), so it fixes a database a start skipped
+  without a restart. Danger mode gets everything here except credential tables in SQL (`inbox_secrets`, `secrets`,
+  `api_tokens`, `provision_tokens`, `sessions`, `owner`: matched by name in the statement, 403), keeping VM-472's "secret
+  values stay the owner's"; `allow_all` gets nothing (tag `database` on the never-list). A controller's SQL write reuses
+  the confirmation flow of task 147 instead of a new item type; the item gains a preview line from a dry run. Node
+  status repair writes the stored status like the planning chat did (VM-450's uncordon remains the normal way).
+- **2026-12-03 — Danger mode's node admin is node exec plus the existing node ops (task VM-462).** The task was written
+  before VM-347 (node exec), VM-448/466 (updates of protocol-mismatch nodes through the update offer), VM-277 (node
+  image builds) and VM-292/451 (the node writes the registry CA into `certs.d` itself) were done; together they cover
+  its list, so no `node shell` and no new helper were added. A protocol-mismatch node is disconnected, so only the
+  update offer reaches it — by design. Kept as built: root on a node needs the node's owner-only opt-in
+  (`runtime.allow_host_exec`, not opened by danger mode) and the owner's approval per call (VM-472: danger mode keeps
+  confirmations). Whether danger mode should drop that per-call approval on opted-in nodes is asked of the owner.
+- **2026-12-03 — A history revert of config follows PATCH /config and never turns a danger switch on (task VM-603).**
+  Reverts wrote stored config versions as they were, so reverting to a version written while a switch was on turned it
+  back on without the password and with an `_until` in the past or far away, and a controller could revert owner-only
+  keys. Now the revert runs the owner-only check of `PATCH /config` with the reverting actor and refuses any switch that
+  would go from off to on, for the owner too: the password and the auto-revert of `POST /config/danger` are the only way
+  on. The web history page shows the refusal inline; no web change was needed.
+- **2026-12-03 — Secrets never reach `idempotency_keys`; a replay of a secret answer is 409 (task VM-325).** The
+  stored replies of join, provision and bootstrap token routes held raw tokens for 24 h, readable from any database
+  copy. Option (a) of the task: routes are marked `returnsSecret` (a guard test finds every POST answer with a field
+  named `secret`, `token`, `script`, … and fails on an unmarked one; vault secret names are listed), their key is kept
+  with a marker instead of the body and a replay answers `409 idempotent_secret`; any other answer holding a `vbm_`
+  token is kept out the same way. `POST /tokens`, `/nodes/tokens` and `/nodes/join` used to ignore the key (a retry
+  minted a second token silently); they now follow the same rule, so a CLI retry after a lost answer says so instead.
+  Rows from before go at start; backups and the maintenance copies empty the table.
+- **2026-12-03 — One preinstall item per node-level cause; removing a node resolves its items (task VM-326).** A node
+  without its run image raised nine per-tool items with the same Docker error. A pass now groups failures with a known
+  node-level cause (no such image, Docker unreachable, no disk, the node disconnected) or the same error for several
+  tools (tool name taken out) into one `tool-preinstall-node:<node>` item; tool-specific failures keep their per-tool
+  items. Skipping the pass while the run image is missing was not done: the master does not know whether a node has
+  the image before it tries (the update state only knows the tag), and the single item already says so. Removing a
+  node resolves its open `health` and `node` items with a note (questions and approvals stay: they may still need an
+  answer); the provisioning report now carries the node's id so it is among them.

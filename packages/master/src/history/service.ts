@@ -3,6 +3,7 @@
  * them and applies old snapshots as new versions (never destructive) through one transaction with their events.
  */
 import type {
+  ConfigOverrides,
   HistoryDiff,
   HistoryEntity,
   HistoryEntry,
@@ -13,6 +14,7 @@ import type {
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
+import { checkConfigLayerWrite } from '../config/service.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
@@ -45,6 +47,8 @@ export interface HistoryServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
   tasks: TaskService;
   events?: EventBus;
+  /** Clock for the danger switches' expiry in config reverts (task VM-603). */
+  now?: () => number;
 }
 
 /**
@@ -88,6 +92,10 @@ interface Resolved {
 
 export class HistoryService {
   constructor(private readonly opts: HistoryServiceOptions) {}
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
 
   private get repos(): Repos {
     return this.opts.db.repos;
@@ -240,6 +248,22 @@ export class HistoryService {
       case 'project': {
         const project = this.repos.projects.get(id);
         if (!project) throw new HttpError(409, 'conflict', 'the project was deleted; it cannot be reverted');
+        // Its config overrides follow the config rules (task VM-603).
+        if ('config_overrides' in values) {
+          const global = (this.repos.config.get()?.data ?? {}) as ConfigOverrides;
+          const before = (project.config_overrides ?? {}) as JsonObject;
+          const next = (values.config_overrides ?? {}) as JsonObject;
+          checkConfigLayerWrite(
+            before,
+            next,
+            { owner: who.kind === 'owner' },
+            () => [
+              { global, project: before as ConfigOverrides },
+              { global, project: next as ConfigOverrides },
+            ],
+            this.now(),
+          );
+        }
         this.repos.projects.update(id, values);
         const ev = events?.publish({
           type: 'project.updated',
@@ -266,7 +290,17 @@ export class HistoryService {
         return;
       }
       case 'config': {
-        this.repos.config.put((values.data as JsonObject | undefined) ?? {});
+        // The rules of PATCH /config (task VM-603): owner-only keys, and danger switches only with the password.
+        const before = (this.repos.config.get()?.data ?? {}) as JsonObject;
+        const next = (values.data as JsonObject | undefined) ?? {};
+        checkConfigLayerWrite(
+          before,
+          next,
+          { owner: who.kind === 'owner', globalController: who.actor === 'controller:global' },
+          () => [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
+          this.now(),
+        );
+        this.repos.config.put(next);
         const ev = events?.publish({
           type: 'config.changed',
           actor: who.actor,

@@ -346,3 +346,97 @@ describe('NodeAgent liveness (task VM-601)', () => {
     old.agent.stop();
   });
 });
+
+describe('a master that drops the channel right after the welcome (VM-630)', () => {
+  const welcome = (s: FakeSocket) =>
+    s.onmessage?.({
+      data: JSON.stringify({
+        type: 'welcome',
+        node_id: '01JQ0000000000000000000001',
+        name: 'deck',
+        proto: 32,
+        heartbeat_interval_ms: 0,
+        at: new Date().toISOString(),
+      }),
+    });
+
+  function flappy(sent: { type: string; active_runs?: string[] }[], logs: string[]) {
+    const sockets: FakeSocket[] = [];
+    const agent = new NodeAgent({
+      master: 'http://127.0.0.1:3117',
+      token: 'vbm_x',
+      hello: () => ({ active_runs: ['01JQ00000000000000000000A1'] }) as never,
+      heartbeat: () => ({}) as never,
+      connect: () => {
+        const s = new FakeSocket();
+        s.send = ((data: string) => void sent.push(JSON.parse(data))) as unknown as FakeSocket['send'];
+        sockets.push(s);
+        return s;
+      },
+      initialBackoffMs: 100,
+      maxBackoffMs: 1600,
+      random: () => 0.5,
+      log: (m) => logs.push(m),
+      now: () => Date.now(),
+    });
+    const open = (i: number) => {
+      sockets[i]!.readyState = 1;
+      sockets[i]!.onopen?.({});
+      welcome(sockets[i]!);
+    };
+    return { agent, sockets, open };
+  }
+
+  it('keeps backing off while connections die before they are stable; a stable one resets it', () => {
+    vi.useFakeTimers();
+    const sent: { type: string }[] = [];
+    const logs: string[] = [];
+    const { agent, sockets, open } = flappy(sent, logs);
+    agent.start();
+    const delays: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      open(i);
+      vi.advanceTimersByTime(100); // the master closes ~0.1 s after the replay
+      sockets[i]!.onclose?.({ code: 4400, reason: 'internal error' });
+      let waited = 0;
+      while (sockets.length === i + 1) {
+        vi.advanceTimersByTime(50);
+        waited += 50;
+      }
+      delays.push(waited);
+    }
+    expect(delays).toEqual([100, 200, 400, 800, 1600]);
+    expect(logs.filter((l) => l.includes('times in a row right after connecting'))).toHaveLength(1);
+    // A connection that stays up past the stable time resets the backoff.
+    open(5);
+    vi.advanceTimersByTime(30_000);
+    sockets[5]!.onclose?.({ code: 1006, reason: '' });
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(7);
+    agent.stop();
+  });
+
+  it('a run whose exit is still queued counts as active in the next hello', () => {
+    vi.useFakeTimers();
+    const sent: { type: string; active_runs?: string[] }[] = [];
+    const { agent, sockets, open } = flappy(sent, []);
+    agent.start();
+    open(0);
+    sockets[0]!.onclose?.({ code: 4400, reason: 'internal error' });
+    // The run finishes while the channel is down: its exit waits for the next welcome.
+    agent.reportRun({
+      type: 'run.exit',
+      run_id: '01JQ00000000000000000000B2',
+      at: new Date().toISOString(),
+      outcome: 'success',
+    } as never);
+    vi.advanceTimersByTime(100);
+    sockets[1]!.readyState = 1;
+    sockets[1]!.onopen?.({});
+    const hellos = sent.filter((m) => m.type === 'hello');
+    expect(hellos.at(-1)!.active_runs).toEqual(['01JQ00000000000000000000A1', '01JQ00000000000000000000B2']);
+    welcome(sockets[1]!);
+    expect(sent.at(-1)).toMatchObject({ type: 'run.exit', run_id: '01JQ00000000000000000000B2' });
+    agent.stop();
+  });
+});

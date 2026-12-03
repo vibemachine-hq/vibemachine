@@ -64,7 +64,7 @@ import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import Fastify, {
@@ -93,6 +93,8 @@ import {
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { BackupService } from './backups/service.js';
+import { DbMaintenance } from './dbmaint/service.js';
+import { registerDbMaintenanceRoutes } from './api/dbmaint.js';
 import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
 import { registerTestMachineRoutes } from './api/test-machines.js';
@@ -367,6 +369,8 @@ export interface AppDeps {
   events?: EventBus;
   /** Redaction registry shared with the logger; a fresh one when omitted. */
   redactor?: Redactor;
+  /** Where database maintenance puts its copies (task VM-461; tests with an in-memory database). */
+  dbMaintenanceDir?: string;
   /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
   vault?: SecretVault;
   /** Git provider (SPEC §4.2); selected from the extension registry by `VIBEM_GIT_PROVIDER` when omitted. */
@@ -485,6 +489,7 @@ export async function buildApp({
   ntfyTransport,
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
+  dbMaintenanceDir,
 }: AppDeps): Promise<FastifyInstance> {
   // The master's build stamp, read once (VM-533: tags and "current" follow its commit).
   const masterBuildInfo = buildInfo ?? loadBuildInfo();
@@ -831,6 +836,18 @@ export async function buildApp({
           now,
         })
       : undefined;
+  // Database maintenance (task VM-461): copies next to the other backups; an in-memory database gets none.
+  const dbMaintenance = db
+    ? new DbMaintenance({
+        sqlite: db.sqlite,
+        dbName: env.dbPath === ':memory:' ? 'vibemachine.db' : basename(env.dbPath),
+        backupDir: dbMaintenanceDir ?? (env.dbPath === ':memory:' ? null : join(env.dataDir, 'backups')),
+        repos: db.repos,
+        redactor,
+        ...(bus ? { events: bus } : {}),
+        now,
+      })
+    : undefined;
   const jobs = db
     ? new JobService({
         db,
@@ -1129,6 +1146,7 @@ export async function buildApp({
         store: transcriptStore,
         ...(bus ? { events: bus } : {}),
         redact: (text) => redactor.redactString(text),
+        health: new HealthItems({ repos: db.repos, ...(bus ? { events: bus } : {}), now }),
         log: (msg, data) => app.log.warn(data ?? {}, msg),
       })
     : undefined;
@@ -1952,6 +1970,13 @@ export async function buildApp({
     app.addHook('onReady', async () => watch.start());
     app.addHook('preClose', async () => watch.stop());
   }
+  // Stored idempotent responses that hold a token (written before task VM-325 kept secrets out) go at start.
+  if (db) {
+    app.addHook('onReady', async () => {
+      const purged = db.repos.idempotency.purgeSecrets();
+      if (purged) app.log.info({ purged }, 'removed stored idempotent responses holding a token');
+    });
+  }
   // In-progress tasks no active run holds go back to ready (task VM-128): at startup and every 10 minutes, with the
   // scheduler (the release when a run ends does not depend on this). The stuck-in-review watchdog (VM-138) shares it.
   if (db && schedulerEnabled) {
@@ -2506,6 +2531,11 @@ export async function buildApp({
                     : await globalController.say(message, actor);
                   return { run_id: run.id };
                 },
+                // "Take this check" (task VM-460): owner checks go to the global controller (its danger session).
+                takeWith: async (_item: InboxItem, message: string, actor: string) => {
+                  const run = await globalController.say(message, actor);
+                  return { run_id: run.id };
+                },
               }
             : {}),
         });
@@ -2546,7 +2576,19 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void off());
         }
-        app.decorate('confirmations', new ConfirmationService({ repos: db.repos, inbox, now }));
+        app.decorate(
+          'confirmations',
+          new ConfirmationService({
+            repos: db.repos,
+            inbox,
+            now,
+            // A SQL write's confirmation shows its dry run (task VM-461).
+            preview: (op, raw) =>
+              op === 'runDbSql' && typeof (raw.body as { statement?: unknown } | null)?.statement === 'string'
+                ? dbMaintenance?.preview((raw.body as { statement: string }).statement)
+                : null,
+          }),
+        );
         registerInboxRoutes(
           api,
           { repos: db.repos },
@@ -2909,7 +2951,7 @@ export async function buildApp({
         registerAutomationRoutes(api, { repos: db.repos }, automations);
         if (skillService) registerSkillRoutes(api, { repos: db.repos }, skillService);
         outbox?.register(automations.consumer());
-        const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
+        const history = new HistoryService({ db, tasks: taskService, now, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
         if (doctor) registerDoctorRoutes(api, { repos: db.repos }, doctor);
       }
@@ -3603,6 +3645,7 @@ export async function buildApp({
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups);
+      if (db && dbMaintenance) registerDbMaintenanceRoutes(api, { repos: db.repos }, dbMaintenance);
       if (db && artifactService) {
         await registerArtifactRoutes(api, { repos: db.repos }, artifactService, {
           // Task attachments (task VM-147) are validated like message attachments: the project's config.

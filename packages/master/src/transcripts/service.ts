@@ -18,6 +18,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { AccountService } from '../accounts/index.js';
 import type { UsageService } from '../usage/index.js';
+import type { HealthItems } from '../inbox/health.js';
 import type { TranscriptStore } from './store.js';
 
 export interface TranscriptServiceOptions {
@@ -31,6 +32,26 @@ export interface TranscriptServiceOptions {
   /** Redacts secrets (vault values, token patterns) from stored text. */
   redact?: (text: string) => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /** Reports an entry that could not be stored as is (VM-630). */
+  health?: Pick<HealthItems, 'raise'>;
+}
+
+/**
+ * A copy of `value` with `redact` applied to every string (array items and object values; keys stay as they are).
+ * Objects that are not plain JSON objects are returned unchanged.
+ */
+export function redactStrings<T>(value: T, redact: (text: string) => string): T {
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return redact(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v !== null && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = walk(x);
+      return out;
+    }
+    return v;
+  };
+  return walk(value) as T;
 }
 
 export type TranscriptFormat = 'normalized' | 'raw';
@@ -63,6 +84,8 @@ const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 export class TranscriptService {
   /** Per run, the activity up to `seq` (built lazily from the store, then kept current by `ingest`). */
   private readonly activities = new Map<string, Tracked>();
+  /** Runs with a dropped entry already logged and reported (one report per run, not one per entry). */
+  private readonly dropped = new Set<string>();
 
   constructor(private readonly opts: TranscriptServiceOptions) {}
 
@@ -176,7 +199,7 @@ export class TranscriptService {
     for (const e of entries) {
       if (e.seq <= last) continue; // replayed duplicate
       if (e.seq !== last + 1) break; // gap: the node replays from the ack
-      fresh.push(this.clean(e));
+      fresh.push(this.cleanSafe(runId, run, e));
       last = e.seq;
     }
     if (fresh.length === 0) return last;
@@ -284,14 +307,54 @@ export class TranscriptService {
     return { run_id: runId, format, items, last_seq: lastSeq, next_after_seq: after < lastSeq ? after : null };
   }
 
+  /**
+   * Redacts an entry structurally (VM-630): every string of the events and the raw line on its own, never the JSON text
+   * of the events — replacing a secret inside serialized JSON broke escapes (a value next to `\"` or inside `\uXXXX`)
+   * and the parse threw, which closed the node channel and made the node replay the same entry forever.
+   */
   private clean(e: TranscriptEntry): TranscriptEntry {
     const redact = this.opts.redact;
     if (!redact) return e;
-    return {
-      ...e,
-      line: redact(e.line),
-      events: JSON.parse(redact(JSON.stringify(e.events))) as TranscriptEntry['events'],
-    };
+    return { ...e, line: redact(e.line), events: redactStrings(e.events, redact) };
+  }
+
+  /**
+   * {@link clean} that never throws: an entry that cannot be cleaned is stored with its line dropped and one `error`
+   * event saying so, and still counts as stored, so the node's ack moves past it (a poison entry must not stop the run's
+   * transcript or the node channel). Logged once and reported as one health item per run.
+   */
+  private cleanSafe(runId: string, run: Run, e: TranscriptEntry): TranscriptEntry {
+    try {
+      return this.clean(e);
+    } catch (err) {
+      const reason = (err as Error)?.message ?? String(err);
+      if (!this.dropped.has(runId)) {
+        this.dropped.add(runId);
+        this.opts.log?.('transcript entry dropped', { run_id: runId, seq: e.seq, error: reason });
+        try {
+          this.opts.health?.raise({
+            key: `transcript-entry-dropped:${runId}`,
+            title: `Run ${runId}: a transcript entry could not be stored`,
+            context:
+              `Entry ${e.seq} of run ${runId} could not be redacted (${reason}) and was stored as an error event ` +
+              'instead; the rest of the transcript is kept. Please report this as a bug.',
+            urgency: 'low',
+            project_id: run.project_id,
+            ...(run.node_id ? { node_id: run.node_id } : {}),
+            run_id: runId,
+            oneShot: true,
+          });
+        } catch {
+          // a health item problem must not break ingestion
+        }
+      }
+      return {
+        seq: e.seq,
+        at: e.at,
+        line: '',
+        events: [{ kind: 'error', message: `transcript entry dropped: ${reason}` }] as TranscriptEntry['events'],
+      };
+    }
   }
 
   private updateRun(run: Run, fresh: readonly TranscriptEntry[]): void {

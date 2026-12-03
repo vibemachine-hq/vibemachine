@@ -370,8 +370,20 @@ describe('vibem milestone', () => {
       'M0  open  0/0 done  Core',
       'M5  open  0/0 done  Later',
     ]);
-    const k = keyOf((await vibem(['task', 'add', 'In M0', '--milestone', 'M0'], { env })).out);
-    const k2 = keyOf((await vibem(['task', 'add', 'Moved'], { env })).out);
+    const inM0 = await vibem(['task', 'add', 'In M0', '--milestone', 'M0'], { env });
+    expect(inM0.out).toHaveLength(1); // a milestone: no hint
+    const k = keyOf(inM0.out);
+    // No milestone given or inherited (VM-340): a hint; a subtask inherits its parent's (no hint); `none` keeps none.
+    const moved = await vibem(['task', 'add', 'Moved'], { env });
+    expect(moved.out[1]).toMatch(/^hint: no milestone — pass --milestone <key>/);
+    const k2 = keyOf(moved.out);
+    const parent = keyOf((await vibem(['task', 'add', 'In M5', '--milestone', 'M5'], { env })).out);
+    const sub = await vibem(['task', 'add', 'Sub of M5', '--parent', parent], { env });
+    expect(sub.out).toHaveLength(1);
+    expect((await vibem(['task', 'show', keyOf(sub.out)])).out).toContain('milestone: M5');
+    const bare = await vibem(['task', 'add', 'Bare', '--parent', parent, '--milestone', 'none'], { env });
+    expect(bare.out).toHaveLength(1);
+    expect((await vibem(['task', 'show', keyOf(bare.out)])).out).not.toContain('milestone: M5');
     expect((await vibem(['task', 'set', k2, '--milestone', 'M0'])).code).toBe(0);
     expect((await vibem(['task', 'show', k2])).out).toContain('milestone: M0'); // bug 204: key, not ULID
     expect((await vibem(['task', 'ls', '--milestone', 'M0'], { env })).out).toHaveLength(2);

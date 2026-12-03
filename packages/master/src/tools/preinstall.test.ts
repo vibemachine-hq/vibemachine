@@ -133,3 +133,84 @@ describe('seed catalog in the preinstall job (task 296)', () => {
     db.close();
   });
 });
+
+describe('one item per node-level cause (task VM-326)', () => {
+  const setup = async (fail: (name: string) => string | null) => {
+    const { memoryDb } = await import('../../test/db.js');
+    const { toolPreinstallRunner } = await import('./preinstall.js');
+    const db = memoryDb();
+    db.repos.config.put({ tools: { preinstall: ['claude', 'codex', 'playwright', 'mcp-context7', 'mcp-gitea'] } });
+    const node = { id: '01NODE0000000000000000000B', name: 'deck' };
+    const state = { fail };
+    const runner = toolPreinstallRunner({
+      nodes: {
+        load: () => node as never,
+        tools: async () => ({ node_id: node.id, node_name: 'deck', tools: [] }),
+        changeTool: async (_n, name) => {
+          const why = state.fail(name);
+          if (why) throw new Error(why);
+          return { current: '1.0.0' } as never;
+        },
+      },
+      repos: db.repos,
+      mcpInstall: async (_n, name) => {
+        const why = state.fail(`mcp-${name}`);
+        if (why) throw new Error(why);
+        return { version: '1.0.0', installed: true };
+      },
+    });
+    const pass = () =>
+      runner({
+        params: { node_id: node.id },
+        log: () => {},
+        progress: () => {},
+        signal: new AbortController().signal,
+      } as never);
+    const open = () => db.repos.inbox.list({ status: 'open' }).map((i) => [i.title, i.dedup_key]);
+    return { db, node, state, pass, open };
+  };
+  const NO_IMAGE = 'POST /containers/create: No such image: vibemachine-run:latest';
+
+  it('no run image on the node: one item naming the cause and every tool, resolved by a clean pass', async () => {
+    const { db, node, state, pass, open } = await setup(() => NO_IMAGE);
+    await pass();
+    expect(open()).toEqual([
+      ['Tool preinstall failed on deck: the run image is missing on the node', `tool-preinstall-node:${node.id}`],
+    ]);
+    const item = db.repos.inbox.list({ status: 'open' })[0]!;
+    expect(item.type).toBe('health');
+    expect(item.node_id).toBe(node.id);
+    expect(item.context).toContain('tools: claude, codex, playwright, mcp-context7, mcp-gitea');
+    expect(item.context).toContain('vibem node update');
+    // A second pass with the same cause: still one item.
+    await pass();
+    expect(open()).toHaveLength(1);
+    state.fail = () => null;
+    await pass();
+    expect(open()).toEqual([]);
+    expect(db.repos.inbox.get(item.id)?.context).toMatch(
+      /Recovered after .*: a later preinstall pass had no node-level/,
+    );
+    db.close();
+  });
+
+  it('a tool-specific failure keeps its own item; the same unknown error for several tools is one cause', async () => {
+    const { db, node, pass, open } = await setup((name) =>
+      name === 'codex'
+        ? 'npm ERR! 404 @openai/codex@9.9.9 not found'
+        : name.startsWith('mcp-')
+          ? `proxy refused ${name}: 407`
+          : null,
+    );
+    await pass();
+    expect(open().sort()).toEqual([
+      ['Tool preinstall failed on deck: 2 tools, one cause', `tool-preinstall-node:${node.id}`],
+      ['Tool preinstall failed: codex on deck', `tool-preinstall:codex@${node.id}`],
+    ]);
+    const nodeItem = db.repos.inbox
+      .list({ status: 'open' })
+      .find((i) => i.dedup_key?.startsWith('tool-preinstall-node'));
+    expect(nodeItem!.context).toContain('- proxy refused <tool>: 407\n  tools: mcp-context7, mcp-gitea');
+    db.close();
+  });
+});

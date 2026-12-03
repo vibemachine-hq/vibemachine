@@ -1,9 +1,24 @@
-import { and, eq, lte } from 'drizzle-orm';
+import { and, eq, lte, sql } from 'drizzle-orm';
 import { idempotencyKeys } from '../schema.js';
 import type { RepoContext } from './context.js';
 
 /** How long a stored response is replayed (SPEC §17.2). */
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Stored instead of a response that carried a secret (task VM-325): the key stays used (a replay answers 409
+ * `idempotent_secret`, a different request 422), the secret never reaches the table.
+ */
+export const SECRET_NOT_STORED = { secret_not_stored: true } as const;
+
+export function isSecretMarker(response: unknown): boolean {
+  return (
+    !!response &&
+    typeof response === 'object' &&
+    (response as Record<string, unknown>).secret_not_stored === true &&
+    Object.keys(response).length === 1
+  );
+}
 
 export interface StoredIdempotentResponse {
   fingerprint: string;
@@ -42,6 +57,17 @@ export function idempotencyRepository({ db, now }: RepoContext) {
         lastPurge = ts;
         this.purgeExpired();
       }
+    },
+
+    /**
+     * Deletes entries whose stored response holds a VibeMachine token (task VM-325: rows written before secrets were
+     * kept out); returns how many. Runs at start.
+     */
+    purgeSecrets(): number {
+      return db
+        .delete(idempotencyKeys)
+        .where(sql`instr(${idempotencyKeys.response}, 'vbm_') > 0`)
+        .run().changes;
     },
 
     /** Deletes expired entries; returns how many. */

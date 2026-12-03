@@ -1,6 +1,7 @@
 import type { Command } from '../command.js';
 import { accountCommands } from './accounts.js';
 import { adminCommands } from './admin.js';
+import { dbMaintenanceCommands } from './dbmaint.js';
 import { artifactCommands } from './artifacts.js';
 import { automationCommands } from './automations.js';
 import { scheduleCommands } from './schedules.js';
@@ -31,6 +32,7 @@ import { selfUpdateCommands } from './self-update.js';
 export const COMMANDS: readonly Command[] = [
   ...coreCommands,
   ...adminCommands,
+  ...dbMaintenanceCommands,
   ...taskCommands,
   ...inboxCommands,
   ...knowledgeCommands,

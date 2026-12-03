@@ -101,6 +101,11 @@ export interface WorldOptions {
   hostRepos?: boolean;
   /** Manual run control of the node (task 184; default: none for local processes, Docker's in real mode). */
   runControl?: RunControl;
+  /**
+   * The node also offers the host runtime — played by the same local processes — and allows full machine access, so
+   * a danger mode session can start (task VM-460). Default: Docker-style sessions only.
+   */
+  hostRuntime?: boolean;
 }
 
 export interface World {
@@ -267,6 +272,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       spoolDir: join(tmp, 'spool'),
       runtime,
       ...(opts.runControl ? { runControl: opts.runControl } : {}),
+      ...(opts.hostRuntime && !real ? { hostRuntime: processRuntime } : {}),
       workspace: new WorkspaceManager(join(tmp, 'workspaces'), undefined, { protocols: ['http', 'file'] }),
       diskUsage: () =>
         Promise.resolve({
@@ -292,6 +298,10 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     cleanups.push(() => node.stop());
     await until(() => node.agent.state === 'connected', 10_000, 'node connected');
     await until(() => db.repos.nodes.get(node.node.id)?.last_heartbeat !== null, 10_000, 'heartbeat');
+    if (opts.hostRuntime) {
+      const settings = { ...(db.repos.nodes.get(node.node.id)?.settings ?? {}), 'runtime.allow_full_access': true };
+      db.repos.nodes.update(node.node.id, { settings } as never);
+    }
 
     // Sample project: codex dev/test/merge (and design, VM-521) on the mock, small resources, no network restrictions.
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });

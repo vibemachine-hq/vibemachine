@@ -81,6 +81,20 @@ describe('createBackup (task VM-6)', () => {
     expect(await readManifest(path)).toEqual(manifest);
   });
 
+  it('leaves stored idempotent responses out of the copy, bytes included (task VM-325)', async () => {
+    const secret = `vbm_${'s'.repeat(32)}`;
+    db.exec('CREATE TABLE idempotency_keys (key TEXT, response TEXT)');
+    db.prepare('INSERT INTO idempotency_keys VALUES (?, ?)').run('k', JSON.stringify({ secret }));
+    const { path } = await createBackup(base());
+    const copy = new Database(join(path, 'vibemachine.db'), { readonly: true });
+    expect(copy.prepare('SELECT count(*) FROM idempotency_keys').pluck().get()).toBe(0);
+    expect(copy.prepare('SELECT v FROM t').pluck().all()).toEqual(['one']);
+    copy.close();
+    expect(readFileSync(join(path, 'vibemachine.db')).includes(secret)).toBe(false);
+    // The live database keeps them (a replay within 24 h still works).
+    expect(db.prepare('SELECT count(*) FROM idempotency_keys').pluck().get()).toBe(1);
+  });
+
   it('a key from the environment is not copied; transcripts and the registry follow the settings', async () => {
     put('master.key');
     put('transcripts/r1.jsonl');

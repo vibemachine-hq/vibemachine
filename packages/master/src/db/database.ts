@@ -185,6 +185,35 @@ export function migrationState(
   return { applied: appliedCount, known: entries.length, pending: pending.map((p) => p.tag), unknown };
 }
 
+/** One journal entry's state for the database maintenance report (task VM-461). */
+export interface MigrationRow {
+  tag: string;
+  /** The journal's `when` stamp (ms). */
+  when: number;
+  applied: boolean;
+  /** Pending although a newer-stamped migration is applied (skipped by drizzle's own migrator, VM-455). */
+  out_of_order: boolean;
+}
+
+/** Every journal entry with its state, plus applied rows no entry matches (task VM-461). */
+export function migrationReport(
+  sqlite: Database.Database,
+  migrationsDir = MIGRATIONS_DIR,
+): { migrations: MigrationRow[]; unknown: number } {
+  const entries = readMigrations(migrationsDir);
+  const { pending, unknown, maxApplied } = classify(entries, appliedRows(sqlite));
+  const open = new Set(pending.map((p) => p.tag));
+  return {
+    migrations: entries.map((e) => ({
+      tag: e.tag,
+      when: e.when,
+      applied: !open.has(e.tag),
+      out_of_order: open.has(e.tag) && e.when < maxApplied,
+    })),
+    unknown,
+  };
+}
+
 /** `VACUUM INTO` copy of a database that has data and pending migrations; prunes old copies. */
 function backupBeforeMigrations(sqlite: Database.Database, opts: OpenDatabaseOptions): void {
   const { applied, pending } = migrationState(sqlite, opts.migrationsDir);

@@ -3,8 +3,9 @@
  * `recommended` = the catalog's pre-selected tools, `none`, or a list) minus `tools.exclude.<node name>`. Nodes are
  * never asked: when a node connects and whenever the list changes, the master queues one `tool_preinstall` job per
  * connected node of protocol ≥ 8; the job installs every listed tool the node does not have yet (registry latest, or
- * the global pin) through `tools.update` and records the versions in its result. Failures open one `node` inbox item
- * per tool and node. Tools not on the list are still installed on first use (task 259).
+ * the global pin) through `tools.update` and records the versions in its result. Failures open one `health` item per
+ * tool and node; failures of a node-level cause (no run image, no Docker, no disk, the same error for several tools)
+ * one item per node instead (task VM-326). Tools not on the list are still installed on first use (task 259).
  */
 import { cacheEnvOf, CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
@@ -141,6 +142,7 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
     );
     const listed = (await deps.nodes.tools(node.id)).tools;
     const results: Record<string, { outcome: Outcome; version: string | null; error?: string }> = {};
+    const failures: Failure[] = [];
     for (const [i, name] of wanted.entries()) {
       signal.throwIfAborted();
       progress(Math.round((i / Math.max(wanted.length, 1)) * 100), name);
@@ -169,7 +171,7 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
           const message = (err as Error).message;
           results[name] = { outcome: 'failed', version: null, error: message.slice(0, 1500) };
           log(`${name}: failed: ${message}`);
-          failed(deps, node, name, message);
+          failures.push({ name, message });
         }
         continue;
       }
@@ -206,9 +208,10 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
         const message = (err as Error).message;
         results[name] = { outcome: 'failed', version: null, error: message.slice(0, 1500) };
         log(`${name}: failed: ${message}`);
-        failed(deps, node, name, message);
+        failures.push({ name, message });
       }
     }
+    reportFailures(deps, node, failures);
     for (const [name, r] of Object.entries(results)) {
       if (r.outcome === 'installed' || r.outcome === 'present') resolveFailed(deps, node, name);
     }
@@ -242,6 +245,89 @@ function resolveFailed(deps: ToolPreinstallDeps, node: Node, name: string): void
       data: updated as unknown as JsonObject,
     });
   }
+}
+
+interface Failure {
+  name: string;
+  message: string;
+}
+
+/**
+ * Failures that are the node's, not a tool's (task VM-326): every tool fails alike, so the owner gets one item naming
+ * the cause instead of one per tool.
+ */
+const NODE_CAUSES: { test: RegExp; cause: string; fix: string }[] = [
+  {
+    test: /no such image/i,
+    cause: 'the run image is missing on the node',
+    fix: 'Pull or build the run image on the node (`vibem node update <node>` brings the images of the master), then the next preinstall pass installs the tools.',
+  },
+  {
+    test: /cannot connect to the docker daemon|docker\.sock|docker (?:daemon )?(?:is )?(?:not running|unavailable)/i,
+    cause: 'Docker is unavailable on the node',
+    fix: 'Start Docker on the node (or give the node access to its socket).',
+  },
+  {
+    test: /ENOSPC|no space left on device/i,
+    cause: 'the node is out of disk space',
+    fix: 'Free disk space on the node (`vibem node gc <node> --apply`).',
+  },
+  {
+    test: /node disconnected|not connected|node is offline/i,
+    cause: 'the node went offline during the pass',
+    fix: 'The next pass runs when the node connects again.',
+  },
+];
+
+/** Key of a node's single "tool preinstall failed for a node-level cause" item (task VM-326). */
+export const preinstallNodeKey = (nodeId: string) => `tool-preinstall-node:${nodeId}`;
+
+/**
+ * The pass's failures: those with a node-level cause — a known one, or the same error for several tools — go into one
+ * node item; the rest get an item per tool. A pass without a node-level failure resolves the node item.
+ */
+function reportFailures(deps: ToolPreinstallDeps, node: Node, failures: Failure[]): void {
+  const causeOf = (f: Failure) => {
+    const known = NODE_CAUSES.find((c) => c.test.test(f.message));
+    return known ? `${known.cause}: ${f.message.slice(0, 300)}` : null;
+  };
+  // The same error for several tools (the tool name taken out) is a shared cause too.
+  const same = new Map<string, number>();
+  const plain = (f: Failure) => f.message.split(f.name).join('<tool>');
+  for (const f of failures) same.set(plain(f), (same.get(plain(f)) ?? 0) + 1);
+  const grouped = new Map<string, string[]>();
+  const single: Failure[] = [];
+  for (const f of failures) {
+    const cause = causeOf(f) ?? ((same.get(plain(f)) ?? 0) > 1 ? plain(f).slice(0, 300) : null);
+    if (cause === null) single.push(f);
+    else grouped.set(cause, [...(grouped.get(cause) ?? []), f.name]);
+  }
+  for (const f of single) failed(deps, node, f.name, f.message);
+  const health = new HealthItems({ repos: deps.repos, events: deps.events });
+  const key = preinstallNodeKey(node.id);
+  if (grouped.size === 0) {
+    health.resolve(key, 'a later preinstall pass had no node-level failure');
+    return;
+  }
+  const fixes = [
+    ...new Set(
+      [...grouped.keys()].map(
+        (cause) => NODE_CAUSES.find((c) => cause.startsWith(c.cause))?.fix ?? 'Fix the cause on the node.',
+      ),
+    ),
+  ];
+  const tools = [...grouped.values()].flat();
+  const main = NODE_CAUSES.find((c) => [...grouped.keys()].some((k) => k.startsWith(c.cause)))?.cause;
+  health.raise({
+    key,
+    node_id: node.id,
+    title: `Tool preinstall failed on ${node.name}: ${main ?? `${tools.length} tools, one cause`}`,
+    context:
+      `Installing the master's preinstall list (config \`tools.preinstall\`) on ${node.name} failed for a cause of the ` +
+      `node, not of the tools:\n\n${[...grouped].map(([cause, names]) => `- ${cause}\n  tools: ${names.join(', ')}`).join('\n')}` +
+      `\n\nFix: ${fixes.join(' ')} Runs still install a tool on first use.\n\nThis item resolves itself when a ` +
+      'later preinstall pass has no node-level failure.',
+  });
 }
 
 function failed(deps: ToolPreinstallDeps, node: Node, name: string, why: string): void {

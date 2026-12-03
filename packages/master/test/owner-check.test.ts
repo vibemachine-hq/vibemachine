@@ -10,6 +10,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
+import { TAKEN_NOTE, takeMessage } from '../src/inbox/service.js';
 import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
@@ -117,5 +118,80 @@ describe('owner checks (task VM-113)', () => {
     const refused = await call('POST', `/tasks/${ready.key}/wait-owner`, { steps: 'x' });
     expect([refused.status, refused.body.error?.code]).toEqual([409, 'invalid_transition']);
     expect((await call('POST', `/tasks/${t.key}/wait-owner`, { steps: '  ' })).status).toBe(400);
+  });
+});
+
+describe('owner checks answered by controllers (task VM-460)', () => {
+  it('a controller answers an owner check only with evidence; the owner may answer without', async () => {
+    const t = await inReview('host check');
+    const waiting = (await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it' }, runToken('dev'))).body;
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const bare = await call('POST', `/inbox/${waiting.waiting_on}/answer`, { option: 'done' }, ctl);
+    expect(bare.status).toBe(400);
+    expect(bare.body.error?.code).toBe('validation_failed');
+    expect(
+      (await call('POST', `/inbox/${waiting.waiting_on}/answer`, { option: 'done', text: 'ok' }, ctl)).status,
+    ).toBe(400);
+    const evidence = 'Ran scripts/host-it.sh on the host -> Tests 3 passed (3). Not checked: nothing.';
+    const ok = await call<InboxItem>(
+      'POST',
+      `/inbox/${waiting.waiting_on}/answer`,
+      { option: 'done', text: evidence },
+      ctl,
+    );
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(mdb.repos.tasks.get(t.id)).toMatchObject({ status: 'done' });
+
+    // The owner's own answer needs no text (unchanged).
+    const t2 = await inReview('second');
+    const w2 = (await call<Task>('POST', `/tasks/${t2.key}/wait-owner`, { steps: 'Look' }, runToken('dev'))).body;
+    expect((await call('POST', `/inbox/${w2.waiting_on}/answer`, { option: 'done' })).status).toBe(200);
+  });
+
+  it('take: only in danger mode, only owner checks, owner scope', async () => {
+    const t = await inReview('take me');
+    const w = (await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it' }, runToken('dev'))).body;
+    const off = await call('POST', `/inbox/${w.waiting_on}/take`);
+    expect(off.status).toBe(409);
+    expect(off.body.error?.code).toBe('conflict');
+    // Runs and project controllers cannot take checks.
+    expect((await call('POST', `/inbox/${w.waiting_on}/take`, undefined, runToken('dev'))).status).toBe(403);
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await call('POST', `/inbox/${w.waiting_on}/take`, undefined, ctl)).status).toBe(403);
+    const q = (await call<InboxItem>('POST', '/inbox', { type: 'question', title: 'Colour?' })).body;
+    mdb.repos.config.put({
+      controllers: { danger_mode: true, danger_mode_until: new Date(Date.now() + 3_600_000).toISOString() },
+    } as never);
+    expect((await call('POST', `/inbox/${q.id}/take`)).status).toBe(400);
+  });
+
+  it('the take message carries the steps, the build, the task, the run branches and how to answer', () => {
+    const item = {
+      id: '01ITEM',
+      type: 'owner_task',
+      title: 'Owner check needed: SYN-4 host check',
+      context:
+        '## Steps for the owner\nRun `scripts/host-it.sh`\n\n## How to get this build\n- `ws`: branch `vibem/run-1` at `abc`',
+      thread: [
+        { by: 'owner', text: 'Please use the Deck', at: '2026-12-03T10:00:00Z' },
+        { by: 'owner', text: TAKEN_NOTE, at: '2026-12-03T10:01:00Z' },
+      ],
+    } as unknown as InboxItem;
+    const msg = takeMessage(item, {
+      project: 'sync-music',
+      tasks: [{ key: 'SYN-4', title: 'host check', status: 'waiting' }],
+      run: { id: '01RUN', branches: { ws: 'vibem/run-1' } },
+    });
+    expect(msg).toMatch(/^Take this check: the owner handed you owner check 01ITEM/);
+    expect(msg).toContain('skill `owner-checks`');
+    expect(msg).toContain('Project: sync-music');
+    expect(msg).toContain('Task: SYN-4 host check (waiting)');
+    expect(msg).toContain('Run branches: ws → vibem/run-1');
+    expect(msg).toContain('Run `scripts/host-it.sh`');
+    expect(msg).toContain('## How to get this build');
+    expect(msg).toContain('- owner: Please use the Deck');
+    expect(msg).not.toContain(TAKEN_NOTE);
+    expect(msg).toContain('vibem inbox answer 01ITEM done -m "<evidence>"');
+    expect(msg).toContain('vibem inbox say 01ITEM "needs the owner:');
   });
 });

@@ -19,6 +19,7 @@ describe('built-in skills', () => {
         'merge-resolution',
         'node-and-accounts',
         'node-provision',
+        'owner-checks',
         'project-config',
         'project-setup',
         'roadmap-planning',

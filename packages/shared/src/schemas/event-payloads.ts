@@ -259,6 +259,17 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  // Database maintenance (task VM-461): a copy, a repair, a scan or a SQL statement — what and by whom; never values.
+  .define(
+    v1(
+      'db.maintenance',
+      loose({
+        action: z.enum(['backup', 'migrations', 'node_status', 'scan_secrets', 'sql_read', 'sql_write']),
+        what: z.string(),
+        backup: z.string().optional(),
+      }),
+    ),
+  )
   // Full machine access (decision 67, task VM-36): the project mode turned on/off, a node allowed it or not.
   .define(v1('project.full_access', loose({ on: z.boolean(), layer: z.enum(['global', 'project']) })))
   .define(v1('node.full_access', loose({ allowed: z.boolean() })))

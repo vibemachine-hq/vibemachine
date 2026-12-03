@@ -332,6 +332,15 @@ export const inboxCommands: Command[] = [
     },
   },
   {
+    path: ['inbox', 'take'],
+    summary: 'danger mode: hand an owner check to the global controller, which runs it and answers with evidence',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('takeInboxItem', { params: { id: ctx.arg('id') as string } });
+      ctx.print(res, () => [`the global controller took ${ctx.arg('id') as string} (vibem run log ${res.run_id})`]);
+    },
+  },
+  {
     path: ['ask'],
     summary: 'ask the owner a question (options, default, auto-resolve)',
     args: [{ name: 'question', required: true }],

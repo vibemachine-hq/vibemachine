@@ -1000,8 +1000,11 @@ export class ProvisionSessionService {
     // A run's test machine: the run's activity has the result (events above), the owner gets no item (task VM-535).
     if (r.test_machine_id) return;
     const title = `Node "${name}" provisioned — smoke test ${smoke.status}`;
+    // Linked to the node, so removing it resolves the item (task VM-326).
+    const nodeId = r.node_id ?? this.joinedNode(r) ?? null;
     const item = this.opts.repos.inbox.create({
       project_id: null,
+      node_id: nodeId,
       type: 'node',
       title,
       context: `${summary}\n\nSession: /nodes/provisions/${r.id}`,

@@ -73,4 +73,10 @@ export function registerInboxRoutes(
     const { run_id } = await inbox.discuss(inbox.load(params.id, grantOf(principal)), actorOf(principal));
     return { ok: true as const, run_id };
   });
+  // Task VM-460: an owner check to the global controller's danger session.
+  registerRoute(api, routes.takeInboxItem, deps, ({ params, principal }) =>
+    inbox
+      .take(inbox.load(params.id, grantOf(principal)), actorOf(principal))
+      .then((r) => ({ ok: true as const, ...r })),
+  );
 }

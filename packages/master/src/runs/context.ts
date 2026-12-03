@@ -86,6 +86,8 @@ export interface ContextInput {
    * (VM-327): the other merge tasks it claimed, merged in the same pass.
    */
   queue?: readonly Task[];
+  /** Controllers (VM-340): the project's open tasks without a milestone (keys, newest first); none → no line. */
+  noMilestone?: readonly string[];
   /** Answered inbox items linked to each queued task, by task id (task VM-140). */
   queueAnswers?: ReadonlyMap<string, readonly InboxItem[]>;
   /** Candidate memory (decisions, facts, notes), any order; relevance and order are decided here. */
@@ -276,6 +278,19 @@ export function nodeLine(node: NonNullable<ContextInput['node']>): string {
   );
 }
 
+/** How many keys the controller's "without a milestone" line names. */
+const NO_MILESTONE_KEYS = 15;
+
+/** The controller's line about open tasks without a milestone (VM-340). */
+export function noMilestoneLine(keys: readonly string[]): string {
+  const shown = keys.slice(0, NO_MILESTONE_KEYS).join(', ');
+  const more = keys.length > NO_MILESTONE_KEYS ? `, … ${keys.length - NO_MILESTONE_KEYS} more` : '';
+  return (
+    `Open tasks without a milestone: ${keys.length} (${shown}${more}) — give each one ` +
+    '(`vibem task set <key> --milestone <M…>`, `vibem milestone ls`).'
+  );
+}
+
 /** The run context's deadline line (task VM-84). */
 export function deadlineLine(d: NonNullable<ContextInput['deadline']>): string {
   const at = d.at.replace(/:\d\d(\.\d+)?Z$/, 'Z');
@@ -313,7 +328,8 @@ export function assembleContext(input: ContextInput): AssembledContext {
     (input.deadline ? `\n${deadlineLine(input.deadline)}` : '') +
     (input.node ? `\n${nodeLine(input.node)}` : '') +
     (input.repos?.length ? `\n${reposBlock(input.repos)}` : '') +
-    (input.project.kind === 'workshop' ? `\n${WORKSHOP_NOTE}` : '');
+    (input.project.kind === 'workshop' ? `\n${WORKSHOP_NOTE}` : '') +
+    (input.noMilestone?.length ? `\n${noMilestoneLine(input.noMilestone)}` : '');
   add('run', run);
   left -= estimateTokens(run);
 
