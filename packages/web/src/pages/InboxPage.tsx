@@ -31,7 +31,7 @@ import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../
 import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
-import { useProjects } from '../ui/projects.js';
+import { useAllProjects, useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composer.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
@@ -524,8 +524,16 @@ export function InboxPage() {
     staleTime: 15_000,
   });
   const projects = useProjects();
-  const projectMap = new Map((projects.data ?? []).map((p) => [p.id, p]));
-  const projectName = (id: string | null) => (id ? (projectMap.get(id)?.name ?? 'project') : 'Global');
+  // Names of every live project, the master's internal one too (its items are not "deleted").
+  const allProjects = useAllProjects();
+  const projectMap = new Map((allProjects.data ?? []).map((p) => [p.id, p]));
+  // Items of a project in the trash or gone (task VM-677) stay visible and closable: the project shows as "(deleted)".
+  const projectName = (id: string | null) => {
+    if (!id) return 'Global';
+    const p = projectMap.get(id);
+    if (!p) return allProjects.data ? '(deleted)' : 'project';
+    return p.status === 'archived' ? `${p.name} (archived)` : p.name;
+  };
   const mutations = useInboxMutations();
 
   const loaded = list.data ?? [];

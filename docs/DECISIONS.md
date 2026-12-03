@@ -2604,6 +2604,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   session's own Queued block stays for busy turns), files of held owner messages are not kept (only their names), and
   a turn refused mid-work is sent again whole (marked "again"; the controller checks what is done). Long waits (> 2 h,
   weekly, unknown reset) note the item for the owner once rather than taking it from the controller.
+- 2026-12-03 (task VM-677): archiving or trashing a project resolves its open inbox items (and global health/node
+  items it caused) instead of leaving them open; the inbox routes are exempt from the trash freeze so the owner can
+  still close items of a gone project. The "one-time migration" for items left open before the fix is a start-up
+  sweep in the inbox service rather than a SQL migration: it needs the project status and names for the note, and it
+  also catches items a crash left open between the project change and its event. Items created later for an archived
+  project stay open until the owner closes them or the next master start.
 - **2026-12-03 — One gate session per pass of parallel test sessions (task VM-657).** With two parallel test sessions
   both ran the full gate on the same main, on the same node, doubling the load that makes e2e flaky (VM-560). The
   first session of a pass is now the gate session (`run.test_role`, new nullable column); the others get targeted

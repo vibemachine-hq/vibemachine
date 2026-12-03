@@ -428,6 +428,10 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   and can be restored to its previous status until `purge_at` (`trash.retention_days`, default 7); then the
   `project_purge` job removes provider repos, node data (`project.purge`, protocol 20), master files, secrets and DB
   rows. Archive stays the non-destructive option; the internal project cannot be deleted.
+- **Inbox on archive/delete** (task VM-677): archiving a project or moving it to the trash resolves its open and
+  expired inbox items, and global health/node items it caused (a run of the project, or a `dedup_key` naming its id),
+  each with the system note "Closed: project <name> was archived/deleted." — they move to the inbox Archive. Linked
+  tasks are not touched. A restored or resumed project gets new items as usual.
 
 ### 4.2 Repo (N per project)
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in
@@ -663,6 +667,12 @@ thread (messages), created_by, created_at
 - "Discuss" opens the project controller with the item in context; the controller may answer on the owner's behalf
   only if the owner tells it to.
 - Answered by click (option) or text; one tap from a phone.
+- **Items of a project that is gone** (task VM-677): the trash freeze does not apply to `/inbox/:id…` — the owner can
+  still read, answer, resolve, mute, acknowledge, message and discuss an item whose project is archived, in the trash
+  or no longer exists. Answering such an item records the answer and resolves it, with no task change and no follow-up
+  task; Discuss of a trashed or missing project goes to the global controller. The UI shows the project as
+  "<name> (archived)" or "(deleted)". At start the master resolves the open items of projects already archived,
+  trashed or gone (the same note), so items left open before VM-677 leave the inbox.
 
 ### 4.6 Run
 ```
