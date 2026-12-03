@@ -1197,6 +1197,54 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
   expect(w.problems, 'controller-queued: errors').toEqual([]);
 });
 
+test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  /** The active item lies inside its row (2 px tolerance for the underline). */
+  const inView = async (row: ReturnType<Page['locator']>) => {
+    const active = row.locator('[aria-current="page"]');
+    const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
+    return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
+  };
+  const tabs = [
+    'controller',
+    'board',
+    'milestones',
+    'runs',
+    'chats',
+    'workbench',
+    'containers',
+    'memory',
+    'repos',
+    'automations',
+    'runbooks',
+    'settings',
+  ];
+  for (const tab of tabs) {
+    await page.goto(`${base()}/projects/shop/${tab}`);
+    await settle(page);
+    const row = page.getByRole('navigation', { name: 'Project sections' });
+    // The counts ("2", "1 live") arrive after the first render and widen their tabs.
+    await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
+    await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
+    if (!phone) {
+      const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+      expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
+    }
+    if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
+  }
+  // The Settings section strip (phone: a scrolling chip row) keeps its active section in view too.
+  for (const section of ['packages', 'notifications', 'diagnostics']) {
+    await page.goto(`${base()}/settings?section=${section}`);
+    await settle(page);
+    const strip = page.getByRole('navigation', { name: 'Settings sections' }).first();
+    await expect.poll(() => inView(strip), `settings ${section}: active section in view`).toBe(true);
+  }
+  await check(page, w, info, 'settings-sections-diagnostics');
+});
+
 test('controller chat: node offline is readable at every width, the queued chip is never cut (VM-286)', async ({
   page,
 }, info) => {

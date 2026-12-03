@@ -135,7 +135,7 @@ export function ProjectPage() {
   const tab = current.tab;
   const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   useDocumentTitle(q.data ? `${q.data.name} · ${current.label}` : null);
-  // Phones: the tab row scrolls sideways; keep the active tab in view (task 347).
+  // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${tab.path}|${q.data !== undefined}`);
   if (q.error) {
     return (
@@ -192,7 +192,7 @@ function ProjectView({
                 key={t.path}
                 to={`/projects/${encodeURIComponent(project.slug)}/${t.path}`}
                 aria-current={t === tab ? 'page' : undefined}
-                className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap ${
+                className={`relative shrink-0 px-2 py-2.5 text-[13px] whitespace-nowrap max-md:px-3 ${
                   t === tab ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
                 }`}
               >

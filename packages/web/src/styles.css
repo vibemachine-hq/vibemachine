@@ -116,7 +116,7 @@ body {
 }
 
 /*
- * Edge fades of horizontally scrolling rows on phones (tab rows, chip rows; tasks 342, 355): the right edge fades while
+ * Edge fades of horizontally scrolling rows (tab rows, chip rows; tasks 342, 355, VM-353): the right edge fades while
  * more follows, the left edge once the row is scrolled. A scroll-driven animation moves the fade widths; a row that
  * does not overflow has no active timeline and so no fade. Browsers without scroll timelines show no fade.
  */
@@ -146,18 +146,17 @@ body {
     --vm-fade-r: 0px;
   }
 }
-@media (max-width: 767px) {
-  .vm-scroll-fade {
-    mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      #000 var(--vm-fade-l),
-      #000 calc(100% - var(--vm-fade-r)),
-      transparent 100%
-    );
-    animation: vm-scroll-fade linear both;
-    animation-timeline: scroll(self inline);
-  }
+/* All widths since task VM-353: a desktop row that overflows (the project tabs of a narrow window) shows the cue too. */
+.vm-scroll-fade {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--vm-fade-l),
+    #000 calc(100% - var(--vm-fade-r)),
+    transparent 100%
+  );
+  animation: vm-scroll-fade linear both;
+  animation-timeline: scroll(self inline);
 }
 
 /* An off switch's knob is the dark surface colour on a dark track in dark mode: lift it (task 401). */
