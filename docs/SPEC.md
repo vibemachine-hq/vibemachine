@@ -3355,6 +3355,15 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   plan; the owner approves the plan as usual (ask-first) or drops the step by rejecting it with a note.
 - Owner-only steps stay owner steps (BIOS virtualisation, Secure Boot keys) — the session tells the owner exactly what to do.
 
+**A run's own test machine (task VM-535, §17.43).** A run can provision the test machine it created itself, without the
+owner and without a provisioning agent: `POST /runs/:id/test-machines/:tm/bootstrap` gives it a provision token bound
+to that run and machine (the probe registered with it shows `test_machine {run_id, id}`); the run's token may start a
+session only on such a probe of its own (`POST /provisions {probe_id}`, any other probe 404; no agent is started) and
+approves the plan itself, every step including the dangerous ones (`approved_by` = `"<run> (test machine)"`). No owner
+inbox item is raised (plan approval, joined node), the after-join work skips the node recipe, and the join token's
+default name is `tm-<machine id>`. A run token approving, retrying or cancelling any other session gets 403
+`owner_only`.
+
 ### 17.37 Self-test and agent-assisted diagnostics (owner 2026-11-27)
 - **Self-test** (`vibem doctor`, Settings → About/Diagnostics, node pages): checks of master and every node — DB health
   and migrations, disk space/budgets, backups, container runtime, node connectivity/protocol/clock skew, internal TLS
@@ -3831,5 +3840,11 @@ only privileged containers a run can obtain.
 - **Clients**: `vibem test-machine create --node <n> [--memory-mb] [--ttl]`, `ls`, `exec <id> -- <script>` (or the
   script on stdin; exits with its exit code), `rm <id>`; `--run <id>` outside a run. `probe-it.sh` and
   `compose-smoke.sh` (host-only today) may later run through a test machine.
+- **Joining as a node (task VM-535)**: the run may provision its own machine (§17.36) — bootstrap line, probe,
+  session, self-approval, join token. The node that joins from it gets the labels `vibem.test-machine=<id>` and
+  `vibem.test-run=<run id>` and the taint `vibem.test-machine:NoSchedule`; placement refuses it for every run, even one
+  that requires the label. The run may remove that node (`DELETE /nodes/:id[?wipe=true]`, `vibem node rm --wipe`) and
+  no other (403). Removing the machine (request, run end, expiry, reaping seen by the master) also removes its probe,
+  its provisioning sessions and the node joined from it. The Nodes list, cards and detail show a `test machine` pill.
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
-  later); a UI beyond the Activity events.
+  later); a UI beyond the Activity events and the test node's pill.

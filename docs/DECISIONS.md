@@ -2262,3 +2262,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   table): lists ask the nodes, and the machines go at run end, at their expiry (also while the master is unreachable)
   and by label-based orphan reaping that never touches anything else. The machine sits on the node's default bridge,
   so projects with a restricted run network are refused. SPEC §17.43.
+- **2026-12-03 — A run provisions and joins its own test machine without the owner (task VM-535).** For VM-270 a run
+  must take a fresh machine through the real bootstrap → probe → session → join path. With the test machine already
+  behind both owner opt-ins (§17.43), the run gets a bootstrap line bound to its machine, starts a session only on that
+  machine's probe (no provisioning agent) and approves every step itself, dangerous ones included; nothing reaches the
+  owner's inbox. The blast radius stays the throwaway container: the joined node is tainted
+  `vibem.test-machine:NoSchedule` and refused by placement even when a run requires its label, the run may remove only
+  that node, and the node, its probe and sessions go with the machine. Bindings are columns on `provision_tokens`,
+  `probes` and `provision_sessions` (migration 0082). SPEC §17.36, §17.43.
