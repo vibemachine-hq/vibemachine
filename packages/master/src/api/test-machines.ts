@@ -1,0 +1,41 @@
+/**
+ * Test machine routes (task VM-534, SPEC §17.42): `/runs/:id/test-machines` — create, list, exec (a job), follow a
+ * script and remove. Owner and run tokens; a run token only for its own run.
+ */
+import { routes } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import type { Principal } from '../auth/routes.js';
+import { HttpError } from '../errors.js';
+import type { TestMachines } from '../runs/test-machines.js';
+import { actorOf } from './actor.js';
+import { registerRoute, type RegisterDeps } from './register.js';
+
+/** 403 for a run token of another run (project confinement alone would let it reach its siblings' machines). */
+function ownRun(principal: Principal | null | undefined, runId: string): void {
+  if (principal?.grant.kind === 'run' && principal.grant.run !== runId) {
+    throw new HttpError(403, 'forbidden', "a run token can only use its own run's test machines");
+  }
+}
+
+export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDeps, tms: TestMachines): void {
+  registerRoute(api, routes.getTestMachines, deps, ({ params, principal }) => {
+    ownRun(principal, params.id);
+    return tms.list(tms.run(params.id));
+  });
+  registerRoute(api, routes.createTestMachine, deps, ({ params, body, principal }) => {
+    ownRun(principal, params.id);
+    return tms.create(tms.run(params.id), body, actorOf(principal));
+  });
+  registerRoute(api, routes.execTestMachine, deps, ({ params, body, principal }) => {
+    ownRun(principal, params.id);
+    return tms.exec(tms.run(params.id), params.tm, body, actorOf(principal));
+  });
+  registerRoute(api, routes.getTestMachineExec, deps, ({ params, query, principal }) => {
+    ownRun(principal, params.id);
+    return tms.execLog(tms.run(params.id), params.tm, params.job, query.after ?? 0);
+  });
+  registerRoute(api, routes.removeTestMachine, deps, ({ params, principal }) => {
+    ownRun(principal, params.id);
+    return tms.remove(tms.run(params.id), params.tm, actorOf(principal));
+  });
+}

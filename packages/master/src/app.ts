@@ -83,6 +83,8 @@ import {
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { NodeExecs } from './nodes/exec.js';
+import { TestMachines } from './runs/test-machines.js';
+import { registerTestMachineRoutes } from './api/test-machines.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import {
@@ -2996,6 +2998,34 @@ export async function buildApp({
           nodeLogService,
           () => inboxService,
         );
+        // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
+        // orphan reaping when a node connects and every few minutes.
+        const testMachines = new TestMachines({
+          repos: db.repos,
+          nodes: nodeService,
+          ...(jobs ? { jobs } : {}),
+          ...(bus ? { events: bus } : {}),
+          redact: (text) => redactor.redactString(text),
+          log: (msg) => api.log.warn(msg),
+        });
+        registerTestMachineRoutes(api, { repos: db.repos }, testMachines);
+        {
+          const previous = nodeService.onConnected;
+          nodeService.onConnected = (nodeId) => {
+            previous?.(nodeId);
+            void testMachines.reapNode(nodeId);
+          };
+          const off = bus?.subscribe((event) => {
+            if (event.type !== 'run.ended') return;
+            const run = (event.data as { run?: Run }).run;
+            if (run) void testMachines.onRunEnded(run);
+          });
+          api.addHook('onReady', async () => testMachines.start());
+          api.addHook('onClose', async () => {
+            off?.();
+            testMachines.stop();
+          });
+        }
         // "Update all" of the updates digest (task VM-486): install the offered tool versions on every node.
         registerRoute(api, routes.applyUpdates, { repos: db.repos }, ({ principal }) => {
           if (!jobs || !updateDigest) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');

@@ -204,7 +204,7 @@ describe('POST /nodes/:id/exec (task VM-347)', () => {
     }
     expect(calls).toBe(0);
 
-    // No older node case: since protocol 36 (VM-470) every node the master accepts (N-1 = 35) has `node.exec`.
+    // No older node case: since protocol 36 (VM-470) every node the master accepts (N-1 = 36 since VM-534) has `node.exec`.
     mdb.repos.nodes.create({ name: 'gone', arch: 'arm64' });
     const gone = await api('POST', '/nodes/gone/exec', { command: 'id' });
     expect([gone.status, gone.body.error?.details?.reason]).toEqual([409, 'node_unavailable']);

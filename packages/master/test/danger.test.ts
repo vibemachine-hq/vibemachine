@@ -233,6 +233,25 @@ describe('danger switches (task 319)', () => {
     expect(audit[0]!.summary).toBe('full machine access turned ON for Shop');
   });
 
+  it("test machines are the owner's alone on both layers: 403 for controllers even under allow_all + allow_security_changes, and runs (VM-534)", async () => {
+    for (const sw of ['allow_all', 'allow_security_changes'] as const) {
+      await danger({ switch: sw, on: true, password: PASSWORD });
+      await danger({ switch: sw, on: true, password: PASSWORD, project: 'shop' });
+    }
+    const on = { test_machines: { enabled: true } };
+    expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/config', on, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', on, runSecret)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', on)).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { test_machines: { enabled: false } }, ctl)).status).toBe(403);
+    const node = mdb.repos.nodes.create({ name: 'deck', arch: 'amd64' } as never);
+    const allow = { settings: { 'runtime.allow_test_machines': true } };
+    const denied = await call('PATCH', `/nodes/${node.id}`, allow, globalCtl);
+    expect(denied.status).toBe(403);
+    expect(JSON.stringify(denied.body)).toContain('only the owner can change runtime.allow_test_machines');
+    expect((await call('PATCH', `/nodes/${node.id}`, allow)).status).toBe(200);
+  });
+
   it('a node allows full machine access only by the owner: controllers get 403 (VM-36)', async () => {
     const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
     const allow = { settings: { 'runtime.allow_full_access': true } };
