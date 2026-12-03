@@ -153,6 +153,15 @@ describe('MetricsCollector (task 31)', () => {
     expect(unreclaimableBytes(100 * MiB, stat)).toBe(100 * MiB);
   });
 
+  it('reports the container size the entrypoint sized the heap for, when it did (VM-686)', async () => {
+    const sized = await new MetricsCollector({ probe: { ...fakeProbe({}), heapSizedForMb: () => 512 } }).collect();
+    expect(sized.agent_memory?.heap_sized_for_mb).toBe(512);
+    const byHand = await new MetricsCollector({
+      probe: { ...fakeProbe({}), heapSizedForMb: () => undefined },
+    }).collect();
+    expect(byHand.agent_memory).not.toHaveProperty('heap_sized_for_mb');
+  });
+
   it('the in-process node of master+node marks its memory as shared with the master (VM-600)', async () => {
     const shared = await new MetricsCollector({ probe: fakeProbe({}), withMaster: true }).collect();
     expect(shared.agent_memory?.with_master).toBe(true);

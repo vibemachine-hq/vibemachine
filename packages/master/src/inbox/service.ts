@@ -116,6 +116,12 @@ export class InboxService {
   /** Starts the periodic auto-resolve sweep (SPEC §17.24). */
   start(): void {
     if (this.timer) return;
+    // Items of projects archived or deleted before VM-677 (or while the master was down) leave the open inbox.
+    try {
+      this.sweepGoneProjects();
+    } catch (err) {
+      this.opts.onError?.(err);
+    }
     this.timer = setInterval(() => {
       try {
         this.expireDue();
@@ -500,6 +506,9 @@ export class InboxService {
       );
     }
     const answer = { option: input.option ?? null, text, by: who.actor, at: this.iso() };
+    // The project is gone (task VM-677): the answer is recorded and the item resolved; its tasks are frozen with it.
+    const gone = this.goneProject(item);
+    if (gone) return this.atomic(() => this.closeAnswered(item, answer, who.actor, gone, via));
     if (item.status === 'expired') return this.atomic(() => this.review(item, answer, who, via));
     return this.atomic(() => this.apply(item, answer, who, false, via));
   }
@@ -783,7 +792,7 @@ export class InboxService {
     }
     return this.atomic(() => {
       const updated = this.resolveSilently(item, who.actor, 'resolved');
-      if (item.blocking || item.type === 'blocked') {
+      if ((item.blocking || item.type === 'blocked') && !this.goneProject(item)) {
         const system: TaskActor = { kind: 'controller', actor: who.actor };
         for (const id of item.task_ids) {
           const t = this.repos.tasks.get(id);
@@ -989,6 +998,103 @@ export class InboxService {
       tasks,
       run: run ? { id: run.id, branches: run.branches ?? {} } : null,
     };
+  }
+
+  /**
+   * Closes the open (and expired) items of a project that was archived or moved to the trash (task VM-677): its own
+   * items, and global health/node items it caused (a run of the project, or a check keyed by its id). Each gets a
+   * system note and is resolved, so it leaves the owner's open inbox for the Archive. Linked tasks are not touched (the
+   * project is frozen). Returns the number of items closed.
+   */
+  closeForProject(project: { id: string; name: string }, why: 'archived' | 'deleted', actor = 'system'): number {
+    const note = `Closed: project ${project.name} was ${why}.`;
+    let count = 0;
+    for (const item of this.openItems()) {
+      if (!this.causedBy(item, project.id)) continue;
+      this.closeWithNote(item, actor, note, `project ${why}`);
+      count++;
+    }
+    return count;
+  }
+
+  /**
+   * Closes the open items of projects that are already gone (task VM-677): archived, in the trash, or whose row no
+   * longer exists. Runs once at start, so items left open before the fix (or by a crash between the project change and
+   * its event) leave the inbox. Returns the number of items closed.
+   */
+  sweepGoneProjects(): number {
+    let count = 0;
+    const seen = new Map<string, { name: string; why: 'archived' | 'deleted' } | null>();
+    for (const item of this.openItems()) {
+      if (!item.project_id) continue;
+      let gone = seen.get(item.project_id);
+      if (gone === undefined) {
+        const p = this.repos.projects.get(item.project_id);
+        gone = !p
+          ? { name: item.project_id, why: 'deleted' }
+          : p.status === 'deleted' || p.status === 'archived'
+            ? { name: p.name, why: p.status }
+            : null;
+        seen.set(item.project_id, gone);
+      }
+      if (!gone) continue;
+      this.closeWithNote(item, 'system', `Closed: project ${gone.name} was ${gone.why}.`, `project ${gone.why}`);
+      count++;
+    }
+    return count;
+  }
+
+  /**
+   * `archived`/`deleted` when the item's project is archived, in the trash or no longer exists (task VM-677); null for
+   * global items and live projects. Answers on such items change no task and file no follow-up.
+   */
+  private goneProject(item: InboxItem): 'deleted' | 'archived' | null {
+    if (!item.project_id) return null;
+    const p = this.repos.projects.get(item.project_id);
+    if (!p || p.status === 'deleted') return 'deleted';
+    return p.status === 'archived' ? 'archived' : null;
+  }
+
+  private closeAnswered(
+    item: InboxItem,
+    answer: InboxAnswer,
+    actor: string,
+    gone: 'deleted' | 'archived',
+    via?: string,
+  ): InboxItem {
+    const updated = this.repos.inbox.update(item.id, { status: 'answered', answer }) ?? item;
+    this.publish(
+      'inbox.answered',
+      updated,
+      actor,
+      `${item.title} → ${answerSummary(item, answer).slice(0, 200)}${via ? ` (via ${via})` : ''}`,
+    );
+    return this.resolveSilently(updated, actor, `project ${gone}`);
+  }
+
+  private openItems(): InboxItem[] {
+    return [...this.repos.inbox.list({ status: 'open' }), ...this.repos.inbox.list({ status: 'expired' })];
+  }
+
+  /** Whether the item belongs to the project or a global item was raised for it (its run, or a key naming it). */
+  private causedBy(item: InboxItem, projectId: string): boolean {
+    if (item.project_id === projectId) return true;
+    if (item.project_id !== null) return false;
+    if (item.dedup_key?.includes(projectId)) return true;
+    return item.run_id ? this.repos.runs.get(item.run_id)?.project_id === projectId : false;
+  }
+
+  private closeWithNote(item: InboxItem, actor: string, note: string, why: string): void {
+    this.atomic(() => {
+      const current = this.repos.inbox.get(item.id);
+      if (!current || (current.status !== 'open' && current.status !== 'expired')) return;
+      const updated =
+        this.repos.inbox.update(item.id, {
+          status: 'resolved',
+          thread: [...current.thread, { by: actor, text: note, at: this.iso() }],
+        }) ?? current;
+      this.publish('inbox.resolved', updated, actor, `${item.title} (${why})`);
+    });
   }
 
   private resolveSilently(item: InboxItem, actor: string, why: string): InboxItem {

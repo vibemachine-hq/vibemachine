@@ -2866,6 +2866,7 @@ export class RunExecutor {
         ok('pushed');
       } catch (err) {
         fail(t.repo.name, t.branch, err, tip.commits);
+        this.opts.log?.(`run ${runId}: push on demand of ${t.repo.name}: ${(err as Error).message}`.slice(0, 2000));
       }
     }
     const out = targets.map((t) => results.get(t.repo.name)!);
@@ -2943,7 +2944,9 @@ export class RunExecutor {
         );
         branches[repo.name] = prepared.branch;
       } catch (err) {
-        errors.push(`${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000));
+        const text = `${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000);
+        errors.push(text);
+        this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
       }
     }
     return {

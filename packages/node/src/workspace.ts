@@ -32,7 +32,10 @@ import {
   ATTACHMENTS_DIR,
   GENERATED_RULES_FILES,
   generatedRules,
+  isCoreDumpPath,
   isGeneratedRules,
+  PUSH_FILE_LIMIT_BYTES,
+  PUSH_REFUSED,
   RULES_MAX_BYTES,
   RULES_SOURCE,
   type MergeBranchResult,
@@ -148,6 +151,8 @@ export interface WorkspaceOptions {
   sessionOwner?: string;
   /** The node process uid (tests; default `process.getuid()`). */
   processUid?: number;
+  /** Largest file a pushed run commit may add (task VM-675; tests; default {@link PUSH_FILE_LIMIT_BYTES}). */
+  pushFileLimitBytes?: number;
   /** Recursive chown (tests; default walks the tree with `lchown`). */
   chown?: (path: string, uid: number, gid: number) => Promise<void>;
 }
@@ -743,6 +748,7 @@ export class WorkspaceManager {
       const mirror = opts.imported
         ? this.mirrorDir(slug, repo.name)
         : await this.importBranch(slug, sessionId, repo, branch);
+      await this.checkPushedFiles(mirror, repo, branch);
       await this.run(
         [
           '-C',
@@ -757,6 +763,69 @@ export class WorkspaceManager {
         { env, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) },
       );
     });
+  }
+
+  /**
+   * The last guard before a run branch leaves the node (task VM-675): commits not yet on the remote (not reachable
+   * from any `origin` ref of the mirror) must not add a file over the size limit or a file named like a core dump.
+   * Throws a GitError starting with {@link PUSH_REFUSED} that names the commit and the file; nothing is pushed and the
+   * branch stays in the mirror and the session for a fix.
+   */
+  private async checkPushedFiles(mirror: string, repo: WorkspaceRepo, branch: string): Promise<void> {
+    const limit = this.opts.pushFileLimitBytes ?? PUSH_FILE_LIMIT_BYTES;
+    const range = [`refs/heads/${branch}`, '--not', '--remotes=origin'];
+    // Blobs over the limit the new commits bring (`~<oid>` lines of the omitted objects).
+    const objects = await this.run([
+      '-C',
+      mirror,
+      'rev-list',
+      '--objects',
+      `--filter=blob:limit=${limit}`,
+      '--filter-print-omitted',
+      ...range,
+    ]);
+    const big = new Set(
+      objects
+        .split('\n')
+        .filter((l) => l.startsWith('~'))
+        .map((l) => l.slice(1).trim()),
+    );
+    // Files each new commit adds or changes, with their blob ids.
+    const log = await this.run([
+      '-c',
+      'core.quotePath=false',
+      '-C',
+      mirror,
+      'log',
+      '--raw',
+      '--no-abbrev',
+      '--no-renames',
+      '--diff-filter=AMT',
+      '--format=%x01%H',
+      ...range,
+    ]);
+    const found: string[] = [];
+    let commit = '';
+    for (const line of log.split('\n')) {
+      if (line.startsWith('\x01')) commit = line.slice(1).trim();
+      else if (line.startsWith(':')) {
+        const tab = line.indexOf('\t');
+        const path = line.slice(tab + 1);
+        const blob = line.slice(0, tab).split(' ')[3] ?? '';
+        const core = isCoreDumpPath(path);
+        if (!core && !big.has(blob)) continue;
+        const bytes = Number((await this.run(['-C', mirror, 'cat-file', '-s', blob]).catch(() => '0')).trim());
+        const size = `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+        found.push(`commit ${commit.slice(0, 12)} adds ${path} (${core ? `core dump name, ${size}` : size})`);
+        if (found.length >= 5) break;
+      }
+    }
+    if (found.length === 0) return;
+    throw new GitError(
+      `${PUSH_REFUSED} ${found.join('; ')} — files over ${Math.round(limit / 1024 / 1024)} MB and core dumps are ` +
+        `never pushed. The branch ${branch} of ${repo.name} stays on the node: remove the file from the run's commits ` +
+        `(git rm --cached + rewrite them) and push again.`,
+    );
   }
 
   /**

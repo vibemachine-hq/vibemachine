@@ -5253,6 +5253,82 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
   expect(w.problems).toEqual([]);
 });
 
+test('inbox: Got it for all like this only groups items of the same self-test check (VM-604)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // An environment warning and two offline nodes (stubbed: the seeded health items stay open for the other specs).
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&type=health&limit=1');
+  const at = new Date().toISOString();
+  const fake = (n: number, dedup_key: string, title: string) => ({
+    ...seeded.items[0],
+    id: `01KSELFTESTFAMILY0000000${n}A`,
+    type: 'health',
+    status: 'open',
+    urgency: 'normal',
+    project_id: null,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    options: [],
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    dedup_key,
+    title,
+    context: `${title}.`,
+    thread: [],
+    created_at: at,
+    updated_at: at,
+  });
+  const env = fake(1, 'doctor:environment.01KENV000000000000000000001', 'Environment shop/dev: warning');
+  const off1 = fake(2, 'doctor:node.connection@01KNODE00000000000000000001', 'Node edge-1 is offline');
+  const off2 = fake(3, 'doctor:node.connection@01KNODE00000000000000000002', 'Node edge-2 is offline');
+  const items = new Map<string, Record<string, unknown>>([env, off1, off2].map((i) => [i.id, i]));
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const status = url.searchParams.get('status');
+    const type = url.searchParams.get('type');
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const extra = [...items.values()].filter((i) => (!type || type === 'health') && i.status === status);
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  for (const id of items.keys()) {
+    await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: items.get(id) }));
+  }
+  const posted: unknown[] = [];
+  await page.route('**/api/v1/inbox/acknowledge', async (r) => {
+    const { ids } = r.request().postDataJSON() as { ids: string[] };
+    posted.push(ids);
+    for (const id of ids) {
+      items.set(id, {
+        ...items.get(id)!,
+        status: 'resolved',
+        answer: { option: 'acknowledged', text: null, by: 'owner', at },
+      });
+    }
+    await r.fulfill({ json: { items: ids.map((id) => items.get(id)) } });
+  });
+
+  // The environment warning has no sibling: only Got it.
+  await page.goto(`${base()}/inbox?type=health&item=${env.id}`);
+  await settle(page);
+  const section = page.locator('section:has(> h3:text-is("Got it"))');
+  await expect(section.getByRole('button', { name: 'Got it', exact: true })).toBeVisible();
+  await expect(section.getByRole('button', { name: /like this/ })).toHaveCount(0);
+  await check(page, w, info, 'inbox-self-test-family-env');
+  // An offline node groups with the other offline node only.
+  await page.goto(`${base()}/inbox?type=health&item=${off1.id}`);
+  await settle(page);
+  await section.getByRole('button', { name: 'Got it for all 2 like this' }).click();
+  await expect.poll(() => posted).toEqual([[off1.id, off2.id]]);
+  expect(items.get(env.id)!.status).toBe('open');
+  await check(page, w, info, 'inbox-self-test-family-node');
+  expect(w.problems).toEqual([]);
+});
+
 test('inbox: design review — screenshots, Approve / Request changes with the text it needs (VM-218)', async ({
   page,
 }, info) => {

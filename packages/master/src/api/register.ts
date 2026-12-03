@@ -157,7 +157,13 @@ export function registerRoute<R extends RouteDef>(
         }
         const t = lazyTarget();
         // A project in the trash (task 452) is frozen: only reads, restore and purge.
-        if (t.kind === 'project' && route.method !== 'GET' && !TRASH_OPS.has(route.operationId)) {
+        // Inbox items stay closable (task VM-677): the owner must be able to answer, resolve and mute them.
+        if (
+          t.kind === 'project' &&
+          route.method !== 'GET' &&
+          !TRASH_OPS.has(route.operationId) &&
+          !route.path.startsWith('/inbox/')
+        ) {
           if (deps.repos.projects.get(t.id)?.status === 'deleted') {
             throw HttpError.conflict('the project is in the trash; restore it first', { reason: 'project_deleted' });
           }

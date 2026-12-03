@@ -3,11 +3,19 @@ import type { Node } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
-import { agentMemoryKey, NodeAgentMemoryMonitor } from './agent-memory.js';
-import { agentMemoryShare, nodeProblems } from './problems.js';
+import {
+  AGENT_MEMORY_CLEAR_AFTER_MS,
+  AGENT_MEMORY_RAISE_AFTER_MS,
+  agentHeapKey,
+  agentMemoryKey,
+  NodeAgentMemoryMonitor,
+} from './agent-memory.js';
+import { agentHeapMismatch, agentMemoryShare, nodeProblems } from './problems.js';
 
 let mdb: MasterDatabase;
 let monitor: NodeAgentMemoryMonitor;
+let t: number;
+const MIN = 60_000;
 const node = { id: '01NODE', name: 'deck' } as Node;
 const hb = (used: number | null, limit: number | null = 256) => ({
   agent_memory: { rss_mb: 80, used_mb: used, peak_mb: 240, limit_mb: limit },
@@ -16,30 +24,73 @@ const open = () => mdb.repos.inbox.list({ status: 'open' }).filter((i) => i.dedu
 
 beforeEach(() => {
   mdb = memoryDb();
-  monitor = new NodeAgentMemoryMonitor({ repos: mdb.repos });
+  t = Date.parse('2026-12-03T20:00:00Z');
+  monitor = new NodeAgentMemoryMonitor({ repos: mdb.repos, now: () => t });
 });
+/** The same reading for longer than both windows (task VM-686): raises or resolves like a steady state. */
+const steady = (n: Pick<Node, 'id' | 'name'>, h: Parameters<NodeAgentMemoryMonitor['onHeartbeat']>[1]) => {
+  monitor.onHeartbeat(n, h);
+  t += AGENT_MEMORY_CLEAR_AFTER_MS;
+  monitor.onHeartbeat(n, h);
+};
 afterEach(() => mdb.close());
 
 describe('node agent memory (VM-551)', () => {
-  it('warns once at 80 % of the limit, keeps the item between 70 and 80 %, resolves below 70 %', () => {
+  it('warns once after 3 min at 80 % of the limit, keeps the item between 70 and 80 %, resolves after 15 min below 70 % (VM-686)', () => {
     monitor.onHeartbeat(node, hb(200));
     expect(open()).toEqual([]);
     monitor.onHeartbeat(node, hb(210));
+    t += AGENT_MEMORY_RAISE_AFTER_MS - 10_000;
     monitor.onHeartbeat(node, hb(220));
+    expect(open()).toEqual([]);
+    // A GC-like dip below 80 % restarts the window.
+    monitor.onHeartbeat(node, hb(150));
+    t += 20_000;
+    monitor.onHeartbeat(node, hb(210));
+    t += AGENT_MEMORY_RAISE_AFTER_MS - 10_000;
+    monitor.onHeartbeat(node, hb(210));
+    expect(open()).toEqual([]);
+    t += 10_000;
+    monitor.onHeartbeat(node, hb(210));
     const [item] = open();
     expect(open()).toHaveLength(1);
     expect(item).toMatchObject({ type: 'health', node_id: node.id });
     expect(item!.title).toBe('Node deck: the node agent is near its memory limit');
-    expect(item!.context).toContain('On deck (82 %, peak 240 MB with file cache)');
+    expect(item!.context).toContain('On deck (82 %, peak 240 MB with file cache, at least 80 % for 3 min)');
     expect(item!.context).toContain(
       'The node agent uses 210 MB of its 256 MB memory limit, file cache excluded (its process: RSS 80 MB)',
     );
+    expect(item!.context).toContain('stays below 70 % for 15 min');
     expect(item!.context).toContain('VIBEM_NODE_MEM_LIMIT');
     expect(item!.context).not.toContain('VIBEM_MEM_LIMIT');
     monitor.onHeartbeat(node, hb(190));
     expect(open()).toHaveLength(1);
+    // Below 70 % right after a GC: still open; back up again before 15 min: still the same item.
+    monitor.onHeartbeat(node, hb(170));
+    t += 5 * MIN;
+    monitor.onHeartbeat(node, hb(150));
+    expect(open()).toHaveLength(1);
+    monitor.onHeartbeat(node, hb(215));
+    t += 5 * MIN;
+    monitor.onHeartbeat(node, hb(170));
+    t += AGENT_MEMORY_CLEAR_AFTER_MS - 1;
+    monitor.onHeartbeat(node, hb(170));
+    expect(open()).toHaveLength(1);
+    t += 1;
     monitor.onHeartbeat(node, hb(170));
     expect(open()).toEqual([]);
+    expect(mdb.repos.inbox.list({ type: 'health' })).toHaveLength(1);
+  });
+
+  it('a heap that swings with GC between 85 % and 50 % raises nothing (VM-686)', () => {
+    const heap = (used: number) => ({
+      agent_memory: { rss_mb: 300, used_mb: 400, peak_mb: 700, limit_mb: 1024, heap_used_mb: used, heap_limit_mb: 387 },
+    });
+    for (let i = 0; i < 120; i++) {
+      monitor.onHeartbeat(node, heap(i % 6 === 5 ? 195 : 330));
+      t += 30_000;
+    }
+    expect(mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === agentMemoryKey(node.id))).toEqual([]);
   });
 
   it('no limit known (unlimited, old node, no cgroup v2): nothing', () => {
@@ -78,13 +129,13 @@ describe('node agent memory (VM-551)', () => {
       kind: 'heap',
       share: 100 / 2096,
     });
-    monitor.onHeartbeat(node, heap(245));
+    steady(node, heap(245));
     const [item] = open();
     expect(item!.title).toBe('Node deck: the node agent is near its heap limit');
     expect(item!.context).toContain('holds 245 MB of its 259 MB heap limit (RSS 200 MB · heap 245 of 259 MB)');
     expect(item!.context).toContain('VIBEM_NODE_MEM_LIMIT');
     expect(item!.context).toContain('JavaScript heap out of memory');
-    monitor.onHeartbeat(node, heap(100));
+    steady(node, heap(100));
     expect(open()).toEqual([]);
     const n = {
       ...node,
@@ -115,7 +166,7 @@ describe('node agent memory (VM-551)', () => {
     });
     const items = () =>
       mdb.repos.inbox.list({ status: 'open' }).filter((i) => i.dedup_key === agentMemoryKey(local.id));
-    monitor.onHeartbeat(local, shared(626));
+    steady(local, shared(626));
     const [item] = items();
     expect(item!.title).toBe('Node master: the master container (master + node agent) is near its memory limit');
     expect(item!.context).toContain(
@@ -125,10 +176,10 @@ describe('node agent memory (VM-551)', () => {
     expect(item!.context).toContain('VIBEM_MEM_LIMIT');
     expect(item!.context).not.toContain('VIBEM_NODE_MEM_LIMIT');
     expect(item!.context).not.toContain('The node agent uses');
-    monitor.onHeartbeat(local, shared(300));
+    steady(local, shared(300));
     expect(items()).toEqual([]);
     // The shared process's heap near its limit drives the warning too (VM-592).
-    monitor.onHeartbeat(local, shared(300, 540));
+    steady(local, shared(300, 540));
     const [heapItem] = items();
     expect(heapItem!.title).toBe('Node master: the master process (master + node agent) is near its heap limit');
     expect(heapItem!.context).toContain('holds 540 MB of its 576 MB JavaScript heap limit');
@@ -146,5 +197,56 @@ describe('node agent memory (VM-551)', () => {
     expect(p).toMatchObject({ code: 'agent_memory_high', title: 'Master + node memory high — 91 %' });
     expect(p!.message).toContain('VIBEM_MEM_LIMIT');
     expect(p!.message).not.toContain('VIBEM_NODE_MEM_LIMIT');
+  });
+
+  it('a heap limit sized for another container size, or above the container limit, is one item until a restart (VM-686)', () => {
+    // steamdeck: started in a 512 MB container (heap 384), resized live to 1 GiB.
+    const deck = (heapLimit: number, sizedFor: number | undefined, limit = 1024) => ({
+      agent_memory: {
+        rss_mb: 300,
+        used_mb: 400,
+        peak_mb: 600,
+        limit_mb: limit,
+        heap_used_mb: 150,
+        heap_limit_mb: heapLimit,
+        ...(sizedFor !== undefined ? { heap_sized_for_mb: sizedFor } : {}),
+      },
+    });
+    const items = () => mdb.repos.inbox.list({ status: 'open' }).filter((i) => i.dedup_key === agentHeapKey(node.id));
+    expect(agentHeapMismatch(deck(387, 512).agent_memory)).toMatchObject({ kind: 'resized', heap: 387, sizedFor: 512 });
+    monitor.onHeartbeat(node, deck(387, 512));
+    monitor.onHeartbeat(node, deck(387, 512));
+    expect(items()).toHaveLength(1);
+    expect(items()[0]!.title).toBe(
+      "Node deck: the node agent's heap limit does not match its container (restart needed)",
+    );
+    expect(items()[0]!.context).toContain(
+      'started with a 387 MB JavaScript heap limit, sized for a 512 MB node container; the node container has 1024 MB now',
+    );
+    expect(items()[0]!.context).toContain('docker restart vibem-node');
+    const n = {
+      ...node,
+      status: 'ready',
+      cordon_reason: null,
+      capacity: { max_temp_c: 80 },
+      effective_resources: { disk: null },
+      last_heartbeat: { at: new Date().toISOString(), ...deck(387, 512) },
+    } as unknown as Node;
+    expect(nodeProblems(n, { now: Date.now() })[0]).toMatchObject({
+      code: 'agent_heap_mismatch',
+      title: 'Heap limit from before a resize',
+    });
+    // After the restart the entrypoint sized it for 1 GiB: resolved.
+    monitor.onHeartbeat(node, deck(771, 1024));
+    expect(items()).toEqual([]);
+    // Small differences (rounding, a few MB) are no mismatch; a heap set by hand only counts above the container.
+    expect(agentHeapMismatch(deck(771, 1000).agent_memory)).toBeNull();
+    expect(agentHeapMismatch(deck(600, undefined).agent_memory)).toBeNull();
+    expect(agentHeapMismatch(deck(1500, undefined).agent_memory)).toMatchObject({ kind: 'above_limit' });
+    monitor.onHeartbeat(node, deck(1500, undefined));
+    expect(items()[0]!.context).toContain("above its node container's 1024 MB memory limit");
+    // No container limit or no heap figure (older nodes): nothing.
+    expect(agentHeapMismatch({ limit_mb: null, heap_limit_mb: 300 })).toBeNull();
+    expect(agentHeapMismatch({ limit_mb: 512 })).toBeNull();
   });
 });

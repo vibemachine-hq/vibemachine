@@ -207,6 +207,55 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(git(code, 'rev-parse', 'vibem/run-R7')).toBe(found[0]!.sha);
   });
 
+  it('refuses to push new commits adding a file over the limit or a core dump; a normal branch is pushed (VM-675)', async () => {
+    const strict = new WorkspaceManager(join(tmp, 'nodes'), undefined, {
+      protocols: ['file'],
+      pushFileLimitBytes: 4096,
+    });
+    const code = remote('code', { 'b.md': 'b\n', 'big-on-main.bin': 'x'.repeat(8192) });
+    const r = repo({ name: 'workspace', role: 'workspace', remote: code, path: '.', push_allow: [] });
+    const session = async (id: string, files: Record<string, string>) => {
+      const p = await strict.prepare({ projectSlug: 'p', sessionId: id, branch: `vibem/run-${id}`, repos: [r] });
+      for (const [f, c] of Object.entries(files)) {
+        await mkdir(join(p.dir, f, '..'), { recursive: true });
+        await writeFile(join(p.dir, f), c);
+      }
+      expect((await runGit(p.dir, p.env, 'add', '-A')).code).toBe(0);
+      expect((await runGit(p.dir, p.env, 'commit', '-qm', `work ${id}`)).code).toBe(0);
+      return git(p.dir, 'rev-parse', 'HEAD');
+    };
+    const branches = () => git(code, 'branch', '--format=%(refname:short)').split('\n').sort();
+
+    // A normal branch (small files; a big file already on the remote does not count) is pushed.
+    await session('N1', { 'b.md': 'work\n', 'big-on-main.bin': 'y'.repeat(8192).slice(0, 100) + 'x'.repeat(10) });
+    await strict.push('p', 'N1', r, 'vibem/run-N1');
+    expect(branches()).toEqual(['main', 'vibem/run-N1']);
+
+    // A file over the limit: refused, nothing pushed, the commit and the file named.
+    const big = await session('B1', { 'dist/bundle.bin': 'z'.repeat(6000), 'ok.md': 'fine\n' });
+    const refused = strict.push('p', 'B1', r, 'vibem/run-B1');
+    await expect(refused).rejects.toThrow(/^push refused: commit [0-9a-f]{12} adds dist\/bundle\.bin \(0\.0 MB\)/);
+    await expect(strict.push('p', 'B1', r, 'vibem/run-B1')).rejects.toThrow(big.slice(0, 12));
+    expect(branches()).toEqual(['main', 'vibem/run-N1']);
+
+    // A core dump name, however small, in a later commit of the branch: refused too (core, core.<n>, *.core).
+    for (const [id, name] of [
+      ['C1', 'core.123'],
+      ['C2', 'packages/x/core'],
+      ['C3', 'tsc.core'],
+    ] as const) {
+      await session(id, { [name]: 'ELF' });
+      await expect(strict.push('p', id, r, `vibem/run-${id}`)).rejects.toThrow(
+        new RegExp(`^push refused: commit [0-9a-f]{12} adds ${name.replace(/\./g, '\\.')} \\(core dump name`),
+      );
+    }
+    expect(branches()).toEqual(['main', 'vibem/run-N1']);
+    // Look-alikes are fine.
+    await session('L1', { 'src/core/index.ts': 'export {};\n', 'core.ts': 'x\n', 'score.txt': '1\n' });
+    await strict.push('p', 'L1', r, 'vibem/run-L1');
+    expect(branches()).toEqual(['main', 'vibem/run-L1', 'vibem/run-N1']);
+  });
+
   it('the session credential helper answers for every session repo, push-allowed or not (task 300)', async () => {
     const bare = remote('ws', { 'a.md': 'a\n' });
     const ref = remote('lib', { 'l.md': 'l\n' });

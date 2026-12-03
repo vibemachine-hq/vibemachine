@@ -300,6 +300,19 @@ export const RunPushRepoResult = named(
 export type RunPushRepoResult = z.infer<typeof RunPushRepoResult>;
 
 /**
+ * Last guard of a run's push (task VM-675): the node does not push a run branch whose new commits add a file over
+ * this size or a file named like a core dump; the branch stays on the node and the master raises an inbox item.
+ */
+export const PUSH_FILE_LIMIT_BYTES = 50 * 1024 * 1024;
+/** Start of the node's error for such a refused push (post-run `git_errors`, push on demand `error`). */
+export const PUSH_REFUSED = 'push refused:';
+/** Core dump names of the default `core_pattern` and BSD style: `core`, `core.<digits>`, `*.core`. */
+export function isCoreDumpPath(path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  return /^core(\.\d+)?$/.test(name) || (name.endsWith('.core') && name.length > 5);
+}
+
+/**
  * `POST /runs/:id/push` (task VM-154): the node pushed the run's own branch of every writable code repo of the session
  * now (committed work only, never force, never another branch); one entry per repo.
  */
