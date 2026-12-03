@@ -6,6 +6,7 @@ import {
   selfUpdate,
   SelfUpdateError,
   type ExecResult,
+  type MasterAuth,
   type SelfUpdateOptions,
   type SelfUpdateSystem,
 } from './self-update.js';
@@ -46,6 +47,9 @@ class FakeSystem implements SelfUpdateSystem {
   /** Runs after install.sh (it restarts the units). */
   onInstall: () => void = () => {};
   t = 1_000_000;
+  /** Auth of each download / fetchText (undefined = none). */
+  auths: (MasterAuth | undefined)[] = [];
+  mtimes = new Map<string, number>();
   private n = 0;
 
   resolve(p: string): string {
@@ -80,12 +84,15 @@ class FakeSystem implements SelfUpdateSystem {
     this.dirs.add(d);
     return Promise.resolve(d);
   }
-  download(url: string, dest: string) {
-    if (!url.startsWith('https://example.com/')) return Promise.reject(new Error(`${url} answered 404`));
+  download(url: string, dest: string, auth?: MasterAuth) {
+    this.auths.push(auth);
+    const master = url.startsWith('https://m.example.com:3100/api/v1/native-bundles/');
+    if (!url.startsWith('https://example.com/') && !master) return Promise.reject(new Error(`${url} answered 404`));
     this.files.set(dest, BUNDLE);
     return Promise.resolve();
   }
-  fetchText(url: string) {
+  fetchText(url: string, auth?: MasterAuth) {
+    this.auths.push(auth);
     const t = this.files.get(url);
     return t === undefined ? Promise.reject(new Error(`${url} answered 404`)) : Promise.resolve(t);
   }
@@ -98,6 +105,10 @@ class FakeSystem implements SelfUpdateSystem {
         .update(this.files.get(p) ?? '')
         .digest('hex'),
     );
+  }
+  stat(p: string) {
+    const t = this.files.get(p);
+    return Promise.resolve(t === undefined ? null : { bytes: t.length, mtimeMs: this.mtimes.get(p) ?? 0 });
   }
   copy(from: string, to: string) {
     this.files.set(to, this.files.get(from)!);
@@ -307,6 +318,92 @@ describe('vibem self-update (task VM-583)', () => {
     expect(r).toMatchObject({ status: 'rolled_back' });
     expect(r.error).toMatch(/the node agent is incompatible, not connected to the master/);
     expect(sys.execs.at(-1)).toBe('systemctl restart vibemachine-node.service');
+  });
+});
+
+describe('vibem self-update without --to: the master’s bundles (task VM-590)', () => {
+  const runAuto = (o: Partial<SelfUpdateOptions> = {}) =>
+    selfUpdate({ confPath: CONF, healthTimeoutS: 10, ...o }, sys, (l) => log.push(l));
+  const drop = (dir: string, version: string, arch = 'arm64', data = BUNDLE) => {
+    const f = `${dir}/vibemachine-${version}-linux-${arch}.tar.gz`;
+    sys.files.set(f, data);
+    sys.files.set(`${f}.sha256`, `${createHash('sha256').update(data).digest('hex')}  x\n`);
+  };
+
+  it('a master takes the newest bundle of its arch from <data>/master/bundles or VIBEM_NATIVE_BUNDLE_DIR', async () => {
+    const dir = '/var/lib/vibemachine/master/bundles';
+    await expect(runAuto()).rejects.toThrow(
+      /no bundle for linux\/arm64 in \/var\/lib\/vibemachine\/master\/bundles: drop vibemachine-<version>-linux-arm64/,
+    );
+    drop(dir, '0.9.0', 'arm64', 'old');
+    drop(dir, '1.1.0');
+    drop(dir, '2.0.0', 'amd64', 'other arch');
+    expect(await runAuto()).toEqual({ status: 'updated', from: '1.0.0', to: '1.1.0', backup: '/var/lib/x/backups/b1' });
+    expect(log[0]).toBe(`bundle vibemachine-1.1.0-linux-arm64.tar.gz from ${dir} (the newest)`);
+    expect(sys.auths).toEqual([]);
+
+    // Already on it: nothing is unpacked. The newest older than the running release: up to date (--version forces).
+    sys.execs = [];
+    expect(await runAuto()).toMatchObject({ status: 'up_to_date', from: '1.1.0', to: '1.1.0' });
+    expect(sys.execs).toEqual([]);
+    sys.files.set('/etc/vibemachine/vibemachine.env', 'VIBEM_PORT=3555\nVIBEM_NATIVE_BUNDLE_DIR=/srv/b\n');
+    drop('/srv/b', '0.9.0', 'arm64', 'old');
+    expect(await runAuto()).toMatchObject({ status: 'up_to_date', from: '1.1.0', to: '1.1.0' });
+    expect(log.at(-1)).toMatch(/the newest bundle in \/srv\/b is 0.9.0, older than 1.1.0 \(--version installs it\)/);
+    sys.bundle.version = '0.9.0';
+    expect(await runAuto({ version: '0.9.0' })).toMatchObject({ status: 'updated', to: '0.9.0' });
+    await expect(runAuto({ version: '3.0.0' })).rejects.toThrow(
+      /no bundle of version 3.0.0 for linux\/arm64; it has 0.9.0/,
+    );
+    await expect(runAuto({ sha256: SHA })).rejects.toThrow(/--sha256 needs --to/);
+  });
+
+  it('a node lists its master’s bundles with its node token and CA, prefers the master’s build', async () => {
+    sys.files.set(CONF, confText('node'));
+    const nodeJson = '/var/lib/vibemachine/node/node.json';
+    await expect(runAuto()).rejects.toThrow(/node.json holds no master URL and node token \(has this node joined\?\)/);
+    sys.files.set(
+      nodeJson,
+      JSON.stringify({ master: 'https://m.example.com:3100/', name: 'b', node_id: 'n1', token: 'vbn_x', ca: 'PEM' }),
+    );
+    await expect(runAuto()).rejects.toThrow(/cannot list the master's bundles: .*answered 404; give --to/);
+    const listUrl = 'https://m.example.com:3100/api/v1/native-bundles?filter[arch]=arm64&limit=500';
+    const item = (version: string, arch = 'arm64', master_build = false) => ({
+      master_build,
+      file: `vibemachine-${version}-linux-${arch}.tar.gz`,
+      version,
+      arch,
+      sha256: SHA,
+      modified_at: '2026-12-01T00:00:00Z',
+    });
+    sys.files.set(listUrl, JSON.stringify({ items: [item('1.2.0'), item('1.1.0', 'arm64', true)], next_cursor: null }));
+    sys.onInstall = () =>
+      sys.files.set(
+        '/var/lib/vibemachine/node/node-health.json',
+        JSON.stringify({ started_at: new Date(sys.t).toISOString(), state: 'connected' }),
+      );
+    expect(await runAuto()).toEqual({ status: 'updated', from: '1.0.0', to: '1.1.0', backup: null });
+    expect(log.join('\n')).toMatch(
+      /bundle vibemachine-1.1.0-linux-arm64.tar.gz from the master at https:\/\/m.example.com:3100 \(the master's own build 1.1.0\)/,
+    );
+    expect(log.join('\n')).toMatch(
+      /downloading https:\/\/m.example.com:3100\/api\/v1\/native-bundles\/vibemachine-1.1.0/,
+    );
+    // The refused listing above, the listing, the download: all with the node token and the pinned CA.
+    expect(sys.auths).toEqual(Array(3).fill({ token: 'vbn_x', ca: 'PEM' }));
+
+    // No bundle of the master's build: the newest; none for the arch: an error.
+    sys.links.set(`${P}/current`, 'releases/1.0.0');
+    sys.bundle.version = '1.2.0';
+    sys.files.set(listUrl, JSON.stringify({ items: [item('1.2.0'), item('1.1.0')], next_cursor: null }));
+    expect(await runAuto()).toMatchObject({ status: 'updated', to: '1.2.0' });
+    expect(log.join('\n')).toMatch(
+      /1.2.0-linux-arm64.tar.gz from the master at https:\/\/m.example.com:3100 \(the newest\)/,
+    );
+    sys.files.set(listUrl, JSON.stringify({ items: [], next_cursor: null }));
+    await expect(runAuto()).rejects.toThrow(
+      /the master at https:\/\/m.example.com:3100 serves no bundle for linux\/arm64/,
+    );
   });
 });
 

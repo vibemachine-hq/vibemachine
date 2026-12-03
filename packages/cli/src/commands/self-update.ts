@@ -21,7 +21,15 @@ export const selfUpdateCommands: readonly Command[] = [
       to: {
         type: 'string',
         value: '<bundle url|file>',
-        description: 'the release bundle (vibemachine-<version>-linux-<arch>.tar.gz), an http(s) URL or a file',
+        description:
+          'the release bundle (vibemachine-<version>-linux-<arch>.tar.gz), an http(s) URL or a file; default: a bundle ' +
+          'the master serves',
+      },
+      version: {
+        type: 'string',
+        value: '<version>',
+        description:
+          "without --to: this version of the master's bundles (default: node = the master's build, else the newest; master = the newest)",
       },
       sha256: {
         type: 'string',
@@ -42,12 +50,20 @@ export const selfUpdateCommands: readonly Command[] = [
     },
     details: () => [
       'Paths come from $VIBEM_INSTALL_CONF (default /etc/vibemachine/install.conf, written by install.sh).',
+      'Without --to the bundle comes from the master: a master machine reads its bundle directory',
+      '(VIBEM_NATIVE_BUNDLE_DIR, default <data>/master/bundles), a node asks its master with the node token of node.json.',
       'Exit 0: updated, installed or already up to date; 1: rolled back or failed (nothing changed when it fails',
       'before the switch). The previous release stays in /opt/vibemachine/previous; masters are backed up first.',
     ],
     async run(ctx) {
       const to = ctx.str('to');
-      if (!to) throw new UsageError('give the bundle: --to <bundle url|file>', ctx.command);
+      const version = ctx.str('version');
+      if (to !== undefined && version !== undefined) {
+        throw new UsageError(
+          "--version picks among the master's bundles: give --to or --version, not both",
+          ctx.command,
+        );
+      }
       const healthTimeoutS = ctx.int('health-timeout', { min: 5, max: 3600 });
       const sha256 = ctx.str('sha256');
       const sys = await (selfUpdateHooks.system ?? processSystem)();
@@ -57,7 +73,8 @@ export const selfUpdateCommands: readonly Command[] = [
         result = await selfUpdate(
           {
             confPath: ctx.io.env.VIBEM_INSTALL_CONF || DEFAULT_INSTALL_CONF,
-            to,
+            ...(to !== undefined ? { to } : {}),
+            ...(version !== undefined ? { version } : {}),
             ...(sha256 !== undefined ? { sha256 } : {}),
             force: ctx.flag('force'),
             noRestart: ctx.flag('no-restart'),

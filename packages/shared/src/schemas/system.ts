@@ -148,3 +148,21 @@ export const SchedulerStatus = named(
   }),
 );
 export type SchedulerStatus = z.infer<typeof SchedulerStatus>;
+
+/** A native release bundle the master serves (SPEC §3.4, task VM-590). */
+export const NativeBundle = named(
+  'NativeBundle',
+  z.object({
+    /** `vibemachine-<version>-linux-<arch>.tar.gz`; download: `GET /native-bundles/<file>`. */
+    file: z.string(),
+    version: z.string(),
+    arch: z.string(),
+    /** From the `.sha256` beside the file. */
+    sha256: z.string(),
+    bytes: z.int().min(0),
+    modified_at: Timestamp,
+    /** The bundle carries the master's own build (`build` of `GET /version`). */
+    master_build: z.boolean(),
+  }),
+);
+export type NativeBundle = z.infer<typeof NativeBundle>;

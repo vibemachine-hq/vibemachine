@@ -279,7 +279,14 @@ import {
   SecretPut,
   UnusedSecrets,
 } from '../schemas/misc.js';
-import { Health, PreviewDnsCheck, PreviewSettings, VersionInfo, SchedulerStatus } from '../schemas/system.js';
+import {
+  Health,
+  NativeBundle,
+  PreviewDnsCheck,
+  PreviewSettings,
+  VersionInfo,
+  SchedulerStatus,
+} from '../schemas/system.js';
 import {
   CrossProjectRequest,
   CrossProjectRequestResult,
@@ -407,6 +414,27 @@ export const routes = defineRoutes({
     tags: ['system'],
     scopes: [PUBLIC],
     response: VersionInfo,
+  },
+  listNativeBundles: {
+    method: 'GET',
+    path: '/native-bundles',
+    summary:
+      'Native release bundles this master serves for `vibem self-update` (SPEC §3.4, task VM-590): the files ' +
+      '`vibemachine-<version>-linux-<arch>.tar.gz` with a valid `.sha256` beside them in `VIBEM_NATIVE_BUNDLE_DIR`, ' +
+      'newest first; `master_build` marks the master’s own build',
+    tags: ['system'],
+    scopes: [O, CG, N],
+    query: listQuery({ version: 'string', arch: 'string', master_build: 'boolean', modified_at: 'time' }),
+    response: listOf(NativeBundle),
+  },
+  getNativeBundle: {
+    method: 'GET',
+    path: '/native-bundles/:file',
+    summary: 'Download a native release bundle listed by `GET /native-bundles` (task VM-590)',
+    tags: ['system'],
+    scopes: [O, CG, N],
+    params: z.object({ file: z.string().min(1).max(200).describe('Bundle file name') }),
+    response: z.string().describe('binary content (application/gzip)'),
   },
 
   // ── Auth (SPEC §12) ───────────────────────────────────────────────────────

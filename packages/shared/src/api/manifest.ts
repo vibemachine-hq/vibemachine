@@ -14,6 +14,8 @@ export interface RouteMeta {
 export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getHealth: { operationId: 'getHealth', method: 'GET', path: '/health', body: false },
   getVersion: { operationId: 'getVersion', method: 'GET', path: '/version', body: false },
+  listNativeBundles: { operationId: 'listNativeBundles', method: 'GET', path: '/native-bundles', body: false },
+  getNativeBundle: { operationId: 'getNativeBundle', method: 'GET', path: '/native-bundles/:file', body: false },
   getAuthMe: { operationId: 'getAuthMe', method: 'GET', path: '/auth/me', body: false },
   getAuthSetup: { operationId: 'getAuthSetup', method: 'GET', path: '/auth/setup', body: false },
   authSetup: { operationId: 'authSetup', method: 'POST', path: '/auth/setup', body: true },

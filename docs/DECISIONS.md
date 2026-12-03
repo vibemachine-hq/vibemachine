@@ -2466,3 +2466,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   3 bytes (no padding to lose) for every login it hands to nodes (node image pulls for joins and updates, project image
   access). No protocol bump and no helper container. External registries keep their configured name: an old node
   pulling from one with credentials can still hit it until it is updated (or the update is done by hand once).
+- **2026-12-03 — The master serves native bundles to nodes with their node token; nodes follow the master's build
+  (task VM-590).** `vibem self-update` without `--to` needs no download site: the owner drops bundles into the master's
+  bundle directory. The download is authenticated (owner, global controller, node token), not public: a node-only
+  machine already holds a node token in `node.json`, and anonymous downloads of large files would let anyone use up
+  the master's bandwidth. A node installs the bundle of the master's own build by default (master and node versions
+  stay in step, protocol skew avoided), else the newest; a master machine reads the directory locally (no token needed
+  as root) and takes the newest, never downgrading on its own. Versions order like semver on the part before `+` (the
+  build metadata is the commit), ties by file time. The listing's checksum is the `.sha256` beside the file: the
+  master does not hash large bundles on every request.

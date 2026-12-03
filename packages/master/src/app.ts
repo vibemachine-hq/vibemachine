@@ -96,6 +96,7 @@ import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
 import { registerTestMachineRoutes } from './api/test-machines.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
+import { registerNativeBundleRoutes } from './api/native-bundles.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import {
   PreviewSessions,
@@ -3550,6 +3551,16 @@ export async function buildApp({
         });
       }
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
+      if (db) {
+        registerNativeBundleRoutes(
+          api,
+          { repos: db.repos },
+          {
+            dir: env.nativeBundleDir ?? join(env.dataDir, 'bundles'),
+            build: buildIdent(masterBuildInfo),
+          },
+        );
+      }
       if (db && authService) await registerVibemMcp(api, { ...(env.mcpTools ? { tools: env.mcpTools } : {}) });
       const webBuild = webBuildReader(webRoot);
       api.get('/health', async (_request, reply): Promise<Health> => {
