@@ -1,5 +1,5 @@
 /**
- * Test machines (task VM-534, SPEC §17.42): throwaway privileged "machines" — a container with systemd as PID 1 and its
+ * Test machines (task VM-534, SPEC §17.43): throwaway privileged "machines" — a container with systemd as PID 1 and its
  * own dockerd — that the **node agent** creates and owns for a run, so a run can check machine installs and joins
  * without starting privileged containers itself (its Docker proxy still refuses them; CLAUDE.md rule 4). Both the
  * node's owner (`runtime.allow_test_machines`) and the project's owner (`test_machines.enabled`) must turn them on.

@@ -1,5 +1,5 @@
 /**
- * Test machine routes (task VM-534, SPEC §17.42): `/runs/:id/test-machines` — create, list, exec (a job), follow a
+ * Test machine routes (task VM-534, SPEC §17.43): `/runs/:id/test-machines` — create, list, exec (a job), follow a
  * script and remove. Owner and run tokens; a run token only for its own run.
  */
 import { routes } from '@vibem/shared';

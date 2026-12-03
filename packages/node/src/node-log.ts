@@ -1,5 +1,5 @@
 /**
- * The node agent's own log (task VM-470, SPEC §17.42): every line the node writes to stderr also goes into a rolling
+ * The node agent's own log (task VM-470, SPEC §17.43): every line the node writes to stderr also goes into a rolling
  * buffer (the last {@link NODE_LOG_KEEP_LINES} lines), redacted (token shapes and the node's own token). The agent ships
  * the buffer on `hello` and the new lines with heartbeats, and follows it live for `logs.open` with `source: node`
  * (NDJSON `NodeLogLine`s).

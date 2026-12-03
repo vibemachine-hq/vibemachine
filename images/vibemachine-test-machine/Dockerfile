@@ -1,4 +1,4 @@
-# Test machine (task VM-534, SPEC §17.42): a throwaway "machine" for runs — systemd as PID 1 and its own dockerd.
+# Test machine (task VM-534, SPEC §17.43): a throwaway "machine" for runs — systemd as PID 1 and its own dockerd.
 # The node agent builds it natively on first use (classic builder, memory capped) as vibem-test-machine:<hash> and
 # starts it privileged with a private cgroup namespace; it is never pushed. packages/node/src/test-machines.ts embeds
 # this file verbatim (a unit test keeps both equal): change both together.

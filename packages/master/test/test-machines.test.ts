@@ -1,4 +1,4 @@
-// Test machines end to end (task VM-534, SPEC §17.42): a real master and a real NodeAgent over the node channel with a
+// Test machines end to end (task VM-534, SPEC §17.43): a real master and a real NodeAgent over the node channel with a
 // fake test machine handler. Both owner-only opt-ins gate them (a controller can change neither), only the run's own
 // token (and the owner) reach them, scripts stream into a job, every step is audited on the run and the node, and the
 // machines go at run end and by orphan reaping when the node connects.

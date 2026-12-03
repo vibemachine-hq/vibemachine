@@ -1,5 +1,5 @@
 /**
- * Test machines on this node (task VM-534, protocol 37, SPEC §17.42): throwaway privileged "machines" a run asks for
+ * Test machines on this node (task VM-534, protocol 37, SPEC §17.43): throwaway privileged "machines" a run asks for
  * through the master — a container of the in-tree image `images/vibemachine-test-machine` (systemd as PID 1, its own
  * dockerd on a Docker volume), privileged with a private cgroup namespace, memory capped without swap, a pids limit, on
  * Docker's default bridge so it reaches the master over the LAN like a real machine. The node agent creates and owns
@@ -33,7 +33,7 @@ import { LineSink, type NodeExecOutput, type NodeExecStream } from './node-exec.
  * The test machine image's Dockerfile, verbatim from `images/vibemachine-test-machine/Dockerfile` (a unit test keeps
  * both equal). Embedded so a node builds it without the source tree.
  */
-export const TEST_MACHINE_DOCKERFILE = `# Test machine (task VM-534, SPEC §17.42): a throwaway "machine" for runs — systemd as PID 1 and its own dockerd.
+export const TEST_MACHINE_DOCKERFILE = `# Test machine (task VM-534, SPEC §17.43): a throwaway "machine" for runs — systemd as PID 1 and its own dockerd.
 # The node agent builds it natively on first use (classic builder, memory capped) as vibem-test-machine:<hash> and
 # starts it privileged with a private cgroup namespace; it is never pushed. packages/node/src/test-machines.ts embeds
 # this file verbatim (a unit test keeps both equal): change both together.

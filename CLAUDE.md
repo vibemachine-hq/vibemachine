@@ -73,6 +73,11 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `docker` CLI (`vibem pkg install docker-client`). A handoff must not call them host-only. `probe-it.sh` and
   `compose-smoke.sh` stay host-only: they bind-mount host paths (the probe binary; the host Docker socket and data
   dirs), which the run's Docker proxy refuses, and the probe boots systemd as PID 1.
+- Test machines (task VM-534): where the owner allowed them (node `runtime.allow_test_machines`, project
+  `test_machines.enabled`), a run gets a throwaway privileged machine with systemd and its own dockerd from a node:
+  `vibem test-machine create --node <n>`, `vibem test-machine exec <id> -- <script>`, `vibem test-machine rm <id>`
+  (removed at run end anyway). Use it for install/join checks (a fresh machine joining the master, VM-270);
+  `probe-it.sh` and `compose-smoke.sh` may later run through one.
 - Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file), full gate once at the end of
   a session.
 
@@ -102,7 +107,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
    2026-12-02: **tests** (unit/integration/e2e/IT, in runs too) may run foreign-architecture containers
    (`--platform linux/amd64|arm64`) under QEMU when the node has binfmt registered (check: `scripts/qemu-check.sh
    <platform>`; ITs skip with a clear message when it is missing); production, run and node images are still built
-   and run natively, and runs never register binfmt or start privileged containers themselves.
+   and run natively, and runs never register binfmt or start privileged containers themselves; node-managed test
+   machines with the node's owner opt-in are the exception (task VM-534: `runtime.allow_test_machines` +
+   `test_machines.enabled`, `vibem test-machine create|ls|exec|rm`, SPEC §17.43).
 5. **Provider usage costs the owner's limits.** Tests use the fake provider / recorded fixtures. Real Claude/Codex
    smoke runs inside containers: only when a task's acceptance requires it, small prompt, low effort, at most a few
    per session. Never bake credentials into images, git, logs or fixtures. Credentials live in the node data dir

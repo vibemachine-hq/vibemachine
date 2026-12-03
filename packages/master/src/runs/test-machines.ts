@@ -1,5 +1,5 @@
 /**
- * Test machines (task VM-534, SPEC §17.42): a run asks a node for a throwaway privileged machine (systemd as PID 1,
+ * Test machines (task VM-534, SPEC §17.43): a run asks a node for a throwaway privileged machine (systemd as PID 1,
  * its own dockerd) and execs scripts in it — e.g. a fresh amd64 machine joining the master (VM-270). The node agent
  * creates and owns the container; the run never starts a privileged container itself (its Docker proxy still refuses
  * them, CLAUDE.md rule 4).

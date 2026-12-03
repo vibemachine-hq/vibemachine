@@ -1,4 +1,4 @@
-// Test machine commands (task VM-534, SPEC §17.42): `vibem test-machine create|ls|exec|rm` — a run's throwaway
+// Test machine commands (task VM-534, SPEC §17.43): `vibem test-machine create|ls|exec|rm` — a run's throwaway
 // privileged machines (systemd + their own dockerd) that a node creates and owns.
 import type { TestMachine, TestMachineExecLog } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';

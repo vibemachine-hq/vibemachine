@@ -616,7 +616,7 @@ export const NodeExecResult = named(
 );
 export type NodeExecResult = z.infer<typeof NodeExecResult>;
 
-// ── Test machines (protocol 37, task VM-534, SPEC §17.42) ──────────────────────
+// ── Test machines (protocol 37, task VM-534, SPEC §17.43) ──────────────────────
 
 /** First protocol with the `test_machine.*` messages (node-managed privileged test machines, task VM-534). */
 export const TEST_MACHINE_PROTOCOL = 37;

@@ -1,5 +1,5 @@
 /**
- * The node agent's own log (task VM-470, SPEC §17.42): the node keeps a rolling buffer of its log lines (the
+ * The node agent's own log (task VM-470, SPEC §17.43): the node keeps a rolling buffer of its log lines (the
  * `vibem-node` container's / service's stderr), ships it on `hello` and the new lines with heartbeats; the master keeps
  * the last {@link NODE_LOG_KEEP_LINES} lines / {@link NODE_LOG_KEEP_MS} per node, secrets redacted, so a disconnected
  * or cordoned node still shows what it said last. A connected node of protocol ≥ {@link NODE_LOG_PROTOCOL} with the

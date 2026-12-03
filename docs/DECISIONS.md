@@ -2251,3 +2251,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   HTML-mockup path is the default for every provider; Claude artifacts and Codex image generation wait for the spike
   (VM-524). VM-217 was too big for one session and is split into VM-521 (core), VM-522 (UI/CLI), VM-523 (owner inbox
   item on finish, the asking task waits for its design) and VM-524 (spike).
+- **2026-12-02 — Node-managed privileged test machines are the only privileged containers a run can obtain (owner
+  request, task VM-534).** Owner checks of machine installs and joins (first: VM-270, a fresh amd64 machine joins via
+  the registry) are done by runs, not by the owner. Rule 4 stays — runs never start privileged containers and the run's
+  Docker proxy stays strict — so the node agent creates and owns the machine (systemd as PID 1, its own dockerd,
+  privileged with a private cgroup namespace, memory capped, labelled `vibem.kind=test-machine`) and the run only asks
+  for one and execs into it through the API. Chosen from the owner's options as "a dedicated test-only capability the
+  owner can switch on per node": the node setting `runtime.allow_test_machines` and the project config
+  `test_machines.enabled`, both owner-only and opened by no danger switch. State lives in the containers' labels (no
+  table): lists ask the nodes, and the machines go at run end, at their expiry (also while the master is unreachable)
+  and by label-based orphan reaping that never touches anything else. The machine sits on the node's default bridge,
+  so projects with a restricted run network are refused. SPEC §17.43.

@@ -83,8 +83,8 @@ second; one root change per approval, saying what and why. Every command is audi
   automations (no deploy rules, no pasted secret values).
 - **The owner's**: secret and credential values, tokens, logins, the danger switches and \`controllers.*\`,
   \`parallel.*\`, approvals and where they go (\`gates\`, \`gate_hooks\`, \`notifications\` destinations and
-  \`allow_approvals\`), \`host_root_setup\`, \`full_access\`, a node's \`runtime.allow_full_access\` and
-  \`runtime.allow_host_exec\`, adding a git
+  \`allow_approvals\`), \`host_root_setup\`, \`full_access\`, \`test_machines\`, a node's
+  \`runtime.allow_full_access\`, \`runtime.allow_host_exec\` and \`runtime.allow_test_machines\`, adding a git
   provider or changing its URL or token, join and provision tokens. Give the owner the steps.
 
 ## Rules

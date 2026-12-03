@@ -328,7 +328,7 @@ function build() {
      */
     full_access: z.boolean(),
     /**
-     * Test machines (task VM-534, SPEC §17.42): runs of the project may ask nodes whose owner set
+     * Test machines (task VM-534, SPEC §17.43): runs of the project may ask nodes whose owner set
      * `runtime.allow_test_machines` for a throwaway privileged test machine (systemd + dockerd). Owner-only, like
      * `full_access`: no controller or run may change it, not even with a danger switch.
      */
