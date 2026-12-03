@@ -792,12 +792,15 @@ function AccountPicker({
   onChange,
   label,
   disabled,
+  empty = 'no order — by priority',
 }: {
   value: unknown;
   multiple: boolean;
   onChange: (v: unknown) => void;
   label: string;
   disabled?: boolean | undefined;
+  /** What an empty list means (VM-503: a mode's list falls back to the common order). */
+  empty?: string | undefined;
 }) {
   const accounts = useQuery({
     queryKey: ['accounts', 'list'],
@@ -827,7 +830,7 @@ function AccountPicker({
   return (
     <div className="flex flex-col gap-1" role="group" aria-label={label}>
       <ol className="flex flex-col gap-1">
-        {list.length === 0 ? <li className="text-[12px] text-tx3">no order — by priority</li> : null}
+        {list.length === 0 ? <li className="text-[12px] text-tx3">{empty}</li> : null}
         {list.map((n, i) => (
           <li key={n} className="flex items-center gap-1.5">
             <span className="w-5 text-right font-mono text-[11px] text-tx3">{i + 1}</span>
@@ -1204,7 +1207,14 @@ export function SettingInput({
       break;
     case 'account':
       widget = (
-        <AccountPicker value={value} multiple={!!c.multiple} onChange={onChange} label={label} disabled={disabled} />
+        <AccountPicker
+          value={value}
+          multiple={!!c.multiple}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+          empty={c.empty}
+        />
       );
       break;
     case 'node':

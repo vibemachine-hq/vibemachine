@@ -2322,3 +2322,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cause (crash record / marker without a clean stop) and send it in the first hello; lost runs name it. A salvaged
   branch is no longer left to the next run: it becomes a merge task like a conflict, and the run's tasks in review
   depend on it, so no test run verifies code that is in no merge branch. SPEC §3.3.
+- **2026-12-03 — Accounts per role: per-mode lists and reserved accounts in config (task VM-503).** Owner request
+  2026-12-02. `limits.accounts.<mode>` (session modes + `global_controller`) names a mode's accounts in order and, when
+  it names accounts of the run's provider, restricts the mode to them; `limits.reserved_accounts` keeps accounts for the
+  modes that list them. Reserved is a config list of names (not an account field) so the existing reference machinery
+  (unknown names refused, renames and deletions followed, start sweep) covers it and projects can override it. Empty
+  lists keep today's behaviour. A provider without accounts in a mode's list (a limit fallback) uses the common order,
+  so fallbacks keep working; a mode's list must match its configured provider (400 otherwise).

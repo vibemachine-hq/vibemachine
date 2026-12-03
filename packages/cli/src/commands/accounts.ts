@@ -40,12 +40,49 @@ async function nodeNames(ctx: Context, needed: boolean): Promise<Map<string, str
   return names;
 }
 
+/**
+ * The roles of each account (VM-503) from the global config: the modes whose `limits.accounts` list names it, and
+ * `reserved`. Empty when the config is not readable (a run token) or in JSON output.
+ */
+export async function accountRoles(ctx: Context): Promise<Map<string, string>> {
+  const roles = new Map<string, string>();
+  if (ctx.json) return roles;
+  try {
+    const doc = (await ctx.call('getConfig', { query: { effective: 'true' } as never })) as {
+      effective?: { limits?: { accounts?: Record<string, string[]>; reserved_accounts?: string[] } };
+    };
+    for (const [name, text] of rolesByAccount(doc.effective?.limits ?? {})) roles.set(name, text);
+  } catch {
+    // no roles shown
+  }
+  return roles;
+}
+
+/** `design, controller · reserved` per account name (VM-503). */
+export function rolesByAccount(limits: {
+  accounts?: Record<string, string[]>;
+  reserved_accounts?: string[];
+}): Map<string, string> {
+  const modes = new Map<string, string[]>();
+  for (const [mode, names] of Object.entries(limits.accounts ?? {})) {
+    for (const n of names) modes.set(n, [...(modes.get(n) ?? []), mode]);
+  }
+  const reserved = new Set(limits.reserved_accounts ?? []);
+  const out = new Map<string, string>();
+  for (const name of new Set([...modes.keys(), ...reserved])) {
+    const list = modes.get(name) ?? [];
+    out.set(name, `roles: ${list.length ? list.join(', ') : 'none'}${reserved.has(name) ? ' · reserved' : ''}`);
+  }
+  return out;
+}
+
 export const accountCommands: Command[] = [
   {
     path: ['account', 'ls'],
-    summary: 'list accounts in pool order (priority, then name)',
+    summary: 'list accounts in pool order (priority, then name) with their roles (limits.accounts, reserved)',
     list: true,
     async run(ctx) {
+      const roles = await accountRoles(ctx);
       await ctx.list(
         (query) => ctx.call('listAccounts', { query: query as never }),
         (a) =>
@@ -58,6 +95,7 @@ export const accountCommands: Command[] = [
             credential(a),
             a.nodes.length ? `${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}` : '',
             a.allowed_projects.length ? `${a.allowed_projects.length} projects` : '',
+            roles.get(a.name) ?? '',
           ),
       );
     },

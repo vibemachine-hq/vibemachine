@@ -1014,6 +1014,9 @@ limits:
   fallback: { dev: codex, test: none, merge: none }
   wait: { max_hours: 6, then: ask }
   account_order: []                  # existing account names only; the first account added goes here (VM-120)
+  accounts: { dev: [], test: [], merge: [], controller: [], chat: [], research: [], design: [], global_controller: [] }
+                                     # accounts per role (VM-503): names in order; [] = the common order
+  reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
@@ -1370,7 +1373,22 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   again; a config patch writing an unknown name there is refused with 400 `validation_failed` (`details: {reason:
   unknown_reference, unknown: {<path>: [names]}}`; `config/refs.ts`, the check other entity references reuse, VM-124);
   at start the master drops unknown names from stored orders
-  (`config.cleaned` event). History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
+  (`config.cleaned` event). **Accounts per role (VM-503):** `limits.accounts.<mode>` (`dev`, `test`, `merge`,
+  `research`, `design`, `controller`, `chat`, `global_controller` = the global controller's sessions) names accounts in
+  selection order; when it names accounts of the run's provider, runs of that mode use **only** those, in that order
+  (e.g. design on its own account; a Codex account for one role with `modes.<mode>.provider: codex`). An empty list
+  (default) = the common order above **without reserved accounts**: `limits.reserved_accounts` are used only by the
+  modes whose list names them (e.g. one account for controller + merge that dev runs never spend). A provider with no
+  account in the mode's list (a limit fallback) uses its common order. Global and project layers as usual; the same
+  reference rules as the order (unknown names 400, renames and deletions followed in every layer — a mode list a
+  deletion empties raises a low `health` item `account-order-empty:<layer>:modes`, the start sweep cleans all three);
+  a mode's list may hold only accounts of its provider (`modes.<mode>.provider`, `controller.provider` for the
+  controllers; chats are not checked): a patch breaking that — also by changing the provider — is refused with 400
+  `validation_failed` `details.reason: account_provider_mismatch`. When every account of a mode is limited, that mode
+  waits or falls back per `limits.on_limit` (placement finds no account for it) while other modes keep running; the
+  placement refusal names why: `no usable claude account (design runs use only claude-b (limits.accounts.design):
+  claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
+  Limits a per-mode account list and the reserved accounts; `vibem account ls` prints `roles: …`. History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
   usage event and count ended runs; a window restarts at the first usage after it elapsed. These are **VibeMachine's
   share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
   session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization

@@ -7652,3 +7652,61 @@ test('lanes: the project header names each stream that does not run and why (VM-
   await expect(lines.nth(2)).toContainText('Main stream · idle:');
   await check(page, w, info, 'lanes-streams-status');
 });
+
+test('screen accounts: accounts per role — per-mode lists in Settings, role chips on Accounts (VM-503)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const accounts = (await api<{ items: (Item & { name: string; provider: string })[] }>(page, '/accounts')).items;
+  const claude = accounts.find((a) => a.provider === 'claude')!;
+  const codex = accounts.find((a) => a.provider === 'codex')!;
+  const setLimits = (limits: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { limits } });
+  try {
+    // An account of another provider than the mode's is refused with the reason.
+    const wrong = await setLimits({ accounts: { design: [codex.name] } });
+    expect(wrong.status()).toBe(400);
+    expect(await wrong.text()).toContain(`${codex.name} is a codex account, but design runs use claude`);
+    expect(
+      (
+        await setLimits({
+          accounts: { design: [claude.name], controller: [claude.name] },
+          reserved_accounts: [claude.name],
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${base()}/accounts`);
+    await settle(page);
+    const roles = page.getByLabel(`Roles of ${claude.name}`).filter({ visible: true });
+    await expect(roles).toBeVisible();
+    await expect(roles.getByText('reserved', { exact: true })).toBeVisible();
+    await expect(roles.getByText('design', { exact: true })).toBeVisible();
+    await expect(roles.getByText('controller', { exact: true })).toBeVisible();
+    await expect(page.getByLabel(`Roles of ${codex.name}`)).toHaveCount(0);
+    await check(page, w, info, 'accounts-roles');
+    // Settings › Limits: one account list per mode and the reserved accounts.
+    await page.goto(`${base()}/settings?section=limits`);
+    await settle(page);
+    const advanced = page.getByRole('radio', { name: 'Advanced' });
+    if (await advanced.count()) await advanced.first().click();
+    await expect(page.getByText('Accounts (design runs)').filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText('Accounts (global controller)').filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
+    await check(page, w, info, 'settings-limits-accounts-per-role');
+    // A close-up of the per-mode lists for the review.
+    const box = await page.getByText('Accounts (design runs)').filter({ visible: true }).first().boundingBox();
+    if (box) {
+      await page.screenshot({
+        path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png'),
+        clip: { x: 0, y: Math.max(0, box.y - 300), width: page.viewportSize()!.width, height: 900 },
+        fullPage: true,
+      });
+    }
+  } finally {
+    await setLimits({
+      accounts: { design: [], controller: [] },
+      reserved_accounts: [],
+    });
+  }
+  expect(w.problems).toEqual([]);
+});

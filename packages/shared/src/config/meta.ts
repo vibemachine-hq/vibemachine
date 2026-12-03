@@ -144,7 +144,7 @@ export type SettingControl =
   | { kind: 'node' }
   | { kind: 'project' }
   /** An account name; `multiple` = an ordered list. */
-  | { kind: 'account'; multiple?: boolean }
+  | { kind: 'account'; multiple?: boolean; /** What an empty list means (VM-503). */ empty?: string }
   | { kind: 'timezone' }
   /** Records and complex values. */
   | { kind: 'json' }
@@ -638,16 +638,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'The accounts {1} runs use, in this order. When it names accounts of the run’s provider, {1} runs use only ' +
         'those — e.g. a separate account for design, or a Codex account for one role (set the mode’s provider too). ' +
         'Empty = the common account order, without reserved accounts.',
-      control: { kind: 'account', multiple: true },
+      control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
       related: ['limits.account_order', 'limits.reserved_accounts'],
+    },
+    'limits.accounts.global_controller': {
+      label: 'Accounts (global controller)',
+      description:
+        'The accounts the global controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
+        'the common account order, without reserved accounts.',
+      control: { kind: 'account', multiple: true, empty: 'the common account order' },
+      effect: 'immediate',
+      related: ['limits.accounts.controller', 'limits.reserved_accounts'],
     },
     'limits.reserved_accounts': {
       label: 'Reserved accounts',
       description:
         'Accounts kept for the roles that list them under Accounts (mode runs): no other mode uses them, so e.g. ' +
         'dev runs never spend the limit of the account the controller and merge runs rely on.',
-      control: { kind: 'account', multiple: true },
+      control: { kind: 'account', multiple: true, empty: 'none reserved' },
       effect: 'immediate',
       related: ['limits.accounts.*'],
     },
