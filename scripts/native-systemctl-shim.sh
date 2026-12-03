@@ -33,12 +33,13 @@ start() {
   user="$(sed -n 's/^User=//p' "$f")"
   envf="$(sed -n 's/^EnvironmentFile=//p' "$f")"
   execs="$(sed -n 's/^ExecStart=//p' "$f")"
-  script="echo \$\$ > /tmp/$1.pid; set -a; . '$envf'; set +a; exec $execs"
+  # The pid and log files are opened by the unit's user: /tmp is sticky, so root may not reopen a user's file there.
+  rm -f "/tmp/$1.pid"
+  script="echo \$\$ > /tmp/$1.pid; set -a; . '$envf'; set +a; exec $execs >>'$(log "$1")' 2>&1"
   if [ "${user:-root}" = root ]; then
-    setsid sh -c "$script" </dev/null >>"$(log "$1")" 2>&1 &
+    setsid sh -c "$script" </dev/null >/dev/null 2>&1 &
   else
-    touch "/tmp/$1.pid" && chown "$user" "/tmp/$1.pid"
-    setsid runuser -u "$user" -- sh -c "$script" </dev/null >>"$(log "$1")" 2>&1 &
+    setsid runuser -u "$user" -- sh -c "$script" </dev/null >/dev/null 2>&1 &
   fi
   # Until the unit's process wrote its pid.
   i=0
