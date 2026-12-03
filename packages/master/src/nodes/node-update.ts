@@ -214,6 +214,11 @@ export interface NodeUpdatesDeps {
    * count as present without a registry lookup — the cluster's nodes have no Docker to build or pull them.
    */
   assumeImagesPresent?: boolean;
+  /**
+   * Test only (`VIBEM_TEST_NODE_UPDATE_MISSING_ARCH`, cluster tests, task VM-531): the images of this architecture are
+   * not assumed present — a real registry lookup, then a build (the node's fake one over its build-only connection).
+   */
+  testMissingArch?: string;
   now?: () => number;
   /** Poll interval (tests). */
   pollMs?: number;
@@ -561,7 +566,7 @@ export class NodeUpdates {
     result: NodeUpdateResult,
   ): Promise<void> {
     const what = target === 'node' ? 'node image' : 'run image';
-    if (this.deps.assumeImagesPresent) {
+    if (this.deps.assumeImagesPresent && arch !== this.deps.testMissingArch) {
       ctx.log(`TEST MODE: ${what} ${image} assumed present (VIBEM_TEST_NODE_UPDATE_IMAGES)`);
       return;
     }

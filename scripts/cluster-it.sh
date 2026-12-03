@@ -15,6 +15,9 @@
 # Node update (task VM-466): the master runs with VIBEM_TESTING=1 + VIBEM_TEST_NODE_UPDATE_IMAGES=present (the images
 # count as in the registry: no node here can build or pull them); the update scenario's node claims protocol 30
 # (VIBEM_TEST_PROTOCOL) and fakes the container swap (VIBEM_TEST_FAKE_SELF_UPDATE); the test restarts its container.
+# Build-only connection (task VM-531): VIBEM_TEST_NODE_UPDATE_MISSING_ARCH=s390x makes the images of that arch missing;
+# the scenario's node claims s390x (VIBEM_TEST_ARCH, so no other node can build them) and fakes the build
+# (VIBEM_TEST_FAKE_IMAGE_BUILD): refused for its protocol, it builds its own image over the build-only connection.
 #
 # Runtime: the nodes have no Docker. Their runs use the node's test-only replay mode (VIBEM_TESTING=1 +
 # VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl, task VM-266): each session replays a recorded Codex
@@ -174,7 +177,8 @@ fi
 id="$(docker create --name "$master" --network "$net" --label "it.cluster=vibem${suffix}" \
   --memory 384m --memory-swap 384m --pids-limit 256 "${publish[@]}" \
   -e VIBEM_ROLE=master -e VIBEM_SCHEDULER_LOCK=off -e VIBEM_LOG_LEVEL=warn \
-  -e VIBEM_NODE_LOST_AFTER_S=30 -e VIBEM_TESTING=1 -e VIBEM_TEST_NODE_UPDATE_IMAGES=present "$image")"
+  -e VIBEM_NODE_LOST_AFTER_S=30 -e VIBEM_TESTING=1 -e VIBEM_TEST_NODE_UPDATE_IMAGES=present \
+  -e VIBEM_TEST_NODE_UPDATE_MISSING_ARCH=s390x "$image")"
 docker cp - "$id:/" <"$work/overlay.tar"
 docker start "$id" >/dev/null
 

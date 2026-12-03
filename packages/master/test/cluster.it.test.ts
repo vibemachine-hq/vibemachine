@@ -753,6 +753,105 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
     },
   );
 
+  it(
+    'node update: a refused node that is the only one of its arch builds its own image over a build-only connection, then takes the offer (VM-531)',
+    { timeout: 400_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-build' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      // Protocol 30 (image builds, no current protocol), the only s390x node (the master's test knob makes s390x images
+      // missing), a fake image build and container swap.
+      const container = startNode(
+        'build',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        [
+          'VIBEM_TEST_PROTOCOL=30',
+          'VIBEM_TEST_FAKE_SELF_UPDATE=1',
+          'VIBEM_TEST_ARCH=s390x',
+          'VIBEM_TEST_FAKE_IMAGE_BUILD=1',
+          'VIBEM_NODE_DATA=/data/node',
+        ],
+      );
+      const state = (c: string) =>
+        execFileSync('docker', ['inspect', '-f', '{{.State.Status}}', c], { encoding: 'utf8' }).trim();
+      const nodeRow = async () =>
+        (await api<{ items: (NodeRow & { arch?: string })[] }>('GET', '/nodes')).body.items.find(
+          (n) => n.name === 'it-build',
+        );
+      await until(
+        async () => ((await nodeRow())?.status === 'cordoned' && state(container) === 'exited' ? true : undefined),
+        () => logs(container),
+      );
+      const reg = await api('PATCH', '/config', { registry: { url: `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100` } });
+      expect(reg.status, JSON.stringify(reg.body)).toBe(200);
+      const accepted = JSON.parse(vibem('node', 'update', 'it-build', '--json')) as { job_id: string };
+      interface JobRow {
+        status: string;
+        error: string | null;
+        result: { result: string; built: { target: string; image: string; on: string }[] } | null;
+      }
+      let jobLog = '';
+      const jobState = async () => {
+        const j = (await api<JobRow>('GET', `/jobs/${accepted.job_id}`)).body;
+        const lines = (await api<{ items: { line: string }[] }>('GET', `/jobs/${accepted.job_id}/logs?limit=200`)).body;
+        jobLog = `${JSON.stringify({ ...j, result: undefined })}\n${lines.items.map((l) => l.line).join('\n')}`;
+        return j;
+      };
+      // The image is missing and no other s390x node is connected: the job waits for the node's next hello.
+      await until(
+        async () => {
+          await jobState();
+          return /builds it itself when it connects again/.test(jobLog) ? true : undefined;
+        },
+        () => `job:\n${jobLog}`,
+      );
+      // Its restart policy would bring it back: the master holds the refused connection open for the build, then
+      // closes it with 4426 and the node stops again.
+      execFileSync('docker', ['start', container], { stdio: 'ignore' });
+      await until(
+        async () => {
+          await jobState();
+          return state(container) === 'exited' && /built its images; it reconnects for the update offer/.test(jobLog)
+            ? true
+            : undefined;
+        },
+        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
+      );
+      expect(jobLog).toMatch(/over its build-only connection/);
+      // The node's progress lines reach the job log (command.progress).
+      expect(jobLog).toMatch(/fake image build of \S+\/vibemachine:\S+-s390x/);
+      expect(logs(container)).toMatch(/building the node's update image on it first/);
+      // Next hello: the update offer (the fake swap records it), then the "updated" node on the current protocol.
+      execFileSync('docker', ['start', container], { stdio: 'ignore' });
+      await until(
+        () => (state(container) === 'exited' && /update offer: helper/.test(logs(container)) ? true : undefined),
+        () => logs(container),
+      );
+      const asked = JSON.parse(
+        execFileSync('sh', ['-c', `docker cp ${container}:/data/node/test-self-update.json - | tar -xO`], {
+          encoding: 'utf8',
+        }),
+      ) as { image: string };
+      expect(asked.image).toMatch(/\/vibemachine:[^:]+-s390x$/);
+      execFileSync('docker', ['start', container], { stdio: 'ignore' });
+      const job = await until(
+        async () => {
+          const j = await jobState();
+          return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
+        },
+        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
+        240_000,
+      );
+      expect(job.status, `${job.error ?? ''}\n${jobLog}\n${logs(container)}`).toBe('succeeded');
+      expect(job.result!.result).toBe('updated');
+      expect(job.result!.built).toContainEqual(
+        expect.objectContaining({ target: 'node', on: 'it-build', image: asked.image }),
+      );
+      expect((await nodeRow())?.status).toBe('ready');
+    },
+  );
+
   // Cordon/drain (VM-5): the node actions (POST /nodes/:id/cordon|uncordon|drain) are not served yet.
   it.todo('cordon/drain: a cordoned node takes no new runs; a drained one empties (VM-5)');
 });
