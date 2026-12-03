@@ -111,8 +111,19 @@ export function manualCommand(browserOrigin: string, created: JoinCreated) {
   ].join('\n');
 }
 
-/** A command in a code block with a Copy button (also the inbox's owner-only values, task VM-437). */
-export function CommandBlock({ text, label }: { text: string; label: string }) {
+/**
+ * A command in a code block with a Copy button (also the inbox's owner-only values, task VM-437). `wrap="words"` breaks
+ * lines at spaces only (a shell command a person reads, VM-622); the default breaks anywhere (long URLs and tokens).
+ */
+export function CommandBlock({
+  text,
+  label,
+  wrap = 'anywhere',
+}: {
+  text: string;
+  label: string;
+  wrap?: 'anywhere' | 'words';
+}) {
   const [copied, copy] = useCopied();
   const id = useId();
   return (
@@ -120,7 +131,7 @@ export function CommandBlock({ text, label }: { text: string; label: string }) {
       <pre
         id={id}
         aria-label={label}
-        className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-[#2A303A] bg-[#0B0D10] px-3 py-2.5 pr-12 font-mono text-[12px] leading-relaxed text-[#D7DBE0]"
+        className={`overflow-x-auto whitespace-pre-wrap ${wrap === 'words' ? 'break-words' : 'break-all'} rounded-md border border-[#2A303A] bg-[#0B0D10] px-3 py-2.5 pr-12 font-mono text-[12px] leading-relaxed text-[#D7DBE0]`}
       >
         {text}
       </pre>

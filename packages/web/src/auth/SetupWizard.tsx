@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
+import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
 import { CAPABILITIES, providerUrlProblem } from '../pages/settings/GitSettings.js';
 import { Logo } from '../shell/Logo.js';
 import { SecretField } from '../ui/SecretField.js';
@@ -295,15 +296,19 @@ function Stepper({ step }: { step: number }) {
   );
 }
 
+/** Where the master prints its setup code: the compose service log or the native unit's journal (VM-622). */
+export const COMPOSE_LOG_CMD = 'docker compose logs master | grep "setup code"';
+export const NATIVE_LOG_CMD = 'journalctl -u vibemachine-master | grep "setup code"';
+
 function CodeStep({ code, setCode, error }: { code: string; setCode: (v: string) => void; error: boolean }) {
   return (
     <>
       <h2 className="text-[16px] font-[650]">Enter the setup code</h2>
       <p className="text-tx2">It proves you are the one who installed this master. Find it in the master log:</p>
-      <pre className="rounded-md break-all whitespace-pre-wrap bg-[#14171C] px-3 py-2.5 font-mono text-[12px] leading-5 text-[#E7E9EC]">
-        <span className="text-[#8B94A1]">$ </span>
-        {'docker compose logs master | grep "setup code"'}
-      </pre>
+      <p className="text-[12px] text-tx3">Docker Compose install</p>
+      <CommandBlock text={COMPOSE_LOG_CMD} label="Docker Compose log command" wrap="words" />
+      <p className="text-[12px] text-tx3">Native install (systemd)</p>
+      <CommandBlock text={NATIVE_LOG_CMD} label="native install log command" wrap="words" />
       <label className="vm-label mt-2 block" htmlFor="setup-code">
         Setup code
       </label>
@@ -523,7 +528,7 @@ function GitStep({
               <input
                 type="radio"
                 name="git-provider"
-                className="mt-1"
+                className="mt-1 size-4 shrink-0 accent-[var(--ac)]"
                 checked={on}
                 onChange={() => {
                   test.reset();

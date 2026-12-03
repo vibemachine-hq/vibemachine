@@ -57,6 +57,25 @@ test('setup wizard: code → password → tools → git provider', async ({ page
   };
   await page.goto(base);
   await expect(page.getByRole('heading', { name: 'Enter the setup code' })).toBeVisible();
+  // Both installs (VM-622): the compose log and the native unit's journal; no word of a command is split across lines.
+  for (const label of ['Docker Compose log command', 'native install log command']) {
+    const block = page.getByLabel(label, { exact: true });
+    await expect(block).toContainText('grep "setup code"');
+    const split = await block.evaluate((pre) => {
+      const node = pre.firstChild!;
+      const text = node.textContent ?? '';
+      const words: string[] = [];
+      for (const m of text.matchAll(/\S+/g)) {
+        const r = document.createRange();
+        r.setStart(node, m.index);
+        r.setEnd(node, m.index + m[0].length);
+        const tops = new Set([...r.getClientRects()].map((x) => Math.round(x.top)));
+        if (tops.size > 1) words.push(m[0]);
+      }
+      return words;
+    });
+    expect(split, `${label}: words split across lines`).toEqual([]);
+  }
   await shot('setup-1-code');
   const cont = page.getByRole('button', { name: /^Continue|^Finish/ });
 

@@ -41,7 +41,10 @@ describe('setup wizard (task 379)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('Enter the setup code');
-    expect(html).toContain('docker compose logs master');
+    // Both installs: the compose service log and the native unit's journal (VM-622).
+    expect(html).toContain('docker compose logs master | grep &quot;setup code&quot;');
+    expect(html).toContain('journalctl -u vibemachine-master | grep &quot;setup code&quot;');
+    expect(html).not.toContain('break-all');
     expect(html).toContain('1 / 4');
     for (const s of ['Setup code', 'Owner password', 'Tools to preinstall', 'Git provider']) expect(html).toContain(s);
     expect(html).toContain('aria-current="step"');
