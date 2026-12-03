@@ -1,4 +1,12 @@
-import { filtersOf, routes, type JsonObject, type Node, type NodeToolChange, type PruneRequest } from '@vibem/shared';
+import {
+  TEST_NODE_RUN_LABEL,
+  filtersOf,
+  routes,
+  type JsonObject,
+  type Node,
+  type NodeToolChange,
+  type PruneRequest,
+} from '@vibem/shared';
 import { createReadStream } from 'node:fs';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
@@ -296,6 +304,10 @@ export function registerNodeRoutes(
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
   registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {
     const node = nodes.load(params.id);
+    // A run removes only the node its own test machine joined as (task VM-535).
+    if (principal?.grant.kind === 'run' && node.labels[TEST_NODE_RUN_LABEL] !== principal.grant.run) {
+      throw new HttpError(403, 'forbidden', 'a run can only remove the node of its own test machine');
+    }
     const active = deps.repos.runs
       .list({ node_id: node.id })
       .filter((r) => !ENDED_RUN_STATUSES.has(r.status) && r.status !== 'idle');

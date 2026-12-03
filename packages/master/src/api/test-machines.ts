@@ -34,6 +34,10 @@ export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDe
     ownRun(principal, params.id);
     return tms.execLog(tms.run(params.id), params.tm, params.job, query.after ?? 0);
   });
+  registerRoute(api, routes.bootstrapTestMachine, deps, ({ params, principal, request }) => {
+    ownRun(principal, params.id);
+    return tms.bootstrap(tms.run(params.id), params.tm, actorOf(principal), request.headers.host);
+  });
   registerRoute(api, routes.removeTestMachine, deps, ({ params, principal }) => {
     ownRun(principal, params.id);
     return tms.remove(tms.run(params.id), params.tm, actorOf(principal));

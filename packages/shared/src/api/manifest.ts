@@ -301,6 +301,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   createTestMachine: { operationId: 'createTestMachine', method: 'POST', path: '/runs/:id/test-machines', body: true },
   execTestMachine: { operationId: 'execTestMachine', method: 'POST', path: '/runs/:id/test-machines/:tm/exec', body: true },
   getTestMachineExec: { operationId: 'getTestMachineExec', method: 'GET', path: '/runs/:id/test-machines/:tm/exec/:job', body: false },
+  bootstrapTestMachine: { operationId: 'bootstrapTestMachine', method: 'POST', path: '/runs/:id/test-machines/:tm/bootstrap', body: false },
   removeTestMachine: { operationId: 'removeTestMachine', method: 'DELETE', path: '/runs/:id/test-machines/:tm', body: false },
   execNode: { operationId: 'execNode', method: 'POST', path: '/nodes/:id/exec', body: true },
   addNodeMount: { operationId: 'addNodeMount', method: 'POST', path: '/nodes/:id/mounts', body: true },

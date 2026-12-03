@@ -252,10 +252,15 @@ export class ProvisionSessionService {
     return this.opts.repos.nodes.getByName(r.node_name)?.id ?? null;
   }
 
-  /** Starts a session on a probe (one active session per probe) and opens the probe for its commands. */
-  create(probeId: string, actor: string): ProvisionSession {
+  /**
+   * Starts a session on a probe (one active session per probe) and opens the probe for its commands. A run token only
+   * reaches a probe in its own test machine (task VM-535; others do not exist for it): the session is then the run's,
+   * without an agent.
+   */
+  create(probeId: string, actor: string, grant?: Grant | null): ProvisionSession {
     const probe = this.probe(probeId);
     if (!probe) throw HttpError.notFound('probe not found');
+    if (grant?.kind === 'run' && probe.test_machine?.run_id !== grant.run) throw HttpError.notFound('probe not found');
     const busy = this.opts.repos.provisionSessions.list().find((s) => s.probe_id === probeId && !ended(s));
     if (busy) {
       throw new HttpError(409, 'conflict', `probe "${probe.name}" already has provisioning session ${busy.id}`, {
@@ -263,7 +268,16 @@ export class ProvisionSessionService {
         provision_id: busy.id,
       });
     }
-    const r = this.opts.repos.provisionSessions.create({ probe_id: probeId, created_by: actor });
+    const r = this.opts.repos.provisionSessions.create({
+      probe_id: probeId,
+      created_by: actor,
+      ...(probe.test_machine
+        ? {
+            test_machine_id: probe.test_machine.id,
+            ...(grant?.kind === 'run' ? { run_id: grant.run } : {}),
+          }
+        : {}),
+    });
     // Its claims are checked against what its commands show (task VM-295).
     this.evidence.set(r.id, '');
     this.opts.probes.openSession(probeId, r.id, actor);
@@ -364,7 +378,8 @@ export class ProvisionSessionService {
     this.executing(r);
     if (!this.opts.joinTokens) throw new HttpError(503, 'unavailable', 'this master cannot issue node join tokens');
     const probe = this.probe(r.probe_id);
-    const nodeName = name ?? nodeNameOf(probe?.name ?? probe?.hostname ?? 'node');
+    const nodeName =
+      name ?? (r.test_machine_id ? `tm-${r.test_machine_id}` : nodeNameOf(probe?.name ?? probe?.hostname ?? 'node'));
     const taken = this.opts.repos.nodes.getByName(nodeName);
     if (taken) {
       throw new HttpError(409, 'conflict', `a node named ${nodeName} exists already: pick another name`, {
@@ -455,31 +470,34 @@ export class ProvisionSessionService {
     const probeName = this.shown(r).probe_name;
     const dangerous = fresh.filter((s) => s.danger.length > 0).length;
     // The owner approves from the inbox (and notifications); dangerous steps are approved one by one in the UI/CLI.
-    const item = this.opts.inbox?.raiseConfirmation({
-      projectId: null,
-      title: `Approve the ${kept.length ? 'revised ' : ''}provisioning plan for "${probeName}"`,
-      context: [
-        plan.summary,
-        '',
-        ...(kept.length
-          ? [
-              `Revised plan: ${kept.map((s) => s.id).join(', ')} stay ${kept.length === 1 ? 'as it is' : 'as they are'} (done or skipped); approve the new steps.`,
-              '',
-            ]
-          : []),
-        ...fresh.map(
-          (s) =>
-            `${s.id}. ${s.title}${s.danger.length ? ` [${s.danger.join(', ')} — needs its own approval]` : ''}\n   why: ${s.why}\n   changes: ${s.changes}`,
-        ),
-        '',
-        dangerous
-          ? `Approve here approves the plan without its ${dangerous} dangerous step(s); approve those on the session page or with \`vibem provision approve ${r.id} --step <id>\`. Reject with a note to have it revised.`
-          : 'Approve to let the agent execute it; reject with a note to have it revised.',
-        // Questions the agent asks are answered in its session (task VM-202).
-        `Questions from the agent: answer them in the message box on its session page (Nodes › Machines being added › ${probeName})${r.run_id ? ` or with \`vibem run say ${r.run_id} "<answer>"\`` : ''}.`,
-      ].join('\n'),
-      actor,
-    });
+    // A run's test machine approves itself (task VM-535): no owner item.
+    const item = r.test_machine_id
+      ? undefined
+      : this.opts.inbox?.raiseConfirmation({
+          projectId: null,
+          title: `Approve the ${kept.length ? 'revised ' : ''}provisioning plan for "${probeName}"`,
+          context: [
+            plan.summary,
+            '',
+            ...(kept.length
+              ? [
+                  `Revised plan: ${kept.map((s) => s.id).join(', ')} stay ${kept.length === 1 ? 'as it is' : 'as they are'} (done or skipped); approve the new steps.`,
+                  '',
+                ]
+              : []),
+            ...fresh.map(
+              (s) =>
+                `${s.id}. ${s.title}${s.danger.length ? ` [${s.danger.join(', ')} — needs its own approval]` : ''}\n   why: ${s.why}\n   changes: ${s.changes}`,
+            ),
+            '',
+            dangerous
+              ? `Approve here approves the plan without its ${dangerous} dangerous step(s); approve those on the session page or with \`vibem provision approve ${r.id} --step <id>\`. Reject with a note to have it revised.`
+              : 'Approve to let the agent execute it; reject with a note to have it revised.',
+            // Questions the agent asks are answered in its session (task VM-202).
+            `Questions from the agent: answer them in the message box on its session page (Nodes › Machines being added › ${probeName})${r.run_id ? ` or with \`vibem run say ${r.run_id} "<answer>"\`` : ''}.`,
+          ].join('\n'),
+          actor,
+        });
     const next = this.update(r, { plan, status: 'awaiting_approval', inbox_id: item?.id ?? null });
     this.publish(
       'plan',
@@ -495,8 +513,16 @@ export class ProvisionSessionService {
    * The owner approves the plan (first call; the session starts executing) and, by id, dangerous steps — also later,
    * while it executes. Steps without danger are covered by the plan approval.
    */
-  approve(id: string, body: ProvisionApprove, actor: string): ProvisionSession {
-    const r = this.active(id);
+  approve(id: string, body: ProvisionApprove, actor: string, grant?: Grant | null): ProvisionSession {
+    const r = this.active(id, grant);
+    const self = grant?.kind === 'run';
+    if (self && !r.test_machine_id) {
+      throw new HttpError(403, 'forbidden', 'only the owner approves a provisioning plan', { reason: 'owner_only' });
+    }
+    // A run approving its own test machine's plan approves every step, the dangerous ones too: a throwaway box.
+    if (self)
+      body = { steps: (r.plan?.steps ?? []).filter((x) => x.danger.length && x.status === 'pending').map((x) => x.id) };
+    if (self) actor = `${actor} (test machine)`;
     const plan = r.plan;
     if (!plan || (r.status !== 'awaiting_approval' && r.status !== 'executing' && r.status !== 'joining')) {
       throw new HttpError(409, 'conflict', 'there is no plan waiting for approval', { reason: r.status });
@@ -522,7 +548,7 @@ export class ProvisionSessionService {
       rejection: null,
     });
     const dangerous = [...listed].filter((sid) => plan.steps.find((s) => s.id === sid)?.danger.length);
-    if (first || dangerous.length) {
+    if ((first || dangerous.length) && !r.test_machine_id) {
       const pending = steps.filter((s) => s.status === 'pending').map((s) => s.id);
       this.wakeAgent(
         next,
@@ -550,8 +576,11 @@ export class ProvisionSessionService {
    * e.g. the node container crash-looped after the step was marked done): it goes back to `approved` (a dangerous
    * step's approval is this call) and the agent is told to run it again.
    */
-  retryStep(id: string, stepId: string, actor: string): ProvisionSession {
-    const r = this.active(id);
+  retryStep(id: string, stepId: string, actor: string, grant?: Grant | null): ProvisionSession {
+    const r = this.active(id, grant);
+    if (grant?.kind === 'run' && !r.test_machine_id) {
+      throw new HttpError(403, 'forbidden', 'only the owner retries a provisioning step', { reason: 'owner_only' });
+    }
     const plan = this.executing(r);
     const at = this.iso();
     let was: string = 'failed';
@@ -573,16 +602,17 @@ export class ProvisionSessionService {
       retry: true,
       ...(reopened ? { reopened: true } : {}),
     });
-    this.wakeAgent(
-      saved,
-      (reopened
-        ? `The owner reopened step ${step.id} ("${step.title}") of provisioning session ${r.id}: it was done, but ` +
-          'it does not work yet. Find out why'
-        : `The owner approved retrying step ${step.id} ("${step.title}") of provisioning session ${r.id}` +
-          `${step.note ? ` (it failed: ${step.note.slice(0, 300)})` : ''}. Fix what made it fail`) +
-        `, then run it again (\`vibem provision step ${r.id} ${step.id} running\` → the commands → \`done\`/\`failed\`), ` +
-        'and go on with the plan.',
-    );
+    if (!r.test_machine_id)
+      this.wakeAgent(
+        saved,
+        (reopened
+          ? `The owner reopened step ${step.id} ("${step.title}") of provisioning session ${r.id}: it was done, but ` +
+            'it does not work yet. Find out why'
+          : `The owner approved retrying step ${step.id} ("${step.title}") of provisioning session ${r.id}` +
+            `${step.note ? ` (it failed: ${step.note.slice(0, 300)})` : ''}. Fix what made it fail`) +
+          `, then run it again (\`vibem provision step ${r.id} ${step.id} running\` → the commands → \`done\`/\`failed\`), ` +
+          'and go on with the plan.',
+      );
     return this.shown(saved);
   }
 
@@ -924,7 +954,8 @@ export class ProvisionSessionService {
       r = this.update(this.opts.repos.provisionSessions.get(id)!, { smoke });
       this.publish('smoke', r, 'system', `smoke test of node "${name}": ${smoke.status}`, { smoke: smoke.status });
 
-      if (this.opts.saveRecipe && r.plan) {
+      // Test machines leave no recipe (task VM-535): they are thrown away.
+      if (this.opts.saveRecipe && r.plan && !r.test_machine_id) {
         try {
           recipeId = await this.opts.saveRecipe({
             name: `node-recipe-${nodeNameOf(name)}`,
@@ -964,6 +995,8 @@ export class ProvisionSessionService {
       .filter(Boolean)
       .join('\n');
     r = this.update(r, { report: r.report ? `${r.report}\n\n${summary}` : summary });
+    // A run's test machine: the run's activity has the result (events above), the owner gets no item (task VM-535).
+    if (r.test_machine_id) return;
     const title = `Node "${name}" provisioned — smoke test ${smoke.status}`;
     const item = this.opts.repos.inbox.create({
       project_id: null,
@@ -1092,8 +1125,34 @@ export class ProvisionSessionService {
     return { ok: true, sessions_deleted: sessions.length, rollback, uninstalled };
   }
 
-  cancel(id: string, actor: string): ProvisionSession {
-    const r = this.active(id);
+  /**
+   * A run's test machine was removed (task VM-535): its probes go (sessions cancelled and deleted, probe revoked and
+   * deleted) and so do sessions left without a probe. Returns the node ids the sessions joined (the caller removes
+   * them).
+   */
+  async removeTestMachine(tmId: string, actor: string): Promise<string[]> {
+    const nodes = new Set<string>();
+    for (const s of this.opts.repos.provisionSessions.list()) {
+      if (s.test_machine_id !== tmId) continue;
+      const node = s.node_id ?? this.joinedNode(s);
+      if (node) nodes.add(node);
+    }
+    for (const p of this.opts.repos.probes.list()) {
+      if (p.test_machine_id === tmId) await this.removeMachine(p.id, actor).catch(() => undefined);
+    }
+    for (const s of this.opts.repos.provisionSessions.list()) {
+      if (s.test_machine_id !== tmId) continue;
+      if (!ended(s)) this.cancel(s.id, actor);
+      this.opts.repos.provisionSessions.delete(s.id);
+    }
+    return [...nodes];
+  }
+
+  cancel(id: string, actor: string, grant?: Grant | null): ProvisionSession {
+    const r = this.active(id, grant);
+    if (grant?.kind === 'run' && !r.test_machine_id) {
+      throw new HttpError(403, 'forbidden', 'only the owner cancels a provisioning session', { reason: 'owner_only' });
+    }
     this.closeItem(r, actor);
     const next = this.update(r, { status: 'cancelled', ended_at: this.iso() });
     this.opts.probes.closeSession(r.probe_id, r.id, actor);

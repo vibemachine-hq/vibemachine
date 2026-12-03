@@ -19,6 +19,19 @@ import { Job, JobLogLine } from './job.js';
 import { named } from './registry.js';
 import { Timestamp, Ulid } from './common.js';
 
+/**
+ * A node that joined from a run's test machine (task VM-535): its labels name the machine and the run, its taint keeps
+ * every run off it (placement refuses it even when a run requires the label).
+ */
+export const TEST_NODE_LABEL = 'vibem.test-machine';
+export const TEST_NODE_RUN_LABEL = 'vibem.test-run';
+export const TEST_NODE_TAINT = 'vibem.test-machine:NoSchedule';
+
+/** Whether a node is a run's test node (task VM-535). */
+export function isTestNode(node: { labels?: Readonly<Record<string, string>> | null }): boolean {
+  return Boolean(node.labels?.[TEST_NODE_LABEL]);
+}
+
 /** Job kind of a script in a test machine (its log is the script's output, like `node.exec`). */
 export const TEST_MACHINE_EXEC_JOB = 'test_machine.exec';
 

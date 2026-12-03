@@ -25,6 +25,7 @@ import {
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
+import { ProvisionTokenCreated } from '../schemas/token.js';
 import {
   TestMachine,
   TestMachineCreate,
@@ -3441,6 +3442,19 @@ export const routes = defineRoutes({
     query: TestMachineExecLogQuery,
     response: TestMachineExecLog,
   },
+  bootstrapTestMachine: {
+    method: 'POST',
+    path: '/runs/:id/test-machines/:tm/bootstrap',
+    summary:
+      "A one-time bootstrap line bound to the run's own test machine (task VM-535): run it inside the machine (vibem " +
+      "test-machine exec); its probe is then the run's to provision itself (sessions without an agent, self-approved " +
+      'plan, join token, finish); the node it joins as is tainted vibem.test-machine. Run tokens: their own run',
+    tags: ['runs'],
+    scopes: [O, R],
+    params: TestMachineParams,
+    response: ProvisionTokenCreated,
+    status: 201,
+  },
   removeTestMachine: {
     method: 'DELETE',
     path: '/runs/:id/test-machines/:tm',
@@ -3486,7 +3500,7 @@ export const routes = defineRoutes({
       'Remove a joined node (task VM-274): its token is revoked and its record deleted; the machine keeps its data, ' +
       'unless `wipe` (task VM-275): the node then stops its runs, deletes its data dir and removes its own container',
     tags: ['nodes'],
-    scopes: [O, CG],
+    scopes: [O, CG, R],
     destructive: true,
     params: NodeParams,
     query: z.object({ wipe: QueryFlag.optional() }),
@@ -3610,7 +3624,7 @@ export const routes = defineRoutes({
     path: '/provisions',
     summary: 'Start a provisioning session on a probe (SPEC §17.36, task 509): opens the probe for its root commands',
     tags: ['nodes'],
-    scopes: [O],
+    scopes: [O, R],
     body: ProvisionSessionCreate,
     response: ProvisionSession,
     status: 201,
@@ -3648,7 +3662,7 @@ export const routes = defineRoutes({
     path: '/provisions/:id/approve',
     summary: 'Owner approves the plan and, by id, the dangerous steps (network/disk/kernel need their own approval)',
     tags: ['nodes'],
-    scopes: [O],
+    scopes: [O, R],
     params: IdParams,
     body: ProvisionApprove,
     response: ProvisionSession,
@@ -3669,7 +3683,7 @@ export const routes = defineRoutes({
     summary:
       'Owner approves running a failed step again, or reopens a done one (VM-294); the agent is told to run it again (VM-204)',
     tags: ['nodes'],
-    scopes: [O],
+    scopes: [O, R],
     params: z.object({ id: Ulid, step: z.string().max(20) }),
     response: ProvisionSession,
   },
@@ -3731,7 +3745,7 @@ export const routes = defineRoutes({
     path: '/provisions/:id/cancel',
     summary: 'Owner cancels the session (the probe stops accepting its commands)',
     tags: ['nodes'],
-    scopes: [O],
+    scopes: [O, R],
     params: IdParams,
     response: ProvisionSession,
   },

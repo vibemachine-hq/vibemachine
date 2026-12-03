@@ -858,6 +858,11 @@ export class NodeService {
 
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
   loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
+  /**
+   * Labels and taints a joining node gets from the join token it used (task VM-535: a run's test machine joins with
+   * `vibem.test-machine` labels and taint); null = none. Set by the app.
+   */
+  joinDecorator?: (joinTokenId: string) => { labels: Record<string, string>; taints: string[] } | null;
   /** Called after a node's `welcome` (tool preinstall, task 266; set by the app). */
   onConnected?: (nodeId: string) => void;
   /**
@@ -2008,6 +2013,7 @@ export class NodeService {
       // Single use: a replayed join token fails.
       this.repos.apiTokens.delete(granted.token.id);
       // A node renamed on the master still joins under the name in its own config (task VM-102): same node.
+      const decor = this.joinDecorator?.(granted.token.id) ?? null;
       const existing = this.repos.nodes.getByName(name) ?? this.byFormerName(name);
       let node: Node;
       if (existing) {
@@ -2017,6 +2023,13 @@ export class NodeService {
           existing;
       } else {
         node = this.repos.nodes.create({ name, arch: normalArch(hello.arch), vibem_version: hello.vibem_version });
+      }
+      if (decor) {
+        node =
+          this.repos.nodes.update(node.id, {
+            labels: { ...node.labels, ...decor.labels },
+            taints: [...new Set([...node.taints, ...decor.taints])],
+          }) ?? node;
       }
       const token = this.opts.tokens.create({ name: `node ${name}`, scope: `node:${node.id}` });
       return { node, token: token.secret, rejoined: existing !== undefined };

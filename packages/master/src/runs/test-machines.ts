@@ -40,6 +40,7 @@ import {
   type TestMachineExecRequest,
   type TestMachineList,
   type TestMachineRemoved,
+  type ProvisionTokenCreated,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -68,6 +69,10 @@ export interface TestMachinesDeps {
   redact?: (text: string) => string;
   now?: () => number;
   log?: (msg: string) => void;
+  /** A provisioning token bound to the machine (task VM-535); absent = no autonomous provisioning on this master. */
+  bootstrap?: (tm: { run_id: string; id: string }, actor: string, host: string | undefined) => ProvisionTokenCreated;
+  /** After a machine was removed (any reason): its probe, sessions and test node go too (task VM-535). */
+  onRemoved?: (tm: { run_id: string; id: string }, actor: string) => Promise<void>;
 }
 
 /** Keeps the last `max` characters of a stream. */
@@ -405,6 +410,11 @@ export class TestMachines {
     why: string,
   ): void {
     for (const tm of removed.removed) {
+      void this.deps
+        .onRemoved?.({ run_id: tm.run_id, id: tm.id }, actor)
+        .catch((err: unknown) =>
+          this.deps.log?.(`cleanup after test machine ${tm.id}: ${err instanceof Error ? err.message : err}`),
+        );
       this.deps.events?.publish({
         type: 'test_machine.removed',
         actor,
@@ -422,6 +432,30 @@ export class TestMachines {
         },
       });
     }
+  }
+
+  /**
+   * `POST /runs/:id/test-machines/:tm/bootstrap` (task VM-535): a one-time bootstrap line bound to the machine; the
+   * probe it installs is the run's to provision.
+   */
+  async bootstrap(run: Run, tmId: string, actor: string, host: string | undefined): Promise<ProvisionTokenCreated> {
+    if (!this.deps.bootstrap) throw new HttpError(503, 'unavailable', 'this master has no autonomous provisioning');
+    if (!ACTIVE.has(run.status)) {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}`, { reason: 'run_not_active' });
+    }
+    const tm = await this.find(run, tmId);
+    this.gate(run, this.deps.nodes.load(tm.node_id));
+    const created = this.deps.bootstrap({ run_id: run.id, id: tm.id }, actor, host);
+    this.deps.events?.publish({
+      type: 'test_machine.bootstrap',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      node_id: tm.node_id,
+      summary: `bootstrap line for test machine ${tm.id} (expires ${created.expires_at})`,
+      data: { id: tm.id, run_id: run.id, provision_token_id: created.id },
+    });
+    return created;
   }
 
   /** `DELETE /runs/:id/test-machines/:tm`: its container and its Docker volume, nothing else. */

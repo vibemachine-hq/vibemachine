@@ -92,6 +92,7 @@ export class ProbeService {
       sessions: [...(this.sessions.get(r.id) ?? [])],
       created_at: r.created_at,
       last_seen_at: r.last_seen_at,
+      test_machine: r.test_run_id && r.test_machine_id ? { run_id: r.test_run_id, id: r.test_machine_id } : null,
     };
   }
 
@@ -112,6 +113,9 @@ export class ProbeService {
       version: req.hello.version,
       hash: hashOf(secret),
       provision_token_id: token.id,
+      // A token bound to a run's test machine binds its probe (task VM-535).
+      test_run_id: token.test_run_id,
+      test_machine_id: token.test_machine_id,
     });
     this.audit(
       'probe.registered',

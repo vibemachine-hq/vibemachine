@@ -138,6 +138,28 @@ export const testMachineCommands: readonly Command[] = [
     },
   },
   {
+    path: ['test-machine', 'bootstrap'],
+    summary:
+      'a one-time bootstrap line bound to this run\'s test machine: run it inside the machine (it installs the ' +
+      'provisioning probe), then drive the probe with vibem provision start <probe> --no-agent, plan, approve, ' +
+      'join-token, exec, finish — the run approves its own test machine; the node it joins as takes no runs',
+    args: [{ name: 'id', required: true }],
+    options: { run: runOpt },
+    async run(ctx) {
+      const tm = ctx.arg('id') as string;
+      const created = await ctx.call('bootstrapTestMachine', { params: { id: runOf(ctx), tm } });
+      const url =
+        created.bootstrap_url ??
+        `${new URL(ctx.settings.api).origin.replace(/^https:/i, 'http:')}${created.bootstrap_path}`;
+      ctx.print(created, () => [
+        line(created.id, `"${created.name}" expires ${created.expires_at}`),
+        `curl -fsSL ${url} | sh`,
+        `in the machine: vibem test-machine exec ${tm} -- 'curl -fsSL ${url} | sh'`,
+        ...(created.bootstrap_warning ? [`note: ${created.bootstrap_warning}`] : []),
+      ]);
+    },
+  },
+  {
     path: ['test-machine', 'rm'],
     summary: 'remove a test machine: its container and its Docker volume, nothing else',
     args: [{ name: 'id', required: true }],

@@ -22,7 +22,7 @@
  * `preferred_projects` adds +8 for runs of those projects. A run with full machine access (task VM-36) only goes to a
  * node with `runtime.allow_full_access`.
  */
-import { inWorkWindows, nodeSetting, type Node, type NodeRunMode, type Run } from '@vibem/shared';
+import { inWorkWindows, isTestNode, nodeSetting, type Node, type NodeRunMode, type Run } from '@vibem/shared';
 
 export interface PlacementCandidate {
   node: Node;
@@ -126,6 +126,11 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
         refuse(open === false ? `outside its work windows (${node.work_windows.join(', ')})` : open);
         continue;
       }
+    }
+    // A run's test machine joined as a node (task VM-535) takes no runs at all, whatever a run requires.
+    if (isTestNode(node)) {
+      refuse("a run's test machine (taint vibem.test-machine)");
+      continue;
     }
     if (!(hb?.runtimes ?? ['docker']).includes(input.runtime)) {
       refuse(`no ${input.runtime} runtime`);
