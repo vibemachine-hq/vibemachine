@@ -35,6 +35,7 @@ import { describeCommand } from './probes.js';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
+  NodePreviousExit,
   MasterToNodeMessage,
   NodeAttachment,
   NodeAccountLoginDoneMessage,
@@ -377,7 +378,7 @@ export class NodeService {
         /** `run.salvaged` (protocol 28, task VM-155): a restarted node saved a lost run's work. */
         salvaged?(nodeId: string, msg: NodeRunSalvagedMessage): void;
         /** The node's live sessions at (re)connect: its other active runs are lost (task 269). */
-        lost(nodeId: string, activeRuns: readonly string[]): void;
+        lost(nodeId: string, activeRuns: readonly string[], previousExit?: NodePreviousExit): void;
         /** The node has been unreachable past {@link NODE_LOST_AFTER_MS}: its active runs are lost (task VM-4). */
         unreachable?(node: Node, minutes: number): void;
       }
@@ -2394,7 +2395,7 @@ export class NodeService {
         protocolFixed ? `node ${node.name} is back: protocol ${hello.proto}` : `node ${node.name} is back`,
       );
     }
-    if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs);
+    if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs, hello.previous_exit);
     // A (re)connecting node lost the connection its pending logins would report over; a restarted node also removed
     // their containers (task 285). Report them failed; a login that still completes reports ok afterwards.
     for (const accountId of this.pendingLogins.get(nodeId) ?? []) {

@@ -24,7 +24,14 @@ import {
   type Repo,
   type Task,
 } from '@vibem/shared';
-import type { GitProvider, RunControlAction, RunControlState, RunPushRepoResult, RunSkill } from '@vibem/shared';
+import type {
+  GitProvider,
+  NodePreviousExit,
+  RunControlAction,
+  RunControlState,
+  RunPushRepoResult,
+  RunSkill,
+} from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
@@ -615,7 +622,9 @@ export class NodeRunDispatcher implements RunDispatcher {
    * The node (re)connected and reported its live sessions: every other `starting`/`running` run placed on it ended
    * with the node (restart, crash) and is `lost` (SPEC §8: recovery requeues them in M3/M7).
    */
-  onNodeSessions(nodeId: string, activeRuns: readonly string[]): void {
+  onNodeSessions(nodeId: string, activeRuns: readonly string[], previousExit?: NodePreviousExit): void {
+    // Why the node restarted, when it knows (task VM-528): crash with its error, or killed (OOM, Docker/host restart).
+    const why = previousExit ? ` (${previousExit.detail.slice(0, 500)})` : '';
     const live = new Set(activeRuns);
     // Sessions the master gave up while the node was away (lost after the grace, task VM-4; or stopped meanwhile):
     // their tasks may already continue elsewhere, so the node stops them instead of letting two runs work one task.
@@ -638,7 +647,7 @@ export class NodeRunDispatcher implements RunDispatcher {
           this.opts.runs.idle(run, 'the node restarted; the next message resumes the session', 'system');
           continue;
         }
-        this.opts.runs.end(run, 'lost', 'the node restarted; the session is gone', 'system');
+        this.opts.runs.end(run, 'lost', `the node restarted${why}; the session is gone`, 'system');
       }
     }
   }

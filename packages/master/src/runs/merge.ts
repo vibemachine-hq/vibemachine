@@ -26,7 +26,7 @@ export const MERGE_RULES_DEFAULT = `# Merge rules of this project
 `;
 
 /** Title of the merge task of a conflicting branch; {@link MERGE_TASK_TITLE} parses it back. */
-const mergeTaskTitle = (branch: string, base: string, repo: string) => `Merge ${branch} into ${base} (${repo})`;
+export const mergeTaskTitle = (branch: string, base: string, repo: string) => `Merge ${branch} into ${base} (${repo})`;
 const MERGE_TASK_TITLE = /^Merge (\S+) into (\S+) \(([^()]+)\)$/;
 /** Merge tasks whose conflicting branch is still cleaned up after a successful merge (task 300). */
 const CLEANUP_WINDOW_MS = 14 * 24 * 3600_000;

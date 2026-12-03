@@ -265,7 +265,17 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   is removed as before. On `run.salvaged` the master revokes the salvage tokens, puts a note on top of the handoff of
   the run's open tasks (the branch to continue from; the lost run already released them to `ready`, task VM-128),
   raises one `node` inbox item listing the run, tasks, repos, branch and commits (scripted, no LLM) and records event
-  `run.salvaged`. The salvaged branch is not merged automatically.
+  `run.salvaged`. The salvaged branch is not merged automatically: **VM-528** a salvaged branch with commits becomes a
+  **merge task** (`Merge <branch> into <merge_to> (<repo>)`, type `merge`, priority 0, labels `merge`, `salvage`; one
+  open task per branch, the same title as a conflict's merge task so the conflict-branch cleanup settles it), and the
+  run's tasks already in `review` get a dependency on it — a test run verifies them only once the merge task reached
+  `review`/`done`; the inbox item names the merge task. **Restart cause (VM-528):** the node keeps a marker
+  (`<data>/process/running.json`) while it runs and records an uncaught exception / unhandled rejection
+  (`crash.json`) before the process dies; at the next start a crash record means `crash`, a marker without one means
+  `killed` (no clean stop: an OOM kill of the node agent — its cgroup memory limit is named —, a Docker/host restart, a
+  power loss). The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
+  the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
+  process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running.
 - **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
   minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
   (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and

@@ -1656,6 +1656,8 @@ export async function buildApp({
         issue: (projectId, slug, repos, tokenName) => runDispatcher.terminalGitEnv(projectId, slug, repos, tokenName),
         revoke: (slug, tokenName) => runDispatcher.revokeTerminalGit(slug, tokenName),
       },
+      // A salvaged branch becomes a merge task (VM-528).
+      tasks: new TaskService({ db: db!, ...(bus ? { events: bus } : {}) }),
       ...(bus ? { events: bus } : {}),
       now,
       log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -1664,7 +1666,7 @@ export async function buildApp({
       status: (nodeId, msg) => runDispatcher.onStatus(nodeId, msg),
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
       step: (nodeId, msg) => runDispatcher.onStep(nodeId, msg),
-      lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
+      lost: (nodeId, active, previousExit) => runDispatcher.onNodeSessions(nodeId, active, previousExit),
       salvaged: (nodeId, msg) => runSalvage?.onSalvaged(nodeId, msg),
       unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
     };

@@ -2315,3 +2315,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   a continuation process with `--resume <session id>` and the queued messages as stdin before post-run. Steer is
   refused only once post-run began (409 `post_run`); steers left queued at a stop/failure are reported as owner events
   `steer_not_delivered`. The hold cap itself is unchanged. SPEC §17.29.
+- **2026-12-03 — Salvaged branches become merge tasks; nodes record why they restarted (task VM-528).** The
+  2026-12-02 21:55Z steamdeck incident was a real restart of the node process (salvage only runs at a node start), not
+  a misjudged reconnect; its log and container state were gone by the next update, so the cause (likely an OOM kill of
+  the 256 MB node agent or an unhandled rejection, which kills Node 22) could not be confirmed. Nodes now record the
+  cause (crash record / marker without a clean stop) and send it in the first hello; lost runs name it. A salvaged
+  branch is no longer left to the next run: it becomes a merge task like a conflict, and the run's tasks in review
+  depend on it, so no test run verifies code that is in no merge branch. SPEC §3.3.

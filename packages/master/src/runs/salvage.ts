@@ -11,7 +11,9 @@
 import type { JsonObject, NodeRunSalvagedMessage, NodeRunStartMessage, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import type { TaskService } from '../tasks/service.js';
 import { runGitTokenNames, runStartRepo } from './dispatch.js';
+import { mergeTaskTitle } from './merge.js';
 import { runLabel } from './service.js';
 
 /** How long after a run was lost its node may still salvage it. */
@@ -35,6 +37,11 @@ export interface RunSalvageOptions {
     ): Promise<Record<string, string> | null>;
     revoke(slug: string, tokenName: string): Promise<void>;
   };
+  /**
+   * Creates the merge task of a salvaged branch (VM-528); without it the salvaged branch only gets the inbox item and
+   * the handoff notes.
+   */
+  tasks?: Pick<TaskService, 'create'>;
   events?: Pick<EventBus, 'publish'>;
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -149,6 +156,7 @@ export class RunSalvage {
       const handoff = [note, task.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, HANDOFF_MAX);
       this.opts.repos.tasks.update(task.id, { handoff });
     }
+    const merges = this.mergeTasks(run, msg, tasks);
     const lines = [
       `Run ${run.id} (${run.mode}) was lost when its node restarted; the node saved its work and pushed it:`,
       ...msg.pushed.flatMap((p) => [
@@ -159,7 +167,9 @@ export class RunSalvage {
       tasks.length
         ? `Tasks: ${tasks.map((t) => `${t.key} ${t.title} (${t.status})`).join('; ')}. Open ones got a handoff note pointing at the branch; the next run continues from it.`
         : 'The run had no tasks.',
-      'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.',
+      merges.length
+        ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.`
+        : 'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.',
       ...(msg.errors.length ? ['Not saved:', ...msg.errors.map((e) => `- ${e}`)] : []),
     ];
     const title = `Work of lost ${runLabel(run)} saved on ${msg.pushed.map((p) => p.branch)[0]}`.slice(0, 200);
@@ -185,7 +195,86 @@ export class RunSalvage {
       run_id: run.id,
       node_id: nodeId,
       summary: `${runLabel(run)}: work saved after a node restart: ${saved.join(', ')}${project ? ` (${project.slug})` : ''}`,
-      data: { pushed: msg.pushed, errors: msg.errors, inbox_id: item.id } as unknown as JsonObject,
+      data: {
+        pushed: msg.pushed,
+        errors: msg.errors,
+        inbox_id: item.id,
+        ...(merges.length ? { merge_tasks: merges.map((m) => m.key) } : {}),
+      } as unknown as JsonObject,
     });
+  }
+
+  /**
+   * One merge task per salvaged branch with commits (VM-528): the work of a lost run is otherwise in no merge branch
+   * while its tasks that reached `review` before the node restarted wait for a test run that cannot see their code.
+   * Same title as a conflict's merge task (one open task per branch; the conflict-branch cleanup settles it once
+   * `merge_to` contains the branch). The run's tasks in `review` get a dependency on it, so a test run verifies them
+   * only after the merge (dependencies in `review` or `done` count).
+   */
+  private mergeTasks(
+    run: Run,
+    msg: NodeRunSalvagedMessage,
+    tasks: readonly { key: string; title: string; status: string }[],
+  ): { key: string; id: string }[] {
+    const create = this.opts.tasks?.create.bind(this.opts.tasks);
+    if (!create) return [];
+    const { repos } = this.opts;
+    const out: { key: string; id: string }[] = [];
+    for (const p of msg.pushed) {
+      const repo = repos.repos.list(run.project_id).find((r) => r.name === p.repo);
+      if (!repo || repo.readonly || repo.role === 'reference' || p.commits.length === 0) continue;
+      const title = mergeTaskTitle(p.branch, repo.merge_to, repo.name);
+      try {
+        const open = repos.tasks
+          .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
+          .find((t) => t.type === 'merge' && t.title === title);
+        const keys = tasks.map((t) => t.key);
+        const task =
+          open ??
+          create(
+            run.project_id,
+            {
+              title,
+              type: 'merge',
+              priority: 0,
+              description:
+                `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) was lost when its node ` +
+                `restarted; the node salvaged its work to \`${p.branch}\` in repo \`${repo.name}\` ` +
+                `(${p.commits.length} commit${p.commits.length === 1 ? '' : 's'}, uncommitted changes as a "WIP from lost run" commit). ` +
+                `It is not in \`${repo.merge_to}\` yet, so its tasks in review cannot be verified.\n\n` +
+                `Commits:\n` +
+                p.commits
+                  .slice(0, 30)
+                  .map((c) => `- ${c.sha.slice(0, 12)} ${c.message.split('\n')[0]!.slice(0, 160)}`)
+                  .join('\n') +
+                (p.commits.length > 30 ? `\n- … ${p.commits.length - 30} more` : '') +
+                `\n\nThe branch is in your session repo as \`origin/${p.branch}\` (\`git fetch origin ${p.branch}\` ` +
+                `refreshes it). In your run branch: \`git merge origin/${p.branch}\`; a WIP commit may hold half-done ` +
+                `work — keep what builds, resolve conflicts following the project's merge rules, run the tests of the ` +
+                `changed files and commit; VibeMachine merges your branch into \`${repo.merge_to}\` after the run.`,
+              acceptance: [
+                `\`${p.branch}\` is merged into the run branch (conflicts resolved, nothing half-done left broken)`,
+                'the tests covering the merged changes pass',
+              ],
+              labels: ['merge', 'salvage'],
+            },
+            { kind: 'controller', actor: 'system' },
+          );
+        out.push({ key: task.key, id: task.id });
+        // The run's tasks in review wait for the merge (VM-528).
+        for (const id of run.task_ids) {
+          const t = repos.tasks.get(id);
+          if (!t || t.status !== 'review' || t.depends_on.includes(task.id)) continue;
+          repos.tasks.update(t.id, { depends_on: [...t.depends_on, task.id] });
+        }
+      } catch (err) {
+        this.opts.log?.('salvage merge task could not be created', {
+          run_id: run.id,
+          branch: p.branch,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
   }
 }

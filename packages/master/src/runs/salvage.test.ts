@@ -8,6 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SessionSecrets } from '../secrets/session.js';
 import { SecretVault } from '../secrets/vault.js';
+import { TaskService } from '../tasks/service.js';
 import { RunSalvage, SALVAGE_WINDOW_MS, salvageTokenName } from './salvage.js';
 
 let mdb: MasterDatabase;
@@ -158,5 +159,52 @@ describe('RunSalvage (VM-155)', () => {
     expect(audit).toMatchObject({ actor: `node:${node.id}`, run_id: lost.id });
     // The salvage is over: no more credentials for it.
     expect(salvage.sessionTarget(lost.id)).toBeNull();
+  });
+
+  it('a salvaged branch gets a merge task; the run’s tasks in review wait for it before a test run verifies them (VM-528)', async () => {
+    const { node, project, task, mk } = setup();
+    salvage = new RunSalvage({
+      repos: mdb.repos,
+      events,
+      now: () => clock,
+      tasks: new TaskService({ db: mdb, events }),
+    });
+    const tasks = new TaskService({ db: mdb, events });
+    // The lost run had put a second task into review before the node restarted.
+    const reviewed = mdb.repos.tasks.create({ project_id: project.id, title: 'Reviewed before the restart' } as never);
+    mdb.repos.tasks.update(reviewed.id, { status: 'review' } as never);
+    const lost = mk('lost');
+    mdb.repos.runs.update(lost.id, { task_ids: [task.id, reviewed.id] } as never);
+    const branch = `vibem/run-${lost.id}`;
+    // Before the salvage a test run would verify the review task although its code is in no merge branch.
+    expect(tasks.next(project.id, 'test').task?.id).toBe(reviewed.id);
+    const msg = {
+      type: 'run.salvaged' as const,
+      run_id: lost.id,
+      at: new Date(T0).toISOString(),
+      pushed: [{ repo: 'workspace', branch, commits: [{ sha: 'e'.repeat(40), message: 'feat: reviewed work' }] }],
+      errors: [],
+    };
+    salvage.onSalvaged(node.id, msg);
+    const merge = mdb.repos.tasks.list(project.id).find((t) => t.type === 'merge')!;
+    expect(merge).toMatchObject({ title: `Merge ${branch} into main (workspace)`, status: 'ready', priority: 0 });
+    expect(merge.description).toContain(`git merge origin/${branch}`);
+    expect(merge.description).toContain('feat: reviewed work');
+    expect(merge.labels).toEqual(expect.arrayContaining(['merge', 'salvage']));
+    // The review task waits for the merge; the ready one is untouched (its handoff points at the branch).
+    expect(mdb.repos.tasks.get(reviewed.id)!.depends_on).toEqual([merge.id]);
+    expect(mdb.repos.tasks.get(task.id)!.depends_on).toEqual([]);
+    expect(tasks.next(project.id, 'test').task).toBeNull();
+    expect(tasks.next(project.id, 'merge').task?.id).toBe(merge.id);
+    const item = (mdb.repos.inbox.list({} as never) as InboxItem[])[0]!;
+    expect(item.context).toContain(`Merge task ${merge.key} merges the salvaged branch`);
+    expect(mdb.repos.events.list({ type: 'run.salvaged' })[0]!.data).toMatchObject({ merge_tasks: [merge.key] });
+    // Once the merge run put it into review, the test run verifies both.
+    mdb.repos.tasks.update(merge.id, { status: 'review' } as never);
+    expect(tasks.next(project.id, 'test').task).not.toBeNull();
+    // A second report of the same branch reuses the open merge task.
+    mdb.repos.runs.update(lost.id, { status: 'lost' } as never);
+    salvage.onSalvaged(node.id, msg);
+    expect(mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge')).toHaveLength(1);
   });
 });

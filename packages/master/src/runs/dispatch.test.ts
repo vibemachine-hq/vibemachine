@@ -1211,6 +1211,28 @@ describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {
     expect(mdb.repos.runs.get(gone.id)?.reason).toMatch(/node restarted/);
     expect(mdb.repos.apiTokens.list({ scope: `run:${gone.id}` })).toHaveLength(0);
   });
+
+  it('a reconnect without a restart keeps every running session; a restart says why the node restarted (VM-528)', () => {
+    const a = mkRun({ status: 'running' } as never);
+    const b = mkRun({ status: 'running' } as never);
+    tokens.create({ scope: `run:${a.id}` });
+    // The channel dropped and came back: the same process lists both sessions — nothing ends, tokens stay.
+    dispatcher.onNodeSessions(nodeId, [a.id, b.id]);
+    dispatcher.onNodeSessions(nodeId, [b.id, a.id]);
+    expect([a, b].map((r) => mdb.repos.runs.get(r.id)?.status)).toEqual(['running', 'running']);
+    expect(mdb.repos.apiTokens.list({ scope: `run:${a.id}` })).toHaveLength(1);
+    // A real restart: the new process has no sessions and tells why the old one ended.
+    dispatcher.onNodeSessions(nodeId, [], {
+      cause: 'killed',
+      at: null,
+      detail:
+        'the previous node process (started 2026-12-02T20:00:00.000Z) was killed without a clean stop: an OOM kill',
+    });
+    expect(mdb.repos.runs.get(a.id)).toMatchObject({ status: 'lost' });
+    expect(mdb.repos.runs.get(a.id)?.reason).toBe(
+      'the node restarted (the previous node process (started 2026-12-02T20:00:00.000Z) was killed without a clean stop: an OOM kill); the session is gone',
+    );
+  });
 });
 
 describe('interactive sessions (task 360)', () => {

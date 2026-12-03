@@ -33,6 +33,7 @@ import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
+import { installCrashRecorder, markCleanExit, notePreviousExit } from './restart-cause.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
@@ -52,6 +53,8 @@ export interface NodeMainIO {
   connect?: WebSocketFactory;
   /** Resolves when the daemon should stop (SIGTERM/SIGINT in production). */
   stopSignal?: Promise<void>;
+  /** Record uncaught errors for the next start before the process dies (task VM-528; the binary sets it, tests not). */
+  recordCrashes?: boolean;
   /** Inventory source (task 180); default: the local Docker engine. */
   inventory?: () => Promise<NodeInventory>;
   /** Docker action handler (tests); default: the local Docker engine. */
@@ -315,6 +318,16 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     });
     // Master-down watchdog (task VM-144): alerts on its own when the master stays unreachable.
     const log = (msg: string) => io.err(`${new Date().toISOString()} ${msg}`);
+    // Why the previous process ended (task VM-528): logged and sent with the first hello, so lost runs say why.
+    const processDir = dataDir.path('process');
+    let previousExit = notePreviousExit(processDir);
+    if (previousExit) log(`node restarted: ${previousExit.detail}`);
+    const takePreviousExit = () => {
+      const exit = previousExit!;
+      previousExit = null;
+      return exit;
+    };
+    const uninstallCrashRecorder = io.recordCrashes ? installCrashRecorder(processDir, log) : () => undefined;
     const watchdog = new MasterWatchdog({
       dir: dataDir.path('watchdog'),
       master: cfg.master,
@@ -383,7 +396,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       token: cfg.token,
       hello: () =>
         nodeHello(
-          { active_runs: caps.runs.activeRuns(), ...(knobs.protocol() !== null ? { proto: knobs.protocol()! } : {}) },
+          {
+            active_runs: caps.runs.activeRuns(),
+            ...(knobs.protocol() !== null ? { proto: knobs.protocol()! } : {}),
+            // Only the first hello of this process: a later one is a reconnect, not a restart.
+            ...(previousExit ? { previous_exit: takePreviousExit() } : {}),
+          },
           caps.deployTargets.names(),
           caps.deployTargets.refused(),
         ),
@@ -480,6 +498,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       watchdog.stop();
       await health.stop();
       await removeNode(caps.runs, remover, plan, wipe, log);
+      uninstallCrashRecorder();
+      markCleanExit(processDir);
       return 0;
     }
     if (offered) await offered;
@@ -490,6 +510,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     // Workspace terminals commit and push what was left before the node goes (task 498).
     await closeTerminals(caps.terminals, (msg) => io.err(msg));
     await caps.runs.drain();
+    uninstallCrashRecorder();
+    markCleanExit(processDir);
     return code;
   }
   io.err(`vibem-node: unknown command ${cmd}`);

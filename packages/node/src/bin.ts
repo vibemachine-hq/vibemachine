@@ -10,5 +10,6 @@ process.exitCode = await nodeMain(process.argv.slice(2), {
   out: (l) => process.stdout.write(`${l}\n`),
   err: (l) => process.stderr.write(`${l}\n`),
   stopSignal,
+  recordCrashes: true,
 });
 process.exit();
