@@ -2617,3 +2617,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Inbox, controller repeats with `--confirm`" flow for owner-only keys is **not** built: `test_machines` and
   `full_access` are strict owner paths (SPEC §17.43), and a confirmation would let a controller set them with an
   inbox click. The owner now has a one-click UI instead.
+- 2026-12-03 (task VM-598): the global controller's danger session does **not** receive bootstrap lines or join
+  tokens; VM-437's owner-only routing stays. This follows the owner's decision of 2026-12-02 (runs get privileged
+  test machines only through the node, VM-534/535): a fresh-machine install/join check is handed to a run, which
+  creates a node-managed test machine and provisions it with self-approval. The built-in skill owner-checks says so
+  instead of telling the session to start a privileged container and fetch the line.
