@@ -232,6 +232,46 @@ test('run live: a failed monitor request keeps the cards under a framed notice w
   ).toEqual([]);
 });
 
+test('run live: a disconnected node shows unknown CPU and a framed notice in the monitor column (VM-373)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const live = runs.find((r) => r.status === 'running')!;
+  // The seeded node is not connected: the monitor answers with its error and no samples.
+  await page.goto(`${base()}/projects/shop/runs/${live.id}?tab=live`);
+  await settle(page);
+  const column = page.getByLabel('Run monitor');
+  const notice = column.getByRole('status').filter({ hasText: 'not connected' });
+  await expect(notice).toBeVisible();
+  const frame = await notice.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { border: parseFloat(cs.borderTopWidth), radius: parseFloat(cs.borderTopLeftRadius) };
+  });
+  expect(frame.border, 'notice is framed').toBeGreaterThan(0);
+  expect(frame.radius, 'notice has rounded corners').toBeGreaterThan(0);
+  // In line with the cards: the notice and the Resources card share their left and right edges.
+  const card = column.locator('section').filter({ has: page.getByRole('heading', { name: 'Resources', exact: true }) });
+  const [a, b] = [await notice.boundingBox(), await card.boundingBox()];
+  expect(Math.abs(a!.x - b!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(a!.x + a!.width - (b!.x + b!.width))).toBeLessThanOrEqual(1);
+  expect(a!.y).toBeLessThan(b!.y);
+  // No sample, no measured-looking zero: CPU is unknown like RAM.
+  await expect(card).toContainText(/CPU\s*– \//);
+  await expect(card).toContainText(/RAM\s*– \//);
+  await expect(card).not.toContainText(/\b0% \//);
+  const overflow = await page.evaluate(() => {
+    const els = [document.documentElement, document.getElementById('main')].filter(Boolean) as HTMLElement[];
+    return els.some((e) => e.scrollWidth > e.clientWidth + 1);
+  });
+  expect(overflow, 'run-live-disconnected: horizontal scrolling').toBe(false);
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await notice.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'run-live-disconnected.png') });
+  expect(w.problems, 'run-live-disconnected: errors').toEqual([]);
+});
+
 test('run page Take over: banner names it only when offered, blue tint, kept in the header on Live (VM-372, VM-389)', async ({
   page,
 }, info) => {
