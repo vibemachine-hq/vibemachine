@@ -16,6 +16,7 @@ import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
+import { clock } from '../../ui/format.js';
 
 type Method = 'autonomous' | 'manual';
 
@@ -249,8 +250,8 @@ function Autonomous({ onClose }: { onClose: () => void }) {
               <Note tone="red">{certWarning(origin, created.cert_hosts)}</Note>
             ) : null}
             <p className="text-[12px] text-tx3">
-              One-time · for “{created.name}” · expires {new Date(created.expires_at).toLocaleTimeString()} · checks the
-              master CA <span className="break-all font-mono">{created.ca_fingerprint}</span>
+              One-time · for “{created.name}” · expires {clock(created.expires_at)} · checks the master CA{' '}
+              <span className="break-all font-mono">{created.ca_fingerprint}</span>
             </p>
           </>
         )}
@@ -370,8 +371,7 @@ function Manual() {
           </form>
         ) : (
           <p className="text-[12px] text-tx3">
-            One-time · expires{' '}
-            {created.token.expires_at ? new Date(created.token.expires_at).toLocaleTimeString() : 'never'}
+            One-time · expires {created.token.expires_at ? clock(created.token.expires_at) : 'never'}
             {created.ca_fingerprint ? (
               <>
                 {' '}

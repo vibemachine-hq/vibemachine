@@ -45,7 +45,7 @@ export function earlierSessions(runs: readonly Run[], currentId: string | null):
 }
 
 const when = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' }) : '';
 
 export function EarlierSessions({
   projectId,

@@ -104,6 +104,7 @@ const when = (iso: string, tz: string) =>
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
   });
 
 export function SchedulesSection({ project }: { project: Project | null }) {

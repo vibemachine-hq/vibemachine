@@ -229,6 +229,7 @@ function Sessions() {
                     day: 'numeric',
                     hour: '2-digit',
                     minute: '2-digit',
+                    hourCycle: 'h23',
                   })}
                 </td>
                 <td className="px-4 py-2 text-right max-md:ml-auto max-md:p-0">

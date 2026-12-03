@@ -118,7 +118,7 @@ export function nearestSample(
 /** Time of a bucket: hours and minutes within a day, else day and time. */
 export function historyTime(at: string, range: HistoryRange): string {
   const d = new Date(at);
-  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   if (range === '1h' || range === '24h') return hm;
   return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${hm}`;
 }

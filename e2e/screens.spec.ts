@@ -2122,6 +2122,25 @@ test('settings all keys: one account-order editor whose text matches the order s
   expect(w.problems).toEqual([]);
 });
 
+test('times are 24 h in an en-US browser: Accounts, Dashboard, Automations (VM-365)', async ({ page }, info) => {
+  const w = watch(page);
+  expect(await page.evaluate(() => navigator.language)).toBe('en-US');
+  for (const [path, shot] of [
+    ['/accounts', 'times-24h-accounts'],
+    ['/', 'times-24h-dashboard'],
+    ['/projects/shop/automations', 'times-24h-automations'],
+  ] as const) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const text = await page.locator('body').innerText();
+    // Some time is on the page, and none of them is a 12 h one.
+    expect(text, `${path}: a clock time`).toMatch(/\b\d{2}:\d{2}\b/);
+    expect(text.match(/\b\d{1,2}:\d{2}(:\d{2})?\s?[AP]M\b/g), `${path}: 12 h times`).toBeNull();
+    await check(page, w, info, shot);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 /** Every time input on the global and project General settings shows its whole value (VM-355). */
 async function timeInputsFit(page: Page, info: TestInfo, suffix: string): Promise<void> {
   const w = watch(page);

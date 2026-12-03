@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ActivityFeed } from './ActivityPage.js';
-import { ago, tokens, usd } from '../ui/format.js';
+import { ago, clock, tokens, usd } from '../ui/format.js';
 import {
   Card,
   CardHeader,
@@ -621,7 +621,7 @@ function AccountsCard({
                     pct={providerWindow(a, 'five')?.pct ?? 0}
                     value={
                       state === 'limited' && a.limited_until
-                        ? `until ${new Date(a.limited_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                        ? `until ${clock(a.limited_until)}`
                         : usd(liveWindow(a).cost_usd)
                     }
                   />
