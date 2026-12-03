@@ -1,7 +1,7 @@
 /**
  * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; task 146
  * adds the controller skills (project-setup, roadmap-planning, project-config, inbox-triage, node-and-accounts,
- * troubleshoot-runs) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
+ * troubleshoot-runs; VM-460: owner-checks) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
  * skill and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
  * description is always in context, the body only when the agent opens the skill.
  */
@@ -12,6 +12,80 @@ export interface BuiltinSkill {
   content: string;
   files?: Record<string, string>;
 }
+
+/** Task VM-460: the global controller runs owner checks in danger mode and answers with evidence. */
+const OWNER_CHECKS = `---
+name: owner-checks
+description: Run "Owner check needed" items yourself in danger mode - worktree of the run branch, build, host-only IT scripts, throwaway test machines, dev deploys - then answer Done or Failed with evidence, file bugs and clean up. Use when the owner hands you an owner check (Take this check) or asks you to work through the open owner checks.
+---
+
+# Owner checks in danger mode
+
+An owner check (\`owner_task\` item) is an acceptance step a run could not do: the host, host-only scripts, a fresh
+machine, a deploy. In danger mode you have the owner's hands on the host, so you run it and answer it - with
+evidence. Without danger mode (\`vibem danger\` shows it) you only discuss checks; never answer one.
+
+## 0. Pick up
+- One item: it arrives as "Take this check" (\`vibem inbox take <id>\`). A batch: \`vibem inbox ls -s open --type owner_task\`,
+  then take them one by one, oldest first; skip items whose task is no longer \`waiting\`.
+- Read everything first: \`vibem inbox show <id>\` (steps, "Already verified by", "How to get this build"),
+  \`vibem task show <KEY>\` (acceptance, handoff), \`vibem run show <id>\` of the asking run.
+- Read the host rules (the Host admin block names them) before touching services, ports or containers.
+- Sort each step: **can run here** (host, Docker, scripts, throwaway containers, the dev instance) or
+  **needs the owner** (a physical device or GPU, the owner's phone or browser, a machine you cannot reach, credentials
+  only the owner has). Never pretend a "needs the owner" step ran.
+
+## 1. Get the build - a scratch area, never the live checkouts
+- \`work=/var/tmp/vibem-checks/<KEY>\`; in a clone of each repo:
+  \`git fetch origin <branch> && git worktree add --detach $work/<repo> FETCH_HEAD\` (the branch and commit are in
+  "How to get this build"; "now in main at <sha>" = use that commit). Note the commit you tested.
+- \`pnpm install --frozen-lockfile\`, then \`pnpm build\` (it builds with \`--workspace-concurrency=2\`; \`-j2\` for make).
+  \`df -h /\` before big builds and image builds.
+
+## 2. Run the steps exactly as written
+- Unit/IT/e2e: the commands the steps name, in the worktree, with a timeout, in the foreground.
+- Host-only ITs (\`scripts/host-it.sh\`, \`compose-smoke.sh\`, \`probe-it.sh\`, \`cluster-it.sh\`, \`gitea-it.sh\`,
+  \`ssh-it.sh\`, \`ntfy-it.sh\`): run them from the worktree; they create and remove their own \`vibem-test-*\` stacks.
+- Throwaway machine (install/join checks): a privileged systemd + Docker container named \`vibem-test-machine-<n>\`,
+  \`--memory\` capped, no restart policy; provision it through the real bootstrap line (\`vibem node provision --name <n>\`:
+  for the global controller the line goes to the owner's inbox - when you cannot get it, that step needs the owner).
+  Provisioning without an agent: \`vibem provision start <probe-id> --no-agent\`, then \`vibem provision exec <id>\`.
+- Dev deploy only when the steps say so: the companion's deploy-dev script named by the host rules, on the worktree's
+  commit; afterwards dev goes back to main the same way.
+- Keep the evidence as you go: each command, its exit code, the 1-5 output lines that prove the point
+  (test counts, health JSON, versions), screenshots as files.
+
+## 3. Answer - only what you ran
+- Passed: \`vibem inbox answer <id> done -m "<evidence>"\` - the task is done.
+- Failed: file the bug first - \`vibem task add "<what is broken>" --type bug --priority high -d "<steps, output, root cause>"\`
+  (find the root cause when you can: logs, code, \`vibem node logs <node>\`) - then
+  \`vibem inbox answer <id> failed -m "<evidence + the bug key>"\`; the task goes back to ready with your note.
+- Evidence (the master refuses an answer without it) in this shape:
+  \`Tested <repo>@<sha>. Ran: <cmd> -> <key line>; ... Not checked: <step> - <why>.\`
+- Partly runnable: check what you can, then leave the item open with
+  \`vibem inbox say <id> "needs the owner: <step> - <why>; checked: <summary>"\` and tell the owner in the chat.
+- A flaky step (passes on a rerun): say so in the evidence and file a flaky-test task.
+
+## 4. Clean up - every time, also after a failure
+- \`git worktree remove --force $work/<repo>\` and \`rm -rf $work\`; containers and volumes you started
+  (\`vibem-test-*\` only, never others); join tokens and probes you created (\`vibem node token rm <id>\`,
+  \`vibem probe rm <probe>\`), test nodes (\`vibem node rm <node>\`), provisioning sessions (\`vibem provision cancel <id>\`);
+  dev back to main if you deployed it.
+- Every system change outside the scratch area (a deploy, a package, a file under /etc) goes into the change log
+  the Host admin block names, with how to undo it.
+- \`df -h /\` and the temperature after heavy work.
+
+## 5. Report the batch here in the chat
+One block per batch: per item - key, Done / Failed (bug key) / needs the owner (what), the commit tested, one line of
+evidence; then what you cleaned up and any system change. Short; the details are in the answers.
+
+## Guard rails
+- Never answer an owner check you did not run, and never answer one outside danger mode.
+- Destructive or outward-facing steps (deleting data, network or SSH changes, publishing, prod deploys) need the
+  owner's yes in this chat first, even when the steps ask for them.
+- Secrets never go into commands you echo, evidence, tasks or chat; the vault and owner-only values stay unread.
+- One check at a time; stop and report when the host runs low on disk or memory.
+`;
 
 const VIBEM_PROTOCOL = `---
 name: vibem-protocol
@@ -374,4 +448,5 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   { name: 'merge-resolution', content: MERGE_RESOLUTION },
   { name: 'test-session', content: TEST_SESSION },
   { name: 'node-provision', content: NODE_PROVISION },
+  { name: 'owner-checks', content: OWNER_CHECKS },
 ];

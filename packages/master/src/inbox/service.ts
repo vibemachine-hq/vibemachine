@@ -38,7 +38,9 @@ import { DESIGN_APPROVE, isDesignReview } from '../tasks/design-review.js';
 import { durationText } from './health.js';
 
 export interface InboxServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'config'> };
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'config' | 'runs'>;
+  };
   tasks: TaskService;
   events?: EventBus;
   now?: () => number;
@@ -50,7 +52,18 @@ export interface InboxServiceOptions {
    * global items — and resolves with the session's run id. Without it discussing only notes the request.
    */
   discussWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
+  /**
+   * "Take this check" (task VM-460): sends an owner check to the global controller's danger session and resolves with
+   * its run id. Without it owner checks cannot be taken (503).
+   */
+  takeWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
 }
+
+/** Thread note of a taken owner check (task VM-460); the controller's answer must carry evidence. */
+export const TAKEN_NOTE = 'Taken by the global controller (danger mode): it runs the steps and answers with evidence.';
+
+/** Shortest evidence a controller's answer to an owner check carries (task VM-460): a sentence, not "ok". */
+export const OWNER_CHECK_EVIDENCE_MIN = 40;
 
 /** Gate of the master's confirmations of destructive controller calls (task 147): answered by the owner only. */
 export const CONFIRM_GATE = 'confirm';
@@ -470,6 +483,20 @@ export class InboxService {
         ))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
+    }
+    // Owner checks answered by a controller (task VM-460): only with the evidence — what was run and what it showed.
+    // The controller never answers an owner check it did not actually run; the skill `owner-checks` says how.
+    if (
+      item.type === 'owner_task' &&
+      who.kind === 'controller' &&
+      (text ?? '').trim().length < OWNER_CHECK_EVIDENCE_MIN
+    ) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        'a controller answers an owner check only with its evidence: the commands it ran, their key output and what ' +
+          'was not checked (text)',
+      );
     }
     const answer = { option: input.option ?? null, text, by: who.actor, at: this.iso() };
     if (item.status === 'expired') return this.atomic(() => this.review(item, answer, who, via));
@@ -905,6 +932,62 @@ export class InboxService {
     return { run_id };
   }
 
+  /**
+   * "Take this check" (task VM-460): while danger mode is on, the owner (or the danger session itself) hands an open
+   * owner check to the global controller, which runs its steps on the host and answers Done/Failed with evidence.
+   * Recorded in the thread once the session got it; a refusal is recorded as such.
+   */
+  async take(item: InboxItem, actor: string): Promise<{ run_id: string }> {
+    if (item.type !== 'owner_task') {
+      throw new HttpError(400, 'validation_failed', `only owner checks can be taken (this item is ${item.type})`);
+    }
+    if (item.status !== 'open') {
+      throw new HttpError(409, 'invalid_transition', `cannot take an item that is ${item.status}`, {
+        from: item.status,
+      });
+    }
+    if (!dangerActive(this.config(null), 'danger_mode', this.now())) {
+      throw new HttpError(
+        409,
+        'conflict',
+        'the global controller takes owner checks only in danger mode (turn it on: vibem danger on --for 2h)',
+      );
+    }
+    if (!this.opts.takeWith) throw new HttpError(503, 'unavailable', 'the global controller is not available');
+    const note = (text: string) =>
+      this.atomic(() => {
+        const current = this.repos.inbox.get(item.id) ?? item;
+        const msg = { by: actor, text, at: this.iso() };
+        const updated = this.repos.inbox.update(item.id, { thread: [...current.thread, msg] }) ?? current;
+        this.publish('inbox.message', updated, actor, messageSummary(item.title, text), { id: item.id, message: msg });
+      });
+    let run_id: string;
+    try {
+      ({ run_id } = await this.opts.takeWith(item, takeMessage(item, this.takeFacts(item)), actor));
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      note(`Take request failed: ${why.slice(0, 300)}`);
+      throw err;
+    }
+    note(TAKEN_NOTE);
+    return { run_id };
+  }
+
+  /** The linked tasks and the asking run's branches of an owner check, for {@link takeMessage}. */
+  private takeFacts(item: InboxItem): TakeFacts {
+    const tasks = item.task_ids
+      .map((id) => this.repos.tasks.get(id))
+      .filter((t) => t !== undefined)
+      .map((t) => ({ key: t.key, title: t.title, status: t.status }));
+    const run = item.run_id ? this.repos.runs.get(item.run_id) : undefined;
+    const project = item.project_id ? this.repos.projects.get(item.project_id) : undefined;
+    return {
+      project: project?.slug ?? null,
+      tasks,
+      run: run ? { id: run.id, branches: run.branches ?? {} } : null,
+    };
+  }
+
   private resolveSilently(item: InboxItem, actor: string, why: string): InboxItem {
     const updated = this.repos.inbox.update(item.id, { status: 'resolved' }) ?? item;
     this.publish('inbox.resolved', updated, actor, `${item.title} (${why})`);
@@ -966,6 +1049,50 @@ export function discussMessage(item: InboxItem): string {
     `Help the owner decide: explain the trade-offs from the project's rules, decisions and memory. Answer the item ` +
       `only when the owner tells you to (\`vibem inbox answer ${item.id} <option>\`, or \`vibem inbox say ${item.id} "…"\` ` +
       `to add to its thread).`,
+  );
+  return lines.join('\n');
+}
+
+/** What the take message names besides the item (task VM-460). */
+export interface TakeFacts {
+  project: string | null;
+  tasks: { key: string; title: string; status: string }[];
+  run: { id: string; branches: Record<string, string> } | null;
+}
+
+/**
+ * The message the global controller's danger session gets for "Take this check" (task VM-460): the owner check with
+ * its steps and build, the run and its branches, and how to answer — through the skill \`owner-checks\`.
+ */
+export function takeMessage(item: InboxItem, facts: TakeFacts): string {
+  const lines = [
+    `Take this check: the owner handed you owner check ${item.id} — "${item.title}". Danger mode is on: run it ` +
+      'yourself on the host and answer it with evidence. Open the skill `owner-checks` first and follow it.',
+    '',
+  ];
+  if (facts.project) lines.push(`Project: ${facts.project}`);
+  for (const t of facts.tasks) lines.push(`Task: ${t.key} ${t.title} (${t.status})`);
+  if (facts.run) {
+    lines.push(`Run: ${facts.run.id}`);
+    const branches = Object.entries(facts.run.branches);
+    if (branches.length) lines.push(`Run branches: ${branches.map(([repo, b]) => `${repo} → ${b}`).join(', ')}`);
+  }
+  if (item.context.trim())
+    lines.push('', 'The check (steps, what the run verified, how to get this build):', item.context.trim());
+  const thread = item.thread.filter((m) => m.text !== TAKEN_NOTE && !m.text.startsWith('Take request failed'));
+  if (thread.length) {
+    lines.push('', 'Thread so far:');
+    for (const m of thread.slice(-10)) lines.push(`- ${m.by}: ${m.text.replace(/\s+/g, ' ').slice(0, 500)}`);
+  }
+  lines.push(
+    '',
+    'Then answer it — only for what you actually ran:',
+    `- passed: \`vibem inbox answer ${item.id} done -m "<evidence>"\``,
+    `- failed: \`vibem inbox answer ${item.id} failed -m "<evidence, the bug task you filed>"\``,
+    '- evidence = the commands you ran, the key output lines, and what you did not check and why.',
+    `- a step needs hardware or access only the owner has: answer nothing; \`vibem inbox say ${item.id} "needs the owner: <what and why>"\` ` +
+      'and tell the owner here.',
+    'Clean up afterwards (worktrees, containers, volumes, tokens, test nodes, dev back to main) and log system changes.',
   );
   return lines.join('\n');
 }

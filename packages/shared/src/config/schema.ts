@@ -1145,8 +1145,8 @@ export const DEFAULT_CONFIG: Config = {
     // Design runs screenshot their mockups (and the current page as reference) in a browser (VM-521).
     design: ['playwright'],
   },
-  // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup and
-  // node-and-accounts (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
+  // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup,
+  // node-and-accounts and owner-checks (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
   skills: {
     dev: ['vibem-protocol', 'ui-testing'],
     test: ['vibem-protocol', 'ui-testing', 'test-session'],

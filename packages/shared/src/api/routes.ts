@@ -118,6 +118,7 @@ import {
   ControllerRequestCreate,
   ControllerRequestResult,
   InboxDiscussResult,
+  InboxTakeResult,
   InboxItem,
   InboxSecret,
   InboxListQuery,
@@ -1366,6 +1367,17 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     response: InboxDiscussResult,
+  },
+  takeInboxItem: {
+    method: 'POST',
+    path: '/inbox/:id/take',
+    summary:
+      'Take this check (task VM-460): hands an open owner check to the global controller while danger mode is on; ' +
+      'it runs the steps on the host and answers Done/Failed with evidence — `run_id` is its session',
+    tags: ['inbox'],
+    scopes: [O],
+    params: IdParams,
+    response: InboxTakeResult,
   },
   listActivity: {
     method: 'GET',

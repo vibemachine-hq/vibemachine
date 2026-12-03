@@ -2466,3 +2466,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   3 bytes (no padding to lose) for every login it hands to nodes (node image pulls for joins and updates, project image
   access). No protocol bump and no helper container. External registries keep their configured name: an old node
   pulling from one with credentials can still hit it until it is updated (or the update is done by hand once).
+- **2026-12-03 — Owner checks taken by the global controller in danger mode (task VM-460).** "Take this check" is
+  its own owner-scope route (`POST /inbox/:id/take`), not a variant of Discuss: Discuss tells the controller to answer
+  only on the owner's word, Take tells it to run the check and answer it; danger mode opens the route to the global
+  controller too (VM-472), so it can work through a batch itself. Refused unless the mode is on, only for open
+  `owner_task` items. "Never answer a check it did not run" cannot be proven by the master, so it enforces what it can
+  see: every controller's answer to an owner check — project controllers too, which could already answer them — needs
+  a text of at least 40 characters (the evidence), the owner's own answers are unchanged; the rest is the skill
+  `owner-checks`, always in the global controller's set (≈ 100 tokens) and telling it to only discuss checks outside
+  danger mode. Gap left open: a throwaway machine's bootstrap line still goes to the owner's inbox for the global
+  controller (decision of VM-437, not reversed here), so a fresh-machine check needs the owner for that line until a
+  follow-up decides whether danger mode may receive it; the skill says so.

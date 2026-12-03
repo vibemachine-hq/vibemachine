@@ -1775,6 +1775,21 @@ event's `data.placement`.
   network, SSH or firewall; bootloader, kernel or disks; publishing or sending anything off the machine); `df -h /`
   and the temperature after heavy work; never print secrets. Only the danger session gets the block — not a normal
   global session, not project controllers.
+  **Danger mode: owner checks** (task VM-460): while the mode is on, an open owner check (`owner_task`) can be handed
+  to the global controller — **Take this check** on the item (owner; the danger session may take one itself through
+  its owner-equivalent grant), `POST /inbox/:id/take`, `vibem inbox take <id>`; refused with 409 when the mode is off,
+  400 for other item types, 409 for a closed item. The session gets a message with the item's steps, what the run
+  already verified and "How to get this build", the linked task, the asking run and its branches, and how to answer;
+  the thread notes "Taken by the global controller (danger mode)…" once it got it (a failure is noted as such). The
+  built-in skill `owner-checks` is its procedure: a scratch worktree of the run branch (`/var/tmp/vibem-checks/<KEY>`),
+  `pnpm install`/`build` with concurrency 2, the steps as written — host-only IT scripts, throwaway privileged
+  `vibem-test-machine-<n>` containers (memory-capped, provisioned through the real bootstrap line), provisioning
+  without an agent, a dev deploy with the companion's script only when the steps say so — then Done/Failed with
+  evidence (commands, key output lines, what was not checked and why), a bug task for each failure (root cause when it
+  can), "needs the owner: …" in the thread for steps only the owner can do (the item stays open), cleanup (worktrees,
+  `vibem-test-*` containers and volumes, tokens, probes, test nodes, dev back to main), the change log, and one
+  summary per batch in the chat. The master enforces the evidence: a controller's answer to an owner check needs a
+  text of at least 40 characters (400 otherwise) — for project controllers too.
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags
@@ -2164,6 +2179,8 @@ event's `data.placement`.
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
+  `owner-checks` (global controller, task VM-460) is how the danger session runs "Owner check needed" items and
+  answers them with evidence (§10 "Danger mode: owner checks").
 - **Custom skills**: global or per project, created/edited in UI or by controllers (Claude Code `SKILL.md` format with
   frontmatter + optional files), versioned; built-ins can be overridden per project (override shown as such).
 - **Renames** (task VM-104): a custom skill is renamed through its frontmatter name (UI editor, `vibem skill rename`)
@@ -2180,7 +2197,8 @@ event's `data.placement`.
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`; chat none. The global controller additionally gets `project-setup` and `node-and-accounts`
+  `troubleshoot-runs`; chat none. The global controller additionally gets `project-setup`, `node-and-accounts` and
+  `owner-checks`
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)

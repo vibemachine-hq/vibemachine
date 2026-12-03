@@ -252,6 +252,13 @@ export const InboxDiscussResult = named(
 export type InboxDiscussResult = z.infer<typeof InboxDiscussResult>;
 
 /**
+ * `POST /inbox/:id/take` (task VM-460): an owner check handed to the global controller in danger mode, which runs its
+ * steps on the host and answers it with evidence; `run_id` is the global controller's session.
+ */
+export const InboxTakeResult = named('InboxTakeResult', z.object({ ok: z.literal(true), run_id: Ulid }));
+export type InboxTakeResult = z.infer<typeof InboxTakeResult>;
+
+/**
  * "Got it" on a health item (task VM-447): the owner acknowledged it. The item is resolved with the answer option
  * `acknowledged`, and its check stays quiet until the condition clears (code resolves the key) — at most this long;
  * then a still-failing check raises a new item.

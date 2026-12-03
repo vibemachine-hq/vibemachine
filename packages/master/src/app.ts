@@ -2504,6 +2504,11 @@ export async function buildApp({
                     : await globalController.say(message, actor);
                   return { run_id: run.id };
                 },
+                // "Take this check" (task VM-460): owner checks go to the global controller (its danger session).
+                takeWith: async (_item: InboxItem, message: string, actor: string) => {
+                  const run = await globalController.say(message, actor);
+                  return { run_id: run.id };
+                },
               }
             : {}),
         });
