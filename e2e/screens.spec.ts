@@ -4920,6 +4920,77 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('inbox: in danger mode an owner check offers Take this check, which hands it to the global controller (VM-460)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = await api<{ items: { id: string; type: string }[] }>(page, '/inbox?status=open');
+  const target = items.items.find((i) => i.type !== 'health')!.id;
+  const ownerCheck = {
+    type: 'owner_task',
+    title: 'Owner check needed: SH-15 Host runtime units — перевірка на хості',
+    context:
+      '## Steps for the owner\n1. Run `scripts/host-it.sh` on the host (needs sudo -n; units vibem-run-it-*, stopped and reset afterwards)\n\nAnswer **Done** when it works, or **Failed** with what you saw.',
+    options: [
+      { key: 'done', label: 'Done — it works' },
+      { key: 'failed', label: 'Failed' },
+    ],
+    default_option: null,
+    status: 'open',
+    answer: null,
+  };
+  await page.route(`**/api/v1/inbox/${target}`, async (r) => {
+    const res = await r.fetch();
+    return r.fulfill({ response: res, json: { ...(await res.json()), ...ownerCheck } });
+  });
+  // Danger mode is shown as on (only the state is mocked: turning it on needs the password, VM-471's test does).
+  let danger = false;
+  await page.route('**/api/v1/config/danger', async (r) => {
+    if (r.request().method() !== 'GET' || !danger) return r.fallback();
+    const res = await r.fetch();
+    const state = await res.json();
+    return r.fulfill({
+      response: res,
+      json: {
+        ...state,
+        active: [
+          {
+            switch: 'danger_mode',
+            layer: 'global',
+            project_id: null,
+            project_name: null,
+            until: new Date(Date.now() + 90 * 60_000).toISOString(),
+            banner: 'Danger mode: the global controller acts as you on the host',
+            node: null,
+          },
+        ],
+      },
+    });
+  });
+  const takes: string[] = [];
+  await page.route(`**/api/v1/inbox/${target}/take`, async (r) => {
+    takes.push(r.request().method());
+    await r.fulfill({ json: { ok: true, run_id: '01JTAKERUN00000000000000000' } });
+  });
+  // Off: no Take button.
+  await page.goto(`${base()}/inbox?item=${target}`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Discuss' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Take this check' })).toHaveCount(0);
+  // On: the button, in danger red, next to Discuss.
+  danger = true;
+  await page.reload();
+  await settle(page);
+  const take = page.getByRole('button', { name: 'Take this check' });
+  await expect(take).toBeVisible();
+  await expect(take).toHaveAttribute('title', /runs the steps on the host and answers with evidence/);
+  await check(page, w, info, 'inbox-owner-check-take');
+  await take.click();
+  await expect.poll(() => takes).toEqual(['POST']);
+  await expect(page).toHaveURL(/\/controller$/);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('automations: a webhook signing secret is pasted into the vault, never echoed (VM-82)', async ({ page }, info) => {
   const w = watch(page);
   const bodies: unknown[] = [];

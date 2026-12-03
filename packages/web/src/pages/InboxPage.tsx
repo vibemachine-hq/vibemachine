@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Newspaper,
   Send,
+  ShieldAlert,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -345,6 +346,14 @@ function useInboxMutations() {
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'projects' && q.queryKey[2] === 'controller' });
     },
   });
+  // "Take this check" (task VM-460): an owner check to the global controller's danger session.
+  const take = useMutation({
+    mutationFn: (id: string) => api.ops.takeInboxItem({ params: { id } }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+      void qc.invalidateQueries({ queryKey: ['controller'] });
+    },
+  });
   const mute = useMutation({
     mutationFn: (v: { id: string; minutes: number }) =>
       api.ops.muteInboxItem({ params: { id: v.id }, body: { minutes: v.minutes } }) as Promise<InboxItem>,
@@ -358,7 +367,7 @@ function useInboxMutations() {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
     },
   });
-  return { answer, message, resolve, discuss, mute, ack };
+  return { answer, message, resolve, discuss, take, mute, ack };
 }
 
 /** "Got it" on a health item, and "Got it for all N like this" when its check family has more open items (VM-447). */
@@ -1127,7 +1136,9 @@ function DetailCard({
   const open = item.status === 'open';
   const reviewing = item.status === 'expired' && item.options.length > 0 && item.type !== 'approval';
   const answerable = open || reviewing;
-  const { answer, message, resolve, discuss } = mutations;
+  const { answer, message, resolve, discuss, take } = mutations;
+  // Danger mode (task VM-460): the global controller can take an owner check and run it on the host.
+  const dangerMode = danger.data?.active.some((a) => a.switch === 'danger_mode') ?? false;
   const busy = answer.isPending || resolve.isPending;
   const canAnswer = (option !== null || text.trim() !== '') && !(needsText(item, option) && !text.trim());
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
@@ -1158,7 +1169,7 @@ function DetailCard({
   const showAnswer = showsAnswerButton(item, option, text);
   const controllerPath = slug ? `/projects/${slug}/controller` : '/controller';
   // Action errors show right under the buttons (on a phone the card bottom is below the fold, task 430).
-  const actionError = [answer, resolve, discuss].find((m) => m.isError)?.error;
+  const actionError = [answer, resolve, discuss, take].find((m) => m.isError)?.error;
   const error = message.isError ? message.error : open || item.status === 'answered' ? null : actionError;
 
   return (
@@ -1281,6 +1292,18 @@ function DetailCard({
             onAnswer={(key, note) => answer.mutate({ id: item.id, option: key, ...(note ? { text: note } : {}) })}
           />
           <div className="flex flex-wrap items-center gap-2">
+            {dangerMode ? (
+              <button
+                type="button"
+                disabled={take.isPending}
+                onClick={() => take.mutate(item.id, { onSuccess: () => void navigate('/controller') })}
+                title="Danger mode: the global controller runs the steps on the host and answers with evidence"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[13px] font-semibold hover:bg-s2 max-md:h-12 max-md:w-full max-md:justify-center"
+                style={{ color: 'var(--red)', borderColor: 'color-mix(in srgb, var(--red) 60%, transparent)' }}
+              >
+                <ShieldAlert size={14} aria-hidden /> Take this check
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={discuss.isPending}
