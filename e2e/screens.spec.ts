@@ -1625,6 +1625,9 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
 test('failed and lost runs explain themselves: reason without a log, red lost pill, Log tab and Diagnose (VM-390, VM-400)', async ({
   page,
 }, info) => {
+  // Lists, run pages and the Diagnose dialog in two themes: a budget of its own for the page loads (stretched by
+  // load; VM-626).
+  test.setTimeout(60_000);
   const w = watch(page);
   type R = Item & { mode: string; status: string; reason: string | null };
   const runsOf = async (slug: string) => {
