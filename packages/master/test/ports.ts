@@ -10,21 +10,33 @@ const LAST = 3119;
  * Without an explicit `from`, each worker starts scanning at its own offset (`VITEST_POOL_ID`) and wraps around, so
  * parallel files rarely pick the same port (gate flake: two workers both got 3101, test session 2026-11-25 (14)).
  * Playwright e2e workers (task VM-530) do the same with `TEST_PARALLEL_INDEX`.
+ *
+ * With `from` and no `to`, the scan starts at `from` and wraps around to 3101 too (task VM-644: `freeTestPort(3119)`
+ * threw when another worker held 3119 although 3101–3118 were free); `from` past 3119 starts at 3101. An explicit `to`
+ * keeps the exact range `from..to` (a check of one given port: `freeTestPort(p, p)`).
  */
-export async function freeTestPort(from?: number, to = LAST): Promise<number> {
-  const span = to - FIRST + 1;
+export async function freeTestPort(from?: number, to?: number): Promise<number> {
+  const last = to ?? LAST;
+  const span = LAST - FIRST + 1;
   const pool = Number(
     process.env.VITEST_POOL_ID ??
       (process.env.TEST_PARALLEL_INDEX !== undefined ? Number(process.env.TEST_PARALLEL_INDEX) + 1 : '1'),
   );
-  const start = from ?? FIRST + ((((Number.isFinite(pool) ? pool : 1) - 1) * 6) % span);
+  const start =
+    from === undefined
+      ? FIRST + ((((Number.isFinite(pool) ? pool : 1) - 1) * 6) % span)
+      : to === undefined && (from > LAST || from < FIRST)
+        ? FIRST
+        : from;
   const candidates: number[] = [];
-  for (let port = start; port <= to; port++) candidates.push(port);
-  if (from === undefined) for (let port = FIRST; port < start; port++) candidates.push(port);
+  for (let port = start; port <= last; port++) candidates.push(port);
+  if (to === undefined) for (let port = FIRST; port < start; port++) candidates.push(port);
   for (const port of candidates) {
     if (await isFree(port)) return port;
   }
-  throw new Error(`no free test port in ${start}..${to}`);
+  throw new Error(
+    to === undefined ? `no free test port in ${FIRST}..${LAST}` : `no free test port in ${start}..${last}`,
+  );
 }
 
 function isFree(port: number): Promise<boolean> {

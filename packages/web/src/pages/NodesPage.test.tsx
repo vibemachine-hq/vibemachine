@@ -31,6 +31,7 @@ import {
   validateWindow,
   nodeTab,
   nodeTiles,
+  removeBlocked,
   nodeRunCounts,
   nodeRunsText,
 } from './NodesPage.js';
@@ -346,6 +347,22 @@ describe('NodesPage (task 71)', () => {
     expect(at('/nodes/01N1/nope')).toContain('data-testid="node-tiles"');
   });
 
+  it('Remove node is blocked with the reason on an online node with active runs (VM-610)', () => {
+    const n = node({ name: 'audit-live' });
+    const busy = { ...n, runs_resources: { ...n.runs_resources!, active_runs: 2, work_runs: 1 } };
+    expect(removeBlocked(busy, true)).toBe(
+      'audit-live has 1 run and 1 session active: the master refuses to remove an online node with active runs. ' +
+        'Drain it (it takes no new runs and is cordoned once they end) or stop them, then remove it.',
+    );
+    // No Drain on the page: never points at an action it lacks.
+    expect(removeBlocked(busy, false)).toMatch(/Cordon it and let them finish, or drain it with vibem node drain/);
+    expect(removeBlocked({ ...busy, status: 'draining' }, true)).toMatch(/It is draining: remove it once/);
+    // Idle or offline: removing goes through.
+    expect(removeBlocked({ ...n, runs_resources: { ...n.runs_resources!, active_runs: 0, work_runs: 0 } })).toBeNull();
+    const offline = { ...busy, last_heartbeat: { ...busy.last_heartbeat!, at: '2020-01-01T00:00:00.000Z' } };
+    expect(removeBlocked(offline as typeof busy)).toBeNull();
+  });
+
   it('nodeTab and the Overview tiles (VM-221)', () => {
     expect(nodeTab(undefined)).toBe('overview');
     expect(nodeTab('settings')).toBe('settings');
@@ -380,6 +397,32 @@ describe('NodesPage (task 71)', () => {
     expect(nodeTiles({ ...n, problems: [cordoned] }, [{ status: 'ok' }])[0]).toMatchObject({
       value: 'warnings',
       sub: 'Cordoned',
+      tone: 'yellow',
+    });
+    // A failed update check is not "0 · checked" (VM-607).
+    const failed = {
+      ...n,
+      last_heartbeat: {
+        ...n.last_heartbeat,
+        system: {
+          updates: {
+            checked_at: new Date(Date.now() - 120_000).toISOString(),
+            manager: null,
+            source: 'unavailable',
+            count: 0,
+            security: 0,
+            packages: [],
+            reboot_required: null,
+            error: 'the check failed: no host access',
+          },
+        },
+      },
+    } as unknown as typeof n;
+    expect(nodeTiles(failed, [])[3]).toEqual({
+      label: 'Updates',
+      value: '–',
+      sub: 'check failed 2 min ago',
+      title: 'Not checked: the check failed: no host access',
       tone: 'yellow',
     });
     // Sessions do not take a run slot (VM-490): 1 work run + 3 sessions on a node with max_runs 2.

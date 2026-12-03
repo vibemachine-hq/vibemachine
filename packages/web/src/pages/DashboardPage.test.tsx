@@ -231,7 +231,9 @@ describe('DashboardPage (task 61)', () => {
         } as unknown as Node,
       ]);
     });
-    expect(html).toContain('<span>running · no node ready</span>');
+    // The two runs sit on the unreachable node: named apart, not counted as running in slots (VM-609).
+    expect(html).toContain('running · no node ready · 2 on unreachable nodes</span>');
+    expect(html).toContain('title="Work runs outside the counted slots: 2 on unreachable nodes"');
     expect(html).not.toContain('/0');
   });
 
@@ -279,8 +281,8 @@ describe('Runs KPI (task 432)', () => {
         { mode: 'chat', status: 'running' },
         { mode: 'chat', status: 'starting' },
       ]),
-    ).toEqual({ running: 1, waiting: 1, sessions: 2 });
-    expect(runKpi([])).toEqual({ running: 0, waiting: 0, sessions: 0 });
+    ).toEqual({ running: 1, waiting: 1, sessions: 2, unreachable: 0, cordoned: 0 });
+    expect(runKpi([])).toEqual({ running: 0, waiting: 0, sessions: 0, unreachable: 0, cordoned: 0 });
   });
 });
 

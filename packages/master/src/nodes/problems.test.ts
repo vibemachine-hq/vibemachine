@@ -1,7 +1,7 @@
 // Node problems (task VM-469): what the master derives from a node's stored state, most serious first.
 import { PROTOCOL_VERSION, type Node } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { nodeProblems } from './problems.js';
+import { dockerDownSince, nodeProblems } from './problems.js';
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
 const DISK = {
@@ -96,5 +96,31 @@ describe('nodeProblems (task VM-469)', () => {
     expect(all.find((p) => p.code === 'disk_low')!.message).toMatch(/^Only 4 % of the host disk is free/);
     expect(all.find((p) => p.code === 'too_hot')!.title).toBe('Too hot — 85 °C');
     expect(all.find((p) => p.code === 'node_image_outdated')!.message).toBe('0.4.1 is available on stable');
+  });
+});
+
+describe('docker_unavailable since (VM-606)', () => {
+  const T0 = '2026-12-02T12:00:38.000Z';
+  const T1 = '2026-12-02T12:02:00.000Z';
+  const T2 = '2026-12-02T12:20:00.000Z';
+
+  it('keeps the first failing heartbeat across later ones and clears once Docker is back', () => {
+    const first = dockerDownSince({ at: '2026-12-02T12:00:08.000Z', docker_ok: true }, false, T0);
+    expect(first).toBe(T0);
+    const second = dockerDownSince({ at: T0, docker_ok: false, docker_down_since: first }, false, T1);
+    expect(second).toBe(T0);
+    expect(dockerDownSince({ at: T1, docker_ok: false, docker_down_since: second }, false, T2)).toBe(T0);
+    expect(dockerDownSince({ at: T2, docker_ok: false, docker_down_since: T0 }, true, T2)).toBeUndefined();
+    expect(dockerDownSince({ at: T2, docker_ok: false, docker_down_since: T0 }, undefined, T2)).toBeUndefined();
+    // No previous heartbeat (first ever) and a heartbeat stored before the stamp existed.
+    expect(dockerDownSince(null, false, T0)).toBe(T0);
+    expect(dockerDownSince({ at: T0, docker_ok: false }, false, T2)).toBe(T0);
+  });
+
+  it('the problem says since Docker went down, not since the latest heartbeat', () => {
+    const p = nodeProblems(node({ hb: { at: T2, docker_ok: false, docker_down_since: T0 } }), {
+      now: Date.parse(T2) + 5_000,
+    }).find((x) => x.code === 'docker_unavailable');
+    expect(p?.since).toBe(T0);
   });
 });
