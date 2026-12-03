@@ -8778,3 +8778,120 @@ test('repos: the workspace repo card has no Remove button, a code repo keeps it 
     await check(page, w, info, `vm411-repos-workspace-no-remove-${theme}`);
   }
 });
+
+// VM-481: the compact Lanes panel — one item per lane, details on click, collapsible (remembered), collapsed on phones.
+test('board: compact Lanes panel — 5 lanes fit in a strip, details on click, collapse remembered, phone collapsed (VM-481)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  // Five open lanes: the three seeded ones plus two with many owned paths and a long justification (mocked).
+  await page.route(/\/api\/v1\/projects\/[^/]+\/lanes\?/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const base0 = body.items[0]!;
+    const extra = (key: string, name: string) => ({
+      ...base0,
+      id: `01JZZZZZZZZZZZZZZZZZZZLAN${key}`,
+      key,
+      name,
+      tasks: [],
+      paused: null,
+      idle_reason: 'no actionable dev task in the lane',
+      progress: { total: 7, done: 2, open: 5 },
+      owned_paths: Array.from({ length: 10 }, (_, i) => `packages/master/src/${name.toLowerCase()}-${i}/**`),
+      justification: `${name}: `.concat(
+        'disjoint from the other lanes; its dependency chain stays inside the lane. '.repeat(5),
+      ),
+    });
+    await r.fulfill({
+      response: res,
+      json: { ...body, items: [...body.items, extra('D', 'Registry'), extra('E', 'Deployments')] },
+    });
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/config\?/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const json = (await res.json()) as { effective?: { parallel?: Record<string, unknown> } };
+    if (json.effective?.parallel) json.effective.parallel.max_lanes = 5;
+    await r.fulfill({ response: res, json });
+  });
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+  for (const theme of ['light', 'dark'] as const) {
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+    await page.reload();
+    await settle(page);
+    const panel = page.getByRole('region', { name: 'Lanes' });
+    const toggle = panel.getByRole('button', { name: 'Lanes', exact: true });
+    await expect(panel).toContainText('5 of 5');
+    const viewport = page.viewportSize()!;
+    if (phone) {
+      // Phones: collapsed to the header line by default; the first Kanban card is on the first screen.
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(panel.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
+      await expect(panel.getByTestId('lanes-collapsed').getByRole('button')).toHaveCount(5);
+      const card = page.locator('article [data-task-key]').first();
+      await expect(card).toBeVisible();
+      expect((await card.boundingBox())!.y, 'first card on the first screen').toBeLessThan(viewport.height - 60);
+      await check(page, w, info, `vm481-lanes-phone-collapsed-${theme}`);
+      await toggle.click();
+    }
+    // Open: one compact item per lane, the strip at most ~120 px with the header; the toolbar on the first screen.
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const items = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem');
+    await expect(items).toHaveCount(5);
+    if (!phone) {
+      expect((await panel.boundingBox())!.height, 'panel height').toBeLessThanOrEqual(120);
+      const kanban = page
+        .getByRole('radio', { name: 'Kanban' })
+        .or(page.getByRole('button', { name: 'Kanban' }))
+        .first();
+      expect((await kanban.boundingBox())!.y, 'toolbar on the first screen').toBeLessThan(viewport.height - 40);
+    }
+    // The paused lane names its merge task as a link.
+    const laneB = items.filter({ hasText: 'paused' }).first();
+    await expect(laneB.getByRole('link', { name: 'SM-12' })).toHaveAttribute('href', /board\?task=SM-12$/);
+    await check(page, w, info, `vm481-lanes-strip-${theme}`);
+    // Details of one lane on click: owned paths, why, its tasks link, Close lane…; a second click hides them.
+    await items.filter({ hasText: 'Registry' }).getByRole('button').click();
+    const details = panel.getByRole('article', { name: 'Lane D details' });
+    await expect(details).toBeVisible();
+    await expect(details).toContainText('packages/master/src/registry-9/**');
+    await expect(details).toContainText('its dependency chain stays inside the lane');
+    await expect(details.getByRole('button', { name: 'Close lane…' })).toBeVisible();
+    await expect(details.getByRole('link', { name: 'Its 7 tasks in the Lanes view' })).toHaveAttribute(
+      'href',
+      '/projects/sync-music/board?view=lanes&lane=D',
+    );
+    await check(page, w, info, `vm481-lanes-details-${theme}`);
+    await details.getByRole('button', { name: 'Close lane…' }).click();
+    await expect(page.getByRole('dialog', { name: 'Close lane D?' })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await items.filter({ hasText: 'Registry' }).getByRole('button').click();
+    await expect(details).toHaveCount(0);
+    // Collapse: the header line only, remembered across a reload.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.reload();
+    await settle(page);
+    await expect(
+      page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: 'Lanes', exact: true }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
+    await check(page, w, info, `vm481-lanes-collapsed-${theme}`);
+  }
+  // A lane's tasks: the Lanes view filtered to it, Show all lanes back.
+  await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+  await page.goto(`${base()}/projects/sync-music/board?view=lanes&lane=A`);
+  await settle(page);
+  const board = page.getByRole('table', { name: 'Lanes board' });
+  await expect(board.getByText('Playlist sync: conflict dialog')).toBeVisible();
+  await expect(board.getByText('Docs: supported players matrix')).toHaveCount(0);
+  await check(page, w, info, 'vm481-lanes-view-one-lane');
+  await page.getByRole('link', { name: 'Show all lanes' }).click();
+  await expect(board.getByText('Docs: supported players matrix')).toBeVisible();
+});

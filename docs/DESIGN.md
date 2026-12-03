@@ -546,8 +546,14 @@ section; platform-only sections have no project link). The **Ctrl K** palette ad
   `RunbookCard`s (Run now, schedule/trigger, policy segmented ask|auto, last run), attached repos with fetch state,
   memory chat summaries.
 - **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 parallel lanes (owner-set)" with Change max lanes… and a
-  disabled "+ Lane (limit reached)"; `LaneCard`s (colour top border, lane badge, name, live run, owned-path chips,
-  independence justification, Close lane); swimlane board (rows = lanes + "main stream", columns ready / in progress /
+  disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481): a header line (chevron toggle "Lanes", the limit
+  chip, Change max lanes…, + Lane) that collapses the panel to itself — collapsed it shows the lane badges with a
+  yellow (paused) / blue (running) dot, a click opens the panel on that lane; the choice is remembered per browser
+  (`vm-lanes-panel`), phones start collapsed. Open, a wrapping strip of compact `LaneItem`s (lane-colour left border,
+  badge + name as the expand button, state: "paused: <reason>" with its task key as a link to the merge task, the live
+  run "dev · running 9 min" as a link, idle or open, progress n/m in mono); a click shows one lane's `LaneDetails` in
+  place below the strip (colour top border, owned-path chips, idle reason, justification, "Its n tasks in the Lanes
+  view" = `?view=lanes&lane=<key>` with "Show all lanes", a small red "Close lane…" text button, ✕ hides); swimlane board (rows = lanes + "main stream", columns ready / in progress /
   review / done, live cards with accent border); Runs list grouped by lane with the exclusive test session on its own
   "all" row. Lane colours come from the status-neutral set (blue, teal, then gray for main stream).
 - **Add node** (`AddNode`): dialog over Nodes: join token (one-time, expiry, pins the CA, New token); method segmented

@@ -6,7 +6,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
-import { laneColor, lanesKey } from './Lanes.js';
+import { LANES_PANEL_KEY, LaneDetails, laneColor, lanesKey, lanesPanelOpen, pausedTaskKey } from './Lanes.js';
 import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -103,7 +103,7 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('href="/projects/shop/settings?section=models"');
   });
 
-  it('open lanes: cards with colour, badge, live run, paused state, owned paths, justification; limit reached', () => {
+  it('open lanes: one compact item each (badge, name, state, progress), no details until one is clicked (VM-481)', () => {
     const html = render('/projects/shop/board', {
       lanes,
       max: 2,
@@ -112,16 +112,68 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('2 of 2');
     expect(html).toContain('+ Lane (limit reached)');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>\+ Lane \(limit reached\)/);
+    // The panel is open (desktop default) with its toggle; one item per lane.
+    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-controls="lanes-panel-body"/);
+    expect(html).toContain('aria-label="Open lanes"');
     expect(html).toContain('aria-label="Lane A: Web"');
-    expect(html).toContain(`border-top:3px solid ${laneColor(lanes[0]!)}`);
-    expect(html).toContain('packages/web/**');
-    expect(html).toContain('Web touches only its own package');
+    expect(html).toContain(`border-left:3px solid ${laneColor(lanes[0]!)}`);
     expect(html).toContain('dev · running');
-    expect(html).toContain('merge conflict: SH-9');
-    expect(html).toContain('Close lane');
+    // The paused reason names its task as a link to it.
+    expect(html).toContain('href="/projects/shop/board?task=SH-9"');
+    expect(html).toContain('>0/2<');
+    // Owned paths, why and Close lane only in a lane's details.
+    expect(html).not.toContain('packages/web/**');
+    expect(html).not.toContain('Web touches only its own package');
+    expect(html).not.toContain('Close lane');
     // Task cards carry their lane badge; the Lanes view is offered.
     expect(html).toContain('lane A');
     expect(html).toContain('>Lanes<');
+  });
+
+  it('lane details: owned paths, why, the paused reason linking its merge task, its tasks link, Close lane… (VM-481)', () => {
+    const merge = task(9, { title: 'Merge lane B' });
+    const paused = lane('B', 'Node', [tasks[2]!], {
+      paused: { reason: 'merge conflict: SH-9', task_id: merge.id, at: now },
+      idle_reason: 'ignored while paused',
+    } as Partial<LaneView>);
+    const html = renderToString(
+      <StaticRouter location="/projects/shop/board">
+        <LaneDetails
+          project={project}
+          lane={paused}
+          run={undefined}
+          pausedKey={pausedTaskKey(paused, [merge])}
+          onHide={() => {}}
+          onClose={() => {}}
+        />
+      </StaticRouter>,
+    );
+    expect(html).toContain('aria-label="Lane B details"');
+    expect(html).toContain('packages/node/**');
+    expect(html).toContain('Node touches only its own package');
+    expect(html).toContain('href="/projects/shop/board?task=SH-9"');
+    expect(html).toContain('href="/projects/shop/board?view=lanes&amp;lane=B"');
+    expect(html).toContain('Its 1 task in the Lanes view');
+    expect(html).toContain('Close lane…');
+    expect(html).toContain('aria-label="Hide lane B details"');
+  });
+
+  it('the paused task: by id, else the first key in the reason, else none', () => {
+    const t9 = { id: 'T9', key: 'SH-90' };
+    const p = (reason: string, task_id: string | null) => ({ paused: { reason, task_id, at: now } });
+    expect(pausedTaskKey(p('merge conflict: SH-9', 'T9'), [t9])).toBe('SH-90');
+    expect(pausedTaskKey(p('merge conflict: VM-476', null), [])).toBe('VM-476');
+    expect(pausedTaskKey(p('merge conflict', null), [])).toBeNull();
+    expect(pausedTaskKey({ paused: null }, [])).toBeNull();
+  });
+
+  it('panel open state: the stored choice wins, else open on desktop and collapsed on phones', () => {
+    expect(lanesPanelOpen(null, false)).toBe(true);
+    expect(lanesPanelOpen(null, true)).toBe(false);
+    expect(lanesPanelOpen('closed', false)).toBe(false);
+    expect(lanesPanelOpen('open', true)).toBe(true);
+    expect(lanesPanelOpen('garbage', true)).toBe(false);
+    expect(LANES_PANEL_KEY).toBe('vm-lanes-panel');
   });
 
   it('swimlane view: rows per lane plus the main stream, live task highlighted, runs grouped by lane', () => {
@@ -140,5 +192,16 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('Runs by lane');
     expect(html).toContain('exclusive test session');
     expect(html).toContain('>all<');
+  });
+
+  it('swimlane view filtered to one lane (?lane=A): only its row, Show all lanes (VM-481)', () => {
+    const html = render('/projects/shop/board?view=lanes&lane=A', { lanes, max: 2 });
+    expect(html).toContain('Web: cart badge');
+    expect(html).not.toContain('Docs for main stream');
+    expect(html).not.toContain('Node: retry pushes');
+    expect(html).toContain('Show all lanes');
+    expect(html).toContain('href="/projects/shop/board?view=lanes"');
+    // An unknown lane key shows every row.
+    expect(render('/projects/shop/board?view=lanes&lane=Z', { lanes, max: 2 })).toContain('Docs for main stream');
   });
 });

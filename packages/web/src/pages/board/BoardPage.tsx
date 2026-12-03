@@ -299,6 +299,12 @@ export function BoardPage({ project }: { project: Project }) {
                     tasks={shown}
                     runs={runs.data ?? []}
                     onOpen={(t) => set('task', t.key)}
+                    only={params.get('lane')}
+                    allHref={(() => {
+                      const p = new URLSearchParams(params);
+                      p.delete('lane');
+                      return `?${p.toString()}`;
+                    })()}
                   />
                   <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
                 </>
