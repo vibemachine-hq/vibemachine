@@ -25,6 +25,17 @@ import {
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
+import {
+  TestMachine,
+  TestMachineCreate,
+  TestMachineExecLog,
+  TestMachineExecLogQuery,
+  TestMachineExecParams,
+  TestMachineExecRequest,
+  TestMachineList,
+  TestMachineParams,
+  TestMachineRemoved,
+} from '../schemas/test-machines.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
@@ -3380,6 +3391,65 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     response: Node,
+  },
+  getTestMachines: {
+    method: 'GET',
+    path: '/runs/:id/test-machines',
+    summary:
+      "The run's node-managed test machines (privileged containers with systemd and their own dockerd; task VM-534), " +
+      'asked from every connected node; run tokens: their own run',
+    tags: ['runs'],
+    scopes: [O, R],
+    params: IdParams,
+    response: TestMachineList,
+  },
+  createTestMachine: {
+    method: 'POST',
+    path: '/runs/:id/test-machines',
+    summary:
+      'Create a throwaway privileged test machine for the run on a node (systemd PID 1, own dockerd, memory capped, ' +
+      'removed at run end, TTL or by orphan reaping; task VM-534). Needs the node setting runtime.allow_test_machines ' +
+      'and the project setting test_machines.enabled (both owner-only; else 403 test_machines_not_allowed); one per ' +
+      'run; refused under a restricted egress policy. Run tokens: their own run',
+    tags: ['runs'],
+    scopes: [O, R],
+    params: IdParams,
+    body: TestMachineCreate,
+    response: TestMachine,
+    status: 201,
+  },
+  execTestMachine: {
+    method: 'POST',
+    path: '/runs/:id/test-machines/:tm/exec',
+    summary:
+      'Run a shell script as root inside a test machine as a job (output = job log, redacted; follow it with GET ' +
+      '.../exec/:job); audited as test_machine.exec. Run tokens: their own run (task VM-534)',
+    tags: ['runs'],
+    scopes: [O, R],
+    params: TestMachineParams,
+    body: TestMachineExecRequest,
+    response: JobAccepted,
+    status: 202,
+  },
+  getTestMachineExec: {
+    method: 'GET',
+    path: '/runs/:id/test-machines/:tm/exec/:job',
+    summary: "A test machine script's job and its log lines after `after` (task VM-534); run tokens: their own run",
+    tags: ['runs'],
+    scopes: [O, R],
+    params: TestMachineExecParams,
+    query: TestMachineExecLogQuery,
+    response: TestMachineExecLog,
+  },
+  removeTestMachine: {
+    method: 'DELETE',
+    path: '/runs/:id/test-machines/:tm',
+    summary:
+      'Remove a test machine: its container and its Docker volume, nothing else (task VM-534); run tokens: their own run',
+    tags: ['runs'],
+    scopes: [O, R],
+    params: TestMachineParams,
+    response: TestMachineRemoved,
   },
   execNode: {
     method: 'POST',

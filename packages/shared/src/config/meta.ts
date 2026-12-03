@@ -725,6 +725,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       risk: 'dangerous',
     },
+    'test_machines.enabled': {
+      label: 'Test machines',
+      description:
+        'Runs of this project may ask a node for a throwaway privileged test machine — a container with systemd and ' +
+        'its own Docker — to check machine installs and joins (e.g. a fresh node joining). Only on nodes where you ' +
+        'allowed it (node setting Allow test machines); one per run, removed at run end. Only the owner can change it.',
+      control: sw,
+      risk: 'dangerous',
+    },
     'docker_in_run.enabled': {
       label: 'Docker inside runs',
       description:

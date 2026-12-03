@@ -327,6 +327,12 @@ function build() {
      * no controller or run may change it, not even with a danger switch.
      */
     full_access: z.boolean(),
+    /**
+     * Test machines (task VM-534, SPEC §17.42): runs of the project may ask nodes whose owner set
+     * `runtime.allow_test_machines` for a throwaway privileged test machine (systemd + dockerd). Owner-only, like
+     * `full_access`: no controller or run may change it, not even with a danger switch.
+     */
+    test_machines: obj({ enabled: z.boolean() }),
     docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
     network: byMode(
       obj({
@@ -992,6 +998,7 @@ export const DEFAULT_CONFIG: Config = {
   host_setup: null,
   host_root_setup: null,
   full_access: false,
+  test_machines: { enabled: false },
   run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user', design: 'user' },
   runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker', design: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
