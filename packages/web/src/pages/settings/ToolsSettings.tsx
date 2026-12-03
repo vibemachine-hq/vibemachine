@@ -100,7 +100,12 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
           }
         />
         <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2">
-          <div className={`flex min-w-0 flex-1 gap-1.5 max-md:basis-full max-md:overflow-x-auto ${SCROLL_FADE}`}>
+          {/* Phones scroll the chips; wider screens wrap them, never under the buttons (VM-356). */}
+          <div
+            role="group"
+            aria-label="Tool filters"
+            className={`flex min-w-0 flex-1 gap-1.5 max-md:basis-full max-md:overflow-x-auto md:flex-wrap ${SCROLL_FADE}`}
+          >
             {FILTERS.map((f) => (
               <Chip key={f.key} active={filter === f.key} onClick={() => setFilter(f.key)}>
                 {f.label}

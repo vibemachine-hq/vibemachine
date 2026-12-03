@@ -31,6 +31,15 @@ import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
 import { claimedByOtherTests, testRunScope, unmergedReview } from './test-scope.js';
+import {
+  awaitingDesignReview,
+  changesHandoff,
+  DESIGN_APPROVE,
+  DESIGN_CHANGES,
+  DESIGN_GATE,
+  dependencySatisfied,
+  designFolder,
+} from './design-review.js';
 import type { EventBus } from '../events/bus.js';
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
@@ -313,7 +322,8 @@ export class TaskService {
     // A dependency in `review` already unblocks dev and test work (task 532): its run branch is merged, so the next
     // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
     const satisfied = new Set(mode === 'merge' ? ['done'] : ['done', 'review']);
-    const depsDone = (t: Task) => t.depends_on.every((id) => satisfied.has(repos.tasks.get(id)?.status ?? ''));
+    // A design dependency counts only once approved (VM-218).
+    const depsDone = (t: Task) => t.depends_on.every((id) => dependencySatisfied(repos.tasks.get(id), satisfied));
     const placeable = this.opts.requirementsSatisfiable ?? (() => true);
     // Device tasks (VM-2) wait for their device: a run gets devices only for the tasks it was started for (dispatch
     // passes them into its container), so a run never picks one up later; anyone else (mode choice, the scheduler, the
@@ -349,6 +359,8 @@ export class TaskService {
           (mode === 'test' && t.status === 'review');
     // Review tasks whose work is not on the merge branch yet (VM-529) are no test run's — not even its own ones.
     const unmerged = mode === 'test' ? unmergedReview(repos, projectId, Date.now(), run?.id) : null;
+    // A design waiting for its review item (VM-218) is the reviewer's, not a test run's.
+    const designReview = mode === 'test' ? awaitingDesignReview(repos, projectId) : null;
     for (const id of run?.task_ids ?? []) {
       const t = repos.tasks.get(id);
       if (
@@ -357,6 +369,7 @@ export class TaskService {
         ownStatuses.includes(t.status) &&
         routed(t) &&
         !unmerged?.has(t.id) &&
+        !designReview?.has(t.id) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0
       ) {
@@ -393,6 +406,7 @@ export class TaskService {
         (!testScope || testScope(t)) &&
         !claimed?.has(t.id) &&
         !unmerged?.has(t.id) &&
+        !designReview?.has(t.id) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0 &&
         devicesReady(t) &&
@@ -415,11 +429,12 @@ export class TaskService {
       const blockedBy = (t: Task): string | null => {
         if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
         if (claimed?.has(t.id)) return `${t.key} is held by another test session`;
+        if (designReview?.has(t.id)) return `${t.key} is a design waiting for its review item`;
         const why = unmerged?.get(t.id);
         if (why) return `${t.key} is not merged yet: ${why}`;
         const deps = t.depends_on
           .map((id) => ({ id, t: repos.tasks.get(id) }))
-          .filter((d) => !satisfied.has(d.t?.status ?? ''));
+          .filter((d) => !dependencySatisfied(d.t, satisfied));
         if (deps.length) {
           return `${t.key} waits for ${deps.map((d) => (d.t ? `${d.t.key} (${d.t.status})` : 'a missing task')).join(', ')}`;
         }
@@ -609,17 +624,40 @@ export class TaskService {
     });
   }
 
+  /** `modes.design.approval` of the project (VM-218); `owner` without a config repository. */
+  private designApproval(projectId: string): 'owner' | 'controller' | 'none' {
+    const config = this.repos.config;
+    return config
+      ? projectConfigOf({ config, projects: this.repos.projects }, projectId).modes.design.approval
+      : 'owner';
+  }
+
   /**
-   * The owner's review item of a design (VM-523): a design run sent its design task to review — screenshots, the
-   * proposal folder and the run's handoff. VM-218 acts on the answer (Approve / Request changes).
+   * The review item of a design (VM-523): a design run sent its design task to review — screenshots, the proposal
+   * folder and the run's handoff. The answer (VM-218) approves it ({@link designReviewed}) or sends it back. With
+   * `approval: none` the item is created resolved: the inbox still reports every finished design.
    */
-  private designReviewItem(task: Task, who: Extract<TaskActor, { kind: 'run' }>, note?: string): InboxItem {
+  private designReviewItem(
+    task: Task,
+    who: Extract<TaskActor, { kind: 'run' }>,
+    note: string | undefined,
+    approval: 'owner' | 'controller' | 'none',
+  ): InboxItem {
     const shots = (this.repos.artifacts?.list({ project_id: task.project_id }) ?? [])
       .filter((a) => a.kind === 'screenshot' && a.task_ids.includes(task.id))
       .slice(0, 20);
     const context = [
       `A design run finished **${task.key} ${task.title}** and sent it to review.`,
-      `Proposal: \`docs/design/proposals/${task.key}/\` on the run's branch (merged into the merge branch after the run).`,
+      `Proposal: \`${designFolder(task)}\` on the run's branch (merged into the merge branch after the run).`,
+      approval === 'none'
+        ? 'Design approval is off for this project (`modes.design.approval: none`): the design is done and the tasks ' +
+          'waiting for it go on.'
+        : '**Approve** to let the implementation start (its dev runs get this design to match); **Request changes** ' +
+          'with what to change: the design task goes back to a design run with your text, starting from this proposal.' +
+          (approval === 'controller'
+            ? ' The project controller reviews it against DESIGN.md (`modes.design.approval: controller`) and may leave ' +
+              'it to you.'
+            : ''),
       shots.length
         ? `## Screenshots\n${shots.map((a) => `- [${a.name}](/api/v1/artifacts/${a.id}/content)`).join('\n')}`
         : 'No screenshots were attached to the task.',
@@ -629,20 +667,51 @@ export class TaskService {
       .filter(Boolean)
       .join('\n\n')
       .slice(0, TEXT_MAX);
-    return this.repos.inbox.create({
+    const item = this.repos.inbox.create({
       project_id: task.project_id,
       type: 'approval',
-      gate: 'design',
+      gate: DESIGN_GATE,
       title: `Review the design ${task.key}: ${task.title}`.slice(0, 200),
       context,
       options: [
-        { key: 'approve', label: 'Approve' },
-        { key: 'changes', label: 'Request changes' },
+        { key: DESIGN_APPROVE, label: 'Approve', description: 'The design is done; its implementation may start.' },
+        {
+          key: DESIGN_CHANGES,
+          label: 'Request changes',
+          description: 'Say what to change: the design goes back to a design run with your text.',
+        },
       ],
       task_ids: [task.id, ...(task.for_task_id ? [task.for_task_id] : [])],
       run_id: who.runId,
       created_by: who.actor,
     });
+    return approval === 'none' ? (this.repos.inbox.update(item.id, { status: 'resolved' }) ?? item) : item;
+  }
+
+  /**
+   * The answer to a design's review item (VM-218): approve → the design is done and the tasks depending on it may
+   * start; request changes → it goes back to ready for the next design run, the feedback (and how to continue from
+   * the previous proposal) heading its handoff. The owner's rounds count as attempts but never block the design.
+   * No-op unless the task is a design in review.
+   */
+  designReviewed(task: Task, approve: boolean, feedback: string | null, who: TaskActor): Task {
+    if (task.type !== 'design' || task.status !== 'review') return task;
+    if (approve) {
+      return this.act(task, 'done', who, feedback?.trim() ? `Design approved: ${feedback.trim()}` : 'Design approved');
+    }
+    const updated = this.atomic(() => {
+      const round = task.attempts + 1;
+      const handoff = changesHandoff(task, feedback, who.actor, round).slice(0, TEXT_MAX);
+      return this.repos.tasks.update(task.id, { status: 'ready', attempts: round, handoff }) ?? task;
+    });
+    this.publish('task.updated', updated, who, `${task.key}: review → ready (design changes requested)`, {
+      action: 'request_changes',
+      from: 'review',
+      to: 'ready',
+      ...(feedback?.trim() ? { note: feedback.trim().slice(0, 2_000) } : {}),
+    });
+    if (updated.parent_id) this.settleParent(updated.parent_id, updated);
+    return updated;
   }
 
   update(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
@@ -1140,15 +1209,15 @@ export class TaskService {
    * it is verified. Leaving that status (or blocking again: `reblock`) resolves the old items.
    */
   private resolveStaleItems(task: Task, status: TaskStatus, created: InboxItem[], reblock: boolean): InboxItem[] {
-    const stale = this.repos.inbox
-      .list({ project_id: task.project_id, status: 'open' })
-      .filter(
-        (i) =>
-          i.task_ids.includes(task.id) &&
-          !created.some((c) => c.id === i.id) &&
-          ((i.type === 'blocked' && (status !== 'blocked' || reblock)) ||
-            (i.type === 'approval' && i.gate === null && status !== 'verified')),
-      );
+    const stale = this.repos.inbox.list({ project_id: task.project_id, status: 'open' }).filter(
+      (i) =>
+        i.task_ids.includes(task.id) &&
+        !created.some((c) => c.id === i.id) &&
+        ((i.type === 'blocked' && (status !== 'blocked' || reblock)) ||
+          (i.type === 'approval' && i.gate === null && status !== 'verified') ||
+          // A design's review item lives while the design is in review (VM-218).
+          (i.type === 'approval' && i.gate === DESIGN_GATE && i.task_ids[0] === task.id && status !== 'review')),
+    );
     const resolved: InboxItem[] = [];
     for (const i of stale) {
       const r = this.repos.inbox.update(i.id, { status: 'resolved' });
@@ -1196,13 +1265,17 @@ export class TaskService {
           waiting_on: null,
         });
       case 'review':
+        // A design run's finished design goes to its reviewer (VM-523, VM-218: `modes.design.approval`), not to tests.
+        if (task.type === 'design' && who.kind === 'run' && who.mode === 'design') {
+          const approval = this.designApproval(task.project_id);
+          created.push(this.designReviewItem(task, who, note, approval));
+          if (approval === 'none')
+            return repos.tasks.update(task.id, { status: 'done', done_at: now, waiting_on: null });
+          return repos.tasks.update(task.id, { status: 'review' });
+        }
         if (this.opts.requireTestVerification?.(task.project_id) === false) {
           const why = 'Test verification is off for this project (require_test_verification: false).';
           return this.applyAction(task, 'verify', who, now, created, note ? `${note}\n\n${why}` : why);
-        }
-        // A design run's finished design goes to the owner too (VM-523).
-        if (task.type === 'design' && who.kind === 'run' && who.mode === 'design') {
-          created.push(this.designReviewItem(task, who, note));
         }
         return repos.tasks.update(task.id, { status: 'review' });
       case 'verify': {

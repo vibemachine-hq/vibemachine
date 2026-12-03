@@ -35,6 +35,7 @@ import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button } from './controls.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
+import { DesignScreens, isDesignReview } from './DesignScreens.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -228,6 +229,10 @@ export function answerDestination(
     const who = controllersMayApprove
       ? 'Controllers can answer approvals too while the danger switch is on.'
       : 'Only you can answer approvals.';
+    // A design's review (VM-218): who answers follows `modes.design.approval`; the item says so in its context.
+    if (item.gate === 'design') {
+      return 'Approve marks the design done and lets its implementation start (its dev runs get this design to match). Request changes sends it back to a design run with your text, starting from this proposal.';
+    }
     return item.gate
       ? `${who} Approving runs the "${item.gate}" gate action of this project.`
       : `${who} Approve marks the task done; Reject sends it back to ready with your text as the rejection note.`;
@@ -257,8 +262,12 @@ export function inboxOrder(
 }
 
 /** Whether an answer needs a text first: Change on an agent decision says what to do instead (task VM-97). */
-export function needsText(item: Pick<InboxItem, 'type'>, option: string | null): boolean {
-  return item.type === 'assumption' && option === 'change';
+export function needsText(item: Pick<InboxItem, 'type' | 'gate'>, option: string | null): boolean {
+  return (
+    (item.type === 'assumption' && option === 'change') ||
+    // Request changes on a design (VM-218) says what to change.
+    (isDesignReview(item) && option === 'changes')
+  );
 }
 
 async function fetchList(view: InboxView, type: InboxType | null, project: ProjectFilter): Promise<InboxItem[]> {
@@ -812,7 +821,10 @@ function InboxCard({
         <div className="hidden px-3 pb-3 max-md:block">
           <OptionButtons
             item={item}
-            onPick={(key) => mutations.answer.mutate({ id: item.id, option: key })}
+            // An option that needs a text (Request changes on a design, VM-218) opens the detail to write it.
+            onPick={(key) =>
+              needsText(item, key) ? onSelect() : mutations.answer.mutate({ id: item.id, option: key })
+            }
             disabled={pending}
           />
           {item.type !== 'approval' ? (
@@ -1172,6 +1184,12 @@ function DetailCard({
         </Section>
       ) : null}
 
+      {isDesignReview(item) && item.task_ids[0] ? (
+        <Section label="Screenshots">
+          <DesignScreens taskId={item.task_ids[0]} />
+        </Section>
+      ) : null}
+
       {item.answer ? (
         <Section label="Answer">
           <p className="text-[13px] break-words">
@@ -1253,7 +1271,9 @@ function DetailCard({
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             <span>
               {needsText(item, option)
-                ? 'What should be done instead?'
+                ? isDesignReview(item)
+                  ? 'What should change?'
+                  : 'What should be done instead?'
                 : item.options.length
                   ? 'Add a note (optional)'
                   : 'Your answer'}
@@ -1265,7 +1285,9 @@ function DetailCard({
               rows={3}
               placeholder={
                 needsText(item, option)
-                  ? 'Describe the change; it becomes a "Revisit assumption" task…'
+                  ? isDesignReview(item)
+                    ? 'Describe the changes; the next design run starts from this proposal with your text…'
+                    : 'Describe the change; it becomes a "Revisit assumption" task…'
                   : item.options.length
                     ? 'Explain or add constraints…'
                     : 'Type your answer…'

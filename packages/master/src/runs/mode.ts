@@ -9,6 +9,7 @@
 import type { Config, NextModeView, ScheduledMode, WorkMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
+import { reviewCount } from '../tasks/design-review.js';
 
 export interface ModeInput {
   /** Explicit mode of this start (the owner's one-time force); null = choose. */
@@ -88,7 +89,10 @@ export function runCounters(
 
 /** {@link chooseMode} over a project's tasks and runs. */
 export function selectMode(
-  deps: { repos: Pick<Repositories, 'runs' | 'tasks'>; tasks: Pick<TaskService, 'next'> },
+  deps: {
+    repos: Pick<Repositories, 'runs' | 'tasks'> & Partial<Pick<Repositories, 'inbox'>>;
+    tasks: Pick<TaskService, 'next'>;
+  },
   projectId: string,
   config: Pick<Config, 'alternation'>,
   forced: WorkMode | null,
@@ -101,7 +105,7 @@ export function selectMode(
     merge: has('merge'),
     dev: has('dev'),
     test: has('test'),
-    review: deps.repos.tasks.list(projectId, { status: 'review' }).length,
+    review: reviewCount(deps.repos, projectId),
     ...counters,
     now,
     alternation: config.alternation,

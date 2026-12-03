@@ -1074,7 +1074,10 @@ export function TaskCard({
       } ${dragging ? 'opacity-40' : dim ? 'opacity-60 hover:opacity-100 focus-visible:opacity-100' : ''}`}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <span className="font-mono text-[11px] text-tx3">{task.key}</span>
+        {/* The key never wraps or shrinks (VM-354): the source tag yields first. */}
+        <span data-task-key className="shrink-0 font-mono text-[11px] whitespace-nowrap text-tx3">
+          {task.key}
+        </span>
         <Pill tone={priorityTone(task.priority)} mono>
           {`P${task.priority}`}
         </Pill>

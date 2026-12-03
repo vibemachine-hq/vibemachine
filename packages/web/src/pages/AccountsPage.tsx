@@ -107,7 +107,7 @@ export function moveName(names: string[], name: string, dir: -1 | 1): string[] {
 export function resetLabel(iso: string | null, now = Date.now()): string {
   if (!iso) return '—';
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return d.toDateString() === new Date(now).toDateString()
     ? time
     : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`;

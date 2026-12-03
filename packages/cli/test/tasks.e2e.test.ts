@@ -35,7 +35,7 @@ async function project(name: string): Promise<Project> {
   expect(res.code, res.err.join('\n')).toBe(0);
   return parse<Project>(res.out);
 }
-function runToken(p: Project, mode: 'dev' | 'test' = 'dev'): string {
+function runToken(p: Project, mode: 'dev' | 'test' | 'design' = 'dev'): string {
   const run = m.db.repos.runs.create({
     project_id: p.id,
     mode,
@@ -318,6 +318,43 @@ describe('vibem next / handoff / assume', () => {
     const stale = await vibem(['handoff', k, 'late', '--if-version', '1'], { env: { VIBEM_TOKEN: dev } });
     expect(stale.code).toBe(1);
     expect(stale.err.join('\n')).toMatch(/version_conflict/);
+  });
+});
+
+describe('design review (VM-218)', () => {
+  it('a design run sends its design to review; changes reopen it with the feedback, approve unblocks the page', async () => {
+    const p = await project('Design Review Proj');
+    const env = { VIBEM_PROJECT: 'design-review-proj' };
+    const page = keyOf((await vibem(['task', 'add', 'Usage page', '--mode', 'dev'], { env })).out);
+    const add = await vibem(['task', 'add', 'Design the usage page', '--type', 'design', '--for', page], { env });
+    expect(add.code, add.err.join('\n')).toBe(0);
+    const design = keyOf(add.out);
+    const finish = async () => {
+      const run = { VIBEM_TOKEN: runToken(p, 'design') };
+      expect((await vibem(['task', 'start', design], { env: run })).code).toBe(0);
+      expect((await vibem(['handoff', design, 'Filled and empty artboards.'], { env: run })).code).toBe(0);
+      expect((await vibem(['task', 'review', design], { env: run })).code).toBe(0);
+      return m.db.repos.inbox.list({ project_id: p.id, status: 'open' }).find((i) => i.gate === 'design')!;
+    };
+    const item = await finish();
+    expect(item.title).toBe(`Review the design ${design}: Design the usage page`);
+
+    const changes = await vibem(['inbox', 'answer', item.id, 'changes', '-m', 'Bytes, not GB.'], { env });
+    expect(changes.code, changes.err.join('\n')).toBe(0);
+    const shown = (await vibem(['task', 'show', design], { env })).out.join('\n');
+    expect(shown).toContain('status: ready');
+    expect(shown).toContain('Changes requested by owner (design review, round 1):');
+    expect(shown).toContain('Bytes, not GB.');
+
+    const again = await finish();
+    expect((await vibem(['inbox', 'answer', again.id, 'approve'], { env })).code).toBe(0);
+    expect((await vibem(['task', 'show', design], { env })).out.join('\n')).toContain('status: done');
+    const next = await vibem(['next'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(next.code, next.err.join('\n')).toBe(0);
+    expect(next.out[0]).toMatch(new RegExp(`^${page} Usage page`));
+    expect(next.out).toContain(
+      `- ${design} Design the usage page: \`docs/design/proposals/${design}/\` (README and artboards)`,
+    );
   });
 });
 

@@ -250,16 +250,19 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
                   const on = value.includes(ch);
                   const name = ch === 'webpush' ? 'web push' : ch === 'telegram' ? 'Telegram' : 'ntfy';
                   return (
-                    <td key={ch} className="px-2 py-2 text-center max-md:px-0.5">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-[var(--ac)]"
-                        checked={on}
-                        aria-label={`${NOTIFY_LABELS[e].label}: ${name}`}
-                        onChange={() =>
-                          stageValue(rows, editing, path, on ? value.filter((c) => c !== ch) : [...value, ch])
-                        }
-                      />
+                    <td key={ch} className="px-2 py-2 text-center max-md:px-0.5 max-md:py-0">
+                      {/* A 44 px label around the checkbox on phones (VM-367): the whole cell toggles it. */}
+                      <label className="inline-flex items-center justify-center max-md:size-11">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-[var(--ac)]"
+                          checked={on}
+                          aria-label={`${NOTIFY_LABELS[e].label}: ${name}`}
+                          onChange={() =>
+                            stageValue(rows, editing, path, on ? value.filter((c) => c !== ch) : [...value, ch])
+                          }
+                        />
+                      </label>
                     </td>
                   );
                 })}
@@ -377,7 +380,7 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
         ) : test.error ? (
           <p className="text-red">{errorMessage(test.error)}</p>
         ) : null}
-        <label className="flex items-center gap-2 text-[13px] text-tx">
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
           <input
             type="checkbox"
             className="size-4 accent-[var(--ac)]"
@@ -508,7 +511,7 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
         ) : test.error ? (
           <p className="text-red">{errorMessage(test.error)}</p>
         ) : null}
-        <label className="flex items-center gap-2 text-[13px] text-tx">
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
           <input
             type="checkbox"
             className="size-4 accent-[var(--ac)]"

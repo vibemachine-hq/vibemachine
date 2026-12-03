@@ -1496,6 +1496,9 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
   await expect(ws).toBeVisible();
   await expect(ws.getByText("fatal: transport 'file' not allowed")).toBeVisible();
   await expect(ws.getByText(/Check the repo remotes/)).toBeVisible();
+  // Commands in the hint are mono code, never raw backticks (VM-369).
+  await expect(ws.locator('code', { hasText: 'vibem repo ls' })).toBeVisible();
+  expect(await ws.innerText()).not.toContain('`');
   await expect(page.getByText(/Імпорт показників лічильників/)).toBeVisible();
   await check(page, w, info, 'run-log-failed');
   // Download as text.
@@ -1530,6 +1533,9 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
   }
   await expect(page.getByText('Workspace failed').first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open the run log' }).first()).toBeVisible();
+  const why = page.getByText('Workspace failed').first().locator('xpath=../..');
+  await expect(why.locator('code', { hasText: 'vibem repo ls' })).toBeVisible();
+  expect(await why.innerText()).not.toContain('`');
   await check(page, w, info, 'runs-failed-expander');
 });
 
@@ -2065,6 +2071,290 @@ test("nodes: a run's test machine node carries a test machine pill in the list a
   await expect(page.getByText('test machine', { exact: true }).filter({ visible: true }).first()).toBeVisible();
   await check(page, w, info, 'node-detail-test-machine');
   expect(w.problems).toEqual([]);
+});
+
+test('settings tools: the filter chips never run under the header buttons (VM-356)', async ({ page }, info) => {
+  const w = watch(page);
+  const widths = info.project.name === 'phone' ? [390] : [1280, 1440, 900];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${base()}/settings?section=tools`);
+    await settle(page);
+    const chips = page.getByRole('group', { name: 'Tool filters' }).getByRole('button');
+    await expect(chips.last()).toBeVisible();
+    const buttons = [
+      page.getByRole('button', { name: 'Check for updates' }),
+      page.getByRole('button', { name: 'Custom (nix)' }),
+    ];
+    const boxes = await Promise.all(buttons.map((b) => b.boundingBox()));
+    for (const chip of await chips.all()) {
+      const c = (await chip.boundingBox())!;
+      for (const b of boxes) {
+        const overlap =
+          c.x < b!.x + b!.width && b!.x < c.x + c.width && c.y < b!.y + b!.height && b!.y < c.y + c.height;
+        expect(overlap, `${width} px: chip "${await chip.textContent()}" under a header button`).toBe(false);
+      }
+    }
+    await check(page, w, info, `settings-tools-chips-${width}`);
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('settings all keys: one account-order editor whose text matches the order shown (VM-361)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=advanced`);
+  await settle(page);
+  // The generic row of limits.account_order is gone; the Account order card is its editor.
+  await expect(page.getByText('no order — by priority')).toHaveCount(0);
+  await expect(page.locator('[data-setting="limits.account_order"]')).toHaveCount(1);
+  const card = page.locator('[data-setting="limits.account_order"]');
+  await expect(card.getByRole('list', { name: 'Account order' }).getByRole('listitem').first()).toBeVisible();
+  const order = await page.evaluate(async () => {
+    const c = (await (await fetch('/api/v1/config')).json()) as { data: { limits?: { account_order?: string[] } } };
+    return c.data.limits?.account_order ?? [];
+  });
+  if (order.length === 0) await expect(card).toContainText("No order set: this is the accounts' priority order.");
+  else await expect(card).not.toContainText('No order set');
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'settings-account-order');
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'settings-account-order-card.png') });
+  // A search jump to the key lands on the card.
+  await page.goto(`${base()}/settings?section=advanced&setting=limits.account_order`);
+  await settle(page);
+  await expect(card).toBeInViewport();
+  expect(w.problems).toEqual([]);
+});
+
+test('times are 24 h in an en-US browser: Accounts, Dashboard, Automations (VM-365)', async ({ page }, info) => {
+  const w = watch(page);
+  expect(await page.evaluate(() => navigator.language)).toBe('en-US');
+  for (const [path, shot] of [
+    ['/accounts', 'times-24h-accounts'],
+    ['/', 'times-24h-dashboard'],
+    ['/projects/shop/automations', 'times-24h-automations'],
+  ] as const) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const text = await page.locator('body').innerText();
+    // Some time is on the page, and none of them is a 12 h one.
+    expect(text, `${path}: a clock time`).toMatch(/\b\d{2}:\d{2}\b/);
+    expect(text.match(/\b\d{1,2}:\d{2}(:\d{2})?\s?[AP]M\b/g), `${path}: 12 h times`).toBeNull();
+    await check(page, w, info, shot);
+  }
+  expect(w.problems).toEqual([]);
+});
+
+/**
+ * Touch targets on a phone (VM-367, DESIGN §6): the hit box of every visible button, link, checkbox, chip and select in
+ * the page content — its own box, grown by an absolutely positioned `::after` (the `hit` utility) and by a wrapping
+ * `<label>` — must be at least 44 × 44 px. Returns the ones below, described.
+ */
+async function smallTargets(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const px = (v: string) => (v.endsWith('px') ? parseFloat(v) : 0);
+    const out: string[] = [];
+    const root = document.querySelector('main') ?? document.body;
+    const els = root.querySelectorAll<HTMLElement>(
+      'button, a[href], input[type="checkbox"], input[type="radio"], select, [role="button"], [role="switch"]',
+    );
+    for (const el of els) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;
+      if (el.closest('[aria-hidden="true"], [inert], [aria-readonly="true"]')) continue;
+      let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
+      const after = getComputedStyle(el, '::after');
+      const own = getComputedStyle(el);
+      // An element that clips its overflow clips its ::after too, except within an `overflow: clip` margin.
+      const margin =
+        own.overflowX === 'visible' && own.overflowY === 'visible'
+          ? Infinity
+          : own.overflowX === 'clip' && own.overflowY === 'clip'
+            ? px(own.overflowClipMargin)
+            : 0;
+      if (after.content !== 'none' && after.position === 'absolute') {
+        l = Math.min(l, r.left + Math.max(px(after.left), -margin));
+        t = Math.min(t, r.top + Math.max(px(after.top), -margin));
+        rr = Math.max(rr, r.right - Math.max(px(after.right), -margin));
+        b = Math.max(b, r.bottom - Math.max(px(after.bottom), -margin));
+      }
+      const label = el.closest('label');
+      if (label) {
+        const lr = label.getBoundingClientRect();
+        [l, t, rr, b] = [Math.min(l, lr.left), Math.min(t, lr.top), Math.max(rr, lr.right), Math.max(b, lr.bottom)];
+      }
+      // A scrolling or clipping ancestor (chip rows, tab rows) cuts the hit area at its edges.
+      // The page scroller itself does not count; a row scrolled sideways is reachable along its whole scroll width, but
+      // not beyond its visible height (an extension that only makes the row scroll vertically is no hit area).
+      for (let p = el.parentElement; p && p !== root && p.id !== 'main'; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+        const pr = p.getBoundingClientRect();
+        if (cs.overflowX === 'clip' && cs.overflowY === 'clip') {
+          const m = px(cs.overflowClipMargin);
+          [l, t, rr, b] = [
+            Math.max(l, pr.left - m),
+            Math.max(t, pr.top - m),
+            Math.min(rr, pr.right + m),
+            Math.min(b, pr.bottom + m),
+          ];
+          continue;
+        }
+        const x0 = pr.left + p.clientLeft - p.scrollLeft;
+        [l, rr] = [Math.max(l, x0), Math.min(rr, x0 + p.scrollWidth)];
+        [t, b] = [Math.max(t, pr.top + p.clientTop), Math.min(b, pr.top + p.clientTop + p.clientHeight)];
+      }
+      if (rr - l >= 43.5 && b - t >= 43.5) continue;
+      const name = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || el.tagName)
+        .trim()
+        .replace(/\s+/g, ' ')
+        .slice(0, 40);
+      out.push(`${el.tagName.toLowerCase()} "${name}" ${Math.round(rr - l)}x${Math.round(b - t)}`);
+    }
+    return out;
+  });
+}
+
+const TOUCH_SCREENS = [
+  ['/settings', 'touch-settings-general'],
+  ['/settings?advanced=1', 'touch-settings-advanced'],
+  ['/projects/shop/settings', 'touch-project-settings'],
+  ['/settings/notifications', 'touch-settings-notifications'],
+  ['/settings/prompts', 'touch-settings-prompts'],
+  ['/inbox', 'touch-inbox'],
+  ['/activity', 'touch-activity'],
+  ['/', 'touch-dashboard'],
+] as const;
+
+test('phone touch targets are at least 44 px: Settings, Notifications, Prompt builder, Inbox, Activity, Dashboard (VM-367)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'phone', 'touch targets are a phone check; desktop keeps its density');
+  const w = watch(page);
+  const found: string[] = [];
+  for (const [path, shot] of TOUCH_SCREENS) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    found.push(...(await smallTargets(page)).map((s) => `${path}: ${s}`));
+    await check(page, w, info, shot);
+  }
+  expect(found).toEqual([]);
+  expect(w.problems).toEqual([]);
+});
+
+test('transcript: owner chat messages are right-aligned bubbles; a steer note keeps the steer look (VM-368)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The seeded Shop controller session starts with the owner's message (run.input).
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const shop = page.getByRole('region', { name: 'Transcript' }).last();
+  const bubble = shop.locator('[data-owner-message]').last();
+  await expect(bubble).toBeVisible();
+  await expect(shop).not.toContainText('owner · message');
+  // Right-aligned: its right edge is at the transcript's, its left edge well inside.
+  const [b, t] = await Promise.all([bubble.boundingBox(), shop.boundingBox()]);
+  expect(t!.x + t!.width - (b!.x + b!.width)).toBeLessThan(24);
+  expect(b!.x - t!.x).toBeGreaterThan(24);
+  await check(page, w, info, 'transcript-owner-bubble');
+
+  // A session with an owner message, the agent's answer and a steer note (stubbed transcript).
+  const global = await api<Item>(page, '/controller');
+  const t0 = Date.now() - 60_000;
+  const at = (s: number) => new Date(t0 + s * 1000).toISOString();
+  const entries = [
+    {
+      seq: 1,
+      at: at(1),
+      events: [{ kind: 'owner', action: 'message', text: 'Plan the v1.4 release, please.', by: 'owner' }],
+    },
+    { seq: 2, at: at(5), events: [{ kind: 'text', text: 'Three tasks block v1.4: SHO-1, SHO-2 and SHO-3.' }] },
+    { seq: 3, at: at(9), events: [{ kind: 'owner', action: 'steer', text: 'Leave SHO-3 for v1.5.', by: 'owner' }] },
+    {
+      seq: 4,
+      at: at(12),
+      events: [
+        { kind: 'text', text: 'Moved SHO-3 to v1.5.' },
+        { kind: 'result', ok: true },
+      ],
+    },
+  ];
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    await r.fulfill({
+      json: {
+        run_id: global.id,
+        format: 'normalized',
+        items: entries.filter((e) => e.seq > after),
+        last_seq: 4,
+        next_after_seq: null,
+      },
+    });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(transcript.locator('[data-owner-message]').filter({ hasText: 'Plan the v1.4 release' })).toBeVisible();
+  await expect(transcript.getByText('owner · steer')).toBeVisible();
+  await expect(transcript.locator('[data-owner-message]').filter({ hasText: 'Leave SHO-3' })).toHaveCount(0);
+  await check(page, w, info, 'transcript-owner-bubble-steer');
+  expect(w.problems).toEqual([]);
+});
+
+/** Every time input on the global and project General settings shows its whole value (VM-355). */
+async function timeInputsFit(page: Page, info: TestInfo, suffix: string): Promise<void> {
+  const w = watch(page);
+  for (const [path, shot] of [
+    ['/settings', `settings-time-inputs${suffix}`],
+    ['/projects/shop/settings', `project-settings-time-inputs${suffix}`],
+  ] as const) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const from = page.getByLabel('Quiet hours from');
+    // Some value, so the field shows a time (the seed may leave quiet hours off).
+    if (!(await from.inputValue())) await from.fill('23:00');
+    await from.scrollIntoViewIfNeeded();
+    const inputs = page.locator('input[type="time"]');
+    expect(await inputs.count()).toBeGreaterThan(1);
+    // Chromium draws the time fields in the shadow DOM (scrollWidth does not see a clipped "11:00 P"); with
+    // `width: auto` a time input takes the width its value needs: a clone that way must not be wider.
+    const clipped = await inputs.evaluateAll((els) =>
+      els
+        .filter((e) => e.getBoundingClientRect().width > 0)
+        .filter((e) => {
+          const probe = e.cloneNode() as HTMLInputElement;
+          probe.value = '23:00';
+          probe.style.width = 'auto';
+          probe.style.position = 'absolute';
+          probe.style.visibility = 'hidden';
+          e.parentElement!.append(probe);
+          const need = probe.getBoundingClientRect().width;
+          probe.remove();
+          return need > e.getBoundingClientRect().width + 0.5;
+        })
+        .map((e) => e.getAttribute('aria-label')),
+    );
+    expect(clipped, `${path}: clipped time inputs`).toEqual([]);
+    await check(page, w, info, shot);
+  }
+  expect(w.problems).toEqual([]);
+}
+
+test('settings: time inputs show the whole time in a 12-hour locale, global and project (VM-355)', async ({
+  page,
+}, info) => {
+  await timeInputsFit(page, info, '');
+});
+
+test.describe('24-hour locale', () => {
+  test.use({ locale: 'de-DE' });
+  test('settings: time inputs show the whole time in a 24-hour locale (VM-355)', async ({ page }, info) => {
+    await timeInputsFit(page, info, '-24h');
+    expect(await page.evaluate(() => navigator.language)).toBe('de-DE');
+  });
 });
 
 test('settings registry: a plain-HTTP registry URL shows the insecure-registries note (VM-291)', async ({
@@ -3550,6 +3840,137 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
   await settle(page);
   await expect(page.getByRole('button', { name: 'Got it' }).first()).toBeVisible();
   await check(page, w, info, 'dashboard-got-it');
+  expect(w.problems).toEqual([]);
+});
+
+test('inbox: design review — screenshots, Approve / Request changes with the text it needs (VM-218)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // A finished design's review item (stubbed: no design run in the seed) with two screenshots of the design task.
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&limit=1');
+  const projects = await api<{ items: { id: string; slug: string }[] }>(page, '/projects');
+  const project = projects.items[0]!;
+  const tasks = await api<{ items: { id: string; key: string }[] }>(page, `/projects/${project.id}/tasks?limit=2`);
+  const [design, asking] = tasks.items;
+  const at = new Date().toISOString();
+  const id = '01KDESIGNREVIEW000000000001';
+  const shots = [
+    { id: '01KDESIGNSHOT0000000000001', name: 'usage-1280.png' },
+    { id: '01KDESIGNSHOT0000000000002', name: 'usage-390.png' },
+  ];
+  const item: Record<string, unknown> = {
+    ...seeded.items[0],
+    id,
+    type: 'approval',
+    gate: 'design',
+    status: 'open',
+    urgency: 'normal',
+    blocking: false,
+    project_id: project.id,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    dedup_key: null,
+    default_option: null,
+    auto_resolve_at: null,
+    answer: null,
+    thread: [],
+    task_ids: [design!.id, asking!.id],
+    title: `Review the design ${design!.key}: Design the registry usage page`,
+    context: [
+      `A design run finished **${design!.key} Design the registry usage page** and sent it to review.`,
+      `Proposal: \`docs/design/proposals/${design!.key}/\` on the run's branch (merged into the merge branch after the run).`,
+      '**Approve** to let the implementation start (its dev runs get this design to match); **Request changes** with what to change: the design task goes back to a design run with your text, starting from this proposal.',
+      `## Screenshots\n${shots.map((s) => `- [${s.name}](/api/v1/artifacts/${s.id}/content)`).join('\n')}`,
+      "## Summary (the run's handoff)\nTwo artboards: filled and empty; open question: show bytes or GB?",
+    ].join('\n\n'),
+    options: [
+      { key: 'approve', label: 'Approve', description: 'The design is done; its implementation may start.' },
+      {
+        key: 'changes',
+        label: 'Request changes',
+        description: 'Say what to change: the design goes back to a design run with your text.',
+      },
+    ],
+    created_by: 'run:01KDESIGNRUN00000000000001',
+    created_at: at,
+    updated_at: at,
+  };
+  // The screenshots: real PNGs of this page at the two widths.
+  await page.goto(`${base()}/`);
+  await settle(page);
+  const png = await page.screenshot();
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    // A request the page dropped while navigating (the phone list refetches) is let go.
+    const res = await r.fetch().catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { items: Record<string, unknown>[] } | null;
+    if (!res || !body) return r.abort().catch(() => undefined);
+    const type = url.searchParams.get('type');
+    const extra = (!type || type === 'approval') && url.searchParams.get('status') === item.status ? [item] : [];
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: item }));
+  await page.route(`**/api/v1/tasks/${design!.id}/attachments**`, (r) =>
+    r.fulfill({
+      json: {
+        items: shots.map((s) => ({
+          id: s.id,
+          project_id: project.id,
+          run_id: '01KDESIGNRUN00000000000001',
+          task_ids: [design!.id],
+          kind: 'screenshot',
+          name: s.name,
+          mime: 'image/png',
+          size: png.length,
+          sha256: 'x',
+          created_by: 'run:01KDESIGNRUN00000000000001',
+          created_at: at,
+          expires_at: '2027-01-01T00:00:00.000Z',
+        })),
+        next_cursor: null,
+      },
+    }),
+  );
+  for (const s of shots) {
+    await page.route(`**/api/v1/artifacts/${s.id}/content`, (r) => r.fulfill({ body: png, contentType: 'image/png' }));
+  }
+  const answers: unknown[] = [];
+  await page.route(`**/api/v1/inbox/${id}/answer`, async (r) => {
+    const body = r.request().postDataJSON() as { option?: string; text?: string };
+    answers.push(body);
+    Object.assign(item, {
+      status: 'resolved',
+      answer: { option: body.option ?? null, text: body.text ?? null, by: 'owner', at },
+    });
+    await r.fulfill({ json: item });
+  });
+
+  await page.goto(`${base()}/inbox?item=${id}`);
+  await settle(page);
+  const screens = page.locator('section:has(> h3:text-is("Screenshots"))');
+  await expect(screens.getByRole('button', { name: /^View usage-/ })).toHaveCount(2);
+  await expect(screens.locator('img').first()).toHaveJSProperty('complete', true);
+  await expect(page.getByText('Approve marks the design done and lets its implementation start')).toBeVisible();
+  await check(page, w, info, 'inbox-design-review');
+  await screens.getByRole('button', { name: 'View usage-390.png' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check(page, w, info, 'inbox-design-review-lightbox');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Request changes needs a text: Answer stays off until there is one.
+  const options = page.locator('section:has(> h3:text-is("Options"))');
+  await options.getByRole('button', { name: /Request changes/ }).click();
+  await expect(page.getByText('What should change?')).toBeVisible();
+  const answer = page.getByRole('button', { name: 'Answer', exact: true });
+  await expect(answer).toBeDisabled();
+  await page.getByPlaceholder(/Describe the changes/).fill('Show bytes, not GB; add the error state.');
+  await check(page, w, info, 'inbox-design-review-changes');
+  await answer.click();
+  await expect.poll(() => answers).toEqual([{ option: 'changes', text: 'Show bytes, not GB; add the error state.' }]);
   expect(w.problems).toEqual([]);
 });
 
@@ -6140,6 +6561,9 @@ test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin 
   await check(page, w, info, 'settings-diagnostics-empty');
   await page.getByRole('button', { name: 'Run now' }).click();
   await expect(page.getByText('2 failing · 2 warnings · 2 ok')).toBeVisible();
+  // Commands in fixes are mono code, never raw backticks (VM-369).
+  await expect(page.locator('code', { hasText: 'docker logs vibem-node' })).toBeVisible();
+  expect(await page.locator('main li').allInnerTexts()).not.toContainEqual(expect.stringContaining('`'));
   await expect(page.getByRole('link', { name: `Node ${node.name}` })).toBeVisible();
   await check(page, w, info, 'settings-diagnostics-report');
   // Diagnose with controller (task VM-30): on failing checks only; a refusal shows inline, success opens the chat.
@@ -6226,6 +6650,26 @@ test('repos: adding an empty remote shows its warning', async ({ page }, info) =
 // VM-73: a long To do column (70 tasks with 1–4 line titles, labels, deps, flags) — cards never overlap at any
 // scroll position, the page itself does not scroll vertically, each column does. The task list is mocked from a
 // seeded task (the shared seeded master keeps its counts).
+test('board: card keys never wrap, with a lane badge and the source tag (VM-354)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await settle(page);
+  const keys = page.locator('article [data-task-key]');
+  await expect(keys.first()).toBeVisible();
+  // One line of 11 px mono text: a wrapped key ("SM-" / "4") is two lines high.
+  const heights = await keys.evaluateAll((els) =>
+    els.map((e) => ({
+      key: e.textContent?.trim(),
+      h: e.getBoundingClientRect().height,
+      lh: parseFloat(getComputedStyle(e).lineHeight) || 16,
+    })),
+  );
+  expect(heights.length).toBeGreaterThan(3);
+  for (const k of heights) expect(k.h, `${k.key} wraps`).toBeLessThan(k.lh * 1.5);
+  await check(page, w, info, 'board-card-keys');
+  expect(w.problems).toEqual([]);
+});
+
 test('board: long columns never overlap cards; only the columns scroll', async ({ page }, info) => {
   const w = watch(page);
   const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');

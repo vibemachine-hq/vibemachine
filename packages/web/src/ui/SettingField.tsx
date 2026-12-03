@@ -558,6 +558,7 @@ function TimeRange({
 }) {
   const m = RANGE.exec(value);
   const [from, to] = m ? [m[1]!, m[2]!] : ['', ''];
+  // 120 px like the single time input: "11:00 PM" and the picker icon fit in a 12-hour locale (VM-355).
   return (
     <span className="flex items-center gap-1.5">
       <input
@@ -566,7 +567,7 @@ function TimeRange({
         value={from}
         disabled={disabled}
         onChange={(e) => e.target.value && onChange(`${e.target.value}-${to || e.target.value}`)}
-        className={`${FIELD} w-[110px] font-mono`}
+        className={`${FIELD} w-[120px] font-mono`}
       />
       <span className="text-tx3">–</span>
       <input
@@ -575,7 +576,7 @@ function TimeRange({
         value={to}
         disabled={disabled}
         onChange={(e) => e.target.value && onChange(`${from || e.target.value}-${e.target.value}`)}
-        className={`${FIELD} w-[110px] font-mono`}
+        className={`${FIELD} w-[120px] font-mono`}
       />
     </span>
   );

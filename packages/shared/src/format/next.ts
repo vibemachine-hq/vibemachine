@@ -3,7 +3,7 @@
  * latest handoff and answered inbox items, in well under 2 KB for a typical task. Long fields are cut with a pointer
  * to the full object (`vibem task show <key>`).
  */
-import type { TaskNext } from '../schemas/task.js';
+import type { ApprovedDesign, TaskNext } from '../schemas/task.js';
 import { isOpenAssumption } from '../constants.js';
 
 const LIMITS = { title: 200, description: 700, acceptance: 200, acceptanceItems: 12, handoff: 500, answer: 200 };
@@ -14,6 +14,24 @@ function cut(text: string, max: number): string {
 }
 
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
+
+/** The approved designs of a dev task (VM-218), for `vibem next` and the run's prompt. */
+export function formatApprovedDesigns(designs: readonly ApprovedDesign[]): string {
+  const lines = [
+    'Approved design — match it (layout, states, texts; DESIGN.md wins where they disagree; a deviation the code ' +
+      'forces goes into the handoff with the reason):',
+  ];
+  for (const d of designs) {
+    lines.push(`- ${d.key} ${oneLine(d.title)}: \`${d.folder}\` (README and artboards)`);
+    if (d.screenshots.length) {
+      lines.push(
+        `  Screenshots (\`vibem artifact get <id>\`): ${d.screenshots.map((s) => `${s.name} (${s.id})`).join(', ')}`,
+      );
+    }
+  }
+  lines.push('Compare your e2e screenshots at 1280 and 390 px with these artboards before sending the task to review.');
+  return lines.join('\n');
+}
 
 export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): string {
   const t = next.task;
@@ -31,6 +49,7 @@ export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): st
       lines.push(`- … ${t.acceptance.length - LIMITS.acceptanceItems} more`);
     }
   }
+  if (next.designs?.length) lines.push('', formatApprovedDesigns(next.designs));
   if (t.handoff?.trim()) lines.push('', `Handoff: ${cut(t.handoff, LIMITS.handoff)}`);
   const open = t.assumptions.filter(isOpenAssumption).length;
   if (open > 0) lines.push('', `Open assumptions: ${open}`);

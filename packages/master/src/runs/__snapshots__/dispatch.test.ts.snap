@@ -1,0 +1,15 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`NodeRunDispatcher > a dev run on a task whose design was approved gets the design in its prompt (VM-218) 1`] = `
+"## Your task: ALP-1 — Registry usage page
+status ready · priority 2
+
+Approved design — match it (layout, states, texts; DESIGN.md wins where they disagree; a deviation the code forces goes into the handoff with the reason):
+- ALP-2 Design the registry usage page: \`docs/design/proposals/ALP-2/\` (README and artboards)
+  Screenshots (\`vibem artifact get <id>\`): usage-1280.png (<id of usage-1280.png>), usage-390.png (<id of usage-390.png>)
+Compare your e2e screenshots at 1280 and 390 px with these artboards before sending the task to review.
+
+Handoff from the previous run:
+Findings of ALP-2 (Design the registry usage page): (no handoff written)
+"
+`;

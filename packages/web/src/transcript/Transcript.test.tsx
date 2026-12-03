@@ -98,6 +98,33 @@ describe('transcript view (task 65)', () => {
     expect(html).toContain('Login failed — re-login the account');
   });
 
+  it('owner chat messages are bubbles; steer, takeover, kill and system notes are steer events (VM-368)', async () => {
+    const { ownerBlockStyle } = await import('./Transcript.js');
+    expect(ownerBlockStyle({ action: 'message', by: 'owner' })).toBe('bubble');
+    expect(ownerBlockStyle({ action: 'message', by: 'controller:shop' })).toBe('bubble');
+    expect(ownerBlockStyle({ action: 'message', by: null })).toBe('bubble');
+    for (const action of ['steer', 'takeover', 'kill', 'note']) {
+      expect(ownerBlockStyle({ action, by: 'owner' }), action).toBe('steer');
+    }
+    expect(ownerBlockStyle({ action: 'message', by: 'system' })).toBe('steer');
+    const blocks = buildBlocks([
+      {
+        seq: 1,
+        at: '2026-11-25T10:00:00Z',
+        events: [
+          { kind: 'owner', action: 'message', text: 'Track my daily habits', by: 'owner' },
+          { kind: 'owner', action: 'steer', text: 'Use the EU VAT table', by: 'owner' },
+        ],
+      },
+    ]);
+    const html = render(blocks);
+    const bubble = html.slice(html.indexOf('data-owner-message'));
+    expect(bubble).toContain('bg-s3');
+    expect(bubble.slice(0, bubble.indexOf('Track my daily habits'))).not.toContain('owner · message');
+    expect(html).toContain('owner · steer');
+    expect(html.match(/data-owner-message/g)).toHaveLength(1);
+  });
+
   it('escapes markup in messages and never links unsafe protocols', () => {
     const blocks = buildBlocks([
       {

@@ -7,7 +7,11 @@
       "grep": "self-update"
     },
     {
-      "paths": ["packages/web/src/pages/InboxPage.tsx", "packages/web/src/pages/OwnerCheck.tsx"],
+      "paths": [
+        "packages/web/src/pages/InboxPage.tsx",
+        "packages/web/src/pages/OwnerCheck.tsx",
+        "packages/web/src/pages/DesignScreens.tsx"
+      ],
       "grep": "inbox|owner check"
     },
     {

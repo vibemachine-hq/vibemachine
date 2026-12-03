@@ -570,6 +570,46 @@ function ToolGroupRow({
   );
 }
 
+type OwnerBlock = Extract<Block, { type: 'owner' }>;
+
+/**
+ * How an owner block renders (VM-368, DESIGN §4): an ordinary `message` from a person is the right-aligned s3 bubble of
+ * `TranscriptMessage`; a steer, takeover, kill or other action — and anything the system says — is a `SteerEvent`.
+ */
+export function ownerBlockStyle(block: Pick<OwnerBlock, 'action' | 'by'>): 'bubble' | 'steer' {
+  return block.action === 'message' && block.by !== 'system' ? 'bubble' : 'steer';
+}
+
+function OwnerBubble({ block }: { block: OwnerBlock }) {
+  return (
+    <div className="flex justify-end px-1">
+      <article
+        data-owner-message
+        className={`max-w-[min(85%,72ch)] min-w-0 rounded-lg bg-s3 px-3 py-2 ${block.dropped ? 'opacity-60' : ''}`}
+      >
+        <p className="text-right font-mono text-[11px] text-tx3">
+          {block.by && block.by !== 'owner' ? `${block.by} · ` : 'owner · '}
+          <time dateTime={block.at} title={messageFullTime(block.at)}>
+            {messageTime(block.at)}
+          </time>
+          {/* A message the agent never got (task VM-173). */}
+          {block.dropped ? (
+            <span className="ml-1.5 rounded-sm bg-s2 px-1 font-sans text-[11px] text-tx2">
+              not delivered · {block.dropped}
+            </span>
+          ) : null}
+        </p>
+        {block.text ? (
+          <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap max-md:text-[14px]">
+            <TaskKeyText text={block.text} />
+          </p>
+        ) : null}
+        {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
+      </article>
+    </div>
+  );
+}
+
 function TranscriptBox({ boxed, children }: { boxed: boolean; children: ReactNode }) {
   if (!boxed) return <>{children}</>;
   return (
@@ -664,6 +704,8 @@ function BlockRow({
         </Notice>
       );
     case 'owner':
+      // An ordinary chat message is the owner's bubble; steer notes and other actions keep the SteerEvent look (VM-368).
+      if (ownerBlockStyle(block) === 'bubble') return <OwnerBubble block={block} />;
       return (
         <div
           className={`rounded-md border border-l-[3px] border-ac px-3 py-2 ${block.dropped ? 'opacity-60' : ''}`}

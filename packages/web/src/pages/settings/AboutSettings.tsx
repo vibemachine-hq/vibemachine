@@ -41,7 +41,7 @@ export function buildTime(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const utc = `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`;
-  const local = d.toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+  const local = d.toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return `${utc} · ${local} local`;
 }
 

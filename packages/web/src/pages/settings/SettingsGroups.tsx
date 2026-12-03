@@ -109,6 +109,7 @@ export function SettingsGroups({
   rows,
   editing,
   extras = {},
+  replaced = [],
   hints,
   advancedByDefault = false,
   layer = 'global',
@@ -130,6 +131,8 @@ export function SettingsGroups({
   hints?: Readonly<Record<string, ReactNode>>;
   /** Cards shown under a group (in both modes). */
   extras?: Partial<Record<SettingGroup, ReactNode>>;
+  /** Keys an `extras` card edits (VM-361): their generic row is left out, so a key has one editor. */
+  replaced?: readonly string[];
 }) {
   const [params, setParams] = useSearchParams();
   const flag = params.get('advanced');
@@ -154,7 +157,7 @@ export function SettingsGroups({
     else next.delete('advanced');
     setParams(next, { replace: true });
   };
-  const groups = groupRows(rows, advanced);
+  const groups = groupRows(replaced.length ? rows.filter((r) => !replaced.includes(r.path)) : rows, advanced);
   const shown = groups.reduce((n, g) => n + g.shown.length, 0);
   const total = groups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);

@@ -11,7 +11,15 @@
  * {@link assembleContext} is pure: the same inputs give the same prompt. It returns what was included and dropped
  * (the `run.context` event) with token estimates.
  */
-import { isOpenAssumption, type InboxItem, type Memory, type NodePlatforms, type Task } from '@vibem/shared';
+import {
+  formatApprovedDesigns,
+  isOpenAssumption,
+  type ApprovedDesign,
+  type InboxItem,
+  type Memory,
+  type NodePlatforms,
+  type Task,
+} from '@vibem/shared';
 
 /** Rough token estimate (≈ 4 characters per token for English text and code). */
 export function estimateTokens(text: string): number {
@@ -69,6 +77,11 @@ export interface ContextInput {
   task: Task | null;
   answers: readonly InboxItem[];
   /**
+   * Dev runs (VM-218): the approved designs the task depends on — the run matches them (proposal folder, screenshot
+   * artifacts).
+   */
+  designs?: readonly ApprovedDesign[];
+  /**
    * Test runs (task 532): the other tasks in review to verify in this run, oldest first (already capped). Merge runs
    * (VM-327): the other merge tasks it claimed, merged in the same pass.
    */
@@ -108,10 +121,11 @@ function truncate(text: string, tokens: number): string {
   return `${(nl > max / 2 ? cut.slice(0, nl) : cut).trimEnd()}\n… (truncated)`;
 }
 
-function taskBlock(task: Task): string {
+function taskBlock(task: Task, designs: NonNullable<ContextInput['designs']> = []): string {
   const lines = [`## Your task: ${task.key} — ${task.title}`, `status ${task.status} · priority ${task.priority}`];
   if (task.description.trim()) lines.push('', task.description.trim());
   if (task.acceptance.length) lines.push('', 'Acceptance:', ...task.acceptance.map((a) => `- ${a}`));
+  if (designs.length) lines.push('', formatApprovedDesigns(designs));
   if (task.handoff?.trim()) lines.push('', 'Handoff from the previous run:', task.handoff.trim());
   const open = task.assumptions.filter(isOpenAssumption);
   if (open.length) lines.push('', 'Open assumptions:', ...open.map((a) => `- ${a}`));
@@ -304,7 +318,7 @@ export function assembleContext(input: ContextInput): AssembledContext {
   left -= estimateTokens(run);
 
   if (input.task) {
-    const full = taskBlock(input.task);
+    const full = taskBlock(input.task, input.designs);
     const fits = estimateTokens(full) <= left;
     // The task always goes in, cut to the budget (it is what the run is for).
     const text = fits ? full : truncate(full, Math.max(left, 200));

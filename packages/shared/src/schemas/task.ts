@@ -402,6 +402,21 @@ export const CrossProjectRequestResult = named(
 );
 export type CrossProjectRequestResult = z.infer<typeof CrossProjectRequestResult>;
 
+/**
+ * An approved design a dev task depends on (VM-218): the design task, its proposal folder and screenshot artifacts.
+ */
+export const ApprovedDesign = named(
+  'ApprovedDesign',
+  z.object({
+    key: z.string(),
+    title: z.string(),
+    /** Repo-relative proposal folder, `docs/design/proposals/<key>/`. */
+    folder: z.string(),
+    screenshots: z.array(z.object({ id: Ulid, name: z.string() })),
+  }),
+);
+export type ApprovedDesign = z.infer<typeof ApprovedDesign>;
+
 /** `GET /projects/:id/tasks/next` — the task (with acceptance + handoff) and answered inbox items linked to it. */
 export const TaskNext = named(
   'TaskNext',
@@ -414,6 +429,8 @@ export const TaskNext = named(
      * VM-270 (waiting)", "no ready dev task in the main stream (open: 2 in_progress)".
      */
     reason: z.string().optional(),
+    /** Dev work (VM-218): the approved designs the task depends on; the implementation matches them. */
+    designs: z.array(ApprovedDesign).optional(),
   }),
 );
 export type TaskNext = z.infer<typeof TaskNext>;
