@@ -184,7 +184,10 @@ test('run page Take over: banner names it only when offered, blue tint, kept in 
   const find = async (slug: string, withSession: boolean) => {
     const p = await api<Item>(page, `/projects/${slug}`);
     const runs = (
-      await api<{ items: (Item & { session_ref?: string | null })[] }>(page, `/runs?project=${p.id}&limit=50`)
+      await api<{ items: (Item & { mode: string; session_ref?: string | null })[] }>(
+        page,
+        `/runs?project=${p.id}&limit=50`,
+      )
     ).items;
     return runs.find((r) => r.status === 'running' && r.mode === 'dev' && Boolean(r.session_ref) === withSession)!;
   };
@@ -1698,7 +1701,7 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   const failed = runs.find((r) => r.mode === 'test' && r.status === 'failed')!;
   await page.goto(`${base()}/projects/sync-music/runs/${failed.id}?tab=artifacts`);
   await settle(page);
-  await expect(page.getByRole('radio', { name: 'Artifacts · 6' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Artifacts 6' })).toBeVisible();
   await expect(page.getByText('junit.xml · 4 suites')).toBeVisible();
   await expect(page.getByText('✕ test_rockbox_db_rebuild_after_eject')).toBeVisible();
   await expect(page.getByRole('img', { name: '503 passed, 1 failed, 1 skipped' })).toBeVisible();
@@ -1716,6 +1719,157 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   await page.getByLabel('Compare with run').selectOption({ index: 1 });
   await expect(page.getByLabel('Image compare').locator('img')).toHaveCount(2);
   await check(page, w, info, 'run-artifacts-compare');
+});
+
+test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392)', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  type R = Item & { mode: string; status: string; started_at: string | null; lane_id: string | null };
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=100`)).items;
+  };
+  const phone = info.project.name === 'phone';
+  const short = (id: string) => id.slice(-8).toLowerCase();
+  const color = (v: string) =>
+    page.evaluate((cv) => {
+      const probe = document.createElement('span');
+      probe.style.color = `var(${cv})`;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, v);
+  const long = 'kvartyrna-bukhhalteriia';
+  const longRuns = await runsOf(long);
+  const beforeStart = longRuns.find((r) => r.mode === 'dev' && r.status === 'failed' && !r.started_at)!;
+  const overLimit = longRuns.find((r) => r.mode === 'test' && r.status === 'running')!;
+  const shopRuns = await runsOf('shop');
+  const chat = shopRuns.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const controller = shopRuns.find((r) => r.mode === 'controller' && r.status !== 'failed' && r.status !== 'stopped')!;
+  const shopLive = shopRuns.find((r) => r.mode === 'dev' && r.status === 'running')!;
+  const musicRuns = await runsOf('sync-music');
+  const laneRun = musicRuns.find((r) => r.lane_id && r.status === 'succeeded')!;
+  const ended = musicRuns.find((r) => r.mode === 'dev' && r.status === 'succeeded' && !r.lane_id)!;
+  const musicTest = musicRuns.find((r) => r.mode === 'test' && r.status === 'failed')!;
+  for (const r of [beforeStart, overLimit, chat, controller, shopLive, laneRun, ended, musicTest])
+    expect(r).toBeTruthy();
+  const open = async (path: string) => {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+  };
+
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+
+    // Details: Usage numbers in mono like the meta line.
+    await open(`/projects/sync-music/runs/${ended.id}?tab=details`);
+    for (const label of ['Input', 'Output', 'Cost', 'VibeMachine', 'Image']) {
+      const value = page
+        .locator('dt', { hasText: new RegExp(`^${label}$`) })
+        .locator('xpath=following-sibling::dd[1]/span');
+      await expect(value.first()).toHaveCSS('font-family', /Mono/i);
+    }
+    await check(page, w, info, `run393-details-${theme}`);
+
+    // ?tab=live of an ended run shows and highlights its default tab (VM-374).
+    await open(`/projects/sync-music/runs/${ended.id}?tab=live`);
+    await expect(page.getByRole('radio', { name: 'Transcript' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('radio', { name: 'Live' })).toHaveCount(0);
+
+    // A run that failed before it started: no "queued", no zero tokens; its Transcript is only the empty state with
+    // a link to the Log (VM-391, VM-393, VM-371).
+    await open(`/projects/${long}/runs/${beforeStart.id}?tab=transcript`);
+    const facts = page.getByLabel('Run facts');
+    await expect(facts).not.toContainText('queued');
+    await expect(facts).toContainText('created');
+    await expect(facts).not.toContainText('tokens');
+    await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(0);
+    await expect(page.getByText(/0 msg/)).toHaveCount(0);
+    await expect(page.getByText('The run failed before the agent started — see the')).toBeVisible();
+    await check(page, w, info, `run393-before-start-transcript-${theme}`);
+    await page.getByRole('link', { name: 'Log', exact: true }).click();
+    await expect(page.getByRole('radio', { name: 'Log' })).toHaveAttribute('aria-checked', 'true');
+    await open(`/projects/${long}/runs`);
+    const row = phone
+      ? page
+          .locator('li', { hasText: short(beforeStart.id) })
+          .filter({ visible: true })
+          .first()
+      : page.locator('tr', { hasText: short(beforeStart.id) });
+    await expect(row).not.toContainText('queued');
+    await expect(row).toContainText('created');
+    await expect(row).not.toContainText('0 / 0');
+    await expect(row).not.toContainText('0 in');
+    await check(page, w, info, `run393-list-before-start-${theme}`);
+
+    // A running run past its limit says so; −30 is disabled (VM-392). Its empty Log and Artifacts speak of what will
+    // appear (VM-371).
+    await open(`/projects/${long}/runs/${overLimit.id}`);
+    await expect(page.getByTestId('time-over')).toContainText(/over the limit by \d+ min \(limit 60 min, since/);
+    await expect(page.getByTestId('time-over')).toHaveCSS('color', await color('--red'));
+    await check(page, w, info, `run393-over-limit-${theme}`);
+    await open(`/projects/${long}/runs/${overLimit.id}?tab=live`);
+    await expect(page.getByRole('button', { name: 'Time limit minus 30 minutes' })).toBeDisabled();
+    await open(`/projects/${long}/runs/${overLimit.id}?tab=log`);
+    await expect(page.getByText("Log lines appear as the run's steps start.")).toBeVisible();
+    await expect(page.getByText(/before the log existed/)).toHaveCount(0);
+    await check(page, w, info, `run393-running-log-${theme}`);
+    await open(`/projects/${long}/runs/${overLimit.id}?tab=artifacts`);
+    await expect(page.getByText(/the run uploads appear here/)).toBeVisible();
+    await check(page, w, info, `run393-running-artifacts-${theme}`);
+
+    // Chat and controller runs link to where the session continues; the Task card fits the mode.
+    await open(`/projects/shop/runs/${chat.id}`);
+    await expect(page.getByRole('link', { name: 'Open in Chats' })).toHaveAttribute(
+      'href',
+      `/projects/shop/chats/${chat.id}`,
+    );
+    if (!phone) await expect(page.getByText(/picked its work/)).toHaveCount(0);
+    await check(page, w, info, `run393-chat-${theme}`);
+    await open(`/projects/shop/runs/${controller.id}`);
+    await expect(page.getByRole('link', { name: 'Open controller' })).toHaveAttribute(
+      'href',
+      '/projects/shop/controller',
+    );
+    if (!phone) await expect(page.getByText(/picked its work/)).toHaveCount(0);
+
+    // The Stop dialog has a Cancel.
+    await open(`/projects/shop/runs/${shopLive.id}`);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    await check(page, w, info, `run393-stop-dialog-${theme}`);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // Lane runs carry their LaneBadge in the list and the run header.
+    await open('/projects/sync-music/runs');
+    const laneRow = phone
+      ? page
+          .locator('li', { hasText: short(laneRun.id) })
+          .filter({ visible: true })
+          .first()
+      : page.locator('tr', { hasText: short(laneRun.id) });
+    await expect(laneRow.getByText(/^lane [A-Z]+$/)).toBeVisible();
+    await check(page, w, info, `run393-lane-list-${theme}`);
+    await open(`/projects/sync-music/runs/${laneRun.id}`);
+    await expect(page.locator('header').getByText(/^lane [A-Z]+$/)).toBeVisible();
+
+    // Screenshot compare: the newer pane has the orange border; the tab count is a mono number without a dot.
+    await open(`/projects/sync-music/runs/${musicTest.id}?tab=artifacts`);
+    await expect(page.getByRole('radio', { name: 'Artifacts 6' })).toBeVisible();
+    await page.getByRole('button', { name: 'Show library-1280.png' }).click();
+    await page.getByLabel('Compare with run').selectOption({ index: 1 });
+    const panes = page.getByLabel('Image compare').locator('figure > div');
+    await expect(panes).toHaveCount(2);
+    await expect(page.locator('[data-newer]')).toHaveCount(1);
+    await expect(page.locator('[data-newer]')).toHaveCSS('border-top-color', await color('--ac'));
+    await check(page, w, info, `run393-compare-${theme}`);
+  }
 });
 
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {

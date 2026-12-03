@@ -4,7 +4,7 @@
  * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
  */
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
-import type { Account, Node, Project, Run } from '@vibem/shared';
+import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -32,7 +32,10 @@ import {
   type RunFilter,
   type StatusGroup,
   isFailedLike,
+  noUsage,
+  startFact,
 } from './model.js';
+import { LaneBadge, useLanesById } from '../board/Lanes.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
 export type RunsPages = InfiniteData<RunsPageData, string | undefined>;
@@ -96,6 +99,12 @@ export function RunsPage({ project }: { project: Project }) {
   const filtered = filter.group !== 'all' || filter.mode !== null;
   // Parallel test sessions (task VM-333) read as one group above the list.
   const tests = activeTestSessions(runs);
+  // Lane runs carry their lane's badge beside the mode (DESIGN §4 `LaneBadge`, VM-393).
+  const lanes = useLanesById(
+    project.id,
+    runs.some((r) => r.lane_id),
+  );
+  const laneOf = (r: Run) => (r.lane_id ? lanes.get(r.lane_id) : undefined);
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -170,7 +179,14 @@ export function RunsPage({ project }: { project: Project }) {
                 </thead>
                 <tbody className="divide-y divide-bd">
                   {runs.map((r) => (
-                    <RunRow key={r.id} run={r} href={`${base}/${r.id}`} names={names} retry={retries.get(r.id)} />
+                    <RunRow
+                      key={r.id}
+                      run={r}
+                      href={`${base}/${r.id}`}
+                      names={names}
+                      retry={retries.get(r.id)}
+                      lane={laneOf(r)}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -178,7 +194,14 @@ export function RunsPage({ project }: { project: Project }) {
           </Card>
           <ul className="flex flex-col gap-2 md:hidden">
             {runs.map((r) => (
-              <RunCard key={r.id} run={r} href={`${base}/${r.id}`} names={names} retry={retries.get(r.id)} />
+              <RunCard
+                key={r.id}
+                run={r}
+                href={`${base}/${r.id}`}
+                names={names}
+                retry={retries.get(r.id)}
+                lane={laneOf(r)}
+              />
             ))}
           </ul>
           {q.hasNextPage ? (
@@ -194,7 +217,19 @@ export function RunsPage({ project }: { project: Project }) {
   );
 }
 
-function RunRow({ run, href, names, retry }: { run: Run; href: string; names: RunNames; retry?: Run | undefined }) {
+function RunRow({
+  run,
+  href,
+  names,
+  retry,
+  lane,
+}: {
+  run: Run;
+  href: string;
+  names: RunNames;
+  retry?: Run | undefined;
+  lane?: LaneView | undefined;
+}) {
   const [why, setWhy] = useState(false);
   return (
     <>
@@ -202,6 +237,7 @@ function RunRow({ run, href, names, retry }: { run: Run; href: string; names: Ru
         <td className="px-4 py-2">
           <RowLink to={href} className="flex items-center gap-2 hover:underline" title={run.id}>
             <ModePill mode={run.mode} />
+            {lane ? <LaneBadge lane={lane} /> : null}
             <span className="font-mono text-[12px] whitespace-nowrap">{shortRun(run.id)}</span>
             {run.commits.length ? (
               <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
@@ -234,7 +270,7 @@ function RunRow({ run, href, names, retry }: { run: Run; href: string; names: Ru
         <td className="max-w-[220px] truncate px-2 py-2 text-tx2">{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</td>
         <td className="max-w-[200px] truncate px-2 py-2 font-mono text-[12px] text-tx2">{`${run.model} · ${run.effort}`}</td>
         <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
-          {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
+          {startText(run)}
         </td>
         <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
           {run.task_ids.length || '–'}
@@ -243,7 +279,7 @@ function RunRow({ run, href, names, retry }: { run: Run; href: string; names: Ru
           {runDuration(run) ?? '–'}
         </td>
         <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
-          {`${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
+          {noUsage(run) ? '–' : `${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
         </td>
         <td className="px-4 py-2 text-right font-mono text-[12px] text-tx2">
           {run.usage.cost_usd > 0 ? usd(run.usage.cost_usd) : '–'}
@@ -262,6 +298,12 @@ function RunRow({ run, href, names, retry }: { run: Run; href: string; names: Ru
   );
 }
 
+/** The Started cell: "2 h ago", "queued 3 min ago", or "created 4 min ago" for a run that ended before it started (VM-391). */
+function startText(run: Run): string {
+  const f = startFact(run);
+  return f.k === 'started' ? ago(f.at) : `${f.k} ${ago(f.at)}`;
+}
+
 /** "3 tasks" — the tasks a run worked on (task 532: fewer, fuller runs). */
 function taskCountLabel(run: Run): string {
   const n = run.task_ids.length;
@@ -274,21 +316,32 @@ function RunWaiting({ run }: { run: Run }) {
   return <WaitingChip activity={activity} />;
 }
 
-function RunCard({ run, href, names, retry }: { run: Run; href: string; names: RunNames; retry?: Run | undefined }) {
+function RunCard({
+  run,
+  href,
+  names,
+  retry,
+  lane,
+}: {
+  run: Run;
+  href: string;
+  names: RunNames;
+  retry?: Run | undefined;
+  lane?: LaneView | undefined;
+}) {
   const dur = runDuration(run);
   return (
     <li>
       <Link to={href} className="flex flex-col gap-1.5 rounded-lg border border-bd bg-s1 px-3 py-2.5 hover:bg-s2">
         <span className="flex flex-wrap items-center gap-2">
           <ModePill mode={run.mode} />
+          {lane ? <LaneBadge lane={lane} /> : null}
           <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
           <StatusPill status={run.status} />
           <RunPlacePills run={run} />
           <OomRetryPills run={run} retry={retry} />
           <RunWaiting run={run} />
-          <span className="ml-auto text-[12px] text-tx3">
-            {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
-          </span>
+          <span className="ml-auto text-[12px] text-tx3">{startText(run)}</span>
         </span>
         <span className="truncate font-mono text-[11px] text-tx3">
           {`${run.model} · ${names.node(run.node_id)} · ${names.account(run.account_id)}`}
@@ -297,7 +350,7 @@ function RunCard({ run, href, names, retry }: { run: Run; href: string; names: R
           {dur ? <span>{dur}</span> : null}
           {run.task_ids.length ? <span>{taskCountLabel(run)}</span> : null}
           {peakMemoryText(run) ? <span>{peakMemoryText(run)}</span> : null}
-          <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>
+          {noUsage(run) ? null : <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>}
           {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
           {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}
         </span>

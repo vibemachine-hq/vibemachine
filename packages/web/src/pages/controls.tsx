@@ -58,7 +58,7 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void;
   label: string;
   disabled?: boolean;
-  labels?: Partial<Record<T, string>>;
+  labels?: Partial<Record<T, ReactNode>>;
   /** Labels on one line (inside a horizontally scrolling strip). */
   nowrap?: boolean;
 }) {

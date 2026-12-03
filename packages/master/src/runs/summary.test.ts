@@ -285,6 +285,23 @@ describe('controller sessions that end without a refresh (task VM-87)', () => {
   });
 });
 
+describe('controller summary title (VM-378)', () => {
+  it('says "refreshed" once, by owner or by controller', async () => {
+    const { controllerSummaryTitle } = await import('./summary.js');
+    const id = '01M8XAJD1J5DN6442ZM6164667';
+    expect(controllerSummaryTitle(id, 'by owner', 'refresh')).toBe('controller run 164667: refreshed (by owner)');
+    expect(controllerSummaryTitle(id, 'refreshed (by owner)', 'refresh')).toBe(
+      'controller run 164667: refreshed (by owner)',
+    );
+    expect(controllerSummaryTitle(id, 'by controller', 'refresh')).toBe(
+      'controller run 164667: refreshed (by controller)',
+    );
+    expect(controllerSummaryTitle(id, 'stopped: refreshed (by owner)', 'ended')).toBe(
+      'controller run 164667: ended (stopped: refreshed (by owner))',
+    );
+  });
+});
+
 describe('post-run "Needs you" check (task VM-245)', () => {
   it('finds the section: headings, bold labels, list items; "nothing" is none', async () => {
     const { needsYouSection } = await import('./summary.js');

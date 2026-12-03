@@ -115,7 +115,7 @@ describe('run view (tasks 65, 66)', () => {
     expect(html).toContain('0.172.0 · tools');
     expect(html).toContain('playwright@0.0.40');
     expect(html).toContain('deadbeefcafe · 2 blocks');
-    expect(html).toContain('No task linked');
+    expect(html).toContain('No task verified yet');
     expect(html).not.toContain('Loading the transcript');
   });
 
@@ -154,5 +154,23 @@ describe('runGpusText (task VM-273)', () => {
     ).toBe('1 nvidia GPU ≥ 12000 MB requested');
     expect(runGpusText({ stamps: {} as never, resources: { gpu: { count: 2 } } as never })).toBe('2 GPUs requested');
     expect(runGpusText({ stamps: {} as never, resources: {} as never })).toBeNull();
+  });
+});
+
+describe('chat/controller runs (VM-393)', () => {
+  it('link to where the session continues and say why no task is linked', async () => {
+    const { sessionLink, noTaskText } = await import('./RunPage.js');
+    const p = { slug: 'shop' };
+    expect(sessionLink({ id: '01ABC', mode: 'chat' }, p)).toEqual({
+      to: '/projects/shop/chats/01ABC',
+      label: 'Open in Chats',
+    });
+    expect(sessionLink({ id: '01ABC', mode: 'controller' }, p)).toEqual({
+      to: '/projects/shop/controller',
+      label: 'Open controller',
+    });
+    expect(sessionLink({ id: '01ABC', mode: 'dev' }, p)).toBeNull();
+    for (const m of ['chat', 'controller', 'test'] as const) expect(noTaskText(m)).not.toMatch(/picked its work/);
+    expect(noTaskText('dev')).toMatch(/picked its work/);
   });
 });

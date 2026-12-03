@@ -12,7 +12,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note } from '../../ui/kit.js';
-import { shortRun } from './model.js';
+import { LIVE_STATUSES, shortRun } from './model.js';
 import { Link } from 'react-router';
 import { CodeText } from '../../ui/CodeText.js';
 
@@ -115,6 +115,13 @@ function download(run: Run, items: readonly RunLogEntry[]): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** The Log tab's empty text by run status (VM-371): a live run's steps are still to come. */
+export function emptyLogText(run: Pick<Run, 'status'>): string {
+  if (LIVE_STATUSES.has(run.status)) return "Log lines appear as the run's steps start.";
+  if (run.status === 'idle') return 'No system log for this session.';
+  return 'No system log was recorded for this run.';
+}
+
 /** The Log tab. */
 export function RunLogView({ run }: { run: Run }) {
   const q = useRunLog(run.id);
@@ -142,7 +149,7 @@ export function RunLogView({ run }: { run: Run }) {
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
-        <Note>No system log for this run (it ran before the log existed).</Note>
+        <Note>{emptyLogText(run)}</Note>
       ) : (
         <ol aria-label="Run steps" className="flex flex-col divide-y divide-bd">
           {rows.map((r) => (

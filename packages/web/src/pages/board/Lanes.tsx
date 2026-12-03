@@ -6,7 +6,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LaneView, MilestoneView, Project, Run, Task } from '@vibem/shared';
-import { createContext, useState, type FormEvent } from 'react';
+import { createContext, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
@@ -39,6 +39,25 @@ export function useLanes(projectId: string) {
       ).items,
     staleTime: 15_000,
   });
+}
+
+/**
+ * Every lane of the project (open and closed) by id: the lane badge of a run (VM-393) also names lanes closed since.
+ * Off for a project without lanes (`enabled` false) — no request.
+ */
+export function useLanesById(projectId: string, enabled = true): ReadonlyMap<string, LaneView> {
+  const q = useQuery({
+    queryKey: [...lanesKey(projectId), 'all'],
+    enabled,
+    queryFn: async () =>
+      (
+        (await api.ops.listLanes({ params: { id: projectId }, query: { limit: 200 } as never })) as {
+          items: LaneView[];
+        }
+      ).items,
+    staleTime: 60_000,
+  });
+  return useMemo(() => new Map((q.data ?? []).map((l) => [l.id, l])), [q.data]);
 }
 
 /** The project's effective `parallel.max_lanes` (owner-set; 1 = one stream). */
