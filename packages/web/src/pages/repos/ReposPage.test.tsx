@@ -85,4 +85,12 @@ describe('repos tab (task 339)', () => {
     expect(html).toContain('Add repo');
     expect(html).toContain('SSH deploy key');
   });
+
+  it('no Remove on the workspace repo: the master refuses it (VM-411)', () => {
+    const html = render('/projects/shop/repos');
+    expect(html).toContain('Edit workspace');
+    expect(html).not.toContain('Remove workspace');
+    expect(html).toContain('Remove theme');
+    expect(html).toContain('Remove api');
+  });
 });

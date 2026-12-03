@@ -272,9 +272,12 @@ function RepoCard({
             <Button label={`Edit ${r.name}`} onClick={onEdit}>
               <Pencil size={13} aria-hidden="true" />
             </Button>
-            <Button kind="danger" label={`Remove ${r.name}`} onClick={onRemove}>
-              <Trash2 size={13} aria-hidden="true" />
-            </Button>
+            {/* The master refuses to remove the workspace repo (a project has exactly one, task VM-411). */}
+            {r.role === 'workspace' ? null : (
+              <Button kind="danger" label={`Remove ${r.name}`} onClick={onRemove}>
+                <Trash2 size={13} aria-hidden="true" />
+              </Button>
+            )}
           </>
         }
       />

@@ -8735,3 +8735,46 @@ test('settings on phones: Save bar on the tab bar, long token/secret names keep 
     await page.request.delete(`${base()}/api/v1/secrets/${encodeURIComponent(secretName)}`);
   }
 });
+
+// VM-411: the master refuses to remove the workspace repo, so its card offers no Remove; other repos keep theirs.
+test('repos: the workspace repo card has no Remove button, a code repo keeps it (VM-411)', async ({ page }, info) => {
+  const w = watch(page);
+  // A workspace and a code repo (mocked: the seeded Shop has none and cannot reach a real remote).
+  const repo = (id: string, name: string, role: 'workspace' | 'code', path: string) => ({
+    id,
+    version: 1,
+    project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+    name,
+    role,
+    remote: `https://git.example/agent/${name}.git`,
+    path,
+    default_branch: 'main',
+    readonly: false,
+    push_allow: ['origin'],
+    push_deny: [],
+    agent_branch_pattern: 'vibem/run-{run}',
+    merge_to: 'main',
+    credential: null,
+    mirrors: [],
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/repos(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const json = (await res.json()) as { items: unknown[] } | unknown[];
+    const items = [
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZW', 'workspace', 'workspace', '.'),
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZX', 'api', 'code', 'repos/api'),
+    ];
+    await r.fulfill({ response: res, json: Array.isArray(json) ? items : { ...json, items } });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/repos`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await expect(page.getByRole('button', { name: 'Edit workspace' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove workspace' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Remove api' })).toBeVisible();
+    await check(page, w, info, `vm411-repos-workspace-no-remove-${theme}`);
+  }
+});
