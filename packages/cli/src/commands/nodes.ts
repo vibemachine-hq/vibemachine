@@ -269,7 +269,6 @@ export function updateLine(u: NonNullable<Node['update']>): string {
 /** Default `--wait` limit of `vibem node image build`: a cold build on a small board takes tens of minutes. */
 const IMAGE_BUILD_WAIT_S = 3600;
 
-/** `vibem node image ls` lines (task VM-279). */
 /** `vibem node image build --all-arches` (task VM-553): one line per target and architecture. */
 export function prebuildLines(res: NodeImagePrebuildResult): string[] {
   if (res.skipped) return [`nothing to build: ${res.skipped}`];
@@ -291,6 +290,7 @@ export function prebuildLines(res: NodeImagePrebuildResult): string[] {
   return out;
 }
 
+/** `vibem node image ls` lines (task VM-279). */
 export function nodeImageLines(res: NodeImagesStatus): string[] {
   const mb = (b: number | null) => (b === null ? '' : `${Math.round(b / 1_000_000)} MB`);
   const out = res.configured

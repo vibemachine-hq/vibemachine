@@ -18,6 +18,8 @@
 # Build-only connection (task VM-531): VIBEM_TEST_NODE_UPDATE_MISSING_ARCH=s390x makes the images of that arch missing;
 # the scenario's node claims s390x (VIBEM_TEST_ARCH, so no other node can build them) and fakes the build
 # (VIBEM_TEST_FAKE_IMAGE_BUILD): refused for its protocol, it builds its own image over the build-only connection.
+# Prebuild (task VM-553): the test turns the automatic prebuild off (registry.prebuild_node_images) and runs a pass by
+# hand (`vibem node image build --all-arches`) with a riscv64 node (VIBEM_TEST_ARCH) that fakes the build.
 #
 # Runtime: the nodes have no Docker. Their runs use the node's test-only replay mode (VIBEM_TESTING=1 +
 # VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl, task VM-266): each session replays a recorded Codex

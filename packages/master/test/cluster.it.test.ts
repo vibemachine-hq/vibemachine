@@ -6,7 +6,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const env = process.env;
 const enabled = env.VIBEM_IT_CLUSTER === '1';
@@ -192,6 +192,13 @@ interface NodeRow {
 }
 
 describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', () => {
+  // The automatic prebuild (VM-553) would queue image builds on the nodes 2 min after the master starts and every
+  // 10 min once a registry is set — at random points of the other scenarios. Its scenario runs a pass by hand.
+  beforeAll(async () => {
+    const off = await api('PATCH', '/config', { registry: { prebuild_node_images: false } });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+  });
+
   it(
     'nodes join with the CA pin and show ready; a wrong pin is refused; join tokens are listed and revoked',
     { timeout: 300_000 },
@@ -874,6 +881,82 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         expect.objectContaining({ target: 'node', on: 'it-build', image: asked.image }),
       );
       expect((await nodeRow())?.status).toBe('ready');
+    },
+  );
+
+  it(
+    'prebuild: a pass queues the node image of the master commit on a connected node of each joined arch, once per build (VM-553)',
+    { timeout: 300_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-prebuild' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      // The only riscv64 node (its hello claims the arch) on the current protocol, with a fake image build.
+      const container = startNode(
+        'prebuild',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_ARCH=riscv64', 'VIBEM_TEST_FAKE_IMAGE_BUILD=1'],
+      );
+      await until(
+        async () =>
+          (await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items.find(
+            (n) => n.name === 'it-prebuild' && n.status === 'ready' && n.arch === 'riscv64',
+          ),
+        () => logs(container),
+      );
+      const reg = await api('PATCH', '/config', { registry: { url: `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100` } });
+      expect(reg.status, JSON.stringify(reg.body)).toBe(200);
+      interface Item {
+        target: string;
+        arch: string;
+        image: string;
+        state: string;
+        job_id: string | null;
+        node_name: string | null;
+        reason: string | null;
+      }
+      interface Pass {
+        automatic: boolean;
+        skipped: string | null;
+        items: Item[];
+      }
+      const riscv = (p: Pass) => p.items.find((i) => i.target === 'node' && i.arch === 'riscv64');
+      // `vibem node image build --all-arches` runs the pass the master runs after a deploy.
+      const first = JSON.parse(vibem('node', 'image', 'build', '--all-arches', '--json')) as Pass;
+      expect(first.skipped, JSON.stringify(first)).toBeNull();
+      expect(first.automatic).toBe(false);
+      const item = riscv(first);
+      expect(item, JSON.stringify(first)).toMatchObject({ state: 'queued', node_name: 'it-prebuild' });
+      // The master's commit names the tag (pnpm build stamps it): vibemachine:<version>-<short sha>[-dirty]-riscv64.
+      expect(item!.image).toMatch(/^vibemachine:\S+-[0-9a-f]{7,}(-dirty)?-riscv64$/);
+      // The text form (another pass): one line per image, a summary that says the automatic prebuild is off.
+      expect(vibem('node', 'image', 'build', '--all-arches')).toMatch(
+        /vibemachine:\S+-riscv64 {2}\S[\s\S]*automatic prebuild after a deploy is off/,
+      );
+      // A second pass right away queues nothing more for riscv64 (the build is active or done for this commit).
+      const again = (await api<Pass>('POST', '/registry/node-images/prebuild', {})).body;
+      expect(riscv(again)?.state, JSON.stringify(again)).not.toBe('queued');
+      interface JobRow {
+        status: string;
+        error: string | null;
+      }
+      let jobLog = '';
+      const job = await until(
+        async () => {
+          const j = (await api<JobRow>('GET', `/jobs/${item!.job_id}`)).body;
+          const lines = (await api<{ items: { line: string }[] }>('GET', `/jobs/${item!.job_id}/logs?limit=200`)).body;
+          jobLog = `${JSON.stringify(j)}\n${lines.items.map((l) => l.line).join('\n')}`;
+          return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
+        },
+        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
+      );
+      expect(job.status, jobLog).toBe('succeeded');
+      expect(jobLog).toContain(`/${item!.image} (VIBEM_TEST_FAKE_IMAGE_BUILD)`);
+      // Built once for this commit: a later pass does not build it again (the fake build pushed nothing, so the
+      // registry still lacks the tag and the pass says so).
+      const later = (await api<Pass>('POST', '/registry/node-images/prebuild', {})).body;
+      expect(riscv(later), JSON.stringify(later)).toMatchObject({ state: 'failed' });
+      expect(riscv(later)!.reason).toMatch(/built before for this build/);
     },
   );
 
