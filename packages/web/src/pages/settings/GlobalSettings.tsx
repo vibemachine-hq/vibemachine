@@ -2,7 +2,7 @@
  * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
  * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Git (provider, remote test, SSH
  * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (task 148), Prompt builder, Notifications, Preview
- * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (M8), About — plus
+ * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (backups, Back up now, restore; task VM-579), About — plus
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
  * one sticky Save bar (one versioned patch).
  */
@@ -26,6 +26,7 @@ import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
 import { NOTIFICATION_CARD_KEYS, NotificationsSettings } from './NotificationsSettings.js';
 import { AboutSettings } from './AboutSettings.js';
+import { BackupsSettings } from './BackupsSettings.js';
 import { DiagnosticsSettings } from './DiagnosticsSettings.js';
 import { configValue, GeneralSettings } from './GeneralSettings.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
@@ -98,9 +99,7 @@ const ALIASES: Record<string, SectionKey> = {
 };
 
 /** Sections that are not built yet: a 'Coming soon' placeholder (no roadmap jargon in the UI, task 430). */
-const LATER: Partial<Record<SectionKey, { what: string }>> = {
-  updates: { what: 'Self-update of the master and nodes, backups and restore' },
-};
+const LATER: Partial<Record<SectionKey, { what: string }>> = {};
 
 export function useGlobalConfigExplain() {
   return useQuery({
@@ -110,7 +109,15 @@ export function useGlobalConfigExplain() {
 }
 
 /** Sections whose content is built from the config document (they wait for it). */
-const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'git', 'registry'];
+const NEEDS_CONFIG: readonly SectionKey[] = [
+  'general',
+  'tools',
+  'notifications',
+  'preview',
+  'git',
+  'registry',
+  'updates',
+];
 
 export function GlobalSettings() {
   const [params] = useSearchParams();
@@ -152,7 +159,7 @@ export function GlobalSettings() {
       <Button kind="primary" onClick={() => setCreating(true)}>
         <Plus size={14} aria-hidden="true" /> Create token
       </Button>
-    ) : section === 'security' ? (
+    ) : section === 'security' || section === 'updates' ? (
       <Pill tone="tx3">owner only</Pill>
     ) : null;
   return (
@@ -231,6 +238,8 @@ export function GlobalSettings() {
             <Secrets adding={adding} onAdding={setAdding} />
           ) : section === 'tokens' ? (
             <Tokens creating={creating} onCreating={setCreating} />
+          ) : section === 'updates' ? (
+            <BackupsSettings rows={rows} editing={editing} />
           ) : section === 'diagnostics' ? (
             <DiagnosticsSettings />
           ) : section === 'about' ? (

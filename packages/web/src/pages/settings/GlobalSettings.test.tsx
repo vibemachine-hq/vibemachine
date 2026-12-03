@@ -456,11 +456,11 @@ describe('global settings (task 326)', () => {
     expect(guideText('AdGuard Home', 'preview.home.lan', '10.0.0.2')).toContain('*.preview.home.lan');
   });
 
-  it('Skills is the skills panel (task 148); Updates & backups is a placeholder naming its tasks', () => {
+  it('Skills is the skills panel (task 148); Updates & backups is built (VM-579)', () => {
     const skills = render('/settings?section=skills');
     expect(skills).not.toContain('coming in M5)');
     expect(skills).toContain('New skill');
-    expect(render('/settings?section=updates')).toContain('(coming soon)');
+    expect(render('/settings?section=updates')).not.toContain('(coming soon)');
   });
 
   it('secrets: names and scopes only, a write-only value field (table + dialog, task 386)', () => {

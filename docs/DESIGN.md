@@ -496,8 +496,11 @@ with provenance, Override/Reset and Explain, grouped like the former config-only
 Limits & budgets, Network & security, Git, Other; old `?section=models|limits|security|other` links land there). The
 mockups have no place for those keys, and the typed cards cover only the common ones. **Trusted networks** on General
 is read-only text: they are master env (`VIBEM_TRUSTED_CIDRS` / `VIBEM_TRUSTED_PROXIES`), so a settings change cannot
-lock the owner out. The "History" pointer goes to Activity until the History screen (task 381). Skills (M5) and
-Updates & backups (M8) are placeholders naming their tasks. On General, Tools and Preview DNS, edits share the one
+lock the owner out. The "History" pointer goes to Activity until the History screen (task 381). Updates & backups
+(task VM-579, owner-only) lists the backups (name, time, size, trigger, migrations, "key not included" when the vault
+key comes from the environment) with Back up now (the `backup` job followed inline, Open job), the `backups.*` keys
+as config rows on the shared Save bar, the restore commands (Compose and native) for the newest backup, and a pointer
+to node updates. On General, Tools and Preview DNS, edits share the one
 sticky Save bar ("Save · N changes").
 
 *Task 548 (owner feedback 531):* **General** is now every platform setting in the metadata's intent groups (How agents
