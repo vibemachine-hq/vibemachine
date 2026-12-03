@@ -52,6 +52,8 @@ export interface HealthWatchOptions {
   config?: () => WatchConfig;
   checks?: readonly DoctorCheckDef[];
   onError?: (err: unknown) => void;
+  /** Every tick's results with when they were read (task VM-605: the self-test state shows them, `DoctorService`). */
+  onTick?: (checks: readonly DoctorCheck[], started: number) => void;
 }
 
 const KEY = 'doctor:';
@@ -79,6 +81,11 @@ export class HealthWatch {
     const cfg = this.config();
     const started = this.opts.deps.now();
     const checks = await runChecks(this.opts.deps, this.opts.checks ?? WATCH_CHECKS);
+    try {
+      this.opts.onTick?.(checks, started);
+    } catch (err) {
+      this.opts.onError?.(err);
+    }
     const health = new HealthItems({
       repos: this.opts.repos as Pick<Repositories, 'inbox'>,
       events: this.opts.events as EventBus | undefined,

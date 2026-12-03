@@ -892,15 +892,27 @@ function OverviewTab({ node: n }: { node: Node }) {
   );
 }
 
-/** Health (the self-test's checks of this node), load per core, runs against the run limit, pending OS updates. */
+/**
+ * Health (the self-test's checks of this node and its live problems), load per core, runs against the run limit,
+ * pending OS updates. A node with an error problem is never a green Health tile, whatever the self-test last saw
+ * (task VM-605, DESIGN.md §6: no contradictory states).
+ */
 export function nodeTiles(
-  n: Pick<Node, 'last_heartbeat' | 'capacity' | 'effective_resources' | 'runs_resources' | 'status'>,
+  n: Pick<Node, 'last_heartbeat' | 'capacity' | 'effective_resources' | 'runs_resources' | 'status'> &
+    Partial<Pick<Node, 'problems'>>,
   checks: readonly { status: string }[] | null,
 ): { label: string; value: string; sub: string; tone: 'green' | 'yellow' | 'red' | null }[] {
   const hb = n.last_heartbeat;
   const fails = checks?.filter((c) => c.status === 'fail').length ?? 0;
   const warns = checks?.filter((c) => c.status === 'warn').length ?? 0;
   const offline = nodeState(n) === 'unreachable';
+  const errors = (n.problems ?? []).filter((p) => p.severity === 'error');
+  const warnings = (n.problems ?? []).filter((p) => p.severity === 'warning');
+  // Live problems the checks do not show (yet): they outrank a passing self-test.
+  const problem = !fails && errors.length ? errors : !fails && !warns && warnings.length ? warnings : null;
+  const problemSub = problem
+    ? `${problem[0]!.title}${problem.length > 1 ? ` · +${problem.length - 1} more` : ''}`
+    : null;
   const cores = hb?.cpus ?? n.effective_resources.totals.cpus;
   const load = hb?.load?.[0];
   const { work: runs, sessions } = nodeRunCounts(n);
@@ -908,15 +920,25 @@ export function nodeTiles(
   return [
     {
       label: 'Health',
-      value: offline ? 'offline' : !checks ? '–' : fails ? 'failing' : warns ? 'warnings' : 'ok',
+      value: offline
+        ? 'offline'
+        : fails || errors.length
+          ? 'failing'
+          : warns || warnings.length
+            ? 'warnings'
+            : !checks
+              ? '–'
+              : 'ok',
       sub: offline
         ? `no heartbeat ${hb?.at ? `since ${ago(hb.at)}` : 'yet'}`
-        : !checks
-          ? 'no self-test yet'
-          : checks.length
-            ? `${plural(checks.length, 'check')}${fails ? ` · ${fails} failing` : warns ? ` · ${plural(warns, 'warning')}` : ''}`
-            : 'no checks for this node yet',
-      tone: offline || fails ? 'red' : warns ? 'yellow' : checks ? 'green' : null,
+        : problemSub
+          ? problemSub
+          : !checks
+            ? 'no self-test yet'
+            : checks.length
+              ? `${plural(checks.length, 'check')}${fails ? ` · ${fails} failing` : warns ? ` · ${plural(warns, 'warning')}` : ''}`
+              : 'no checks for this node yet',
+      tone: offline || fails || errors.length ? 'red' : warns || warnings.length ? 'yellow' : checks ? 'green' : null,
     },
     {
       label: 'Load',

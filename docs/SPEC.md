@@ -3755,7 +3755,10 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   heartbeat `at`, the master stores `clock_skew_ms` (node − master). Task VM-126 added the git provider check (the
   default provider and every provider a project uses, 15 s each), preview DNS (a random name under the preview suffix
   must resolve to the master; `off` is ok; warn otherwise) and node tools (the node's newest `tool_preinstall` job:
-  failed tools → warn); the scheduled interval is config `doctor.interval_hours` (default 24).
+  failed tools → warn); the scheduled interval is config `doctor.interval_hours` (default 24). `GET /doctor` serves
+  the stored report with newer readings in place (task VM-605): the health watch's last tick and each node's live
+  connection and container runtime (heartbeat `docker_ok`), marked `checked_at`; the node page's Health tile also
+  turns red on an error problem of the node, so it never says ok while the node page lists "Docker unavailable".
   *CLI (task VM-122):* `vibem doctor [--last] [--node <name>] [--problems] [--json]` runs it (or shows the last report)
   and exits 1 when a check fails. `vibem-master doctor [--json]` (local admin, inside the master container) runs the
   checks that need no running master — disk, backups, permissions, the database opened read-only (integrity,

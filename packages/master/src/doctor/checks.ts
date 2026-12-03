@@ -283,6 +283,29 @@ export function nodeConnection(
   return ok('node.connection', 'Node connection', `${n.name} is ${n.status}`, at);
 }
 
+/**
+ * The `node.runtime` result of a node from its last heartbeat (SPEC §17.37 "container runtime", task VM-30): the node
+ * reports `docker_ok` per heartbeat; null when it does not say or is offline. Shared with `DoctorService.state()`,
+ * which applies it to the stored report so the node page never shows a stale "Docker is running" (task VM-605).
+ */
+export function nodeRuntime(
+  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat'>,
+  at: Partial<Result> = { scope: 'node', node_id: n.id, node_name: n.name },
+): Result | null {
+  const dockerOk = n.status === 'unreachable' ? undefined : n.last_heartbeat?.docker_ok;
+  if (dockerOk === false) {
+    return bad(
+      'fail',
+      'node.runtime',
+      'Container runtime',
+      `Docker on ${n.name} is not running (runs cannot start there)`,
+      `Start Docker on the machine: \`systemctl restart docker\` (logs: \`journalctl -u docker -n 100\`), or Diagnose with controller.`,
+      at,
+    );
+  }
+  return dockerOk ? ok('node.runtime', 'Container runtime', `Docker on ${n.name} is running`, at) : null;
+}
+
 const nodes: DoctorCheckDef = {
   id: 'node',
   title: 'Nodes',
@@ -306,22 +329,8 @@ const nodes: DoctorCheckDef = {
       } else if (n.vibem_version) {
         out.push(ok('node.version', 'Node version', `${n.name} runs ${n.vibem_version}`, at));
       }
-      // The container runtime (SPEC §17.37 "container runtime", task VM-30): the node reports `docker_ok` per heartbeat.
-      const dockerOk = n.status === 'unreachable' ? undefined : n.last_heartbeat?.docker_ok;
-      if (dockerOk === false) {
-        out.push(
-          bad(
-            'fail',
-            'node.runtime',
-            'Container runtime',
-            `Docker on ${n.name} is not running (runs cannot start there)`,
-            `Start Docker on the machine: \`systemctl restart docker\` (logs: \`journalctl -u docker -n 100\`), or Diagnose with controller.`,
-            at,
-          ),
-        );
-      } else if (dockerOk) {
-        out.push(ok('node.runtime', 'Container runtime', `Docker on ${n.name} is running`, at));
-      }
+      const runtime = nodeRuntime(n, at);
+      if (runtime) out.push(runtime);
       const skew = n.status === 'unreachable' ? null : (clockSkew?.(n) ?? null);
       if (skew !== null) {
         const detail = `${n.name}'s clock is ${(Math.abs(skew) / 1000).toFixed(1)} s ${skew > 0 ? 'ahead of' : 'behind'} the master`;

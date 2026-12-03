@@ -18,7 +18,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { restrictFile } from '../fs-private.js';
 import { HealthItems, quietNodeIds } from '../inbox/health.js';
-import { nodeConnection, runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
+import { nodeConnection, nodeRuntime, runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 
 export interface DoctorServiceOptions {
   deps: DoctorDeps;
@@ -39,6 +39,10 @@ export const checkKey = (c: Pick<DoctorCheck, 'id' | 'node_id'>) => (c.node_id ?
 
 const RANK: Record<DoctorStatus, number> = { ok: 0, warn: 1, fail: 2 };
 
+/** Two readings of one check say the same thing. */
+const same = (a: Pick<DoctorCheck, 'status' | 'detail' | 'fix'>, b: Pick<DoctorCheck, 'status' | 'detail' | 'fix'>) =>
+  a.status === b.status && a.detail === b.detail && a.fix === b.fix;
+
 export class DoctorService {
   private report: DoctorReport | null;
   private running: Promise<DoctorReport> | null = null;
@@ -46,6 +50,8 @@ export class DoctorService {
   private first: NodeJS.Timeout | undefined;
   /** Set by `stop()`: a run still in flight then records nothing (the database may be closed). */
   private stopped = false;
+  /** The health watch's last tick (task VM-605): its results replace the report's older ones in `state()`. */
+  private watch: { at: number; checks: readonly DoctorCheck[] } | null = null;
 
   constructor(private readonly opts: DoctorServiceOptions) {
     this.report = this.load();
@@ -70,35 +76,93 @@ export class DoctorService {
   }
 
   state(): DoctorState {
-    return { report: this.report ? this.withLiveNodes(this.report) : null, running: this.running !== null };
+    return {
+      report: this.report ? this.current(this.report) : null,
+      running: this.running !== null,
+      watched_at: this.watch ? new Date(this.watch.at).toISOString() : null,
+    };
   }
 
   /**
-   * The stored report with each node's connection result from the node's current status (task VM-352): the report may
-   * be hours old or have read the node list just before it went offline, and Diagnostics must not call a node ready
-   * that the Nodes pages show unreachable. Counts and status follow; everything else stays as the run saw it.
+   * Records the health watch's tick (task VM-605): `started` is when its checks read their facts. The stored report
+   * keeps the full run; `state()` shows these newer results in its place, so the node page and Diagnostics agree with
+   * the health items the watch raises.
    */
-  private withLiveNodes(report: DoctorReport): DoctorReport {
-    const list = this.opts.deps.nodes?.();
-    if (!list) return report;
-    const byId = new Map(list.map((n) => [n.id, n]));
-    let changed = false;
-    const checks = report.checks.map((c) => {
-      const n = c.id === 'node.connection' && c.node_id ? byId.get(c.node_id) : undefined;
-      if (!n) return c;
-      const live = { ...c, ...nodeConnection(n) };
-      if (live.status === c.status && live.detail === c.detail && live.fix === c.fix) return c;
-      changed = true;
-      return live;
-    });
-    if (!changed) return report;
+  recordWatch(checks: readonly DoctorCheck[], started: number): void {
+    this.watch = { at: started, checks };
+  }
+
+  /** The stored report with the newer results: the health watch's last tick, then each node's live status. */
+  private current(report: DoctorReport): DoctorReport {
+    let checks: readonly DoctorCheck[] = report.checks;
+    const watch = this.watch;
+    if (watch && watch.at > Date.parse(report.started_at)) {
+      const at = new Date(watch.at).toISOString();
+      const newer = new Map(watch.checks.map((c) => [checkKey(c), c]));
+      checks = checks.map((c) => {
+        const w = newer.get(checkKey(c));
+        if (!w) return c;
+        newer.delete(checkKey(c));
+        return same(w, c) ? c : { ...w, checked_at: at };
+      });
+      // Results the full run did not have (a node joined, Docker started reporting) come after the report's own.
+      checks = [...checks, ...[...newer.values()].map((c) => ({ ...c, checked_at: at }))];
+    }
+    checks = this.withLiveNodes(checks);
+    if (checks === report.checks) return report;
     const counts = { ok: 0, warn: 0, fail: 0 };
     let status: DoctorStatus = 'ok';
     for (const c of checks) {
       counts[c.status]++;
       if (RANK[c.status] > RANK[status]) status = c.status;
     }
-    return { ...report, checks, counts, status };
+    return { ...report, checks: [...checks], counts, status };
+  }
+
+  /**
+   * Each node's connection (task VM-352) and container runtime (task VM-605) result from the node's current status:
+   * the report may be hours old or have read the node list just before it went offline, and Diagnostics must not call
+   * a node ready that the Nodes pages show unreachable, or Docker running that the node's heartbeat says is down.
+   */
+  private withLiveNodes(checks: readonly DoctorCheck[]): readonly DoctorCheck[] {
+    const list = this.opts.deps.nodes?.();
+    if (!list) return checks;
+    const byId = new Map(list.map((n) => [n.id, n]));
+    const now = new Date(this.opts.deps.now()).toISOString();
+    let changed = false;
+    const live = (c: DoctorCheck): DoctorCheck => {
+      const n = c.node_id ? byId.get(c.node_id) : undefined;
+      if (!n) return c;
+      if (c.id === 'node.connection') {
+        const r = { ...c, ...nodeConnection(n) };
+        return same(r, c) ? c : { ...r, checked_at: now };
+      }
+      if (c.id === 'node.runtime') {
+        const r = nodeRuntime(n);
+        return !r || same(r, c) ? c : { ...c, ...r, checked_at: n.last_heartbeat?.at ?? now };
+      }
+      return c;
+    };
+    const out = checks.map((c) => {
+      const r = live(c);
+      if (r !== c) changed = true;
+      return r;
+    });
+    // A runtime failure the report has no result for yet (the node did not report Docker when it ran).
+    for (const n of list) {
+      if (out.some((c) => c.id === 'node.runtime' && c.node_id === n.id)) continue;
+      const r = nodeRuntime(n);
+      if (r?.status !== 'fail') continue;
+      out.push({
+        scope: 'node',
+        node_id: n.id,
+        node_name: n.name,
+        ...r,
+        checked_at: n.last_heartbeat?.at ?? now,
+      } as DoctorCheck);
+      changed = true;
+    }
+    return changed ? out : checks;
   }
 
   /** Runs the checks (joins a run in progress) and returns the new state. */

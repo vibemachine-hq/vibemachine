@@ -3701,6 +3701,100 @@ test("node detail: the node agent's own memory — a problem near its limit and 
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: Docker down after an ok self-test — red Health tile, the newer runtime result (VM-605)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const { id, name } = nodes.items[0]!;
+  const now = Date.now();
+  const at = new Date(now - 5_000).toISOString();
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      status: string;
+      problems?: unknown[];
+      last_heartbeat: { at: string; docker_ok?: boolean };
+    };
+    // A fresh heartbeat saying Docker is down; the problem is what the master derives from it (nodes/problems.ts).
+    n.status = 'ready';
+    n.last_heartbeat.at = at;
+    n.last_heartbeat.docker_ok = false;
+    n.problems = [
+      {
+        code: 'docker_unavailable',
+        severity: 'error',
+        title: 'Docker unavailable',
+        message: 'The node cannot reach Docker, so container runs cannot start: start Docker on the machine.',
+        since: at,
+        fix: null,
+      },
+    ];
+    await r.fulfill({ response: res, json: n });
+  });
+  // The full self-test ran 18 min ago (the master's start) and saw Docker running.
+  const node = { scope: 'node', node_id: id, node_name: name, fix: null };
+  const started = new Date(now - 18 * 60_000).toISOString();
+  const report = (runtime: object) => ({
+    trigger: 'upgrade',
+    vibem_version: '1.0.0',
+    started_at: started,
+    finished_at: started,
+    status: 'ok',
+    counts: { ok: 4, warn: 0, fail: 0 },
+    checks: [
+      { ...node, id: 'node.connection', title: 'Node connection', status: 'ok', detail: `${name} is ready` },
+      { ...node, id: 'node.version', title: 'Node version', status: 'ok', detail: `${name} runs 1.0.0` },
+      { ...node, id: 'node.clock', title: 'Node clock', status: 'ok', detail: `${name}'s clock is 0.0 s ahead` },
+      runtime,
+    ],
+  });
+  const ok = {
+    ...node,
+    id: 'node.runtime',
+    title: 'Container runtime',
+    status: 'ok',
+    detail: `Docker on ${name} is running`,
+  };
+  let doctor: object = { report: report(ok), running: false, watched_at: null };
+  await page.route('**/api/v1/doctor', (r) => r.fulfill({ json: doctor }));
+  // An older master that serves only the stale report: the tile still follows the node's error problem.
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const health = page.getByTestId('node-tiles').locator('> div').first();
+  await expect(health).toContainText('failing');
+  await expect(health).toContainText('Docker unavailable');
+  await expect(health).not.toContainText('ok');
+  await check(page, w, info, 'node-docker-down-stale-report');
+  // This master: the report with the heartbeat's newer runtime result in place, marked as newer than the full run.
+  doctor = {
+    report: {
+      ...report({
+        ...ok,
+        status: 'fail',
+        detail: `Docker on ${name} is not running (runs cannot start there)`,
+        fix: 'Start Docker on the machine: `systemctl restart docker`, or Diagnose with controller.',
+        checked_at: at,
+      }),
+      status: 'fail',
+      counts: { ok: 3, warn: 0, fail: 1 },
+    },
+    running: false,
+    watched_at: new Date(now - 60_000).toISOString(),
+  };
+  await page.reload();
+  await settle(page);
+  await expect(health).toContainText('1 failing');
+  const runtime = page.getByRole('listitem').filter({ hasText: 'Container runtime' });
+  await expect(runtime).toContainText('fail');
+  await expect(runtime).toContainText('not running');
+  await expect(runtime.getByTestId('check-newer')).toContainText('after the last full self-test');
+  await runtime.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-docker-down-newer-result');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: the in-process node of master+node — the problem names the master container (VM-600)', async ({
   page,
 }, info) => {

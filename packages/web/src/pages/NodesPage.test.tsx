@@ -357,6 +357,31 @@ describe('NodesPage (task 71)', () => {
     expect(nodeTiles(n, null)[0]).toMatchObject({ value: '–', sub: 'no self-test yet' });
     const stale = { ...n, last_heartbeat: { ...n.last_heartbeat, at: new Date(Date.now() - 600_000).toISOString() } };
     expect(nodeTiles(stale as typeof n, [])[0]).toMatchObject({ value: 'offline', tone: 'red' });
+    // A node with an error problem is never a green Health tile, even after an ok self-test (VM-605).
+    const docker = {
+      code: 'docker_unavailable',
+      severity: 'error',
+      title: 'Docker unavailable',
+      message: 'm',
+      since: null,
+      fix: null,
+    } as const;
+    expect(nodeTiles({ ...n, problems: [docker] }, [{ status: 'ok' }])[0]).toMatchObject({
+      value: 'failing',
+      sub: 'Docker unavailable',
+      tone: 'red',
+    });
+    expect(nodeTiles({ ...n, problems: [docker] }, null)[0]).toMatchObject({ value: 'failing', tone: 'red' });
+    expect(nodeTiles({ ...n, problems: [docker] }, [{ status: 'fail' }])[0]).toMatchObject({
+      value: 'failing',
+      sub: '1 check · 1 failing',
+    });
+    const cordoned = { ...docker, code: 'cordoned', severity: 'warning', title: 'Cordoned' } as const;
+    expect(nodeTiles({ ...n, problems: [cordoned] }, [{ status: 'ok' }])[0]).toMatchObject({
+      value: 'warnings',
+      sub: 'Cordoned',
+      tone: 'yellow',
+    });
     // Sessions do not take a run slot (VM-490): 1 work run + 3 sessions on a node with max_runs 2.
     const mixed = { ...n, runs_resources: { ...n.runs_resources!, active_runs: 4, work_runs: 1 } };
     expect(nodeRunCounts(mixed)).toEqual({ work: 1, sessions: 3 });

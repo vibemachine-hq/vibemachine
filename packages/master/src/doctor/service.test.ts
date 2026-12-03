@@ -7,7 +7,7 @@ import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { Node } from '@vibem/shared';
 import { HealthEvents, nodeOfflineKey } from '../inbox/health-events.js';
-import { nodeConnection, type DoctorCheckDef, type DoctorDeps } from './checks.js';
+import { DOCTOR_CHECKS, nodeConnection, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 import { DoctorService } from './service.js';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
@@ -63,7 +63,7 @@ describe('DoctorService', () => {
     const t = setup();
     t.statuses.tls = 'warn';
     const svc = t.make();
-    expect(svc.state()).toEqual({ report: null, running: false });
+    expect(svc.state()).toEqual({ report: null, running: false, watched_at: null });
     const { report } = await svc.run('manual', 'owner');
     expect(report).toMatchObject({
       trigger: 'manual',
@@ -242,4 +242,72 @@ describe('DoctorService', () => {
     await svc.run('manual');
     expect(t.items().map((i) => i.status)).toEqual(['resolved']);
   });
+
+  it("the health watch's newer results replace the report's older ones in the served state (VM-605)", async () => {
+    const t = setup();
+    const svc = t.make();
+    await svc.run('upgrade');
+    expect(svc.state()).toMatchObject({ report: { status: 'ok' }, watched_at: null });
+    // A tick older than the report changes nothing.
+    svc.recordWatch([{ ...check('disk', 'fail'), detail: 'old reading' }], NOW - 1);
+    expect(svc.state().report!.checks.find((c) => c.id === 'disk')).toMatchObject({ status: 'ok' });
+    // A newer tick: its result shows, marked with when it was read; a result the report lacks is added.
+    t.advance(120_000);
+    svc.recordWatch([check('disk', 'fail'), check('outbox', 'warn')], NOW + 120_000);
+    const { report, watched_at } = svc.state();
+    expect(watched_at).toBe(new Date(NOW + 120_000).toISOString());
+    expect(report!.checks.map((c) => [c.id, c.status, c.checked_at ?? null])).toEqual([
+      ['disk', 'fail', new Date(NOW + 120_000).toISOString()],
+      ['tls', 'ok', null],
+      ['outbox', 'warn', new Date(NOW + 120_000).toISOString()],
+    ]);
+    expect(report).toMatchObject({ status: 'fail', counts: { ok: 1, warn: 1, fail: 1 }, trigger: 'upgrade' });
+    // An unchanged reading keeps the report's own result (no "updated" mark).
+    svc.recordWatch([check('disk', 'ok')], NOW + 240_000);
+    expect(svc.state().report!.checks[0]!.checked_at).toBeUndefined();
+    // The next full run is newer than the tick: its own results again.
+    t.advance(60_000);
+    t.statuses.disk = 'ok';
+    svc.recordWatch([check('disk', 'fail')], NOW + 180_000);
+    await svc.run('manual');
+    expect(svc.state().report!.checks.find((c) => c.id === 'disk')).toMatchObject({ status: 'ok' });
+  });
+
+  it('Docker going down after an ok self-test shows at once: node.runtime fails from the heartbeat (VM-605)', async () => {
+    let now = NOW;
+    const hb = { at: new Date(NOW).toISOString(), docker_ok: true };
+    let node = { id: 'N1', name: 'audit-live', status: 'ready', last_heartbeat: hb } as unknown as Node;
+    const deps: DoctorDeps = { now: () => now, version: '2.0.0', dataDir: null, nodes: () => [node] };
+    const checks = DOCTOR_CHECKS.filter((c) => c.id === 'node');
+    const svc = new DoctorService({ deps, checks, tickMs: 3_600_000, startDelayMs: 0 });
+    await svc.run('upgrade');
+    const runtime = () => svc.state().report!.checks.find((c) => c.id === 'node.runtime');
+    expect(runtime()).toMatchObject({ status: 'ok', detail: 'Docker on audit-live is running' });
+    expect(runtime()!.checked_at).toBeUndefined();
+    now += 60_000;
+    const at = new Date(now).toISOString();
+    node = { ...node, last_heartbeat: { ...hb, at, docker_ok: false } } as unknown as Node;
+    expect(runtime()).toMatchObject({ status: 'fail', checked_at: at, node_id: 'N1' });
+    expect(runtime()!.detail).toContain('not running');
+    expect(svc.state().report).toMatchObject({ status: 'fail', counts: { fail: 1 } });
+    // A report run before the node reported Docker at all still shows the failure.
+    node = { ...node, last_heartbeat: { at } } as unknown as Node;
+    await svc.run('manual');
+    expect(runtime()).toBeUndefined();
+    node = { ...node, last_heartbeat: { at, docker_ok: false } } as unknown as Node;
+    expect(runtime()).toMatchObject({ status: 'fail', scope: 'node', node_name: 'audit-live', checked_at: at });
+  });
 });
+
+function check(id: string, status: 'ok' | 'warn' | 'fail') {
+  return {
+    id,
+    title: id,
+    scope: 'master' as const,
+    node_id: null,
+    node_name: null,
+    status,
+    detail: `${id} detail`,
+    fix: status === 'ok' ? null : `fix ${id}`,
+  };
+}
