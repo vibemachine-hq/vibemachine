@@ -86,6 +86,24 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
     truncated && n >= INVENTORY_MAX_ITEMS ? `${n}+ ${word}s` : plural(n, word);
   // A project prune needs a node when its objects live on several (the API picks the only one otherwise).
   const pruneNode = scope.project ? (node ?? (nodes.length === 1 ? nodes[0]!.id : null)) : scope.nodeId;
+  // Docker could not be read and nothing came back (VM-607): only the error and what to do, no zero counts and no
+  // "reported no containers" empty state — nothing was read.
+  if ('error' in all && all.error && empty) {
+    return (
+      <div className="flex min-w-0 flex-col items-start gap-2" role="alert">
+        <p className="text-[13px] break-words text-red">{`The node cannot read Docker: ${all.error}`}</p>
+        <p className="text-[12px] text-tx2">
+          Start Docker on the machine (or let the node user reach its socket); the node reports again within a minute.
+          {'receivedAt' in all && all.receivedAt ? (
+            <span className="text-tx3" title={fullTime(all.receivedAt)}>{` Last report ${ago(all.receivedAt)}.`}</span>
+          ) : null}
+        </p>
+        <Button onClick={() => void q.refetch()} disabled={q.isFetching}>
+          Check again
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">

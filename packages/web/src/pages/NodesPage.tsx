@@ -905,7 +905,7 @@ export function nodeTiles(
   n: Pick<Node, 'last_heartbeat' | 'capacity' | 'effective_resources' | 'runs_resources' | 'status'> &
     Partial<Pick<Node, 'problems'>>,
   checks: readonly { status: string }[] | null,
-): { label: string; value: string; sub: string; tone: 'green' | 'yellow' | 'red' | null }[] {
+): { label: string; value: string; sub: string; title?: string; tone: 'green' | 'yellow' | 'red' | null }[] {
   const hb = n.last_heartbeat;
   const fails = checks?.filter((c) => c.status === 'fail').length ?? 0;
   const warns = checks?.filter((c) => c.status === 'warn').length ?? 0;
@@ -963,16 +963,25 @@ export function nodeTiles(
       }`,
       tone: runs >= n.capacity.max_runs ? 'yellow' : null,
     },
-    {
-      label: 'Updates',
-      value: u ? String(u.count) : '–',
-      sub: !u
-        ? 'not checked yet'
-        : u.count
-          ? `${u.security} security${u.reboot_required ? ' · reboot required' : ''}`
-          : `checked ${ago(u.checked_at)}`,
-      tone: u && (u.count > 0 || u.reboot_required) ? 'yellow' : null,
-    },
+    // A failed check is not "0 pending" (VM-607): the count of an unavailable source means nothing was read.
+    u?.source === 'unavailable'
+      ? {
+          label: 'Updates',
+          value: '–',
+          sub: `check failed ${ago(u.checked_at)}`,
+          title: `Not checked: ${u.error ?? 'unavailable'}`,
+          tone: 'yellow',
+        }
+      : {
+          label: 'Updates',
+          value: u ? String(u.count) : '–',
+          sub: !u
+            ? 'not checked yet'
+            : u.count
+              ? `${u.security} security${u.reboot_required ? ' · reboot required' : ''}`
+              : `checked ${ago(u.checked_at)}`,
+          tone: u && (u.count > 0 || u.reboot_required) ? 'yellow' : null,
+        },
   ];
 }
 
@@ -998,7 +1007,7 @@ function StatTiles({ node: n }: { node: Node }) {
           >
             {t.value}
           </span>
-          <span className="truncate text-[12px] text-tx2" title={t.sub}>
+          <span className="truncate text-[12px] text-tx2" title={t.title ?? t.sub}>
             {t.sub}
           </span>
         </div>
@@ -1010,7 +1019,7 @@ function StatTiles({ node: n }: { node: Node }) {
 /** The node's pending OS updates (task VM-37) on the Overview; applying them goes through the global controller. */
 function PendingUpdatesCard({ node: n }: { node: Node }) {
   const u = n.last_heartbeat?.system?.updates;
-  if (!u || (u.count === 0 && !u.reboot_required)) return null;
+  if (!u || u.source === 'unavailable' || (u.count === 0 && !u.reboot_required)) return null;
   const shown = u.packages.slice(0, 8);
   return (
     <Card>

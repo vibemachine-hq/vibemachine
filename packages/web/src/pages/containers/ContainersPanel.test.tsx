@@ -169,6 +169,33 @@ describe('containers panel (task 182)', () => {
     expect(html).toContain('aria-label="Start again vibem-run-old"');
   });
 
+  it('node: Docker unreadable shows the error and what to do, no zero counts, no empty state (VM-607)', () => {
+    const html = render(<ContainersPanel nodeId="N1" />, containersKey({ nodeId: 'N1' }), {
+      containers: [],
+      images: [],
+      volumes: [],
+      receivedAt: at,
+      error: 'connect ENOENT /var/run/docker.sock',
+    });
+    expect(html).toContain('The node cannot read Docker: connect ENOENT /var/run/docker.sock');
+    expect(html).toContain('Start Docker on the machine');
+    expect(html).toContain('Check again');
+    expect(html).not.toContain('0 running');
+    expect(html).not.toContain('No containers, images or volumes');
+    expect(html).not.toContain('reported no containers');
+    expect(html).not.toContain('Prune…');
+    // An error with what was read still shows the lists and the error above them.
+    const partial = render(<ContainersPanel nodeId="N1" />, containersKey({ nodeId: 'N1' }), {
+      containers: [{ ...data.containers[0], ...on }],
+      images: [],
+      volumes: [],
+      receivedAt: at,
+      error: 'volumes: timeout',
+    });
+    expect(partial).toContain('The node cannot read Docker: volumes: timeout');
+    expect(partial).toContain('1 running · 1 container');
+  });
+
   it('empty project', () => {
     const html = render(<ContainersPanel project={project} />, containersKey({ project }), {
       containers: [],

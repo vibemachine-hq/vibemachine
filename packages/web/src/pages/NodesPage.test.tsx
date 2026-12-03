@@ -382,6 +382,32 @@ describe('NodesPage (task 71)', () => {
       sub: 'Cordoned',
       tone: 'yellow',
     });
+    // A failed update check is not "0 · checked" (VM-607).
+    const failed = {
+      ...n,
+      last_heartbeat: {
+        ...n.last_heartbeat,
+        system: {
+          updates: {
+            checked_at: new Date(Date.now() - 120_000).toISOString(),
+            manager: null,
+            source: 'unavailable',
+            count: 0,
+            security: 0,
+            packages: [],
+            reboot_required: null,
+            error: 'the check failed: no host access',
+          },
+        },
+      },
+    } as unknown as typeof n;
+    expect(nodeTiles(failed, [])[3]).toEqual({
+      label: 'Updates',
+      value: '–',
+      sub: 'check failed 2 min ago',
+      title: 'Not checked: the check failed: no host access',
+      tone: 'yellow',
+    });
     // Sessions do not take a run slot (VM-490): 1 work run + 3 sessions on a node with max_runs 2.
     const mixed = { ...n, runs_resources: { ...n.runs_resources!, active_runs: 4, work_runs: 1 } };
     expect(nodeRunCounts(mixed)).toEqual({ work: 1, sessions: 3 });

@@ -3663,6 +3663,73 @@ test('node detail: Docker unavailable keeps the age of the first failing heartbe
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: a failed update check and unreadable Docker show the failure, not zeros (VM-607)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const checked = new Date(Date.now() - 2 * 60_000).toISOString();
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as { status: string; last_heartbeat: { at: string; system: { updates?: unknown } } };
+    n.status = 'ready';
+    n.last_heartbeat.at = new Date().toISOString();
+    n.last_heartbeat.system.updates = {
+      checked_at: checked,
+      manager: null,
+      source: 'unavailable',
+      count: 0,
+      security: 0,
+      packages: [],
+      reboot_required: null,
+      error: 'the check failed: no host access',
+    };
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.route(`**/api/v1/nodes/${id}/inventory`, (r) =>
+    r.fulfill({
+      json: {
+        node_id: id,
+        node_name: 'pi',
+        received_at: new Date(Date.now() - 60_000).toISOString(),
+        inventory: {
+          collected_at: new Date(Date.now() - 60_000).toISOString(),
+          containers: [],
+          images: [],
+          volumes: [],
+          networks: [],
+          truncated: false,
+          error: 'connect ENOENT /var/run/docker.sock',
+        },
+      },
+    }),
+  );
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const tile = page
+    .getByTestId('node-tiles')
+    .locator('div')
+    .filter({ hasText: /^Updates/ });
+  await expect(tile).toContainText('–');
+  await expect(tile).toContainText('check failed 2 min ago');
+  await expect(tile).not.toContainText('checked 2 min ago');
+  await expect(page.getByText('Pending updates', { exact: true })).toHaveCount(0);
+  await check(page, w, info, 'node-updates-check-failed');
+  await page.goto(`${base()}/nodes/${id}/system`);
+  await settle(page);
+  const docker = page.getByRole('region', { name: 'Docker' });
+  await expect(docker.getByText('The node cannot read Docker: connect ENOENT /var/run/docker.sock')).toBeVisible();
+  await expect(docker.getByText(/Start Docker on the machine/)).toBeVisible();
+  await expect(docker.getByRole('button', { name: 'Check again' })).toBeVisible();
+  await expect(docker).not.toContainText('0 running');
+  await expect(docker).not.toContainText('No containers, images or volumes');
+  await docker.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-docker-unreadable');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: System card platforms — QEMU-emulated, none with why (task VM-509)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
