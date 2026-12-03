@@ -7,7 +7,8 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { deadlineText, elapsed, limitSource, nextTimeLimit, processTree, runLimits, timeLimit } from './model.js';
 import type { Block } from '../../transcript/model.js';
-import { lastSteer, latestTodos, monitorKey, RunLive } from './RunLive.js';
+import { lastSteer, latestTodos, monitorKey, monitorProblem, RunLive } from './RunLive.js';
+import { ApiError } from '../../lib/api.js';
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';
@@ -178,5 +179,53 @@ describe('Run Live transcript facts (task 394)', () => {
       'focus on SM-312',
     );
     expect(lastSteer([owner(1, 'kill', 'killed 12')])).toBeNull();
+  });
+});
+
+describe('a failed monitor request (VM-617)', () => {
+  const failed = (err: Error) => {
+    // An errored query stays errored on mount (in the page the failed request already happened there).
+    const c = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    c.getQueryCache()
+      .build(c, { queryKey: monitorKey(R) })
+      .setState({ status: 'error', error: err, fetchStatus: 'idle' });
+    c.setQueryData(['nodes', 'detail', 'N1'], { id: 'N1', name: 'audit-live' });
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/">
+          <RunLive run={{ ...run, node_id: 'N1' } as Run} project={project} steer={<div>steer-box</div>} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('keeps the cards with the run limits and shows a framed notice with Retry', () => {
+    const html = failed(new ApiError(502, 'bad_gateway', 'connect ENOENT /tmp/audit/no-docker.sock'));
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('audit-live cannot reach Docker; live resources unavailable.');
+    expect(html).toContain('Connect ENOENT /tmp/audit/no-docker.sock.');
+    expect(html).toContain('aria-label="Retry the monitor"');
+    expect(html).not.toContain('Monitor unavailable');
+    // Every card stays, with '–' for live values and the limits the run knows.
+    for (const card of ['Resources', 'Processes', 'Background jobs', 'Ports', 'Child containers', 'Now']) {
+      expect(html).toContain(`>${card}</h2>`);
+    }
+    expect(html).toContain('– / 2 CPU');
+    expect(html).toContain('– / 4096 MB');
+    expect(html).toContain('Not available: no live data from the node.');
+    expect(html).toContain('steer-box');
+  });
+
+  it('names the cause in plain words', () => {
+    expect(monitorProblem(new ApiError(0, 'network', 'fetch failed'), 'pi').text).toBe(
+      'The master is not reachable; live resources unavailable.',
+    );
+    expect(monitorProblem(new ApiError(502, 'bad_gateway', 'Docker daemon not running'), null).text).toBe(
+      "The run's node cannot reach Docker; live resources unavailable.",
+    );
+    expect(monitorProblem(new ApiError(504, 'timeout', 'node did not answer'), 'pi')).toEqual({
+      text: "pi did not report the run's live resources.",
+      detail: 'Node did not answer.',
+    });
   });
 });

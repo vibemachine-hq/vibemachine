@@ -10,11 +10,12 @@
  * list (TodoWrite / Codex plan) sits in the monitor column; phones pin the last steer message under the control bar.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { BrowserSession, Node, Project, Run, RunControlAction, RunMonitor } from '@vibem/shared';
+import type { BrowserSession, Node, Project, Run, RunActivityView, RunControlAction, RunMonitor } from '@vibem/shared';
 import { Check, Circle, CircleDot, ExternalLink, Pause, Play, Square, Trash2, X } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { useRunActivity } from '../../ui/activity.js';
 import { buildBlocks, withCompactionState, type Block, type Todo } from '../../transcript/model.js';
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
 import { mergeByTime, ownerBlocks, useOwnerInputs, useRunDelivery } from '../../transcript/owner.js';
@@ -165,7 +166,8 @@ function LiveBody({
           {!running ? (
             <Note>{`The run is ${run.status}; the monitor starts when it runs.`}</Note>
           ) : monitor.error ? (
-            <Note tone="red">{`Monitor unavailable: ${errorMessage(monitor.error)}`}</Note>
+            // VM-617: a failed request keeps the cards (limits from the run, '–' for live values) under a notice.
+            <MonitorFailed run={run} project={project} error={monitor.error} stale={monitor.data ?? null} />
           ) : !monitor.data ? (
             <Note>Loading…</Note>
           ) : (
@@ -175,6 +177,103 @@ function LiveBody({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * What a failed `GET /runs/:id/monitor` means, in plain words (task VM-617): the node's raw error is kept as the detail.
+ * `node` is the run's node name when known.
+ */
+export function monitorProblem(err: unknown, node: string | null): { text: string; detail: string | null } {
+  const who = node ?? "The run's node";
+  if (err instanceof ApiError && err.status === 0) {
+    return { text: 'The master is not reachable; live resources unavailable.', detail: null };
+  }
+  const raw = errorMessage(err);
+  if (/docker|\.sock\b/i.test(raw))
+    return { text: `${who} cannot reach Docker; live resources unavailable.`, detail: raw };
+  return { text: `${who} did not report the run's live resources.`, detail: raw };
+}
+
+/** A monitor without live values (task VM-617): the cards keep their places, the agent's activity from the master. */
+export function unavailableMonitor(
+  run: Run,
+  node: string | null,
+  error: string,
+  agent: RunActivityView | null | undefined,
+): RunMonitor {
+  return {
+    run_id: run.id,
+    collected_at: new Date().toISOString(),
+    container: null,
+    processes: [],
+    ports: [],
+    children: [],
+    error,
+    node_id: run.node_id ?? '',
+    node_name: node ?? '–',
+    status: run.status,
+    agent: agent ?? {
+      last_tool: null,
+      subagent_calls: 0,
+      last_event_at: null,
+      background: [],
+      wake: null,
+      waiting: false,
+    },
+    previews: [],
+  };
+}
+
+function MonitorFailed({
+  run,
+  project,
+  error,
+  stale,
+}: {
+  run: Run;
+  project: Project;
+  error: unknown;
+  /** The last snapshot that arrived, if any: shown (with its age) rather than blanks. */
+  stale: RunMonitor | null;
+}) {
+  const qc = useQueryClient();
+  const node = useQuery({
+    queryKey: ['nodes', 'detail', run.node_id ?? ''],
+    queryFn: () => api.ops.getNode({ params: { id: run.node_id! } }) as Promise<Node>,
+    enabled: Boolean(run.node_id) && !stale,
+    staleTime: 60_000,
+  });
+  const activity = useRunActivity(run.id, run.status).data;
+  const name = stale?.node_name ?? node.data?.name ?? null;
+  const problem = monitorProblem(error, name);
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    void qc.refetchQueries({ queryKey: monitorKey(run.id) }).finally(() => setRetrying(false));
+  };
+  return (
+    <>
+      <div role="alert" className="flex min-w-0 items-start gap-3 rounded-lg border border-red/40 bg-s1 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold text-red">{problem.text}</p>
+          {problem.detail ? (
+            <p className="mt-0.5 truncate font-mono text-[11px] text-tx3" title={problem.detail}>
+              {problem.detail}
+            </p>
+          ) : null}
+        </div>
+        <Button label="Retry the monitor" disabled={retrying} onClick={retry}>
+          {retrying ? 'Retrying…' : 'Retry'}
+        </Button>
+      </div>
+      <MonitorColumn
+        run={run}
+        project={project}
+        m={stale ? { ...stale, error: null } : unavailableMonitor(run, name, problem.text, activity)}
+        notice={false}
+      />
+    </>
   );
 }
 
@@ -344,7 +443,18 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
   );
 }
 
-function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: RunMonitor }) {
+function MonitorColumn({
+  run,
+  project,
+  m,
+  notice = true,
+}: {
+  run: Run;
+  project: Project;
+  m: RunMonitor;
+  /** Show `m.error` as a note above the cards (off when the caller frames it itself, VM-617). */
+  notice?: boolean;
+}) {
   const lim = runLimits(run);
   // No per-run CPU limit: scale against the node's cores (task 354), so the bar is never empty beside "150%".
   const memLimit = m.container?.memory_limit_mb ?? lim.memory_mb;
@@ -368,7 +478,7 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
   const memTick = req && memMax && req.memory_mb < memMax ? (req.memory_mb / memMax) * 100 : null;
   return (
     <>
-      {m.error ? <Note tone="red">{m.error}</Note> : null}
+      {m.error && notice ? <Note tone="red">{m.error}</Note> : null}
       <Card>
         <CardHeader
           title="Resources"
@@ -378,8 +488,8 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
         <div className="flex flex-col gap-1.5 px-4 py-3">
           <ResourceMeter
             label="CPU"
-            pct={cpuMax ? (cpu / cpuMax) * 100 : null}
-            value={`${Math.round(cpu)}%${lim.cpus ? ` / ${lim.cpus} CPU` : nodeCpus ? ` / ${nodeCpus} CPU (node)` : ''}`}
+            pct={cpuMax && !m.error ? (cpu / cpuMax) * 100 : null}
+            value={`${m.error ? '–' : `${Math.round(cpu)}%`}${lim.cpus ? ` / ${lim.cpus} CPU` : nodeCpus ? ` / ${nodeCpus} CPU (node)` : ''}`}
             tick={cpuTick}
             tickTitle={req ? `request ${req.cpus} CPU` : undefined}
           />
@@ -392,7 +502,9 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
             tickTitle={req ? `request ${req.memory_mb} MB` : undefined}
           />
           <p className="text-[12px] text-tx3">
-            {`${plural(m.processes.length, 'process', 'processes')}${m.container?.pids != null ? ` · ${m.container.pids} pids` : ''} · ${m.node_name}`}
+            {m.error
+              ? m.node_name
+              : `${plural(m.processes.length, 'process', 'processes')}${m.container?.pids != null ? ` · ${m.container.pids} pids` : ''} · ${m.node_name}`}
           </p>
         </div>
       </Card>
@@ -400,9 +512,12 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
       {/* Four small cards (task 394): 2×2 when the column is wide (phones, tablets, very wide screens). */}
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
         <Card>
-          <CardHeader title="Background jobs" right={<span className="font-mono">{background.length}</span>} />
+          <CardHeader
+            title="Background jobs"
+            right={<span className="font-mono">{m.error ? '–' : background.length}</span>}
+          />
           {background.length === 0 ? (
-            <p className="px-4 py-2.5 text-[12px] text-tx3">None left running.</p>
+            <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'None left running.'}</p>
           ) : (
             <ul className="divide-y divide-bd">
               {background.map((p) => (
@@ -418,9 +533,9 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
           )}
         </Card>
         <Card>
-          <CardHeader title="Ports" right={<span className="font-mono">{m.ports.length}</span>} />
+          <CardHeader title="Ports" right={<span className="font-mono">{m.error ? '–' : m.ports.length}</span>} />
           {m.ports.length === 0 ? (
-            <p className="px-4 py-2.5 text-[12px] text-tx3">Nothing listening.</p>
+            <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'Nothing listening.'}</p>
           ) : (
             <ul className="divide-y divide-bd">
               {m.ports.map((p) => {
@@ -474,18 +589,19 @@ function MonitorColumn({ run, project, m }: { run: Run; project: Project; m: Run
   );
 }
 
+/** Empty-card text while the node sends no live data (disconnected, or the monitor request failed: VM-617). */
+const NO_LIVE_DATA = 'Not available: no live data from the node.';
+
 function ProcessCard({ run, list, unavailable }: { run: Run; list: MonitorProcess[]; unavailable: boolean }) {
   const control = useControl(run);
   const [killing, setKilling] = useState<MonitorProcess | null>(null);
   const tree = processTree(list);
   return (
     <Card>
-      <CardHeader title="Processes" right={<span className="font-mono">{list.length}</span>} />
+      <CardHeader title="Processes" right={<span className="font-mono">{unavailable ? '–' : list.length}</span>} />
       {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
       {list.length === 0 ? (
-        <p className="px-4 py-2.5 text-[12px] text-tx3">
-          {unavailable ? 'Not available while the node is disconnected.' : 'No processes reported yet.'}
-        </p>
+        <p className="px-4 py-2.5 text-[12px] text-tx3">{unavailable ? NO_LIVE_DATA : 'No processes reported yet.'}</p>
       ) : null}
       <ul aria-label="Process tree" className="max-h-[360px] divide-y divide-bd overflow-y-auto">
         {tree.map(({ p, depth }) => (
@@ -567,11 +683,13 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
         title="Child containers"
         right={
           // A count like the other cards; the Containers tab link moves under the list (task 401).
-          <span className="font-mono">{m.children.length}</span>
+          <span className="font-mono">{m.error ? '–' : m.children.length}</span>
         }
       />
       {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
-      {m.children.length === 0 ? <p className="px-4 py-2.5 text-[12px] text-tx3">None started by this run.</p> : null}
+      {m.children.length === 0 ? (
+        <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'None started by this run.'}</p>
+      ) : null}
       <ul className="divide-y divide-bd">
         {m.children.map((c) => {
           const running = c.state === 'running';

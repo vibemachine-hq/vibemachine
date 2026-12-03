@@ -186,6 +186,52 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('run live: a failed monitor request keeps the cards under a framed notice with Retry (VM-617)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const live = runs.find((r) => r.status === 'running')!;
+  // The node cannot reach Docker: the monitor answers 502 until Retry, then the real answer.
+  let fail = true;
+  await page.route(`**/api/v1/runs/${live.id}/monitor`, (r) =>
+    fail
+      ? r.fulfill({
+          status: 502,
+          json: { error: { code: 'bad_gateway', message: 'connect ENOENT /tmp/audit/no-docker.sock' } },
+        })
+      : r.fallback(),
+  );
+  await page.goto(`${base()}/projects/shop/runs/${live.id}?tab=live`);
+  await settle(page);
+  const column = page.getByLabel('Run monitor');
+  const notice = column.getByRole('alert');
+  await expect(notice).toContainText('cannot reach Docker; live resources unavailable.');
+  await expect(notice).toContainText('Connect ENOENT /tmp/audit/no-docker.sock.');
+  await expect(column.getByText(/^Monitor unavailable/)).toHaveCount(0);
+  for (const card of ['Resources', 'Processes', 'Background jobs', 'Ports', 'Child containers', 'Now']) {
+    await expect(column.getByRole('heading', { name: card, exact: true })).toBeVisible();
+  }
+  const overflow = await page.evaluate(() => {
+    const els = [document.documentElement, document.getElementById('main')].filter(Boolean) as HTMLElement[];
+    return els.some((e) => e.scrollWidth > e.clientWidth + 1);
+  });
+  expect(overflow, 'run-live-monitor-failed: horizontal scrolling').toBe(false);
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await notice.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'run-live-monitor-failed.png') });
+  // Retry asks again: the notice goes once the monitor answers.
+  fail = false;
+  await notice.getByRole('button', { name: 'Retry the monitor' }).click();
+  await expect(notice).toHaveCount(0);
+  // The mocked 502s are the scenario; nothing else may fail.
+  expect(
+    w.problems.filter((p) => !p.includes(`/runs/${live.id}/monitor`)),
+    'run-live-monitor-failed: errors',
+  ).toEqual([]);
+});
+
 test('run page Take over: banner names it only when offered, blue tint, kept in the header on Live (VM-372, VM-389)', async ({
   page,
 }, info) => {
