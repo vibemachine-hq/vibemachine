@@ -172,6 +172,81 @@ export class DockerEngine {
   }
 
   /**
+   * Runs a command in a running container and follows its output split by stream until it ends (task VM-534: a script
+   * in a test machine streams to the master while it runs); resolves its exit code (null when Docker does not know it).
+   * `idleMs` is the socket idle timeout (0 = none).
+   */
+  async execFollow(
+    id: string,
+    cmd: readonly string[],
+    onData: (stream: 'stdout' | 'stderr', chunk: Buffer) => void,
+    opts: { user?: string; env?: readonly string[]; idleMs?: number } = {},
+  ): Promise<number | null> {
+    const created = await this.json<{ Id: string }>('POST', `/containers/${encodeURIComponent(id)}/exec`, {
+      AttachStdout: true,
+      AttachStderr: true,
+      Cmd: cmd,
+      ...(opts.user ? { User: opts.user } : {}),
+      ...(opts.env ? { Env: opts.env } : {}),
+    });
+    const res = await this.raw(
+      'POST',
+      `/exec/${created.Id}/start`,
+      JSON.stringify({ Detach: false, Tty: false }),
+      { 'content-type': 'application/json' },
+      opts.idleMs ?? 0,
+    );
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `exec: ${(await readAll(res)).trim()}`);
+    }
+    const decoder = new FrameDecoder((stream, payload) => onData(stream, Buffer.from(payload)));
+    await new Promise<void>((resolve, reject) => {
+      res.on('data', (c: Buffer) => decoder.push(c));
+      res.on('end', resolve);
+      res.on('close', resolve);
+      res.on('error', reject);
+    });
+    const info = await this.json<{ ExitCode?: number | null; Running?: boolean }>('GET', `/exec/${created.Id}/json`);
+    return info.Running ? null : (info.ExitCode ?? null);
+  }
+
+  /**
+   * Builds an image with the classic builder from a tar context (`POST /build?…`, task VM-534); `query` carries the
+   * tag, memory cap and labels. Build output lines go to `onLine`; an `error` line rejects.
+   */
+  async buildImage(context: Buffer, query: string, timeoutMs: number, onLine?: (line: string) => void): Promise<void> {
+    const res = await this.raw('POST', `/build?${query}`, context, { 'content-type': 'application/x-tar' }, timeoutMs);
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `build: ${(await readAll(res)).trim()}`);
+    }
+    let partial = '';
+    let failure: string | null = null;
+    const handle = (line: string) => {
+      if (!line.trim()) return;
+      try {
+        const msg = JSON.parse(line) as { stream?: string; error?: string; status?: string };
+        if (msg.error) failure = msg.error;
+        const text = (msg.stream ?? msg.status ?? msg.error ?? '').trimEnd();
+        if (text) onLine?.(text);
+      } catch {
+        onLine?.(line);
+      }
+    };
+    await new Promise<void>((resolve, reject) => {
+      res.on('data', (c: Buffer) => {
+        partial += c.toString('utf8');
+        const lines = partial.split('\n');
+        partial = lines.pop() ?? '';
+        for (const l of lines) handle(l);
+      });
+      res.on('end', resolve);
+      res.on('error', reject);
+    });
+    handle(partial);
+    if (failure) throw new DockerApiError(500, `build: ${String(failure).trim()}`);
+  }
+
+  /**
    * Follows a container's log (`follow=1`, task 258): the last `tail` lines, then everything it writes, decoded to
    * plain stdout+stderr bytes (multiplexed frames unless `tty`). Ends when the container stops; destroy it to stop
    * following. No socket timeout: a quiet container may log nothing for hours.

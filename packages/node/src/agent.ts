@@ -55,6 +55,40 @@ import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } 
 import { masterDownload, nodeChannelUrl } from './join.js';
 import type { ImageBuildContext, ImageBuildInput } from './image-build.js';
 import type { NodeExecInput, NodeExecOutput } from './node-exec.js';
+import type { TestMachineCreateInput } from './test-machines.js';
+import type {
+  NodeExecResult as TmExecResult,
+  NodeTestMachine,
+  NodeTestMachineCreateMessage,
+  NodeTestMachineExecCancelMessage,
+  NodeTestMachineExecMessage,
+  NodeTestMachineListMessage,
+  NodeTestMachineReapMessage,
+  NodeTestMachineRemoved,
+  NodeTestMachineRemoveMessage,
+} from '@vibem/shared';
+
+/** The `test_machine.*` messages (protocol 37, task VM-534). */
+type TestMachineMessage =
+  | NodeTestMachineCreateMessage
+  | NodeTestMachineListMessage
+  | NodeTestMachineExecMessage
+  | NodeTestMachineExecCancelMessage
+  | NodeTestMachineRemoveMessage
+  | NodeTestMachineReapMessage;
+
+/** What the agent hands `test_machine.*` to (`TestMachines` on a real node; a fake in tests). */
+export interface TestMachineHandler {
+  create(input: TestMachineCreateInput): Promise<NodeTestMachine>;
+  list(runId?: string): Promise<NodeTestMachine[]>;
+  exec(
+    input: { run_id: string; id: string; script: string; timeout_s: number },
+    out: NodeExecOutput,
+    signal: AbortSignal,
+  ): Promise<TmExecResult>;
+  remove(runId: string, id?: string): Promise<NodeTestMachineRemoved>;
+  reap(activeRuns: ReadonlySet<string> | null): Promise<NodeTestMachineRemoved>;
+}
 import type { TranscriptSpool } from './spool.js';
 import type { Readable } from 'node:stream';
 import type { TerminalManager } from './terminals.js';
@@ -208,6 +242,11 @@ export interface NodeAgentOptions {
    * machine; output lines go out as `command.progress` with `stream`, the node token redacted.
    */
   exec?: (input: NodeExecInput, out: NodeExecOutput, signal: AbortSignal) => Promise<NodeExecResult>;
+  /**
+   * `test_machine.*` (protocol 37, task VM-534): node-managed privileged test machines for runs — create, list, exec
+   * (output as `command.progress` with `stream`, the node token redacted), remove and orphan reaping.
+   */
+  testMachines?: TestMachineHandler;
   /**
    * `node.self_update` (protocol 33, task VM-439): pulls the image and starts the helper that swaps the node container;
    * resolves before the swap. Only the `vibem-node` daemon sets it.
@@ -383,6 +422,8 @@ export class NodeAgent {
   private readonly imageBuilds = new Map<string, AbortController>();
   /** Running `node.exec`s by request id (task VM-347): cancelled by the master or when the connection closes. */
   private readonly execs = new Map<string, AbortController>();
+  /** Running `test_machine.exec`s by request id (task VM-534). */
+  private readonly tmExecs = new Map<string, AbortController>();
 
   constructor(private readonly opts: NodeAgentOptions) {}
 
@@ -846,6 +887,17 @@ export class NodeAgent {
       );
       return;
     }
+    if (
+      msg.type === 'test_machine.create' ||
+      msg.type === 'test_machine.list' ||
+      msg.type === 'test_machine.exec' ||
+      msg.type === 'test_machine.exec_cancel' ||
+      msg.type === 'test_machine.remove' ||
+      msg.type === 'test_machine.reap'
+    ) {
+      this.onTestMachine(ws, msg);
+      return;
+    }
     if (msg.type === 'node.exec_cancel') {
       this.execs.get(msg.request_id)?.abort('cancel');
       return;
@@ -982,6 +1034,51 @@ export class NodeAgent {
   }
 
   /** Runs a node command and answers `command.result` (`unsupported` without a handler). */
+  /** `test_machine.*` (protocol 37, task VM-534). */
+  private onTestMachine(ws: WebSocketLike, msg: TestMachineMessage): void {
+    const tm = this.opts.testMachines;
+    const no = 'this node has no test machines';
+    if (msg.type === 'test_machine.exec_cancel') {
+      this.tmExecs.get(msg.request_id)?.abort('cancel');
+      return;
+    }
+    if (msg.type === 'test_machine.create') {
+      const { request_id: _r, type: _t, ...input } = msg;
+      void this.command(ws, msg.request_id, tm && (() => tm.create(input)), no);
+      return;
+    }
+    if (msg.type === 'test_machine.list') {
+      const runId = msg.run_id;
+      void this.command(ws, msg.request_id, tm && (async () => ({ items: await tm.list(runId) })), no);
+      return;
+    }
+    if (msg.type === 'test_machine.remove') {
+      const { run_id: runId, id } = msg;
+      void this.command(ws, msg.request_id, tm && (() => tm.remove(runId, id)), no);
+      return;
+    }
+    if (msg.type === 'test_machine.reap') {
+      const active = new Set(msg.active_runs);
+      void this.command(ws, msg.request_id, tm && (() => tm.reap(active)), no);
+      return;
+    }
+    const { request_id: requestId, type: _t, ...input } = msg;
+    const abort = new AbortController();
+    const token = this.opts.token;
+    const out: NodeExecOutput = (stream, lines) => {
+      if (this.ws !== ws || ws.readyState !== OPEN) return;
+      const clean = token && token.length >= 8 ? lines.map((l) => l.split(token).join(REDACTED)) : lines;
+      this.send({ type: 'command.progress', request_id: requestId, percent: null, lines: clean, stream });
+    };
+    if (tm) this.tmExecs.set(requestId, abort);
+    void this.command(
+      ws,
+      requestId,
+      tm && (() => tm.exec(input, out, abort.signal).finally(() => this.tmExecs.delete(requestId))),
+      no,
+    );
+  }
+
   private async command(
     ws: WebSocketLike,
     requestId: string,
@@ -1237,6 +1334,8 @@ export class NodeAgent {
     this.imageBuilds.clear();
     for (const exec of this.execs.values()) exec.abort('disconnected');
     this.execs.clear();
+    for (const exec of this.tmExecs.values()) exec.abort('disconnected');
+    this.tmExecs.clear();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.inventoryTimer) clearInterval(this.inventoryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);

@@ -53,6 +53,7 @@ import { RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
 import { SMOKE_RUN_TIMEOUT_MS, smokeRun } from './smoke-run.js';
 import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.js';
+import { TestMachines } from './test-machines.js';
 import {
   containerToolInstaller,
   npmRegistry,
@@ -103,6 +104,7 @@ export type NodeCapabilityOptions = Required<
     | 'inspectHost'
     | 'exec'
     | 'smokeRun'
+    | 'testMachines'
   >
 > & {
   /** Tool updates (protocol 8, task 211). */
@@ -150,6 +152,7 @@ export const NODE_CAPABILITIES = [
   'inspectHost',
   'exec',
   'smokeRun',
+  'testMachines',
 ] as const;
 
 export interface NodeCapabilitiesInput {
@@ -551,6 +554,22 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ...(input.log ? { log: input.log } : {}),
       });
       return (cmd, out, signal) => executor.run(cmd, out, signal);
+    })(),
+    // Test machines for runs (task VM-534): privileged systemd + dockerd containers the node creates and owns; the
+    // master asks only when the node's owner allowed them.
+    testMachines: (() => {
+      const docker = engine(60_000);
+      const tmRedactor = new Redactor();
+      return new TestMachines({
+        docker: {
+          json: (m, p, b, t) => docker.json(m, p, b, t),
+          execFollow: (id, cmd, on, o) => docker.execFollow(id, cmd, on, o),
+          buildImage: (ctx, q, t, on) => docker.buildImage(ctx, q, t, on),
+        },
+        redact: (text) => tmRedactor.redactString(text),
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+        ...(input.log ? { log: input.log } : {}),
+      });
     })(),
     browsers,
     terminals,

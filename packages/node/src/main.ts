@@ -446,6 +446,17 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     if (io.env.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0') {
       void caps.runs.reapOrphans().catch((err: Error) => io.err(`orphan reaping failed: ${err.message}`));
     }
+    // Test machines (task VM-534): expired ones go on start and every minute, also while the master is unreachable.
+    const reapTestMachines = () =>
+      void caps.testMachines
+        .reap(null)
+        .then((r) => {
+          for (const tm of r.removed) io.err(`${new Date().toISOString()} test machine ${tm.id} expired: removed`);
+        })
+        .catch(() => undefined);
+    reapTestMachines();
+    const tmReaper = setInterval(reapTestMachines, 60_000);
+    tmReaper.unref();
     agent.start();
     io.onAgent?.(agent);
     // This timer is deliberately *not* unref'd: it keeps the daemon alive while the master is unreachable. Node's
@@ -461,6 +472,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       await Promise.race([io.stopSignal ?? new Promise<void>(() => undefined), incompatible, removeRequested]);
     } finally {
       clearInterval(check);
+      clearInterval(tmReaper);
     }
     if (removal) {
       const { plan, wipe } = removal as { plan: SelfRemovePlan; wipe: boolean };
