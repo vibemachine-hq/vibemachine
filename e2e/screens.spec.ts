@@ -1732,6 +1732,113 @@ test('node resources: allocatable edits round-trip; the GPU expose switch change
   expect(w.problems).toEqual([]);
 });
 
+test('node update packages (VM-489): the button, the steps dialog, the running job and the result card; all nodes', async ({
+  page,
+}, info) => {
+  // Polls the job list until the result appears: give it room on a busy master.
+  test.setTimeout(60_000);
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  // The seeded node has no live agent: the job API is played back here, the request is checked.
+  const result = {
+    node_id: id,
+    node_name: 'pi5-master',
+    tools: {
+      ran: true,
+      updated: [{ name: 'claude', from: '2.1.333', to: '2.1.334' }],
+      failed: [{ name: 'codex', latest: '0.180.0', error: 'smoke test failed: «вихід» не збігся' }],
+      up_to_date: ['playwright', 'lighthouse'],
+      skipped: [],
+      error: null,
+    },
+    nix: {
+      ran: true,
+      revision: 'a'.repeat(40),
+      installed: ['jq', 'ripgrep'],
+      removed: [],
+      failed: [],
+      nothing: false,
+      error: null,
+    },
+    os: { pending: 12, security: 3, packages: [], reboot_required: true },
+  };
+  const now = new Date().toISOString();
+  const job = (status: string, extra: object = {}) => ({
+    id: '01JJ0B00000000000000000001',
+    version: 1,
+    kind: 'packages_update',
+    scope: 'node',
+    project_id: null,
+    node_id: id,
+    runs_on: 'master',
+    key: null,
+    params: { node_id: id, tools: true, nix: false },
+    status,
+    progress: { percent: 40, message: 'tools: codex' },
+    attempts: 1,
+    max_attempts: 1,
+    next_attempt_at: null,
+    result: null,
+    error: null,
+    created_by: 'owner',
+    created_at: now,
+    updated_at: now,
+    started_at: now,
+    ended_at: null,
+    ...extra,
+  });
+  let current: object | null = null;
+  let posted: unknown = null;
+  await page.route(/\/api\/v1\/jobs(\?.*)?$/, async (r) => {
+    if (!r.request().url().includes('packages_update')) return r.fallback();
+    await r.fulfill({ json: { items: current ? [current] : [], next_cursor: null } });
+  });
+  await page.route(`**/api/v1/nodes/${id}/packages/update`, async (r) => {
+    posted = r.request().postDataJSON();
+    current = job('running');
+    await r.fulfill({ status: 202, json: { job_id: '01JJ0B00000000000000000001', job: current } });
+  });
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Packages', exact: true }) });
+  await expect(card.getByText('in one go')).toBeVisible();
+  await card.getByRole('button', { name: 'Update packages…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('OS packages are not touched')).toBeVisible();
+  await dialog.getByLabel(/Nix packages/).uncheck();
+  await check(page, w, info, 'node-packages-dialog');
+  await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posted).toEqual({ tools: true, nix: false });
+  await expect(card.getByTestId('packages-running')).toContainText('Updating… 40 %');
+  await expect(card.getByRole('button', { name: 'Update packages…' })).toBeDisabled();
+  await check(page, w, info, 'node-packages-running');
+  current = job('succeeded', { result, ended_at: new Date().toISOString(), progress: { percent: 100, message: '' } });
+  await expect(card.getByTestId('packages-result')).toBeVisible({ timeout: 10_000 });
+  await expect(card.getByText('claude 2.1.333 → 2.1.334')).toBeVisible();
+  await expect(card.getByText(/codex 0.180.0: smoke test failed/)).toBeVisible();
+  await expect(card.getByText('done with failures')).toBeVisible();
+  await expect(card.getByText(/12 OS updates pending \(3 security\), reboot required/)).toBeVisible();
+  await check(page, w, info, 'node-packages-result');
+
+  // Nodes list: all nodes at once.
+  let all: unknown = null;
+  await page.route('**/api/v1/nodes/packages/update', async (r) => {
+    all = r.request().postDataJSON();
+    await r.fulfill({ status: 202, json: { jobs: [job('queued')] } });
+  });
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Update packages…' }).click();
+  await expect(page.getByRole('dialog').getByText('Every connected ready node')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Update', exact: true }).click();
+  expect(all).toEqual({ tools: true, nix: true });
+  await expect(page.getByRole('status').filter({ hasText: 'Updating packages on 1 node' })).toBeVisible();
+  await check(page, w, info, 'nodes-update-packages-queued');
+  expect(w.problems).toEqual([]);
+});
+
 test('nodes: the run slot summary counts like the Dashboard KPI, controller sessions apart (VM-358)', async ({
   page,
 }, info) => {

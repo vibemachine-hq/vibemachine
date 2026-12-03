@@ -48,6 +48,7 @@ import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
+import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 
@@ -339,6 +340,7 @@ function NodeList() {
             <b className="font-mono text-tx">{versions.join(', ')}</b>
           </span>
         </p>
+        <UpdateAllPackagesButton disabled={ready === 0} />
         <AddNodeButton />
       </div>
       <Card className="max-md:hidden">
@@ -771,6 +773,7 @@ function OverviewTab({ node: n }: { node: Node }) {
           <PendingUpdatesCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
+          <NodePackagesCard node={n} />
           <NodeChecksCard nodeId={n.id} />
           <PlacementSummary node={n} />
         </div>
