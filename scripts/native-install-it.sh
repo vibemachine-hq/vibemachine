@@ -8,7 +8,9 @@
 #   4. `vibem self-update` (task VM-583) with a test-only systemctl (scripts/native-systemctl-shim.sh: the run's
 #      Docker proxy cannot boot systemd): the master from a URL (backup, switch, restart, healthy), a bad checksum
 #      refused, a release whose master dies rolled back (old release current and healthy again, data kept), the node
-#      from a file (healthy = an agent started after the restart connected to the master);
+#      from a file (healthy = an agent started after the restart connected to the master); without --to (task VM-590)
+#      the master from its bundle directory, then up to date, and the node from the master's
+#      GET /api/v1/native-bundles with its node token;
 #   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them.
 # Real systemd enable/start needs a systemd machine (`vibem test-machine` or the owner): the shim stands in for it.
 # The bundle carries this tree's build (dist/ of master, shared, node, agent-adapters and the CLI bundle: `pnpm build`
@@ -168,6 +170,7 @@ echo "native-install-it: upgrade kept data, settings and the previous release" >
 # ── 4. self-update ──
 variant 1.0.2-it
 variant 1.0.3-broken broken
+variant 1.0.4-it
 for m in "$a" "$b"; do
   docker cp scripts/native-systemctl-shim.sh "$m:/usr/local/sbin/systemctl"
   inside "$m" "chmod 755 /usr/local/sbin/systemctl && mkdir -p /run/systemd/system /tmp/srv"
@@ -225,6 +228,27 @@ self_update "$b" --to "/tmp/srv/$bad" --health-timeout 20
 [ "$rc" = 1 ] && [ "$(status_of <<<"$out")" = rolled_back ] || fail "broken node release not rolled back: exit $rc $out"
 [ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "node rollback did not restore current"
 echo "native-install-it: node self-update healthy (agent restarted, connected); a broken one rolled back" >&2
+
+# Without --to (task VM-590): the master's bundle directory, then the node through the master's API.
+latest="vibemachine-1.0.4-it-linux-$arch.tar.gz"
+self_update "$a"
+[ "$rc" = 1 ] && [ -z "$out" ] && grep -q 'no bundle for linux/' "$work/err.log" || fail "an empty bundle dir was not refused (exit $rc)"
+inside "$a" "mkdir -p /var/lib/vibemachine/master/bundles && cp /tmp/srv/$latest /tmp/srv/$latest.sha256 /tmp/srv/$good \
+  /tmp/srv/$good.sha256 /var/lib/vibemachine/master/bundles/"
+listed="$(fetch_json "$a" "http://127.0.0.1:3100/api/v1/native-bundles?filter[arch]=$arch" "$token" |
+  node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).items.map((b) => b.version).join(","))')"
+[ "$listed" = 1.0.4-it,1.0.2-it ] || fail "the master lists its bundles as '$listed'"
+self_update "$a"
+[ "$rc" = 0 ] && [ "$(status_of <<<"$out")" = updated ] || fail "self-update of the master from its bundle dir: exit $rc $out"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.4-it ] || fail "master: current is not 1.0.4-it"
+grep -q "bundle $latest from /var/lib/vibemachine/master/bundles (the newest)" "$work/err.log" || fail "master: picked bundle not named"
+self_update "$a"
+[ "$rc" = 0 ] && [ "$(status_of <<<"$out")" = up_to_date ] || fail "master on the newest bundle is not up to date: exit $rc $out"
+self_update "$b"
+[ "$rc" = 0 ] && [ "$(status_of <<<"$out")" = updated ] || fail "self-update of the node from the master: exit $rc $out"
+[ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.4-it ] || fail "node: current is not 1.0.4-it"
+grep -q "bundle $latest from the master at http://$a:3100" "$work/err.log" || fail "node: bundle not fetched from the master"
+echo "native-install-it: self-update without --to: the master from its bundle dir, the node from the master (node token)" >&2
 
 # ── 5. uninstall ──
 stop_unit "$a" vibemachine-master

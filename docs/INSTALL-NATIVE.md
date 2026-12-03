@@ -53,7 +53,16 @@ Back the master up first (`vibem backup --wait`). Going back by hand: `ln -sfn "
 ```sh
 sudo vibem self-update --to https://downloads.example.com/vibemachine-<version>-linux-<arch>.tar.gz
 sudo vibem self-update --to ./vibemachine-<version>-linux-<arch>.tar.gz [--sha256 <hex>]
+sudo vibem self-update [--version <version>]      # a bundle the master serves
 ```
+
+**Bundles from the master.** Put the bundles of every architecture you run with their `.sha256` files into the
+master's bundle directory, `VIBEM_NATIVE_BUNDLE_DIR` in `/etc/vibemachine/vibemachine.env` (default
+`/var/lib/vibemachine/master/bundles`; readable by the master's service user). Without `--to`, `vibem self-update` on
+the master machine takes the newest bundle of its architecture from there (nothing newer than the running release:
+up to date); on a node it asks the master (`GET /api/v1/native-bundles` with the node token of `node.json`, the
+master's CA pinned) and installs the bundle of the master's own build, else the newest one. `--version` picks one.
+Update the master first, then the nodes: a node follows the master's build.
 
 It does the upgrade above and checks the result: the bundle (URL or file) is downloaded into
 `/opt/vibemachine/releases/.update-*` and its sha256 compared with `--sha256` or the `.sha256` file next to it (no
@@ -79,7 +88,8 @@ sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vi
 
 `scripts/native-install-it.sh` installs a bundle in plain Debian containers: master healthy (its unit's command and
 settings), a node with its own user joining and sending heartbeats, an upgrade keeping data, settings and the
-previous release, `vibem self-update` of the master (from a URL, with a backup) and of the node (from a file), a
+previous release, `vibem self-update` of the master (from a URL, with a backup; then from its bundle directory) and of
+the node (from a file; then from the master with its node token), a
 refused checksum, rollbacks of a release whose master and node entry points exit at once, and uninstall with and
 without `--purge`. The units are started by a test-only `systemctl` stand-in (`scripts/native-systemctl-shim.sh`,
 the unit's `ExecStart` with its `EnvironmentFile` as its `User`); real systemd needs a systemd machine (a test machine

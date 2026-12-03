@@ -1,5 +1,6 @@
 export * from './constants.js';
 export * from './build-ident.js';
+export * from './native-bundles.js';
 export * from './schemas/index.js';
 export * from './api/index.js';
 export * from './openapi/build.js';

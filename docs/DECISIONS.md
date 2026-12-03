@@ -2459,3 +2459,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   path. Without systemd the restart and rollback cannot be checked, so self-update refuses unless `--no-restart`.
   The plain-container test drives units through a test-only `systemctl` stand-in because the run's Docker cannot boot
   systemd; real systemd is checked on a systemd machine.
+- **2026-12-03 — The master serves native bundles to nodes with their node token; nodes follow the master's build
+  (task VM-590).** `vibem self-update` without `--to` needs no download site: the owner drops bundles into the master's
+  bundle directory. The download is authenticated (owner, global controller, node token), not public: a node-only
+  machine already holds a node token in `node.json`, and anonymous downloads of large files would let anyone use up
+  the master's bandwidth. A node installs the bundle of the master's own build by default (master and node versions
+  stay in step, protocol skew avoided), else the newest; a master machine reads the directory locally (no token needed
+  as root) and takes the newest, never downgrading on its own. Versions order like semver on the part before `+` (the
+  build metadata is the commit), ties by file time. The listing's checksum is the `.sha256` beside the file: the
+  master does not hash large bundles on every request.

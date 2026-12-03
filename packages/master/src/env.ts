@@ -32,6 +32,11 @@ export interface MasterEnv {
   allowedOrigins: string[];
   /** `VIBEM_MASTER_KEY`: vault master key (hex/base64, 32 bytes). Never log it (the redactor masks `masterKey`). */
   masterKey: string | undefined;
+  /**
+   * `VIBEM_NATIVE_BUNDLE_DIR` (task VM-590): native release bundles the master serves to `vibem self-update`
+   * (default `<dataDir>/bundles`).
+   */
+  nativeBundleDir?: string;
   /** `VIBEM_MASTER_KEY_FILE`: file holding the master key (docker secret). Default: `<dataDir>/master.key`. */
   masterKeyFile: string | undefined;
   /**
@@ -195,6 +200,9 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     role: role as Role,
     dataDir: dataDirAbs,
     dbPath,
+    nativeBundleDir: env.VIBEM_NATIVE_BUNDLE_DIR?.trim()
+      ? resolve(env.VIBEM_NATIVE_BUNDLE_DIR.trim())
+      : join(dataDirAbs, 'bundles'),
     port,
     host,
     logLevel,

@@ -138,7 +138,15 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   install) switches and restarts, then a health wait (master `/api/v1/health` on `VIBEM_PORT`; node: health file of
   an agent started after the restart, `connected`); on failure the running CLI — the old release — points `current`
   back, removes the failed release and restarts the units. Exit 0 `updated`/`installed`/`up_to_date`, 1
-  `rolled_back`/`rollback_failed` or an error before the switch. Bundles served by the master (no `--to`): VM-590.
+  `rolled_back`/`rollback_failed` or an error before the switch.
+  Bundles served by the master (task VM-590): the owner or a release job drops `vibemachine-<version>-linux-<arch>.tar.gz`
+  with its `.sha256` into `VIBEM_NATIVE_BUNDLE_DIR` (default `<master data dir>/bundles`); `GET /native-bundles` lists
+  those with a valid checksum (newest first: semver of the part before `+`, then file time; `master_build` marks the
+  master's own build) and `GET /native-bundles/<file>` downloads one — owner, global controller and node tokens, never
+  public. `vibem self-update` without `--to`: a master machine reads the directory itself and takes the newest bundle
+  of its arch (none newer than the running release → `up_to_date`); a node asks its master with the node token of
+  `node.json` (CA pinned) and takes the bundle of the master's own build, else the newest; `--version` picks one
+  exactly. The checksum comes from the listing.
 - **Runtimes** (per node, per project/mode selectable with `runtime: docker|host`):
   - `docker` (default when available): §6.1.
   - `host`: runs execute directly on the node inside a **systemd transient unit** (`systemd-run --scope` /

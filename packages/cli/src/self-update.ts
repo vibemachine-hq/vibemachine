@@ -2,7 +2,10 @@
  * `vibem self-update` for native installs (SPEC §3.4, task VM-583). The running (known-good) CLI drives the update:
  *
  *   1. reads the install's paths from `<etc>/install.conf` (written by install.sh; `$VIBEM_INSTALL_CONF`);
- *   2. fetches the bundle (a URL or a file) into `<prefix>/releases/.update-*` and checks its sha256 (`--sha256`, else
+ *   2. without `--to` finds the bundle (task VM-590): a master machine picks the newest in its bundle directory
+ *      (`VIBEM_NATIVE_BUNDLE_DIR` of `vibemachine.env`, default `<master data>/bundles`); a node asks its master
+ *      (`GET /api/v1/native-bundles` with the node token of `node.json`, the master's CA pinned) and takes the master's
+ *      own build, else the newest; `--version` picks one. Then it fetches the bundle (a URL or a file) into `<prefix>/releases/.update-*` and checks its sha256 (`--sha256`, else
  *      the `.sha256` file next to it: a checksum is required);
  *   3. unpacks it, checks VERSION and ARCH, takes a master backup (`vibem-master backup`, roles with a master);
  *   4. runs the new bundle's install.sh with the install's paths: it switches `current`, keeps the old release as
@@ -15,6 +18,14 @@
  * Everything outside the process goes through `SelfUpdateSystem`, so the flow is unit-tested with a fake.
  */
 
+import {
+  compareBundleVersions,
+  parseSha256Line,
+  pickNativeBundle,
+  scanNativeBundles,
+  type NativeBundleInfo,
+} from '@vibem/shared/light';
+
 export interface InstallConf {
   prefix: string;
   data: string;
@@ -25,6 +36,13 @@ export interface InstallConf {
   arch: string;
   /** The services' user (`root` unless install.sh had `--user`). */
   user: string;
+}
+
+/** How a node reaches its master (from `node.json`). */
+export interface MasterAuth {
+  token: string;
+  /** The master's internal CA (pinned) for an https master. */
+  ca?: string;
 }
 
 export interface ExecResult {
@@ -44,10 +62,12 @@ export interface SelfUpdateSystem {
   remove(path: string): Promise<void>;
   /** A new empty directory `<dir>/<prefix>XXXX`. */
   makeTempDir(dir: string, prefix: string): Promise<string>;
-  /** Streams a URL into a file; throws on a non-2xx answer. */
-  download(url: string, dest: string): Promise<void>;
-  /** Text of a small URL (the `.sha256` file); throws on a non-2xx answer. */
-  fetchText(url: string): Promise<string>;
+  /** Streams a URL into a file; throws on a non-2xx answer. `auth`: bearer token and pinned CA (the master). */
+  download(url: string, dest: string, auth?: MasterAuth): Promise<void>;
+  /** Text of a small URL (a `.sha256` file, the master's bundle list); throws on a non-2xx answer. */
+  fetchText(url: string, auth?: MasterAuth): Promise<string>;
+  /** Size and mtime of a regular file; null when it is missing or not a file. */
+  stat(path: string): Promise<{ bytes: number; mtimeMs: number } | null>;
   /** Resolves true when the URL answers 2xx within a few seconds. */
   httpOk(url: string): Promise<boolean>;
   sha256(path: string): Promise<string>;
@@ -66,8 +86,10 @@ export interface SelfUpdateSystem {
 
 export interface SelfUpdateOptions {
   confPath: string;
-  /** Bundle URL (http/https) or file path. */
-  to: string;
+  /** Bundle URL (http/https) or file path; absent = a bundle the master serves (task VM-590). */
+  to?: string;
+  /** Without `to`: this version of the master's bundles (default: see the module comment). */
+  version?: string;
   /** Expected sha256 (hex); default: the `.sha256` next to the bundle. */
   sha256?: string;
   /** Install even when the bundle carries the running version. */
@@ -78,6 +100,15 @@ export interface SelfUpdateOptions {
   noBackup?: boolean;
   /** Seconds to wait for health after a restart (default 120). */
   healthTimeoutS?: number;
+}
+
+/** Where the bundle comes from: `to`, or what the master serves. */
+interface BundleSource {
+  to: string;
+  /** The version the master's listing names. */
+  version?: string;
+  sha256?: string;
+  auth?: MasterAuth;
 }
 
 export type SelfUpdateStatus = 'updated' | 'installed' | 'up_to_date' | 'rolled_back' | 'rollback_failed';
@@ -145,9 +176,82 @@ const hasMaster = (c: InstallConf) => c.role !== 'node';
 const unitsOf = (c: InstallConf) => (hasMaster(c) ? ['vibemachine-master'] : ['vibemachine-node']);
 
 /** The first word of a `sha256sum` line, lower case; null unless it is 64 hex digits. */
-export function parseSha256(text: string): string | null {
-  const w = text.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-  return /^[0-9a-f]{64}$/.test(w) ? w : null;
+export const parseSha256 = parseSha256Line;
+
+/**
+ * The bundle the master serves for this install (task VM-590): see the module comment. Null when an automatic pick
+ * finds nothing newer than `from` (then the install is up to date).
+ */
+export async function findMasterBundle(
+  conf: InstallConf,
+  from: string,
+  version: string | undefined,
+  sys: SelfUpdateSystem,
+  log: Log,
+): Promise<BundleSource | null> {
+  if (hasMaster(conf)) {
+    const env = parseEnvFile((await sys.readText(`${conf.etc}/vibemachine.env`)) ?? '');
+    const dir = env.VIBEM_NATIVE_BUNDLE_DIR || `${env.VIBEM_DATA_DIR || `${conf.data}/master`}/bundles`;
+    const items = await scanNativeBundles(dir, {
+      list: (d) => sys.list(d).catch(() => []),
+      stat: (p) => sys.stat(p),
+      readText: (p) => sys.readText(p),
+    });
+    const pick = pickNativeBundle(items, { arch: conf.arch, version });
+    if (!pick.bundle) {
+      throw new SelfUpdateError(
+        `${pick.why} in ${dir}: drop vibemachine-<version>-linux-${conf.arch}.tar.gz and its .sha256 there, or give --to`,
+      );
+    }
+    if (version === undefined && compareBundleVersions(pick.bundle.version, from) < 0) {
+      log(`the newest bundle in ${dir} is ${pick.bundle.version}, older than ${from} (--version installs it)`);
+      return null;
+    }
+    log(`bundle ${pick.bundle.file} from ${dir} (${pick.why})`);
+    return { to: `${dir}/${pick.bundle.file}`, sha256: pick.bundle.sha256, version: pick.bundle.version };
+  }
+  const env = parseEnvFile((await sys.readText(`${conf.etc}/vibemachine-node.env`)) ?? '');
+  const path = env.VIBEM_NODE_CONFIG || `${conf.data}/node/node.json`;
+  let node: { master?: unknown; token?: unknown; ca?: unknown };
+  try {
+    node = JSON.parse((await sys.readText(path)) ?? 'null') as typeof node;
+  } catch {
+    node = {};
+  }
+  if (typeof node?.master !== 'string' || typeof node.token !== 'string') {
+    throw new SelfUpdateError(`${path} holds no master URL and node token (has this node joined?); give --to`);
+  }
+  const master = node.master.replace(/\/+$/, '');
+  const auth: MasterAuth = { token: node.token, ...(typeof node.ca === 'string' ? { ca: node.ca } : {}) };
+  let list: NativeBundleListBody;
+  try {
+    const url = `${master}/api/v1/native-bundles?filter[arch]=${encodeURIComponent(conf.arch)}&limit=500`;
+    list = JSON.parse(await sys.fetchText(url, auth)) as NativeBundleListBody;
+  } catch (err) {
+    throw new SelfUpdateError(`cannot list the master's bundles: ${(err as Error).message}; give --to`);
+  }
+  const items = Array.isArray(list?.items) ? list.items : [];
+  const build = items.find((b) => b.master_build)?.version;
+  const pick = pickNativeBundle(items, { arch: conf.arch, version, prefer: build });
+  if (!pick.bundle) throw new SelfUpdateError(`the master at ${master} serves ${pick.why}; give --to`);
+  if (version === undefined && pick.bundle.version !== build && compareBundleVersions(pick.bundle.version, from) < 0) {
+    log(`the master's newest bundle is ${pick.bundle.version}, older than ${from} (--version installs it)`);
+    return null;
+  }
+  log(`bundle ${pick.bundle.file} from the master at ${master} (${pick.why})`);
+  return {
+    to: `${master}/api/v1/native-bundles/${encodeURIComponent(pick.bundle.file)}`,
+    sha256: pick.bundle.sha256,
+    version: pick.bundle.version,
+    auth,
+  };
+}
+
+/** `GET /native-bundles` as the CLI reads it (no schema validation in the light client). */
+interface NativeBundleListBody {
+  items: (Pick<NativeBundleInfo, 'file' | 'version' | 'arch' | 'sha256' | 'modified_at'> & {
+    master_build?: boolean;
+  })[];
 }
 
 type Log = (line: string) => void;
@@ -171,38 +275,51 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
   if (!oldTarget) throw new SelfUpdateError(`${currentLink} is missing: the install is broken, re-run install.sh`);
   const from = (await sys.readText(`${currentLink}/VERSION`))?.trim() ?? 'unknown';
 
-  // ── Fetch and verify ──
+  // ── Find, fetch and verify ──
   let expected = opts.sha256 !== undefined ? parseSha256(opts.sha256) : null;
   if (opts.sha256 !== undefined && !expected) throw new SelfUpdateError('--sha256 must be 64 hex digits');
+  let source: BundleSource | null;
+  if (opts.to !== undefined) source = { to: opts.to };
+  else {
+    if (opts.sha256 !== undefined) throw new SelfUpdateError('--sha256 needs --to (the master lists the checksum)');
+    source = await findMasterBundle(conf, from, opts.version, sys, log);
+    if (!source) return { status: 'up_to_date', from, to: from, backup: null };
+    if (source.version === from && !opts.force) {
+      log(`already on ${from} (--force installs it again)`);
+      return { status: 'up_to_date', from, to: from, backup: null };
+    }
+    expected = source.sha256 ?? null;
+  }
+  const { to: bundleAt, auth } = source;
   const work = await sys.makeTempDir(`${conf.prefix}/releases`, '.update-');
   try {
     const tarball = `${work}/bundle.tar.gz`;
-    if (isUrl(opts.to)) {
+    if (isUrl(bundleAt)) {
       if (!expected) {
         let text: string;
         try {
-          text = await sys.fetchText(`${opts.to}.sha256`);
+          text = await sys.fetchText(`${bundleAt}.sha256`, auth);
         } catch (err) {
-          throw new SelfUpdateError(`no checksum at ${opts.to}.sha256 (${(err as Error).message}); give --sha256`);
+          throw new SelfUpdateError(`no checksum at ${bundleAt}.sha256 (${(err as Error).message}); give --sha256`);
         }
         expected = parseSha256(text);
-        if (!expected) throw new SelfUpdateError(`${opts.to}.sha256 holds no sha256`);
+        if (!expected) throw new SelfUpdateError(`${bundleAt}.sha256 holds no sha256`);
       }
-      log(`downloading ${opts.to}`);
+      log(`downloading ${bundleAt}`);
       try {
-        await sys.download(opts.to, tarball);
+        await sys.download(bundleAt, tarball, auth);
       } catch (err) {
         throw new SelfUpdateError(`download failed: ${(err as Error).message}`);
       }
     } else {
-      if (!(await sys.exists(opts.to))) throw new SelfUpdateError(`no bundle at ${opts.to}`);
+      if (!(await sys.exists(bundleAt))) throw new SelfUpdateError(`no bundle at ${bundleAt}`);
       if (!expected) {
-        const text = await sys.readText(`${opts.to}.sha256`);
-        if (text === null) throw new SelfUpdateError(`no ${opts.to}.sha256 next to the bundle; give --sha256`);
+        const text = await sys.readText(`${bundleAt}.sha256`);
+        if (text === null) throw new SelfUpdateError(`no ${bundleAt}.sha256 next to the bundle; give --sha256`);
         expected = parseSha256(text);
-        if (!expected) throw new SelfUpdateError(`${opts.to}.sha256 holds no sha256`);
+        if (!expected) throw new SelfUpdateError(`${bundleAt}.sha256 holds no sha256`);
       }
-      await sys.copy(opts.to, tarball);
+      await sys.copy(bundleAt, tarball);
     }
     const actual = await sys.sha256(tarball);
     if (actual !== expected) {
@@ -345,6 +462,10 @@ export async function processSystem(): Promise<SelfUpdateSystem> {
   const { pipeline } = await import('node:stream/promises');
   const { Readable } = await import('node:stream');
   const path = await import('node:path');
+  const { pinnedRawFetch } = await import('./http.js');
+  const fetchFor = (auth?: MasterAuth): typeof fetch => (auth?.ca ? pinnedRawFetch(auth.ca) : fetch);
+  const headersOf = (auth?: MasterAuth): Record<string, string> =>
+    auth ? { authorization: `Bearer ${auth.token}` } : {};
   const exists = (p: string) =>
     fs.lstat(p).then(
       () => true,
@@ -365,13 +486,17 @@ export async function processSystem(): Promise<SelfUpdateSystem> {
       await fs.mkdir(dir, { recursive: true });
       return fs.mkdtemp(path.join(dir, prefix));
     },
-    download: async (url, dest) => {
-      const res = await fetch(url, { redirect: 'follow' });
+    download: async (url, dest, auth) => {
+      const res = await fetchFor(auth)(url, { redirect: 'follow', headers: headersOf(auth) });
       if (!res.ok || !res.body) throw new Error(`${url} answered ${res.status}`);
       await pipeline(Readable.fromWeb(res.body as never), createWriteStream(dest, { mode: 0o600 }));
     },
-    fetchText: async (url) => {
-      const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+    fetchText: async (url, auth) => {
+      const res = await fetchFor(auth)(url, {
+        redirect: 'follow',
+        headers: headersOf(auth),
+        signal: AbortSignal.timeout(30_000),
+      });
       if (!res.ok) throw new Error(`${url} answered ${res.status}`);
       return res.text();
     },
@@ -390,6 +515,10 @@ export async function processSystem(): Promise<SelfUpdateSystem> {
       return h.digest('hex');
     },
     copy: (from, to) => fs.copyFile(from, to),
+    stat: async (p) => {
+      const st = await fs.stat(p).catch(() => null);
+      return st?.isFile() ? { bytes: st.size, mtimeMs: st.mtimeMs } : null;
+    },
     exec: (cmd, args, opts) =>
       new Promise((resolve) => {
         const child = spawn(cmd, args, { stdio: ['ignore', opts?.capture ? 'pipe' : 2, 2] });
