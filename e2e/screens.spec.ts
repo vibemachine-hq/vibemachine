@@ -8416,6 +8416,81 @@ test('settings: full machine access — Danger zone card, confirm, project and n
   expect(w.problems).toEqual([]);
 });
 
+test('settings: test machines — node switch in Runtime & isolation, project switch in the Danger zone with the allowing nodes (VM-664)', async ({
+  page,
+}, info) => {
+  test.setTimeout(60_000);
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  const reset = async () => {
+    await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { test_machines: { enabled: null } } });
+    await page.request.patch(`${base()}/api/v1/nodes/${node.id}`, {
+      data: { settings: { 'runtime.allow_test_machines': null } },
+    });
+  };
+  try {
+    // The project half: off, no node allows it yet.
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    const card = page
+      .locator('div')
+      .filter({ has: page.getByRole('heading', { name: 'Test machines', exact: true }) })
+      .last();
+    await expect(card).toContainText('systemd as PID 1');
+    await expect(card).toContainText('Both switches must be on');
+    await expect(card.getByTestId('test-machine-nodes')).toContainText('No node allows test machines yet');
+    await check(page, w, info, 'vm664-test-machines-off');
+
+    // The node half: Node → Settings → Runtime & isolation, found by search, switched on through the save bar.
+    await page.goto(`${base()}/nodes/${node.id}/settings`);
+    await settle(page);
+    const settings = page.getByTestId('node-settings');
+    await settings.getByRole('searchbox', { name: 'Find a setting' }).fill('test machines');
+    const row = settings.locator('[data-key="runtime.allow_test_machines"]');
+    await expect(row).toBeVisible();
+    await expect(settings.getByRole('region', { name: 'Runtime & isolation' })).toContainText('Allow test machines');
+    await row.getByRole('switch', { name: 'Allow test machines' }).click();
+    await check(page, w, info, 'vm664-node-allow-test-machines');
+    await page
+      .getByRole('region', { name: 'Unsaved changes' })
+      .getByRole('button', { name: /^Save 1 change$/ })
+      .click();
+    await expect(page.getByRole('region', { name: 'Unsaved changes' })).toHaveCount(0);
+    await expect
+      .poll(
+        async () =>
+          (await api<{ effective_settings?: Record<string, unknown> }>(page, `/nodes/${node.id}`)).effective_settings?.[
+            'runtime.allow_test_machines'
+          ],
+      )
+      .toBe(true);
+
+    // Back in the project: the node is listed; turning the switch on asks first.
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    await expect(card.getByTestId('test-machine-nodes')).toContainText(`Nodes that allow test machines: ${node.name}`);
+    await card.getByRole('switch', { name: 'Test machines' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Test machines for Shop?');
+    await expect(dialog).toContainText('On the node (Allow test machines)');
+    await check(page, w, info, 'vm664-test-machines-dialog');
+    await dialog.getByRole('button', { name: 'Turn on' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(card.getByRole('switch', { name: 'Test machines' })).toHaveAttribute('aria-checked', 'true');
+    await expect(card.getByText('test machines', { exact: true })).toBeVisible();
+    const config = await api<{ data: { test_machines?: { enabled?: boolean } } }>(page, '/projects/shop/config');
+    expect(config.data.test_machines?.enabled).toBe(true);
+    await check(page, w, info, 'vm664-test-machines-on');
+    // Off again at once (no confirmation).
+    await card.getByRole('switch', { name: 'Test machines' }).click();
+    await expect(card.getByRole('switch', { name: 'Test machines' })).toHaveAttribute('aria-checked', 'false');
+  } finally {
+    await reset();
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('board: tasks waiting for the owner sit below a "Waiting for you" divider in In progress, tinted, with what to do (VM-339)', async ({
   page,
 }, info) => {

@@ -4216,6 +4216,9 @@ only privileged containers a run can obtain.
   `allow_security_changes` or danger mode (`test_machines` is a strict owner path like `full_access`; the node setting
   is in `OWNER_ONLY_NODE_SETTINGS`). While either is off, create and exec answer 403 `test_machines_not_allowed`
   (the message names the switch); list and remove keep working.
+- **UI (VM-664)**: the project's Settings → Danger zone has a Test machines card (switch with a confirmation, the
+  nodes that allow test machines, a note that both switches must be on); the node switch is Allow test machines in
+  Node → Settings → Runtime & isolation.
 - **API** (scopes O + R; a run token only for its own run, 403 otherwise; controllers have no access):
   `POST /runs/:id/test-machines {node, memory_mb (512–4096, default 3072), ttl_min (1–240, default the run's time
   left)}` → 201 `TestMachine {id, run_id, node_id, node, arch, status, container, volume, image, memory_mb,

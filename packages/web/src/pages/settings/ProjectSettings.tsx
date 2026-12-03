@@ -21,6 +21,7 @@ import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { DeleteProjectCard } from './DeleteProject.js';
 import { FullAccessCard } from './FullAccessCard.js';
+import { TestMachinesCard } from './TestMachinesCard.js';
 import { MemoryStatsCard } from './MemoryStatsCard.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
@@ -241,6 +242,7 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
     <div className="flex flex-col gap-3">
       <DangerSwitches doc={doc} projectId={project.id} />
       <FullAccessCard project={project} doc={doc} />
+      <TestMachinesCard project={project} doc={doc} />
       <Card>
         <CardHeader title="Archive project" />
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">

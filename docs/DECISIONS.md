@@ -2611,3 +2611,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   behind the salvage merge task, and folds a lost merge run's salvaged branch into its own merge task instead of filing
   a second one. A paused lane whose merge task no run holds is reported as `stuck` (API, CLI, Board, merge run's
   `next` reason); it does not resume on its own, since resuming without the merge could hide real conflicts.
+- 2026-12-03 (task VM-664): the project switch `test_machines.enabled` gets a Danger zone card ("Test machines", owner
+  only, confirmation on, the nodes with `runtime.allow_test_machines` listed); the node half already showed in Node →
+  Settings → Runtime & isolation through the generic catalog. The optional "controller asks, owner confirms in the
+  Inbox, controller repeats with `--confirm`" flow for owner-only keys is **not** built: `test_machines` and
+  `full_access` are strict owner paths (SPEC §17.43), and a confirmation would let a controller set them with an
+  inbox click. The owner now has a one-click UI instead.
