@@ -1,0 +1,45 @@
+[
+ {
+  "kind": "cosmetic",
+  "existing": "VM-383",
+  "screen": "Dashboard › Recent activity (also Activity page)",
+  "path": "/",
+  "variants": [
+   "light-w1440",
+   "dark-w1440",
+   "light-wide"
+  ],
+  "title": "Dashboard 'Recent activity' switches to the one-line table layout at 1440/1920, so fixed 172/112/160 px columns leave the event text a ~215 px column (4–5 line rows, ids broken mid-word)",
+  "wrong": "At 1440 the feed card is ~790 px wide, just over the 768 px (@3xl) container breakpoint, so each ActivityRow becomes a row of fixed columns: type pill column 172 px (pills ~100 px), project 112 px, actor+link 160 px. The summary gets ~215 px: 'Updates available: lighthouse 12.9.0, playwright 1.65.0 on pi5-master · 3 OS updates (1 security), reboot required on pi5-master' wraps to 5 lines, 'probe \"gpu box\": session 01M8Z25G1Q93FK62HZGHCX4R / XF may run commands' breaks the ULID mid-id, 'run lost: node pi5-master unreachable for 10 min; …' 4 lines — while ~90 px are empty after each type pill, ~75 px after 'global' and ~110 px before 'system'. At 1920 (card ~880 px) the text column is ~280 px, still 3 lines. At 1280 the card is < 768 px, so rows stack (time/type/project on line 1, full-width text on line 2) and read better than at 1440. Same fixed columns on /activity: the project column (w-28) cuts 'Квартирна бухга…' even at 1920 with the text column half empty.",
+  "expected": "DESIGN.md §4 ActivityRow (time, colour square, type tag, project, text, actor, link) and §5 Dashboard 'activity feed' readable at every width: the text column gets the room (type column sized to its pill or max ~130 px, project column flexible/truncating only when needed, actor column auto), or the compact dashboard feed keeps the stacked layout until the text column has e.g. ≥ 360 px; a wider screen must not make the rows taller than at 1280.",
+  "cause": "packages/web/src/pages/ActivityPage.tsx:243 (@3xl:flex-row on the <li>), :252 (@3xl:w-[172px] type column), :262 (@3xl:w-28 project), :277 (@3xl:w-[160px] actor); container is the <ul className=\"@container\"> at :349; dashboard card width from packages/web/src/pages/DashboardPage.tsx:205 (lg:grid-cols-[minmax(0,1fr)_340px])",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/wide-review/f-dash-activity-1440.png",
+   "/tmp/audit/wide-review/f-dash-activity-1920.png",
+   "/tmp/audit/wide-review/f-activity-1920-project.png"
+  ],
+  "id": "wide-dash-activity"
+ },
+ {
+  "kind": "cosmetic",
+  "existing": "VM-386",
+  "screen": "Activity, Search vs every other page",
+  "path": "/activity, /search?q=checkout",
+  "variants": [
+   "light-wide",
+   "light-w1440",
+   "dark-w1440"
+  ],
+  "title": "More evidence for VM-386: three different content caps at 1920 — Activity now 1100 px, Search 960 px, every other page 1240 px",
+  "wrong": "At 1920 the Inbox/Dashboard/Projects/project pages span 456–1696 px (1240), Activity 518–1618 px (1100), Search 589–1549 px (960). VM-386 still describes Activity as full width; it is now capped, just at a different width, so switching Inbox → Activity → Search still makes the content edges jump. Same jump at 1440 for Search (960 vs 1160 px).",
+  "expected": "VM-386: one documented wide-screen width rule in DESIGN.md §3; Activity and Search follow it.",
+  "cause": "packages/web/src/pages/ActivityPage.tsx:395 (max-w-[1100px]), packages/web/src/pages/SearchPage.tsx:309 (max-w-[960px]) vs max-w-[1240px] in InboxPage.tsx:540, DashboardPage.tsx:141, ProjectPage.tsx:180 and others",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/wide-review/f-vm386-widths-1920.png"
+  ],
+  "id": "wide-vm386",
+  "evidence_only": true
+ }
+]

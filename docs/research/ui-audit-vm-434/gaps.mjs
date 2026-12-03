@@ -411,8 +411,8 @@ const SCENARIOS = {
     ];
     if (longTask) list.push(['task-drawer-long', `/projects/shop/board?task=${longTask.key}`, false]);
     if (longTask) list.push(['task-drawer-long-list', `/projects/shop/board?view=list&task=${longTask.key}`, false]);
-    if (longInbox) list.push(['inbox-detail-long', `/inbox/${longInbox.id}`, false]);
-    if (longMem) list.push(['memory-detail-long', `/projects/shop/memory?item=${longMem.id}`, false]);
+    if (longInbox) list.push(['inbox-detail-long', `/inbox?item=${longInbox.id}`, false]);
+    if (longMem) list.push(['memory-detail-long', `/projects/shop/memory?entry=${longMem.id}`, false]);
     if (longNode) list.push(['node-long-name', `/nodes/${longNode.id}/overview`, false], ['node-long-name-settings', `/nodes/${longNode.id}/settings`, false]);
     for (const [name, path, end] of list) {
       await visit(page, path, 2500);
