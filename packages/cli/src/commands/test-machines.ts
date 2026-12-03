@@ -140,7 +140,7 @@ export const testMachineCommands: readonly Command[] = [
   {
     path: ['test-machine', 'bootstrap'],
     summary:
-      'a one-time bootstrap line bound to this run\'s test machine: run it inside the machine (it installs the ' +
+      "a one-time bootstrap line bound to this run's test machine: run it inside the machine (it installs the " +
       'provisioning probe), then drive the probe with vibem provision start <probe> --no-agent, plan, approve, ' +
       'join-token, exec, finish — the run approves its own test machine; the node it joins as takes no runs',
     args: [{ name: 'id', required: true }],

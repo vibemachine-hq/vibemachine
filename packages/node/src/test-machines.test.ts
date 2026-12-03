@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type {
-  testMachineBody} from './test-machines.js';
+import type { testMachineBody } from './test-machines.js';
 import {
   isOwnTestMachine,
   TEST_MACHINE_DOCKERFILE,
