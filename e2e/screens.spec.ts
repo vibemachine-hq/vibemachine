@@ -2418,7 +2418,7 @@ test('node detail: Settings — sections, search, staged edits with the save bar
   await check(page, w, info, 'node-settings-dialog-error');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await card.locator('[data-key="runtime.allowed_modes"]').getByRole('button', { name: 'Edit Allowed modes' }).click();
-  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(7);
+  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(8);
   await check(page, w, info, 'node-settings-dialog-modes');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   // Reset section: names what returns to its default, then everything of the section is back to default.
@@ -2629,7 +2629,7 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
     await card.locator(`[data-key="${key}"]`).getByRole('button', { name: 'Edit Allowed modes' }).click();
     const dialog = page.getByRole('dialog');
     const group = dialog.getByRole('group', { name: 'Allowed modes' });
-    await expect(group.getByRole('checkbox')).toHaveCount(8);
+    await expect(group.getByRole('checkbox')).toHaveCount(9);
     const warp = group.locator('[data-unknown-option]');
     await expect(warp).toContainText('warp');
     await expect(warp).toContainText('unknown to this page');

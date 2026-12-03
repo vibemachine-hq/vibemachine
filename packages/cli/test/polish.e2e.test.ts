@@ -133,6 +133,7 @@ describe('CLI polish (task 303)', () => {
     // The project's own prompt and every global one it does not override (the seeded harness prompts).
     expect(rows).toContain('merge-rules v1 project');
     expect(rows).toContain('dev v1 global');
+    expect(rows).toContain('design v1 global'); // VM-521: the seeded editable design prompt
     expect(rows.every((r) => / (global|project)$/.test(r))).toBe(true);
   });
 
