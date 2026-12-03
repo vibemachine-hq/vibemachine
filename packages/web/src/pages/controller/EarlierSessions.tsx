@@ -44,6 +44,22 @@ export function earlierSessions(runs: readonly Run[], currentId: string | null):
     .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
 }
 
+/**
+ * The project's ended controller sessions before `currentId`, newest first (empty while loading or without a project).
+ * The chat's hint asks it too (task VM-613): a page with earlier sessions has no "first message" any more.
+ */
+export function useEarlierSessions(projectId: string | null, currentId: string | null): Run[] {
+  const runs = useQuery({
+    queryKey: ['runs', 'controller-history', projectId],
+    queryFn: async () =>
+      (await api.ops.listRuns({ query: { project: projectId!, mode: 'controller', limit: 50 } as never }))
+        .items as Run[],
+    enabled: projectId !== null,
+    staleTime: 30_000,
+  });
+  return earlierSessions(runs.data ?? [], currentId);
+}
+
 const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' }) : '';
 
@@ -66,14 +82,7 @@ export function EarlierSessions({
   useEffect(() => {
     if (shown > 0) requestAnimationFrame(() => revealed.current?.scrollIntoView({ block: 'start' }));
   }, [shown]);
-  const runs = useQuery({
-    queryKey: ['runs', 'controller-history', projectId],
-    queryFn: async () =>
-      (await api.ops.listRuns({ query: { project: projectId, mode: 'controller', limit: 50 } as never }))
-        .items as Run[],
-    staleTime: 30_000,
-  });
-  const earlier = earlierSessions(runs.data ?? [], currentId);
+  const earlier = useEarlierSessions(projectId, currentId);
   const justRefreshed = reveal !== null && earlier[0]?.id === reveal;
   useEffect(() => {
     if (justRefreshed) setShown((n) => Math.max(n, 1));

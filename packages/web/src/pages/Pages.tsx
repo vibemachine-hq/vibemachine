@@ -12,6 +12,7 @@ import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
 import { ControllerChat, refreshAfter } from './controller/ControllerChat.js';
 import { GlobalSettings } from './settings/GlobalSettings.js';
+import { useAllProjects } from '../ui/projects.js';
 
 function Empty({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -29,6 +30,8 @@ export function ControllerPage() {
     queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
     staleTime: 30_000,
   });
+  // Its internal project (task VM-613): earlier sessions load from it while there is no current session to learn it from.
+  const internal = useAllProjects().data?.find((p) => p.internal)?.id;
   return (
     <div className="flex flex-col gap-3">
       <ControllerChat
@@ -46,6 +49,7 @@ export function ControllerPage() {
         refreshConfig={refreshAfter(config.data)}
         scope="controller:global"
         confirmActor="controller:global"
+        projectId={internal}
         history
         placeholder="Describe a project to build, or ask about any project"
         intro={

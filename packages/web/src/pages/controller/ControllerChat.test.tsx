@@ -22,6 +22,7 @@ const message = (at: string, text: string): Block =>
 describe('controller chat (task 406)', () => {
   it('says what the next message does in every session state', () => {
     expect(sessionHint(null)).toMatch(/first message starts/);
+    expect(sessionHint(null, null, true)).toBe('Your next message starts a new session.');
     expect(sessionHint(run({ status: 'starting' }))).toMatch(/starting/);
     expect(sessionHint(run({ status: 'running' }))).toMatch(/straight into the session/);
     expect(sessionHint(run({ status: 'idle' }))).toMatch(/resumes on your next message/);

@@ -36,7 +36,7 @@ import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { DangerModeStrip } from './DangerModeStrip.js';
 import { LimitStatus } from './LimitStatus.js';
-import { EarlierSessions } from './EarlierSessions.js';
+import { EarlierSessions, useEarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
@@ -100,8 +100,9 @@ export interface ControllerChatProps {
 }
 
 /** What the session's state means for the next message; `nodeDown` = its node is not connected (task 430). */
-export function sessionHint(run: Run | null, nodeDown?: string | null): string {
-  if (!run) return 'Your first message starts the session.';
+export function sessionHint(run: Run | null, nodeDown?: string | null, hadEarlier = false): string {
+  // Earlier sessions on the page (task VM-613): the next message starts a new one, not the first.
+  if (!run) return hadEarlier ? 'Your next message starts a new session.' : 'Your first message starts the session.';
   if (nodeDown && (run.status === 'running' || run.status === 'idle')) {
     return `Node ${nodeDown} is not connected — messages reach the session once it is back.`;
   }
@@ -165,11 +166,14 @@ export function ControllerChat({
   const run = session.data ?? null;
   // Background tasks and the wake-up of the session (task VM-242).
   const activity = useRunActivity(run?.id, run?.status).data;
-  // The project of the history: given, else the session's (kept after a fresh context leaves no session).
-  const [historyProject, setHistoryProject] = useState<string | null>(projectId ?? null);
+  // The project of the history: given (it may arrive after the first render, task VM-613: the global controller's
+  // internal project), else the session's (kept after a fresh context leaves no session).
+  const [sessionProject, setSessionProject] = useState<string | null>(null);
   useEffect(() => {
-    if (!historyProject && run?.project_id) setHistoryProject(run.project_id);
-  }, [historyProject, run?.project_id]);
+    if (!sessionProject && run?.project_id) setSessionProject(run.project_id);
+  }, [sessionProject, run?.project_id]);
+  const historyProject = projectId ?? sessionProject;
+  const hadEarlier = useEarlierSessions(history ? historyProject : null, run?.id ?? null).length > 0;
   // The session's node (task 430): a running session on an unreachable node takes no message.
   const sessionOpen = run?.status === 'running' || run?.status === 'idle';
   const node = useQuery({
@@ -292,7 +296,7 @@ export function ControllerChat({
       ? 'Fresh context — your next message starts a new session with a summary.'
       : closed
         ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
-        : sessionHint(run, nodeDown);
+        : sessionHint(run, nodeDown, hadEarlier);
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
