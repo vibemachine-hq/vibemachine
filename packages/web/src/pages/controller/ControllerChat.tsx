@@ -667,8 +667,10 @@ export function ControllerChat({
         </div>
       )}
       {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
-          paints the page background over main's bottom padding (phone: the bottom-nav strip), so nothing shows below it. */}
-      <div className="sticky bottom-0 z-10 rounded-b-lg border-t border-bd bg-s1 shadow-[0_22px_0_0_var(--bg)] max-md:shadow-[0_28px_0_0_var(--bg)]">
+          paints the page background over main's bottom padding (phone: the bottom-nav strip), so nothing shows below it.
+          VM-614: while the slash menu is open the composer rises above the sticky status block (z-[15]) and the
+          project header (z-20), so no row of the menu slides under them; closed, it stays below their popovers. */}
+      <div className="sticky bottom-0 z-10 rounded-b-lg has-[[data-testid=slash-menu]]:z-30 border-t border-bd bg-s1 shadow-[0_22px_0_0_var(--bg)] max-md:shadow-[0_28px_0_0_var(--bg)]">
         {/* Live sessions follow the end in the transcript list itself (its own "Jump to latest"). */}
         {scroll.unseen > 0 && !(run && LIVE_STATUSES.has(run.status)) ? (
           <button

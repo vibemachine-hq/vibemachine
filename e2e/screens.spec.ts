@@ -1238,6 +1238,52 @@ test('slash commands: / opens the list, keyboard and mouse pick, results are sys
   await check(page, w, info, 'chat-slash-done');
 });
 
+test('slash menu: every row is visible and hit-testable above the sticky status bar, controller and chat (VM-614)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  // The session's node is offline: the status block grows by the "Node … offline" note (the audit's state).
+  await page.route('**/api/v1/nodes/*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const response = await r.fetch();
+    const node = (await response.json()) as Record<string, unknown>;
+    await r.fulfill({ response, json: { ...node, status: 'unreachable' } });
+  });
+  for (const [name, url] of [
+    ['controller', '/projects/shop/controller'],
+    ['chat', `/projects/shop/chats/${chat.id}`],
+  ] as const) {
+    await page.goto(`${base()}${url}`);
+    await settle(page);
+    const composer = page.getByRole('textbox', { name: 'Message' });
+    await composer.fill('/');
+    const menu = page.getByTestId('slash-menu');
+    await expect(menu).toBeVisible();
+    const options = menu.getByRole('option');
+    const n = await options.count();
+    expect(n, `${name}: commands listed`).toBeGreaterThan(3);
+    for (let i = 0; i < n; i++) {
+      const option = options.nth(i);
+      await option.scrollIntoViewIfNeeded();
+      // The row's centre hits the row itself: nothing (the sticky status bar, a note) paints over it.
+      const hit = await option.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return !!at && el.contains(at);
+      });
+      expect(hit, `${name}: row ${i} (${await option.getAttribute('id')}) hit-testable`).toBe(true);
+    }
+    await options.first().scrollIntoViewIfNeeded();
+    mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+    await page.screenshot({ path: join(SHOTS, info.project.name, `slash-menu-${name}.png`) });
+    await composer.press('Escape');
+  }
+  expect(w.problems, 'slash-menu: errors').toEqual([]);
+});
+
 test('slash commands in a manual chat: /model says the chat keeps its model, /stop asks to end the chat (VM-80)', async ({
   page,
 }, info) => {
