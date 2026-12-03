@@ -20,8 +20,11 @@ export interface LiveAnswersDeps {
   repos: Pick<Repositories, 'runs' | 'tasks' | 'projects'>;
   /** Steers a running work run (`RunService.steer`). */
   steer: (run: Run, text: string) => Promise<unknown>;
-  /** Sends a message into a controller session (`RunService.input`: delivered or resumed). */
-  input: (run: Run, text: string) => Promise<unknown>;
+  /**
+   * Sends a message into a controller session (`RunService.controllerInput`: delivered or resumed; held for the reset
+   * while the controller is at its usage limit, VM-659). `itemId`: the answered item (gets the queued note).
+   */
+  input: (run: Run, text: string, itemId: string) => Promise<unknown>;
   /** The global controller's internal project, if any. */
   globalProject?: () => { id: string } | undefined;
   onError?: (err: unknown, run: Run) => void;
@@ -88,7 +91,7 @@ export class LiveAnswers {
     let told: string | null = null;
     if (controller && !steered.includes(controller.id)) {
       try {
-        await this.deps.input(controller, text);
+        await this.deps.input(controller, text, item.id);
         told = controller.id;
       } catch (err) {
         this.deps.onError?.(err, controller);

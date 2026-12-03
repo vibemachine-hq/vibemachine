@@ -2566,7 +2566,7 @@ export async function buildApp({
           const live = new LiveAnswers({
             repos: db.repos,
             steer: (run, text) => runService.steer(run, text, 'system'),
-            input: (run, text) => runService.input(run, text, 'system'),
+            input: (run, text, itemId) => runService.controllerInput(run, text, 'system', [], { item_id: itemId }),
             ...(globalController ? { globalProject: () => globalController.project() } : {}),
             onError: (err, run) => app.log.warn({ err, run: run.id }, 'live answer not delivered'),
           });
