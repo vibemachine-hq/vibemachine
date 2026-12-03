@@ -10,6 +10,11 @@ describe('runSlots (task 398)', () => {
     // No node: no slot, whatever the cap says.
     expect(runSlots([], () => true, 2)).toBe(0);
   });
+  it("a run's test machine node adds no slot (task VM-535)", () => {
+    const tm = { ...n(2), labels: { 'vibem.test-machine': 'abcd1234-1' } };
+    expect(runSlots([n(1), tm], (x) => x.ready, undefined)).toBe(1);
+    expect(runSlots([tm], (x) => x.ready, 4)).toBe(0);
+  });
 });
 
 describe('Nodes run summary (VM-358)', () => {
