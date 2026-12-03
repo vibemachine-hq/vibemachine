@@ -3614,8 +3614,10 @@ test('inbox: design review — screenshots, Approve / Request changes with the t
   await page.route('**/api/v1/inbox?**', async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const url = new URL(r.request().url());
-    const res = await r.fetch();
-    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    // A request the page dropped while navigating (the phone list refetches) is let go.
+    const res = await r.fetch().catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { items: Record<string, unknown>[] } | null;
+    if (!res || !body) return r.abort().catch(() => undefined);
     const type = url.searchParams.get('type');
     const extra = (!type || type === 'approval') && url.searchParams.get('status') === item.status ? [item] : [];
     return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
