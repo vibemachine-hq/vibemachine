@@ -4,6 +4,7 @@
  * **Done — it works** (the task is done) and **Failed** with a note of what was seen (the task goes back to ready with
  * it). Discuss opens the controller like any item.
  */
+import { splitInlineCode } from '../ui/CodeText.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import type { InboxItem } from '@vibem/shared';
 import { Check, Copy, X } from 'lucide-react';
@@ -64,6 +65,20 @@ export function buildOf(body: string): NonNullable<OwnerCheckParts['build']> {
   return { text: (body.slice(0, m.index) + body.slice(m.index + m[0].length)).trim(), commands: m[1]!.trim() };
 }
 
+/** Owner check text (build, steps, verified, rest): `inline code` as mono code without backticks (VM-315), task keys as
+ * links in the plain parts. */
+export function BuildText({ text }: { text: string }) {
+  return splitInlineCode(text).map((p, i) =>
+    typeof p === 'string' ? (
+      <TaskKeyText key={i} text={p} />
+    ) : (
+      <code key={i} className="rounded-sm bg-s2 px-1 font-mono text-[0.92em] [overflow-wrap:anywhere]">
+        {p.code}
+      </code>
+    ),
+  );
+}
+
 /** The build section with its commands and a Copy button (task VM-276). */
 function BuildBlock({ build }: { build: NonNullable<OwnerCheckParts['build']> }) {
   const [copied, setCopied] = useState(false);
@@ -71,7 +86,7 @@ function BuildBlock({ build }: { build: NonNullable<OwnerCheckParts['build']> })
     <div data-testid="owner-check-build" className="flex min-w-0 flex-col gap-2 rounded-md border border-bd px-3 py-2">
       <p className="text-[12px] font-semibold text-tx2">How to get this build</p>
       <p className="text-[13px] leading-[1.45] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-        <TaskKeyText text={build.text} />
+        <BuildText text={build.text} />
       </p>
       {build.commands ? (
         <div className="relative min-w-0">
@@ -146,7 +161,7 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
                   />
                   <span className="min-w-0 flex-1 break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
                     <span className="mr-1.5 font-mono text-[11px] text-tx3">{i + 1}.</span>
-                    <TaskKeyText text={step} />
+                    <BuildText text={step} />
                   </span>
                 </label>
               </li>
@@ -161,13 +176,13 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
             Already verified by <span className="font-mono">{parts.verified.by}</span>
           </p>
           <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-            <TaskKeyText text={parts.verified.text} />
+            <BuildText text={parts.verified.text} />
           </p>
         </div>
       ) : null}
       {parts.rest ? (
         <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words whitespace-pre-wrap">
-          <TaskKeyText text={parts.rest} />
+          <BuildText text={parts.rest} />
         </div>
       ) : null}
     </div>

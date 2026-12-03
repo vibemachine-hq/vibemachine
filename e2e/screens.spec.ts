@@ -4901,6 +4901,11 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   await expect(buildBlock).toContainText('Not merged yet: the work is on the run branch');
   await expect(buildBlock.locator('pre')).toContainText('git worktree add --detach /tmp/sh-14-workspace FETCH_HEAD');
   await expect(buildBlock).not.toContainText('```');
+  // Inline code is code, never raw backticks — in the build section and the steps (VM-315).
+  await expect(buildBlock.locator('code', { hasText: 'vibem/run-01M8RJ0018YGCE6V72JHRQVAS7' })).toBeVisible();
+  await expect(buildBlock).not.toContainText('`');
+  await expect(list.locator('code', { hasText: 'scripts/gitea-it.sh' })).toBeVisible();
+  await expect(list).not.toContainText('`');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await buildBlock.getByRole('button', { name: 'Copy' }).click();
   await expect(buildBlock.getByRole('button', { name: 'Copied' })).toBeVisible();
