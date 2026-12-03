@@ -104,6 +104,8 @@ export function GeneralSettings({
         advancedByDefault={advancedByDefault}
         hints={{ 'cluster.scheduler': <SchedulerHint /> }}
         extras={{ limits: <AccountOrder rows={rows} editing={editing} /> }}
+        // The Account order card is the one editor of limits.account_order (VM-361).
+        replaced={['limits.account_order']}
       />
       <Card>
         <CardHeader title="Trusted networks" />
@@ -141,84 +143,90 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
   // Stored names no account answers to (task VM-120): never shown as real accounts, removable.
   const unknown = q.data ? order.filter((n) => !names.includes(n)) : [];
   return (
-    <Card>
-      <CardHeader
-        title="Account order"
-        right={
-          <Link className="text-[12px] text-ac hover:underline" to="/accounts">
-            manage accounts →
-          </Link>
-        }
-      />
-      {!q.data ? (
-        <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
-      ) : accounts.length === 0 ? (
-        unknown.length === 0 && (
-          <p className="px-4 py-3 text-[13px] text-tx3">No accounts yet — add one on the Accounts page.</p>
-        )
-      ) : (
-        <ol className="divide-y divide-bd" aria-label="Account order">
-          {accounts.map((a, i) => (
-            <li key={a.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
-              <span className="w-5 shrink-0 font-mono text-[12px] text-tx3">{i + 1}</span>
-              <span className="min-w-[80px] flex-1 truncate text-[13px] font-semibold" title={a.name}>
-                {a.name}
-              </span>
-              <span className="max-md:hidden">
-                <Pill tone="tx3" mono>
-                  {`${a.provider} · ${a.kind}`}
-                </Pill>
-              </span>
-              <Pill tone={stateTone(a.state)}>{a.state}</Pill>
-              <Button
-                label={`Move ${a.name} up`}
-                disabled={i === 0}
-                onClick={() => stageValue(rows, editing, 'limits.account_order', moveName(names, a.name, -1))}
-              >
-                <ArrowUp size={14} aria-hidden="true" />
-              </Button>
-              <Button
-                label={`Move ${a.name} down`}
-                disabled={i === accounts.length - 1}
-                onClick={() => stageValue(rows, editing, 'limits.account_order', moveName(names, a.name, 1))}
-              >
-                <ArrowDown size={14} aria-hidden="true" />
-              </Button>
-            </li>
-          ))}
-        </ol>
-      )}
-      {unknown.length > 0 && (
-        <ul className="divide-y divide-bd border-t border-bd" aria-label="Unknown accounts in the order">
-          {unknown.map((n) => (
-            <li key={n} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
-              <span className="min-w-[80px] flex-1 truncate font-mono text-[13px] text-tx3 line-through" title={n}>
-                {n}
-              </span>
-              <Pill tone="red">unknown account</Pill>
-              <Button
-                label={`Remove ${n} from the order`}
-                title="No account has this name; remove it from the order"
-                onClick={() =>
-                  stageValue(
-                    rows,
-                    editing,
-                    'limits.account_order',
-                    order.filter((x) => x !== n),
-                  )
-                }
-              >
-                <X size={14} aria-hidden="true" />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
-        Runs take the first available account allowed for the project; on a limit the next one is used per the limit
-        policy.
-      </p>
-    </Card>
+    // `data-setting`: search results and "?setting=limits.account_order" jump here (VM-361).
+    <div data-setting="limits.account_order" className="min-w-0 rounded-lg">
+      <Card>
+        <CardHeader
+          title="Account order"
+          right={
+            <Link className="text-[12px] text-ac hover:underline" to="/accounts">
+              manage accounts →
+            </Link>
+          }
+        />
+        {!q.data ? (
+          <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
+        ) : accounts.length === 0 ? (
+          unknown.length === 0 && (
+            <p className="px-4 py-3 text-[13px] text-tx3">No accounts yet — add one on the Accounts page.</p>
+          )
+        ) : (
+          <ol className="divide-y divide-bd" aria-label="Account order">
+            {accounts.map((a, i) => (
+              <li key={a.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
+                <span className="w-5 shrink-0 font-mono text-[12px] text-tx3">{i + 1}</span>
+                <span className="min-w-[80px] flex-1 truncate text-[13px] font-semibold" title={a.name}>
+                  {a.name}
+                </span>
+                <span className="max-md:hidden">
+                  <Pill tone="tx3" mono>
+                    {`${a.provider} · ${a.kind}`}
+                  </Pill>
+                </span>
+                <Pill tone={stateTone(a.state)}>{a.state}</Pill>
+                <Button
+                  label={`Move ${a.name} up`}
+                  disabled={i === 0}
+                  onClick={() => stageValue(rows, editing, 'limits.account_order', moveName(names, a.name, -1))}
+                >
+                  <ArrowUp size={14} aria-hidden="true" />
+                </Button>
+                <Button
+                  label={`Move ${a.name} down`}
+                  disabled={i === accounts.length - 1}
+                  onClick={() => stageValue(rows, editing, 'limits.account_order', moveName(names, a.name, 1))}
+                >
+                  <ArrowDown size={14} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ol>
+        )}
+        {unknown.length > 0 && (
+          <ul className="divide-y divide-bd border-t border-bd" aria-label="Unknown accounts in the order">
+            {unknown.map((n) => (
+              <li key={n} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
+                <span className="min-w-[80px] flex-1 truncate font-mono text-[13px] text-tx3 line-through" title={n}>
+                  {n}
+                </span>
+                <Pill tone="red">unknown account</Pill>
+                <Button
+                  label={`Remove ${n} from the order`}
+                  title="No account has this name; remove it from the order"
+                  onClick={() =>
+                    stageValue(
+                      rows,
+                      editing,
+                      'limits.account_order',
+                      order.filter((x) => x !== n),
+                    )
+                  }
+                >
+                  <X size={14} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
+          {order.length === 0 && accounts.length > 0
+            ? "No order set: this is the accounts' priority order. Moving one saves it as the order. "
+            : ''}
+          Runs take the first available account allowed for the project; on a limit the next one is used per the limit
+          policy.
+        </p>
+      </Card>
+    </div>
   );
 }
 

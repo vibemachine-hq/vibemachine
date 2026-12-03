@@ -2094,6 +2094,34 @@ test('settings tools: the filter chips never run under the header buttons (VM-35
   expect(w.problems).toEqual([]);
 });
 
+test('settings all keys: one account-order editor whose text matches the order shown (VM-361)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=advanced`);
+  await settle(page);
+  // The generic row of limits.account_order is gone; the Account order card is its editor.
+  await expect(page.getByText('no order — by priority')).toHaveCount(0);
+  await expect(page.locator('[data-setting="limits.account_order"]')).toHaveCount(1);
+  const card = page.locator('[data-setting="limits.account_order"]');
+  await expect(card.getByRole('list', { name: 'Account order' }).getByRole('listitem').first()).toBeVisible();
+  const order = await page.evaluate(async () => {
+    const c = (await (await fetch('/api/v1/config')).json()) as { data: { limits?: { account_order?: string[] } } };
+    return c.data.limits?.account_order ?? [];
+  });
+  if (order.length === 0) await expect(card).toContainText("No order set: this is the accounts' priority order.");
+  else await expect(card).not.toContainText('No order set');
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'settings-account-order');
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'settings-account-order-card.png') });
+  // A search jump to the key lands on the card.
+  await page.goto(`${base()}/settings?section=advanced&setting=limits.account_order`);
+  await settle(page);
+  await expect(card).toBeInViewport();
+  expect(w.problems).toEqual([]);
+});
+
 /** Every time input on the global and project General settings shows its whole value (VM-355). */
 async function timeInputsFit(page: Page, info: TestInfo, suffix: string): Promise<void> {
   const w = watch(page);
