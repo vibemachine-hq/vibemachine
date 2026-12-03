@@ -3142,6 +3142,9 @@ export async function buildApp({
                   provision.create({ name: `test machine ${tm.id}` }, actor, host, tm),
               }
             : {}),
+          // The newest probe registered from the machine's bootstrap line (task VM-554; list() is newest first).
+          probeOf: (tm: { run_id: string; id: string }) =>
+            db.repos.probes.list().find((p) => p.test_run_id === tm.run_id && p.test_machine_id === tm.id)?.id ?? null,
           onRemoved: async (tm: { run_id: string; id: string }, actor: string) => {
             const joined = (await provisionSessions?.removeTestMachine(tm.id, actor)) ?? [];
             const labelled = db.repos.nodes

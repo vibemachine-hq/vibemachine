@@ -226,6 +226,7 @@ describe('a run provisioning its test machine: scope edges (task VM-535)', () =>
     const run = newRun();
     await enable('deck');
     const tm = (await api('POST', `/runs/${run.id}/test-machines`, { node: 'deck' }, run.secret)).body as TestMachine;
+    expect(tm.probe_id).toBeNull();
     const created = (await api('POST', `/runs/${run.id}/test-machines/${tm.id}/bootstrap`, undefined, run.secret))
       .body as ProvisionTokenCreated;
     const probe = probeClient(created.token, () => Promise.resolve(ok('')), 'tm-box');
@@ -233,9 +234,13 @@ describe('a run provisioning its test machine: scope edges (task VM-535)', () =>
     probe.start();
     await until(async () => (await probes())[0]?.status === 'connected');
     const probeId = (await probes())[0]!.id;
-    // The run cannot list or read probes (it finds its probe id only inside the machine: VM bug filed by the test run).
+    // The run cannot list or read probes, but its test machine shows the probe bound to it (task VM-554).
     expect((await api('GET', '/probes', undefined, run.secret)).status).toBe(403);
     expect((await api('GET', `/probes/${probeId}`, undefined, run.secret)).status).toBe(404);
+    const listed = (await api('GET', `/runs/${run.id}/test-machines`, undefined, run.secret)).body as {
+      items: TestMachine[];
+    };
+    expect(listed.items.map((t) => [t.id, t.probe_id])).toEqual([[tm.id, probeId]]);
 
     const session = (await api('POST', '/provisions', { probe_id: probeId }, run.secret)).body as ProvisionSession;
     await api('POST', `/provisions/${session.id}/plan`, PLAN, run.secret);

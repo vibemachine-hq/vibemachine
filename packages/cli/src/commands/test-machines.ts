@@ -25,6 +25,7 @@ function tmLine(t: TestMachine): string {
     `${t.memory_mb} MB`,
     t.expires_at ? `until ${t.expires_at}` : '',
     t.container,
+    t.probe_id ? `probe ${t.probe_id}` : '',
   );
 }
 
@@ -155,6 +156,7 @@ export const testMachineCommands: readonly Command[] = [
         line(created.id, `"${created.name}" expires ${created.expires_at}`),
         `curl -fsSL ${url} | sh`,
         `in the machine: vibem test-machine exec ${tm} -- 'curl -fsSL ${url} | sh'`,
+        `then: vibem test-machine ls shows its probe id for vibem provision start <probe> --no-agent`,
         ...(created.bootstrap_warning ? [`note: ${created.bootstrap_warning}`] : []),
       ]);
     },

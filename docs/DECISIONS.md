@@ -2405,3 +2405,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   trusts the CA it gets as `VIBEM_CA_FILE` and skips the host-name check — the same model as the node channel (the
   private CA issues only the master's certificate). Clients that cannot do that (git over libcurl) keep the plain port
   for the read proxy; a follow-up covers it.
+- **2026-12-03 — A run finds its test machine's probe on the machine, not in the probe list (task VM-554).** Run tokens
+  still cannot list or read probes (their inventory and other machines' probes are the owner's). Instead
+  `TestMachine` gains `probe_id`: the newest probe registered from that machine's bootstrap line, null before it ran.
+  The run already owns the machine, so this reveals nothing new; `provision start` keeps taking a probe id.

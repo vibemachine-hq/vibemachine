@@ -3509,7 +3509,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 
 **A run's own test machine (task VM-535, §17.43).** A run can provision the test machine it created itself, without the
 owner and without a provisioning agent: `POST /runs/:id/test-machines/:tm/bootstrap` gives it a provision token bound
-to that run and machine (the probe registered with it shows `test_machine {run_id, id}`); the run's token may start a
+to that run and machine (the probe registered with it shows `test_machine {run_id, id}`, and the run's
+`GET /runs/:id/test-machines` shows its id as `probe_id`, task VM-554 — run tokens cannot list probes); the run's token may start a
 session only on such a probe of its own (`POST /provisions {probe_id}`, any other probe 404; no agent is started) and
 approves the plan itself, every step including the dangerous ones (`approved_by` = `"<run> (test machine)"`). No owner
 inbox item is raised (plan approval, joined node), the after-join work skips the node recipe, and the join token's
