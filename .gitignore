@@ -43,3 +43,7 @@ test-results/
 /.vibem-build/
 # Native release bundles (scripts/native-bundle.sh, task VM-582)
 dist-native/
+
+# core dumps (a 2.3 GB core.38601 was committed in e0f7a887, VM-666)
+core
+core.[0-9]*
