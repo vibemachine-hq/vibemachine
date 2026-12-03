@@ -9202,15 +9202,13 @@ test('screen accounts: accounts per role — per-mode lists in Settings, role ch
     await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
     await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
     await check(page, w, info, 'settings-limits-accounts-per-role');
-    // A close-up of the per-mode lists for the review.
-    const box = await page.getByText('Accounts (design runs)').filter({ visible: true }).first().boundingBox();
-    if (box) {
-      await page.screenshot({
-        path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png'),
-        clip: { x: 0, y: Math.max(0, box.y - 300), width: page.viewportSize()!.width, height: 900 },
-        fullPage: true,
-      });
-    }
+    // A close-up of the per-mode lists for the review: the viewport with the lists in its middle (#main scrolls).
+    await page
+      .getByText('Accounts (design runs)')
+      .filter({ visible: true })
+      .first()
+      .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png') });
   } finally {
     await setLimits({
       accounts: { design: [], controller: [] },
