@@ -744,6 +744,7 @@ export const routes = defineRoutes({
 
   createRepoPushToken: {
     method: 'POST',
+    returnsSecret: true,
     path: '/projects/:id/repos/:repo/push-token',
     summary:
       "A short-lived write token for a repo on the project's git provider, for the owner's own push (folder import, task 330); revoke it with DELETE",
@@ -3192,6 +3193,7 @@ export const routes = defineRoutes({
   },
   createNodeImageBootstrap: {
     method: 'POST',
+    returnsSecret: true,
     path: '/registry/node-image-bootstrap',
     summary:
       'A line the owner runs on a machine that is not a node (e.g. the first amd64 one): it builds the node image ' +
@@ -3602,6 +3604,7 @@ export const routes = defineRoutes({
   },
   bootstrapTestMachine: {
     method: 'POST',
+    returnsSecret: true,
     path: '/runs/:id/test-machines/:tm/bootstrap',
     summary:
       "A one-time bootstrap line bound to the run's own test machine (task VM-535): run it inside the machine (vibem " +
@@ -3706,6 +3709,7 @@ export const routes = defineRoutes({
   },
   createNodeJoinToken: {
     method: 'POST',
+    returnsSecret: true,
     path: '/nodes/tokens',
     summary:
       'Create a single-use node join token (with the internal CA fingerprint to pin). The global controller gets no ' +
@@ -3718,6 +3722,7 @@ export const routes = defineRoutes({
   },
   createProvisionToken: {
     method: 'POST',
+    returnsSecret: true,
     path: '/nodes/provision-tokens',
     summary:
       'Create a one-time provisioning token for the autonomous bootstrap line (SPEC §17.36; 1 h, single use; 409 ' +
@@ -3730,6 +3735,7 @@ export const routes = defineRoutes({
   },
   registerProbe: {
     method: 'POST',
+    returnsSecret: true,
     path: '/probes/register',
     summary: 'A provisioning probe registers with its one-time provisioning token (SPEC §17.36, task 503; secret once)',
     tags: ['nodes'],
@@ -3888,6 +3894,7 @@ export const routes = defineRoutes({
   },
   createProvisionJoinToken: {
     method: 'POST',
+    returnsSecret: true,
     path: '/provisions/:id/join-token',
     summary:
       'The agent gets a single-use node join token and the script that starts the node service on the machine (task 510; after approval)',
@@ -3918,6 +3925,7 @@ export const routes = defineRoutes({
   },
   joinNode: {
     method: 'POST',
+    returnsSecret: true,
     path: '/nodes/join',
     summary: 'Join a node with a join token (returns the node token once)',
     tags: ['nodes'],
@@ -4043,6 +4051,7 @@ export const routes = defineRoutes({
   },
   createToken: {
     method: 'POST',
+    returnsSecret: true,
     path: '/tokens',
     summary: 'Create an API token; the secret is returned once',
     tags: ['tokens'],

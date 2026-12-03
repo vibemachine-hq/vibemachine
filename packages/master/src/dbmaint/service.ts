@@ -11,6 +11,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { scrubDatabaseCopy } from '../db/scrub.js';
 import type {
   DbBackup,
   DbBackupList,
@@ -109,6 +110,7 @@ export class DbMaintenance {
     for (let n = 2; existsSync(join(dir, name)); n++) name = `${this.prefix}${stamp}-${n}`;
     const path = join(dir, name);
     this.opts.sqlite.prepare('VACUUM INTO ?').run(path);
+    scrubDatabaseCopy(path);
     const { size, mtime } = statSync(path);
     const keep = this.opts.keep ?? DB_BACKUPS_KEEP;
     for (const old of this.backups().items.slice(keep)) rmSync(old.path, { force: true });

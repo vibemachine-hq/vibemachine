@@ -32,6 +32,13 @@ export interface RouteDef {
    * always; a function decides from the request (e.g. only when a prune is not a dry run). Owners never confirm.
    */
   destructive?: true | ((input: { body: unknown; query: unknown }) => boolean);
+  /**
+   * The response carries a secret (a token, a join or bootstrap line with one; task VM-325). Its body is never stored
+   * for `Idempotency-Key` replays: a replay of the same key answers 409 `idempotent_secret` (create a new one; revoke
+   * the extra if the first one arrived after all). A guard test checks that every POST route returning a secret field
+   * has it.
+   */
+  returnsSecret?: true;
   /** Request body limit in bytes when it differs from the server's default (messages with attachments, task 537). */
   bodyLimit?: number;
 }

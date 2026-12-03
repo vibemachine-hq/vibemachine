@@ -2370,7 +2370,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `transcripts/` (config `backups.transcripts`, default on; the transcript search index is in the database),
   `registry/` (config `backups.registry`, default off: large, rebuildable), `doctor.json` and the in-process node's
   identity and settings (`node/*.json`, `accounts/`, `config/`, `skills/`, `mcp/`). Disposable parts stay out:
-  `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces, lock files and the backups themselves. A
+  `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces, lock files and the backups themselves; the
+  copied database leaves `idempotency_keys` empty (short-lived replay state, task VM-325; the database maintenance
+  copies too). A
   backup is written to `<name>.partial` and renamed when complete; afterwards all but the newest `backups.keep`
   (default 7) are deleted (and partial ones older than a day). A `backup` job takes it: `POST /backup` /
   `vibem backup`, and scheduled every `backups.interval_hours` (default 24, null = off) — checked hourly against the
@@ -2463,7 +2465,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    but agents/controllers are instructed to send it for read-modify-write.
 2. **Idempotency.** All POST creates and actions accept `Idempotency-Key` (CLI/MCP send one automatically per
    invocation); the master stores key → response for 24 h per token; a replay returns the stored response, a key
-   reused with a different body → `422 idempotency_mismatch`.
+   reused with a different body → `422 idempotency_mismatch`. A response carrying a secret (a token, a join or
+   bootstrap line) is never stored: only the used key, and its replay → `409 idempotent_secret` (task VM-325).
 3. **Durable outbox.** Every state change writes its event row in the **same SQLite transaction** (`events` table =
    outbox, monotonically increasing `seq`). WebSocket fan-out, notifications, webhooks, automations (§17.11) and audit
    consume the outbox with persisted cursors, so nothing is lost on restart; replay from any `seq`.

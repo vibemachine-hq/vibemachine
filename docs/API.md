@@ -88,8 +88,13 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   400). The first **successful** response is stored per credential (API token, or the owner for session/trusted
   access) + key for 24 h; a retry with the same method, path and body (key order irrelevant) gets the stored status
   and body plus `Idempotent-Replayed: true`; the key with a different request → **422 `idempotency_mismatch`**; a
-  duplicate while the first is still running → 409 `conflict`. Failed requests are not stored. Exception:
-  `POST /tokens` ignores the header (its response holds a one-time secret that is never stored). Typed client:
+  duplicate while the first is still running → 409 `conflict`. Failed requests are not stored. Secrets are never
+  stored (task VM-325): routes whose answer carries a token or a join/bootstrap line (`returnsSecret` in the route
+  registry: `POST /tokens`, `/nodes/tokens`, `/nodes/provision-tokens`, `/provisions/:id/join-token`,
+  `/registry/node-image-bootstrap`, `…/push-token`, `…/test-machines/:tm/bootstrap`, `/probes/register`,
+  `/nodes/join`), and any answer that holds a VibeMachine token anyway, store only that the key was used: a replay
+  → **409 `idempotent_secret`** (the first request succeeded; create a new one and revoke the extra), a different
+  request → 422 as usual. A token answer sent to the owner's inbox (VM-437) holds none and replays. Typed client:
   `RequestOptions.idempotencyKey`, or `idempotencyKeys: 'auto'` (one random key per call); the CLI/MCP send one key
   per invocation and reuse it on their retries.
 - Owner confirmation of destructive controller calls (SPEC §10, task 147): routes marked **‡** below (archive a

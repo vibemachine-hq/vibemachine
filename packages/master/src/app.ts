@@ -1967,6 +1967,13 @@ export async function buildApp({
     app.addHook('onReady', async () => watch.start());
     app.addHook('preClose', async () => watch.stop());
   }
+  // Stored idempotent responses that hold a token (written before task VM-325 kept secrets out) go at start.
+  if (db) {
+    app.addHook('onReady', async () => {
+      const purged = db.repos.idempotency.purgeSecrets();
+      if (purged) app.log.info({ purged }, 'removed stored idempotent responses holding a token');
+    });
+  }
   // In-progress tasks no active run holds go back to ready (task VM-128): at startup and every 10 minutes, with the
   // scheduler (the release when a run ends does not depend on this). The stuck-in-review watchdog (VM-138) shares it.
   if (db && schedulerEnabled) {

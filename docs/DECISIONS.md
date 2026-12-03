@@ -2500,3 +2500,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   keys. Now the revert runs the owner-only check of `PATCH /config` with the reverting actor and refuses any switch that
   would go from off to on, for the owner too: the password and the auto-revert of `POST /config/danger` are the only way
   on. The web history page shows the refusal inline; no web change was needed.
+- **2026-12-03 — Secrets never reach `idempotency_keys`; a replay of a secret answer is 409 (task VM-325).** The
+  stored replies of join, provision and bootstrap token routes held raw tokens for 24 h, readable from any database
+  copy. Option (a) of the task: routes are marked `returnsSecret` (a guard test finds every POST answer with a field
+  named `secret`, `token`, `script`, … and fails on an unmarked one; vault secret names are listed), their key is kept
+  with a marker instead of the body and a replay answers `409 idempotent_secret`; any other answer holding a `vbm_`
+  token is kept out the same way. `POST /tokens`, `/nodes/tokens` and `/nodes/join` used to ignore the key (a retry
+  minted a second token silently); they now follow the same rule, so a CLI retry after a lost answer says so instead.
+  Rows from before go at start; backups and the maintenance copies empty the table.
