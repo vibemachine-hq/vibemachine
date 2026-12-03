@@ -11,7 +11,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
 import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-removal.js';
-import { MAX_SHARED_RUNS_LIMIT, reserveExplanation } from '@vibem/shared';
+import {
+  isTestNode,
+  MAX_SHARED_RUNS_LIMIT,
+  reserveExplanation,
+  TEST_NODE_LABEL,
+  TEST_NODE_RUN_LABEL,
+} from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
@@ -193,6 +199,21 @@ export function amount(key: StackRow['key'], v: number | null | undefined): stri
 /** MB → `1.2 GB` / `350 MB`. */
 export function mb(v: number | null | undefined): string {
   return amount('memory', v);
+}
+
+/** A node that joined from a run's test machine (task VM-535): it takes no runs and goes with the machine. */
+export function TestMachinePill({ node: n }: { node: Node }) {
+  if (!isTestNode(n)) return null;
+  const run = n.labels[TEST_NODE_RUN_LABEL];
+  return (
+    <Pill
+      tone="yellow"
+      mono
+      title={`Test machine ${n.labels[TEST_NODE_LABEL]}${run ? ` of run ${run}` : ''}: takes no runs and is removed with the machine`}
+    >
+      test machine
+    </Pill>
+  );
 }
 
 /** POST /nodes/:id/{cordon,uncordon,drain} (API.md): a plain fetch. */
@@ -458,6 +479,7 @@ function NodeRow({ node: n }: { node: Node }) {
         <span className="flex flex-wrap items-center gap-1">
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <TestMachinePill node={n} />
           <UpdatePill node={n} />
         </span>
         <MainProblem node={n} />
@@ -492,6 +514,7 @@ function NodeCard({ node: n }: { node: Node }) {
           </RowLink>
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <TestMachinePill node={n} />
           <UpdatePill node={n} />
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
         </div>
@@ -952,6 +975,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
         <RenameNode node={n} />
         <NodeStatePill state={nodeState(n)} />
         {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+        <TestMachinePill node={n} />
         <div className="flex flex-wrap gap-1">
           <Tag>{n.arch}</Tag>
           {cores !== null && <Tag>{cores} cores</Tag>}
