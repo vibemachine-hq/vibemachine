@@ -329,7 +329,7 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `agent_memory.with_master: true` — its process, heap and cgroup are the master's (master + node agent + children);
   the problem ("Master + node memory/heap high") and the health item then name the master container and its knob
   `VIBEM_MEM_LIMIT`, a node container names the node agent and `VIBEM_NODE_MEM_LIMIT`; both show the process's own RSS
-  and heap. The System card line reads "Master + node agent" there.
+  and heap. The System card line reads "Master + node" there.
 - **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
   minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
   (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and

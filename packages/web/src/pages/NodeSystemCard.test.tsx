@@ -128,7 +128,8 @@ describe('NodeSystemCard (task VM-133)', () => {
         })}
       />,
     );
-    expect(shared).toContain('Master + node agent');
+    expect(shared).toContain('Master + node');
+    expect(shared).not.toContain('Node agent');
     expect(agentMemoryText({ rss_mb: 40, used_mb: 50, peak_mb: null, limit_mb: null })).toBe('40 MB RSS · no limit');
     // The V8 heap against its own limit (VM-592).
     expect(
