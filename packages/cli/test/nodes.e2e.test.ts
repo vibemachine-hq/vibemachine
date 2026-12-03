@@ -504,7 +504,8 @@ describe('vibem device set --projects (task VM-39)', () => {
     );
     const ls = await vibem(['node', 'ls']);
     expect(ls.out.find((l) => l.startsWith('cordon-me'))).toMatch(/! Never connected \(\+1\)$/);
-    expect((await vibem(['node', 'uncordon', 'cordon-me'])).out).toEqual(['cordon-me: ready']);
+    // It never connected: uncordoned, it is offline, not ready (VM-557).
+    expect((await vibem(['node', 'uncordon', 'cordon-me'])).out).toEqual(['cordon-me: unreachable']);
     expect((await vibem(['node', 'uncordon'])).code).toBe(2);
   });
 
