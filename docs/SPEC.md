@@ -488,6 +488,14 @@ thread (messages), created_by, created_at
   2.1.333 → 2.1.334 on pi, steamdeck", event `updates.applied`, no push). Failures — a failed tool update, a failed
   auto-update, format drift, a failed preinstall — stay `health` items. At start the master folds the open per-tool
   (`tool-update:*`) and per-node (`node-updates:*`) health items of older versions into the digest.
+- **Update packages** (task VM-489): one owner action per node (node page, Nodes list per node and "all nodes"; `POST
+  /nodes/:id/packages/update`, `POST /nodes/packages/update`, `vibem node update-packages`) — a `packages_update` job
+  that runs the `tool_update` step with `apply` (catalog tools to their latest versions, smoke-tested, previous kept,
+  `manual` tools stay) and the `package_sync` step (Nix profiles converged to the cluster revision). Running sessions
+  keep their versions, so nothing waits for runs. OS packages are only listed (what the node reports pending); applying
+  them is the approved plan of `POST /nodes/:id/update` (§17.36). The job result (`PackagesUpdateResult`) is the node
+  page's summary card; what changed joins the day's `updates-applied` item, failures stay `health` items, event
+  `node.packages_updated` (node activity).
 - **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
   trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
   (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
