@@ -2067,6 +2067,59 @@ test("nodes: a run's test machine node carries a test machine pill in the list a
   expect(w.problems).toEqual([]);
 });
 
+/** Every time input on the global and project General settings shows its whole value (VM-355). */
+async function timeInputsFit(page: Page, info: TestInfo, suffix: string): Promise<void> {
+  const w = watch(page);
+  for (const [path, shot] of [
+    ['/settings', `settings-time-inputs${suffix}`],
+    ['/projects/shop/settings', `project-settings-time-inputs${suffix}`],
+  ] as const) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const from = page.getByLabel('Quiet hours from');
+    // Some value, so the field shows a time (the seed may leave quiet hours off).
+    if (!(await from.inputValue())) await from.fill('23:00');
+    await from.scrollIntoViewIfNeeded();
+    const inputs = page.locator('input[type="time"]');
+    expect(await inputs.count()).toBeGreaterThan(1);
+    // Chromium draws the time fields in the shadow DOM (scrollWidth does not see a clipped "11:00 P"); with
+    // `width: auto` a time input takes the width its value needs: a clone that way must not be wider.
+    const clipped = await inputs.evaluateAll((els) =>
+      els
+        .filter((e) => e.getBoundingClientRect().width > 0)
+        .filter((e) => {
+          const probe = e.cloneNode() as HTMLInputElement;
+          probe.value = '23:00';
+          probe.style.width = 'auto';
+          probe.style.position = 'absolute';
+          probe.style.visibility = 'hidden';
+          e.parentElement!.append(probe);
+          const need = probe.getBoundingClientRect().width;
+          probe.remove();
+          return need > e.getBoundingClientRect().width + 0.5;
+        })
+        .map((e) => e.getAttribute('aria-label')),
+    );
+    expect(clipped, `${path}: clipped time inputs`).toEqual([]);
+    await check(page, w, info, shot);
+  }
+  expect(w.problems).toEqual([]);
+}
+
+test('settings: time inputs show the whole time in a 12-hour locale, global and project (VM-355)', async ({
+  page,
+}, info) => {
+  await timeInputsFit(page, info, '');
+});
+
+test.describe('24-hour locale', () => {
+  test.use({ locale: 'de-DE' });
+  test('settings: time inputs show the whole time in a 24-hour locale (VM-355)', async ({ page }, info) => {
+    await timeInputsFit(page, info, '-24h');
+    expect(await page.evaluate(() => navigator.language)).toBe('de-DE');
+  });
+});
+
 test('settings registry: a plain-HTTP registry URL shows the insecure-registries note (VM-291)', async ({
   page,
 }, info) => {
