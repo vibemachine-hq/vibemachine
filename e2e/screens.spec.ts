@@ -4385,7 +4385,7 @@ test('inbox: "Tap an option" only on items with option buttons — not health or
       await page.reload();
       await settle(page);
       await expect(page.getByText(item.title).filter({ visible: true }).first()).toBeVisible();
-      // Phone only (md:hidden): desktop picks, then Answer, and never shows the sentence.
+      // Phone only (md:hidden): desktop says "Click an option…" instead (VM-210).
       if (shown && phone) await expect(hint).toBeVisible();
       else await expect(hint).toBeHidden();
       await check(page, w, info, `inbox-tap-option-${name}-${theme}`);
@@ -7591,15 +7591,12 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   await check(page, w, info, 'inbox-agent-decision-change');
   await send.click();
   await expect.poll(() => answers).toEqual([{ option: 'change', text: 'Use the national rates for Ukraine too' }]);
-  // OK answers right away on a phone, after Answer on desktop.
+  // OK answers right away, on a phone and on desktop (VM-210).
   await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
   await settle(page);
   await page.getByRole('button', { name: /^A\s*OK/ }).click();
-  if (info.project.name === 'phone') await expect.poll(() => answers.length).toBe(2);
-  else {
-    await page.getByRole('button', { name: 'Answer', exact: true }).click();
-    await expect.poll(() => answers.at(-1)).toEqual({ option: 'ok' });
-  }
+  await expect.poll(() => answers.at(-1)).toEqual({ option: 'ok' });
+  expect(answers).toHaveLength(2);
   // Discuss opens the project controller.
   await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
   await settle(page);
@@ -9141,9 +9138,47 @@ test('inbox: the morning digest is one calm item with sections and links into th
     .locator('visible=true')
     .first()
     .click();
-  // Desktop picks the option and sends it with Answer; on the phone one tap answers.
-  if (info.project.name === 'desktop') await page.getByRole('button', { name: 'Answer', exact: true }).click();
   await expect
     .poll(async () => (await api<{ items: unknown[] }>(page, '/inbox?status=open&type=digest')).items.length)
     .toBe(0);
+});
+
+test('inbox: an approval answers with one click on Approve or Reject, with the note typed before; no Answer button (VM-210)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = (await api<{ items: { id: string; type: string; title: string }[] }>(page, '/inbox?status=open')).items;
+  const approval = items.find((i) => i.title === 'Deploy v1.4 of Shop to production')!;
+  // Answers are recorded, not applied: the seeded master stays the same for the other tests.
+  const answers: unknown[] = [];
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(`**/api/v1/inbox/${approval.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    await held; // keeps the answer pending: the buttons must be disabled meanwhile
+    const res = await page.request.get(`${base()}/api/v1/inbox/${approval.id}`);
+    await r.fulfill({ json: { ...(await res.json()), status: 'answered' } });
+  });
+  await page.goto(`${base()}/inbox?item=${approval.id}`);
+  await settle(page);
+  const detail = page.locator('section:has(> h3:text-is("Options"))');
+  await expect(detail.getByTestId('answer-button')).toHaveCount(0);
+  await expect(detail.getByText('Approve or Reject sends it with your note.')).toBeVisible();
+  await expect(detail.getByText(/Enter sends/)).toHaveCount(0);
+  await check(page, w, info, 'inbox-approval-one-click');
+  const note = detail.getByPlaceholder('Explain or add constraints…');
+  await note.fill('Deploy after 18:00');
+  // Enter is a new line here, never an answer without Approve / Reject.
+  await note.press('Enter');
+  expect(answers).toEqual([]);
+  const approve = detail.getByRole('button', { name: /Approve/ });
+  await approve.click();
+  await expect.poll(() => answers).toEqual([{ option: 'approve', text: 'Deploy after 18:00' }]);
+  await expect(approve).toBeDisabled();
+  await expect(detail.getByRole('button', { name: /Reject/ })).toBeDisabled();
+  await detail.getByRole('button', { name: /Reject/ }).click({ force: true });
+  release();
+  await page.waitForTimeout(300);
+  expect(answers).toHaveLength(1);
+  expect(w.problems).toEqual([]);
 });

@@ -16,7 +16,9 @@ import {
   inboxListKey,
   isPrimaryOption,
   isUpdateDigest,
+  optionClick,
   optionLetter,
+  showsAnswerButton,
   parseType,
   parseView,
   reloginKind,
@@ -159,7 +161,10 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('Managed, more ops');
     expect(html).toMatch(/>A<\/span>/);
     expect(html).toMatch(/>B<\/span>/);
-    expect(html).toContain('Answer');
+    // An option click answers (VM-210): no Answer button until a note is typed (a free-text answer).
+    expect(html).not.toContain('data-testid="answer-button"');
+    expect(html).toContain('Click an option to answer right away.');
+    expect(html).toContain('An option sends it with your note');
     expect(html).toContain('Discuss');
     expect(html).toContain('Dismiss');
     expect(html).toContain('unblocks the 1 linked task');
@@ -498,6 +503,43 @@ describe('agent decisions (VM-97)', () => {
     expect(html).not.toContain('data-testid="got-it"');
     // Answered or resolved items have nothing to act on.
     expect(render('/inbox', [{ ...updates, status: 'answered' }])).not.toContain('data-testid="info-actions"');
+  });
+
+  it('a free-text item keeps its Answer button (VM-210)', () => {
+    const open = { ...proposal, options: [] };
+    const html = render(`/inbox?item=${open.id}`, [open], (c) => c.setQueryData(inboxItemKey(open.id), open));
+    expect(html).toContain('data-testid="answer-button"');
+  });
+
+  it('one click on an option answers; only a text-first option is picked (VM-210)', () => {
+    expect(optionClick(approval, 'approve')).toBe('answer');
+    expect(optionClick(approval, 'reject')).toBe('answer');
+    expect(optionClick(question, 'pg')).toBe('answer');
+    expect(optionClick({ type: 'assumption', gate: null }, 'ok')).toBe('answer');
+    expect(optionClick({ type: 'assumption', gate: null }, 'change')).toBe('pick');
+    expect(optionClick({ type: 'approval', gate: 'design' }, 'changes')).toBe('pick');
+    // No Answer button on approvals, even with a note; other items show it for a text or a picked text-first option.
+    expect(showsAnswerButton(approval, null, 'go ahead')).toBe(false);
+    expect(showsAnswerButton(question, null, '')).toBe(false);
+    expect(showsAnswerButton(question, null, 'neither: use Redis')).toBe(true);
+    expect(showsAnswerButton({ type: 'assumption', gate: null, options: question.options }, 'change', '')).toBe(true);
+    expect(showsAnswerButton({ ...question, options: [] }, null, '')).toBe(true);
+    expect(showsAnswerButton({ type: 'approval', gate: 'design', options: [] }, 'changes', '')).toBe(true);
+    expect(showsAnswerButton({ type: 'approval', gate: 'design', options: [] }, null, 'x')).toBe(false);
+  });
+
+  it('the approval detail has Approve / Reject and no Answer button; the note goes with the click (VM-210)', () => {
+    const html = render(`/inbox?item=${approval.id}`, [approval], (c) =>
+      c.setQueryData(inboxItemKey(approval.id), approval),
+    );
+    expect(html).toContain('Approve');
+    expect(html).toContain('Reject');
+    expect(html).not.toContain('Answering');
+    expect(html).not.toContain('data-testid="answer-button"');
+    expect(html).toContain('Approve or Reject sends it with your note.');
+    expect(html).not.toContain('Enter sends');
+    expect(html).toContain('Discuss');
+    expect(html).toContain('Dismiss');
   });
 
   it('renders the Agent decisions filter', () => {

@@ -84,7 +84,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `InboxCard` | type pill (urgent red / approval orange / question blue / proposal yellow / blocked orange / limit red), blocking pill, project, age, title, meta. Expanded: context block, **option buttons** (letter + label + hint, default marked with orange border + "default" badge), free-text answer, Discuss (opens controller), Snooze |
 | `OwnerCheckCard` | `owner_task` items (task VM-139) in the inbox detail: **Steps** as a numbered checklist (rows on s2, radius 6, checkbox + `n.` mono + wrapped text, 44 px rows on phones; "n of m checked — ticks stay in this browser"), "Already verified by `<run>`" outlined box, then **Result**: Done — it works (accent, check icon) and Failed (outlined, x icon) side by side, a "What you saw" note (required for Failed: red border + alert when empty), Discuss / Dismiss. No one-tap quick options in the list for these items |
 | `HealthItem` | `health` items (task VM-145): red "system health" pill and chip with a 12–13 px heart-pulse icon; archived ones show a green "recovered after <duration>" pill or a gray bell-off "muted until <time>" pill instead of the status. Detail: a **Mute this check** section (the check key in mono, "For" select 1 hour / 4 hours / 1 day / 7 days, outlined Mute button with bell-off; while muted "Muted until …" and Unmute). Shell: a red pill in the top bar (heart-pulse + count + "health"; on phones the icon and count only, 44 px target) while health items are open, linking to `/inbox?type=health` |
-| `ApprovalCard` | gate name, summary of what will happen, evidence (tests, run link), Approve (primary) / Reject |
+| `ApprovalCard` | gate name, summary of what will happen, evidence (tests, run link), Approve (primary) / Reject — a click answers at once with the optional note (no separate Answer button, task VM-210) |
 | `TranscriptMessage` | assistant text (13 px, max 72ch), owner bubble (s3, right aligned). Every message (assistant, owner, inbox thread) shows its send time `HH:mm:ss` (24 h, mono 11 px tx3) by its author line, the full date and time (`Sun, 29 November 2026, 22:43:16`) on hover (task VM-72) |
 | `DayDivider` | centered 11 px tx3 label between 1 px `--bd` lines, before the first message and wherever the local day changes: Today · Yesterday · `22 March` (this year) · `25 December 2025` (older) |
 | `ToolCallRow` | collapsed by default: status icon, tool name, one-line args (ellipsis), result summary (green/red), chevron; `vibem` calls use a orange diamond |
@@ -182,7 +182,11 @@ No emoji in UI.
   and activity feed; right column: "Needs you" (top 3 inbox), nodes meters, accounts 5 h window bars.
 - **Inbox desktop** (`Inbox`): header counters + view chips (Open/Answered/Archive), type chips + project filter;
   two panes: list (440 px) and detail (context, options, text answer, Answer/Discuss/Snooze, note where the answer
-  goes). Rows act in place where no answer is needed: open health items have **Got it**; open `node`
+  goes). **One click on an option answers** (task VM-210, like one tap on phones), with the note typed before it;
+  approvals show only Approve / Reject (no Answer button; the note hint says "Approve or Reject sends it with your
+  note", Enter is a new line there). Answer stays only for a free-text answer (a note without an option, Enter sends
+  it) and for an option that needs a text first (agent decision Change, design Request changes: picked, then sent).
+  The option buttons are disabled while the answer is pending; errors show under them. Rows act in place where no answer is needed: open health items have **Got it**; open `node`
   (info) items have a gray edge, their options as buttons (primary first, e.g. "Update all") and **Resolve**
   (task VM-488) — full-width halves on phones.
 - **Inbox phone** (`InboxPhone`): mobile-first — urgent card expanded with full-width 48 px option buttons, approval
