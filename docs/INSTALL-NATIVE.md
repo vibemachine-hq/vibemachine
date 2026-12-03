@@ -47,7 +47,26 @@ Run `install.sh` of the newer bundle (the role and user are read from the instal
 release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart.
 Back the master up first (`vibem backup --wait`). Going back by hand: `ln -sfn "$(readlink /opt/vibemachine/previous)"
 /opt/vibemachine/current && systemctl restart vibemachine-master` — with the backup if migrations ran.
-`vibem self-update` (download, checksum, swap, rollback on a failed health check) is task VM-583.
+
+### `vibem self-update`
+
+```sh
+sudo vibem self-update --to https://downloads.example.com/vibemachine-<version>-linux-<arch>.tar.gz
+sudo vibem self-update --to ./vibemachine-<version>-linux-<arch>.tar.gz [--sha256 <hex>]
+```
+
+It does the upgrade above and checks the result: the bundle (URL or file) is downloaded into
+`/opt/vibemachine/releases/.update-*` and its sha256 compared with `--sha256` or the `.sha256` file next to it (no
+checksum, no update); VERSION and ARCH are checked; a master (roles `master`, `master+node`) is backed up with
+`vibem-master backup`; the new bundle's `install.sh` switches `current`, keeps the running release as `previous` and
+restarts the units; then it waits up to `--health-timeout` seconds (default 120) for the services: the master's
+`/api/v1/health` on its configured port, a node's health file written by an agent started after the restart and
+connected to the master. When that fails, `current` goes back to the old release, the failed release is removed and
+the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed` with the backup's path when the old
+release is not healthy either — restore it with `vibem-master restore`). Paths come from
+`/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or
+rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
+Cordon a node with runs first and wait for them to end (`vibem node cordon <name>`): the restart ends its sessions.
 
 ## Uninstall
 
@@ -60,5 +79,8 @@ sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vi
 
 `scripts/native-install-it.sh` installs a bundle in plain Debian containers: master healthy (its unit's command and
 settings), a node with its own user joining and sending heartbeats, an upgrade keeping data, settings and the
-previous release, and uninstall with and without `--purge`. Starting the units through systemd needs a systemd
-machine (a test machine or a real one).
+previous release, `vibem self-update` of the master (from a URL, with a backup) and of the node (from a file), a
+refused checksum, rollbacks of a release whose master and node entry points exit at once, and uninstall with and
+without `--purge`. The units are started by a test-only `systemctl` stand-in (`scripts/native-systemctl-shim.sh`,
+the unit's `ExecStart` with its `EnvironmentFile` as its `User`); real systemd needs a systemd machine (a test machine
+or a real one). The bundle carries this tree's build (`pnpm build` first).

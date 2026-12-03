@@ -131,7 +131,14 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   system user; `Restart=on-failure`). Role `node` joins on the first install (as the service user). Re-running a
   newer bundle's `install.sh` upgrades (role and user from the installed settings/units) and restarts the units;
   `--uninstall` keeps data and settings, `--purge` removes them. Without a running systemd it installs and prints
-  how to start. Guide: `docs/INSTALL-NATIVE.md`; test: `scripts/native-install-it.sh`. `vibem self-update`: VM-583.
+  how to start. Guide: `docs/INSTALL-NATIVE.md`; test: `scripts/native-install-it.sh`.
+  `vibem self-update --to <bundle url|file> [--sha256 <hex>]` (task VM-583, part B, root): sha256 required (the
+  `.sha256` beside the bundle or `--sha256`), VERSION/ARCH checked, master backup (`vibem-master backup`, as the
+  service user), the new bundle's `install.sh` with the install's paths (from `<etc>/install.conf`, rewritten by every
+  install) switches and restarts, then a health wait (master `/api/v1/health` on `VIBEM_PORT`; node: health file of
+  an agent started after the restart, `connected`); on failure the running CLI — the old release — points `current`
+  back, removes the failed release and restarts the units. Exit 0 `updated`/`installed`/`up_to_date`, 1
+  `rolled_back`/`rollback_failed` or an error before the switch. Bundles served by the master (no `--to`): VM-590.
 - **Runtimes** (per node, per project/mode selectable with `runtime: docker|host`):
   - `docker` (default when available): §6.1.
   - `host`: runs execute directly on the node inside a **systemd transient unit** (`systemd-run --scope` /

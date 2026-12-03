@@ -1,0 +1,415 @@
+/**
+ * `vibem self-update` for native installs (SPEC §3.4, task VM-583). The running (known-good) CLI drives the update:
+ *
+ *   1. reads the install's paths from `<etc>/install.conf` (written by install.sh; `$VIBEM_INSTALL_CONF`);
+ *   2. fetches the bundle (a URL or a file) into `<prefix>/releases/.update-*` and checks its sha256 (`--sha256`, else
+ *      the `.sha256` file next to it: a checksum is required);
+ *   3. unpacks it, checks VERSION and ARCH, takes a master backup (`vibem-master backup`, roles with a master);
+ *   4. runs the new bundle's install.sh with the install's paths: it switches `current`, keeps the old release as
+ *      `previous`, rewrites units and commands and restarts the units;
+ *   5. waits until the services are healthy (master `GET /api/v1/health`; node: its health file written by an agent
+ *      started after the restart and connected to the master);
+ *   6. on a failure after the switch: points `current` back at the old release, removes the failed one, restarts the
+ *      units and waits for health again.
+ *
+ * Everything outside the process goes through `SelfUpdateSystem`, so the flow is unit-tested with a fake.
+ */
+
+export interface InstallConf {
+  prefix: string;
+  data: string;
+  etc: string;
+  bin: string;
+  unitdir: string;
+  role: 'master' | 'node' | 'master+node';
+  arch: string;
+  /** The services' user (`root` unless install.sh had `--user`). */
+  user: string;
+}
+
+export interface ExecResult {
+  code: number;
+  stdout: string;
+}
+
+/** Everything self-update touches outside itself. */
+export interface SelfUpdateSystem {
+  /** File contents, null when it does not exist. */
+  readText(path: string): Promise<string | null>;
+  exists(path: string): Promise<boolean>;
+  readlink(path: string): Promise<string | null>;
+  /** Points `link` at `target` atomically (temp link + rename). */
+  setLink(link: string, target: string): Promise<void>;
+  /** Removes a file, link or directory tree; no error when missing. */
+  remove(path: string): Promise<void>;
+  /** A new empty directory `<dir>/<prefix>XXXX`. */
+  makeTempDir(dir: string, prefix: string): Promise<string>;
+  /** Streams a URL into a file; throws on a non-2xx answer. */
+  download(url: string, dest: string): Promise<void>;
+  /** Text of a small URL (the `.sha256` file); throws on a non-2xx answer. */
+  fetchText(url: string): Promise<string>;
+  /** Resolves true when the URL answers 2xx within a few seconds. */
+  httpOk(url: string): Promise<boolean>;
+  sha256(path: string): Promise<string>;
+  /** Copies a file. */
+  copy(from: string, to: string): Promise<void>;
+  /** Runs a program; its stderr (and stdout unless `capture`) goes to our stderr. */
+  exec(cmd: string, args: readonly string[], opts?: { capture?: boolean }): Promise<ExecResult>;
+  /** Directory entries (names). */
+  list(dir: string): Promise<string[]>;
+  isRoot(): boolean;
+  /** systemd runs this machine (`/run/systemd/system` exists and `systemctl` is on PATH). */
+  systemdUp(): Promise<boolean>;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+export interface SelfUpdateOptions {
+  confPath: string;
+  /** Bundle URL (http/https) or file path. */
+  to: string;
+  /** Expected sha256 (hex); default: the `.sha256` next to the bundle. */
+  sha256?: string;
+  /** Install even when the bundle carries the running version. */
+  force?: boolean;
+  /** Install without restarting the units (and without health check / rollback). */
+  noRestart?: boolean;
+  /** Skip the master backup. */
+  noBackup?: boolean;
+  /** Seconds to wait for health after a restart (default 120). */
+  healthTimeoutS?: number;
+}
+
+export type SelfUpdateStatus = 'updated' | 'installed' | 'up_to_date' | 'rolled_back' | 'rollback_failed';
+
+export interface SelfUpdateResult {
+  status: SelfUpdateStatus;
+  from: string;
+  to: string;
+  /** The master backup taken before the switch. */
+  backup: string | null;
+  /** Why the update was rolled back, or what is wrong now. */
+  error?: string;
+}
+
+/** An error before anything changed on the machine. */
+export class SelfUpdateError extends Error {}
+
+export const DEFAULT_INSTALL_CONF = '/etc/vibemachine/install.conf';
+export const DEFAULT_HEALTH_TIMEOUT_S = 120;
+const HEALTH_POLL_MS = 1000;
+const VERSION_RE = /^[A-Za-z0-9.+_-]+$/;
+
+/** `KEY=value` lines (comments and blanks ignored; optional single or double quotes). */
+export function parseEnvFile(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.split('\n')) {
+    const l = raw.trim();
+    if (!l || l.startsWith('#')) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(l);
+    if (!m) continue;
+    let v = m[2]!;
+    if (v.length >= 2 && ((v.startsWith("'") && v.endsWith("'")) || (v.startsWith('"') && v.endsWith('"')))) {
+      v = v.slice(1, -1);
+    }
+    out[m[1]!] = v;
+  }
+  return out;
+}
+
+export function parseInstallConf(text: string, path: string): InstallConf {
+  const e = parseEnvFile(text);
+  const get = (k: string) => {
+    const v = e[`VIBEM_INSTALL_${k}`];
+    if (!v) throw new SelfUpdateError(`${path} has no VIBEM_INSTALL_${k} (re-run install.sh of the installed bundle)`);
+    return v;
+  };
+  const role = get('ROLE');
+  if (role !== 'master' && role !== 'node' && role !== 'master+node') {
+    throw new SelfUpdateError(`${path}: unknown role ${role}`);
+  }
+  return {
+    prefix: get('PREFIX'),
+    data: get('DATA'),
+    etc: get('ETC'),
+    bin: get('BIN'),
+    unitdir: get('UNITDIR'),
+    role,
+    arch: get('ARCH'),
+    user: e.VIBEM_INSTALL_USER || 'root',
+  };
+}
+
+const isUrl = (s: string) => /^https?:\/\//i.test(s);
+const hasMaster = (c: InstallConf) => c.role !== 'node';
+const unitsOf = (c: InstallConf) => (hasMaster(c) ? ['vibemachine-master'] : ['vibemachine-node']);
+
+/** The first word of a `sha256sum` line, lower case; null unless it is 64 hex digits. */
+export function parseSha256(text: string): string | null {
+  const w = text.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  return /^[0-9a-f]{64}$/.test(w) ? w : null;
+}
+
+type Log = (line: string) => void;
+
+export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem, log: Log): Promise<SelfUpdateResult> {
+  const confText = await sys.readText(opts.confPath);
+  if (confText === null) {
+    throw new SelfUpdateError(
+      `no native install here (${opts.confPath} is missing). self-update is for installs made with install.sh; ` +
+        'Docker installs update with a new image',
+    );
+  }
+  const conf = parseInstallConf(confText, opts.confPath);
+  if (!sys.isRoot()) throw new SelfUpdateError('run it as root: sudo vibem self-update …');
+  const restart = !opts.noRestart;
+  if (restart && !(await sys.systemdUp())) {
+    throw new SelfUpdateError('systemd is not running here: give --no-restart to only install the new release');
+  }
+  const currentLink = `${conf.prefix}/current`;
+  const oldTarget = await sys.readlink(currentLink);
+  if (!oldTarget) throw new SelfUpdateError(`${currentLink} is missing: the install is broken, re-run install.sh`);
+  const from = (await sys.readText(`${currentLink}/VERSION`))?.trim() ?? 'unknown';
+
+  // ── Fetch and verify ──
+  let expected = opts.sha256 !== undefined ? parseSha256(opts.sha256) : null;
+  if (opts.sha256 !== undefined && !expected) throw new SelfUpdateError('--sha256 must be 64 hex digits');
+  const work = await sys.makeTempDir(`${conf.prefix}/releases`, '.update-');
+  try {
+    const tarball = `${work}/bundle.tar.gz`;
+    if (isUrl(opts.to)) {
+      if (!expected) {
+        let text: string;
+        try {
+          text = await sys.fetchText(`${opts.to}.sha256`);
+        } catch (err) {
+          throw new SelfUpdateError(`no checksum at ${opts.to}.sha256 (${(err as Error).message}); give --sha256`);
+        }
+        expected = parseSha256(text);
+        if (!expected) throw new SelfUpdateError(`${opts.to}.sha256 holds no sha256`);
+      }
+      log(`downloading ${opts.to}`);
+      try {
+        await sys.download(opts.to, tarball);
+      } catch (err) {
+        throw new SelfUpdateError(`download failed: ${(err as Error).message}`);
+      }
+    } else {
+      if (!(await sys.exists(opts.to))) throw new SelfUpdateError(`no bundle at ${opts.to}`);
+      if (!expected) {
+        const text = await sys.readText(`${opts.to}.sha256`);
+        if (text === null) throw new SelfUpdateError(`no ${opts.to}.sha256 next to the bundle; give --sha256`);
+        expected = parseSha256(text);
+        if (!expected) throw new SelfUpdateError(`${opts.to}.sha256 holds no sha256`);
+      }
+      await sys.copy(opts.to, tarball);
+    }
+    const actual = await sys.sha256(tarball);
+    if (actual !== expected) {
+      throw new SelfUpdateError(`checksum mismatch: the bundle has sha256 ${actual}, expected ${expected}`);
+    }
+    log(`checksum ok (sha256 ${actual.slice(0, 12)}…)`);
+
+    // ── Unpack and check ──
+    const unpacked = await sys.makeTempDir(work, 'x-');
+    const tar = await sys.exec('tar', ['-xzf', tarball, '-C', unpacked, '--no-same-owner']);
+    if (tar.code !== 0) throw new SelfUpdateError(`cannot unpack the bundle (tar exit ${tar.code})`);
+    const tops = await sys.list(unpacked);
+    if (tops.length !== 1) throw new SelfUpdateError('the bundle must hold exactly one top directory');
+    const dir = `${unpacked}/${tops[0]}`;
+    const to = (await sys.readText(`${dir}/VERSION`))?.trim() ?? '';
+    const arch = (await sys.readText(`${dir}/ARCH`))?.trim() ?? '';
+    if (!VERSION_RE.test(to) || !(await sys.exists(`${dir}/install.sh`))) {
+      throw new SelfUpdateError('not a VibeMachine bundle (VERSION or install.sh missing)');
+    }
+    if (arch !== conf.arch)
+      throw new SelfUpdateError(`the bundle is for linux/${arch}, this install is linux/${conf.arch}`);
+    if (to === from && !opts.force) {
+      log(`already on ${from} (--force installs it again)`);
+      return { status: 'up_to_date', from, to, backup: null };
+    }
+
+    // ── Backup (master) ──
+    let backup: string | null = null;
+    if (hasMaster(conf) && !opts.noBackup) {
+      log('backing up the master (vibem-master backup)');
+      // As the services' user, so the master can still prune its backups directory.
+      const cmd = `${conf.bin}/vibem-master`;
+      const b =
+        conf.user === 'root'
+          ? await sys.exec(cmd, ['backup'], { capture: true })
+          : await sys.exec('runuser', ['-u', conf.user, '--', cmd, 'backup'], { capture: true });
+      backup = b.stdout.trim().split('\n').pop()?.trim() || null;
+      if (b.code !== 0 || !backup) {
+        throw new SelfUpdateError(`the master backup failed (exit ${b.code}); --no-backup skips it`);
+      }
+      log(`backup: ${backup}`);
+    }
+
+    // ── Switch and restart ──
+    log(`installing ${to} (was ${from})`);
+    const since = sys.now();
+    const args = [
+      ...['--prefix', conf.prefix, '--data', conf.data, '--etc', conf.etc, '--bin', conf.bin],
+      ...['--systemd-dir', conf.unitdir],
+      ...(restart ? [] : ['--no-start']),
+    ];
+    const inst = await sys.exec(`${dir}/install.sh`, args);
+    const nowTarget = await sys.readlink(currentLink);
+    const switched = nowTarget !== oldTarget;
+    if (inst.code !== 0 && !switched) {
+      throw new SelfUpdateError(`install.sh of ${to} failed (exit ${inst.code}) before switching; ${from} still runs`);
+    }
+    if (!restart) {
+      if (inst.code !== 0) throw new SelfUpdateError(`install.sh of ${to} failed (exit ${inst.code})`);
+      log(`${to} installed; restart the services to use it: systemctl restart ${unitsOf(conf).join(' ')}`);
+      return { status: 'installed', from, to, backup };
+    }
+    let error = inst.code !== 0 ? `install.sh of ${to} failed (exit ${inst.code})` : null;
+    if (!error) {
+      log(`waiting for the services to become healthy (up to ${opts.healthTimeoutS ?? DEFAULT_HEALTH_TIMEOUT_S} s)`);
+      error = await waitHealthy(conf, sys, since, opts.healthTimeoutS ?? DEFAULT_HEALTH_TIMEOUT_S);
+    }
+    if (!error) {
+      log(`updated ${from} → ${to}; ${from} stays as ${conf.prefix}/previous`);
+      return { status: 'updated', from, to, backup };
+    }
+
+    // ── Rollback ──
+    log(`${error}: rolling back to ${from}`);
+    const failed = nowTarget;
+    await sys.setLink(currentLink, oldTarget);
+    if ((await sys.readlink(`${conf.prefix}/previous`)) === oldTarget) await sys.remove(`${conf.prefix}/previous`);
+    if (failed && failed !== oldTarget) await sys.remove(`${conf.prefix}/${failed}`);
+    const again = sys.now();
+    for (const u of unitsOf(conf)) {
+      const r = await sys.exec('systemctl', ['restart', `${u}.service`]);
+      if (r.code !== 0) log(`systemctl restart ${u} failed (exit ${r.code})`);
+    }
+    const after = await waitHealthy(conf, sys, again, opts.healthTimeoutS ?? DEFAULT_HEALTH_TIMEOUT_S);
+    if (after) {
+      const hint = backup ? `; the backup from before the update: ${backup} (vibem-master restore)` : '';
+      log(`${from} is not healthy after the rollback either: ${after}${hint}`);
+      return { status: 'rollback_failed', from, to, backup, error: `${error}; after the rollback: ${after}` };
+    }
+    log(`rolled back: ${from} runs again`);
+    return { status: 'rolled_back', from, to, backup, error };
+  } finally {
+    await sys.remove(work);
+  }
+}
+
+/** Waits until every service of the install is healthy; null when it is, else what is wrong at the deadline. */
+async function waitHealthy(conf: InstallConf, sys: SelfUpdateSystem, since: number, timeoutS: number) {
+  const deadline = sys.now() + timeoutS * 1000;
+  for (;;) {
+    const last = (hasMaster(conf) ? await masterHealth(conf, sys) : await nodeHealth(conf, sys, since)) ?? '';
+    if (!last) return null;
+    if (sys.now() >= deadline) return `not healthy after ${timeoutS} s (${last})`;
+    await sys.sleep(HEALTH_POLL_MS);
+  }
+}
+
+async function masterHealth(conf: InstallConf, sys: SelfUpdateSystem): Promise<string | null> {
+  const env = parseEnvFile((await sys.readText(`${conf.etc}/vibemachine.env`)) ?? '');
+  const port = env.VIBEM_PORT || '3100';
+  const url = `http://127.0.0.1:${port}/api/v1/health`;
+  return (await sys.httpOk(url)) ? null : `the master does not answer ${url}`;
+}
+
+/** The node agent's health file (task VM-454) from an agent started after `since`, connected to the master. */
+async function nodeHealth(conf: InstallConf, sys: SelfUpdateSystem, since: number): Promise<string | null> {
+  const env = parseEnvFile((await sys.readText(`${conf.etc}/vibemachine-node.env`)) ?? '');
+  const config = env.VIBEM_NODE_CONFIG || `${conf.data}/node/node.json`;
+  const path = env.VIBEM_NODE_HEALTH_FILE || `${config.slice(0, config.lastIndexOf('/'))}/node-health.json`;
+  const text = await sys.readText(path);
+  if (text === null) return `no node health file ${path} yet`;
+  let h: { started_at?: string; state?: string; updated_at?: string };
+  try {
+    h = JSON.parse(text) as typeof h;
+  } catch {
+    return `bad node health file ${path}`;
+  }
+  // Whole seconds: the agent's clock and ours may differ by rounding; one second of slack.
+  if (!h.started_at || Date.parse(h.started_at) < since - 1000) return 'the node agent has not restarted yet';
+  if (h.state !== 'connected') return `the node agent is ${h.state ?? 'unknown'}, not connected to the master`;
+  return null;
+}
+
+/** The real machine. */
+export async function processSystem(): Promise<SelfUpdateSystem> {
+  const fs = await import('node:fs/promises');
+  const { createReadStream, createWriteStream } = await import('node:fs');
+  const { createHash } = await import('node:crypto');
+  const { spawn } = await import('node:child_process');
+  const { pipeline } = await import('node:stream/promises');
+  const { Readable } = await import('node:stream');
+  const path = await import('node:path');
+  const exists = (p: string) =>
+    fs.lstat(p).then(
+      () => true,
+      () => false,
+    );
+  return {
+    readText: (p) => fs.readFile(p, 'utf8').catch(() => null),
+    exists,
+    readlink: (p) => fs.readlink(p).catch(() => null),
+    setLink: async (link, target) => {
+      const tmp = path.join(path.dirname(link), `.${path.basename(link)}.${process.pid}.new`);
+      await fs.rm(tmp, { force: true });
+      await fs.symlink(target, tmp);
+      await fs.rename(tmp, link);
+    },
+    remove: (p) => fs.rm(p, { recursive: true, force: true }),
+    makeTempDir: async (dir, prefix) => {
+      await fs.mkdir(dir, { recursive: true });
+      return fs.mkdtemp(path.join(dir, prefix));
+    },
+    download: async (url, dest) => {
+      const res = await fetch(url, { redirect: 'follow' });
+      if (!res.ok || !res.body) throw new Error(`${url} answered ${res.status}`);
+      await pipeline(Readable.fromWeb(res.body as never), createWriteStream(dest, { mode: 0o600 }));
+    },
+    fetchText: async (url) => {
+      const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+      if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+      return res.text();
+    },
+    httpOk: async (url) => {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        await res.body?.cancel();
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    sha256: async (p) => {
+      const h = createHash('sha256');
+      await pipeline(createReadStream(p), h);
+      return h.digest('hex');
+    },
+    copy: (from, to) => fs.copyFile(from, to),
+    exec: (cmd, args, opts) =>
+      new Promise((resolve) => {
+        const child = spawn(cmd, args, { stdio: ['ignore', opts?.capture ? 'pipe' : 2, 2] });
+        let stdout = '';
+        child.stdout?.setEncoding('utf8').on('data', (d: string) => (stdout += d));
+        child.on('error', (err) => {
+          process.stderr.write(`${cmd}: ${err.message}\n`);
+          resolve({ code: 127, stdout });
+        });
+        child.on('close', (code) => resolve({ code: code ?? 1, stdout }));
+      }),
+    list: (dir) => fs.readdir(dir),
+    isRoot: () => process.getuid?.() === 0,
+    systemdUp: async () => {
+      if (!(await exists('/run/systemd/system'))) return false;
+      const dirs = (process.env.PATH ?? '').split(':').filter(Boolean);
+      for (const d of dirs) if (await exists(path.join(d, 'systemctl'))) return true;
+      return false;
+    },
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+}

@@ -2449,3 +2449,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   still cannot list or read probes (their inventory and other machines' probes are the owner's). Instead
   `TestMachine` gains `probe_id`: the newest probe registered from that machine's bootstrap line, null before it ran.
   The run already owns the machine, so this reveals nothing new; `provision start` keeps taking a probe id.
+- **2026-12-03 — `vibem self-update` is driven by the running CLI; the rollback is the old release's code (task
+  VM-583).** The new bundle's `install.sh` does the switch (units, wrappers and settings handling live in one place),
+  but the health wait and the rollback run in the CLI of the release being replaced: a broken new release cannot break
+  its own rollback. A checksum is mandatory (the `.sha256` next to the bundle or `--sha256`); an update without one
+  is refused rather than trusted. The master is backed up before the switch because a new release may migrate the
+  database; the rollback does not restore it automatically (it would drop writes made since) but names the backup.
+  `install.sh` writes `<etc>/install.conf` so the CLI finds non-default paths, and the `vibem` wrapper exports its
+  path. Without systemd the restart and rollback cannot be checked, so self-update refuses unless `--no-restart`.
+  The plain-container test drives units through a test-only `systemctl` stand-in because the run's Docker cannot boot
+  systemd; real systemd is checked on a systemd machine.
