@@ -59,6 +59,7 @@ describe('hostUnitArgs', () => {
       'CPUQuota=150%',
       'TasksMax=512',
       'IOWeight=50',
+      'LimitCORE=0',
       'OOMPolicy=continue',
       'PrivateNetwork=yes',
       'PrivateTmp=yes',

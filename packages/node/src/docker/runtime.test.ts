@@ -163,6 +163,7 @@ describe('DockerRuntime.createBody (task 36)', () => {
       MemorySwap: 1024 * 1024 * 1024,
       NanoCpus: 1.5e9,
       PidsLimit: 256,
+      Ulimits: [{ Name: 'core', Soft: 0, Hard: 0 }], // no core dumps into the checkout (VM-678)
       NetworkMode: 'bridge',
       Init: true,
       SecurityOpt: ['no-new-privileges'],

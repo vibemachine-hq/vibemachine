@@ -195,6 +195,8 @@ export function hostUnitArgs(
   if (l.oomScoreAdj !== undefined) prop(`OOMScoreAdjust=${l.oomScoreAdj}`);
   if (l.pids) prop(`TasksMax=${Math.floor(l.pids)}`);
   prop(`IOWeight=${opts.ioWeight ?? 50}`);
+  // No core dumps into the checkout (task VM-678, as the docker runtime's core ulimit).
+  prop('LimitCORE=0');
   prop('OOMPolicy=continue');
   // Network: `none` is a private network namespace; bridge/project networks are the host's network.
   if (spec.network === 'none') prop('PrivateNetwork=yes');

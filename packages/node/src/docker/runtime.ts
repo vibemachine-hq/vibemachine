@@ -190,6 +190,9 @@ export class DockerRuntime implements Runtime {
         MemorySwap: memory + Math.max(0, Math.round(spec.limits?.swapMb ?? 0)) * MB,
         NanoCpus: Math.round((spec.limits?.cpus ?? d.cpus) * 1e9),
         PidsLimit: spec.limits?.pids ?? d.pids,
+        // No core dumps (task VM-678): with the kernel's default `core_pattern` a crashing process writes core.<pid>
+        // into its cwd — the checkout — and a 2.3 GB dump full of process memory was committed once.
+        Ulimits: [{ Name: 'core', Soft: 0, Hard: 0 }],
         // Runs yield to the host under pressure (task VM-130): killed first by the OOM killer, lower CPU weight.
         ...(spec.limits?.oomScoreAdj !== undefined ? { OomScoreAdj: spec.limits.oomScoreAdj } : {}),
         ...(spec.limits?.cpuShares !== undefined ? { CpuShares: spec.limits.cpuShares } : {}),

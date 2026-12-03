@@ -31,6 +31,10 @@
     Maintainers regenerate the hashes from a private plain-text list with
     `node scripts/public-tree-check.mjs --hash <list.txt>`. A deliberate generic mention can carry
     `public-tree: allow` on its line.
+  - **files** — `node scripts/tree-files-check.mjs` (task VM-678) fails on a core dump (`core`, `core.<pid>` or any
+    ELF core file) or a file above 5 MiB among the tracked and untracked-not-ignored files. Run containers and host
+    units have core dumps off (`--ulimit core=0`, `LimitCORE=0`); a deliberate large asset needs a decision and a
+    higher `VIBEM_TREE_MAX_MB` in `scripts/gate.sh`.
 - Project rules for agents (ports, names, host limits): `CLAUDE.md`.
 
 ### Foreign-architecture tests under QEMU (tasks VM-198, VM-508)
