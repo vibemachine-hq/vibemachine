@@ -442,7 +442,12 @@ export function ControllerChat({
                 {compaction?.pendingSince && open ? (
                   <LiveStep label="Compacting context…" elapsed={compactingFor} />
                 ) : null}
-                {nodeDown ? <Pill tone="red">node offline</Pill> : null}
+                {/* Wide cards: a pill in the bar; narrow ones get a line of its own below (task VM-286). */}
+                {nodeDown ? (
+                  <span className="hidden shrink-0 @xl:inline-flex">
+                    <Pill tone="red">node offline</Pill>
+                  </span>
+                ) : null}
                 {open && (used > 0 || meter.window || meter.threshold) ? (
                   <ContextMeter
                     used={used}
@@ -493,6 +498,20 @@ export function ControllerChat({
             </Button>
           ) : null}
         </div>
+        {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
+        {run && nodeDown ? (
+          <div
+            role="note"
+            aria-label="node offline"
+            className="flex items-center gap-1.5 border-b border-bd px-3 py-1.5 text-[12px] text-red max-md:px-2 @xl:hidden"
+            style={{ background: 'color-mix(in srgb, var(--red) 8%, transparent)' }}
+          >
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-red" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {`Node ${nodeDown} offline — messages reach the session once it is back.`}
+            </span>
+          </div>
+        ) : null}
         {/* Past the refresh threshold (task VM-78): say when the automatic refresh happens and offer it now. */}
         {pastThreshold ? (
           <div
@@ -637,7 +656,9 @@ export function ControllerChat({
             run ? (
               <>
                 {queuedCount > 0 ? (
-                  <ComposerChip title="Messages waiting for the agent's turn to end">{`${queuedCount} queued`}</ComposerChip>
+                  <ComposerChip keep title="Messages waiting for the agent's turn to end">
+                    {`${queuedCount} queued`}
+                  </ComposerChip>
                 ) : null}
                 <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
                   {run.model}

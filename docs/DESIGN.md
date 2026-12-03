@@ -195,7 +195,9 @@ No emoji in UI.
   yellow from 80 %), the stats as live dot + cost opening a "Session stats" popover, the filters as a segmented
   control (a select when the chat card is narrower than 56 rem — container queries, so the chats page with its list
   beside it gets the select too), Expand all tool calls, Fresh context and End chat as icon buttons; the model stays in
-  the composer (VM-70). Phones: badge, context, filter select and the icon buttons; tool calls collapsed; controller results summarised as task lists with status pills;
+  the composer (VM-70). Phones: badge, context, filter select and the icon buttons; a node offline is a red line of its
+  own below the bar on cards narrower than 36 rem (a pill in the bar on wider ones), and state chips of the composer
+  ("2 queued") never shrink — the model chip gives way (VM-286); tool calls collapsed; controller results summarised as task lists with status pills;
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
 - **Project · Board** (`Board`): toolbar (Kanban/Lanes/List, milestone, source, labels, mode filters, chips
   "Blocked / waiting ·N" and "Cancelled", **Board** settings popover, + Task); drawer open on SM-312. Kanban since

@@ -267,15 +267,18 @@ export function ComposerChip({
   children,
   title,
   tone = 'muted',
+  keep = false,
 }: {
   children: ReactNode;
   title?: string | undefined;
   tone?: 'muted' | 'warn';
+  /** Never shrinks (short state chips like "2 queued", task VM-286): the chips beside it give way first. */
+  keep?: boolean;
 }) {
   return (
     <span
       title={title}
-      className={`inline-flex h-7 min-w-0 items-center gap-1 truncate rounded-md border border-bd bg-s1 px-2 font-mono text-[11px] ${tone === 'warn' ? 'text-yellow' : 'text-tx2'}`}
+      className={`inline-flex h-7 items-center gap-1 truncate rounded-md border border-bd bg-s1 px-2 font-mono text-[11px] ${keep ? 'shrink-0' : 'min-w-0'} ${tone === 'warn' ? 'text-yellow' : 'text-tx2'}`}
     >
       <span className="truncate">{children}</span>
     </span>

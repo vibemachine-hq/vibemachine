@@ -1197,6 +1197,73 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
   expect(w.problems, 'controller-queued: errors').toEqual([]);
 });
 
+test('controller chat: node offline is readable at every width, the queued chip is never cut (VM-286)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // The session runs on that node, which is unreachable; two messages wait.
+  await page.route('**/api/v1/projects/*/controller', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { id: string };
+    await r.fulfill({ response: res, json: { ...body, status: 'running', node_id: node.id } });
+  });
+  await page.route(`**/api/v1/nodes/${node.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...((await res.json()) as object), status: 'unreachable' } });
+  });
+  await page.route('**/api/v1/runs/*/inputs**', (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({
+          json: {
+            busy: true,
+            items: ['01JQUEUED00000000000000011', '01JQUEUED00000000000000012'].map((id) => ({
+              id,
+              run_id: 'x',
+              text: 'Later, please.',
+              actor: 'owner',
+              state: 'queued',
+              created_at: new Date().toISOString(),
+              delivered_at: null,
+              dropped_at: null,
+              drop_reason: null,
+            })),
+          },
+        })
+      : r.fallback(),
+  );
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/controller`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const bar = page.getByTestId('chat-status-bar');
+    const strip = page.getByRole('note', { name: 'node offline' });
+    const pill = bar.getByText('node offline', { exact: true });
+    if (phone) {
+      // A line of its own below the bar, fully inside the card.
+      await expect(strip).toBeVisible();
+      await expect(strip).toContainText(`Node ${node.name} offline`);
+      await expect(pill).toBeHidden();
+    } else {
+      await expect(pill).toBeVisible();
+      await expect(strip).toBeHidden();
+    }
+    const shown = phone ? strip : pill;
+    const fits = await shown.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+    expect(fits, 'offline indicator not clipped').toBe(true);
+    const queued = page.getByText('2 queued', { exact: true });
+    await expect(queued).toBeVisible();
+    expect(await queued.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'queued chip not cut').toBe(true);
+    await check(page, w, info, `controller-node-offline-${theme}`);
+  }
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
+});
+
 test('controller chat: a message sent mid-turn shows once — queued, then delivered, after a reload; Enter + double click send once (VM-299)', async ({
   page,
 }, info) => {
