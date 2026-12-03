@@ -172,7 +172,7 @@ const SCENARIOS = {
     }
     // Content search through the pane's search box.
     await visit(page, f(''), 2500);
-    const box = page.getByRole('searchbox').or(page.getByPlaceholder(/search|find/i)).first();
+    const box = page.getByPlaceholder(/filter names/i).first();
     if (await box.count()) {
       await box.fill('vat');
       await box.press('Enter');
@@ -180,6 +180,42 @@ const SCENARIOS = {
       flush('files-search');
       await shot(page, dir, 'files-search', notes);
     } else notes['files-search'] = { missing: 'no search box found' };
+  },
+
+  async filesearch(_ctx, page, dir, notes, flush) {
+    await visit(page, '/projects/shop/workbench/files?repo=storefront', 2500);
+    const box = page.getByPlaceholder(/filter names/i).first();
+    await box.fill('Item1');
+    await page.waitForTimeout(1200);
+    flush('files-filter-names');
+    await shot(page, dir, 'files-filter-names', notes);
+    await box.fill('vat');
+    await box.press('Enter');
+    await page.waitForTimeout(2500);
+    flush('files-search-contents');
+    await shot(page, dir, 'files-search-contents', notes);
+  },
+
+  async takeover(ctx, page, dir, notes, flush) {
+    // The seeded shop run has a provider session (seed-ui.mjs, task 436), so it offers Take over.
+    const runs = (await api(ctx, 'GET', '/runs?limit=100')).body.items ?? [];
+    const run = runs.find((r) => r.session_ref && ['running', 'starting'].includes(r.status)) ?? runs.find((r) => r.session_ref);
+    notes.run = { id: run?.id, status: run?.status };
+    for (const tab of ['', '?tab=live']) {
+      await visit(page, `/projects/shop/runs/${run?.id}${tab}`, 3000);
+      const take = page.getByRole('button', { name: /take over/i }).first();
+      const name = `takeover${tab ? '-live' : ''}`;
+      if (!(await take.count())) {
+        notes[name] = { missing: 'no Take over button' };
+        await shot(page, dir, `${name}-nobutton`, notes, { full: false });
+        continue;
+      }
+      await take.click();
+      await page.waitForTimeout(1500);
+      flush(name);
+      await shot(page, dir, name, notes, { full: false });
+      await page.keyboard.press('Escape');
+    }
   },
 
   async live(ctx, page, dir, notes, flush) {
