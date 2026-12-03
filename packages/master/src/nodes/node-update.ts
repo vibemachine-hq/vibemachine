@@ -732,7 +732,15 @@ export class NodeUpdates {
     });
     // One open outcome item per node (task VM-532): a new attempt closes the earlier one, so failed retries do not pile up.
     const key = `${NODE_UPDATE_ITEM_KEY}${node.id}`;
-    for (const old of this.deps.repos.inbox.list({ status: 'open', type: 'node' }).filter((i) => i.dedup_key === key)) {
+    // Items from before the key (same node, the failure title, no key) are closed the same way.
+    const earlier = this.deps.repos.inbox
+      .list({ status: 'open', type: 'node' })
+      .filter(
+        (i) =>
+          i.dedup_key === key ||
+          (i.dedup_key === null && i.node_id === node.id && i.title === `Update of ${node.name} failed`),
+      );
+    for (const old of earlier) {
       const note = error ? 'superseded by a later update attempt' : `${node.name} has been updated since`;
       const r = this.deps.repos.inbox.update(old.id, {
         status: 'resolved',
