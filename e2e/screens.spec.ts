@@ -58,12 +58,15 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
     const m = document.getElementById('main');
     return !!m && m.scrollHeight > m.clientHeight + 1;
   });
-  if (tall) {
-    await page.addStyleTag({
-      content: 'html,body,#root{height:auto!important;overflow:visible!important} #main{overflow:visible!important}',
-    });
-  }
+  const grow = tall
+    ? await page.addStyleTag({
+        content: 'html,body,#root{height:auto!important;overflow:visible!important} #main{overflow:visible!important}',
+      })
+    : null;
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
+  // Back to the real layout: with the override left in, the window scrolls instead of #main and the phone's sticky
+  // Save bars (offset onto the tab bar inside #main) end up under the tab bar for the clicks that follow (VM-518).
+  if (grow) await grow.evaluate((el) => el.remove());
   expect(w.problems, `${name}: errors`).toEqual([]);
 }
 
@@ -2686,6 +2689,9 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
   await page.goto(`${base()}/nodes`);
   const summary = page.getByTestId('nodes-run-summary');
   await expect(summary).toContainText(note);
+  // Until the config has loaded the slots read "–" (VM-518: under load the summary was read that early, and the
+  // Dashboard, loaded later, showed the real count).
+  await expect(summary).toHaveText(/^\s*\d+\/\d+ run slots in use/);
   const m = /^(\d+)\/(\S+) run slots in use/.exec((await summary.innerText()).trim());
   expect(m, 'summary reads "<running>/<slots> run slots in use"').not.toBeNull();
   expect(Number(m![1])).toBe(running);
@@ -9211,15 +9217,13 @@ test('screen accounts: accounts per role — per-mode lists in Settings, role ch
     await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
     await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
     await check(page, w, info, 'settings-limits-accounts-per-role');
-    // A close-up of the per-mode lists for the review.
-    const box = await page.getByText('Accounts (design runs)').filter({ visible: true }).first().boundingBox();
-    if (box) {
-      await page.screenshot({
-        path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png'),
-        clip: { x: 0, y: Math.max(0, box.y - 300), width: page.viewportSize()!.width, height: 900 },
-        fullPage: true,
-      });
-    }
+    // A close-up of the per-mode lists for the review: the viewport with the lists in its middle (#main scrolls).
+    await page
+      .getByText('Accounts (design runs)')
+      .filter({ visible: true })
+      .first()
+      .evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png') });
   } finally {
     await setLimits({
       accounts: { design: [], controller: [] },
