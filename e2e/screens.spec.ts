@@ -6357,6 +6357,26 @@ test('repos: adding an empty remote shows its warning', async ({ page }, info) =
 // VM-73: a long To do column (70 tasks with 1–4 line titles, labels, deps, flags) — cards never overlap at any
 // scroll position, the page itself does not scroll vertically, each column does. The task list is mocked from a
 // seeded task (the shared seeded master keeps its counts).
+test('board: card keys never wrap, with a lane badge and the source tag (VM-354)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await settle(page);
+  const keys = page.locator('article [data-task-key]');
+  await expect(keys.first()).toBeVisible();
+  // One line of 11 px mono text: a wrapped key ("SM-" / "4") is two lines high.
+  const heights = await keys.evaluateAll((els) =>
+    els.map((e) => ({
+      key: e.textContent?.trim(),
+      h: e.getBoundingClientRect().height,
+      lh: parseFloat(getComputedStyle(e).lineHeight) || 16,
+    })),
+  );
+  expect(heights.length).toBeGreaterThan(3);
+  for (const k of heights) expect(k.h, `${k.key} wraps`).toBeLessThan(k.lh * 1.5);
+  await check(page, w, info, 'board-card-keys');
+  expect(w.problems).toEqual([]);
+});
+
 test('board: long columns never overlap cards; only the columns scroll', async ({ page }, info) => {
   const w = watch(page);
   const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
