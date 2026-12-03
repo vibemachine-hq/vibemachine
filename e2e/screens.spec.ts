@@ -4896,7 +4896,9 @@ test('run page: the owner’s messages (run.input) show in the transcript (task 
   await settle(page);
   const transcript = page.getByRole('region', { name: 'Transcript' }).or(page.locator('[aria-label="Transcript"]'));
   await expect(transcript.first()).toContainText('Rename the CLI flag --dry to --dry-run');
-  await expect(transcript.first()).toContainText('owner · message');
+  // VM-368: owner chat messages are bubbles headed 'owner · HH:mm:ss', not the 'owner · message' steer box.
+  await expect(transcript.first()).toContainText(/owner · \d{2}:\d{2}:\d{2}/);
+  await expect(transcript.first()).not.toContainText('owner · message');
   await check(page, w, info, 'run-owner-messages');
 });
 
