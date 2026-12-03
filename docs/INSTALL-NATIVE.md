@@ -43,7 +43,7 @@ The first master start prints the one-time setup code: `journalctl -u vibemachin
 
 ## Upgrade
 
-Run `install.sh` of the newer bundle (the role and user are read from the installed settings and units): the new
+Run `install.sh` of the newer bundle (the role and user are read from the installed settings: `install.conf`, else the role's own unit): the new
 release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart.
 Back the master up first (`vibem backup --wait`). Going back by hand: `ln -sfn "$(readlink /opt/vibemachine/previous)"
 /opt/vibemachine/current && systemctl restart vibemachine-master` — with the backup if migrations ran.
@@ -94,3 +94,9 @@ refused checksum, rollbacks of a release whose master and node entry points exit
 without `--purge`. The units are started by a test-only `systemctl` stand-in (`scripts/native-systemctl-shim.sh`,
 the unit's `ExecStart` with its `EnvironmentFile` as its `User`); real systemd needs a systemd machine (a test machine
 or a real one). The bundle carries this tree's build (`pnpm build` first).
+
+Checked once on real systemd (task VM-20, a `vibem test-machine`, Debian 12 amd64): `master+node` install enabled and
+started by systemd and healthy, a node-only install (`--user vibemachine`, its own prefix/data/etc) joined and ready,
+`vibem self-update` of both with `systemctl restart`, rollbacks of a broken release, uninstall keeping data and a
+reinstall finding it. The check found the node's user flipping to root on upgrades when another role's unit sat in the
+same unit dir (fixed: `install.conf` decides).

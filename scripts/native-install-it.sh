@@ -220,7 +220,11 @@ fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master n
 fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost in the rollback"
 echo "native-install-it: a release whose master dies is rolled back; the old one is healthy, data kept" >&2
 
+# A root unit of another role in the same unit dir must not take the node's user (VM-20: install.conf decides).
+inside "$b" "printf '[Service]\nUser=root\n' > /etc/systemd/system/vibemachine-master.service"
 self_update "$b" --to "/tmp/srv/$good"
+inside "$b" "rm /etc/systemd/system/vibemachine-master.service"
+inside "$b" "grep -qx 'User=vibemachine' /etc/systemd/system/vibemachine-node.service" || fail "node self-update changed the unit's user"
 [ "$rc" = 0 ] && [ "$(status_of <<<"$out")" = updated ] || fail "self-update of the node: exit $rc $out"
 [ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "node: current is not 1.0.2-it"
 [ "$(inside "$b" 'stat -c %U /var/lib/vibemachine/node/node-health.json')" = vibemachine ] || fail "node agent not run as its user"

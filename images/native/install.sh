@@ -131,12 +131,14 @@ if [ "$role" = node ] && [ ! -f "$data/node/node.json" ] && { [ -z "$master_url"
 fi
 
 # ── Service user ────────────────────────────────────────────────────────────
-# An upgrade keeps the user of the installed units unless --user says otherwise.
+# An upgrade keeps the user of this install unless --user says otherwise: its install.conf, else the unit of its own
+# role (another role's unit in the same unit dir must not decide it: a node install flipped to root, VM-20).
+if [ -z "$user" ] && [ -f "$etc/install.conf" ]; then
+  user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+fi
 if [ -z "$user" ]; then
-  for u in $units; do
-    if [ -f "$unitdir/$u.service" ]; then user="$(sed -n 's/^User=//p' "$unitdir/$u.service" | head -n1)"; fi
-    if [ -n "$user" ]; then break; fi
-  done
+  case "$role" in node) own=vibemachine-node ;; *) own=vibemachine-master ;; esac
+  if [ -f "$unitdir/$own.service" ]; then user="$(sed -n 's/^User=//p' "$unitdir/$own.service" | head -n1)"; fi
   user="${user:-root}"
 fi
 if [ "$user" != root ] && ! id "$user" >/dev/null 2>&1; then
