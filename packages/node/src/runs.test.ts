@@ -22,7 +22,9 @@ import {
   imageCliVersion,
   OutputTail,
   outcomeOf,
+  plainMasterUrl,
   readProxyUrl,
+  RUN_MASTER_CA_PATH,
   RunExecutor,
   runDockerSocketPath,
   type RunChannel,
@@ -305,6 +307,33 @@ describe('RunExecutor', () => {
     await until(() => exitReport() !== undefined);
     expect(exitReport()).toMatchObject({ outcome: 'succeeded', peak_memory_mb: 777.5, limit_mb: 1024 });
     expect(peaks.peak(RUN)).toBeNull();
+  });
+
+  it('an https master with the internal CA (VM-34): sessions keep https and get the CA as a file and env', async () => {
+    const ca = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
+    const ex = new RunExecutor(executorOptions({ masterUrl: 'https://master:3100', masterCa: ca }));
+    ex.attach(channel);
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await ex.start(run({ account: { id: 'codex-pi', node_login: true } }));
+    await until(() => exitReport() !== undefined);
+    const spec = runtime.started.at(-1)!;
+    expect(spec.env).toMatchObject({
+      VIBEM_API: 'https://master:3100',
+      VIBEM_CA_FILE: RUN_MASTER_CA_PATH,
+      NODE_EXTRA_CA_CERTS: RUN_MASTER_CA_PATH,
+    });
+    expect(spec.files?.[RUN_MASTER_CA_PATH]).toBe(ca);
+    // A plain-HTTP override (VIBEM_RUN_MASTER_URL) gets no CA.
+    const plain = new RunExecutor(executorOptions({ masterUrl: 'http://master:3100', masterCa: ca }));
+    plain.attach(channel);
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await plain.start(run({ id: '01M8A0000000000000000RUN02', account: { id: 'codex-pi', node_login: true } }));
+    await until(() => runtime.started.length === 2);
+    expect(runtime.started[1]!.env.VIBEM_CA_FILE).toBeUndefined();
+    expect(runtime.started[1]!.files?.[RUN_MASTER_CA_PATH]).toBeUndefined();
+    // git cannot pin the CA: its read proxy stays on the plain port of the same master.
+    expect(plainMasterUrl('https://master:3100', ca)).toBe('http://master:3100');
+    expect(plainMasterUrl('https://master:3100', undefined)).toBe('https://master:3100');
   });
 
   it('MCP servers (task 292): claude gets --mcp-config with a reference-only file, resolved env in secrets', async () => {

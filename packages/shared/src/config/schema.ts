@@ -21,7 +21,8 @@ export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
  * `blocked` items, plus every urgent item), `inbox.approval` (gated actions), `inbox.question` (non-blocking),
  * `inbox.assumption` (agents' own decisions, task VM-97; no channel by default = digest/inbox only) — failed
  * runs, finished milestones, account limits / invalid logins, nodes going offline, and system health items (`health`,
- * task VM-145: type `health` items unless low urgency; urgent ones bypass quiet hours with `urgent_bypass_quiet`).
+ * task VM-145: type `health` items unless low urgency; urgent ones bypass quiet hours with `urgent_bypass_quiet`) and
+ * the morning digest item (`digest`, task VM-200; it also carries the notifications held during quiet hours).
  */
 export const NOTIFY_EVENTS = [
   'inbox_blocking',
@@ -33,6 +34,7 @@ export const NOTIFY_EVENTS = [
   'account_limit',
   'node_offline',
   'health',
+  'digest',
 ] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 /** Run network policy (SPEC §17.26): `full` internet, `allowlist` (+ required endpoints), `none` (required only). */
@@ -652,7 +654,13 @@ function build() {
         ntfy: z.boolean().nullable(),
         telegram: z.boolean().nullable(),
       } satisfies Record<(typeof NOTIFICATION_CHANNELS)[number], z.ZodType>),
+      /**
+       * Time of the morning digest (owner timezone): notifications held during quiet hours go out as one push, and the
+       * digest inbox item is created. Null = when the quiet hours end (no quiet hours: no digest item).
+       */
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
+      /** The morning digest as an inbox item (task VM-200): an overnight summary built by code; off = push only. */
+      digest_inbox: z.boolean(),
       /**
        * Telegram bot (task 88): the vault secret holding the bot token and the chat it writes to (the owner's chat
        * with the bot).
@@ -710,6 +718,7 @@ function build() {
         account_limit: channelList,
         node_offline: channelList,
         health: channelList,
+        digest: channelList,
       } satisfies Record<NotifyEvent, typeof channelList>),
     }),
     /**
@@ -1259,6 +1268,7 @@ export const DEFAULT_CONFIG: Config = {
     allow_approvals: true,
     allow_approvals_channels: { webpush: null, ntfy: null, telegram: null },
     digest: '08:30',
+    digest_inbox: true,
     telegram: { bot_token_secret: null, chat_id: null },
     ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
     ui_url: null,
@@ -1273,6 +1283,7 @@ export const DEFAULT_CONFIG: Config = {
       account_limit: ['webpush'],
       node_offline: ['webpush'],
       health: ['webpush'],
+      digest: ['webpush'],
     },
   },
   controllers: {

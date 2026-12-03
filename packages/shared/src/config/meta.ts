@@ -169,6 +169,11 @@ export interface SettingMeta {
   related?: string[];
   /** What `null` means for a nullable key (e.g. `never`, `off`, `the master host's zone`). */
   nullLabel?: string;
+  /**
+   * The key whose value a `null` here follows (task VM-406: a per-channel override follows the general switch), so the
+   * UI can show the effective state of the default.
+   */
+  inherits?: string;
 }
 
 type Entry = Pick<SettingMeta, 'label' | 'description' | 'control'> & Partial<Omit<SettingMeta, 'group'>>;
@@ -1444,15 +1449,29 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'dangerous',
       nullLabel: 'follow the general setting',
+      inherits: 'notifications.allow_approvals',
     },
     'notifications.digest': {
       label: 'Morning digest',
-      description: 'Time of a daily summary notification of what happened. Empty = no digest.',
+      description:
+        'Time of the daily summary of what happened since the previous one: an inbox item, and one notification ' +
+        'with everything held during quiet hours. Empty = when the quiet hours end.',
       control: { kind: 'time' },
       basic: true,
       effect: 'immediate',
       risk: 'careful',
-      nullLabel: 'off',
+      nullLabel: 'when quiet hours end',
+    },
+    'notifications.digest_inbox': {
+      label: 'Morning digest in the inbox',
+      description:
+        'On = the morning digest is also an inbox item: tasks done and merged, failed runs, merges, milestones, what ' +
+        'waits for you, account limits, nodes and spend since the previous digest. Built without any provider usage; ' +
+        'none when nothing happened. Off = only the notification.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.digest', 'schedule.quiet_hours'],
     },
     'notifications.telegram.bot_token_secret': {
       label: 'Telegram bot token',

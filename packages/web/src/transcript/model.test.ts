@@ -325,6 +325,11 @@ describe('highlighting and markdown', () => {
     expect(parseInline('[x](javascript:alert(1))')).toEqual([{ t: 'text', text: 'x)' }]);
     expect(safeHref('data:text/html,hi')).toBeNull();
     expect(safeHref('mailto:a@b.c')).toBe('mailto:a@b.c');
+    // Pages of this app (task VM-200), never another host.
+    expect(safeHref('/inbox?item=X')).toBe('/inbox?item=X');
+    expect(safeHref('//evil.example/x')).toBeNull();
+    expect(safeHref('/\\evil.example/x')).toBeNull();
+    expect(safeHref('inbox')).toBeNull();
     expect(parseInline('snake_case_name')).toEqual([{ t: 'text', text: 'snake_case_name' }]);
   });
 });

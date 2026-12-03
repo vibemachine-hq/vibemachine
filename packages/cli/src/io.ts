@@ -1,5 +1,5 @@
 import type { FetchLike } from '@vibem/shared/light';
-import { nodeFetch } from './http.js';
+import { nodeFetch, pinnedFetch, pinnedRawFetch, readPinnedCa } from './http.js';
 
 /** Everything the CLI touches outside itself, injectable for tests (SPEC: external dependencies behind interfaces). */
 export interface CliIO {
@@ -32,6 +32,8 @@ export async function processIO(): Promise<CliIO> {
   const os = await import('node:os');
   const path = await import('node:path');
   for (const stream of [process.stdout, process.stderr]) quietOnEpipe(stream, (code) => process.exit(code));
+  // Run sessions get the master's internal CA (task VM-34): requests to an https master trust it, pinned.
+  const ca = await readPinnedCa(process.env);
   return {
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
@@ -47,7 +49,8 @@ export async function processIO(): Promise<CliIO> {
       await fs.writeFile(p, content, { mode: mode ?? 0o644 });
       if (mode !== undefined) await fs.chmod(p, mode);
     },
-    fetch: nodeFetch,
+    fetch: ca ? pinnedFetch(ca) : nodeFetch,
+    ...(ca ? { rawFetch: pinnedRawFetch(ca) } : {}),
     readBytes: (p) => fs.readFile(p),
     writeBytes: async (p, data, opts) => {
       await fs.mkdir(path.dirname(p), { recursive: true });

@@ -160,6 +160,7 @@ describe('defaults', () => {
       allow_approvals: true,
       allow_approvals_channels: { webpush: null, ntfy: null, telegram: null },
       digest: '08:30',
+      digest_inbox: true,
       telegram: { bot_token_secret: null, chat_id: null },
       ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
       ui_url: null,
@@ -174,6 +175,7 @@ describe('defaults', () => {
         account_limit: ['webpush'],
         node_offline: ['webpush'],
         health: ['webpush'],
+        digest: ['webpush'],
       },
     });
     expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' });

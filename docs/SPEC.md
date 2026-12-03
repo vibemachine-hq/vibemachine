@@ -530,6 +530,19 @@ thread (messages), created_by, created_at
   2.1.333 → 2.1.334 on pi, steamdeck", event `updates.applied`, no push). Failures — a failed tool update, a failed
   auto-update, format drift, a failed preinstall — stay `health` items. At start the master folds the open per-tool
   (`tool-update:*`) and per-node (`node-updates:*`) health items of older versions into the digest.
+- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day, built by code
+  from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
+  down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
+  conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
+  (open questions, decisions, approvals, owner checks, proposals, blocked/limit/node items by type with links; blocked
+  tasks), system changes (account limits and invalid logins, nodes offline and back, new health items) and the
+  provider spend of the period, as flat markdown with links into the UI. It covers the time since the previous digest
+  (the first: 24 h). Created at `notifications.digest` (owner timezone) once the quiet hours are over; with no digest
+  time, or one inside the quiet hours, when they end; neither a digest time nor quiet hours = none. A master that was
+  down at that minute catches up later the same day; one per local day (`dedup_key` `digest:<YYYY-MM-DD>`). Nothing
+  happened = no item (open items alone are not news). Low urgency, not blocking, option `read` (the default); it
+  resolves itself after 24 h (`auto_resolve_at`; resolved, not expired) and a new digest resolves the previous unread
+  one. `notifications.digest_inbox: false` turns it off (only the push digest of task 87 remains).
 - **Update packages** (task VM-489): one owner action per node (node page, Nodes list per node and "all nodes"; `POST
   /nodes/:id/packages/update`, `POST /nodes/packages/update`, `vibem node update-packages`) — a `packages_update` job
   that runs the `tool_update` step with `apply` (catalog tools to their latest versions, smoke-tested, previous kept,
@@ -1096,7 +1109,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -1927,7 +1940,10 @@ event's `data.placement`.
   `notifications.urgent_bypass_quiet` is on. A one-minute tick sends the held ones as **one** push ("While you were
   away: N notifications", first four titles, link to the inbox) once the quiet hours are over and the
   `notifications.digest` time of the day has come; with no digest time, or a digest time inside the quiet hours, it
-  goes when they end.
+  goes when they end. With the morning digest item (task VM-200, §4.5) that push is the item's announcement: it links
+  to `/inbox?item=<id>` instead of the inbox list and goes to every channel that `notifications.routes.digest` (default
+  `[webpush]`) or a held kind's route names; with nothing held the item is announced by its own title (route `digest`).
+  The tick creates the item first, so the same held notifications never go out twice.
   *Telegram (task 88):* the owner's own bot (`notifications.telegram {bot_token_secret, chat_id}`, links via `notifications.ui_url`, channel
   `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
   with one inline button per option and an "Open in VibeMachine" link (`notifications.ui_url`); the master long-polls `getUpdates`
@@ -3057,8 +3073,12 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   browsers keep `http://<host>:3100` and nodes use `https://<host>:3100`. Join tokens carry the CA fingerprint;
   `vibem-node join --ca-sha256` fetches `GET /nodes/ca`, checks the fingerprint (no trust on first sight) and from
   then on trusts only that CA (host names are not checked — the CA is the master's own). A node channel over that TLS
-  is secure, so secrets need no opt-in. Run sessions keep reaching the master's API over plain HTTP on the same port
-  (their CLI does not know the private CA). Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
+  is secure, so secrets need no opt-in. Run sessions reach the master's API over that TLS too (task
+  VM-34): `VIBEM_API` is the node's https master URL, the CA goes into the session as a file
+  (`/tmp/vibem-master-ca.pem`, `VIBEM_CA_FILE`, `NODE_EXTRA_CA_CERTS`) and the vibem CLI (also as MCP server) pins it
+  without checking the host name, like the node — so an address outside the certificate (the egress sidecar's TCP
+  forward on restricted networks) works. The git read proxy stays on the plain port (git cannot pin a CA without the
+  host-name check); `VIBEM_RUN_MASTER_URL` (often plain http) still overrides the session URL, without a CA. Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
   turns the internal TLS off. The node keeps the values in memory and redacts them from the run's
   spool before anything is written. Into the container they never go as Docker `Env` (kept in the container config on
   the node disk until removal; task 252): the docker runtime sets only `VIBEM_SECRETS_STDIN=1` and writes them as the
@@ -3331,9 +3351,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   and/or all of the labels), so new matching tasks join it. Opening or changing a lane is refused (409, `details.reason`)
   when lanes are off (`lanes_disabled`), the owner-set number of open lanes is reached (`lane_limit`), a task is in
   another open lane or owned paths overlap (`lane_overlap`), or an unfinished task depends on one of another lane
-  (`lane_dependency`); a set without open tasks or an unknown/finished task is 400. Path overlap is conservative: two
-  globs overlap when one's fixed directory part contains the other's (`src/a/**` and `src/b/**` are disjoint,
-  `*.md` overlaps everything). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
+  (`lane_dependency`); a set without open tasks or an unknown/finished task is 400. Path overlap is conservative and compared
+  segment by segment (task VM-300): `**` overlaps everything below it; a literal segment meets a wildcard one only when
+  it matches (`SearchPage.tsx` vs `NodesPage*` disjoint), two wildcard segments when their literal prefixes are
+  compatible (`N*` vs `Nodes*` overlap, `Usage*` vs `Nodes*` not); a glob that ends first overlaps what lies below it
+  (`src/a/**` and `src/b/**` are disjoint, `src/**` and `src/a/*.ts` overlap, `*.md` only overlaps root `.md` files). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
   Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
   A lane's task set includes the subtasks of its tasks, recursively — also subtasks filed after it opened (VM-505: a
   parent with open subtasks is a container, so its subtasks are the lane's real work; before, they fell to the main
@@ -3541,7 +3563,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 
 **A run's own test machine (task VM-535, §17.43).** A run can provision the test machine it created itself, without the
 owner and without a provisioning agent: `POST /runs/:id/test-machines/:tm/bootstrap` gives it a provision token bound
-to that run and machine (the probe registered with it shows `test_machine {run_id, id}`); the run's token may start a
+to that run and machine (the probe registered with it shows `test_machine {run_id, id}`, and the run's
+`GET /runs/:id/test-machines` shows its id as `probe_id`, task VM-554 — run tokens cannot list probes); the run's token may start a
 session only on such a probe of its own (`POST /provisions {probe_id}`, any other probe 404; no agent is started) and
 approves the plan itself, every step including the dangerous ones (`approved_by` = `"<run> (test machine)"`). No owner
 inbox item is raised (plan approval, joined node), the after-join work skips the node recipe, and the join token's

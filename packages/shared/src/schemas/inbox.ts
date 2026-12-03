@@ -38,6 +38,12 @@ export const INBOX_TYPES = [
    * problem: failures stay `health`.
    */
   'update',
+  /**
+   * The morning digest (task VM-200): built by code once a day at `notifications.digest` (or when the quiet hours end)
+   * from what happened since the previous one; low urgency, one option `read` (the default), resolves itself after 24 h
+   * or when the next digest arrives.
+   */
+  'digest',
 ] as const;
 export const InboxType = named('InboxType', z.enum(INBOX_TYPES));
 export type InboxType = z.infer<typeof InboxType>;

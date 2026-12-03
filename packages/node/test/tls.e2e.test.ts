@@ -15,6 +15,7 @@ import { Redactor } from '../../master/src/redact.js';
 import { NodeTls } from '../../master/src/tls/node-tls.js';
 import { memoryDb } from '../../master/test/db.js';
 import { listenOnTestPort } from '../../master/test/ports.js';
+import { pinnedFetch } from '../../cli/src/http.js';
 import { NodeAgent, nodeHello, nodeMain, pinnedWebSocketFactory, runMasterUrl } from '../src/index.js';
 
 /** A local IPv4 address that is not loopback, Docker's bridge first. */
@@ -94,8 +95,11 @@ describe.skipIf(!address)('node channel over the internal TLS (task 260)', () =>
       ca: string;
     };
     expect(cfg).toMatchObject({ master, ca: tls.ca().pem });
-    // Runs reach the master on the same port over plain HTTP (their CLI does not know the private CA).
-    expect(runMasterUrl(cfg)).toBe(master.replace('https:', 'http:'));
+    // Runs reach the master over TLS too (VM-34): the session's vibem CLI pins the CA it gets as VIBEM_CA_FILE.
+    expect(runMasterUrl(cfg)).toBe(master);
+    const health = await pinnedFetch(cfg.ca)(`${master}/api/v1/health`, { method: 'GET', headers: {} });
+    expect(health.status).toBe(200);
+    // A name outside the certificate works too (pinned CA, no host-name check): packages/cli/src/http-tls.test.ts.
 
     const agent = new NodeAgent({
       master: cfg.master,

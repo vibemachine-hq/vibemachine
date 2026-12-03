@@ -1,10 +1,25 @@
 {
   "_comment": "Which e2e tests a web change affects (task VM-212, scripts/e2e-select.mjs). Each rule: changed paths (exact file or dir prefix ending in /) -> Playwright --grep regex over the test titles. A web file that matches no rule, and any shared UI / infra file, runs the full suite (fail safe).",
-  "specs": ["e2e/setup.spec.ts", "e2e/setup-git.spec.ts", "e2e/inline-secrets.spec.ts", "e2e/switchers.spec.ts"],
+  "specs": [
+    "e2e/setup.spec.ts",
+    "e2e/setup-git.spec.ts",
+    "e2e/inline-secrets.spec.ts",
+    "e2e/switchers.spec.ts",
+    "e2e/pwa.spec.ts"
+  ],
   "rules": [
     {
       "paths": ["packages/web/src/lib/update.ts", "packages/web/vite.config.ts", "packages/web/public/sw.js"],
       "grep": "self-update"
+    },
+    {
+      "paths": [
+        "packages/web/public/sw.js",
+        "packages/web/public/manifest.webmanifest",
+        "packages/web/public/icons/",
+        "packages/web/src/lib/pwa.ts"
+      ],
+      "grep": "PWA"
     },
     {
       "paths": [

@@ -38,6 +38,11 @@ export interface RunNetworkInput {
   provider: Provider;
   /** Master API base URL the run uses (`VIBEM_API`). */
   masterUrl?: string;
+  /**
+   * The run's clients pin the master's internal CA (task VM-34: `VIBEM_CA_FILE`, no host-name check), so an https
+   * master can be reached through the sidecar's TCP forward like a plain-HTTP one.
+   */
+  masterCaPinned?: boolean;
   /** Git provider base URLs (clone/fetch inside the run). */
   gitUrls?: readonly string[];
   /**
@@ -95,10 +100,12 @@ export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
   const forwards: { port: number; target: string }[] = [];
   if (input.masterUrl) {
     const u = new URL(input.masterUrl);
-    if (u.protocol === 'http:') {
-      // A TCP forward works for every client (the vibem CLI does not use a proxy); TLS would break on the host name.
-      forwards.push({ port: EGRESS_MASTER_PORT, target: `${u.hostname}:${u.port || '80'}` });
-      env.VIBEM_API = `http://${host}:${EGRESS_MASTER_PORT}${u.pathname.replace(/\/$/, '')}`;
+    if (u.protocol === 'http:' || input.masterCaPinned) {
+      // A TCP forward works for every client (the vibem CLI does not use a proxy); TLS only with the pinned internal
+      // CA (task VM-34), since the sidecar's name is not in the master's certificate.
+      const tls = u.protocol === 'https:';
+      forwards.push({ port: EGRESS_MASTER_PORT, target: `${u.hostname}:${u.port || (tls ? '443' : '80')}` });
+      env.VIBEM_API = `${tls ? 'https' : 'http'}://${host}:${EGRESS_MASTER_PORT}${u.pathname.replace(/\/$/, '')}`;
     } else {
       allow.add(u.hostname.toLowerCase());
     }
