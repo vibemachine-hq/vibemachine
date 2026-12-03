@@ -1128,6 +1128,7 @@ export async function buildApp({
         store: transcriptStore,
         ...(bus ? { events: bus } : {}),
         redact: (text) => redactor.redactString(text),
+        health: new HealthItems({ repos: db.repos, ...(bus ? { events: bus } : {}), now }),
         log: (msg, data) => app.log.warn(data ?? {}, msg),
       })
     : undefined;

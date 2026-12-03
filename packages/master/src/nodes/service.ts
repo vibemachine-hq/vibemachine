@@ -127,6 +127,7 @@ import { withEnv, withMount, withoutEnv, withoutMount } from './mounts.js';
 
 /** Nodes that report their mount sources (`mounts.watch`, task VM-226). */
 const MOUNTS_WATCH_PROTOCOL = 32;
+import { HealthItems } from '../inbox/health.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
 
@@ -140,7 +141,7 @@ export interface NodeSocket {
 
 export interface NodeServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> & Partial<Pick<Repositories, 'events'>>;
+    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> & Partial<Pick<Repositories, 'events' | 'inbox'>>;
   };
   tokens: TokenService;
   events?: EventBus;
@@ -2200,6 +2201,7 @@ export class NodeService {
         this.onMessage(nodeId, conn, data);
       } catch (err) {
         this.opts.onError?.(err);
+        this.reportChannelError(nodeId, err);
         socket.close(NODE_WS_CLOSE.badMessage, 'internal error');
       }
     });
@@ -2215,6 +2217,37 @@ export class NodeService {
       conn.tunnel.closeAll();
       if (this.connections.get(nodeId) === conn) this.connections.delete(nodeId);
     });
+  }
+
+  /**
+   * One health item per node and episode when a node message fails inside the master (VM-630): the channel closes and
+   * the node reconnects and replays, so a message that fails every time would otherwise only show as a node that keeps
+   * dropping. The open item absorbs the repeats.
+   */
+  private reportChannelError(nodeId: string, err: unknown): void {
+    const inbox = this.repos.inbox;
+    if (!inbox) return;
+    try {
+      const node = this.repos.nodes.get(nodeId);
+      new HealthItems({
+        repos: { inbox },
+        ...(this.opts.events ? { events: this.opts.events } : {}),
+        now: this.now,
+      }).raise({
+        key: `node-channel-error:${nodeId}`,
+        title: `Node ${node?.name ?? nodeId}: the master closed its channel after an internal error`,
+        context:
+          `Handling a message of node ${node?.name ?? nodeId} failed on the master (${String((err as Error)?.message ?? err).slice(0, 500)}), ` +
+          'so the master closed the node channel (4400 internal error). If the node keeps reconnecting with the same ' +
+          'message, it keeps dropping and its runs suffer: check the master log ("node channel error") and report it ' +
+          'as a bug.',
+        urgency: 'urgent',
+        node_id: nodeId,
+        oneShot: true,
+      });
+    } catch {
+      // reporting must not hide the original error
+    }
   }
 
   private onMessage(nodeId: string, conn: Connection, data: unknown): void {
@@ -2256,9 +2289,17 @@ export class NodeService {
     }
     if (msg.type === 'run.event') {
       const entries = msg.entries;
-      const seq = this.opts.transcripts
-        ? this.opts.transcripts.ingest(nodeId, msg.run_id, entries)
-        : Math.max(...entries.map((e) => e.seq));
+      let seq: number;
+      try {
+        seq = this.opts.transcripts
+          ? this.opts.transcripts.ingest(nodeId, msg.run_id, entries)
+          : Math.max(...entries.map((e) => e.seq));
+      } catch (err) {
+        // A batch the master cannot store must not close the channel (VM-630): the node would reconnect and replay the
+        // same entries forever, and every drop ended its runs as lost. Reported, acknowledged and dropped.
+        this.opts.onError?.(err);
+        seq = Math.max(0, ...entries.map((e) => e.seq));
+      }
       this.send(conn.socket, { type: 'run.ack', run_id: msg.run_id, seq });
       return;
     }

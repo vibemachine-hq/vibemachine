@@ -2487,3 +2487,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cgroup limit; heap in the heartbeat and its problem/health item. Owner request (via controller): the default node
   limit is 512 MB everywhere (compose, the provisioned `docker run`, docs; join commands use the compose file). This
   supersedes VM-551's "256 MB stays". Existing nodes keep their limit until their container is recreated.
+- **2026-12-03 — A poison transcript entry must never take the node channel down (task VM-630).** The master redacted
+  the *serialized JSON* of an entry's events and parsed it back; a secret value next to an escape (`\n` + value, a
+  value splitting `\uXXXX`) broke the JSON, the throw closed the channel (4400), the node replayed the same entry on
+  every reconnect (each second, because a `welcome` reset its backoff) and each reconnect's `hello` ended runs that
+  had finished meanwhile as lost (their queued `run.exit` came after the `hello`). Fixed: redaction walks the strings
+  (raw line + every event string), an entry that still fails is stored as one `error` event and acknowledged, a batch
+  that cannot be stored is acknowledged and dropped (losing a transcript entry beats losing the node), a message
+  failing in the master raises one `health` item per node, the node's backoff resets only after 30 s of stable
+  connection, and `hello`'s `active_runs` include runs whose `run.exit` is still queued. No protocol change.
