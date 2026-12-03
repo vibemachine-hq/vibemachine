@@ -6362,7 +6362,8 @@ test('node detail: a removed node is not asked for again (no 404 after Remove no
 /** The seeded node with a heartbeat of now and without the offline problem (it gets no real heartbeats). */
 const freshNode = (n: Record<string, unknown>): Record<string, unknown> => {
   const hb = n.last_heartbeat as Record<string, unknown> | null | undefined;
-  const status = n.status === 'unreachable' ? 'ready' : n.status;
+  // A stale node keeps an owner cordon as unreachable + cordon_reason (VM-557): fresh, it is cordoned again.
+  const status = n.status === 'unreachable' ? (n.cordon_reason ? 'cordoned' : 'ready') : n.status;
   const problems = (n.problems as { code: string }[] | undefined)?.filter((p) => p.code !== 'unreachable');
   return { ...n, status, problems, last_heartbeat: hb ? { ...hb, at: new Date().toISOString() } : hb };
 };
