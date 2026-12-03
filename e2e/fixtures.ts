@@ -6,7 +6,7 @@
  * with the worker; a worker that restarts after a failure seeds a fresh one. Specs read the worker's master from
  * `VIBEM_E2E_BASE` and its login state from `VIBEM_E2E_STATE`, both set here in the worker process.
  */
-import { test as base } from '@playwright/test';
+import { test as base, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -201,7 +201,91 @@ export async function startSeededMaster(label: string): Promise<SeededMaster> {
   }
 }
 
-export const test = base.extend<object, { seededMaster: SeededMaster }>({
+/** The timeout multiplier of this run (VM-560), set by e2e/playwright.config.ts in the main process. */
+export const LOAD = Math.max(1, Number(process.env.VIBEM_E2E_LOAD) || 1);
+
+/**
+ * Page-side request tracker (VM-560): counts the page's `fetch()` calls until their response arrives and the
+ * `json()`/`text()`/… reads of a response until they finish, so `quiet()` knows when the data a screen asked for has
+ * landed. Streams read with `body.getReader()` (live logs) count only until their headers arrive.
+ */
+const TRACKER = `(() => {
+  if (window.__vmNet) return;
+  const net = { inflight: 0, calm: 0 };
+  window.__vmNet = net;
+  const track = (p) => {
+    net.inflight++;
+    const done = () => { net.inflight--; };
+    p.then(done, done);
+    return p;
+  };
+  const f = window.fetch;
+  window.fetch = function (...a) { return track(f.apply(this, a)); };
+  for (const m of ['json', 'text', 'arrayBuffer', 'blob', 'formData']) {
+    const o = Response.prototype[m];
+    if (o) Response.prototype[m] = function () { return track(o.call(this)); };
+  }
+})();`;
+
+/**
+ * Waits until the page is quiet (VM-560) instead of sleeping a fixed time: no tracked fetch in flight and no finite
+ * animation (drawer, dialog, toast transitions) running, over three animation frames in a row — enough for React to
+ * render what the last response brought. Pages without the tracker (own contexts) only wait for animations. Bounded by
+ * the expect timeout (scaled with the load); a page that never calms down fails with what is still busy.
+ */
+export async function quiet(page: Page, timeout = 8_000 * LOAD): Promise<void> {
+  try {
+    await page.waitForFunction(
+      () => {
+        const w = window as unknown as { __vmNet?: { inflight: number; calm: number }; __vmCalm?: number };
+        const busy =
+          (w.__vmNet?.inflight ?? 0) > 0 ||
+          document.getAnimations().some((a) => {
+            if (a.playState !== 'running') return false;
+            const end = a.effect?.getComputedTiming().endTime;
+            return typeof end === 'number' && Number.isFinite(end) && end <= 5_000;
+          });
+        w.__vmCalm = busy ? 0 : (w.__vmCalm ?? 0) + 1;
+        return w.__vmCalm >= 3;
+      },
+      null,
+      { polling: 'raf', timeout },
+    );
+  } catch (err) {
+    const busy = await page
+      .evaluate(() => ({
+        fetches: (window as unknown as { __vmNet?: { inflight: number } }).__vmNet?.inflight ?? 0,
+        animations: document.getAnimations().filter((a) => a.playState === 'running').length,
+      }))
+      .catch(() => null);
+    throw new Error(`page never got quiet: ${JSON.stringify(busy)}`, { cause: err });
+  }
+}
+
+export const test = base.extend<{ loadScaledTimeouts: void }, { seededMaster: SeededMaster }>({
+  // Every page of the test's context tracks its requests for quiet() (VM-560).
+  context: async ({ context }, use) => {
+    await context.addInitScript(TRACKER);
+    await use(context);
+  },
+  // Route handlers of a test end with it: a handler still waiting for route.fetch() when the page closes would fail
+  // outside any test ("Response has been disposed") and fail the whole run (VM-560).
+  page: async ({ page }, use) => {
+    await use(page);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  },
+  // test.setTimeout() in a spec is a budget for running alone; under load it is stretched like the default (VM-560).
+  loadScaledTimeouts: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright reads the fixture's dependencies from this pattern
+    async ({}, use, testInfo) => {
+      if (LOAD > 1) {
+        const set = testInfo.setTimeout.bind(testInfo);
+        testInfo.setTimeout = (ms: number) => set(ms > 0 ? Math.round(ms * LOAD) : ms);
+      }
+      await use();
+    },
+    { auto: true },
+  ],
   seededMaster: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads the fixture's dependencies from this pattern
     async ({}, use, workerInfo) => {

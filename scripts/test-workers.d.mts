@@ -7,3 +7,7 @@ export function testWorkers(
   env?: Record<string, string | undefined>,
   probe?: { cpus?: number | undefined; available?: number; memory?: number },
 ): { workers: number; source: string };
+export function testCpus(probe?: { cpus?: number | undefined; available?: number }): { cpus: number; source: string };
+export const E2E_PROCS_PER_WORKER: number;
+export const E2E_MAX_LOAD: number;
+export function e2eLoad(workers: number, cpus: number): number;

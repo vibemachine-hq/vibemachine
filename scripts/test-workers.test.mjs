@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cgroupCpus, memoryBytes, testWorkers } from './test-workers.mjs';
+import { cgroupCpus, e2eLoad, memoryBytes, testCpus, testWorkers } from './test-workers.mjs';
 
 const GiB = 1024 ** 3;
 const files = (map) => (path) => {
@@ -55,5 +55,21 @@ describe('cgroup probes', () => {
     expect(memoryBytes(files({ '/sys/fs/cgroup/memory/memory.limit_in_bytes': '9223372036854771712' }), 8 * GiB)).toBe(
       8 * GiB,
     );
+  });
+});
+
+describe('e2e load factor (VM-560)', () => {
+  it('is 1 while the workers leave CPUs free, grows with workers per CPU, capped at 4', () => {
+    expect(e2eLoad(1, 8)).toBe(1);
+    expect(e2eLoad(2, 8)).toBe(1);
+    expect(e2eLoad(4, 8)).toBe(1.5);
+    expect(e2eLoad(8, 8)).toBe(3);
+    expect(e2eLoad(3, 4)).toBe(2.3);
+    expect(e2eLoad(16, 4)).toBe(4);
+    expect(e2eLoad(0, 0)).toBe(3);
+  });
+  it('counts the CPUs like testWorkers', () => {
+    expect(testCpus({ available: 16, cpus: 8 })).toEqual({ cpus: 8, source: 'CPU quota' });
+    expect(testCpus({ available: 4, cpus: undefined })).toEqual({ cpus: 4, source: 'CPUs' });
   });
 });
