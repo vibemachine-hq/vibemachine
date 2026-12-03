@@ -285,6 +285,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   ephemeral `node.heartbeat` event. A sweep every 10 s marks `ready`/`draining` nodes `unreachable` (no heartbeat
   for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. The node reconnects with
   exponential backoff (1 s doubling to 30 s, ±20 % jitter); a newer connection of the same node replaces the older.
+  Liveness (VM-601): the master answers every heartbeat with `heartbeat.ack`; a node that got one on its connection
+  and then hears nothing from the master for 3 heartbeat intervals (at least 30 s) drops the socket and reconnects
+  (a half-open connection otherwise stays open for hours while heartbeats and transcripts queue in it).
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
@@ -315,7 +318,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running.
   **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, peak_mb, limit_mb}` — the agent's
-  RSS and its cgroup (cgroup v2: `memory.current` without inactive file cache, `memory.peak`, `memory.max`; null where
+  RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
+  memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
+  inactive file cache, which counted a master's SQLite pages and logs) —, `memory.peak`, `memory.max`; null where
   unknown or unlimited). At ≥ 80 % of the limit the node shows the problem `agent_memory_high` (warning) and the owner
   gets one `health` item per episode (key `node-agent-memory:<node>`), resolved below 70 %. The node page's System card
   shows the line "Node agent". **Heap (VM-592):** `agent_memory` also carries `heap_used_mb`/`heap_limit_mb` (V8);
@@ -323,7 +328,11 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `--max-old-space-size` from the cgroup limit (limit minus max(¼, 96 MB), at least 64 MB; `VIBEM_HEAP_MB` overrides,
   a value in `NODE_OPTIONS` wins, no limit keeps Node's default) — Node 22 alone never goes below ~259 MB of heap. The
   node container's default limit is 512 MB (`VIBEM_NODE_MEM_LIMIT`, the provisioned `docker run`; was 256 MB);
-  existing node containers keep theirs until recreated.
+  existing node containers keep theirs until recreated. **master+node (VM-600):** the in-process node reports
+  `agent_memory.with_master: true` — its process, heap and cgroup are the master's (master + node agent + children);
+  the problem ("Master + node memory/heap high") and the health item then name the master container and its knob
+  `VIBEM_MEM_LIMIT`, a node container names the node agent and `VIBEM_NODE_MEM_LIMIT`; both show the process's own RSS
+  and heap. The System card line reads "Master + node" there.
 - **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
   minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
   (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and

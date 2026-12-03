@@ -119,6 +119,17 @@ describe('NodeSystemCard (task VM-133)', () => {
     expect(html).toContain('Node agent');
     expect(html).toContain('85 MB RSS · 160 of 256 MB limit (63 %) · peak 230 MB');
     expect(renderToString(<NodeSystemCard node={node({ system })} />)).not.toContain('Node agent');
+    // The in-process node of master+node: the master's process and container (VM-600).
+    const shared = renderToString(
+      <NodeSystemCard
+        node={node({
+          agent_memory: { rss_mb: 300, used_mb: 400, peak_mb: 700, limit_mb: 768, with_master: true },
+          system,
+        })}
+      />,
+    );
+    expect(shared).toContain('Master + node');
+    expect(shared).not.toContain('Node agent');
     expect(agentMemoryText({ rss_mb: 40, used_mb: 50, peak_mb: null, limit_mb: null })).toBe('40 MB RSS · no limit');
     // The V8 heap against its own limit (VM-592).
     expect(

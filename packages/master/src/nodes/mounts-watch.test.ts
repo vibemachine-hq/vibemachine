@@ -66,4 +66,17 @@ describe('mount sources on the node channel (task VM-226)', () => {
     // Protocol 31 nodes (no `mounts.watch`) are no longer accepted since protocol 33 (task VM-275): every connected
     // node speaks it.
   });
+
+  it('every heartbeat is answered with heartbeat.ack, the node channel liveness signal (task VM-601)', () => {
+    const node = mdb.repos.nodes.create({ name: 'deck', arch: 'amd64' });
+    const s = new FakeSocket();
+    svc.attach(node.id, s, { secure: true });
+    s.emit({ type: 'hello', proto: PROTOCOL_VERSION, vibem_version: '0.4.0', arch: 'amd64' });
+    const acks = () => s.sent.filter((m) => m.type === 'heartbeat.ack');
+    expect(acks()).toEqual([]);
+    s.emit({ type: 'heartbeat', heartbeat: { at: new Date().toISOString() } });
+    s.emit({ type: 'heartbeat', heartbeat: { at: new Date().toISOString() } });
+    expect(acks()).toHaveLength(2);
+    expect(typeof acks()[0]!.at).toBe('string');
+  });
 });

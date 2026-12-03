@@ -1961,6 +1961,13 @@ export const NodeErrorMessage = z.object({
 });
 /** The master stored every entry of the run up to `seq` (the node may drop them from its spool). */
 export const NodeRunAckMessage = z.object({ type: z.literal('run.ack'), run_id: Ulid, seq: z.int().min(0) });
+/**
+ * Master → node answer to every `heartbeat` (task VM-601): the node's liveness signal. A node that got one on its
+ * connection and then hears nothing from the master for its liveness timeout closes the socket and reconnects (a
+ * half-open connection stays OPEN for hours otherwise). Additive: older nodes drop it unparsed, a node of an older
+ * master never sees one and keeps no timeout.
+ */
+export const NodeHeartbeatAckMessage = z.object({ type: z.literal('heartbeat.ack'), at: z.string() });
 /** Master → node. */
 export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeFilesMessage,
@@ -1968,6 +1975,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeWelcomeMessage,
   NodeErrorMessage,
   NodeRunAckMessage,
+  NodeHeartbeatAckMessage,
   NodeWatchdogConfigMessage,
   NodeMountsWatchMessage,
   NodeWatchdogAckMessage,

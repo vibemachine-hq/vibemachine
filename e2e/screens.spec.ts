@@ -3578,9 +3578,10 @@ test("node detail: the node agent's own memory — a problem near its limit and 
         severity: 'warning',
         title: 'Node agent memory high — 86 %',
         message:
-          `The node agent uses ${used} MB of its 256 MB memory limit: at the limit the kernel kills it and every run ` +
-          "on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the install script and " +
-          'compose file; see INSTALL-NODE.md) and restart the node when no runs are active.',
+          `The node agent uses ${used} MB of its 256 MB memory limit, file cache excluded (its process: RSS 142 MB): ` +
+          "at the limit the kernel kills it and every run on the node is lost. Raise the node container's memory " +
+          'limit (VIBEM_NODE_MEM_LIMIT, the install script and compose file; see INSTALL-NODE.md) and restart the node ' +
+          'when no runs are active.',
         since: n.last_heartbeat.at,
         fix: null,
       } as never,
@@ -3597,6 +3598,62 @@ test("node detail: the node agent's own memory — a problem near its limit and 
   await expect(page.getByText('142 MB RSS · 221 of 256 MB limit (86 %) · peak 249 MB')).toBeVisible();
   await page.getByText('Node agent', { exact: true }).scrollIntoViewIfNeeded();
   await check(page, w, info, 'node-agent-memory-system');
+  expect(w.problems).toEqual([]);
+});
+
+test('node detail: the in-process node of master+node — the problem names the master container (VM-600)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      status: string;
+      problems?: { code: string }[];
+      last_heartbeat: { at: string; agent_memory?: unknown };
+    };
+    n.status = 'ready';
+    n.last_heartbeat.at = new Date().toISOString();
+    n.last_heartbeat.agent_memory = {
+      rss_mb: 330,
+      used_mb: 640,
+      peak_mb: 760,
+      limit_mb: 768,
+      heap_used_mb: 150,
+      heap_limit_mb: 576,
+      with_master: true,
+    };
+    // What the master derives from it (nodes/problems.ts agentMemoryMessage with with_master).
+    n.problems = [
+      {
+        code: 'agent_memory_high',
+        severity: 'warning',
+        title: 'Master + node memory high — 83 %',
+        message:
+          'The master container (master + node agent, VIBEM_ROLE=master+node) uses 640 MB of its 768 MB memory ' +
+          'limit, file cache excluded (VibeMachine process: RSS 330 MB · heap 150 of 576 MB): at the limit the kernel ' +
+          "kills it, the master restarts and every run on this node is lost. Raise the master container's memory " +
+          "limit (VIBEM_MEM_LIMIT in the master's compose file) and recreate it when no runs are active.",
+        since: n.last_heartbeat.at,
+        fix: null,
+      } as never,
+    ];
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.getByRole('list', { name: 'Problems' });
+  await expect(card.getByRole('listitem').first()).toContainText('Master + node memory high — 83 %');
+  await expect(card.getByRole('listitem').first()).toContainText('VIBEM_MEM_LIMIT');
+  await check(page, w, info, 'node-master-memory-problem');
+  await page.goto(`${base()}/nodes/${id}/system`);
+  await settle(page);
+  await page.getByText('Master + node', { exact: true }).scrollIntoViewIfNeeded();
+  await expect(page.getByText('330 MB RSS · 640 of 768 MB limit (83 %) · peak 760 MB')).toBeVisible();
+  await check(page, w, info, 'node-master-memory-system');
   expect(w.problems).toEqual([]);
 });
 

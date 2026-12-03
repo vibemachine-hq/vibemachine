@@ -121,7 +121,12 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
                   `${typeof hb?.temperature === 'number' ? `${Math.round(hb.temperature)} °C` : '—'}${hb?.throttling && hb.throttling !== '0x0' ? ` · throttling ${hb.throttling}` : ''}`,
                 )}
               </Field>
-              {hb?.agent_memory ? <Field label="Node agent">{mono(agentMemoryText(hb.agent_memory))}</Field> : null}
+              {hb?.agent_memory ? (
+                // The in-process node of master+node shares the master's process and container (task VM-600).
+                <Field label={hb.agent_memory.with_master ? 'Master + node' : 'Node agent'}>
+                  {mono(agentMemoryText(hb.agent_memory))}
+                </Field>
+              ) : null}
             </Group>
             <Group title="Disks">
               {sys.mounts.length === 0 ? (

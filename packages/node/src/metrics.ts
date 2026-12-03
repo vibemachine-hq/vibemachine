@@ -84,6 +84,11 @@ export interface MetricsOptions {
   /** System facts (task VM-133), collected in the background at most every `systemEveryMs` (default 60 s). */
   system?: () => Promise<NodeSystemInfo>;
   systemEveryMs?: number;
+  /**
+   * The agent runs inside the master's process and container (`VIBEM_ROLE=master+node`, task VM-600): its memory is
+   * reported with `with_master`, so the master words the warning for the shared container.
+   */
+  withMaster?: boolean;
   now?: () => number;
 }
 
@@ -208,8 +213,8 @@ export class MetricsCollector {
   }
 
   /**
-   * The node agent's own memory (task VM-551): RSS of this process and its cgroup's use without inactive file cache
-   * (what the OOM killer weighs), peak and limit. A node killed for memory leaves no log: this tells beforehand.
+   * The node agent's own memory (task VM-551): RSS of this process, its cgroup's use the kernel cannot reclaim (see
+   * {@link unreclaimableBytes}), peak and limit. A node killed for memory leaves no log: this tells beforehand.
    */
   private async agentMemory(): Promise<NonNullable<NodeHeartbeat['agent_memory']>> {
     const rss = this.probe.rss ? this.probe.rss() : process.memoryUsage().rss;
@@ -229,15 +234,15 @@ export class MetricsCollector {
       num('memory.max'),
       this.probe.readFile(`${CGROUP}/memory.stat`).catch(() => ''),
     ]);
-    const inactive = Number(/^inactive_file (\d+)$/m.exec(stat)?.[1] ?? 0);
     const mb = (b: number | null) => (b === null ? null : Math.round(b / MB));
     return {
       rss_mb: Math.round(rss / MB),
       heap_used_mb: Math.round(heap.used / MB),
       heap_limit_mb: Math.round(heap.limit / MB),
-      used_mb: current === null ? null : mb(Math.max(0, current - inactive)),
+      used_mb: mb(unreclaimableBytes(current, stat)),
       peak_mb: mb(peak),
       limit_mb: mb(max),
+      ...(this.opts.withMaster ? { with_master: true } : {}),
     };
   }
 
@@ -477,6 +482,33 @@ export class MetricsCollector {
 /** One heartbeat with a fresh collector (CPU from the load average): the `join` hello and simple callers. */
 export async function basicHeartbeat(root = '/'): Promise<NodeHeartbeat> {
   return new MetricsCollector({ root }).collect();
+}
+
+/**
+ * What a cgroup v2 uses that the kernel cannot reclaim (task VM-600): anonymous memory, shmem/tmpfs, unreclaimable
+ * kernel memory (stacks, page tables, percpu, vmalloc, unreclaimable slab) and socket buffers, from `memory.stat`.
+ * File cache — active and inactive — is left out: the kernel drops it before it kills anything (SQLite pages and logs
+ * of a master+node container kept raising the warning as `memory.current - inactive_file`). Without the `anon` key
+ * (old kernels) `memory.current` minus both file LRUs; null without `memory.current`.
+ */
+export function unreclaimableBytes(current: number | null, stat: string): number | null {
+  const v: Record<string, number> = {};
+  for (const m of stat.matchAll(/^(\w+) (\d+)$/gm)) v[m[1]!] = Number(m[2]);
+  const n = (k: string) => v[k] ?? 0;
+  if (v.anon === undefined) {
+    return current === null ? null : Math.max(0, current - n('active_file') - n('inactive_file'));
+  }
+  const kernel =
+    v.kernel !== undefined
+      ? Math.max(0, v.kernel - n('slab_reclaimable'))
+      : n('kernel_stack') +
+        n('pagetables') +
+        n('sec_pagetables') +
+        n('percpu') +
+        n('vmalloc') +
+        n('slab_unreclaimable');
+  const used = n('anon') + n('shmem') + kernel + n('sock');
+  return current === null ? used : Math.min(used, current);
 }
 
 /** Used heap and the heap limit of this process (task VM-592). */
