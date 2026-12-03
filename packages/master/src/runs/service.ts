@@ -52,12 +52,13 @@ import type { ModeChoice } from './mode.js';
 import { sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
-import { pickDevices, pickGpus, requiredDevices, runGpuRequest } from '../nodes/devices.js';
+import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
 import { requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
 import {
   resolveRunResources,
+  requestShare,
   resourceRefusal,
   resourceShortfall,
   runResources,
@@ -1839,6 +1840,8 @@ export class RunService {
         active,
         ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
         resourceRefusal: (node, list) => resourceRefusal(node, wanted, list, overcommit),
+        fitShare: (node, list) => requestShare(node, resolveRunResources(node, wanted), list),
+        ...(gpu ? {} : { spareGpus: (node: Node) => spareGpus(repos.devices?.list(node.id) ?? []) }),
         ...(accounts
           ? { account: (node: Node) => accounts.select({ provider, projectId: project.id, nodeId: node.id }) ?? null }
           : {}),

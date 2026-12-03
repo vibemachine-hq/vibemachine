@@ -1703,6 +1703,168 @@ test('node detail: resource history charts CPU, memory and disk over a range (VM
   expect(w.problems).toEqual([]);
 });
 
+test('node resources: allocatable edits round-trip; the GPU expose switch changes schedulability (VM-19)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  await page.goto(`${base()}/nodes/${id}/resources`);
+  await settle(page);
+  const cpu = page.getByLabel('CPU allocatable (CPU)');
+  await cpu.fill('abc');
+  await expect(page.getByTestId('resources-save-bar')).toContainText('abc is not a number');
+  await expect(page.getByRole('button', { name: 'Save 1' })).toBeDisabled();
+  await check(page, w, info, 'node-resources-invalid');
+  await cpu.fill('1.5');
+  await page.getByLabel('Memory per-run max (MB)').fill('3072');
+  await expect(page.getByTestId('resources-save-bar')).toContainText('2 changes');
+  await check(page, w, info, 'node-resources-edited');
+  await page.getByRole('button', { name: 'Save 2' }).click();
+  await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
+  let after = await api<{
+    resources: { allocatable?: { cpus?: number }; limits_per_run_max?: { memory_mb?: number } };
+    effective_resources: { allocatable: { cpus: number } };
+  }>(page, `/nodes/${id}`);
+  expect(after.resources.allocatable?.cpus).toBe(1.5);
+  expect(after.resources.limits_per_run_max?.memory_mb).toBe(3072);
+  expect(after.effective_resources.allocatable.cpus).toBe(1.5);
+  await expect(cpu).toHaveValue('1.5');
+  // Empty = back to the detected default.
+  await cpu.fill('');
+  await page.getByLabel('Memory per-run max (MB)').fill('');
+  await page.getByRole('button', { name: 'Save 2' }).click();
+  await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
+  after = await api(page, `/nodes/${id}`);
+  expect(after.resources.allocatable?.cpus).toBeUndefined();
+  expect(after.resources.limits_per_run_max?.memory_mb).toBeUndefined();
+
+  // GPUs: the seeded GPU is not exposed; exposing it moves it on to the next blocker (no nvidia runtime here).
+  const gpus = page.getByRole('list', { name: 'GPUs' });
+  await expect(gpus.getByText('not exposed').first()).toBeVisible();
+  await check(page, w, info, 'node-resources-gpus');
+  const toggle = gpus.getByRole('switch', { name: 'Expose NVIDIA GeForce RTX 4060 Ti' });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(gpus.getByText('unusable here')).toBeVisible();
+  const devices = await api<{ items: { id: string; kind: string; expose: boolean }[] }>(page, `/nodes/${id}/devices`);
+  const gpu = devices.items.find((d) => d.kind === 'gpu')!;
+  expect(gpu.expose).toBe(true);
+  await check(page, w, info, 'node-resources-gpu-exposed');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  const reset = await page.request.patch(`${base()}/api/v1/nodes/${id}/devices/${gpu.id}`, { data: { expose: false } });
+  expect(reset.ok()).toBe(true);
+  expect(w.problems).toEqual([]);
+});
+
+test('node update packages (VM-489): the button, the steps dialog, the running job and the result card; all nodes', async ({
+  page,
+}, info) => {
+  // Polls the job list until the result appears: give it room on a busy master.
+  test.setTimeout(60_000);
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  // The seeded node has no live agent: the job API is played back here, the request is checked.
+  const result = {
+    node_id: id,
+    node_name: 'pi5-master',
+    tools: {
+      ran: true,
+      updated: [{ name: 'claude', from: '2.1.333', to: '2.1.334' }],
+      failed: [{ name: 'codex', latest: '0.180.0', error: 'smoke test failed: «вихід» не збігся' }],
+      up_to_date: ['playwright', 'lighthouse'],
+      skipped: [],
+      error: null,
+    },
+    nix: {
+      ran: true,
+      revision: 'a'.repeat(40),
+      installed: ['jq', 'ripgrep'],
+      removed: [],
+      failed: [],
+      nothing: false,
+      error: null,
+    },
+    os: { pending: 12, security: 3, packages: [], reboot_required: true },
+  };
+  const now = new Date().toISOString();
+  const job = (status: string, extra: object = {}) => ({
+    id: '01JJ0B00000000000000000001',
+    version: 1,
+    kind: 'packages_update',
+    scope: 'node',
+    project_id: null,
+    node_id: id,
+    runs_on: 'master',
+    key: null,
+    params: { node_id: id, tools: true, nix: false },
+    status,
+    progress: { percent: 40, message: 'tools: codex' },
+    attempts: 1,
+    max_attempts: 1,
+    next_attempt_at: null,
+    result: null,
+    error: null,
+    created_by: 'owner',
+    created_at: now,
+    updated_at: now,
+    started_at: now,
+    ended_at: null,
+    ...extra,
+  });
+  let current: object | null = null;
+  let posted: unknown = null;
+  await page.route(/\/api\/v1\/jobs(\?.*)?$/, async (r) => {
+    if (!r.request().url().includes('packages_update')) return r.fallback();
+    await r.fulfill({ json: { items: current ? [current] : [], next_cursor: null } });
+  });
+  await page.route(`**/api/v1/nodes/${id}/packages/update`, async (r) => {
+    posted = r.request().postDataJSON();
+    current = job('running');
+    await r.fulfill({ status: 202, json: { job_id: '01JJ0B00000000000000000001', job: current } });
+  });
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Packages', exact: true }) });
+  await expect(card.getByText('in one go')).toBeVisible();
+  await card.getByRole('button', { name: 'Update packages…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('OS packages are not touched')).toBeVisible();
+  await dialog.getByLabel(/Nix packages/).uncheck();
+  await check(page, w, info, 'node-packages-dialog');
+  await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posted).toEqual({ tools: true, nix: false });
+  await expect(card.getByTestId('packages-running')).toContainText('Updating… 40 %');
+  await expect(card.getByRole('button', { name: 'Update packages…' })).toBeDisabled();
+  await check(page, w, info, 'node-packages-running');
+  current = job('succeeded', { result, ended_at: new Date().toISOString(), progress: { percent: 100, message: '' } });
+  await expect(card.getByTestId('packages-result')).toBeVisible({ timeout: 10_000 });
+  await expect(card.getByText('claude 2.1.333 → 2.1.334')).toBeVisible();
+  await expect(card.getByText(/codex 0.180.0: smoke test failed/)).toBeVisible();
+  await expect(card.getByText('done with failures')).toBeVisible();
+  await expect(card.getByText(/12 OS updates pending \(3 security\), reboot required/)).toBeVisible();
+  await check(page, w, info, 'node-packages-result');
+
+  // Nodes list: all nodes at once.
+  let all: unknown = null;
+  await page.route('**/api/v1/nodes/packages/update', async (r) => {
+    all = r.request().postDataJSON();
+    await r.fulfill({ status: 202, json: { jobs: [job('queued')] } });
+  });
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Update packages…' }).click();
+  await expect(page.getByRole('dialog').getByText('Every connected ready node')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Update', exact: true }).click();
+  expect(all).toEqual({ tools: true, nix: true });
+  await expect(page.getByRole('status').filter({ hasText: 'Updating packages on 1 node' })).toBeVisible();
+  await check(page, w, info, 'nodes-update-packages-queued');
+  expect(w.problems).toEqual([]);
+});
+
 test('nodes: the run slot summary counts like the Dashboard KPI, controller sessions apart (VM-358)', async ({
   page,
 }, info) => {
@@ -4599,8 +4761,7 @@ test('nodes: the main problem in the list, every problem on the node page (VM-46
     code: 'unreachable',
     severity: 'error',
     title: 'Offline — no heartbeat',
-    message:
-      'No heartbeat since 2026-12-01T22:10:00.000Z: new runs go to other nodes; check the machine and the node service.',
+    message: 'It stopped sending heartbeats: new runs go to other nodes; check the machine and the node service.',
     since: '2026-12-01T22:10:00.000Z',
     fix: null,
   };

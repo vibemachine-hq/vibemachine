@@ -8,6 +8,7 @@ import type {
   NodeLogs,
   NodeImagesStatus,
   NodeSystemInfo,
+  PackagesUpdateResult,
   RegistryUsage,
 } from '@vibem/shared';
 import {
@@ -149,6 +150,80 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
     }
     await sleep(500);
   }
+}
+
+/** `vibem node update-packages` lines (task VM-489): what each step did and the OS updates still pending. */
+export function packagesUpdateLines(r: PackagesUpdateResult): string[] {
+  const out: string[] = [`${r.node_name}:`];
+  if (r.tools.ran) {
+    if (r.tools.error) out.push(`  tools: ${oneLine(r.tools.error, 300)}`);
+    for (const t of r.tools.updated) out.push(`  ✓ ${t.name} ${t.from ?? 'none'} → ${t.to}`);
+    for (const t of r.tools.failed)
+      out.push(`  ✗ ${t.name}${t.latest ? ` ${t.latest}` : ''}: ${oneLine(t.error, 200)}`);
+    if (r.tools.up_to_date.length) out.push(`  up to date: ${r.tools.up_to_date.join(', ')}`);
+  }
+  if (r.nix.ran) {
+    if (r.nix.error) out.push(`  nix: ${oneLine(r.nix.error, 300)}`);
+    else if (r.nix.nothing) out.push('  nix: no packages wanted');
+    else {
+      out.push(
+        `  nix${r.nix.revision ? ` @ ${r.nix.revision.slice(0, 12)}` : ''}: ${r.nix.installed.length ? `installed ${r.nix.installed.join(', ')}` : 'up to date'}${r.nix.removed.length ? `; removed ${r.nix.removed.join(', ')}` : ''}`,
+      );
+      for (const f of r.nix.failed) out.push(`  ✗ nix ${f.attr}: ${oneLine(f.error, 200)}`);
+    }
+  }
+  return out;
+}
+
+/** The OS updates a node reports (task VM-489): listed only; applying them goes through an approved plan. */
+export function osUpdateLines(r: Pick<PackagesUpdateResult, 'node_name' | 'os'>): string[] {
+  if (r.os.pending === null) return [`  OS: ${r.node_name} has not reported pending OS updates yet`];
+  if (r.os.pending === 0) return ['  OS: no updates pending'];
+  return [
+    `  OS: ${r.os.pending} update(s) pending (${r.os.security} security)${r.os.reboot_required ? ', reboot required' : ''}`,
+    ...r.os.packages.slice(0, 50).map((p) => `    ${p}`),
+    `    apply them as an approved plan: vibem node update ${r.node_name} --reason … --downtime … --step "<title>=<command>"`,
+  ];
+}
+
+/** Follow the packages_update jobs until they end; print each result. */
+async function followPackageJobs(ctx: Context, ids: string[], timeoutS: number, os: boolean): Promise<number> {
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const deadline = now() + timeoutS * 1000;
+  const pending = new Set(ids);
+  const done: Awaited<ReturnType<typeof getJob>>[] = [];
+  async function getJob(id: string) {
+    return ctx.call('getJob', { params: { id } });
+  }
+  while (pending.size) {
+    for (const id of [...pending]) {
+      const job = await getJob(id);
+      if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
+        pending.delete(id);
+        done.push(job);
+      }
+    }
+    if (!pending.size) break;
+    if (now() >= deadline) {
+      ctx.io.err(`vibem: still running: ${[...pending].join(', ')} (vibem job show <id>)`);
+      return 1;
+    }
+    await sleep(1000);
+  }
+  let failed = false;
+  ctx.print(done, () =>
+    done.flatMap((job) => {
+      const r = job.result as PackagesUpdateResult | null;
+      if (job.status !== 'succeeded' || !r) {
+        failed = true;
+        return [`${job.node_id ?? job.id}: ${job.status}${job.error ? `: ${oneLine(job.error, 300)}` : ''}`];
+      }
+      if (r.tools.failed.length || r.nix.failed.length || r.tools.error || r.nix.error) failed = true;
+      return [...packagesUpdateLines(r), ...(os ? osUpdateLines(r) : [])];
+    }),
+  );
+  return failed ? 1 : 0;
 }
 
 /** `vibem registry usage` lines (task VM-317): one per project, then the total and the last cleanup. */
@@ -675,6 +750,48 @@ export const nodeCommands: Command[] = [
           : 'probe NOT removed — check Nodes → Machines',
       ]);
       return res.ok ? 0 : 1;
+    },
+  },
+  {
+    path: ['node', 'update-packages'],
+    summary:
+      'update packages on a node or every node (task VM-489): catalog tools to their latest versions (smoke-tested) ' +
+      'and the Nix profiles converged to the cluster revision; --os lists pending OS updates (applied only as an ' +
+      'approved plan, vibem node update --step)',
+    args: [{ name: 'node' }],
+    options: {
+      all: { type: 'boolean', description: 'every connected ready node' },
+      tools: { type: 'boolean', description: 'only the tools (default: tools and Nix)' },
+      nix: { type: 'boolean', description: 'only the Nix packages (default: tools and Nix)' },
+      os: { type: 'boolean', description: 'with --wait: also list the OS updates the node reports pending' },
+      wait: { type: 'boolean', short: 'w', description: 'follow the jobs and print what they did' },
+      timeout: { type: 'string', value: '<s>', description: 'with --wait: give up after this long (default 1800)' },
+    },
+    async run(ctx) {
+      const node = ctx.arg('node') as string | undefined;
+      if (!node === !ctx.flag('all')) throw new UsageError('give a node or --all', ctx.command);
+      const timeout = ctx.int('timeout', { min: 10, max: 4 * 3600 });
+      if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
+      if (ctx.flag('os') && !ctx.flag('wait')) throw new UsageError('--os needs --wait', ctx.command);
+      const only = ctx.flag('tools') || ctx.flag('nix');
+      const body = { tools: !only || ctx.flag('tools'), nix: !only || ctx.flag('nix') };
+      const jobs = node
+        ? [(await ctx.call('updateNodePackages', { params: { id: node }, body })).job]
+        : (await ctx.call('updateAllNodePackages', { body })).jobs;
+      if (!ctx.flag('wait')) {
+        ctx.print(jobs, () =>
+          jobs.map(
+            (j) => `${j.id}  queued ${j.kind} on ${j.node_id ?? '?'} (vibem job show ${j.id}; --wait to follow)`,
+          ),
+        );
+        return;
+      }
+      return followPackageJobs(
+        ctx,
+        jobs.map((j) => j.id),
+        timeout ?? 1800,
+        ctx.flag('os'),
+      );
     },
   },
   {

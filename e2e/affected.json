@@ -30,6 +30,7 @@
         "packages/web/src/pages/NodeImageCard.tsx",
         "packages/web/src/pages/NodeUpdateCard.tsx",
         "packages/web/src/pages/NodeDeployTargetsCard.tsx",
+        "packages/web/src/pages/NodePackagesCard.tsx",
         "packages/web/src/pages/JoinTokensCard.tsx"
       ],
       "grep": "node"

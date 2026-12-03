@@ -74,6 +74,8 @@ describe('nodeProblems (task VM-469)', () => {
       title: 'Offline — no heartbeat',
       since: '2026-12-02T11:00:00.000Z',
     });
+    // The time is `since` (shown as "since 2 min ago"); the message has no raw timestamp (VM-485).
+    expect(nodeProblems(stale, { now: NOW })[0]!.message).not.toMatch(/\d{4}-\d\d-\d\dT/);
     expect(nodeProblems(node({ hb: null }), { now: NOW })[0]).toMatchObject({ title: 'Never connected', since: null });
     const many = node({
       status: 'cordoned',

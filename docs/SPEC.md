@@ -488,6 +488,14 @@ thread (messages), created_by, created_at
   2.1.333 → 2.1.334 on pi, steamdeck", event `updates.applied`, no push). Failures — a failed tool update, a failed
   auto-update, format drift, a failed preinstall — stay `health` items. At start the master folds the open per-tool
   (`tool-update:*`) and per-node (`node-updates:*`) health items of older versions into the digest.
+- **Update packages** (task VM-489): one owner action per node (node page, Nodes list per node and "all nodes"; `POST
+  /nodes/:id/packages/update`, `POST /nodes/packages/update`, `vibem node update-packages`) — a `packages_update` job
+  that runs the `tool_update` step with `apply` (catalog tools to their latest versions, smoke-tested, previous kept,
+  `manual` tools stay) and the `package_sync` step (Nix profiles converged to the cluster revision). Running sessions
+  keep their versions, so nothing waits for runs. OS packages are only listed (what the node reports pending); applying
+  them is the approved plan of `POST /nodes/:id/update` (§17.36). The job result (`PackagesUpdateResult`) is the node
+  page's summary card; what changed joins the day's `updates-applied` item, failures stay `health` items, event
+  `node.packages_updated` (node activity).
 - **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
   trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
   (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
@@ -1468,7 +1476,7 @@ the run page's message box, `vibem run say`) resume the same provider session in
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
 present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
-run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
+run limits capped at the node's `limits_per_run_max` (never refused, task VM-130), host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
 Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above (devices since task VM-2, right
 after the taints, from the run's task's `requirements.devices`), in that
@@ -1477,7 +1485,10 @@ order with the first failing one as the node's reason; `require` = config
 node's own fields unless the owner set such a label; a `NoSchedule`/`NoExecute` taint `key[=value]` refuses runs that
 do not require that key (and value), `PreferNoSchedule` costs 5 points; free RAM, temperature and "throttled now"
 (Pi flags 0x4/0x8) only refuse with telemetry. Score: +10 per matching `prefer` label, +5 when the node ran the project
-in its last 50 runs, −3 per active run, −5 × load per core; ties by name. Every node's line (`x86: chosen, score 10
+in its last 50 runs, −3 per active run, −5 × load per core; least waste (task VM-18, below the `prefer` labels): up
+to +3 × the share of the node's free allocatable CPU or memory the run's requests take (best fit: big nodes stay free
+for big runs) and −2 on a node with schedulable GPUs (exposed, plugged in, usable) for a run that asks for none; ties
+by name. Every node's line (`x86: chosen, score 10
 (prefer speed=fast +10)` / `pi: labels: needs arch=amd64`) is in `409 no_placement` `nodes[]` and in the `run.queued`
 event's `data.placement`.
 - **Node work windows** (task VM-3): `node.work_windows` entries are `[days ]HH:MM-HH:MM` in the owner time zone

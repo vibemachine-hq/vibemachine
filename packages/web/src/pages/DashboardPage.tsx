@@ -42,7 +42,7 @@ import {
   type EffectiveConfig,
 } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
-import { nodeState } from './NodesPage.js';
+import { nodeRunsText, nodeState } from './NodesPage.js';
 import { providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
@@ -526,9 +526,7 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
                       {n.name}
                     </RowLink>
                     <NodeStatePill state={stale && n.status === 'ready' ? 'unreachable' : n.status} />
-                    <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">
-                      {n.runs_resources?.active_runs ?? hb?.running_runs?.length ?? 0} runs
-                    </span>
+                    <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{nodeRunsText(n, true)}</span>
                   </div>
                   <StaleMeters stale={stale} lastSeen={hb?.at}>
                     <ResourceMeter

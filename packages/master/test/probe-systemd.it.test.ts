@@ -360,7 +360,12 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
         ).out;
       const before = await snapshot();
       expect(before).toContain('/var/lib/vibemachine/node vibem:vibem');
-      const dockerLog = async () => (await inBox('cat /tmp/docker.log')).out.split('\n').filter(Boolean);
+      // The stub's `echo \"$@\"` (dash printf keeps `\"`) logs every call in double quotes: compare the bare args.
+      const dockerLog = async () =>
+        (await inBox('cat /tmp/docker.log')).out
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => l.replace(/^"(.*)"$/, '$1'));
       const callsBefore = (await dockerLog()).length;
 
       // The recipe's steps as the provisioning agent reads them.

@@ -640,12 +640,19 @@ export const Node = named(
     runs_resources: z
       .object({
         active_runs: z.int(),
+        /**
+         * Of those, the work runs (dev/test/merge) — what counts toward `capacity.max_runs`; the rest are controller,
+         * chat and other sessions (task VM-490). Absent from older masters.
+         */
+        work_runs: z.int().optional(),
         requested: z.object({ cpus: z.number(), memory_mb: z.number(), pids: z.number(), disk_gb: z.number() }),
         runs: z.array(
           z.object({
             run_id: Ulid,
             project_id: Ulid,
             status: z.string(),
+            /** The run's mode (task VM-490); absent from older masters. */
+            mode: z.string().optional(),
             requests: z
               .object({ cpus: z.number(), memory_mb: z.number(), pids: z.number(), disk_gb: z.number() })
               .nullable(),

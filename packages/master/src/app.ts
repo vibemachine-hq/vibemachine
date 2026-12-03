@@ -1,3 +1,4 @@
+import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
 import {
   API_PREFIX,
   ARTIFACT_MAX_BYTES,
@@ -1991,6 +1992,22 @@ export async function buildApp({
       packageSyncRunner({ nodes: nodeService, repos: db.repos, ...(bus ? { events: bus } : {}) }),
     );
     jobs.register(PACKAGE_GC_JOB, packageGcRunner({ nodes: nodeService }));
+    // Update packages on a node (task VM-489): the tool update with apply, then the Nix sync, one summary.
+    jobs.register(
+      PACKAGES_UPDATE_JOB,
+      packagesUpdateRunner({
+        nodes: nodeService,
+        tools: toolUpdateRunner({
+          nodes: nodeService,
+          registry: toolRegistry ?? npmRegistry(process.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
+          repos: db.repos,
+          ...(bus ? { events: bus } : {}),
+        }),
+        nix: packageSyncRunner({ nodes: nodeService, repos: db.repos, ...(bus ? { events: bus } : {}) }),
+        ...(updateDigest ? { digest: updateDigest } : {}),
+        ...(bus ? { events: bus } : {}),
+      }),
+    );
     jobs.register(NIXPKGS_INDEX_JOB, nixpkgsIndexRunner(nixpkgsIndex));
     jobs.register(NIXPKGS_PREVIEW_JOB, nixpkgsPreviewRunner({ repos: db.repos, index: nixpkgsIndex, source: nixpkgs }));
     const packageSync = new PackageSyncTrigger({ jobs, nodes: nodeService, repos: db.repos });

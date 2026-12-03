@@ -2,7 +2,7 @@
 // are capped at the max with a note (never a refusal), automatic memory is shared with the other active runs.
 import { DEFAULT_CONFIG, effectiveNodeResources, type Config, type Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { noNodeFits, resolveRunResources, resourceRefusal, runResources } from './resources.js';
+import { noNodeFits, nodeRunResources, resolveRunResources, resourceRefusal, runResources } from './resources.js';
 
 /** Raspberry Pi 5, 8 GB: 4 cores, 8062 MB RAM. */
 const PI5 = { cpus: 4, ram: { total_mb: 8062 }, disk: { total_mb: 467968 } };
@@ -103,5 +103,21 @@ describe('per-run default of the node (task VM-134)', () => {
     };
     expect(resolveRunResources(shrunk, runResources(DEFAULT_CONFIG)).limits.memory_mb).toBe(1024);
     expect(resolveRunResources(node, runResources(withLimits({ memory_mb: 3072 }))).limits.memory_mb).toBe(3072);
+  });
+});
+
+describe('nodeRunResources (VM-490)', () => {
+  it('counts work runs apart from sessions and gives each run its mode', () => {
+    const run = (id: string, mode: Run['mode']) =>
+      ({ id, mode, project_id: 'P', status: 'running', resources: null }) as unknown as Run;
+    const r = nodeRunResources({ last_heartbeat: null }, [
+      run('a', 'dev'),
+      run('b', 'controller'),
+      run('c', 'chat'),
+      run('d', 'test'),
+    ]);
+    expect(r.active_runs).toBe(4);
+    expect(r.work_runs).toBe(2);
+    expect(r.runs.map((x) => x.mode)).toEqual(['dev', 'controller', 'chat', 'test']);
   });
 });

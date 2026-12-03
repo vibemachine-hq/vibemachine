@@ -365,6 +365,18 @@ describe('vibem node update: image update (task VM-448)', () => {
     const plan = await vibem(['node', 'update', 'up-box', '--step', 'apt=apt-get upgrade -y']);
     expect(plan.err.join('\n')).toContain('--reason and --downtime are required');
   });
+
+  it('update-packages (VM-489): usage errors, a disconnected node is refused', async () => {
+    m.db.repos.nodes.create({ name: 'pkg-box', arch: 'amd64' });
+    const both = await vibem(['node', 'update-packages', 'pkg-box', '--all']);
+    expect(both.code).toBe(2);
+    expect(both.err.join('\n')).toContain('give a node or --all');
+    expect((await vibem(['node', 'update-packages'])).code).toBe(2);
+    expect((await vibem(['node', 'update-packages', 'pkg-box', '--os'])).err.join('\n')).toContain('--os needs --wait');
+    const res = await vibem(['node', 'update-packages', 'pkg-box', '--tools']);
+    expect(res.code).not.toBe(0);
+    expect(res.err.join('\n')).toContain('the node is not connected');
+  });
 });
 
 describe('vibem node rm --wipe (task VM-275)', () => {

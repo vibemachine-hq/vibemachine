@@ -7,6 +7,9 @@
  */
 import { nodeSetting, RUN_REQUEST_FALLBACK, type Config, type Node, type Run, type RunResources } from '@vibem/shared';
 
+/** Runs that count toward a node's `capacity.max_runs` (as placement counts them); the rest are sessions. */
+const WORK_MODES: ReadonlySet<string> = new Set(['dev', 'test', 'merge']);
+
 const KEYS = ['cpus', 'memory_mb', 'pids', 'disk_gb'] as const;
 type Key = (typeof KEYS)[number];
 const MAX_KEYS = ['cpus', 'memory_mb', 'disk_gb'] as const;
@@ -140,6 +143,29 @@ export function resourceShortfall(
 }
 
 /**
+ * How tightly the run fits the node (task VM-18, least waste): the largest share of the node's free allocatable CPU or
+ * memory (allocatable minus its active runs' requests) that the run's requests take, 0–1. Null when the node reports
+ * neither amount or nothing is free (the fit check refuses such a node anyway).
+ */
+export function requestShare(
+  node: Pick<Node, 'effective_resources'>,
+  resources: Pick<RunResources, 'requests'>,
+  active: readonly Pick<Run, 'resources'>[],
+): number | null {
+  const alloc = node.effective_resources.allocatable;
+  const used = requestedBy(active);
+  let share: number | null = null;
+  for (const k of ['cpus', 'memory_mb'] as const) {
+    const a = alloc[k];
+    if (a === null) continue;
+    const free = a - used[k];
+    if (free <= 0) continue;
+    share = Math.max(share ?? 0, Math.min(1, resources.requests[k] / free));
+  }
+  return share;
+}
+
+/**
  * Why no online node offers these explicit run limits (task VM-117: checked when run limits are saved), or null when
  * one does — or when the limits are automatic, no node is online or none reports its per-run max (nothing to judge).
  * Runs are capped at the per-run max of their node and never wait for it (task VM-130); this only tells the owner.
@@ -176,12 +202,13 @@ export function noNodeFits(
  */
 export function nodeRunResources(
   node: Pick<Node, 'last_heartbeat'>,
-  active: readonly Pick<Run, 'id' | 'project_id' | 'status' | 'resources'>[],
+  active: readonly Pick<Run, 'id' | 'project_id' | 'status' | 'resources' | 'mode'>[],
 ): NonNullable<Node['runs_resources']> {
   const stats = node.last_heartbeat?.run_stats ?? {};
   const disk = node.last_heartbeat?.run_disk_mb ?? {};
   return {
     active_runs: active.length,
+    work_runs: active.filter((r) => WORK_MODES.has(r.mode)).length,
     requested: requestedBy(active),
     runs: active.map((r) => {
       const s = stats[r.id];
@@ -190,6 +217,7 @@ export function nodeRunResources(
         run_id: r.id,
         project_id: r.project_id,
         status: r.status,
+        mode: r.mode,
         requests: r.resources?.requests ?? null,
         limits: r.resources?.limits ?? null,
         usage:
