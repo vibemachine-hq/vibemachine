@@ -1222,6 +1222,30 @@ export function autoUpdateText(a: NonNullable<Node['auto_update']>): ReactNode {
 }
 
 /**
+ * Why Remove would be refused right now (task VM-610): an online node with active runs — the master's 409 `node_busy`.
+ * Named in the dialog with the way out, and the Remove button stays disabled; null when removing would go through.
+ */
+export function removeBlocked(
+  n: Pick<Node, 'name' | 'status' | 'last_heartbeat' | 'runs_resources'>,
+  drainOffered = NODE_DRAIN_OFFERED,
+  now = Date.now(),
+): string | null {
+  if (nodeState(n, now) === 'unreachable') return null;
+  const total = n.runs_resources?.active_runs ?? 0;
+  if (total === 0) return null;
+  const { work, sessions } = nodeRunCounts(n);
+  const what = [work ? plural(work, 'run') : '', sessions ? plural(sessions, 'session') : '']
+    .filter(Boolean)
+    .join(' and ');
+  const how = drainOffered
+    ? n.status === 'draining'
+      ? 'It is draining: remove it once they have ended, or stop them.'
+      : 'Drain it (it takes no new runs and is cordoned once they end) or stop them, then remove it.'
+    : 'Cordon it and let them finish, or drain it with vibem node drain, then remove it.';
+  return `${n.name} has ${what} active: the master refuses to remove an online node with active runs. ${how}`;
+}
+
+/**
  * "Remove node…" (task VM-274): confirmed by typing the node's name. The master revokes its token and deletes the
  * record. Keep data (default): the machine keeps its data and the node process until the owner stops it there. Wipe
  * (task VM-275): an online node kills its runs, deletes its data dir, config and own container; what stays (an offline
@@ -1272,6 +1296,7 @@ function RemoveNode({ node: n }: { node: Node }) {
     remove.reset();
   };
   const done = remove.data;
+  const blocked = removeBlocked(n);
   return (
     <>
       <Button kind="danger" onClick={() => setOpen(true)}>
@@ -1291,7 +1316,8 @@ function RemoveNode({ node: n }: { node: Node }) {
                 <Button onClick={close}>Cancel</Button>
                 <Button
                   kind="danger"
-                  disabled={remove.isPending || typed.trim() !== n.name}
+                  disabled={remove.isPending || typed.trim() !== n.name || !!blocked}
+                  title={blocked ?? undefined}
                   onClick={() => remove.mutate()}
                 >
                   {mode === 'wipe' ? 'Remove and wipe' : 'Remove node'}
@@ -1319,8 +1345,17 @@ function RemoveNode({ node: n }: { node: Node }) {
             <div className="flex flex-col gap-2">
               <p>
                 Its token is revoked and it leaves the cluster. Runs keep their history; its devices, mounts and
-                settings go. A node with active runs is refused while it is online — drain it first.
+                settings go.
               </p>
+              {blocked ? (
+                <p
+                  role="alert"
+                  className="rounded-md border-l-[3px] bg-s2 px-3 py-2 text-[13px] break-words"
+                  style={{ borderColor: toneVar('yellow') }}
+                >
+                  {blocked}
+                </p>
+              ) : null}
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] text-tx2">On the machine</span>
                 <div>

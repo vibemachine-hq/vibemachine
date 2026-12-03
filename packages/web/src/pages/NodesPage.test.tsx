@@ -31,6 +31,7 @@ import {
   validateWindow,
   nodeTab,
   nodeTiles,
+  removeBlocked,
   nodeRunCounts,
   nodeRunsText,
 } from './NodesPage.js';
@@ -344,6 +345,22 @@ describe('NodesPage (task 71)', () => {
     expect(devices).toContain('>all projects<');
     // An unknown tab shows the Overview.
     expect(at('/nodes/01N1/nope')).toContain('data-testid="node-tiles"');
+  });
+
+  it('Remove node is blocked with the reason on an online node with active runs (VM-610)', () => {
+    const n = node({ name: 'audit-live' });
+    const busy = { ...n, runs_resources: { ...n.runs_resources!, active_runs: 2, work_runs: 1 } };
+    expect(removeBlocked(busy, true)).toBe(
+      'audit-live has 1 run and 1 session active: the master refuses to remove an online node with active runs. ' +
+        'Drain it (it takes no new runs and is cordoned once they end) or stop them, then remove it.',
+    );
+    // No Drain on the page: never points at an action it lacks.
+    expect(removeBlocked(busy, false)).toMatch(/Cordon it and let them finish, or drain it with vibem node drain/);
+    expect(removeBlocked({ ...busy, status: 'draining' }, true)).toMatch(/It is draining: remove it once/);
+    // Idle or offline: removing goes through.
+    expect(removeBlocked({ ...n, runs_resources: { ...n.runs_resources!, active_runs: 0, work_runs: 0 } })).toBeNull();
+    const offline = { ...busy, last_heartbeat: { ...busy.last_heartbeat!, at: '2020-01-01T00:00:00.000Z' } };
+    expect(removeBlocked(offline as typeof busy)).toBeNull();
   });
 
   it('nodeTab and the Overview tiles (VM-221)', () => {

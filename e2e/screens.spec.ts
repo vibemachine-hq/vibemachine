@@ -6661,6 +6661,8 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   const node = nodes.items[0]!;
   // The seeded node stays: the master answers the removal with the busy refusal here (the CLI e2e removes for real).
   await page.route(`**/api/v1/nodes/${node.id}`, async (r) => {
+    // Idle as the page last saw it; a run started since makes the master refuse (the race this test shows).
+    if (r.request().method() === 'GET') return idleNodeGet(r);
     if (r.request().method() !== 'DELETE') return r.fallback();
     await r.fulfill({
       status: 409,
@@ -6692,6 +6694,42 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+test('node detail: Remove node… on an online node with active runs names them and stays disabled (VM-610)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  const deletes: string[] = [];
+  await page.route(`**/api/v1/nodes/${node.id}`, async (r) => {
+    if (r.request().method() === 'DELETE') {
+      deletes.push(r.request().url());
+      return r.fulfill({ status: 500, json: { error: { code: 'internal', message: 'must not be asked' } } });
+    }
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = freshNode((await res.json()) as Record<string, unknown>) as { runs_resources: Record<string, unknown> };
+    await r.fulfill({
+      response: res,
+      json: { ...n, status: 'ready', runs_resources: { ...n.runs_resources, active_runs: 2, work_runs: 2 } },
+    });
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Remove node…' }).click();
+  const dialog = page.getByRole('dialog');
+  const reason = dialog.getByRole('alert');
+  await expect(reason).toContainText(`${node.name} has 2 runs active`);
+  await expect(reason).toContainText('Drain it');
+  await dialog.getByLabel('Node name to confirm').fill(node.name);
+  const confirm = dialog.getByRole('button', { name: 'Remove node', exact: true });
+  await expect(confirm).toBeDisabled();
+  await check(page, w, info, 'node-remove-busy');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(deletes).toEqual([]);
+});
+
 test('node detail: a removed node is not asked for again (no 404 after Remove node, VM-281)', async ({
   page,
 }, info) => {
@@ -6707,7 +6745,10 @@ test('node detail: a removed node is not asked for again (no 404 after Remove no
       removed = true;
       return r.fulfill({ status: 200, json: { id: node.id, name: node.name, removed: true, wiped: false, notes: [] } });
     }
-    if (!removed) return r.fallback();
+    if (!removed) {
+      const path = new URL(r.request().url()).pathname;
+      return method === 'GET' && path.endsWith(`/nodes/${node.id}`) ? idleNodeGet(r) : r.fallback();
+    }
     after.push(`${method} ${new URL(r.request().url()).pathname}`);
     return r.fulfill({ status: 404, json: { error: { code: 'not_found', message: `node ${node.id} not found` } } });
   });
@@ -6738,6 +6779,17 @@ const freshNode = (n: Record<string, unknown>): Record<string, unknown> => {
   const problems = (n.problems as { code: string }[] | undefined)?.filter((p) => p.code !== 'unreachable');
   return { ...n, status, problems, last_heartbeat: hb ? { ...hb, at: new Date().toISOString() } : hb };
 };
+
+/**
+ * The node page's GET of the seeded node answered as an idle node (no active runs): Remove is offered then (VM-610:
+ * an online node with active runs gets a disabled Remove), for the dialog tests that stub the removal itself.
+ */
+async function idleNodeGet(r: Route): Promise<void> {
+  const res = await r.fetch();
+  const n = (await res.json()) as { runs_resources?: Record<string, unknown> };
+  const runs_resources = n.runs_resources ? { ...n.runs_resources, active_runs: 0, work_runs: 0, runs: [] } : undefined;
+  await r.fulfill({ response: res, json: { ...n, runs_resources } });
+}
 
 test('node detail: a cordoned node says why and Uncordon brings it back; Drain drains it until uncordoned (VM-450, VM-5)', async ({
   page,
@@ -6975,6 +7027,7 @@ test('node detail: Remove node… — Wipe the machine, then what stays (VM-275)
   // The seeded node stays: the master's answer is stubbed (the CLI e2e and master tests remove for real).
   const asked: string[] = [];
   await page.route(new RegExp(`/api/v1/nodes/${node.id}(\\?.*)?$`), async (r) => {
+    if (r.request().method() === 'GET') return idleNodeGet(r);
     if (r.request().method() !== 'DELETE') return r.fallback();
     asked.push(new URL(r.request().url()).search);
     await r.fulfill({
