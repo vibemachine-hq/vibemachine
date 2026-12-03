@@ -11,6 +11,9 @@ import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-met
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
+// Tests that need the seeded running shop run name it, so a lost seed fails here and not on a later locator (VM-491;
+// the node-lost grace that ended it mid-suite is lifted in fixtures.ts, VM-518).
+const LIVE_SHOP_RUN = 'the seeded running shop run is still running (not lost)';
 
 interface Watch {
   problems: string[];
@@ -1584,6 +1587,7 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
   expect(download.suggestedFilename()).toMatch(/^run-.+-log\.txt$/);
 
   const running = (await runsOf('shop')).find((r) => r.status === 'running')!;
+  expect(running, LIVE_SHOP_RUN).toBeTruthy();
   await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=log`);
   await expect(page.locator('[data-step="container"][data-state="ok"]')).toBeVisible();
   await expect(page.locator('[data-step="session"]')).toBeVisible();
@@ -3847,6 +3851,7 @@ test('node detail: GPU share in the device dialog; the run shows its GPUs (VM-27
   const shop = await api<Item>(page, '/projects/shop');
   const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
   const live = runs.find((r) => r.status === 'running')!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
   await page.goto(`${base()}/projects/shop/runs/${live.id}`);
   await settle(page);
   const facts = page.getByRole('definition').filter({ hasText: 'gpu0 (nvidia #0)' }).first();
@@ -4077,6 +4082,7 @@ test('runs list: parallel test sessions read as a group with a filter link (VM-3
     await api<{ items: (Item & { mode: string; status: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
   ).items;
   const live = listed.find((r) => r.status === 'running')!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
   // Two running test sessions beside the seeded runs (the seed has one test run per project at most).
   const sessions = ['A', 'B'].map((x) => ({
     ...live,
