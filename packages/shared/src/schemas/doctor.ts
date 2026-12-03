@@ -27,6 +27,11 @@ export const DoctorCheck = named(
     detail: z.string(),
     /** What the owner can do about a warn/fail (null when ok). */
     fix: z.string().nullable(),
+    /**
+     * Set when this result is newer than the report it sits in (task VM-605): read by the health watch's last tick or
+     * from the node's live status after the full self-test ran. Absent: the result is the report's own.
+     */
+    checked_at: Timestamp.optional(),
   }),
   'One self-test result (SPEC §17.37)',
 );
@@ -55,6 +60,8 @@ export const DoctorState = named(
     /** The last finished run (null before the first). */
     report: DoctorReport.nullable(),
     running: z.boolean(),
+    /** When the health watch last ran its cheap checks (task VM-605; null before its first tick since the start). */
+    watched_at: Timestamp.nullable().optional(),
   }),
   'The last self-test report and whether one is running',
 );

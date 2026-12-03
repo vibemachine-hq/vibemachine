@@ -50,7 +50,7 @@ const call = async (method: 'GET' | 'POST', url: string, token = owner, body?: u
 
 describe('/doctor', () => {
   it('no report before the first run; a run checks the database, data dir, TLS, nodes and accounts', async () => {
-    expect((await call('GET', '/doctor')).body).toEqual({ report: null, running: false });
+    expect((await call('GET', '/doctor')).body).toEqual({ report: null, running: false, watched_at: null });
     const acc = mdb.repos.accounts.create({ provider: 'claude', name: 'main', kind: 'subscription', state: 'invalid' });
     const run = await call('POST', '/doctor/run', owner, {});
     expect(run.status).toBe(200);

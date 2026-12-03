@@ -83,6 +83,11 @@ export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
             <p className="text-tx2 [overflow-wrap:anywhere]">
               <CodeText text={c.detail} times />
             </p>
+            {c.checked_at ? (
+              <p className="text-[11.5px] text-tx3" title={fullTime(c.checked_at)} data-testid="check-newer">
+                {`Updated ${ago(c.checked_at)}, after the last full self-test`}
+              </p>
+            ) : null}
             {c.status !== 'ok' && c.fix ? (
               <p className="mt-1 text-tx [overflow-wrap:anywhere]">
                 <span className="text-tx3">Fix: </span>
@@ -183,7 +188,11 @@ export function NodeChecksCard({ nodeId }: { nodeId: string }) {
     <Card>
       <CardHeader
         title="Self-test"
-        right={report ? <span title={fullTime(report.finished_at)}>{ago(report.finished_at)}</span> : null}
+        right={
+          report ? (
+            <span title={`Last full self-test ${fullTime(report.finished_at)}`}>{ago(report.finished_at)}</span>
+          ) : null
+        }
       />
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>

@@ -1971,6 +1971,7 @@ export async function buildApp({
         return resolveConfig(global ? { global } : {}).config.doctor.watch;
       },
       onError: (err) => app.log.warn({ err }, 'health watch'),
+      onTick: (checks, started) => doctor.recordWatch(checks, started),
     });
     app.addHook('onReady', async () => watch.start());
     app.addHook('preClose', async () => watch.stop());
