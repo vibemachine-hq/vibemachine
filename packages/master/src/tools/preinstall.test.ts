@@ -135,25 +135,28 @@ describe('seed catalog in the preinstall job (task 296)', () => {
 });
 
 describe('one item per node-level cause (task VM-326)', () => {
-  const setup = async (fail: (name: string) => string | null) => {
+  const setup = async (fail: (name: string) => string | null, deferred?: Set<string>) => {
     const { memoryDb } = await import('../../test/db.js');
     const { toolPreinstallRunner } = await import('./preinstall.js');
     const db = memoryDb();
     db.repos.config.put({ tools: { preinstall: ['claude', 'codex', 'playwright', 'mcp-context7', 'mcp-gitea'] } });
     const node = { id: '01NODE0000000000000000000B', name: 'deck' };
-    const state = { fail };
+    const state = { fail, calls: 0 };
     const runner = toolPreinstallRunner({
       nodes: {
         load: () => node as never,
         tools: async () => ({ node_id: node.id, node_name: 'deck', tools: [] }),
         changeTool: async (_n, name) => {
+          state.calls++;
           const why = state.fail(name);
           if (why) throw new Error(why);
           return { current: '1.0.0' } as never;
         },
       },
       repos: db.repos,
+      ...(deferred ? { deferred } : {}),
       mcpInstall: async (_n, name) => {
+        state.calls++;
         const why = state.fail(`mcp-${name}`);
         if (why) throw new Error(why);
         return { version: '1.0.0', installed: true };
@@ -167,30 +170,69 @@ describe('one item per node-level cause (task VM-326)', () => {
         signal: new AbortController().signal,
       } as never);
     const open = () => db.repos.inbox.list({ status: 'open' }).map((i) => [i.title, i.dedup_key]);
-    return { db, node, state, pass, open };
+    return { db, node, state, pass, open, runner };
   };
   const NO_IMAGE = 'POST /containers/create: No such image: vibemachine-run:latest';
 
-  it('no run image on the node: one item naming the cause and every tool, resolved by a clean pass', async () => {
-    const { db, node, state, pass, open } = await setup(() => NO_IMAGE);
-    await pass();
-    expect(open()).toEqual([
-      ['Tool preinstall failed on deck: the run image is missing on the node', `tool-preinstall-node:${node.id}`],
-    ]);
-    const item = db.repos.inbox.list({ status: 'open' })[0]!;
-    expect(item.type).toBe('health');
-    expect(item.node_id).toBe(node.id);
-    expect(item.context).toContain('tools: claude, codex, playwright, mcp-context7, mcp-gitea');
-    expect(item.context).toContain('vibem node update');
-    // A second pass with the same cause: still one item.
-    await pass();
-    expect(open()).toHaveLength(1);
-    state.fail = () => null;
-    await pass();
+  it('no run image on the node: the pass is deferred quietly, no item, and runs again after the node’s next run (VM-666)', async () => {
+    const deferred = new Set<string>();
+    const { db, node, state, open, runner } = await setup(() => NO_IMAGE, deferred);
+    // An item from before VM-666 (one per node-level cause) is resolved by the deferred pass.
+    db.repos.inbox.create({
+      type: 'health',
+      title: 'Tool preinstall failed on deck: the run image is missing on the node',
+      dedup_key: `tool-preinstall-node:${node.id}`,
+      node_id: node.id,
+      created_by: 'system',
+    } as never);
+    const lines: string[] = [];
+    const res = (await runner({
+      params: { node_id: node.id },
+      log: (l: string) => lines.push(l),
+      progress: () => {},
+      signal: new AbortController().signal,
+    } as never)) as { tools: Record<string, { outcome: string }>; deferred?: string };
     expect(open()).toEqual([]);
-    expect(db.repos.inbox.get(item.id)?.context).toMatch(
-      /Recovered after .*: a later preinstall pass had no node-level/,
-    );
+    expect(res.deferred).toBe('no run image yet');
+    expect(Object.values(res.tools).map((t) => t.outcome)).toEqual(Array(5).fill('deferred'));
+    expect(state.calls).toBe(1); // stopped after the first helper container failed
+    expect(lines.join('\n')).toMatch(/deferred: deck has no run image yet .*next run/);
+    expect(deferred.has(node.id)).toBe(true);
+    // The trigger: an ended run on that node queues the pass again (once); other events and nodes do not.
+    const queued: string[] = [];
+    let connected = true;
+    const trigger = new ToolPreinstallTrigger({
+      jobs: { enqueue: (j: { node_id: string }) => (queued.push(j.node_id), {}) } as never,
+      nodes: {
+        connectedNodes: () => (connected ? [node] : []) as never,
+        protocolOf: () => 99,
+        load: () => node as never,
+      },
+      repos: db.repos,
+      deferred,
+    });
+    trigger.onEvent({ type: 'run.ended', data: { run: { node_id: '01NODE0000000000000000000X' } } } as never);
+    trigger.onEvent({ type: 'run.queued', data: { run: { node_id: node.id } } } as never);
+    expect(queued).toEqual([]);
+    // Offline when the run ended: stays deferred for the next one.
+    connected = false;
+    trigger.onEvent({ type: 'run.ended', data: { run: { node_id: node.id } } } as never);
+    expect(queued).toEqual([]);
+    expect(deferred.has(node.id)).toBe(true);
+    connected = true;
+    trigger.onEvent({ type: 'run.ended', data: { run: { node_id: node.id } } } as never);
+    trigger.onEvent({ type: 'run.ended', data: { run: { node_id: node.id } } } as never);
+    expect(queued).toEqual([node.id]);
+    // The run resolved the image: the pass installs everything and the node is no longer deferred.
+    state.fail = () => null;
+    await runner({
+      params: { node_id: node.id },
+      log: () => {},
+      progress: () => {},
+      signal: new AbortController().signal,
+    } as never);
+    expect(deferred.has(node.id)).toBe(false);
+    expect(open()).toEqual([]);
     db.close();
   });
 

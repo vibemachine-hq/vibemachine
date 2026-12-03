@@ -3813,9 +3813,11 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   low urgency), update failed (`tool-update-failed:…`), format drift (`tool-drift:…`), preinstall failed
   (`tool-preinstall:<tool>@<node>`) and install on first use failed (`tool-install:<tool>@<node>`), the last two
   resolved by a preinstall pass that installs the tool; a preinstall pass whose failures have a node-level cause — no
-  run image, no Docker, no disk, the node gone, or the same error for several tools — raises one item for the node
-  instead of one per tool (`tool-preinstall-node:<node>`, naming the cause and listing the tools; resolved by a pass
-  without such a failure, task VM-326); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
+  Docker, no disk, the node gone, or the same error for several tools — raises one item for the node instead of one
+  per tool (`tool-preinstall-node:<node>`, naming the cause and listing the tools; resolved by a pass without such a
+  failure, task VM-326); a pass whose helper container finds no run image (a fresh node that has not resolved the
+  master's run image yet, VM-314) stops, raises nothing (the job result says `deferred`) and runs again after the
+  node's next run ended, since that run resolved the image (task VM-666); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
   check); Nix package install failures (`package:<attr>@<node>@<project id|shared>`, resolved when a sync installs or
   removes it); automation and schedule failures (`failure:<actor>`, still counting repeats, resolved by the next
   success); failed deployments (`deploy:<environment id>`, resolved by the next good deployment there). Items that

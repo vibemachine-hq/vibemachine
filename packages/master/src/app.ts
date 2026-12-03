@@ -2100,11 +2100,14 @@ export async function buildApp({
       }),
     );
     // Master-level preinstall list (task 266): node connect and changes of `tools.preinstall|exclude` queue jobs.
+    // Nodes whose pass waits for a run image (VM-666): their next ended run queues it again.
+    const preinstallDeferred = new Set<string>();
     jobs.register(
       TOOL_PREINSTALL_JOB,
       toolPreinstallRunner({
         nodes: nodeService,
         repos: db.repos,
+        deferred: preinstallDeferred,
         ...(bus ? { events: bus } : {}),
         // `mcp` catalog entries (task 296): the MCP catalog's install spec, installed like a run's first use.
         mcpInstall: async (nodeId, name) => {
@@ -2114,7 +2117,12 @@ export async function buildApp({
         },
       }),
     );
-    const preinstall = new ToolPreinstallTrigger({ jobs, nodes: nodeService, repos: db.repos });
+    const preinstall = new ToolPreinstallTrigger({
+      jobs,
+      nodes: nodeService,
+      repos: db.repos,
+      deferred: preinstallDeferred,
+    });
     // Nix packages (task 298): node connect and changes of `packages.*` queue package_sync jobs.
     jobs.register(
       PACKAGE_SYNC_JOB,
