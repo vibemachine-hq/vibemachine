@@ -231,6 +231,29 @@ describe('the danger session gets the extra repos with node-only credentials (VM
     expect(revoke.mock.calls.map((c) => c[0])).toContain('vibe-machine');
   });
 
+  it('the Host admin block is in the danger session prompt only while the mode is on (VM-474)', async () => {
+    danger(true, { danger_changelog_path: '/root/HOST-CHANGES.md' });
+    await dispatcher.start(session());
+    const prompt = sent[0]!.prompt;
+    expect(prompt).toContain('## Host admin (danger mode)');
+    expect(prompt).toContain('the host rules: `danger/companion/HOST-RULES.md`');
+    expect(prompt).toContain('to `/root/HOST-CHANGES.md`');
+    // After the global controller's own harness.
+    expect(prompt.indexOf('# Global controller')).toBeGreaterThanOrEqual(0);
+    expect(prompt.indexOf('## Host admin')).toBeGreaterThan(prompt.indexOf('# Global controller'));
+    // Its own rules file wins over the companion's.
+    danger(true, { danger_host_rules: '/srv/HOST-RULES.md' });
+    await dispatcher.start(session());
+    expect(sent[1]!.prompt).toContain('the host rules: `/srv/HOST-RULES.md`');
+    // Off, a normal global session, a project controller: no block.
+    danger(false);
+    await dispatcher.start(session());
+    danger(true);
+    await dispatcher.start(session({ full_access: false, runtime: 'docker' } as never));
+    await dispatcher.start(session({ project_id: vm.id } as never));
+    for (const s of sent.slice(2)) expect(s.prompt).not.toContain('Host admin');
+  });
+
   it('off, or not the danger session (a project controller, a normal global session): no extra repos', async () => {
     danger(false);
     await dispatcher.start(session());

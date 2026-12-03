@@ -2384,3 +2384,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   re-created override starts at v1); the deleted prompt with every version goes into its `prompt.changed` event
   (`deleted: true`), so the activity log keeps it. Only project prompts are deletable: the global harness prompts would
   be seeded again on start anyway, and runs never delete (they only edit agent-editable prompts).
+- **2026-12-03 — Danger mode's Host admin keys live under `controllers.danger_*`, and the block is appended, not a
+  prompt of its own (task VM-474).** VM-458 named the keys `danger.host_rules` and `danger.changelog_path`. They are
+  `controllers.danger_host_rules` and `controllers.danger_changelog_path` instead, beside the other danger keys
+  (`danger_mode_node`, `danger_repos`, `danger_companion_*`): every `controllers.*` key is owner-only and never
+  changeable by a controller (not even under `allow_all`), which a new `danger.*` section would have to repeat. The
+  block is appended to the global controller's effective harness at dispatch, so an owner-edited global controller
+  prompt cannot drop it, and only the danger session (internal project, `controller` mode, full access, mode on)
+  gets it. The master does not yet enforce a denylist on host commands; the block tells the session to ask first.

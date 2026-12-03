@@ -943,6 +943,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: text,
       effect: 'next_run',
     },
+    'controllers.danger_host_rules': {
+      label: 'Danger mode host rules',
+      description:
+        'The host rules file the danger-mode session reads before it touches services, ports, containers or files ' +
+        'outside its workspace: a path on the host or in its workspace. Empty = HOST-RULES.md of the companion repo.',
+      control: text,
+      risk: 'careful',
+      effect: 'next_run',
+      nullLabel: "the companion's HOST-RULES.md",
+    },
+    'controllers.danger_changelog_path': {
+      label: 'Danger mode change log',
+      description:
+        'The file on the host the danger-mode session appends every system change to (what, why, how to undo it).',
+      control: text,
+      effect: 'next_run',
+    },
     ...guardEntries(),
     'guards.run.*.self_raise_max': {
       label: 'Own task-limit raise ({1} runs)',

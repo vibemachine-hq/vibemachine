@@ -1063,7 +1063,7 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode)
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -1715,7 +1715,17 @@ event's `data.placement`.
   project's own repos). SSH remotes are left out (deploy keys are per project), and so is everything when the internal
   project has no workspace repo (its scratch workspace holds no other repos); the run log lists the repos and what was
   left out. The keys are owner-only like every `controllers.*` key (a plain owner patch or `vibem config set` sets
-  them; read-only in Settings). Still to come: the "Host admin" prompt block (VM-474).
+  them; read-only in Settings). Prompt (task VM-474): the danger session's harness — the global controller's own
+  prompt or the built-in one — ends with a **Host admin (danger mode)** block (`packages/master/src/runs/host-admin.ts`):
+  which host it acts on; the host rules file to read and follow before touching services, ports, containers or files
+  outside its workspace (`controllers.danger_host_rules`, a path on the host or in the workspace; null = the companion's
+  `danger/companion/HOST-RULES.md` when the companion repo is configured, else none and it asks the owner how the host
+  is run); a copy `<file>.bak-<YYYY-MM-DD>` before changing a file under `/etc`; every system change (what, why, how to
+  undo it) appended with the date to `controllers.danger_changelog_path` (default `~/CHANGELOG.md` of the run user);
+  the owner's yes in the chat before anything destructive or outward-facing (deleting data, volumes or backups;
+  network, SSH or firewall; bootloader, kernel or disks; publishing or sending anything off the machine); `df -h /`
+  and the temperature after heavy work; never print secrets. Only the danger session gets the block — not a normal
+  global session, not project controllers.
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags
