@@ -169,6 +169,7 @@ import { NodeUpdateRequest } from '../schemas/node.js';
 import {
   NodeImageBuildRequest,
   NodeImagesStatus,
+  NodeImagePrebuildResult,
   RegistryCleanupRequest,
   RegistryTestRequest,
   RegistryTestResult,
@@ -3141,6 +3142,17 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     query: z.object({ target: z.enum(['node', 'run']).optional() }),
     response: NodeImagesStatus,
+  },
+  prebuildNodeImages: {
+    method: 'POST',
+    path: '/registry/node-images/prebuild',
+    summary:
+      "Queue the builds of the master's node image (and run image) for every architecture of a joined node that lacks " +
+      'them in the registry, each on a connected node of that arch, as node.image_build jobs (task VM-553); the master ' +
+      'also does this after it starts and every 10 min while registry.prebuild_node_images is on',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: NodeImagePrebuildResult,
   },
   getRegistryUsage: {
     method: 'GET',

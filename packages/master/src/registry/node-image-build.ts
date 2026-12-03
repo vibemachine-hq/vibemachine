@@ -147,12 +147,14 @@ export class NodeImageBuilds {
     };
   }
 
-  /** `POST /nodes/:id/image-build`: queues the job (one at a time per node). */
-  enqueue(jobs: JobService, nodeRef: string, body: NodeImageBuildRequest, actor: string) {
+  /** `POST /nodes/:id/image-build`: queues the job (one at a time per node; idempotent by `key` when given). */
+  enqueue(jobs: JobService, nodeRef: string, body: NodeImageBuildRequest, actor: string, opts: { key?: string } = {}) {
     const { node, params } = this.prepare(nodeRef, body);
     const { job } = jobs.enqueue(
       {
         kind: NODE_IMAGE_BUILD_JOB,
+        // The prebuild after a deploy (VM-553) keys its jobs by build, target and arch.
+        ...(opts.key ? { key: opts.key } : {}),
         scope: 'node',
         node_id: node.id,
         params: params as unknown as JsonObject,

@@ -7,6 +7,7 @@ import type {
   NodeLogLine,
   NodeLogs,
   NodeImagesStatus,
+  NodeImagePrebuildResult,
   NodeSystemInfo,
   PackagesUpdateResult,
   RegistryUsage,
@@ -269,6 +270,27 @@ export function updateLine(u: NonNullable<Node['update']>): string {
 const IMAGE_BUILD_WAIT_S = 3600;
 
 /** `vibem node image ls` lines (task VM-279). */
+/** `vibem node image build --all-arches` (task VM-553): one line per target and architecture. */
+export function prebuildLines(res: NodeImagePrebuildResult): string[] {
+  if (res.skipped) return [`nothing to build: ${res.skipped}`];
+  if (!res.items.length) return ['no joined node of another architecture: nothing to build'];
+  const out = res.items.map((i) =>
+    line(
+      i.image,
+      i.state.replace('_', ' '),
+      i.node_name ? `on ${i.node_name}` : '',
+      i.job_id ? `job ${i.job_id}` : '',
+      i.reason ? oneLine(i.reason, 160) : '',
+    ),
+  );
+  const queued = res.items.filter((i) => i.state === 'queued').length;
+  out.push(
+    `${queued} build${queued === 1 ? '' : 's'} queued (vibem job ls; vibem node image ls)` +
+      (res.automatic ? '' : ' — automatic prebuild after a deploy is off (registry.prebuild_node_images)'),
+  );
+  return out;
+}
+
 export function nodeImageLines(res: NodeImagesStatus): string[] {
   const mb = (b: number | null) => (b === null ? '' : `${Math.round(b / 1_000_000)} MB`);
   const out = res.configured
@@ -832,9 +854,14 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'image', 'build'],
     summary:
-      'build the node image natively on a node and push <registry>/<ns>/vibemachine:<version>-<arch> to the platform registry, as a job (task VM-278)',
-    args: [{ name: 'node', required: true }],
+      'build the node image natively on a node and push <registry>/<ns>/vibemachine:<version>-<arch> to the platform registry, as a job (task VM-278); --all-arches: the missing node and run images of every joined architecture, each on a node of that arch (task VM-553)',
+    args: [{ name: 'node', required: false }],
     options: {
+      'all-arches': {
+        type: 'boolean',
+        description:
+          "instead of one node: queue the master's node image (and run image) for every architecture of a joined node that the registry lacks, on a connected node of that arch — what the master does after a deploy (registry.prebuild_node_images)",
+      },
       manifest: {
         type: 'boolean',
         description: 'then push the multi-arch manifest <version> once every architecture is in the registry',
@@ -858,6 +885,17 @@ export const nodeCommands: Command[] = [
     },
     async run(ctx) {
       const timeout = ctx.int('timeout', { min: 1 });
+      if (ctx.flag('all-arches')) {
+        if (ctx.arg('node') !== undefined) throw new UsageError('--all-arches takes no node', ctx.command);
+        for (const f of ['manifest', 'no-push', 'run', 'wait'] as const) {
+          if (ctx.flag(f)) throw new UsageError(`--all-arches does not take --${f}`, ctx.command);
+        }
+        if (timeout !== undefined) throw new UsageError('--all-arches does not take --timeout', ctx.command);
+        const res = await ctx.call('prebuildNodeImages', {});
+        ctx.print(res, () => prebuildLines(res));
+        return;
+      }
+      if (ctx.arg('node') === undefined) throw new UsageError('a node (or --all-arches)', ctx.command);
       if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
       if (ctx.flag('manifest') && ctx.flag('no-push')) {
         throw new UsageError('--manifest needs a push (drop --no-push)', ctx.command);

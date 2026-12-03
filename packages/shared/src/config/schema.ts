@@ -592,6 +592,11 @@ function build() {
         .string()
         .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
         .nullable(),
+      /**
+       * Build the master's node and run images for every joined architecture right after a deploy, while the nodes
+       * are still connected on the previous protocol (task VM-553): the registry then has them when a node updates.
+       */
+      prebuild_node_images: z.boolean(),
     }),
     /** Owner UI preferences (task 529). */
     ui: obj({
@@ -1240,6 +1245,7 @@ export const DEFAULT_CONFIG: Config = {
     username: null,
     secret: null,
     pull_secret: null,
+    prebuild_node_images: true,
   },
   ui: { send_with: 'enter' },
   attachments: {

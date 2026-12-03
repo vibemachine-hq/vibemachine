@@ -131,7 +131,9 @@ export class RegistryService {
     const global = (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides;
     const own = (project?.config_overrides ?? {}) as ConfigOverrides;
     const registry = resolveConfig({ global, ...(project ? { project: own } : {}) }).config.registry;
-    const has = (o: ConfigOverrides) => Object.keys((o as { registry?: object }).registry ?? {}).length > 0;
+    // The prebuild switch (VM-553) is not part of where the registry is.
+    const has = (o: ConfigOverrides) =>
+      Object.keys((o as { registry?: object }).registry ?? {}).some((k) => k !== 'prebuild_node_images');
     return { registry, source: project && has(own) ? 'project' : has(global) ? 'global' : 'default' };
   }
 

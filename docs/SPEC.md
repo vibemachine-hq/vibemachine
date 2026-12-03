@@ -3966,6 +3966,22 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   which the master points at a build after its push by copying the manifest (`PUT` of the same bytes, same digest);
   the multi-arch manifest is `<version>-<short sha>` with the aliases `<version>` and `latest`. Joins, `node update`
   and auto-update use the commit tag only. The run image keeps `<instance>-<sha>-<arch>` (deploy scripts).
+- **Prebuild after a deploy** (task VM-553, part 3 of VM-531): right after a master deploy the nodes of other
+  architectures are still connected on the previous protocol (N-1) until the next bump refuses them, so the master
+  builds its own images on them then. A pass looks at every architecture of a joined node that is not the master's
+  in-process one; per architecture it wants the node image `vibemachine:<version>-<short sha>-<arch>` and, with
+  `VIBEM_RUN_IMAGE`, the run image `vibemachine-run:<tag>-<arch>`. A tag the registry has (the VM-279 lookup) is
+  `present`; otherwise it queues a `node.image_build` (push, manifest on, `created_by` the caller or `system`) on a
+  connected node of that architecture that can build it (protocol 30+/31+, a secure channel), a remote node before
+  the in-process one, at most one per node per pass (the run image follows on the next pass), with the job key
+  `prebuild:<node|run>:<arch>:<tag>`: one build per master build, a failed one retried once after 30 min, never again
+  after a success (a tag gone after that is reported `failed`). Nothing while a build of that architecture and target
+  is queued or running (`building`), without a connected builder (`no_builder`), when the lookup fails (`unknown`) or
+  when the master has no commit (no tag of its own). The master runs a pass 2 min after it starts (nodes reconnect
+  first) and every 10 min while `registry.prebuild_node_images` is on (default; global); `POST
+  /registry/node-images/prebuild` (owner, global controller; `vibem node image build --all-arches`) runs one now and
+  answers what it found per target and architecture. A node refused later finds both images in the registry, so
+  `node update` replaces it without a build (the VM-531 build-only connection stays the fallback).
 - The node image per architecture (VM-207) builds on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
 
 ### 17.41 Commands on nodes (task VM-347, owner 2026-12-02)
