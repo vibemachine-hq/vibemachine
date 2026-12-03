@@ -2554,7 +2554,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   its list, so no `node shell` and no new helper were added. A protocol-mismatch node is disconnected, so only the
   update offer reaches it — by design. Kept as built: root on a node needs the node's owner-only opt-in
   (`runtime.allow_host_exec`, not opened by danger mode) and the owner's approval per call (VM-472: danger mode keeps
-  confirmations). Whether danger mode should drop that per-call approval on opted-in nodes is asked of the owner.
+  confirmations). The owner kept that per-call approval in danger mode too (VM-631, entry above).
 - **2026-12-03 — A history revert of config follows PATCH /config and never turns a danger switch on (task VM-603).**
   Reverts wrote stored config versions as they were, so reverting to a version written while a switch was on turned it
   back on without the password and with an `_until` in the past or far away, and a controller could revert owner-only
