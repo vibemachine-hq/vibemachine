@@ -6976,6 +6976,13 @@ test('health: a node that stops heartbeating keeps one open offline item through
       await api<{ items: (Item & { dedup_key?: string; title: string })[] }>(page, '/inbox?status=open&type=health')
     ).items.filter((i) => i.dedup_key === key);
   await expect.poll(async () => (await openItems()).length).toBe(1);
+  // Earlier tests in this worker's master may have ended an earlier outage of the node (VM-450 cordons and uncordons
+  // it, which resolves the item; VM-484): only recoveries from now on count.
+  const recovered = async () =>
+    (await api<{ items: { id: string; summary?: string }[] }>(page, '/activity?type=inbox.resolved&limit=200')).items
+      .filter((e) => (e.summary ?? '').includes(`${node.name} is offline (recovered`))
+      .map((e) => e.id);
+  const earlier = await recovered();
   const run = await page.request.post(`${base()}/api/v1/doctor/run`, { data: {} });
   expect(run.ok()).toBe(true);
   const report = (await run.json()) as { report: { checks: { id: string; node_id: string | null; status: string }[] } };
@@ -6983,8 +6990,7 @@ test('health: a node that stops heartbeating keeps one open offline item through
   expect(report.report.checks.find((c) => c.id === 'node.connection' && c.node_id === node.id)?.status).toBe('fail');
   const after = await openItems();
   expect(after.map((i) => i.title)).toEqual([`Node ${node.name} is offline`]);
-  const resolved = await api<{ items: { summary?: string }[] }>(page, '/activity?type=inbox.resolved&limit=200');
-  expect(resolved.items.filter((e) => (e.summary ?? '').includes(`${node.name} is offline (recovered`))).toEqual([]);
+  expect((await recovered()).filter((id) => !earlier.includes(id))).toEqual([]);
 
   await page.goto(`${base()}/inbox`);
   await settle(page);
@@ -6992,7 +6998,7 @@ test('health: a node that stops heartbeating keeps one open offline item through
   await check(page, w, info, 'health-node-offline-inbox');
   await page.goto(`${base()}/activity`);
   await settle(page);
-  await expect(page.getByText(/is offline \(recovered/)).toHaveCount(0);
+  await expect(page.getByText(/is offline \(recovered/)).toHaveCount(earlier.length);
   await page.goto(`${base()}/settings/diagnostics`);
   await settle(page);
   await expect(page.getByText(`${node.name} is offline`, { exact: false }).first()).toBeVisible();
