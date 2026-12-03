@@ -1709,6 +1709,47 @@ describe('RunExecutor steer (task 316)', () => {
       ).toBe(true);
     });
 
+    it('a queued steer of a run whose CLI fails is not resumed and reported as not delivered (VM-527)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [init('S5'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => inputOf()?.closed === true);
+      expect(await executor.steer(RUN, 'after the crash', 'owner')).toMatchObject({ queued: true });
+      runtime.exit(3);
+      await until(() => exitReport() !== undefined);
+      expect(runtime.started).toHaveLength(1);
+      expect(ownerEvents().at(-1)).toMatchObject({ action: 'steer_not_delivered', by: 'owner' });
+    });
+
+    it('a steer during the resumed session is delivered live (VM-527)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [init('S6'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        echo: () => [],
+      });
+      runtime.script({ hang: true, output: [init('S6'), text('resumed')], echo: () => [] });
+      await executor.start(claude());
+      await until(() => inputOf()?.closed === true);
+      await executor.steer(RUN, 'first', 'owner');
+      runtime.exit(0);
+      await until(() => runtime.started.length === 2);
+      await until(() => events.some((e) => e.events.some((x) => x.kind === 'text' && x.text === 'resumed')));
+      expect(await executor.steer(RUN, 'second live', 'owner')).toEqual({ delivered: true, queued: false });
+      expect(inputOf().data.at(-1)).toContain('second live');
+      runtime.emit([result('did first'), result('did second')]);
+      await until(() => exitReport() !== undefined);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
     it('a graceful stop of a waiting session first gives it a turn to commit and hand off', async () => {
       runtime.script({
         hang: true,
