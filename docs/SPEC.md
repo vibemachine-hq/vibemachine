@@ -1775,6 +1775,15 @@ event's `data.placement`.
   network, SSH or firewall; bootloader, kernel or disks; publishing or sending anything off the machine); `df -h /`
   and the temperature after heavy work; never print secrets. Only the danger session gets the block — not a normal
   global session, not project controllers.
+  **Danger mode: node admin** (task VM-462): no separate shell — the global controller's way onto a node is node exec
+  (`vibem node exec <node> [--as host] -- <script>`, VM-347: as the node's user, or root on the machine where the
+  owner set the node's `runtime.allow_host_exec` — that opt-in stays the owner's in danger mode too — with the owner's
+  approval for each root call; audited `node.exec` with the node), plus the first-class ops that already exist: the
+  registry CA in Docker's `certs.d` (written by the node at every connect and before registry work, VM-292/451), node
+  images built natively and pushed (`vibem node image build`, VM-277), recreating `vibem-node` on the master's image
+  (`vibem node update`, also for a protocol-mismatch node through the update offer, VM-448/466), disk GC and prunes,
+  node logs (`vibem node logs`, VM-470). Tests: `packages/master/test/node-exec.test.ts` (danger mode case), the
+  cluster IT's node exec scenario.
   **Danger mode: owner checks** (task VM-460): while the mode is on, an open owner check (`owner_task`) can be handed
   to the global controller — **Take this check** on the item (owner; the danger session may take one itself through
   its owner-equivalent grant), `POST /inbox/:id/take`, `vibem inbox take <id>`; refused with 409 when the mode is off,

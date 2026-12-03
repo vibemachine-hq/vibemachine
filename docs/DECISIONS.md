@@ -2487,3 +2487,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   values stay the owner's"; `allow_all` gets nothing (tag `database` on the never-list). A controller's SQL write reuses
   the confirmation flow of task 147 instead of a new item type; the item gains a preview line from a dry run. Node
   status repair writes the stored status like the planning chat did (VM-450's uncordon remains the normal way).
+- **2026-12-03 — Danger mode's node admin is node exec plus the existing node ops (task VM-462).** The task was written
+  before VM-347 (node exec), VM-448/466 (updates of protocol-mismatch nodes through the update offer), VM-277 (node
+  image builds) and VM-292/451 (the node writes the registry CA into `certs.d` itself) were done; together they cover
+  its list, so no `node shell` and no new helper were added. A protocol-mismatch node is disconnected, so only the
+  update offer reaches it — by design. Kept as built: root on a node needs the node's owner-only opt-in
+  (`runtime.allow_host_exec`, not opened by danger mode) and the owner's approval per call (VM-472: danger mode keeps
+  confirmations). Whether danger mode should drop that per-call approval on opted-in nodes is asked of the owner.
