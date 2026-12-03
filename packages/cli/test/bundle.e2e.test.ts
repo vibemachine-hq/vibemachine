@@ -57,7 +57,10 @@ describe('bundled vibem CLI (task 227)', () => {
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {
-    expect((await vibem(['--version'])).out.trim()).toBe(VERSION);
+    // The bundle carries the build identity it was stamped with (VM-533): `<version>+<short sha>[-dirty]`.
+    expect((await vibem(['--version'])).out.trim()).toMatch(
+      new RegExp(`^${VERSION.replaceAll('.', '\\.')}\\+([0-9a-f]{8}(-dirty)?|unknown)$`),
+    );
     const created = await vibem(['project', 'new', 'Bundle Demo', '--json']);
     expect(created.code, created.err).toBe(0);
     const slug = (JSON.parse(created.out) as { slug: string }).slug;

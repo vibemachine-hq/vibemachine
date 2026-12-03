@@ -98,7 +98,8 @@ describe('vibem node', () => {
         ls = await vibem(['node', 'ls']);
       }
       expect(ls.out[0]).toMatch(
-        /^pi-5 {2}ready {2}arm64 {2}cpu 7% {2}ram 6000\/8000MB free {2}51\.5°C {2}beat \d+s ago$/,
+        // The build it runs (VM-533): this node runs from sources, so no commit.
+        /^pi-5 {2}ready {2}arm64 {2}\d+\.\d+\.\d+\+unknown {2}cpu 7% {2}ram 6000\/8000MB free {2}51\.5°C {2}beat \d+s ago$/,
       );
       const show = await vibem(['node', 'show', 'pi-5']);
       expect(show.out).toContain('status: ready');
