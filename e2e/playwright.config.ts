@@ -7,6 +7,9 @@
  * scripts/test-workers.mjs), capped by the free test ports; each worker has its own seeded master (`e2e/fixtures.ts`).
  * Tests run once; a failed test is retried once in a fresh worker (fresh master): passed then = flaky (reported),
  * failed again = failure.
+ * Load (task VM-560): with more busy processes than CPUs every step is slower, so the test and expect timeouts are
+ * multiplied by `VIBEM_E2E_LOAD` (default `e2eLoad(workers, CPUs)` from scripts/test-workers.mjs: 1 alone, 3 with 8
+ * workers on 8 CPUs); `test.setTimeout()` in specs is scaled too (e2e/fixtures.ts).
  * `VIBEM_E2E_SCHEME=dark` runs everything in the dark theme (design audits, task 372; pair it with another
  * `VIBEM_E2E_SHOTS` directory).
  */
@@ -14,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, defineConfig } from '@playwright/test';
-import { testWorkers } from '../scripts/test-workers.mjs';
+import { e2eLoad, testCpus, testWorkers } from '../scripts/test-workers.mjs';
 
 /** Test ports reserved for specs that start their own servers beside the worker masters (setup-git: master + Gitea). */
 export const RESERVED_PORTS = 2;
@@ -95,15 +98,32 @@ function chromiumPath(): string | undefined {
 }
 const executablePath = chromiumPath();
 
+const workers = e2eWorkers();
+
+/**
+ * The timeout multiplier (task VM-560). Computed once in the main process and handed to the workers through the
+ * environment: a worker loads this config too, but sees itself as one worker. An explicit `VIBEM_E2E_LOAD` wins.
+ */
+function e2eLoadFactor(): number {
+  const set = Number(process.env.VIBEM_E2E_LOAD);
+  if (Number.isFinite(set) && set >= 1) return set;
+  const load = e2eLoad(workers, testCpus().cpus);
+  process.env.VIBEM_E2E_LOAD = String(load);
+  if (load > 1) console.log(`e2e: ${workers} worker(s) on ${testCpus().cpus} CPU(s): timeouts x${load}`);
+  return load;
+}
+const load = e2eLoadFactor();
+
 export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
   fullyParallel: true,
-  workers: e2eWorkers(),
+  workers,
   // Rerun only what failed, once (owner 2026-12-02): pass on the retry = flaky, fail again = failure.
   retries: Number(process.env.VIBEM_E2E_RETRIES ?? 1),
-  timeout: 30_000,
-  expect: { timeout: 8_000 },
+  // Seconds a test (expect) may take alone, stretched by the load of the parallel workers (VM-560).
+  timeout: Math.round(30_000 * load),
+  expect: { timeout: Math.round(8_000 * load) },
   // VIBEM_E2E_JSON: also a JSON report (scripts/e2e-select.mjs reads flaky tests from it for the gate summary).
   reporter: process.env.VIBEM_E2E_JSON ? [['list'], ['json', { outputFile: process.env.VIBEM_E2E_JSON }]] : [['list']],
   outputDir: '/var/tmp/VibeMachine-shots/e2e-results',

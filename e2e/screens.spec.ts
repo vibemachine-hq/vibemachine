@@ -4,7 +4,7 @@
  * review. Plus the key interactions (command palette, task drawer, inbox detail, dialogs) and the empty, error and
  * long-non-ASCII-name states.
  */
-import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from './fixtures.js';
+import { expect, quiet, test, type Page, type Route, type TestInfo, type WebSocketRoute } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
@@ -32,12 +32,15 @@ function watch(page: Page): Watch {
   return w;
 }
 
-/** Waits until the screen settled: no "Loading…" placeholders left. */
+/**
+ * Waits until the screen settled: the shell is up, the requests it made have answered and rendered, transitions are
+ * over (quiet(), no fixed sleep: VM-560) and no "Loading…" placeholder is left.
+ */
 async function settle(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded');
   await expect(page.locator('#main, main').first()).toBeVisible();
+  await quiet(page);
   await expect(page.getByText('Loading…', { exact: true })).toHaveCount(0);
-  await page.waitForTimeout(250);
 }
 
 async function check(page: Page, w: Watch, info: TestInfo, name: string): Promise<void> {
@@ -2618,12 +2621,14 @@ test('node update packages (VM-489): the button, the steps dialog, the running j
     current = job('running');
     await r.fulfill({ status: 202, json: { job_id: '01JJ0B00000000000000000001', job: current } });
   });
-  // The seeded heartbeat ages (and the health test stops it): the button needs a ready node, so report one.
+  // The seeded heartbeat ages (and the health test stops it): the button needs a ready node, so report one with a
+  // heartbeat of now — the Nodes list counts a node whose heartbeat is over 2 min old as unreachable, and a worker's
+  // master is older than that late in a loaded suite (VM-560).
   await page.route(/\/api\/v1\/nodes(\/[^/?]+)?(\?.*)?$/, async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const res = await r.fetch();
-    const body = (await res.json()) as { items?: Item[]; status?: string };
-    const ready = (n: object) => ({ ...n, status: 'ready' });
+    const body = (await res.json()) as { items?: Record<string, unknown>[]; status?: string };
+    const ready = (n: Record<string, unknown>) => ({ ...freshNode(n), status: 'ready' });
     await r.fulfill({ response: res, json: body.items ? { ...body, items: body.items.map(ready) } : ready(body) });
   });
   await page.goto(`${base()}/nodes/${id}`);
@@ -2660,7 +2665,8 @@ test('node update packages (VM-489): the button, the steps dialog, the running j
   await page.getByRole('button', { name: 'Update packages…' }).click();
   await expect(page.getByRole('dialog').getByText('Every connected ready node')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Update', exact: true }).click();
-  expect(all).toEqual({ tools: true, nix: true });
+  // The routed POST lands after the click returns (VM-564).
+  await expect.poll(() => all).toEqual({ tools: true, nix: true });
   await expect(page.getByRole('status').filter({ hasText: 'Updating packages on 1 node' })).toBeVisible();
   await check(page, w, info, 'nodes-update-packages-queued');
   expect(w.problems).toEqual([]);

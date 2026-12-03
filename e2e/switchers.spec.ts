@@ -4,7 +4,7 @@
  * option — and it never makes the page scroll sideways. Screenshots of every state at 1280 and 390 px go to
  * `$VIBEM_E2E_SHOTS/switchers/<project>/`.
  */
-import { expect, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -63,8 +63,8 @@ async function groups(page: Page): Promise<Group[]> {
 async function settle(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded');
   await expect(page.locator('#main, main').first()).toBeVisible();
+  await quiet(page);
   await expect(page.getByText('Loading…', { exact: true })).toHaveCount(0);
-  await page.waitForTimeout(250);
 }
 
 /** Checks the groups on screen (at least `min`) and saves a screenshot. */
