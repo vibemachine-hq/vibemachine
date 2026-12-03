@@ -1326,7 +1326,10 @@ export function SettingField({
   hint,
   dangerHref = '/settings/security',
   inheritHref,
+  explain,
 }: {
+  /** Shown under the row while it is selected: the explain panel, where the label opens it in place (VM-405). */
+  explain?: ReactNode;
   /** Where the Danger-zone keys are switched (platform Security or the project's Danger zone). */
   dangerHref?: string;
   /** Project pages: link to the platform value of a key this project inherits (task 550). */
@@ -1526,6 +1529,11 @@ export function SettingField({
             </dd>
           </dl>
         </section>
+      ) : null}
+      {selected && explain ? (
+        <div data-testid="explain-panel" className="rounded-md border border-bd bg-s1">
+          {explain}
+        </div>
       ) : null}
     </li>
   );

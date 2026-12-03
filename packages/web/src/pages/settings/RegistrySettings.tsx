@@ -117,6 +117,7 @@ export function RegistrySettings({
         pending={editing.pending}
         selected={editing.selected}
         onSelect={editing.select}
+        explainInline
         onEdit={editing.edit}
         onUndo={editing.undo}
         errors={editing.fieldErrors}

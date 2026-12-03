@@ -2190,6 +2190,35 @@ test('MCP matrix: research can be changed; on phones the matrix shows a scroll c
   }
 });
 
+test('setting labels open the explain panel under their row (VM-405)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    for (const [name, path] of [
+      ['global', '/settings?section=general'],
+      ['project', '/projects/shop/settings'],
+      ['registry', '/settings?section=registry'],
+    ] as const) {
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      const label = page.locator('[data-setting] [role="button"][aria-expanded]').filter({ visible: true }).first();
+      await expect(label).toBeVisible();
+      const key = await label.evaluate((el) => el.closest('[data-setting]')!.getAttribute('data-setting')!);
+      const row = page.locator(`[data-setting="${key}"]`);
+      await label.click();
+      await expect(label).toHaveAttribute('aria-expanded', 'true');
+      const panel = row.getByTestId('explain-panel');
+      await expect(panel).toBeVisible();
+      await expect(panel).toContainText('Where the value comes from');
+      await check(page, w, info, `vm405-${name}-${theme}`);
+      // Clicking again closes it.
+      await label.click();
+      await expect(row.getByTestId('explain-panel')).toHaveCount(0);
+    }
+  }
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
