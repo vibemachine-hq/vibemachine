@@ -117,6 +117,8 @@ export interface WebSocketLike {
   onmessage: ((ev: { data: unknown }) => void) | null;
   onclose: ((ev: { code: number; reason: string }) => void) | null;
   onerror: ((ev: unknown) => void) | null;
+  /** Bytes queued for sending (WHATWG); reported when the master goes silent (task VM-601). */
+  readonly bufferedAmount?: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
 }
@@ -178,6 +180,12 @@ export interface NodeAgentOptions {
   maxBackoffMs?: number;
   /** A handshake that has not opened after this long counts as failed (default 15 s). */
   connectTimeoutMs?: number;
+  /**
+   * Liveness (task VM-601): once the master answered a heartbeat with `heartbeat.ack` on a connection, hearing nothing
+   * from it for this long closes the socket and reconnects (default 3 heartbeat intervals, at least 30 s). A
+   * half-open connection (master gone, NAT/Wi-Fi dropped the flow) otherwise stays OPEN until TCP gives up, hours later.
+   */
+  livenessTimeoutMs?: number;
   /** 0..1, for the ±20 % jitter (default Math.random). */
   random?: () => number;
   log?: (msg: string) => void;
@@ -403,6 +411,14 @@ export class NodeAgent {
   private inventoryTimer: NodeJS.Timeout | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private connectTimer: NodeJS.Timeout | undefined;
+  /** Liveness (task VM-601): checks every heartbeat interval when the master was last heard. */
+  private livenessTimer: NodeJS.Timeout | undefined;
+  /** When the current connection last got any message from the master. */
+  private lastHeard = 0;
+  /** The master answers heartbeats on this connection (`heartbeat.ack`): only then the liveness timeout applies. */
+  private acked = false;
+  /** Ends the current socket without waiting for its close handshake (set per connection). */
+  private abandonSocket: ((reason: string) => void) | undefined;
   private attempt = 0;
   private _state: AgentState = 'idle';
   /** Node id from the last `welcome`. */
@@ -506,6 +522,7 @@ export class NodeAgent {
         // already closing
       }
     };
+    this.abandonSocket = abandon;
     this.connectTimer = setTimeout(() => {
       if (ws.readyState !== OPEN) abandon('connect timeout');
     }, this.opts.connectTimeoutMs ?? 15_000);
@@ -523,6 +540,7 @@ export class NodeAgent {
   }
 
   private onMessage(ws: WebSocketLike, data: unknown): void {
+    if (ws === this.ws) this.lastHeard = Date.now();
     let raw: unknown;
     try {
       raw = JSON.parse(typeof data === 'string' ? data : String(data));
@@ -550,6 +568,10 @@ export class NodeAgent {
       void Promise.resolve(this.opts.watchdog?.configure(msg)).catch((err: Error) =>
         this.opts.log?.(`watchdog: ${err.message}`),
       );
+      return;
+    }
+    if (msg.type === 'heartbeat.ack') {
+      if (ws === this.ws) this.acked = true;
       return;
     }
     if (msg.type === 'mounts.watch') {
@@ -983,6 +1005,7 @@ export class NodeAgent {
     beat();
     this.heartbeatTimer = setInterval(beat, every);
     this.heartbeatTimer.unref?.();
+    this.watchLiveness(ws, every);
     if (this.opts.inventory) {
       if (this.inventoryTimer) clearInterval(this.inventoryTimer);
       const report = () => void this.reportInventory(ws);
@@ -1295,6 +1318,34 @@ export class NodeAgent {
     return { log };
   }
 
+  /**
+   * Liveness of the connection (task VM-601): every heartbeat interval, once the master acknowledges heartbeats here,
+   * a master silent for longer than the timeout ends the socket and the agent reconnects (with backoff, as after any
+   * drop); the transcript spool replays what was not acknowledged.
+   */
+  private watchLiveness(ws: WebSocketLike, every: number): void {
+    if (this.livenessTimer) clearInterval(this.livenessTimer);
+    this.acked = false;
+    this.lastHeard = Date.now();
+    const timeout = this.opts.livenessTimeoutMs ?? Math.max(30_000, 3 * every);
+    this.livenessTimer = setInterval(
+      () => {
+        if (this.ws !== ws || !this.acked) return;
+        const silent = Date.now() - this.lastHeard;
+        if (silent <= timeout) return;
+        const queued = ws.bufferedAmount ?? 0;
+        this.opts.log?.(
+          `master silent for ${Math.round(silent / 1000)} s` +
+            (queued > 0 ? ` (${Math.round(queued / 1024)} KiB unsent)` : '') +
+            ': the connection is dead, reconnecting',
+        );
+        this.abandonSocket?.('master silent');
+      },
+      Math.min(every, timeout),
+    );
+    this.livenessTimer.unref?.();
+  }
+
   private async beat(ws: WebSocketLike): Promise<void> {
     try {
       const heartbeat = await this.opts.heartbeat();
@@ -1363,6 +1414,9 @@ export class NodeAgent {
   }
 
   private clearTimers(): void {
+    if (this.livenessTimer) clearInterval(this.livenessTimer);
+    this.livenessTimer = undefined;
+    this.acked = false;
     this.failSecretWaits();
     // Tunnel streams belong to one connection: the master fails its side when the socket closes.
     this.tunnel?.closeAll();

@@ -259,3 +259,90 @@ describe('transcript send window (task VM-592)', () => {
     }
   });
 });
+
+describe('NodeAgent liveness (task VM-601)', () => {
+  function connected(opts: { livenessTimeoutMs?: number } = {}) {
+    const sockets: FakeSocket[] = [];
+    const logs: string[] = [];
+    const agent = new NodeAgent({
+      master: 'http://127.0.0.1:3117',
+      token: 'vbm_x',
+      hello: () => ({}) as never,
+      heartbeat: () => ({}) as never,
+      connect: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+      initialBackoffMs: 100,
+      random: () => 0.5,
+      log: (m) => logs.push(m),
+      ...opts,
+    });
+    agent.start();
+    const open = (s: FakeSocket) => {
+      s.readyState = 1;
+      s.onopen?.({});
+      s.onmessage?.({
+        data: JSON.stringify({
+          type: 'welcome',
+          node_id: '01JQ0000000000000000000001',
+          name: 'pi',
+          proto: 37,
+          heartbeat_interval_ms: 10_000,
+          at: new Date().toISOString(),
+        }),
+      });
+    };
+    open(sockets[0]!);
+    const deliver = (msg: object, s = sockets.at(-1)!) => s.onmessage?.({ data: JSON.stringify(msg) });
+    const ack = () => deliver({ type: 'heartbeat.ack', at: new Date().toISOString() });
+    return { agent, sockets, logs, open, deliver, ack };
+  }
+
+  it('a master that acknowledged heartbeats and then goes silent: the socket is dropped and the agent reconnects', async () => {
+    vi.useFakeTimers();
+    const { agent, sockets, logs, open, ack } = connected();
+    ack();
+    // Acks keep coming: nothing happens however long it runs.
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      ack();
+    }
+    expect(agent.state).toBe('connected');
+    expect(sockets).toHaveLength(1);
+    // Half-open: the socket stays OPEN, nothing arrives; 3 intervals (30 s) are allowed, the next check ends it.
+    Object.assign(sockets[0]!, { bufferedAmount: 3 * 1024 * 1024 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(agent.state).toBe('connected');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(agent.state).toBe('waiting');
+    expect(sockets[0]!.closed).toBe(1);
+    expect(logs).toContain('master silent for 40 s (3072 KiB unsent): the connection is dead, reconnecting');
+    // A late close of the dead socket changes nothing; the reconnect comes after the backoff.
+    sockets[0]!.onclose?.({ code: 1006, reason: '' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sockets).toHaveLength(2);
+    open(sockets[1]!);
+    expect(agent.state).toBe('connected');
+    agent.stop();
+  });
+
+  it('any message from the master counts as alive; without heartbeat.ack (an older master) there is no timeout', async () => {
+    vi.useFakeTimers();
+    const live = connected({ livenessTimeoutMs: 15_000 });
+    live.ack();
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      live.deliver({ type: 'mounts.watch', sources: [] });
+    }
+    expect(live.agent.state).toBe('connected');
+    live.agent.stop();
+
+    const old = connected();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(old.agent.state).toBe('connected');
+    expect(old.sockets).toHaveLength(1);
+    old.agent.stop();
+  });
+});

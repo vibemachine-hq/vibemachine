@@ -2506,3 +2506,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   older masters ignore it, older nodes keep the node wording) and the master words the problem and health item for
   the master container/process with `VIBEM_MEM_LIMIT`; both wordings show the process's RSS and heap. The heap share
   (VM-592) still drives the warning when it is the worse one.
+- **2026-12-03 — Node channel liveness through an app-level `heartbeat.ack`, no WebSocket ping (task VM-601).** The
+  node's socket is Node's global (undici) WebSocket, which answers pings but cannot send them or report pongs, so the
+  master answers every heartbeat with `heartbeat.ack` and the node reconnects when it hears nothing for 3 heartbeat
+  intervals (at least 30 s; `bufferedAmount` goes into the log line). Additive, no protocol bump: older nodes drop the
+  unknown message, and a node arms the timeout only after the first ack on a connection, so it never times out on an
+  older master that sends none. The master side (closing a connection whose node stopped heartbeating, so the node
+  can be declared lost) is a separate task.

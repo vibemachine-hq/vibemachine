@@ -285,6 +285,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   ephemeral `node.heartbeat` event. A sweep every 10 s marks `ready`/`draining` nodes `unreachable` (no heartbeat
   for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. The node reconnects with
   exponential backoff (1 s doubling to 30 s, ±20 % jitter); a newer connection of the same node replaces the older.
+  Liveness (VM-601): the master answers every heartbeat with `heartbeat.ack`; a node that got one on its connection
+  and then hears nothing from the master for 3 heartbeat intervals (at least 30 s) drops the socket and reconnects
+  (a half-open connection otherwise stays open for hours while heartbeats and transcripts queue in it).
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
