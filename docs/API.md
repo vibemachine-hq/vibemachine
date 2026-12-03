@@ -383,7 +383,7 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 ## Inbox, activity
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine` + list conventions (newest first; `filter[task_ids]=<task id>` lists a task's items) | O C, R(own items and items linked to tasks of its project, task VM-140) | `vibem inbox ls` / `vibem inbox mine`; `vibem task show` prints a task's answered items |
+| GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine` + list conventions (newest first; `filter[task_ids]=<task id>` lists a task's items; `type=digest` lists the morning digests — created by the master only, once a day, option `read`, VM-200) | O C, R(own items and items linked to tasks of its project, task VM-140) | `vibem inbox ls` / `vibem inbox mine`; `vibem task show` prints a task's answered items |
 | GET | /inbox/:id | O C, R(own items) | `vibem inbox show <id>` |
 | GET | /inbox/:id/secret → `InboxSecret {item_id, entries: [{label, value}]}` — the owner-only value of an item with `has_owner_value` (task VM-437: a join token or bootstrap line the global controller created, e.g. `Join token`, `On the node`, `Or with Docker …`; `On the new machine`). Stored apart from the item (never in item reads, lists, events or notifications) and deleted when the item closes; 404 then or when the item has none. Never opened by `allow_all` | O | web inbox "Show the line" |
 | POST | /inbox/:id/messages `{text}` — append to the thread | O C, R(own items) | `vibem inbox say <id> "…"` |

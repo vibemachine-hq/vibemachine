@@ -16,6 +16,7 @@ import {
   HeartPulse,
   KeyRound,
   MessageSquare,
+  Newspaper,
   Send,
   SlidersHorizontal,
   X,
@@ -24,6 +25,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
+import { Markdown } from '../transcript/markdown.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
@@ -61,6 +63,7 @@ export const INBOX_TYPE_CHIPS = [
   'limit',
   'node',
   'update',
+  'digest',
 ] as const satisfies readonly InboxType[];
 
 export type ProjectFilter = string | null;
@@ -99,10 +102,12 @@ export function typeTone(type: InboxType): Tone {
     case 'blocked':
     case 'owner_task':
       return 'ac';
-    // Updates (task VM-486) are calm information, never red: failures are `health` items.
+    // Updates (task VM-486) and the morning digest (task VM-200) are calm information, never red: failures are
+    // `health` items.
     case 'question':
     case 'decision':
     case 'update':
+    case 'digest':
       return 'blue';
     case 'proposal':
       return 'yellow';
@@ -126,6 +131,8 @@ export function typeLabel(type: InboxType): string {
   if (type === 'assumption') return 'agent decision';
   // The updates digest and the summary of automatic updates (task VM-486).
   if (type === 'update') return 'updates';
+  // The morning digest item (task VM-200).
+  if (type === 'digest') return 'morning digest';
   return type.replace(/_/g, ' ');
 }
 
@@ -615,6 +622,7 @@ export function InboxPage() {
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
             {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
             {t === 'update' ? <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
+            {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
             {t === 'assumption' ? 'agent decisions' : typeLabel(t)}
           </Chip>
         ))}
@@ -709,6 +717,7 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
       <Pill tone={typeTone(item.type)}>
         {item.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
         {item.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
+        {item.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
         {typeLabel(item.type)}
       </Pill>
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
@@ -1175,6 +1184,13 @@ function DetailCard({
       {ownerCheck ? (
         <Section label="Steps">
           <OwnerChecklist item={item} parts={ownerCheck} />
+        </Section>
+      ) : item.type === 'digest' ? (
+        // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
+        <Section label="Summary">
+          <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px]" data-testid="digest-body">
+            <Markdown text={item.context} />
+          </div>
         </Section>
       ) : item.context.trim() ? (
         <Section label="Context">

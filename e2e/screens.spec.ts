@@ -9101,3 +9101,45 @@ test('screen accounts: accounts per role — per-mode lists in Settings, role ch
   }
   expect(w.problems).toEqual([]);
 });
+
+test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = (
+    await api<{ items: (Item & { type: string; title: string; urgency: string; options: { key: string }[] })[] }>(
+      page,
+      '/inbox?status=open&type=digest',
+    )
+  ).items;
+  // Built by the master's own code from the seeded day (scripts/seed-ui.mjs).
+  expect(items).toHaveLength(1);
+  const digest = items[0]!;
+  expect(digest).toMatchObject({ urgency: 'low', options: [{ key: 'read' }] });
+  expect(digest.title).toBe('Morning digest: 1 merge · 1 milestone done · 3 waiting for you');
+
+  await page.goto(`${base()}/inbox?type=digest`);
+  await settle(page);
+  await expect(page.getByText(digest.title).first()).toBeVisible();
+  await check(page, w, info, 'inbox-digest');
+  await page.goto(`${base()}/inbox?item=${digest.id}`);
+  await settle(page);
+  const body = page.getByTestId('digest-body').locator('visible=true').first();
+  await expect(body.getByRole('heading', { name: 'Waiting for you' })).toBeVisible();
+  await expect(body.getByRole('link', { name: 'Shop', exact: true })).toHaveAttribute('href', '/projects/shop');
+  await expect(body.getByText('длинное название этапа')).toBeVisible();
+  await expect(body.getByText('### ')).toHaveCount(0); // rendered, not raw markdown
+  await check(page, w, info, 'inbox-digest-detail');
+  // A link opens its page in place (client-side), not a new tab.
+  await body.getByRole('link', { name: 'Sync Music', exact: true }).click();
+  await expect(page).toHaveURL(`${base()}/projects/sync-music`);
+  await page.goBack();
+  await settle(page);
+  // Read: answered, out of the open list.
+  await page.getByRole('button', { name: /^A Read/ }).locator('visible=true').first().click();
+  // Desktop picks the option and sends it with Answer; on the phone one tap answers.
+  if (info.project.name === 'desktop') await page.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect
+    .poll(async () => (await api<{ items: unknown[] }>(page, '/inbox?status=open&type=digest')).items.length)
+    .toBe(0);
+});

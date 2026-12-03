@@ -1457,6 +1457,29 @@ for (const [name, w, h, cards] of [
   });
 }
 
+// The morning digest (task VM-200): built by the master's own code from the seeded day, as at the digest time.
+{
+  const shopRuns = r.runs.list().filter((x) => x.project_id === shop.id);
+  r.events.append({
+    type: 'run.merged',
+    actor: 'system',
+    project_id: shop.id,
+    run_id: shopRuns[0]?.id ?? null,
+    summary: 'vibem/run-01JSEED (shop) merged into main',
+    data: { result: { status: 'merged' } },
+  });
+  r.events.append({
+    type: 'milestone.done',
+    actor: 'system',
+    project_id: music.id,
+    summary: 'milestone M1 done: Playlist export — длинное название этапа',
+    data: {},
+  });
+  const { MorningDigest, localDay } = await import('../packages/master/dist/inbox/morning-digest.js');
+  const { ownerTimeZone } = await import('../packages/shared/dist/index.js');
+  new MorningDigest({ repos: r, now: () => Date.now() + 1000 }).create(localDay(now, ownerTimeZone(null)));
+}
+
 // Runs with a transcript point at it, as ingestion would have done (transcript search backfill and retention, VM-9).
 for (const run of r.runs.list()) {
   if (transcripts.lastSeq(run.id) > 0) r.runs.update(run.id, { transcript_ref: transcripts.ref(run.id) });

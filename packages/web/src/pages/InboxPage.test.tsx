@@ -193,6 +193,13 @@ describe('inbox helpers (task 67)', () => {
     expect(edgeTone('proposal', 'normal')).toBe('yellow');
   });
 
+  it('the morning digest (VM-200) is calm information with a chip of its own', () => {
+    expect(typeTone('digest')).toBe('blue');
+    expect(edgeTone('digest', 'low')).toBe('blue');
+    expect(typeLabel('digest')).toBe('morning digest');
+    expect(parseType('digest')).toBe('digest');
+  });
+
   it('updates (VM-486) are calm: blue, labelled Updates, a chip of their own; health stays red', () => {
     expect(typeTone('update')).toBe('blue');
     expect(edgeTone('update', 'low')).toBe('blue');

@@ -35,6 +35,7 @@ export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }>
   account_limit: { label: 'Account login invalid', hint: 'an account must log in again on a node' },
   node_offline: { label: 'Node offline', hint: 'a node stopped sending heartbeats' },
   health: { label: 'System health', hint: 'a check failed or something became unavailable (not low urgency)' },
+  digest: { label: 'Morning digest', hint: 'what happened since the previous digest, once a day' },
 };
 
 /** `applicationServerKey` from the base64url VAPID key. */

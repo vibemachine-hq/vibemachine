@@ -264,6 +264,7 @@ import {
   registerNodeRoutes,
   registerNodeSourceRoute,
 } from './api/nodes.js';
+import { MorningDigest } from './inbox/morning-digest.js';
 import { UpdateDigest } from './updates/digest.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
@@ -2787,15 +2788,22 @@ export async function buildApp({
           }
         }
         {
-          // The morning digest of notifications held during quiet hours (task 87).
+          // The morning digest of notifications held during quiet hours (task 87). With `notifications.digest_inbox`
+          // (task VM-200) the digest is first an inbox item, whose push carries the held notifications.
+          const morning = new MorningDigest({
+            repos: db.repos,
+            events: bus,
+            now,
+            announce: (item) => push.announceDigest(item),
+          });
           let digestTimer: NodeJS.Timeout | undefined;
           const telegramLoop = new AbortController();
           app.addHook('onReady', async () => {
             telegram.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'telegram poll failed'));
-            digestTimer = setInterval(
-              () => void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed')),
-              60_000,
-            );
+            digestTimer = setInterval(() => {
+              morning.tick();
+              void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed'));
+            }, 60_000);
             digestTimer.unref();
           });
           app.addHook('onClose', async () => {

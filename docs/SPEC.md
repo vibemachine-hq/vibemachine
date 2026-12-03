@@ -507,6 +507,19 @@ thread (messages), created_by, created_at
   2.1.333 → 2.1.334 on pi, steamdeck", event `updates.applied`, no push). Failures — a failed tool update, a failed
   auto-update, format drift, a failed preinstall — stay `health` items. At start the master folds the open per-tool
   (`tool-update:*`) and per-node (`node-updates:*`) health items of older versions into the digest.
+- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day, built by code
+  from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
+  down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
+  conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
+  (open questions, decisions, approvals, owner checks, proposals, blocked/limit/node items by type with links; blocked
+  tasks), system changes (account limits and invalid logins, nodes offline and back, new health items) and the
+  provider spend of the period, as flat markdown with links into the UI. It covers the time since the previous digest
+  (the first: 24 h). Created at `notifications.digest` (owner timezone) once the quiet hours are over; with no digest
+  time, or one inside the quiet hours, when they end; neither a digest time nor quiet hours = none. A master that was
+  down at that minute catches up later the same day; one per local day (`dedup_key` `digest:<YYYY-MM-DD>`). Nothing
+  happened = no item (open items alone are not news). Low urgency, not blocking, option `read` (the default); it
+  resolves itself after 24 h (`auto_resolve_at`; resolved, not expired) and a new digest resolves the previous unread
+  one. `notifications.digest_inbox: false` turns it off (only the push digest of task 87 remains).
 - **Update packages** (task VM-489): one owner action per node (node page, Nodes list per node and "all nodes"; `POST
   /nodes/:id/packages/update`, `POST /nodes/packages/update`, `vibem node update-packages`) — a `packages_update` job
   that runs the `tool_update` step with `apply` (catalog tools to their latest versions, smoke-tested, previous kept,
@@ -1073,7 +1086,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -1894,7 +1907,10 @@ event's `data.placement`.
   `notifications.urgent_bypass_quiet` is on. A one-minute tick sends the held ones as **one** push ("While you were
   away: N notifications", first four titles, link to the inbox) once the quiet hours are over and the
   `notifications.digest` time of the day has come; with no digest time, or a digest time inside the quiet hours, it
-  goes when they end.
+  goes when they end. With the morning digest item (task VM-200, §4.5) that push is the item's announcement: it links
+  to `/inbox?item=<id>` instead of the inbox list and goes to every channel that `notifications.routes.digest` (default
+  `[webpush]`) or a held kind's route names; with nothing held the item is announced by its own title (route `digest`).
+  The tick creates the item first, so the same held notifications never go out twice.
   *Telegram (task 88):* the owner's own bot (`notifications.telegram {bot_token_secret, chat_id}`, links via `notifications.ui_url`, channel
   `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
   with one inline button per option and an "Open in VibeMachine" link (`notifications.ui_url`); the master long-polls `getUpdates`

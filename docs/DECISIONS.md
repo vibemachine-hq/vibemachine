@@ -2384,3 +2384,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   re-created override starts at v1); the deleted prompt with every version goes into its `prompt.changed` event
   (`deleted: true`), so the activity log keeps it. Only project prompts are deletable: the global harness prompts would
   be seeded again on start anyway, and runs never delete (they only edit agent-editable prompts).
+- **2026-12-03 — The morning digest is one global inbox item with per-project sections (task VM-200).** The owner
+  asked for the digest in the inbox (2026-11-30). One item per day instead of one per project: the owner reads one
+  summary in the morning, the inbox does not fill up with a digest per dormant project, and system parts (nodes,
+  accounts, spend) belong to no project. It is built by code from the event log, tasks, inbox and usage (no provider
+  usage, like health items). It covers the time since the previous digest, is created at the digest time (or when the
+  quiet hours end) once per local day, and only when something happened — open items alone do not make one. It
+  resolves itself after 24 h as `resolved` (not `expired`, which would ask the owner to review an auto-answer). The
+  existing held-notifications push becomes its announcement and links to it. Relative app links (`/inbox?item=…`) are
+  now allowed in the markdown renderer (same origin only, never `//host`) so the digest can link into the UI.

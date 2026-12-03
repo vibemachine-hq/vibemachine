@@ -2,10 +2,12 @@
  * A small, safe markdown renderer for agent messages (task 65; no markdown library in the bundle). Text is parsed
  * into blocks and inline tokens and rendered as React elements only — never as HTML — so nothing in a message can
  * inject markup. Supported: paragraphs, headings, lists (flat, `-`/`*`/`+`/`1.`, task boxes), block quotes, rules,
- * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols, bare URLs, and task
- * keys as links with a preview (task VM-159; not in fenced code or links).
+ * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols or to a page of this
+ * app (`/inbox?item=…`, opened in place, task VM-200), bare URLs, and task keys as links with a preview (task VM-159;
+ * not in fenced code or links).
  */
 import type { ReactNode } from 'react';
+import { Link, useInRouterContext } from 'react-router';
 import { CodeLines } from './highlight.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 
@@ -125,10 +127,31 @@ function cells(line: string): string[] {
   return s.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
 }
 
-/** Links only to http(s) and mailto; anything else (javascript:, data:, relative paths) stays text. */
+/**
+ * Links only to http(s), mailto and pages of this app (an absolute path, `/inbox?item=…`; not `//host`); anything else
+ * (javascript:, data:, other relative paths) stays text.
+ */
 export function safeHref(href: string): string | null {
   const h = href.trim();
-  return /^(https?:\/\/|mailto:)/i.test(h) ? h : null;
+  return /^(https?:\/\/|mailto:)/i.test(h) || isAppPath(h) ? h : null;
+}
+
+/** A path on this origin: `/x`, never `//host` or `/\host` (browsers read both as another host). */
+export const isAppPath = (href: string) => /^\/(?![/\\])/.test(href);
+
+const LINK_CLASS = 'text-blue hover:underline';
+
+/** A link to a page of this app: client-side navigation inside the router, in place either way. */
+function AppLink({ href, children }: { href: string; children: ReactNode }) {
+  return useInRouterContext() ? (
+    <Link to={href} className={LINK_CLASS}>
+      {children}
+    </Link>
+  ) : (
+    <a href={href} className={LINK_CLASS}>
+      {children}
+    </a>
+  );
 }
 
 /** Inline tokens of one block's text. */
@@ -220,8 +243,15 @@ function renderInline(nodes: MdInline[], keys = true): ReactNode[] {
       case 'em':
         return <em key={k}>{renderInline(n.children, keys)}</em>;
       case 'link':
+        if (isAppPath(n.href)) {
+          return (
+            <AppLink key={k} href={n.href}>
+              {renderInline(n.children, false)}
+            </AppLink>
+          );
+        }
         return (
-          <a key={k} href={n.href} target="_blank" rel="noreferrer noopener" className="text-blue hover:underline">
+          <a key={k} href={n.href} target="_blank" rel="noreferrer noopener" className={LINK_CLASS}>
             {renderInline(n.children, false)}
           </a>
         );
