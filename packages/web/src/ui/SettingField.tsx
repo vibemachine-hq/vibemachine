@@ -1004,6 +1004,11 @@ function providerFor(path: string, control: SettingControl, ctx: SettingContext)
   return typeof p === 'string' && (PROVIDERS as readonly string[]).includes(p) ? (p as Provider) : null;
 }
 
+/** The value of a nullable switch's choice (task VM-406): Default = null (follow), On = true, Off = false. */
+export function triStateValue(choice: string): boolean | null {
+  return choice === '' ? null : choice === 'on';
+}
+
 /** The widget of one setting (`data-control` = the metadata control kind). */
 export function SettingInput({
   path,
@@ -1028,6 +1033,23 @@ export function SettingInput({
   let widget: ReactNode;
   switch (c.kind) {
     case 'switch':
+      // A nullable switch (task VM-406): null follows something else, so three states — Default (the state it follows,
+      // like Settings › Notifications shows it), On, Off; Default stores null again.
+      if (nullable) {
+        const follows = meta.inherits ? ctx.valueOf(meta.inherits) : undefined;
+        const dflt = typeof follows === 'boolean' ? `Default (${follows ? 'on' : 'off'})` : `Default: ${nullLabel}`;
+        widget = (
+          <Choice
+            value={value === true ? 'on' : value === false ? 'off' : ''}
+            options={['', 'on', 'off']}
+            onChange={(v) => onChange(triStateValue(v))}
+            label={label}
+            labels={{ '': dflt, on: 'On', off: 'Off' }}
+            disabled={disabled}
+          />
+        );
+        break;
+      }
       widget = (
         <Toggle
           on={value === true}

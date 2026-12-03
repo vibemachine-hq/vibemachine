@@ -292,6 +292,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ? { interactiveIdleMs: Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) }
       : {}),
     masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
+    // The internal CA for sessions of an https master (task VM-34).
+    ...(input.masterCa ? { masterCa: input.masterCa } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     ...(input.runPeaks ? { runPeaks: input.runPeaks } : {}),
     // Docker-in-run (task 97): only with the Docker runtime, through the daemon socket the node itself uses.

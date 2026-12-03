@@ -63,6 +63,11 @@ export const TestMachine = named(
     memory_mb: z.int().min(0),
     created_at: Timestamp.nullable(),
     expires_at: Timestamp.nullable(),
+    /**
+     * The provisioning probe bound to the machine (task VM-554): registered from its bootstrap line, the newest one;
+     * null before the bootstrap line ran. The run drives it with `POST /provisions {probe_id}`.
+     */
+    probe_id: Ulid.nullable(),
   }),
   'A node-managed privileged test machine of a run (task VM-534)',
 );

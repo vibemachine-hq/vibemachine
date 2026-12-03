@@ -2392,3 +2392,28 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   block is appended to the global controller's effective harness at dispatch, so an owner-edited global controller
   prompt cannot drop it, and only the danger session (internal project, `controller` mode, full access, mode on)
   gets it. The master does not yet enforce a denylist on host commands; the block tells the session to ask first.
+- **2026-12-03 — The morning digest is one global inbox item with per-project sections (task VM-200).** The owner
+  asked for the digest in the inbox (2026-11-30). One item per day instead of one per project: the owner reads one
+  summary in the morning, the inbox does not fill up with a digest per dormant project, and system parts (nodes,
+  accounts, spend) belong to no project. It is built by code from the event log, tasks, inbox and usage (no provider
+  usage, like health items). It covers the time since the previous digest, is created at the digest time (or when the
+  quiet hours end) once per local day, and only when something happened — open items alone do not make one. It
+  resolves itself after 24 h as `resolved` (not `expired`, which would ask the owner to review an auto-answer). The
+  existing held-notifications push becomes its announcement and links to it. Relative app links (`/inbox?item=…`) are
+  now allowed in the markdown renderer (same origin only, never `//host`) so the digest can link into the UI.
+- **2026-12-03 — Lane path overlap compares segments, not only directories (task VM-300).** The directory-only check
+  refused lane C's `packages/web/src/pages/SearchPage.tsx` against lane B's `packages/web/src/pages/NodesPage*`. Globs
+  are now compared segment by segment: `**` still overlaps everything below, a literal segment against a wildcard one
+  only when it matches, two wildcards when their literal prefixes are compatible; braces/classes count as overlapping.
+  One consequence: `*.md` no longer overlaps `src/**` (it names root files only).
+- **2026-12-03 — Run sessions use the internal TLS with the CA pinned, not the host name (task VM-34).** Sessions
+  reached the master over plain HTTP, so run tokens crossed the LAN in clear. Adding every address a session may use to
+  the certificate does not work: restricted runs reach the master through the egress sidecar's TCP forward, whose name
+  differs per run, and a master in Docker does not know the host's addresses. The vibem CLI in the session therefore
+  trusts the CA it gets as `VIBEM_CA_FILE` and skips the host-name check — the same model as the node channel (the
+  private CA issues only the master's certificate). Clients that cannot do that (git over libcurl) keep the plain port
+  for the read proxy; a follow-up covers it.
+- **2026-12-03 — A run finds its test machine's probe on the machine, not in the probe list (task VM-554).** Run tokens
+  still cannot list or read probes (their inventory and other machines' probes are the owner's). Instead
+  `TestMachine` gains `probe_id`: the newest probe registered from that machine's bootstrap line, null before it ran.
+  The run already owns the machine, so this reveals nothing new; `provision start` keeps taking a probe id.

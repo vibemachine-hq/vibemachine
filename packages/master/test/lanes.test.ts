@@ -108,6 +108,35 @@ describe('lanes gate (decision 57)', () => {
 describe('independence checks', () => {
   beforeEach(() => allowLanes(3));
 
+  it('opens a lane with a page file beside a page glob of another lane in the same directory (VM-300)', async () => {
+    const nodes = await task({ title: 'Nodes page' });
+    const search = await task({ title: 'Search page' });
+    const pages = 'packages/web/src/pages';
+    const b = await call('POST', L, {
+      name: 'Nodes',
+      tasks: [nodes.key],
+      owned_paths: [`${pages}/NodesPage*`],
+      justification: why,
+    });
+    expect(b.status).toBe(201);
+    const c = await call('POST', L, {
+      name: 'Search',
+      tasks: [search.key],
+      owned_paths: [`${pages}/SearchPage.tsx`, `${pages}/Usage*`],
+      justification: why,
+    });
+    expect(c.status).toBe(201);
+    const clash = await task({ title: 'Nodes page tweaks' });
+    const d = await call('POST', L, {
+      name: 'Clash',
+      tasks: [clash.key],
+      owned_paths: [`${pages}/NodesPage.tsx`],
+      justification: why,
+    });
+    expect(d.status).toBe(409);
+    expect(d.body.error?.details).toMatchObject({ reason: 'lane_overlap' });
+  });
+
   it('refuses overlapping owned paths, shared tasks and unfinished dependencies across lanes', async () => {
     const ui = await task({ title: 'UI', labels: ['web'] });
     const api = await task({ title: 'API' });

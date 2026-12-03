@@ -56,18 +56,45 @@ export function globBase(glob: string): string {
   return cut < 0 ? '' : g.slice(0, cut);
 }
 
-function within(a: string, b: string): boolean {
-  return b === '' || a === b || a.startsWith(`${b}/`);
+/** The literal start of a segment, up to its first wildcard. */
+const literalPrefix = (seg: string) => {
+  const at = seg.search(META);
+  return at < 0 ? seg : seg.slice(0, at);
+};
+
+/**
+ * Whether two path segments (no `/`) may name the same entry: equal literals; a literal the other's wildcard matches;
+ * two wildcards whose literal prefixes are compatible (`N*` / `Nodes*` yes, `Nodes*` / `Search*` no). Braces and
+ * character classes count as compatible (conservative).
+ */
+function segmentsMeet(a: string, b: string): boolean {
+  const wa = META.test(a);
+  const wb = META.test(b);
+  if (!wa && !wb) return a === b;
+  if (/[[{]/.test(a) || /[[{]/.test(b)) return true;
+  if (!wa) return laneGlobRegExp(b).test(a);
+  if (!wb) return laneGlobRegExp(a).test(b);
+  const pa = literalPrefix(a);
+  const pb = literalPrefix(b);
+  return pa.startsWith(pb) || pb.startsWith(pa);
 }
 
 /**
- * Whether two globs may own a common path — conservative: true when one glob's fixed directory contains the other's
- * (so `src/a/**` and `src/b/**` are disjoint, `src/**` and `src/a/*.ts` overlap, `*.md` overlaps everything).
+ * Whether two globs may own a common path — conservative (task VM-300): segment by segment from the root, `**` overlaps
+ * everything below it, other segments must meet (`segmentsMeet`); when one glob ends first they overlap (a glob
+ * without wildcards owns its directory). So `src/a/**` / `src/b/**` and `pages/SearchPage.tsx` / `pages/NodesPage*`
+ * are disjoint, `src/**` / `src/a/*.ts`, `pages/NodesPage.tsx` / `pages/NodesPage*` and `*.md` / `README.md` overlap.
  */
 export function globsOverlap(a: string, b: string): boolean {
-  const ba = globBase(a);
-  const bb = globBase(b);
-  return within(ba, bb) || within(bb, ba);
+  const sa = a.replace(/^\.\//, '').replace(/\/+$/, '').split('/');
+  const sb = b.replace(/^\.\//, '').replace(/\/+$/, '').split('/');
+  for (let i = 0; i < Math.min(sa.length, sb.length); i++) {
+    const x = sa[i]!;
+    const y = sb[i]!;
+    if (x.includes('**') || y.includes('**')) return true;
+    if (!segmentsMeet(x, y)) return false;
+  }
+  return true;
 }
 
 /** Pairs of overlapping globs between two lanes (empty = disjoint). */

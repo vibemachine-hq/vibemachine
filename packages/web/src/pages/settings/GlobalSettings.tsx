@@ -24,7 +24,7 @@ import {
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
-import { NotificationsSettings } from './NotificationsSettings.js';
+import { NOTIFICATION_CARD_KEYS, NotificationsSettings } from './NotificationsSettings.js';
 import { AboutSettings } from './AboutSettings.js';
 import { DiagnosticsSettings } from './DiagnosticsSettings.js';
 import { configValue, GeneralSettings } from './GeneralSettings.js';
@@ -211,7 +211,7 @@ export function GlobalSettings() {
                 editing={editing}
                 keyName="notifications"
                 title="Other notification keys"
-                exclude={['notifications.routes', 'notifications.allow_approvals_channels']}
+                exclude={NOTIFICATION_CARD_KEYS}
               />
             </>
           ) : section === 'mcp' ? (

@@ -4,7 +4,7 @@
  * pushes by `notifications.routes` — inbox items by kind (blocking/urgent, approval, question), failed runs, finished
  * milestones, invalid account logins and nodes going offline. Every push deep-links into the UI (`url`). A push
  * service answering 404/410 removes the subscription. During quiet hours non-urgent notifications are held and sent as
- * one digest at `notifications.digest` (task 87).
+ * one digest at `notifications.digest` (task 87); with the morning digest item (task VM-200) that push links to it.
  */
 import {
   DEFAULT_CONFIG,
@@ -349,6 +349,8 @@ export class PushService {
         if (!item?.id) return null;
         // A node's offline item (task VM-165) is already announced by its `node_offline` push.
         if (item.type === 'health' && item.dedup_key?.startsWith('doctor:node.connection@')) return null;
+        // The morning digest (task VM-200) is announced by `announceDigest`, together with the held notifications.
+        if (item.type === 'digest') return null;
         // Health items push on their own (owner decision 2026-11-29, VM-166) through their own route
         // `notifications.routes.health` (task VM-145); low-urgency ones route like non-blocking questions.
         // Agent decisions (task VM-97) have their own route `inbox_assumption` (no channel by default).
@@ -479,6 +481,37 @@ export class PushService {
       // an invalid range never silences anything
     }
     return { quiet, bypass: c.notifications.urgent_bypass_quiet, tz, digest: c.notifications.digest };
+  }
+
+  /**
+   * The push of a new morning digest item (task VM-200): it carries the notifications held during quiet hours (which it
+   * clears) and deep-links to the item. Goes to every channel that the `digest` route or a held kind's route names.
+   * Never throws.
+   */
+  async announceDigest(item: InboxItem): Promise<PushSendResult | null> {
+    try {
+      const held = this.repos.pushHeld.list();
+      if (held.length) this.repos.pushHeld.clear(held.map((x) => x.id));
+      const url = `/inbox?item=${item.id}`;
+      const payload: PushPayload = held.length
+        ? { ...digestPayload(held), url }
+        : {
+            title: item.title.slice(0, 120),
+            body: 'What happened since the previous digest.',
+            url,
+            tag: 'vibem-digest',
+            urgency: 'low',
+          };
+      const to = (ch: NotificationChannel) =>
+        this.routed('digest', ch) || held.some((h) => this.routed(h.kind as NotifyEvent, ch));
+      if (to('telegram') && this.telegram?.configured() != null) this.telegramSend(payload);
+      if (to('ntfy') && this.ntfy?.configured() != null) this.ntfySend(payload);
+      if (!to('webpush')) return null;
+      return await this.send(this.repos.pushSubscriptions.list(), payload);
+    } catch (err) {
+      this.deps.onError?.(err);
+      return null;
+    }
   }
 
   /**

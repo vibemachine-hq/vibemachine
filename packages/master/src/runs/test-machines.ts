@@ -71,6 +71,8 @@ export interface TestMachinesDeps {
   log?: (msg: string) => void;
   /** A provisioning token bound to the machine (task VM-535); absent = no autonomous provisioning on this master. */
   bootstrap?: (tm: { run_id: string; id: string }, actor: string, host: string | undefined) => ProvisionTokenCreated;
+  /** The probe registered from the machine's bootstrap line (task VM-554); absent = always null. */
+  probeOf?: (tm: { run_id: string; id: string }) => string | null;
   /** After a machine was removed (any reason): its probe, sessions and test node go too (task VM-535). */
   onRemoved?: (tm: { run_id: string; id: string }, actor: string) => Promise<void>;
 }
@@ -151,7 +153,7 @@ export class TestMachines {
   }
 
   private toApi(tm: NodeTestMachine, node: Pick<Node, 'id' | 'name'>): TestMachine {
-    return { ...tm, node_id: node.id, node: node.name };
+    return { ...tm, node_id: node.id, node: node.name, probe_id: this.deps.probeOf?.(tm) ?? null };
   }
 
   /** The run's machines on every connected node of protocol 37 (failed answers in `errors`). */

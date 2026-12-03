@@ -16,6 +16,7 @@ import {
   HeartPulse,
   KeyRound,
   MessageSquare,
+  Newspaper,
   Send,
   SlidersHorizontal,
   X,
@@ -24,6 +25,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
+import { Markdown } from '../transcript/markdown.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
@@ -61,6 +63,7 @@ export const INBOX_TYPE_CHIPS = [
   'limit',
   'node',
   'update',
+  'digest',
 ] as const satisfies readonly InboxType[];
 
 export type ProjectFilter = string | null;
@@ -99,10 +102,12 @@ export function typeTone(type: InboxType): Tone {
     case 'blocked':
     case 'owner_task':
       return 'ac';
-    // Updates (task VM-486) are calm information, never red: failures are `health` items.
+    // Updates (task VM-486) and the morning digest (task VM-200) are calm information, never red: failures are
+    // `health` items.
     case 'question':
     case 'decision':
     case 'update':
+    case 'digest':
       return 'blue';
     case 'proposal':
       return 'yellow';
@@ -126,6 +131,8 @@ export function typeLabel(type: InboxType): string {
   if (type === 'assumption') return 'agent decision';
   // The updates digest and the summary of automatic updates (task VM-486).
   if (type === 'update') return 'updates';
+  // The morning digest item (task VM-200).
+  if (type === 'digest') return 'morning digest';
   return type.replace(/_/g, ' ');
 }
 
@@ -189,11 +196,6 @@ export const MUTE_CHOICES = [
   { minutes: 1440, label: '1 day' },
   { minutes: 10_080, label: '7 days' },
 ] as const;
-
-/** True below the 768 px breakpoint (one tap on an option answers there). */
-export function isPhoneWidth(): boolean {
-  return typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 767px)').matches;
-}
 
 /** Whether a phone list card shows its option buttons inline (urgent items and approvals). */
 export function showsQuickOptions(item: Pick<InboxItem, 'status' | 'urgency' | 'type' | 'options'>): boolean {
@@ -268,6 +270,30 @@ export function needsText(item: Pick<InboxItem, 'type' | 'gate'>, option: string
     // Request changes on a design (VM-218) says what to change.
     (isDesignReview(item) && option === 'changes')
   );
+}
+
+/**
+ * What a click on an option in the detail does (task VM-210): it answers at once with the note typed so far — desktop
+ * and phone, approvals and other option items alike — unless the option needs a text first (then it is picked and sent
+ * with Answer).
+ */
+export function optionClick(item: Pick<InboxItem, 'type' | 'gate'>, key: string): 'answer' | 'pick' {
+  return needsText(item, key) ? 'pick' : 'answer';
+}
+
+/**
+ * Whether the detail shows the Answer button (task VM-210): when there is something only it can send — a picked option
+ * that needs a text, or (not on approvals, where Approve / Reject answer) a free-text answer.
+ */
+export function showsAnswerButton(
+  item: Pick<InboxItem, 'type' | 'gate' | 'options'>,
+  option: string | null,
+  text: string,
+): boolean {
+  // A design review's Request changes (VM-218) is an approval option that needs its text first.
+  if (option !== null && needsText(item, option)) return true;
+  if (item.type === 'approval') return false;
+  return item.options.length === 0 || option !== null || text.trim() !== '';
 }
 
 async function fetchList(view: InboxView, type: InboxType | null, project: ProjectFilter): Promise<InboxItem[]> {
@@ -615,6 +641,7 @@ export function InboxPage() {
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
             {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
             {t === 'update' ? <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
+            {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
             {t === 'assumption' ? 'agent decisions' : typeLabel(t)}
           </Chip>
         ))}
@@ -709,6 +736,7 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
       <Pill tone={typeTone(item.type)}>
         {item.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
         {item.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
+        {item.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
         {typeLabel(item.type)}
       </Pill>
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
@@ -1116,11 +1144,18 @@ function DetailCard({
   const keys = useComposerKeys(() => {
     if (canAnswer && !busy) submit(option);
   }, setText);
+  // One click (or tap) on an option answers, with the note typed so far (task VM-210; phones always did, DESIGN §5);
+  // only an option that needs a text first (Change, Request changes) is picked and sent with Answer.
   const pick = (key: string) => {
-    // Phones: one tap answers (DESIGN §5 "Inbox phone"); desktop: pick, then Answer (optionally with a text).
-    if (isPhoneWidth() && !needsText(item, key)) submit(key);
+    if (optionClick(item, key) === 'answer') submit(key);
     else setOption((cur) => (cur === key ? null : key));
   };
+  // Approvals are answered by Approve / Reject only: no text-only answer, so Enter in the note is a new line (a design's
+  // Request changes, picked, is sent with Answer or Enter like any text-first option).
+  const textFirst = option !== null && needsText(item, option);
+  const approval = item.type === 'approval' && !textFirst;
+  // Answer stays for what an option click cannot send: a free-text answer and an option that needs a text.
+  const showAnswer = showsAnswerButton(item, option, text);
   const controllerPath = slug ? `/projects/${slug}/controller` : '/controller';
   // Action errors show right under the buttons (on a phone the card bottom is below the fold, task 430).
   const actionError = [answer, resolve, discuss].find((m) => m.isError)?.error;
@@ -1175,6 +1210,13 @@ function DetailCard({
       {ownerCheck ? (
         <Section label="Steps">
           <OwnerChecklist item={item} parts={ownerCheck} />
+        </Section>
+      ) : item.type === 'digest' ? (
+        // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
+        <Section label="Summary">
+          <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px]" data-testid="digest-body">
+            <Markdown text={item.context} />
+          </div>
         </Section>
       ) : item.context.trim() ? (
         <Section label="Context">
@@ -1281,7 +1323,7 @@ function DetailCard({
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={keys.onKeyDown}
+              onKeyDown={approval ? undefined : keys.onKeyDown}
               rows={3}
               placeholder={
                 needsText(item, option)
@@ -1294,17 +1336,26 @@ function DetailCard({
               }
               className="w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px]"
             />
-            <span className="text-[11px] text-tx3">{keys.hint}</span>
+            <span className="text-[11px] text-tx3">
+              {approval
+                ? 'Approve or Reject sends it with your note.'
+                : item.options.length && option === null
+                  ? `An option sends it with your note · ${keys.hint}`
+                  : keys.hint}
+            </span>
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={!canAnswer || busy}
-              onClick={() => submit(option)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-12 max-md:flex-1 max-md:justify-center"
-            >
-              <Send size={14} aria-hidden /> {answer.isPending ? 'Answering…' : 'Answer'}
-            </button>
+            {showAnswer ? (
+              <button
+                type="button"
+                data-testid="answer-button"
+                disabled={!canAnswer || busy}
+                onClick={() => submit(option)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-12 max-md:flex-1 max-md:justify-center"
+              >
+                <Send size={14} aria-hidden /> {answer.isPending ? 'Answering…' : 'Answer'}
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={discuss.isPending}
@@ -1327,7 +1378,10 @@ function DetailCard({
             {answerDestination(item, controllersMayApprove(danger.data, item.project_id))}{' '}
             {/* Only where option buttons are shown (VM-376); approvals have Approve / Reject, health items none. */}
             {item.options.length && item.type !== 'approval' ? (
-              <span className="md:hidden">Tap an option to answer right away.</span>
+              <>
+                <span className="md:hidden">Tap an option to answer right away.</span>
+                <span className="max-md:hidden">Click an option to answer right away.</span>
+              </>
             ) : null}
           </p>
         </Section>

@@ -63,6 +63,30 @@ describe('run network policy (task 178)', () => {
     expect(plan.env.VIBEM_API).toBeUndefined();
   });
 
+  it('an https master with the pinned internal CA (VM-34) is forwarded too, still over TLS', () => {
+    const plan = planRunNetwork({
+      runId,
+      policy: 'allowlist',
+      allow: [],
+      provider: 'codex',
+      masterUrl: 'https://10.0.1.10:3100',
+      masterCaPinned: true,
+    });
+    const host = egressHost(runId);
+    expect(plan.egress?.forwards).toEqual([{ port: 3100, target: '10.0.1.10:3100' }]);
+    expect(plan.env.VIBEM_API).toBe(`https://${host}:3100`);
+    // Without a port the TLS default applies.
+    const dflt = planRunNetwork({
+      runId,
+      policy: 'none',
+      allow: [],
+      provider: 'codex',
+      masterUrl: 'https://master.example',
+      masterCaPinned: true,
+    });
+    expect(dflt.egress?.forwards).toEqual([{ port: 3100, target: 'master.example:443' }]);
+  });
+
   it('a browser session (task 358): direct on full, a sidecar forward on restricted networks', () => {
     const browser = { host: '172.17.0.9', port: 9222 };
     expect(planRunNetwork({ runId: 'R1', policy: 'full', allow: [], provider: 'claude', browser })).toEqual({

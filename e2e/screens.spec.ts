@@ -4387,7 +4387,7 @@ test('inbox: "Tap an option" only on items with option buttons — not health or
       await page.reload();
       await settle(page);
       await expect(page.getByText(item.title).filter({ visible: true }).first()).toBeVisible();
-      // Phone only (md:hidden): desktop picks, then Answer, and never shows the sentence.
+      // Phone only (md:hidden): desktop says "Click an option…" instead (VM-210).
       if (shown && phone) await expect(hint).toBeVisible();
       else await expect(hint).toBeHidden();
       await check(page, w, info, `inbox-tap-option-${name}-${theme}`);
@@ -7593,15 +7593,12 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   await check(page, w, info, 'inbox-agent-decision-change');
   await send.click();
   await expect.poll(() => answers).toEqual([{ option: 'change', text: 'Use the national rates for Ukraine too' }]);
-  // OK answers right away on a phone, after Answer on desktop.
+  // OK answers right away, on a phone and on desktop (VM-210).
   await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
   await settle(page);
   await page.getByRole('button', { name: /^A\s*OK/ }).click();
-  if (info.project.name === 'phone') await expect.poll(() => answers.length).toBe(2);
-  else {
-    await page.getByRole('button', { name: 'Answer', exact: true }).click();
-    await expect.poll(() => answers.at(-1)).toEqual({ option: 'ok' });
-  }
+  await expect.poll(() => answers.at(-1)).toEqual({ option: 'ok' });
+  expect(answers).toHaveLength(2);
   // Discuss opens the project controller.
   await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
   await settle(page);
@@ -9400,4 +9397,141 @@ test('board: compact Lanes panel — 5 lanes fit in a strip, details on click, c
   await check(page, w, info, 'vm481-lanes-view-one-lane');
   await page.getByRole('link', { name: 'Show all lanes' }).click();
   await expect(board.getByText('Docs: supported players matrix')).toBeVisible();
+});
+
+test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = (
+    await api<{ items: (Item & { type: string; title: string; urgency: string; options: { key: string }[] })[] }>(
+      page,
+      '/inbox?status=open&type=digest',
+    )
+  ).items;
+  // Built by the master's own code from the seeded day (scripts/seed-ui.mjs).
+  expect(items).toHaveLength(1);
+  const digest = items[0]!;
+  expect(digest).toMatchObject({ urgency: 'low', options: [{ key: 'read' }] });
+  expect(digest.title).toBe('Morning digest: 1 merge · 1 milestone done · 3 waiting for you');
+
+  await page.goto(`${base()}/inbox?type=digest`);
+  await settle(page);
+  await expect(page.getByText(digest.title).first()).toBeVisible();
+  await check(page, w, info, 'inbox-digest');
+  await page.goto(`${base()}/inbox?item=${digest.id}`);
+  await settle(page);
+  const body = page.getByTestId('digest-body').locator('visible=true').first();
+  await expect(body.getByRole('heading', { name: 'Waiting for you' })).toBeVisible();
+  await expect(body.getByRole('link', { name: 'Shop', exact: true })).toHaveAttribute('href', '/projects/shop');
+  await expect(body.getByText('длинное название этапа')).toBeVisible();
+  await expect(body.getByText('### ')).toHaveCount(0); // rendered, not raw markdown
+  await check(page, w, info, 'inbox-digest-detail');
+  // A link opens its page in place (client-side), not a new tab.
+  await body.getByRole('link', { name: 'Sync Music', exact: true }).click();
+  await expect(page).toHaveURL(`${base()}/projects/sync-music`);
+  await page.goBack();
+  await settle(page);
+  // Read: answered, out of the open list.
+  await page
+    .getByRole('button', { name: /^A Read/ })
+    .locator('visible=true')
+    .first()
+    .click();
+  await expect
+    .poll(async () => (await api<{ items: unknown[] }>(page, '/inbox?status=open&type=digest')).items.length)
+    .toBe(0);
+});
+
+test('inbox: an approval answers with one click on Approve or Reject, with the note typed before; no Answer button (VM-210)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = (await api<{ items: { id: string; type: string; title: string }[] }>(page, '/inbox?status=open')).items;
+  const approval = items.find((i) => i.title === 'Deploy v1.4 of Shop to production')!;
+  // Answers are recorded, not applied: the seeded master stays the same for the other tests.
+  const answers: unknown[] = [];
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(`**/api/v1/inbox/${approval.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    await held; // keeps the answer pending: the buttons must be disabled meanwhile
+    const res = await page.request.get(`${base()}/api/v1/inbox/${approval.id}`);
+    await r.fulfill({ json: { ...(await res.json()), status: 'answered' } });
+  });
+  await page.goto(`${base()}/inbox?item=${approval.id}`);
+  await settle(page);
+  const detail = page.locator('section:has(> h3:text-is("Options"))');
+  await expect(detail.getByTestId('answer-button')).toHaveCount(0);
+  await expect(detail.getByText('Approve or Reject sends it with your note.')).toBeVisible();
+  await expect(detail.getByText(/Enter sends/)).toHaveCount(0);
+  await check(page, w, info, 'inbox-approval-one-click');
+  const note = detail.getByPlaceholder('Explain or add constraints…');
+  await note.fill('Deploy after 18:00');
+  // Enter is a new line here, never an answer without Approve / Reject.
+  await note.press('Enter');
+  expect(answers).toEqual([]);
+  const approve = detail.getByRole('button', { name: /Approve/ });
+  await approve.click();
+  await expect.poll(() => answers).toEqual([{ option: 'approve', text: 'Deploy after 18:00' }]);
+  await expect(approve).toBeDisabled();
+  await expect(detail.getByRole('button', { name: /Reject/ })).toBeDisabled();
+  await detail.getByRole('button', { name: /Reject/ }).click({ force: true });
+  release();
+  await page.waitForTimeout(300);
+  expect(answers).toHaveLength(1);
+  expect(w.problems).toEqual([]);
+});
+
+test('settings: notifications — each key is edited in one place; Other notification keys skips what the cards edit (VM-360)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=notifications`);
+  await settle(page);
+  await expect(page.getByText('Other notification keys').first()).toBeVisible();
+  const keys = await page
+    .locator('[data-setting^="notifications."]')
+    .evaluateAll((els) =>
+      els.filter((e) => (e as HTMLElement).offsetParent).map((e) => e.getAttribute('data-setting')),
+    );
+  // Every key the generic list shows once; the cards' keys (channels, routes, approvals, Telegram, ntfy, UI address) not.
+  expect([...keys].sort()).toEqual([
+    'notifications.digest',
+    'notifications.digest_inbox',
+    'notifications.urgent_bypass_quiet',
+    'notifications.watchdog.after_minutes',
+    'notifications.watchdog.enabled',
+  ]);
+  // The second, differently labelled copies are gone.
+  await expect(page.getByText('Approve from notifications', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Telegram chat id', { exact: true })).toHaveCount(0);
+  await check(page, w, info, 'settings-notifications-keys-once');
+});
+
+test('settings: All keys and Notifications agree on the per-channel approval overrides (null = Default (on)) (VM-406)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/settings?section=notifications`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    for (const ch of ['Web push', 'Telegram', 'ntfy']) {
+      await expect(
+        page.getByRole('radiogroup', { name: `Approvals from ${ch}` }).getByRole('radio', { checked: true }),
+      ).toHaveText('Default (on)');
+    }
+    for (const ch of ['webpush', 'telegram', 'ntfy']) {
+      const path = `notifications.allow_approvals_channels.${ch}`;
+      await page.goto(`${base()}/settings?section=advanced&setting=${path}`);
+      await settle(page);
+      const row = page.locator(`[data-setting="${path}"]`).locator('visible=true').first();
+      await expect(row.getByRole('radio', { checked: true })).toHaveText('Default (on)');
+      await expect(row.getByRole('switch')).toHaveCount(0);
+      await row.screenshot({ path: join(SHOTS, info.project.name, `settings-nullable-switch-${ch}-${theme}.png`) });
+    }
+    await check(page, w, info, `settings-all-keys-nullable-switch-${theme}`);
+  }
 });

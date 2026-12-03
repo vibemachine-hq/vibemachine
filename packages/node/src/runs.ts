@@ -96,6 +96,13 @@ export function attachBrowserMcp(run: RunStart): RunStart {
 
 /** Where Claude's rendered `.mcp.json` is written in the run container (task 292; references only, no secrets). */
 export const RUN_MCP_CONFIG_PATH = '/tmp/vibem-mcp.json';
+/** The master's internal CA inside a session (task VM-34). */
+export const RUN_MASTER_CA_PATH = '/tmp/vibem-master-ca.pem';
+
+/** The plain-HTTP form of an https master URL with the internal CA (same port, see the master's polyglot server). */
+export function plainMasterUrl(masterUrl: string, ca: string | undefined): string {
+  return ca ? masterUrl.replace(/^https:/i, 'http:') : masterUrl;
+}
 
 /**
  * The provider config of the run's MCP servers (task 292): their `${VAR}` / `{{secret:NAME}}` references resolved
@@ -197,6 +204,11 @@ export interface RunExecutorOptions {
   onImageResolved?: (image: string) => void;
   /** Master URL as the run reaches it (`VIBEM_API`). */
   masterUrl: string;
+  /**
+   * The master's internal CA (task VM-34): with an https `masterUrl` sessions get it as a file (`VIBEM_CA_FILE`,
+   * `NODE_EXTRA_CA_CERTS`) and reach the master over TLS.
+   */
+  masterCa?: string;
   /**
    * This node's ULID: run containers are labelled `vibem.node=<id>` and orphan reaping only touches those (several
    * nodes or masters may share one Docker daemon; task 232). Without it reaping touches every managed run container.
@@ -385,6 +397,16 @@ export class RunExecutor {
   /** Gets what a salvaged terminal pushed (the terminal manager reports it to the master, task 498). */
   private terminalEnded: ((end: SalvagedTerminal) => void) | undefined;
   private readonly now: () => number;
+
+  /** The internal CA for sessions when they reach the master over https (task VM-34), else undefined. */
+  private sessionCa(): string | undefined {
+    return this.opts.masterCa && /^https:/i.test(this.opts.masterUrl) ? this.opts.masterCa : undefined;
+  }
+
+  /** Session env for that CA: the vibem CLI pins it (`VIBEM_CA_FILE`); other Node clients trust it as an extra CA. */
+  private sessionCaEnv(): Record<string, string> {
+    return this.sessionCa() ? { VIBEM_CA_FILE: RUN_MASTER_CA_PATH, NODE_EXTRA_CA_CERTS: RUN_MASTER_CA_PATH } : {};
+  }
 
   constructor(private readonly opts: RunExecutorOptions) {
     this.now = opts.now ?? Date.now;
@@ -2038,7 +2060,8 @@ export class RunExecutor {
       credentials = gitCredentials(secrets);
       remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
       ssh = sshCredentials(secrets);
-      const readProxy = readProxyUrl(this.opts.masterUrl, secrets);
+      // git cannot pin a CA without checking the host name: the read proxy stays on the plain port (task VM-34).
+      const readProxy = readProxyUrl(plainMasterUrl(this.opts.masterUrl, this.opts.masterCa), secrets);
       begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
       ws = await this.opts.workspace.prepare({
         projectSlug: run.project_slug,
@@ -2205,6 +2228,7 @@ export class RunExecutor {
         allow: run.network.allow,
         provider: run.provider,
         masterUrl: this.opts.masterUrl,
+        ...(this.sessionCa() ? { masterCaPinned: true } : {}),
         gitUrls: run.repos.map((r) => r.remote).filter((r) => /^https?:\/\//.test(r)),
         ...(browser ? { browser: { host: browser.host, port: browser.port } } : {}),
       });
@@ -2216,6 +2240,7 @@ export class RunExecutor {
         ...ws.env,
         ...session.env,
         VIBEM_API: this.opts.masterUrl,
+        ...this.sessionCaEnv(),
         ...visibleSecrets,
         ...(plan.env.VIBEM_BROWSER_CDP ? { VIBEM_BROWSER_CDP: plan.env.VIBEM_BROWSER_CDP } : {}),
       });
@@ -2251,6 +2276,7 @@ export class RunExecutor {
         ...skills.files,
         ...command.files,
         ...(withMcp?.format === 'json' ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
+        ...(this.sessionCa() ? { [RUN_MASTER_CA_PATH]: this.sessionCa()! } : {}),
       };
       if (entry.abort.signal.aborted) {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
@@ -2309,7 +2335,7 @@ export class RunExecutor {
         // server env < network < the CLI's own. Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer. The MCP
         // servers' resolved env may hold secrets (a git token, vault secrets), so it travels with them.
         ...splitSecretEnv(
-          { ...run.node_env, ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl },
+          { ...run.node_env, ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl, ...this.sessionCaEnv() },
           { ...visibleSecrets, ...withMcp?.env },
           { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
         ),

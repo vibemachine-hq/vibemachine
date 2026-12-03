@@ -507,6 +507,19 @@ export class InboxService {
           count++;
           return;
         }
+        // The morning digest (task VM-200) is information: after 24 h it is read, not an expired answer to review.
+        if (item && item.status === 'open' && item.type === 'digest') {
+          const at = this.iso();
+          const updated =
+            this.repos.inbox.update(item.id, {
+              status: 'resolved',
+              answer: { option: item.default_option, text: null, by: AUTO_ACTOR, at },
+              thread: [...item.thread, { by: AUTO_ACTOR, text: 'Resolved by itself after 24 hours.', at }],
+            }) ?? item;
+          this.publish('inbox.resolved', updated, AUTO_ACTOR, `${item.title} (resolved after 24 hours)`);
+          count++;
+          return;
+        }
         // Re-checked inside the transaction: answered in the meantime → nothing to do.
         if (!item || item.status !== 'open' || !item.default_option || item.type === 'approval') return;
         const answer = { option: item.default_option, text: null, by: AUTO_ACTOR, at: this.iso() };
