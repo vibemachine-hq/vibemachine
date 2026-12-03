@@ -9584,6 +9584,11 @@ test('inbox: open node info items are gray — their options and Resolve in the 
   // The detail reads as a note with one line per node.
   await updated.getByRole('button').first().click();
   await expect(page.getByText('claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0').first()).toBeVisible();
+  // Its auto-resolve in 3 days names the day, not a bare clock that reads as already past (VM-612).
+  const day = await page.evaluate(() =>
+    new Date(Date.now() + 3 * 86_400_000).toLocaleString('en-GB', { day: 'numeric', month: 'short' }),
+  );
+  await expect(page.getByText(new RegExp(`^default applies ${day}, \\d\\d:\\d\\d$`)).first()).toBeVisible();
   await check(page, w, info, 'inbox-tool-updates-detail');
   await page.goto(`${base()}/inbox?type=node`);
   await settle(page);

@@ -175,6 +175,15 @@ export function untilText(iso: string, now = Date.now()): string {
   });
 }
 
+/**
+ * The words before an item's auto-resolve time (VM-612): "default applies at 11:57" today, "default applies 4 Dec,
+ * 11:57" on another day (the time itself is `untilText`, as on agent decisions: a bare clock read as already past).
+ */
+export function autoResolveLead(type: InboxItem['type'], iso: string, now = Date.now()): string {
+  if (type === 'assumption') return 'confirms itself ';
+  return sameDay(iso, new Date(now).toISOString()) ? 'default applies at ' : 'default applies ';
+}
+
 /** The check family of a health item: `guard:01M…` → `guard` (task VM-447, "all N like this"). */
 export function checkPrefix(item: Pick<InboxItem, 'dedup_key'>): string | null {
   const key = item.dedup_key;
@@ -1198,11 +1207,9 @@ function DetailCard({
           ) : null}
           <span className="min-w-0 break-words">by {item.created_by}</span>
           {open && item.auto_resolve_at ? (
-            <span title={new Date(item.auto_resolve_at).toLocaleString()}>
-              {item.type === 'assumption' ? 'confirms itself ' : 'default applies at '}
-              <span className="font-mono text-tx2">
-                {item.type === 'assumption' ? untilText(item.auto_resolve_at) : clock(item.auto_resolve_at)}
-              </span>
+            <span title={fullTime(item.auto_resolve_at)}>
+              {autoResolveLead(item.type, item.auto_resolve_at)}
+              <span className="font-mono text-tx2">{untilText(item.auto_resolve_at)}</span>
             </span>
           ) : null}
         </div>
