@@ -27,6 +27,7 @@ import { SettingsSubNav } from '../ui/ConfigEditor.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { Button, Dialog, Segmented, TagListEditor, Toggle } from './controls.js';
 import { NodeMountsPanel } from './NodeMountsPanel.js';
+import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
 
 /** The sections of the Settings tab (VM-220), in order; Mounts & env (VM-135) has its own lists. */
 export const NODE_SETTING_SECTIONS = [
@@ -360,7 +361,8 @@ export function NodeSettingsCard({
           <div
             role="region"
             aria-label="Unsaved changes"
-            className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2 shadow-lg max-md:bottom-14"
+            data-testid="save-bar"
+            className={`${STICKY_SAVE_BAR} flex flex-wrap items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2 shadow-lg`}
           >
             <span className="min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full max-md:text-[12px]">
               <b className="text-ac">{`${changed.length} change${changed.length === 1 ? '' : 's'}`}</b>

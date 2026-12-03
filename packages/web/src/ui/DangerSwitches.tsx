@@ -109,12 +109,23 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
             <li key={s.key} className="flex items-center gap-3 px-4 py-3">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-semibold">{s.label}</span>
-                <span className="font-mono text-[11px] text-tx3">{`controllers.${s.key}`}</span>
+                <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx3">{`controllers.${s.key}`}</span>
                 <span className="text-[12px] text-tx3">{s.hint}</span>
+                {/* Phones: the remaining time on a line of its own, never over the key (task VM-407). */}
+                {st.on ? (
+                  <span
+                    data-testid="danger-time"
+                    className="font-mono text-[12px] text-red md:hidden"
+                    title={st.until ? new Date(st.until).toLocaleString() : undefined}
+                  >
+                    {onLabel(st.until)}
+                  </span>
+                ) : null}
               </span>
               {st.on ? (
                 <span
-                  className="shrink-0 font-mono text-[12px] text-red"
+                  data-testid="danger-time"
+                  className="shrink-0 font-mono text-[12px] text-red max-md:hidden"
                   title={st.until ? new Date(st.until).toLocaleString() : undefined}
                 >
                   {onLabel(st.until)}

@@ -184,7 +184,10 @@ test('run page Take over: banner names it only when offered, blue tint, kept in 
   const find = async (slug: string, withSession: boolean) => {
     const p = await api<Item>(page, `/projects/${slug}`);
     const runs = (
-      await api<{ items: (Item & { session_ref?: string | null })[] }>(page, `/runs?project=${p.id}&limit=50`)
+      await api<{ items: (Item & { mode?: string; session_ref?: string | null })[] }>(
+        page,
+        `/runs?project=${p.id}&limit=50`,
+      )
     ).items;
     return runs.find((r) => r.status === 'running' && r.mode === 'dev' && Boolean(r.session_ref) === withSession)!;
   };
@@ -8593,4 +8596,142 @@ test('screen accounts: accounts per role — per-mode lists in Settings, role ch
     });
   }
   expect(w.problems).toEqual([]);
+});
+
+test('settings on phones: Save bar on the tab bar, long token/secret names keep their actions on the card, danger time off the key (VM-407)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const box = async (sel: string) =>
+    page.evaluate((s) => {
+      // The last match: the phone tab bar comes after the (hidden) sidebar nav.
+      const all = document.querySelectorAll(s);
+      const r = all[all.length - 1]!.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    }, sel);
+  /** The Save bar touches the tab bar while scrolling and hides nothing at the end of the scroll. */
+  const saveBar = async (name: string) => {
+    const bar = page.getByTestId('save-bar');
+    await expect(bar).toBeVisible();
+    await page.evaluate(() => document.getElementById('main')!.scrollTo(0, 0));
+    await page.waitForTimeout(100);
+    const b = await box('[data-testid="save-bar"]');
+    const main = await box('#main');
+    if (phone) {
+      const tabs = await box('nav[aria-label="Main"]');
+      expect(
+        Math.abs(b.bottom - tabs.top),
+        `${name}: bar ends at ${b.bottom}, tab bar at ${tabs.top}`,
+      ).toBeLessThanOrEqual(1);
+    } else {
+      expect(b.bottom).toBeLessThanOrEqual(main.bottom);
+      expect(main.bottom - b.bottom).toBeLessThanOrEqual(24);
+    }
+    await page.evaluate(() => {
+      const m = document.getElementById('main')!;
+      m.scrollTo(0, m.scrollHeight);
+    });
+    await page.waitForTimeout(100);
+    const end = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="save-bar"]')!;
+      const prev = bar.previousElementSibling!.getBoundingClientRect();
+      return {
+        prevBottom: prev.bottom,
+        barTop: bar.getBoundingClientRect().top,
+        barBottom: bar.getBoundingClientRect().bottom,
+      };
+    });
+    expect(end.prevBottom, `${name}: the last card ends under the bar`).toBeLessThanOrEqual(end.barTop + 1);
+    if (phone) expect(end.barBottom).toBeLessThanOrEqual((await box('nav[aria-label="Main"]')).top + 1);
+  };
+  /** Every button of the row stays inside its card (no sideways scroll inside the table either). */
+  const onCard = async (row: ReturnType<Page['getByRole']>, name: string) => {
+    const r = await row.evaluate((tr) => {
+      const scroller = tr.closest('.overflow-x-auto') as HTMLElement;
+      const card = scroller.parentElement!.getBoundingClientRect();
+      return {
+        scrolls: scroller.scrollWidth > scroller.clientWidth + 1,
+        card: { left: card.left, right: card.right },
+        buttons: [...tr.querySelectorAll('button')].map((b) => {
+          const x = b.getBoundingClientRect();
+          return { label: b.textContent || b.getAttribute('aria-label'), left: x.left, right: x.right };
+        }),
+      };
+    });
+    expect(r.scrolls, `${name}: the table scrolls sideways`).toBe(false);
+    expect(r.buttons.length).toBeGreaterThan(0);
+    for (const b of r.buttons) {
+      expect(b.right, `${name}: ${b.label} past the card`).toBeLessThanOrEqual(r.card.right + 0.5);
+      expect(b.left).toBeGreaterThanOrEqual(r.card.left - 0.5);
+    }
+  };
+  const suffix = info.project.name.toUpperCase();
+  const tokenName = `ci-deploy-token-for-the-kvartyrna-bukhhalteriia-nightly-builds-${suffix}`
+    .slice(0, 70)
+    .padEnd(70, 'x');
+  const secretName = `KVARTYRNA_BUKHHALTERIIA_NIGHTLY_DEPLOY_TOKEN_FOR_THE_CI_${suffix}`.padEnd(70, 'X');
+  const tok = await page.request.post(`${base()}/api/v1/tokens`, { data: { scope: 'owner', name: tokenName } });
+  expect(tok.ok(), 'create token').toBe(true);
+  const tokenId = ((await tok.json()) as { token: { id: string } }).token.id;
+  const sec = await page.request.post(`${base()}/api/v1/secrets`, {
+    data: { name: secretName, value: 'long-name-0123456789' },
+  });
+  expect(sec.ok(), 'create secret').toBe(true);
+  const on = await page.request.post(`${base()}/api/v1/config/danger`, {
+    data: { switch: 'allow_approvals', on: true, password: 'e2e-owner-password' },
+  });
+  expect(on.ok(), 'danger switch on').toBe(true);
+  try {
+    for (const theme of ['light', 'dark'] as const) {
+      // General: one staged preset.
+      await page.goto(`${base()}/settings`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
+      await saveBar(`general-${theme}`);
+      await page.screenshot({ path: join(SHOTS, info.project.name, `vm407-savebar-general-end-${theme}.png`) });
+      await page.getByRole('button', { name: 'Discard' }).click();
+      // Prompt builder: one unsaved instruction.
+      await page.goto(`${base()}/settings?section=prompts`);
+      await settle(page);
+      await page
+        .getByRole('textbox', { name: /^Additional instructions/ })
+        .first()
+        .fill('VM-407 unsaved line');
+      await saveBar(`prompts-${theme}`);
+      await page.screenshot({ path: join(SHOTS, info.project.name, `vm407-savebar-prompts-end-${theme}.png`) });
+      await page.getByRole('button', { name: 'Discard' }).click();
+      // Tokens and secrets with 70-character names.
+      await page.goto(`${base()}/settings?section=tokens`);
+      await settle(page);
+      await onCard(page.getByRole('row').filter({ hasText: tokenName }), `token-${theme}`);
+      await check(page, w, info, `vm407-tokens-long-name-${theme}`);
+      await page.goto(`${base()}/settings?section=secrets`);
+      await settle(page);
+      await onCard(page.getByRole('row').filter({ hasText: secretName }), `secret-${theme}`);
+      await check(page, w, info, `vm407-secrets-long-name-${theme}`);
+      // Danger zone: the remaining time never overlaps the key.
+      await page.goto(`${base()}/settings?section=security`);
+      await settle(page);
+      const row = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+      const time = row.getByTestId('danger-time').filter({ visible: true });
+      await expect(time).toHaveCount(1);
+      await expect(time).toHaveText(/on · (1 h 0|59|58) min left/);
+      const key = row.getByText('controllers.allow_approvals', { exact: true });
+      const [k, t] = [(await key.boundingBox())!, (await time.boundingBox())!];
+      const overlap = k.x < t.x + t.width && t.x < k.x + k.width && k.y < t.y + t.height && t.y < k.y + k.height;
+      expect(overlap, `danger-${theme}: time over the key`).toBe(false);
+      if (phone) expect(t.y).toBeGreaterThanOrEqual(k.y + k.height - 0.5);
+      await row.scrollIntoViewIfNeeded();
+      await row.screenshot({ path: join(SHOTS, info.project.name, `vm407-danger-row-${theme}.png`) });
+      await check(page, w, info, `vm407-danger-on-${theme}`);
+    }
+  } finally {
+    await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'allow_approvals', on: false } });
+    await page.request.delete(`${base()}/api/v1/tokens/${tokenId}`);
+    await page.request.delete(`${base()}/api/v1/secrets/${encodeURIComponent(secretName)}`);
+  }
 });

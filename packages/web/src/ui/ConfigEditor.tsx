@@ -22,6 +22,7 @@ import {
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
 import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
+import { STICKY_SAVE_BAR } from './phoneBars.js';
 
 export { ProvenanceBadge } from './SettingField.js';
 
@@ -195,9 +196,12 @@ export function SaveBar({
   onForce?: (() => void) | undefined;
 }) {
   if (count === 0 && !error) return null;
-  // Above the phone tab bar (fixed over #main below 768 px), like the Prompt builder bar (task VM-100).
+  // Right on the phone tab bar (fixed over #main below 768 px), like the Prompt builder bar (tasks VM-100, VM-407).
   return (
-    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2 shadow-lg max-md:bottom-14">
+    <div
+      data-testid="save-bar"
+      className={`${STICKY_SAVE_BAR} flex flex-wrap items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2 shadow-lg`}
+    >
       <span className="flex-1 text-[13px]">
         {error ? (
           <span className="text-red">{error}</span>

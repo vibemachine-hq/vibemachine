@@ -124,7 +124,7 @@ export function Secrets({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-[13px] max-md:min-w-0">
+            <table className="w-full min-w-[640px] text-left text-[13px] max-md:block max-md:min-w-0">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Name</th>
@@ -137,14 +137,14 @@ export function Secrets({
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-bd">
+              <tbody className="divide-y divide-bd max-md:block">
                 {list.map((s) => {
                   const system = s.name.startsWith(DEPLOY_KEY_PREFIX);
                   const users = usedBy(s, accounts.data ?? []);
                   return (
                     <tr key={s.name} className="align-middle max-md:flex max-md:flex-wrap max-md:items-center">
                       <td
-                        className="max-w-[260px] truncate px-4 py-2 font-mono max-md:max-w-none max-md:basis-full max-md:pb-0"
+                        className="max-w-[260px] truncate px-4 py-2 font-mono max-md:max-w-none max-md:basis-full max-md:pb-0 max-md:whitespace-normal max-md:[overflow-wrap:anywhere]"
                         title={s.name}
                       >
                         {s.name}
@@ -566,7 +566,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           <Note>No owner or controller tokens yet. Create one for the vibem CLI on another machine.</Note>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px]">
+            <table className="w-full text-left text-[13px] max-md:block">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Name</th>
@@ -579,14 +579,14 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-bd">
+              <tbody className="divide-y divide-bd max-md:block">
                 {shown.map((t) => (
                   <tr
                     key={t.id}
                     className="align-middle max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-3"
                   >
                     <td
-                      className="max-w-[240px] truncate px-4 py-2 font-semibold max-md:max-w-none max-md:basis-full max-md:pb-0"
+                      className="max-w-[240px] truncate px-4 py-2 font-semibold max-md:max-w-none max-md:basis-full max-md:pb-0 max-md:whitespace-normal max-md:[overflow-wrap:anywhere]"
                       title={t.name}
                     >
                       {t.name}
