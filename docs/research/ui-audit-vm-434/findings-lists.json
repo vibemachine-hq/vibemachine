@@ -1,0 +1,191 @@
+[
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "Dashboard, Nodes",
+  "path": "/",
+  "variants": [
+   "light-d"
+  ],
+  "title": "Dashboard 'Runs 0 · Nothing running' and Nodes '0 running' while 3 runs are active: the run KPI reads only the newest 50 runs",
+  "wrong": "Dashboard: Runs KPI '0 running · no node ready', Live runs 'Nothing running. The scheduler starts runs…' while the sidebar on the same screen shows Sync Music 'dev', Shop 'dev', Квартирна 'test' running. Nodes page: summary '0 running · no run slots…' above the pi5-master row '3 · 1 session'. The active runs (e.g. shop dev 01M8Z25GCNCEN7T1XKJV1GKQN8, index 337 of GET /runs) were created before 320 later runs, so they are not among the 50 the overview loads.",
+  "expected": "Active runs counted from a status query (status=starting,running / queued), not from the newest-N list; Dashboard, Nodes summary, Nodes table and sidebar agree (VM-358 made Dashboard and Nodes share the query so their counts agree, DESIGN §5 Dashboard KPI)",
+  "cause": "packages/web/src/ui/slots.ts:69 (useRunsOverview: listRuns {limit: 50}, used by DashboardPage.tsx useDashboard and the Nodes summary)",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/lists/dash-runs0.png",
+   "/tmp/audit/lists/nodes-0running.png"
+  ],
+  "id": "lists-runs-overview",
+  "acc": [
+   "Dashboard Runs KPI, Live runs and the Nodes summary count every active run, however many newer runs exist (status query, not the newest 50)",
+   "unit test with more than 50 newer ended runs"
+  ],
+  "labels": [
+   "ui",
+   "dashboard"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "Projects",
+  "path": "/projects",
+  "variants": [
+   "light-d",
+   "light-p"
+  ],
+  "title": "Projects 'Last run: no runs yet' for projects that have runs: the column is built from the newest 200 runs of all projects",
+  "wrong": "Sync Music row: 'no runs yet' next to '406k' tokens today; Квартирна бухгалтерія: 'no runs yet' next to '26k'. GET /runs?project=sync-music returns 9 runs (latest design succeeded 19:59), kvartyrna 2. GET /runs?limit=200 returns 200 runs, all of project shop (next_cursor set), so every other project falls out.",
+  "expected": "Each project's own latest run (per-project query or a last_run field), never 'no runs yet' for a project with runs",
+  "cause": "packages/web/src/pages/ProjectsPage.tsx:65 (listRuns {limit: 200}) and :73-74 (lastRun map from that page)",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/lists/projects-noruns.png"
+  ],
+  "id": "lists-projects-last-run",
+  "acc": [
+   "the Projects 'Last run' column shows each project's own latest run",
+   "a project with runs never says no runs yet; unit test"
+  ],
+  "labels": [
+   "ui"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "Memory (deep link, Search result)",
+  "path": "/projects/shop/memory?entry=01M8Z25NWST61W9NXFQ67TG1NB",
+  "variants": [
+   "light-d",
+   "light-p"
+  ],
+  "title": "Memory: a link to an existing entry older than the newest 200 opens 'Entry not found' (Search results link there)",
+  "wrong": "?entry=01M8Z25NWST61W9NXFQ67TG1NB (current, not superseded, index 320 of GET /projects/shop/memory?limit=400) shows the dashed 'Entry not found' box; the newer long entry (index 40) opens fine. Search hits for memory link to exactly this URL (SearchPage.tsx:152), as do the controller's earlier-session summaries (EarlierSessions.tsx:142).",
+  "expected": "The entry opens (fetch by id, or page through next_cursor); 'not found' only for a deleted entry",
+  "cause": "packages/web/src/pages/memory/MemoryPage.tsx:243-252 (EntryById searches only listMemory {include_superseded, limit: 200})",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/lists/shots/mem-old-d.png"
+  ],
+  "id": "lists-memory-entry",
+  "acc": [
+   "a memory link (?entry=) opens any existing entry regardless of its age",
+   "'Entry not found' only for a deleted id"
+  ],
+  "labels": [
+   "ui",
+   "memory"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "History & undo (tasks)",
+  "path": "/history?entity=task&project=shop&id=SHO-300",
+  "variants": [
+   "light-d",
+   "light-p"
+  ],
+  "title": "History & undo: the task picker lists only SHO-1…SHO-200; a link to SHO-300 silently shows SHO-1's history with its Revert button",
+  "wrong": "Shop has 422 tasks; the task select has 200 options ('SHO-1 Checkout: apply VAT per country' … 'SHO-200 Bulk task 197…'), so SHO-201…SHO-422 cannot be picked. /history?entity=task&project=shop&id=SHO-300 shows 'TASK · SHO-1 CHECKOUT: APPLY VAT PER COUNTRY' with 'Revert to v3' and no hint that SHO-300 was not found.",
+  "expected": "Every task can be picked (search/combobox over all tasks, or fetch the linked one by key); an unknown id says so instead of falling back to the first item (no Revert offered on a task the owner did not ask for)",
+  "cause": "packages/web/src/pages/HistoryPage.tsx:131 (listTasks {limit: 200}), :152 (items.find(...) ?? items[0])",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/lists/history-task-d.png"
+  ],
+  "id": "lists-history-picker",
+  "acc": [
+   "every task of the project can be picked in History (search over all tasks)",
+   "a link to a task id outside the first page opens that task; an unknown id says not found and offers no Revert"
+  ],
+  "labels": [
+   "ui"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "Search",
+  "path": "/search?q=bulk",
+  "variants": [
+   "light-d",
+   "light-p"
+  ],
+  "title": "Search type chips count only the top 50 merged hits: 'Tasks 0 · Inbox 0 · Memory 50' for a query that matches hundreds of tasks and inbox items",
+  "wrong": "q=bulk: '50 results (top)', chips 'Tasks 0', 'Inbox 0', 'Memory 50', 'Transcripts 0'. GET /search?q=bulk&types=task&limit=100 returns 100 tasks ('Bulk task 4…'), types=inbox 100 items; the merged top 50 are all memory (short bodies rank highest). The 0 reads as 'no task matches'; the list stops at 50 with no way to see more.",
+  "expected": "Chip counts are per-type counts (or no number / '50+' when the merged page is truncated), never 0 for a type that has hits; a Load more or per-type fetch when '(top)'",
+  "cause": "packages/web/src/pages/SearchPage.tsx:342 and :454 (countOf(items, t) over the merged top page)",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/lists/search-counts.png"
+  ],
+  "id": "lists-search-counts",
+  "acc": [
+   "type chips show per-type counts (or 50+) and never 0 for a type with hits",
+   "the results can be continued past the first 50 (Load more or a per-type view)"
+  ],
+  "labels": [
+   "ui",
+   "search"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": "VM-425",
+  "screen": "Repos; Node page (phone)",
+  "path": "/projects/shop/repos",
+  "variants": [
+   "light-d",
+   "light-p"
+  ],
+  "title": "Repos: a long repo name is cut to 'very-long-reposito…' (390 px: 'v..') by its three pills, with no title",
+  "wrong": "Repo 'very-long-repository-name-for-the-layout-check-of-tables': card header at 1280 'very-long-reposito…' in a half-width card, at 390 only 'v..' before 'reference · read-only · generic'; the name has no title and appears nowhere else on the card.",
+  "expected": "Name wraps (or pills move to a second line) so the identifying name stays readable; truncation only with a title/tooltip and a full name elsewhere (DESIGN §4: only the phone project header name is specified as truncated)",
+  "cause": "packages/web/src/pages/repos/ReposPage.tsx:262 (<span className=\"truncate\">{r.name}</span>, no title, pills shrink it)",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/lists/repo-name-d.png",
+   "/tmp/audit/lists/repo-name-p.png"
+  ],
+  "id": "lists-repo-name"
+ },
+ {
+  "kind": "cosmetic",
+  "existing": "VM-431",
+  "screen": "Node page (phone) /nodes/<id>/overview",
+  "path": "/nodes/<id>/overview",
+  "variants": [
+   "light-p"
+  ],
+  "title": "Phone node page: a long node name is cut to 'build-server-in-the-basement-next…' in the h1 with no title",
+  "wrong": "Node 'build-server-in-the-basement-next-to-the-washing-machine-0123' at 390 px: the h1 reads 'build-server-in-the-basement-next…', no title; the full name appears only inside a self-test line further down.",
+  "expected": "The node name wraps on phones (or a title + the full name in the header meta); DESIGN §4 specifies truncation only for the phone project header.",
+  "cause": "packages/web/src/pages/NodesPage.tsx:1087 (h1 truncate, no title)",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/lists/node-name-p.png"
+  ],
+  "id": "lists-node-heading"
+ },
+ {
+  "kind": "bug",
+  "existing": "lead:inbox-cap",
+  "screen": "Dashboard",
+  "path": "/",
+  "variants": [
+   "light-d"
+  ],
+  "title": "More evidence for the inbox cap: Dashboard 'Needs you 200 · 51 urgent' and its 'most pressing first' card see only the newest 200 open items",
+  "wrong": "Dashboard KPI 'Needs you 200 / 51 urgent', card '200 open ›'; GET /inbox?status=open&limit=500 returns 273 open, 69 urgent. The card sorts urgent → blocking → oldest only within the newest 200, so the 18 older urgent items can never appear as most pressing.",
+  "expected": "Counts from the full open set (or a count endpoint); most pressing chosen over all open items",
+  "cause": "packages/web/src/pages/DashboardPage.tsx:86 (listInbox {status: open, limit: 200}), :132 (urgent counted from that page)",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/lists/dash-runs0.png"
+  ],
+  "id": "lists-inbox-dashboard"
+ }
+]
