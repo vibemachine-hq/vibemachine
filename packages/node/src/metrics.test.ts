@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MetricsCollector, type CpuTimes, type MetricsProbe } from './metrics.js';
+import { MetricsCollector, unreclaimableBytes, type CpuTimes, type MetricsProbe } from './metrics.js';
+
+const MiB = 1024 * 1024;
 
 const GB = 1024 ** 3;
 
@@ -56,11 +58,23 @@ describe('MetricsCollector (task 31)', () => {
         '/data/accounts/codex-pi/codex/auth.json': '{}',
         '/data/accounts/01M86FZHSRF01VPGYT0000000A/claude/.credentials.json': '{}',
         '/data/accounts/half/codex/config.toml': '',
-        // The node container's cgroup (task VM-551): 200 MB used of which 40 MB inactive file cache, 256 MB limit.
-        '/sys/fs/cgroup/memory.current': `${200 * 1024 * 1024}\n`,
+        // The node container's cgroup (task VM-551): 230 MB charged, 256 MB limit; what the kernel cannot reclaim
+        // (VM-600) = 140 anon + 4 shmem + 18 kernel - 3 reclaimable slab + 1 sock = 160 MB, file cache left out.
+        '/sys/fs/cgroup/memory.current': `${230 * 1024 * 1024}\n`,
         '/sys/fs/cgroup/memory.peak': `${230 * 1024 * 1024}\n`,
         '/sys/fs/cgroup/memory.max': `${256 * 1024 * 1024}\n`,
-        '/sys/fs/cgroup/memory.stat': `anon 1\ninactive_file ${40 * 1024 * 1024}\nactive_file 5\n`,
+        '/sys/fs/cgroup/memory.stat': [
+          `anon ${140 * MiB}`,
+          `file ${70 * MiB}`,
+          `kernel ${18 * MiB}`,
+          `shmem ${4 * MiB}`,
+          `sock ${1 * MiB}`,
+          `active_file ${30 * MiB}`,
+          `inactive_file ${36 * MiB}`,
+          `slab_reclaimable ${3 * MiB}`,
+          `slab_unreclaimable ${5 * MiB}`,
+          '',
+        ].join('\n'),
       },
       commands: {
         'vcgencmd get_throttled': 'throttled=0x50000\n',
@@ -109,6 +123,41 @@ describe('MetricsCollector (task 31)', () => {
         heap_limit_mb: 163,
       },
     });
+  });
+
+  it('used memory leaves out file cache, active as well as inactive (VM-600)', () => {
+    // A master+node container with SQLite pages and logs in its page cache: 600 MB charged, 450 MB of it file cache.
+    const stat = [
+      `anon ${120 * MiB}`,
+      `file ${450 * MiB}`,
+      `kernel ${25 * MiB}`,
+      `kernel_stack ${2 * MiB}`,
+      `pagetables ${3 * MiB}`,
+      `shmem 0`,
+      `sock 0`,
+      `active_file ${380 * MiB}`,
+      `inactive_file ${70 * MiB}`,
+      `slab_reclaimable ${15 * MiB}`,
+      `slab_unreclaimable ${5 * MiB}`,
+      '',
+    ].join('\n');
+    expect(unreclaimableBytes(600 * MiB, stat)).toBe(130 * MiB);
+    // Before VM-600 this was memory.current - inactive_file = 530 MB: 69 % of a 768 MB limit, a false warning near 80 %.
+    // Older kernels without `kernel`: its parts.
+    const parts = stat.replace(/^kernel \d+\n/m, '');
+    expect(unreclaimableBytes(600 * MiB, parts)).toBe(130 * MiB);
+    // Without `anon` (no full memory.stat): memory.current minus both file LRUs.
+    expect(unreclaimableBytes(600 * MiB, `active_file ${380 * MiB}\ninactive_file ${70 * MiB}\n`)).toBe(150 * MiB);
+    expect(unreclaimableBytes(null, '')).toBeNull();
+    // Never above what the cgroup is charged.
+    expect(unreclaimableBytes(100 * MiB, stat)).toBe(100 * MiB);
+  });
+
+  it('the in-process node of master+node marks its memory as shared with the master (VM-600)', async () => {
+    const shared = await new MetricsCollector({ probe: fakeProbe({}), withMaster: true }).collect();
+    expect(shared.agent_memory?.with_master).toBe(true);
+    const own = await new MetricsCollector({ probe: fakeProbe({}) }).collect();
+    expect(own.agent_memory).not.toHaveProperty('with_master');
   });
 
   it("the agent's memory without cgroup v2 files, or unlimited: only RSS is known (VM-551)", async () => {

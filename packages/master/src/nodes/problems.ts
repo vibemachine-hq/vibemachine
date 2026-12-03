@@ -3,7 +3,7 @@
  * cordon reason (VM-450), last heartbeat, effective resources and the auto-update state — most serious first, so the
  * Nodes list shows the first one and the node page and `vibem node show` all of them.
  */
-import { PROTOCOL_VERSION, type Node, type NodeProblem } from '@vibem/shared';
+import { PROTOCOL_VERSION, type Node, type NodeHeartbeat, type NodeProblem } from '@vibem/shared';
 
 /** A heartbeat older than this counts as unreachable (as the web's `HEARTBEAT_STALE_MS`). */
 export const PROBLEM_STALE_MS = 120_000;
@@ -40,17 +40,54 @@ export function agentMemoryShare(
   return heap.share > container.share ? heap : container;
 }
 
-/** What the node agent's memory problem says (container limit or V8 heap, task VM-592). */
-export function agentMemoryMessage(mem: { used: number; limit: number; kind: 'container' | 'heap' }): string {
+type AgentMemory = NonNullable<NodeHeartbeat['agent_memory']>;
+
+/**
+ * The process's own memory, shown next to the container's (task VM-600): `RSS 210 MB · heap 120 of 384 MB`.
+ */
+export function agentProcessText(m: Pick<AgentMemory, 'rss_mb' | 'heap_used_mb' | 'heap_limit_mb'>): string {
+  const heap =
+    m.heap_used_mb !== undefined && m.heap_limit_mb !== undefined
+      ? ` · heap ${m.heap_used_mb} of ${m.heap_limit_mb} MB`
+      : '';
+  return `RSS ${m.rss_mb} MB${heap}`;
+}
+
+/**
+ * What the node agent's memory problem says (container limit or V8 heap, task VM-592). With `with_master` (task
+ * VM-600: the in-process node of `VIBEM_ROLE=master+node`) the cgroup and the process are the master's — master,
+ * node agent, their children — and the knob is the master container's `VIBEM_MEM_LIMIT`, not `VIBEM_NODE_MEM_LIMIT`.
+ */
+export function agentMemoryMessage(
+  mem: { used: number; limit: number; kind: 'container' | 'heap' },
+  m?: Pick<AgentMemory, 'rss_mb' | 'heap_used_mb' | 'heap_limit_mb' | 'with_master'>,
+): string {
+  const own = m ? agentProcessText(m) : null;
+  if (m?.with_master) {
+    const proc = own ? ` (VibeMachine process: ${own})` : '';
+    return mem.kind === 'heap'
+      ? `The VibeMachine process — the master and its in-process node agent (VIBEM_ROLE=master+node) — holds ` +
+          `${mem.used} MB of its ${mem.limit} MB JavaScript heap limit${own ? ` (${own})` : ''}: at the limit it ` +
+          'aborts ("JavaScript heap out of memory"), the master restarts and every run on this node is lost. The heap ' +
+          "limit follows the master container's memory limit: raise that (VIBEM_MEM_LIMIT in the master's compose " +
+          'file) and recreate the master when no runs are active. A heap that keeps growing over hours is a leak: ' +
+          'file a bug with the master log.'
+      : `The master container (master + node agent, VIBEM_ROLE=master+node) uses ${mem.used} MB of its ` +
+          `${mem.limit} MB memory limit, file cache excluded${proc}: at the limit the kernel kills it, the master ` +
+          "restarts and every run on this node is lost. Raise the master container's memory limit (VIBEM_MEM_LIMIT " +
+          "in the master's compose file) and recreate it when no runs are active.";
+  }
+  const proc = own ? ` (its process: ${own})` : '';
   return mem.kind === 'heap'
-    ? `The node agent's JavaScript heap holds ${mem.used} MB of its ${mem.limit} MB heap limit: at the limit the ` +
-        'agent aborts ("JavaScript heap out of memory") and every run on the node is lost. The heap limit follows ' +
-        "the node container's memory limit: raise that (VIBEM_NODE_MEM_LIMIT, the install script and compose file; " +
-        'see INSTALL-NODE.md) and restart the node when no runs are active. A heap that keeps growing over hours is ' +
-        'a leak: file a bug with the node log.'
-    : `The node agent uses ${mem.used} MB of its ${mem.limit} MB memory limit: at the limit the kernel kills it ` +
-        "and every run on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the " +
-        'install script and compose file; see INSTALL-NODE.md) and restart the node when no runs are active.';
+    ? `The node agent's JavaScript heap holds ${mem.used} MB of its ${mem.limit} MB heap limit${own ? ` (${own})` : ''}: ` +
+        'at the limit the agent aborts ("JavaScript heap out of memory") and every run on the node is lost. The heap ' +
+        "limit follows the node container's memory limit: raise that (VIBEM_NODE_MEM_LIMIT, the install script and " +
+        'compose file; see INSTALL-NODE.md) and restart the node when no runs are active. A heap that keeps growing ' +
+        'over hours is a leak: file a bug with the node log.'
+    : `The node agent uses ${mem.used} MB of its ${mem.limit} MB memory limit, file cache excluded${proc}: at the ` +
+        "limit the kernel kills it and every run on the node is lost. Raise the node container's memory limit " +
+        '(VIBEM_NODE_MEM_LIMIT, the install script and compose file; see INSTALL-NODE.md) and restart the node when ' +
+        'no runs are active.';
 }
 
 const UNCORDON = { action: 'uncordon', label: 'Uncordon' } as const;
@@ -174,8 +211,8 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
     add({
       code: 'agent_memory_high',
       severity: 'warning',
-      title: `Node agent ${mem.kind === 'heap' ? 'heap' : 'memory'} high — ${Math.round(mem.share * 100)} %`,
-      message: agentMemoryMessage(mem),
+      title: `${hb?.agent_memory?.with_master ? 'Master + node' : 'Node agent'} ${mem.kind === 'heap' ? 'heap' : 'memory'} high — ${Math.round(mem.share * 100)} %`,
+      message: agentMemoryMessage(mem, hb?.agent_memory),
       since: hb?.at ?? null,
     });
   }

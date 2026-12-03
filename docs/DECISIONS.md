@@ -2497,3 +2497,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   without a commit. On by default (`registry.prebuild_node_images`) because it replaces a build the owner would wait
   for during `node update`; the cost is a build on each foreign-arch node per deploy. The in-process node's own arch
   only counts when a remote node shares it.
+- **2026-12-03 — Agent memory counts what the kernel cannot reclaim; master+node is worded for the master container
+  (task VM-600).** `agent_memory.used_mb` was `memory.current - inactive_file`: on a master+node container (768 MB) the
+  master's active file cache (SQLite pages, logs) raised "the node agent uses 626 MB" though nothing was at risk, and the
+  fix it named (`VIBEM_NODE_MEM_LIMIT`) does not apply there. Now `used_mb` sums `memory.stat` anon + shmem + kernel
+  memory without reclaimable slab + sock (fallback without `anon`: `memory.current` minus both file LRUs); `peak_mb`
+  stays `memory.peak`. The in-process node sends `with_master: true` (an additive heartbeat field, no protocol bump:
+  older masters ignore it, older nodes keep the node wording) and the master words the problem and health item for
+  the master container/process with `VIBEM_MEM_LIMIT`; both wordings show the process's RSS and heap. The heap share
+  (VM-592) still drives the warning when it is the worse one.

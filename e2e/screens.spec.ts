@@ -3578,9 +3578,10 @@ test("node detail: the node agent's own memory — a problem near its limit and 
         severity: 'warning',
         title: 'Node agent memory high — 86 %',
         message:
-          `The node agent uses ${used} MB of its 256 MB memory limit: at the limit the kernel kills it and every run ` +
-          "on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the install script and " +
-          'compose file; see INSTALL-NODE.md) and restart the node when no runs are active.',
+          `The node agent uses ${used} MB of its 256 MB memory limit, file cache excluded (its process: RSS 142 MB): ` +
+          "at the limit the kernel kills it and every run on the node is lost. Raise the node container's memory " +
+          'limit (VIBEM_NODE_MEM_LIMIT, the install script and compose file; see INSTALL-NODE.md) and restart the node ' +
+          'when no runs are active.',
         since: n.last_heartbeat.at,
         fix: null,
       } as never,

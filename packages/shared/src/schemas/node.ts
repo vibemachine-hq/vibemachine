@@ -293,10 +293,13 @@ export const NodeHeartbeat = named(
     ram: z.object({ total_mb: z.number(), free_mb: z.number() }).optional(),
     /**
      * The node agent's own memory (task VM-551): its process RSS and its cgroup (the node container, or the master's
-     * for the in-process node) — `used_mb` = `memory.current` without inactive file cache (what an OOM kill counts),
+     * for the in-process node) — `used_mb` = what the kernel cannot reclaim: anon + shmem + unreclaimable kernel
+     * memory + socket buffers from `memory.stat`, file cache (active and inactive) excluded (task VM-600),
      * `peak_mb` = `memory.peak` (cache included), `limit_mb` = `memory.max` (null = unlimited or no cgroup v2).
      * `heap_used_mb` / `heap_limit_mb` (task VM-592): the V8 heap in use and its limit — the agent aborts with
-     * "JavaScript heap out of memory" at the heap limit even far below the container limit. Absent from older nodes.
+     * "JavaScript heap out of memory" at the heap limit even far below the container limit. `with_master` (task
+     * VM-600): the in-process node of `VIBEM_ROLE=master+node` — RSS, heap and cgroup are the master's process and
+     * container (master + node agent). Absent from older nodes.
      */
     agent_memory: z
       .object({
@@ -306,6 +309,8 @@ export const NodeHeartbeat = named(
         limit_mb: z.number().nullable(),
         heap_used_mb: z.number().optional(),
         heap_limit_mb: z.number().optional(),
+        // The agent shares the master's process and container (VIBEM_ROLE=master+node, task VM-600).
+        with_master: z.boolean().optional(),
       })
       .optional(),
     disk: z.object({ total_mb: z.number(), free_mb: z.number() }).optional(),

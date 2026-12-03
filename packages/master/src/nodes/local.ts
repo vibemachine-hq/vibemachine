@@ -126,6 +126,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   const joined = opts.nodes.join({ token: join.secret, name, hello });
   const platforms = cachedPlatforms(opts.hostPlatforms ? { inspectHost: (msg) => caps.inspectHost(msg) } : {});
   const metrics = new MetricsCollector({
+    // The agent lives in the master's process and container: its memory is the master's too (task VM-600).
+    withMaster: true,
     ...(opts.accountsDir ? { accountsDir: opts.accountsDir } : {}),
     dataAccountsDir: `${opts.dataDir.root}/accounts`,
     ...(opts.probe ? { probe: opts.probe } : {}),
