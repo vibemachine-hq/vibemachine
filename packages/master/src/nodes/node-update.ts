@@ -39,9 +39,8 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
-import { NODE_IMAGE_BUILD_JOB, runImageTag } from '../registry/node-image-build.js';
+import { runImageTag } from '../registry/node-image-build.js';
 import type { MasterBuild } from './auto-update.js';
-import { nodeImageOfBuild } from './auto-update.js';
 import { normalArch } from './node-image.js';
 import type { NodeService, ProtocolMismatch } from './service.js';
 
@@ -543,28 +542,17 @@ export class NodeUpdates {
     node: Node,
     result: NodeUpdateResult,
   ): Promise<void> {
-    const master = this.deps.build();
     const what = target === 'node' ? 'node image' : 'run image';
     if (this.deps.assumeImagesPresent) {
       ctx.log(`TEST MODE: ${what} ${image} assumed present (VIBEM_TEST_NODE_UPDATE_IMAGES)`);
       return;
     }
     const tag = image.slice(image.lastIndexOf(':') + 1);
-    let present: boolean;
-    if (target === 'node' && master.commit) {
-      // A version tag is shared by many commits: only an image a build job of this very commit pushed counts.
-      const jobs = [
-        ...(this.deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? []),
-        ...(this.deps.repos.jobs?.list({ kind: NODE_UPDATE_JOB }) ?? []).flatMap((j) => builtJobs(j)),
-      ];
-      present = nodeImageOfBuild(jobs, arch, master.commit) === image;
-      const found = present ? await this.deps.exists('vibemachine', tag) : null;
-      if (found && found.found === false) present = false;
-    } else {
-      const found = await this.deps.exists(target === 'node' ? 'vibemachine' : 'vibemachine-run', tag);
-      if (found.found === null) ctx.log(`registry lookup of ${image} failed: ${found.error ?? 'unknown'}; building it`);
-      present = found.found === true;
-    }
+    // The node image's tag names the master's commit (`<version>-<short sha>-<arch>`, VM-533), so the registry
+    // lookup alone says whether this very build is there; moving aliases are never used.
+    const found = await this.deps.exists(target === 'node' ? 'vibemachine' : 'vibemachine-run', tag);
+    if (found.found === null) ctx.log(`registry lookup of ${image} failed: ${found.error ?? 'unknown'}; building it`);
+    const present = found.found === true;
     if (present) {
       ctx.log(`${what} ${image} is in the registry`);
       return;
@@ -840,28 +828,6 @@ export class NodeUpdates {
       if (onAbort) ctx.signal.removeEventListener('abort', onAbort);
     }
   }
-}
-
-/** A succeeded node update's inline builds as pseudo build jobs, so a later update finds their images (VM-448). */
-function builtJobs(j: Job): Job[] {
-  if (j.status !== 'succeeded') return [];
-  const r = j.result as (Partial<NodeUpdateResult> & { built_commits?: Record<string, string> }) | null;
-  return (r?.built ?? [])
-    .filter((b) => b.target === 'node')
-    .map(
-      (b) =>
-        ({
-          ...j,
-          kind: NODE_IMAGE_BUILD_JOB,
-          params: {},
-          result: {
-            pushed: true,
-            image: b.image,
-            arch: b.image.slice(b.image.lastIndexOf('-') + 1),
-            commit: r?.to?.commit ?? null,
-          },
-        }) as unknown as Job,
-    );
 }
 
 function errText(err: unknown): string {

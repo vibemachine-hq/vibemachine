@@ -48,6 +48,8 @@ beforeEach(async () => {
     tokens,
     nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
     nodeImageSource: source,
+    // A build of a known commit (VM-533): joins pull `<version>-3ecb144f-<arch>`, never a moving alias.
+    buildInfo: { version: VERSION, commit: '3ecb144f'.padEnd(40, '0'), dirty: false, built_at: null, image: null },
   });
 });
 afterEach(async () => {
@@ -103,7 +105,9 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     } as never);
     const anon = await reg('x86_64', join);
     expect(anon.statusCode).toBe(200);
-    expect(anon.body).toBe(`registry.example.com/vm/vibemachine:${VERSION}-amd64\nregistry.example.com\n\n\nhttps\n\n`);
+    expect(anon.body).toBe(
+      `registry.example.com/vm/vibemachine:${VERSION}-3ecb144f-amd64\nregistry.example.com\n\n\nhttps\n\n`,
+    );
     // With a read-only pull token: its value, never the write token's.
     const put = await app.inject({
       method: 'POST',
@@ -124,7 +128,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     } as never);
     const withLogin = await reg('arm64', join);
     expect(withLogin.body).toBe(
-      `registry.example.com/vm/vibemachine:${VERSION}-arm64\nregistry.example.com\npuller\nread-only-pull-token\nhttps\n\n`,
+      `registry.example.com/vm/vibemachine:${VERSION}-3ecb144f-arm64\nregistry.example.com\npuller\nread-only-pull-token\nhttps\n\n`,
     );
     expect(withLogin.headers['cache-control']).toBe('no-store');
     expect(tokens.resolve(join)?.grant.kind).toBe('join');

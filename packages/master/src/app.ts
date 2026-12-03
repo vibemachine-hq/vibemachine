@@ -9,6 +9,7 @@ import {
   IMAGE_BUILD_PROTOCOL,
   PROTOCOL_VERSION,
   buildIdent,
+  buildTag,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
   REGISTRY_KEEP_DEFAULT,
@@ -478,6 +479,8 @@ export async function buildApp({
 }: AppDeps): Promise<FastifyInstance> {
   // The master's build stamp, read once (VM-533: tags and "current" follow its commit).
   const masterBuildInfo = buildInfo ?? loadBuildInfo();
+  // The tag stem of the master's node images: `<version>-<short sha>`, the bare version without a commit (VM-533).
+  const masterNodeTag = buildTag(masterBuildInfo) ?? masterBuildInfo.version;
   const startedAt = now();
   const tlsMaterial = nodeTls?.ensure();
   let polyglot: PolyglotServer | undefined;
@@ -634,7 +637,8 @@ export async function buildApp({
       source: nodeImageSource ?? dockerNodeImageSource(),
       joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
       // The registry service is built further down (it needs the git providers); read when a machine asks.
-      registryPull: (arch, host) => registryServiceRef?.nodeImagePull(arch, undefined, host) ?? null,
+      // The image of the master's own commit (`<version>-<short sha>-<arch>`, VM-533), never a moving alias.
+      registryPull: (arch, host) => registryServiceRef?.nodeImagePull(arch, masterNodeTag, host) ?? null,
       ...(bus ? { events: bus } : {}),
     });
   }
@@ -2954,8 +2958,8 @@ export async function buildApp({
           build: () => ({ ...masterBuild, version: masterBuild.version ?? VERSION }),
           ...(env.runImage ? { runImage: env.runImage } : {}),
           refs: (arch) => {
-            const version = masterBuild.version ?? VERSION;
-            const pull = registryServiceRef?.nodeImagePull(arch, version, undefined, [
+            // The master's commit tag (VM-533): an update pulls exactly the master's build, never a moving alias.
+            const pull = registryServiceRef?.nodeImagePull(arch, masterNodeTag, undefined, [
               'vibemachine',
               'vibemachine-run',
             ]);

@@ -4,13 +4,14 @@
  * architecture (typically the first amd64 one). The script pins the master's internal CA by the fingerprint baked into
  * it (like the provisioning bootstrap, decision 44), puts the CA into `/etc/docker/certs.d/<registry>/ca.crt`,
  * downloads the master's build context over that TLS, builds `images/vibemachine/Dockerfile` natively with BuildKit
- * from a temp dir, checks the architecture and pushes `<registry>/<ns>/vibemachine:<version>-<arch>` with the token in
+ * from a temp dir, checks the architecture and pushes `<registry>/<ns>/vibemachine:<version>-<sha>-<arch>` (VM-533; plus
+ * the moving aliases `<version>-<arch>`, `latest-<arch>`) with the token in
  * a throwaway Docker config. The token is a master-signed registry token: push and pull of the node image repository
  * and the build context, valid 2 h, nothing else; it is never stored.
  */
 import { HttpError } from '../errors.js';
 import { bootstrapUrl, type BootstrapUrlInput } from '../nodes/bootstrap-url.js';
-import type { NodeImageBootstrap } from '@vibem/shared';
+import { buildIdent, buildTag, type NodeImageBootstrap } from '@vibem/shared';
 import { REGISTRY_TOKEN_PREFIX, type RegistryTokens } from './builtin/auth.js';
 import type { RegistryService } from './service.js';
 
@@ -24,7 +25,7 @@ export interface NodeImageBootstrapperDeps {
   tokens: RegistryTokens;
   ca: () => { fingerprint: string } | null;
   sourceTarball: () => string | null;
-  build: { version: string; commit: string | null };
+  build: { version: string; commit: string | null; dirty?: boolean | null };
   address: Omit<BootstrapUrlInput, 'requestHost' | 'certHosts'> & { certHosts?: () => string[] };
   now?: () => number;
 }
@@ -75,7 +76,8 @@ export class NodeImageBootstrapper {
       command: `curl -fsSL ${url} | sudo sh`,
       url,
       image: `${new URL(at.origin).host}/${name}`,
-      version: this.deps.build.version,
+      // The tag stem of the master's build (VM-533): `<version>-<short sha>`.
+      version: buildTag(this.deps.build) ?? this.deps.build.version,
       expires_at: new Date(this.now() + BUILD_SCRIPT_TTL_MS).toISOString(),
       ca_fingerprint: ca.fingerprint,
       warning: at.warning,
@@ -112,7 +114,12 @@ export class NodeImageBootstrapper {
       image: `${registry}/${claims.repos[0]}`,
       token,
       caSha256: ca.fingerprint.replace(/^sha256:/, ''),
-      version: this.deps.build.version,
+      version: buildTag(this.deps.build) ?? this.deps.build.version,
+      // Moving aliases (VM-533) and the build identity for the labels.
+      aliases: [...new Set([buildTag(this.deps.build) ? this.deps.build.version : null, 'latest'])].filter(
+        (a): a is string => a !== null,
+      ),
+      ident: buildIdent(this.deps.build),
       commit:
         this.deps.build.commit && /^[A-Za-z0-9._/-]{1,100}$/.test(this.deps.build.commit) ? this.deps.build.commit : '',
       expiresAt: new Date(claims.exp).toISOString(),
@@ -132,6 +139,10 @@ export function buildScript(v: {
   token: string;
   caSha256: string;
   version: string;
+  /** Moving alias stems (VM-533): each `<alias>-<arch>` is pushed as the same image. */
+  aliases?: string[];
+  /** `<version>+<short sha>` (VM-533): build arg `VIBEM_BUILD_VERSION`. */
+  ident?: string;
   commit: string;
   expiresAt: string;
 }): string {
@@ -144,6 +155,8 @@ MASTER_HOST=${q(v.host)}
 REGISTRY=${q(v.registry)}
 IMAGE=${q(v.image)}
 VERSION=${q(v.version)}
+ALIASES=${q((v.aliases ?? []).join(' '))}
+IDENT=${q(v.ident ?? '')}
 COMMIT=${q(v.commit)}
 CA_SHA256=${q(v.caSha256)}
 TOKEN=${q(v.token)}
@@ -184,7 +197,8 @@ tar -xzf "$TMP/source.tar.gz" -C "$TMP/src" || fail 'the build context is damage
 rm -f "$TMP/source.tar.gz"
 
 DOCKER_BUILDKIT=1 docker build --progress plain -f "$TMP/src/images/vibemachine/Dockerfile" \\
-  --build-arg "VIBEM_BUILD_COMMIT=$COMMIT" --label "vibem.node-image=$VERSION" -t "$TAG" "$TMP/src" \\
+  --build-arg "VIBEM_BUILD_COMMIT=$COMMIT" --build-arg "VIBEM_BUILD_VERSION=$IDENT" \\
+  --label "vibem.node-image=$VERSION" -t "$TAG" "$TMP/src" \\
   || fail 'the build failed (the output above says why)'
 BUILT=$(docker image inspect --format '{{.Architecture}}' "$TAG")
 [ "$BUILT" = "$ARCH" ] || fail "the built image is $BUILT, not $ARCH"
@@ -193,6 +207,11 @@ mkdir -p "$TMP/docker"
 printf '%s\\n' "$TOKEN" | docker --config "$TMP/docker" login --username vibem --password-stdin "$REGISTRY" >/dev/null \\
   || fail "login to $REGISTRY failed"
 docker --config "$TMP/docker" push "$TAG" || fail "push to $REGISTRY failed"
+# The moving aliases (<version>-<arch>, latest-<arch>) now name this build; joins and updates use $TAG itself.
+for ALIAS in $ALIASES; do
+  docker tag "$TAG" "$IMAGE:$ALIAS-$ARCH"
+  docker --config "$TMP/docker" push "$IMAGE:$ALIAS-$ARCH" >/dev/null || fail "push of $IMAGE:$ALIAS-$ARCH failed"
+done
 say "pushed $TAG: machines of this architecture can join now (Nodes › Add node)"
 `;
 }

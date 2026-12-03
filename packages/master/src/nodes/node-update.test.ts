@@ -18,7 +18,8 @@ import type { ProtocolMismatch } from './service.js';
 
 const C_OLD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const C_NEW = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-const IMAGE = 'reg.example/vibemachine/vibemachine:0.4.0-amd64';
+// The master's commit tag (VM-533): `<version>-<short sha>-<arch>`.
+const IMAGE = 'reg.example/vibemachine/vibemachine:0.4.0-bbbbbbbb-amd64';
 const RUN = 'reg.example/vibemachine/vibemachine-run:prod-bbbb-amd64';
 const RUN_LOCAL = 'vibemachine-run:prod-bbbb';
 const master = { version: '0.4.0', commit: C_NEW, dirty: false };
@@ -231,7 +232,7 @@ describe('NodeUpdates job', () => {
       status: 'succeeded',
       result: { pushed: true, arch: 'amd64', image: IMAGE, commit: C_NEW } as never,
     });
-    registry.set('vibemachine:0.4.0-amd64', true);
+    registry.set('vibemachine:0.4.0-bbbbbbbb-amd64', true);
   };
 
   beforeEach(() => {
@@ -320,11 +321,23 @@ describe('NodeUpdates job', () => {
     // The next update finds the image the previous job built.
     const job = mdb.repos.jobs.create({ kind: NODE_UPDATE_JOB, scope: 'node', node_id: node.id, created_by: 'o' });
     mdb.repos.jobs.update(job.id, { status: 'succeeded', result: result as never });
-    registry.set('vibemachine:0.4.0-amd64', true);
+    registry.set('vibemachine:0.4.0-bbbbbbbb-amd64', true);
     conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock, secure: true, inProcess: false };
     builds = [];
     await updates.runner()(ctx({ node_id: node.id }));
     expect(builds).toEqual([]);
+  });
+
+  it('a moving alias of another build is not the master build (VM-533): the update builds the commit image', async () => {
+    registry.set('vibemachine:0.4.0-amd64', true);
+    registry.set('vibemachine:latest-amd64', true);
+    builders = [node];
+    const updates = new NodeUpdates(deps());
+    const c = ctx({ node_id: node.id });
+    await updates.runner()(c);
+    expect(builds).toEqual([{ target: 'node', nodeId: node.id }]);
+    expect(c.lines).toContain(`node image ${IMAGE} is not in the registry: building it on deck`);
+    expect(selfUpdates[0]).toMatchObject({ image: IMAGE });
   });
 
   it('fails with "no <arch> builder" and the push hint when nobody can build the missing image', async () => {

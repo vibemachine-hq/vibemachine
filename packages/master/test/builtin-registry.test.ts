@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { NodeImageBootstrap, NodeImagesStatus, RegistryUsage } from '@vibem/shared';
+import { VERSION, type NodeImageBootstrap, type NodeImagesStatus, type RegistryUsage } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +33,8 @@ beforeEach(async () => {
     db: mdb,
     tokens,
     nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
+    // A build of a known commit (VM-533): its node images are `<version>-3ecb144f-<arch>`.
+    buildInfo: { version: VERSION, commit: '3ecb144f'.padEnd(40, '0'), dirty: false, built_at: null, image: null },
   });
 });
 afterEach(async () => {
@@ -106,6 +108,7 @@ describe('built-in registry in the master (VM-292)', () => {
     expect(before.body.configured).toBe(true);
     expect(before.body.repository).toBe('vm.example.com:3100/vibemachine/vibemachine');
     expect(before.body.arches.find((a) => a.arch === 'arm64')!.state).toBe('missing');
+    expect(before.body.version).toBe(`${VERSION}-3ecb144f`);
     await push('vibemachine/vibemachine', `${before.body.version}-arm64`);
     const after = await api<NodeImagesStatus>('GET', '/registry/node-images');
     const arm = after.body.arches.find((a) => a.arch === 'arm64')!;
@@ -157,6 +160,12 @@ describe('node image build line (VM-292)', () => {
     const body = script.body;
     expect(body).toContain("REGISTRY='10.0.1.5:3100'");
     expect(body).toContain("IMAGE='10.0.1.5:3100/vibemachine/vibemachine'");
+    // The master's commit tag plus the moving aliases, and the build identity for the labels (VM-533).
+    expect(line.version).toBe(`${VERSION}-3ecb144f`);
+    expect(body).toContain(`VERSION='${VERSION}-3ecb144f'`);
+    expect(body).toContain(`ALIASES='${VERSION} latest'`);
+    expect(body).toContain(`IDENT='${VERSION}+3ecb144f'`);
+    expect(body).toContain('--build-arg "VIBEM_BUILD_VERSION=$IDENT"');
     expect(body).toContain(`CA_SHA256='${line.ca_fingerprint.replace(/^sha256:/, '')}'`);
     expect(body).toContain('/etc/docker/certs.d/$REGISTRY/ca.crt');
     expect(body).toContain('DOCKER_BUILDKIT=1 docker build');
