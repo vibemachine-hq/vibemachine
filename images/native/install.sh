@@ -82,6 +82,7 @@ if [ "$uninstall" = 1 ]; then
     if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then rm -f "$bin/$c"; fi
   done
   rm -rf "$prefix"
+  rm -f "$etc/install.conf"
   if [ "$purge" = 1 ]; then
     rm -rf "$data" "$etc"
     echo "VibeMachine removed with its data and settings."
@@ -234,19 +235,35 @@ EOF
   fi
 fi
 
+# Where this install lives, for `vibem self-update` (task VM-583); rewritten by every install.
+cat >"$etc/install.conf" <<EOF
+# VibeMachine native install (written by install.sh, read by vibem self-update). Do not edit.
+VIBEM_INSTALL_PREFIX=$prefix
+VIBEM_INSTALL_DATA=$data
+VIBEM_INSTALL_ETC=$etc
+VIBEM_INSTALL_BIN=$bin
+VIBEM_INSTALL_UNITDIR=$unitdir
+VIBEM_INSTALL_ROLE=$role
+VIBEM_INSTALL_USER=$user
+VIBEM_INSTALL_ARCH=$arch
+VIBEM_INSTALL_VERSION=$version
+EOF
+chmod 0644 "$etc/install.conf"
+
 # ── Commands ────────────────────────────────────────────────────────────────
 mkdir -p "$bin"
 wrapper() {
-  # wrapper <name> <env file or -> <script>
+  # wrapper <name> <env file or -> <script> [<VAR=value> exported]
   {
     echo '#!/bin/sh'
     echo "# VibeMachine native install ($2): $1"
     if [ "$2" != - ]; then echo "if [ -r '$2' ]; then set -a; . '$2'; set +a; fi"; fi
+    if [ -n "${4:-}" ]; then echo "export $4"; fi
     echo "exec '$node_bin' '$3' \"\$@\""
   } >"$bin/$1"
   chmod 0755 "$bin/$1"
 }
-wrapper vibem - "$app/cli/dist/bundle/vibem.mjs"
+wrapper vibem - "$app/cli/dist/bundle/vibem.mjs" "VIBEM_INSTALL_CONF='$etc/install.conf'"
 if [ "$master_role" = 1 ]; then wrapper vibem-master "$etc/vibemachine.env" "$app/master/dist/main.js"; fi
 node_entry="$app/master/node_modules/@vibem/node/dist/bin.js"
 if [ "$node_role" = 1 ]; then wrapper vibem-node "$etc/vibemachine-node.env" "$node_entry"; fi
@@ -309,6 +326,9 @@ if [ "$start" = 1 ] && systemd_up; then
     systemctl restart "$u.service"
   done
   if [ "$master_role" = 1 ]; then
+    # The port of the settings file: an upgrade keeps the installed one whatever --port says.
+    port="$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)"
+    port="${port:-3100}"
     ok=0
     for _ in $(seq 60); do
       if "$node_bin" -e "fetch('http://127.0.0.1:$port/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then

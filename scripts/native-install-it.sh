@@ -5,8 +5,14 @@
 #   2. installs it as node on machine b with --user vibemachine --master/--token: the system user is created, the node
 #      joins as that user, its unit's command connects it and the master gets its heartbeats;
 #   3. upgrades machine a with a newer bundle: current moves, the previous release stays, data and settings stay;
-#   4. uninstalls: app, units and commands go, data and settings stay; --purge removes them.
-# systemd enable/start itself needs a systemd machine (`vibem test-machine` or the owner): not covered here.
+#   4. `vibem self-update` (task VM-583) with a test-only systemctl (scripts/native-systemctl-shim.sh: the run's
+#      Docker proxy cannot boot systemd): the master from a URL (backup, switch, restart, healthy), a bad checksum
+#      refused, a release whose master dies rolled back (old release current and healthy again, data kept), the node
+#      from a file (healthy = an agent started after the restart connected to the master);
+#   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them.
+# Real systemd enable/start needs a systemd machine (`vibem test-machine` or the owner): the shim stands in for it.
+# The bundle carries this tree's build (dist/ of master, shared, node, agent-adapters and the CLI bundle: `pnpm build`
+# first) over the image's, as in backup-it.sh, and this tree's install.sh.
 #
 #   scripts/native-install-it.sh                     # bundle from vibemachine:dev
 #   VIBEM_IT_NATIVE_BUNDLE=<tar.gz> …                # an existing bundle
@@ -40,6 +46,40 @@ fail() {
 bundle="${VIBEM_IT_NATIVE_BUNDLE:-}"
 if [ -z "$bundle" ]; then bundle="$(scripts/native-bundle.sh --out "$work/out" --version 1.0.0-it)"; fi
 name="$(basename "$bundle" .tar.gz)"
+arch="${name##*-linux-}"
+# This tree's build in the bundle; the bundle's VERSION stays.
+[ -f packages/cli/dist/bundle/vibem.mjs ] || { echo "native-install-it: no packages/cli/dist/bundle: pnpm build" >&2; exit 2; }
+mkdir -p "$work/tree"
+tar -C "$work/tree" -xzf "$bundle"
+app="$work/tree/$name/app"
+cp -r packages/cli/dist/bundle/. "$app/cli/dist/bundle/"
+rm -rf "$app/master/dist" "$app/master/drizzle"
+cp -r packages/master/dist packages/master/drizzle "$app/master/"
+chmod 755 "$app/master/dist/main.js"
+for pkg in shared node agent-adapters; do
+  dest="$(readlink -f "$app/master/node_modules/@vibem/$pkg")"
+  rm -rf "$dest/dist" && cp -r "packages/$pkg/dist" "$dest/"
+done
+cp images/native/install.sh "$work/tree/$name/install.sh"
+bundle="$work/bundle-tree.tar.gz"
+tar -C "$work/tree" --owner=0 --group=0 --numeric-owner -czf "$bundle" "$name"
+# variant <version> [broken]: a bundle of this release with another VERSION (broken: the master and node entry points
+# exit at once), with its .sha256, in $work/srv.
+mkdir -p "$work/srv"
+variant() {
+  local v="$1" top="$work/var/vibemachine-$1-linux-$arch" f
+  rm -rf "$work/var" && mkdir -p "$work/var"
+  cp -a "$work/tree/$name" "$top"
+  echo "$v" >"$top/VERSION"
+  if [ "${2:-}" = broken ]; then
+    for f in "$top/app/master/dist/main.js" "$top/app/master/node_modules/@vibem/node/dist/bin.js"; do
+      rm -f "$f" && printf '#!/usr/bin/env node\nconsole.error("broken release");\nprocess.exit(3);\n' >"$f" && chmod 755 "$f"
+    done
+  fi
+  tar -C "$work/var" --owner=0 --group=0 --numeric-owner -czf "$work/srv/$(basename "$top").tar.gz" "$(basename "$top")"
+  (cd "$work/srv" && sha256sum "$(basename "$top").tar.gz" >"$(basename "$top").tar.gz.sha256")
+  rm -rf "$work/var"
+}
 docker image inspect "$base" >/dev/null 2>&1 || timeout 600 docker pull -q "$base" >/dev/null
 
 docker network create "$net" >/dev/null
@@ -125,7 +165,68 @@ done
 fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost on upgrade"
 echo "native-install-it: upgrade kept data, settings and the previous release" >&2
 
-# ── 4. uninstall ──
+# ── 4. self-update ──
+variant 1.0.2-it
+variant 1.0.3-broken broken
+for m in "$a" "$b"; do
+  docker cp scripts/native-systemctl-shim.sh "$m:/usr/local/sbin/systemctl"
+  inside "$m" "chmod 755 /usr/local/sbin/systemctl && mkdir -p /run/systemd/system /tmp/srv"
+  docker cp "$work/srv/." "$m:/tmp/srv/"
+done
+# The master's bundles over HTTP (inside machine a).
+docker exec -d "$a" /opt/vibemachine/current/node/bin/node -e '
+  const fs = require("fs"), path = require("path");
+  require("http").createServer((q, r) => {
+    const f = path.join("/tmp/srv", path.basename(decodeURIComponent(q.url)));
+    if (!fs.existsSync(f)) { r.writeHead(404).end(); return; }
+    r.writeHead(200, { "content-length": fs.statSync(f).size }); fs.createReadStream(f).pipe(r);
+  }).listen(3105, "127.0.0.1");'
+good="vibemachine-1.0.2-it-linux-$arch.tar.gz"
+bad="vibemachine-1.0.3-broken-linux-$arch.tar.gz"
+# self_update <machine> <args…>: the JSON result in $out, the exit code in $rc.
+self_update() {
+  local m="$1"
+  shift
+  rc=0
+  docker exec "$m" vibem self-update --json "$@" >"$work/out.json" 2>"$work/err.log" || rc=$?
+  sed "s/^/  $(printf '%s' "${m#vibem-test-native-}" | cut -c1): /" "$work/err.log" >&2
+  out="$(cat "$work/out.json")"
+}
+status_of() { node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).status)'; }
+self_update "$a" --to "http://127.0.0.1:3105/$good"
+[ "$rc" = 0 ] && [ "$(status_of <<<"$out")" = updated ] || fail "self-update of the master: exit $rc $out"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "current is not 1.0.2-it"
+[ "$(inside "$a" 'readlink /opt/vibemachine/previous')" = releases/1.0.1-it ] || fail "previous is not 1.0.1-it"
+backup="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).backup ?? "")' <<<"$out")"
+inside "$a" "test -f '$backup/manifest.json'" || fail "no master backup before the switch ($backup)"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after self-update"
+inside "$a" "test ! -e /opt/vibemachine/releases/.update-*" 2>/dev/null || fail "self-update left its work dir"
+echo "native-install-it: self-update from a URL: backup, switch, restart, healthy" >&2
+
+inside "$a" "cp /tmp/srv/$good /tmp/srv/tampered.tar.gz && echo '$(printf '0%.0s' $(seq 64))  x' > /tmp/srv/tampered.tar.gz.sha256"
+self_update "$a" --to /tmp/srv/tampered.tar.gz
+[ "$rc" = 1 ] && [ -z "$out" ] || fail "a bad checksum was not refused (exit $rc)"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "a refused bundle changed current"
+echo "native-install-it: a bundle with a wrong sha256 is refused, nothing changes" >&2
+
+self_update "$a" --to "/tmp/srv/$bad" --health-timeout 20
+[ "$rc" = 1 ] && [ "$(status_of <<<"$out")" = rolled_back ] || fail "broken release not rolled back: exit $rc $out"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "rollback did not restore current"
+inside "$a" "test ! -e /opt/vibemachine/releases/1.0.3-broken" || fail "the failed release was kept"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after the rollback"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost in the rollback"
+echo "native-install-it: a release whose master dies is rolled back; the old one is healthy, data kept" >&2
+
+self_update "$b" --to "/tmp/srv/$good"
+[ "$rc" = 0 ] && [ "$(status_of <<<"$out")" = updated ] || fail "self-update of the node: exit $rc $out"
+[ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "node: current is not 1.0.2-it"
+[ "$(inside "$b" 'stat -c %U /var/lib/vibemachine/node/node-health.json')" = vibemachine ] || fail "node agent not run as its user"
+self_update "$b" --to "/tmp/srv/$bad" --health-timeout 20
+[ "$rc" = 1 ] && [ "$(status_of <<<"$out")" = rolled_back ] || fail "broken node release not rolled back: exit $rc $out"
+[ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "node rollback did not restore current"
+echo "native-install-it: node self-update healthy (agent restarted, connected); a broken one rolled back" >&2
+
+# ── 5. uninstall ──
 stop_unit "$a" vibemachine-master
 inside "$a" "/opt/vibemachine/current/install.sh --uninstall" | sed 's/^/  a: /' >&2
 inside "$a" "test ! -e /opt/vibemachine && test ! -e /usr/local/bin/vibem && test ! -e /etc/systemd/system/vibemachine-master.service" ||
@@ -134,5 +235,5 @@ inside "$a" "test -f /var/lib/vibemachine/master/vibemachine.db && test -f /etc/
   fail "uninstall removed data or settings"
 inside "$b" "/opt/vibemachine/current/install.sh --uninstall --purge" | sed 's/^/  b: /' >&2
 inside "$b" "test ! -e /var/lib/vibemachine && test ! -e /etc/vibemachine" || fail "--purge kept data"
-echo "native-install-it: ok — install, master healthy, node joined, upgrade, uninstall (data kept / purged)" >&2
+echo "native-install-it: ok — install, master healthy, node joined, upgrade, self-update + rollback, uninstall (data kept / purged)" >&2
 echo "native-install-it: done in ${SECONDS} s" >&2

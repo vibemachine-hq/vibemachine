@@ -66,7 +66,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `/v2/`; `down -v` afterwards. Runs inside runs too. `VIBEM_IT_BUNDLE_NO_BUILD=1` skips `pnpm build`.
 - Native install (task VM-582): `scripts/native-bundle.sh [--image vibemachine:dev]` cuts the release bundle;
   `scripts/native-install-it.sh` installs it in plain Debian containers (`vibem-test-native-a/b`, 768 MB): master
-  healthy, node joins as its own user, upgrade keeps data, uninstall/purge. Runs inside runs too; systemd start itself
+  healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
+  test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine.
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
