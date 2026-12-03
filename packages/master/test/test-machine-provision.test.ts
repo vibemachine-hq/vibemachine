@@ -28,6 +28,7 @@ import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { EventBus } from '../src/events/index.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
@@ -41,13 +42,16 @@ let app: FastifyInstance;
 let port: number;
 let owner: string;
 let tokens: TokenService;
+let bus: EventBus;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'vibem-probes-'));
   mdb = memoryDb();
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
+  bus = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   app = await buildApp({
+    events: bus,
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
     db: mdb,
@@ -351,6 +355,45 @@ describe('a run provisions its own test machine (task VM-535)', () => {
     await until(() => mdb.repos.nodes.get(testNode.id) === undefined);
     expect(mdb.repos.probes.list()).toEqual([]);
     expect(mdb.repos.provisionSessions.list()).toEqual([]);
+    expect(mdb.repos.nodes.getByName('deck')).toBeTruthy();
+    probe.stop();
+  });
+
+  it("a run that ends while the machine's node is offline still loses its probe, sessions and test node (VM-555)", async () => {
+    const machines = new Machines();
+    await connectNode('deck', { machines });
+    const deckAgent = agents[agents.length - 1]!;
+    const run = newRun();
+    await enable('deck');
+    const tm = (await api('POST', `/runs/${run.id}/test-machines`, { node: 'deck' }, run.secret)).body as TestMachine;
+    const created = (await api('POST', `/runs/${run.id}/test-machines/${tm.id}/bootstrap`, undefined, run.secret))
+      .body as ProvisionTokenCreated;
+    const probe = probeClient(created.token, () => Promise.resolve(ok('')), 'tm-box');
+    expect(await probe.ensureRegistered()).toBe(true);
+    probe.start();
+    await until(async () => (await probes())[0]?.status === 'connected');
+    const probeId = (await probes())[0]!.id;
+    const session = (await api('POST', '/provisions', { probe_id: probeId }, run.secret)).body as ProvisionSession;
+    await api('POST', `/provisions/${session.id}/plan`, PLAN, run.secret);
+    await api('POST', `/provisions/${session.id}/approve`, {}, run.secret);
+    const join = (await api('POST', `/provisions/${session.id}/join-token`, {}, run.secret)).body as ProvisionJoinToken;
+    const testNode = await connectNode(join.node_name, { token: /VIBEM_JOIN='([^']+)'/.exec(join.script)![1]! });
+
+    // Another run ends: the sweep keeps everything of the active run.
+    const other = newRun();
+    const otherRun = mdb.repos.runs.update(other.id, { status: 'succeeded' });
+    bus.publish({ type: 'run.ended', actor: 'system', run_id: other.id, data: { run: otherRun } as never });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(mdb.repos.nodes.get(testNode.id)).toBeTruthy();
+    expect(mdb.repos.probes.list()).toHaveLength(1);
+
+    // The hosting node goes offline, the machine goes with its host (no node reports it), then the run ends.
+    deckAgent.stop();
+    machines.machines = [];
+    const ended = mdb.repos.runs.update(run.id, { status: 'succeeded' });
+    bus.publish({ type: 'run.ended', actor: 'system', run_id: run.id, data: { run: ended } as never });
+    await until(() => mdb.repos.nodes.get(testNode.id) === undefined);
+    await until(() => mdb.repos.probes.list().length === 0 && mdb.repos.provisionSessions.list().length === 0);
     expect(mdb.repos.nodes.getByName('deck')).toBeTruthy();
     probe.stop();
   });

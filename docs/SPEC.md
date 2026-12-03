@@ -4200,6 +4200,9 @@ only privileged containers a run can obtain.
   `vibem.test-run=<run id>` and the taint `vibem.test-machine:NoSchedule`; placement refuses it for every run, even one
   that requires the label. The run may remove that node (`DELETE /nodes/:id[?wipe=true]`, `vibem node rm --wipe`) and
   no other (403). Removing the machine (request, run end, expiry, reaping seen by the master) also removes its probe,
-  its provisioning sessions and the node joined from it. The Nodes list, cards and detail show a `test machine` pill.
+  its provisioning sessions and the node joined from it. Those records of a run that is no longer queued or active are
+  also swept by the master itself at run end, at its start and every 5 min (task VM-555), so they go even when the
+  machine's node was offline as it went away and never reports it. The Nodes list, cards and detail show a
+  `test machine` pill.
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
   later); a UI beyond the Activity events and the test node's pill.

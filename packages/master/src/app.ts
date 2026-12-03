@@ -3310,6 +3310,23 @@ export async function buildApp({
           // The newest probe registered from the machine's bootstrap line (task VM-554; list() is newest first).
           probeOf: (tm: { run_id: string; id: string }) =>
             db.repos.probes.list().find((p) => p.test_run_id === tm.run_id && p.test_machine_id === tm.id)?.id ?? null,
+          // Records bound to test machines, swept when their run has ended (task VM-555).
+          bound: () => [
+            ...db.repos.probes
+              .list()
+              .flatMap((p) =>
+                p.test_run_id && p.test_machine_id ? [{ run_id: p.test_run_id, id: p.test_machine_id }] : [],
+              ),
+            ...db.repos.provisionSessions.list().flatMap((s) => {
+              const runId = s.run_id ?? (s.probe_id ? db.repos.probes.get(s.probe_id)?.test_run_id : null);
+              return s.test_machine_id && runId ? [{ run_id: runId, id: s.test_machine_id }] : [];
+            }),
+            ...db.repos.nodes.list().flatMap((n) => {
+              const id = n.labels[TEST_NODE_LABEL];
+              const runId = n.labels[TEST_NODE_RUN_LABEL];
+              return id && runId ? [{ run_id: runId, id }] : [];
+            }),
+          ],
           onRemoved: async (tm: { run_id: string; id: string }, actor: string) => {
             const joined = (await provisionSessions?.removeTestMachine(tm.id, actor)) ?? [];
             const labelled = db.repos.nodes

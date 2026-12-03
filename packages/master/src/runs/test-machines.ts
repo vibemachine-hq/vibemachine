@@ -11,7 +11,9 @@
  *
  * State lives on the nodes (container labels: run, id, expiry): lists ask every connected node. Machines go when their
  * run ends (any status), at their expiry (the node's own timer) and by orphan reaping when a node (re)connects and every
- * few minutes (the master sends the active runs; the node removes the rest). Every create, script and removal is an
+ * few minutes (the master sends the active runs; the node removes the rest). The master's own records bound to a
+ * machine (probe, sessions, test node) go with it, and are swept for ended runs even when no node reports the machine
+ * gone (VM-555). Every create, script and removal is an
  * Activity event (`test_machine.created|exec|removed`) on the run and the node.
  */
 import {
@@ -75,6 +77,11 @@ export interface TestMachinesDeps {
   probeOf?: (tm: { run_id: string; id: string }) => string | null;
   /** After a machine was removed (any reason): its probe, sessions and test node go too (task VM-535). */
   onRemoved?: (tm: { run_id: string; id: string }, actor: string) => Promise<void>;
+  /**
+   * The test machines master records are bound to — probes, provisioning sessions, test nodes (task VM-555). Those of
+   * ended runs are swept even when no node reports the machine removed (its node was offline as it went away).
+   */
+  bound?: () => { run_id: string; id: string }[];
 }
 
 /** Keeps the last `max` characters of a stream. */
@@ -479,8 +486,42 @@ export class TestMachines {
     return { id: tm.id, node: node.name, container: tm.container, volume: tm.volume };
   }
 
-  /** A run ended (any status): every connected node removes its machines. */
+  /**
+   * Master records (probe, provisioning sessions, test node) bound to machines of runs that are no longer active go
+   * (task VM-555): the node-reported cleanup misses them when the hosting node was offline at run end and the
+   * machine was gone when it came back (host reboot, docker prune), so reaping reports nothing. Returns the machines
+   * swept.
+   */
+  async sweep(): Promise<{ run_id: string; id: string }[]> {
+    if (!this.deps.bound || !this.deps.onRemoved) return [];
+    const active = new Set(KEEP.flatMap((status) => this.deps.repos.runs.list({ status }).map((r) => r.id)));
+    const seen = new Map<string, { run_id: string; id: string }>();
+    for (const tm of this.deps.bound()) {
+      if (tm.run_id && tm.id && !active.has(tm.run_id)) seen.set(`${tm.run_id}/${tm.id}`, tm);
+    }
+    const swept: { run_id: string; id: string }[] = [];
+    for (const tm of seen.values()) {
+      try {
+        await this.deps.onRemoved(tm, 'system');
+        swept.push(tm);
+        this.deps.log?.(`test machine ${tm.id}: records of ended run ${tm.run_id} removed`);
+      } catch (err) {
+        this.deps.log?.(`sweep after test machine ${tm.id}: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    return swept;
+  }
+
+  /**
+   * A run ended (any status): every connected node removes its machines, then the master sweeps what an offline
+   * node could not report (task VM-555).
+   */
   async onRunEnded(run: Pick<Run, 'id' | 'project_id' | 'status'>): Promise<void> {
+    await this.removeOnNodes(run);
+    await this.sweep();
+  }
+
+  private async removeOnNodes(run: Pick<Run, 'id' | 'project_id' | 'status'>): Promise<void> {
     await Promise.all(
       this.deps.nodes.connectedNodeIds(TEST_MACHINE_PROTOCOL).map(async (nodeId) => {
         try {
@@ -527,10 +568,15 @@ export class TestMachines {
     }
   }
 
-  /** Reaps every connected node now and every {@link TEST_MACHINE_REAP_INTERVAL_MS}. */
+  /**
+   * Sweeps now (runs that ended while the master was down) and every {@link TEST_MACHINE_REAP_INTERVAL_MS} reaps
+   * every connected node and sweeps again.
+   */
   start(): void {
+    void this.sweep();
     this.timer ??= setInterval(() => {
       for (const id of this.deps.nodes.connectedNodeIds(TEST_MACHINE_PROTOCOL)) void this.reapNode(id);
+      void this.sweep();
     }, TEST_MACHINE_REAP_INTERVAL_MS);
     this.timer.unref?.();
   }
