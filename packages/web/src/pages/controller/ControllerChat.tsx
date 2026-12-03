@@ -65,6 +65,8 @@ export interface ControllerChatProps {
   end?: () => Promise<Run>;
   /** Extra header items for the session (a chat's branch pill). */
   headerExtra?: ((run: Run) => ReactNode) | undefined;
+  /** A title row above the status bar, inside the sticky block so it stays in view (a chat's title, VM-399). */
+  title?: ReactNode;
   /** Token scope of the session, shown in the header (`controller:<slug>`, `controller:global`). */
   scope: string;
   /**
@@ -122,6 +124,7 @@ export function ControllerChat({
   compact,
   end,
   headerExtra,
+  title,
   scope,
   confirmActor,
   projectId,
@@ -417,6 +420,11 @@ export function ControllerChat({
       {/* Task VM-76: one slim bar that stays on screen below the project header (VM-71): session, state (what the next
           message does is its tooltip), context, the transcript's filters and stats, and the session actions. */}
       <div className="@container sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
+        {title ? (
+          <div data-testid="chat-title" className="flex min-w-0 items-center gap-2 border-b border-bd px-3 py-2">
+            {title}
+          </div>
+        ) : null}
         <div
           data-testid="chat-status-bar"
           className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-1"

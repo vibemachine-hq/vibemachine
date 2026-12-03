@@ -223,6 +223,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               key={run.id}
               runId={run.id}
               live={live}
+              // A live transcript follows its end inside its own box (VM-399): opening the run never scrolls the run
+              // header, its status and Stop / Take over out of view.
+              boxed={live}
               empty={
                 isFailedLike(run.status) ? (
                   <>

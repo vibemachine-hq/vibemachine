@@ -775,12 +775,15 @@ test('chat status bar stays on screen in one compact line; filters, stats and Fr
       await expect(bar).toBeInViewport({ ratio: 1 });
     }
     // Stuck right below the project header (or the top of main), no gap; one row (≤ 46 px desktop; phones keep 44 px touch targets).
+    // A chat's title rides in the same sticky block, right above the bar (VM-399).
     const b = (await bar.boundingBox())!;
+    const titleRow = page.getByTestId('chat-title');
+    const stuckTop = (await titleRow.count()) ? (await titleRow.boundingBox())!.y : b.y;
     const head = page.getByTestId('project-head');
     const top = (await head.count())
       ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
       : (await main.boundingBox())!.y;
-    expect(Math.abs(b.y - top), `${name}: bar right below the header`).toBeLessThan(3);
+    expect(Math.abs(stuckTop - top), `${name}: bar right below the header`).toBeLessThan(3);
     expect(b.height, `${name}: one line`).toBeLessThanOrEqual(phone ? 58 : 46);
     // Exactly one scroller.
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
@@ -1996,6 +1999,40 @@ test('board cards and list rows show the run working on a task (VM-397)', async 
     const row = page.locator('li', { hasText: task.title }).filter({ visible: true }).first();
     await expect(row.getByTestId('live-run')).toContainText(`run ${short}`);
     await check(page, w, info, `board397-list-${theme}`);
+  }
+});
+
+test('opening a live run or a long chat keeps its header in view; the transcript follows in its box (VM-399)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const shop = await api<Item>(page, '/projects/shop');
+  type R = Item & { mode: string; session_ref?: string | null };
+  const runs = (await api<{ items: R[] }>(page, `/runs?project=${shop.id}&limit=100`)).items;
+  const live = runs.find((r) => r.mode === 'dev' && r.status === 'running')!;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+    await settle(page);
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('heading', { name: `run ${live.id.slice(-8).toLowerCase()}` })).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeInViewport();
+    // The transcript follows its end inside its own box, not by scrolling the page.
+    const box = page.getByTestId('transcript-box');
+    await expect(box).toBeVisible();
+    const pinned = await box.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 100);
+    expect(pinned, 'live transcript box at its end').toBe(true);
+    await check(page, w, info, `run399-live-${theme}`);
+
+    await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+    await settle(page);
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('chat-title')).toBeInViewport();
+    if (!phone) await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeInViewport();
+    await check(page, w, info, `chat399-long-${theme}`);
   }
 });
 
@@ -5390,7 +5427,8 @@ test('run page: the owner’s messages (run.input) show in the transcript (task 
   await settle(page);
   const transcript = page.getByRole('region', { name: 'Transcript' }).or(page.locator('[aria-label="Transcript"]'));
   await expect(transcript.first()).toContainText('Rename the CLI flag --dry to --dry-run');
-  await expect(transcript.first()).toContainText('owner · message');
+  // The owner's chat bubble is labelled "owner · HH:MM" since VM-368.
+  await expect(transcript.first()).toContainText(/owner · \d\d:\d\d/);
   await check(page, w, info, 'run-owner-messages');
 });
 

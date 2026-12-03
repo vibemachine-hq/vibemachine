@@ -83,7 +83,10 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
   const selected = rows.find((r) => r.run.id === chatId);
   return (
     <div className="grid min-w-0 grid-cols-[300px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
-      <Card className={`flex min-w-0 flex-col ${chatId ? 'max-md:hidden' : ''}`}>
+      {/* Desktop: the chat list stays in view beside a long chat (VM-399). */}
+      <Card
+        className={`flex min-w-0 flex-col md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
+      >
         <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Chats</h2>
           <span className="ml-auto" />
@@ -155,12 +158,15 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
   const qc = useQueryClient();
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {title ? (
-        <h2 className="truncate text-[15px] font-semibold" title={title}>
-          {title}
-        </h2>
-      ) : null}
       <ControllerChat
+        // The title rides in the chat's sticky bar (VM-399): following a long transcript never scrolls it away.
+        title={
+          title ? (
+            <h2 className="min-w-0 truncate text-[15px] font-semibold" title={title}>
+              {title}
+            </h2>
+          ) : undefined
+        }
         draftKey={`chat:${project.id}:${chatId}`}
         queryKey={['runs', chatId]}
         load={async () => (await api.ops.getRun({ params: { id: chatId } })) as Run}
