@@ -9136,7 +9136,11 @@ test('inbox: the morning digest is one calm item with sections and links into th
   await page.goBack();
   await settle(page);
   // Read: answered, out of the open list.
-  await page.getByRole('button', { name: /^A Read/ }).locator('visible=true').first().click();
+  await page
+    .getByRole('button', { name: /^A Read/ })
+    .locator('visible=true')
+    .first()
+    .click();
   // Desktop picks the option and sends it with Answer; on the phone one tap answers.
   if (info.project.name === 'desktop') await page.getByRole('button', { name: 'Answer', exact: true }).click();
   await expect
