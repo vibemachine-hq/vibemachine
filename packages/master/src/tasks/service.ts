@@ -30,7 +30,7 @@ import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nod
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
-import { claimedByOtherTests, testRunScope, unmergedReview } from './test-scope.js';
+import { claimedByOtherTests, runsNamedByMerge, testRunScope, unmergedReview } from './test-scope.js';
 import {
   awaitingDesignReview,
   changesHandoff,
@@ -614,7 +614,30 @@ export class TaskService {
     if (task.parent_id) this.reopenParent(task.parent_id, task);
     // A design filed for a task (VM-523): the asking task waits for it, so its implementation follows the design.
     if (task.type === 'design' && task.for_task_id) this.waitForDesign(task, who);
+    // A merge task for a run's branch (VM-654): the run's tasks in review wait for it, as after a salvage (VM-528).
+    if (task.type === 'merge') this.waitForMerge(task, who);
     return task;
+  }
+
+  /**
+   * The review tasks of the runs whose branch a new merge task names (`vibem/run-<id>`, VM-654) get a dependency on
+   * it, once — so a test run verifies them only after the merge, whoever filed it (salvage, a run, the controller).
+   */
+  private waitForMerge(merge: Task, who: TaskActor): void {
+    for (const runId of runsNamedByMerge(merge)) {
+      const run = this.repos.runs.get(runId);
+      if (!run || run.project_id !== merge.project_id) continue;
+      for (const id of run.task_ids) {
+        const t = this.repos.tasks.get(id);
+        if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+        const updated = this.repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] }) ?? t;
+        this.publish('task.updated', updated, who, `${t.key} waits for merge task ${merge.key}`, {
+          fields: ['depends_on'],
+          action: 'waits_for_merge',
+          from_task: merge.key,
+        });
+      }
+    }
   }
 
   /**
