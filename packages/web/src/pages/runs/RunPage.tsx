@@ -140,14 +140,16 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <OomRetryPills run={run} retry={retry} />
           <OomRetryLink run={run} retry={retry} base={back} />
           {/* The run's actions in one row (task 492): Terminal beside Take over / Stop / Release. */}
-          {isFailedLike(run.status) ? (
-            <span className="ml-auto max-md:ml-0">
-              <DiagnoseButton subject={{ kind: 'run', id: run.id }} />
-            </span>
-          ) : null}
-          {/* Take over stays in the header on every tab (VM-389); only Stop moves into the Live control bar. */}
-          {terminal || session || isTakenOver(run) || canTakeover(run) || (canStop(run) && tab !== 'live') ? (
-            <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0">
+          {/* Take over stays in the header on every tab (VM-389); only Stop moves into the Live control bar. Diagnose
+              sits in the same right-aligned group (VM-623: two ml-auto spans split the free space between them). */}
+          {isFailedLike(run.status) ||
+          terminal ||
+          session ||
+          isTakenOver(run) ||
+          canTakeover(run) ||
+          (canStop(run) && tab !== 'live') ? (
+            <span className="ml-auto flex flex-wrap items-center gap-2 max-md:ml-0">
+              {isFailedLike(run.status) ? <DiagnoseButton subject={{ kind: 'run', id: run.id }} /> : null}
               {/* A chat or controller session continues in its own view (VM-393), not on the run page. */}
               {session ? (
                 <Link
@@ -180,11 +182,12 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         </div>
         <RunMeta run={run} names={names} />
         {run.started_at ? <TimeBar run={run} project={project} /> : null}
-        {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{run.reason}</p> : null}
+        {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{runReasonText(run)}</p> : null}
         <RunActivityBlock run={run} />
       </header>
       <div>
         <Segmented<RunTab>
+          fill
           label="Run view"
           value={tab}
           options={
@@ -282,7 +285,10 @@ function RunActivityBlock({ run }: { run: Run }) {
 }
 
 /** "Send a note to the running agent" (`POST /runs/:id/steer`; shown as an owner event in the transcript). */
-/** `inline`: below the Live tab's own scrolling transcript box — not sticky, so it never covers the box (task 365). */
+/**
+ * `inline`: below the Live tab's own scrolling transcript box — not sticky on desktop, so it never covers the box (task
+ * 365); pinned on phones (VM-623).
+ */
 function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
   const [text, setText] = useDraft(`steer:${run.id}`);
   const att = useComposerAttachments(`steer:${run.id}`);
@@ -307,7 +313,8 @@ function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
     <Composer
       className={
         inline
-          ? 'border-t border-bd bg-bg pt-2 pb-1'
+          ? // Phones pin it above the bottom nav (VM-623): the Live tab is long there.
+            'border-t border-bd bg-bg pt-2 pb-1 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:shadow-[0_28px_0_0_var(--bg)]'
           : 'sticky bottom-0 z-10 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]'
       }
       label="Steer"
@@ -569,7 +576,7 @@ function RunSide({ run, project }: { run: Run; project: Project }) {
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-2 px-4 py-1.5 text-[13px] max-md:grid-cols-[110px_minmax(0,1fr)]">
+    <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-2 px-4 py-1.5 text-[13px] max-md:grid-cols-[136px_minmax(0,1fr)]">
       <dt className="text-tx3">{label}</dt>
       <dd className="min-w-0 break-words text-tx2">{children}</dd>
     </div>
@@ -577,6 +584,35 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const mono = 'font-mono text-[12px]';
+
+/** Names like `ui-testing@dec49f…` in mono, each kept on one line; lines break only between names (VM-623). */
+function NameList({ names }: { names: string[] }) {
+  return (
+    <span className={mono}>
+      {names.map((n, i) => (
+        <span key={`${n}-${i}`}>
+          {i > 0 ? ', ' : null}
+          <span className="inline-block max-w-full truncate align-bottom" title={n}>
+            {n}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * The run's end reason for people (VM-623): a session ended by Fresh context reads as such instead of the master's
+ * `refreshed (by owner)`; other reasons are shown as they are.
+ */
+export function runReasonText(run: Pick<Run, 'reason' | 'mode'>): string {
+  const reason = run.reason ?? '';
+  const m = /^refreshed \((.*)\)$/.exec(reason);
+  if (!m) return reason;
+  const why = m[1]!.replace(/; the message went to a new session$/, '').replace(/^by /, '');
+  const who = run.mode === 'controller' ? 'the controller' : run.mode === 'chat' ? 'the chat' : 'the session';
+  return `Ended by Fresh context (${why}) — ${who} continues in a new session`;
+}
 
 export function RunDetails({ run, project }: { run: Run; project: Project }) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
@@ -674,22 +710,15 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
               </span>
             ) : null}
           </Row>
-          {runGpusText(run) ? (
-            <Row label="GPUs">
-              <span className={mono}>{runGpusText(run)}</span>
+          {s?.skills.length ? (
+            <Row label="Skills">
+              <NameList names={s.skills} />
             </Row>
           ) : null}
-          {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
-          {s?.guard_raise ? (
-            <Row label="Task limit">
-              <span title={`${s.guard_raise.reason} (${s.guard_raise.at})`}>
-                {`raised ${s.guard_raise.from} → ${s.guard_raise.to}: ${s.guard_raise.reason}`}
-              </span>
-            </Row>
-          ) : null}
-          {s?.skills.length ? <Row label="Skills">{s.skills.join(', ')}</Row> : null}
           {s?.mcp.length ? (
-            <Row label="MCP">{s.mcp.map((m) => `${m.name}${m.version ? `@${m.version}` : ''}`).join(', ')}</Row>
+            <Row label="MCP">
+              <NameList names={s.mcp.map((m) => `${m.name}${m.version ? `@${m.version}` : ''}`)} />
+            </Row>
           ) : null}
           {s?.prompt_hash ? (
             <Row label="Prompt">
@@ -703,6 +732,28 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
           ) : null}
         </dl>
       </Card>
+      {/* What the run was given rather than which versions it ran (VM-623): model choice, GPUs, a raised limit. */}
+      {runGpusText(run) || s?.model_reason || s?.guard_raise ? (
+        <Card>
+          <CardHeader title="Setup" />
+          <dl className="py-2">
+            {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
+            {runGpusText(run) ? (
+              <Row label="GPUs">
+                <span className={mono}>{runGpusText(run)}</span>
+              </Row>
+            ) : null}
+            {s?.guard_raise ? (
+              <Row label="Tasks it may create">
+                <span title={`${s.guard_raise.reason} (${s.guard_raise.at})`}>
+                  raised <span className={mono}>{`${s.guard_raise.from} → ${s.guard_raise.to}`}</span>
+                  {`: ${s.guard_raise.reason}`}
+                </span>
+              </Row>
+            ) : null}
+          </dl>
+        </Card>
+      ) : null}
     </div>
   );
 }

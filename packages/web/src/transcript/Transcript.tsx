@@ -267,9 +267,15 @@ function TranscriptToolbar({ filter, setFilter, counts, expandAll, setExpandAll,
       <p className="flex flex-wrap items-center gap-x-2 font-mono text-[12px] text-tx3">
         {liveDot}
         <span>{counted}</span>
-        {/* The groups wrap separately; a separator keeps "0 tools · 0 in" readable on one line (task 398). */}
-        <span title="input / output tokens (cache read + write)">{`· ${usage}`}</span>
-        {stats.cost !== null ? <span>{`· ${usd(stats.cost)}`}</span> : null}
+        {/* The groups wrap separately; a separator keeps "0 tools · 0 in" readable on one line (task 398). Phones put
+            the usage on a line of its own, never starting with a separator (VM-623). */}
+        <span className="flex flex-wrap gap-x-2 max-md:basis-full">
+          <span className="max-md:hidden" aria-hidden="true">
+            ·
+          </span>
+          <span title="input / output tokens (cache read + write)">{usage}</span>
+          {stats.cost !== null ? <span>{`· ${usd(stats.cost)}`}</span> : null}
+        </span>
       </p>
     </div>
   );

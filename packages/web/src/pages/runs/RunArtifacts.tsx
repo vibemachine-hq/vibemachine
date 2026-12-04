@@ -84,10 +84,17 @@ export function RunArtifacts({ run, project }: { run: Run; project: Project }) {
   if (items.length === 0) {
     return (
       <EmptyState title="No artifacts">
-        {LIVE_STATUSES.has(run.status)
-          ? 'Screenshots, test reports and logs the run uploads appear here. Runs add them with '
-          : 'This run uploaded no screenshots, test reports or logs. Runs add them with '}
-        <code className="font-mono text-[12px]">vibem artifact add</code>.
+        {run.mode === 'chat' || run.mode === 'controller' ? (
+          // A session's owner cannot add artifacts with the CLI; say what would appear (VM-623).
+          `Files and screenshots this ${run.mode === 'chat' ? 'chat' : 'controller session'} uploads appear here.`
+        ) : (
+          <>
+            {LIVE_STATUSES.has(run.status)
+              ? 'Screenshots, test reports and logs the run uploads appear here. Runs add them with '
+              : 'This run uploaded no screenshots, test reports or logs. Runs add them with '}
+            <code className="font-mono text-[12px]">vibem artifact add</code>.
+          </>
+        )}
       </EmptyState>
     );
   }
