@@ -5425,14 +5425,17 @@ test('dashboard cosmetics: one-line meter labels, one % format, run meta wraps w
     const meters = page.locator('main [role="meter"]');
     expect(await meters.count()).toBeGreaterThan(0);
     const labels = await meters.evaluateAll((els) =>
-      els.map((m) => {
-        const label = m.previousElementSibling as HTMLElement;
-        return {
-          text: label.innerText,
-          lines: Math.round(label.offsetHeight / parseFloat(getComputedStyle(label).lineHeight)),
-        };
-      }),
+      els
+        .filter((m) => (m as HTMLElement).offsetParent !== null)
+        .map((m) => {
+          // Line boxes of the label's text: one rect per line.
+          const range = document.createRange();
+          range.selectNodeContents(m.previousElementSibling!);
+          const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+          return { text: (m.previousElementSibling as HTMLElement).innerText, lines: tops.size };
+        }),
     );
+    expect(labels.length).toBeGreaterThan(0);
     for (const l of labels) expect(l.lines, `meter label "${l.text}"`).toBe(1);
     // One percent format: "43%", never "16 %".
     for (const name of ['Accounts · 5 h window', 'Nodes']) {
@@ -5455,6 +5458,27 @@ test('dashboard cosmetics: one-line meter labels, one % format, run meta wraps w
     // One job is one or a few rows, never its progress ticks.
     await expect(card('Recent activity')).not.toContainText(/job \S+ progress/);
     await check(page, w, info, `dashboard-cosmetics-${theme}`);
+  }
+  // A wider screen must not make the activity rows taller (VM-434 item): at 1440 the feed still stacks.
+  if (info.project.name === 'desktop') {
+    const feedHeights = () =>
+      page
+        .getByRole('heading', { name: 'Recent activity' })
+        .locator('xpath=ancestor::section[1]')
+        .locator('li[data-type]')
+        .evaluateAll((els) =>
+          els.map((e) => [e.getAttribute('data-type'), Math.round(e.getBoundingClientRect().height)]),
+        );
+    const at1280 = await feedHeights();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle(page);
+    const at1440 = await feedHeights();
+    expect(at1440.length).toBe(at1280.length);
+    at1440.forEach(([type, h], n) =>
+      expect(h as number, `${type} row at 1440`).toBeLessThanOrEqual((at1280[n]![1] as number) + 1),
+    );
+    await check(page, w, info, 'dashboard-cosmetics-1440');
+    await page.setViewportSize({ width: 1280, height: 860 });
   }
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
