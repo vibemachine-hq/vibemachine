@@ -1737,7 +1737,31 @@ describe('RunExecutor steer (task 316)', () => {
       expect(inputOf().closed).toBe(false);
       await until(() => exitReport() !== undefined);
       expect(inputOf().closed).toBe(true);
-      expect(holdSteps().at(-1)).toMatch(/stopped waiting: 1 background job\(s\) did not report completion/);
+      expect(holdSteps()).toContainEqual(
+        expect.stringMatching(/stopped waiting: 1 background job\(s\) did not report completion/),
+      );
+    });
+
+    it('after the hold gives up the node stops the session and its never-ending job; the run ends succeeded (VM-596)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
+      executor.attach(channel);
+      // The CLI outlives its closed stdin while a background process runs (the case of test run 01M8XQD0).
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [bgCall('bg1', 'timeout 3500 scripts/gate.sh'), bgRunning('bg1', 'bmk1'), result('gate started')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(inputOf().closed).toBe(true);
+      const after = holdSteps().slice(-2);
+      expect(after[0]).toMatch(/stopped waiting: 1 background job\(s\) did not report completion; ending the session/);
+      expect(after[1]).toBe('stopping the session and its background processes');
+      expect(exitReport()).toMatchObject({
+        outcome: 'succeeded',
+        reason: 'agent finished; background job(s) still running were stopped',
+      });
     });
 
     it('a run that wrote its summary ends at its result even with a job running (VM-338)', async () => {
@@ -1770,11 +1794,12 @@ describe('RunExecutor steer (task 316)', () => {
     it('steer after stdin closed while the CLI keeps working is queued and resumes the session as its next input (VM-527)', async () => {
       executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
       executor.attach(channel);
-      // The hold for the e2e job runs out and stdin closes, but the CLI keeps going (the reported case).
+      // Stdin closes at the result (nothing pending), but the CLI keeps going (a notification of a job the node never
+      // saw starts a turn). Since VM-596 a hold that runs out stops the session instead, so no job is held here.
       runtime.script({
         hang: true,
         liveAfterEof: true,
-        output: [init('S1'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        output: [init('S1'), result('e2e started')],
         echo: () => [],
       });
       runtime.script({ output: [init('S1'), text('doing VM-515 now'), result('done VM-515')], exitCode: 0 });
@@ -1851,7 +1876,7 @@ describe('RunExecutor steer (task 316)', () => {
       runtime.script({
         hang: true,
         liveAfterEof: true,
-        output: [init('S4'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        output: [init('S4'), result('e2e started')],
         echo: () => [],
       });
       await executor.start(claude());
@@ -1874,7 +1899,7 @@ describe('RunExecutor steer (task 316)', () => {
       runtime.script({
         hang: true,
         liveAfterEof: true,
-        output: [init('S5'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        output: [init('S5'), result('e2e started')],
         echo: () => [],
       });
       await executor.start(claude());
@@ -1892,7 +1917,7 @@ describe('RunExecutor steer (task 316)', () => {
       runtime.script({
         hang: true,
         liveAfterEof: true,
-        output: [init('S6'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        output: [init('S6'), result('e2e started')],
         echo: () => [],
       });
       runtime.script({ hang: true, output: [init('S6'), text('resumed')], echo: () => [] });

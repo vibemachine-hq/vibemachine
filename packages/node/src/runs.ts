@@ -291,6 +291,11 @@ interface ActiveRun {
   /** A started host run's user and workspace (terminals into it, task 482). */
   hostShell?: { user: string; cwd: string };
   stopReason?: string;
+  /**
+   * The background-job hold gave up (VM-596): the node stopped the session and the background processes it left; the
+   * run still ends `succeeded` when the agent's last result was ok.
+   */
+  jobsAbandoned?: boolean;
   /** Takeover (task 81): the stop keeps the session — the exit is `idle`, the session dir stays. */
   keepSession?: boolean;
   abort: AbortController;
@@ -1873,12 +1878,18 @@ export class RunExecutor {
         }
         const timer = setTimeout(() => {
           if (!input.holding) return;
-          if (input.jobs.size > 0) {
-            input.logHold?.(
-              `stopped waiting: ${input.jobs.size} background job(s) did not report completion; ending the session`,
-            );
+          const jobs = input.jobs.size;
+          if (jobs > 0) {
+            input.logHold?.(`stopped waiting: ${jobs} background job(s) did not report completion; ending the session`);
           }
           this.endHold(input, true, entry);
+          // VM-596: a closed stdin is not enough — the CLI lives on until its background processes end and a late
+          // notification even starts another turn. Stop the session now: the container (or unit) and every process in it.
+          if (jobs > 0 && entry.handle && !entry.exited && !entry.stopReason) {
+            entry.jobsAbandoned = true;
+            input.logHold?.('stopping the session and its background processes');
+            void entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+          }
         }, until - now);
         timer.unref?.();
         input.holding = { until, timer };
@@ -2552,6 +2563,7 @@ export class RunExecutor {
         if (
           queued.length === 0 ||
           entry.stopReason ||
+          entry.jobsAbandoned ||
           !threadId ||
           !write ||
           continuations >= MAX_STEER_CONTINUATIONS ||
@@ -2611,6 +2623,20 @@ export class RunExecutor {
       }
       await entry.autocommit?.chain;
       exit = outcomeOf(ended, tally, entry.stopReason);
+      // The node stopped the session after the hold (VM-596): the agent had finished with an ok result.
+      if (
+        entry.jobsAbandoned &&
+        !entry.stopReason &&
+        tally.result === true &&
+        exit.outcome === 'failed' &&
+        !tally.limit
+      ) {
+        exit = {
+          ...exit,
+          outcome: 'succeeded',
+          reason: 'agent finished; background job(s) still running were stopped',
+        };
+      }
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
         exit = { ...exit, outcome: 'idle', reason: `idle for ${idleText(entry.interactive.idleMs)}` };
       }
