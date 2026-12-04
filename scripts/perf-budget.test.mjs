@@ -41,9 +41,11 @@ describe('perf budget comparison', () => {
   });
 
   it('a 300 ms sleep injected into CLI start-up triggers the warning', () => {
-    const fast = measureCli(fakeCli('fast', 0), 3);
-    const slow = measureCli(fakeCli('slow', 300), 3);
-    expect(slow.cli_warm_median_ms - fast.cli_warm_median_ms).toBeGreaterThan(250);
+    // Five samples and half the delay as the bound (VM-546): under gate load Node's own start-up jitters by tens of
+    // ms between samples (a 3-sample median kept only 241 of the 300 ms); the warning below is what must hold.
+    const fast = measureCli(fakeCli('fast', 0), 5);
+    const slow = measureCli(fakeCli('slow', 300), 5);
+    expect(slow.cli_warm_median_ms - fast.cli_warm_median_ms).toBeGreaterThan(150);
     const rows = compare(slow, { metrics: fast });
     expect(rows.find((r) => r.name === 'cli_warm_median_ms')?.regressed).toBe(true);
     expect(report(rows).some((l) => l.startsWith('WARN: cli_warm_median_ms'))).toBe(true);

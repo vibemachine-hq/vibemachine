@@ -3928,9 +3928,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
         ),
     });
     await next.reapOrphans();
-    await until(() => order.includes(`release ${RUN}`));
+    // The workspace release is recorded before the run state is dropped (VM-633): wait for both.
+    await until(() => order.includes(`release ${RUN}`) && !existsSync(stateFile()));
     expect(order.some((o) => o.startsWith('push'))).toBe(false);
-    expect(existsSync(stateFile())).toBe(false);
     expect(salvaged).toEqual([]);
   });
 

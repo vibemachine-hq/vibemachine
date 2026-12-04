@@ -57,7 +57,13 @@ function run(
   adapter: ProviderAdapter,
   spec: Partial<AgentRunSpec> & { cwd: string },
   scenario: string,
-  opts: { stopAfterMs?: number; extraEnv?: Record<string, string> } = {},
+  opts: {
+    /** SIGTERM after this long (and, with `stopWhenEvents`, only once that many events were read). */
+    stopAfterMs?: number;
+    /** Events to read before the stop (VM-647): under load the mock may print nothing within `stopAfterMs`. */
+    stopWhenEvents?: number;
+    extraEnv?: Record<string, string>;
+  } = {},
 ): Promise<RunResult> {
   const cmd = adapter.command({ runId: 'R1', prompt: 'Do the task.', model: 'haiku', effort: 'low', ...spec });
   const env = {
@@ -76,10 +82,27 @@ function run(
     const child = spawn(cmd.argv[0]!, cmd.argv.slice(1), { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (c: string) => (out += c));
+    let due = false;
+    const events = () =>
+      out
+        .split('\n')
+        .slice(0, -1)
+        .flatMap((l) => (l ? adapter.parse(l) : [])).length;
+    const maybeStop = () => {
+      if (due && events() >= (opts.stopWhenEvents ?? 0)) child.kill('SIGTERM');
+    };
+    child.stdout.setEncoding('utf8').on('data', (c: string) => {
+      out += c;
+      maybeStop();
+    });
     child.stderr.setEncoding('utf8').on('data', (c: string) => (stderr += c));
     child.on('error', reject);
-    if (opts.stopAfterMs) setTimeout(() => child.kill('SIGTERM'), opts.stopAfterMs);
+    if (opts.stopAfterMs) {
+      setTimeout(() => {
+        due = true;
+        maybeStop();
+      }, opts.stopAfterMs);
+    }
     child.on('close', (code, signal) => {
       const lines = out.split('\n').filter((l) => l.length > 0);
       resolve({ lines, events: lines.flatMap((l) => adapter.parse(l)), code, signal, stderr });
@@ -202,7 +225,8 @@ describe('mock claude: conformance with the Claude fixtures', () => {
 
   it('stall: no exit until stopped by a signal', async () => {
     const started = Date.now();
-    const r = await run(claude, { cwd: workdir() }, 'stall', { stopAfterMs: 400 });
+    // Stopped once its first events are read (VM-647): a busy host may not start the mock within 400 ms.
+    const r = await run(claude, { cwd: workdir() }, 'stall', { stopAfterMs: 400, stopWhenEvents: 3 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(400);
     expect(r.signal).toBe('SIGTERM');
     expect(kinds(r.events)).toEqual(['session', 'text', 'context']);

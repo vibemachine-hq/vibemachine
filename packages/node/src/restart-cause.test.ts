@@ -104,6 +104,9 @@ describe('diagnostic report of a fatal error (VM-602)', () => {
     notePreviousExit(dir, { now: () => Date.now() - 60_000 });
     const file = join(dir, 'report.20261202.221000.42.0.001.json');
     writeFileSync(file, report(), { mode: 0o644 });
+    // Dumped 30 s ago; stripping the env must keep that time (VM-681: a rewrite stamped it newer than this start).
+    const dumped = Math.floor(Date.now() / 1000) - 30;
+    utimesSync(file, dumped, dumped);
     const exit = notePreviousExit(dir, { memoryLimitMb: 512 });
     expect(exit).toMatchObject({ cause: 'crash', at: '2026-12-02T22:10:00.000Z' });
     expect(exit!.detail).toBe(
@@ -114,6 +117,7 @@ describe('diagnostic report of a fatal error (VM-602)', () => {
     expect(kept).not.toContain('vbm_join_secret');
     expect(JSON.parse(kept).javascriptHeap.usedMemory).toBe(379 * 1048576);
     expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(file).mtimeMs).toBe(dumped * 1000);
     // The report is the previous process's only: the next unclean stop without one is a kill again.
     expect(notePreviousExit(dir, { memoryLimitMb: 512 })).toMatchObject({ cause: 'killed' });
   });
