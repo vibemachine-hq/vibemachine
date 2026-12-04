@@ -1,7 +1,7 @@
 // Node resource history chart (task VM-310): range queries, % per metric, line paths with gaps, hover lookup.
 import type { NodeHistorySample } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { historyPaths, historyQuery, metricPct, metricText, nearestSample } from './NodeHistoryCard.js';
+import { historyPaths, historyQuery, historyTime, metricPct, metricText, nearestSample } from './NodeHistoryCard.js';
 
 const T0 = Date.parse('2026-12-02T10:00:00.000Z');
 const MIN = 60_000;
@@ -60,5 +60,17 @@ describe('NodeHistoryCard helpers', () => {
     expect(nearestSample(samples, T0 + 85_000, MIN)?.at).toBe(samples[1]!.at);
     expect(nearestSample(samples, T0 + 3 * MIN + 30_000, MIN)).toBeNull();
     expect(nearestSample([], T0, MIN)).toBeNull();
+  });
+});
+
+describe('historyTime (VM-705)', () => {
+  it('names the day of a short-range time that is not today', () => {
+    const now = new Date(2026, 11, 3, 12, 30).getTime();
+    const at = (d: number, h: number) => new Date(2026, 11, d, h, 0).toISOString();
+    expect(historyTime(at(3, 9), '24h', now)).toMatch(/^09:00$/);
+    expect(historyTime(at(2, 12), '24h', now)).toMatch(/^yesterday 12:00$/);
+    expect(historyTime(at(2, 12), '1h', now)).toMatch(/^yesterday 12:00$/);
+    expect(historyTime(at(1, 12), '24h', now)).toMatch(/1.*12:00$/);
+    expect(historyTime(at(1, 12), '7d', now)).toMatch(/1.*12:00$/);
   });
 });

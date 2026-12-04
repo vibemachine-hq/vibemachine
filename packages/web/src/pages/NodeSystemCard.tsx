@@ -9,7 +9,17 @@ import { Card, CardHeader, Note } from '../ui/kit.js';
 import { ago } from '../ui/format.js';
 import { Field } from './controls.js';
 
-const gb = (mb: number) => (mb >= 1024 ? `${Math.round(mb / 102.4) / 10} GB` : `${Math.round(mb)} MB`);
+/**
+ * One size format (VM-705): `512 MB`, `7.9 GB` (one decimal under 10 GB), `293 GB`, `3.6 TB` — no mixed precision in a
+ * line and TB-sized disks in TB.
+ */
+export function gb(mb: number): string {
+  if (mb < 1024) return `${Math.round(mb)} MB`;
+  const g = mb / 1024;
+  if (g < 10) return `${g.toFixed(1)} GB`;
+  if (g < 1024) return `${Math.round(g)} GB`;
+  return `${(g / 1024).toFixed(1)} TB`;
+}
 
 /** `3 d 4 h`, `5 h 12 min`, `7 min`. */
 export function uptimeText(s: number): string {
@@ -135,8 +145,12 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
                 <ul className="space-y-0.5" aria-label="Mounts">
                   {sys.mounts.map((m) => (
                     <li key={m.path} className="flex min-w-0 justify-between gap-3 font-mono text-[12px]">
-                      <span className="min-w-0 truncate" title={m.path}>
-                        {m.path} <span className="text-tx3">{m.fs}</span>
+                      {/* Only the path is cut, the filesystem stays visible (VM-705). */}
+                      <span className="flex min-w-0 gap-1.5">
+                        <span className="min-w-0 truncate" title={m.path}>
+                          {m.path}
+                        </span>{' '}
+                        <span className="shrink-0 text-tx3">{m.fs}</span>
                       </span>
                       <span className="shrink-0 text-tx2">{`${gb(m.free_mb)} free of ${gb(m.total_mb)}`}</span>
                     </li>

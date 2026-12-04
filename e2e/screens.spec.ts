@@ -2885,7 +2885,7 @@ test('node detail: resource history charts CPU, memory and disk over a range (VM
   await cpu.scrollIntoViewIfNeeded();
   const box = (await cpu.boundingBox())!;
   await cpu.hover({ position: { x: box.width * 0.5, y: box.height / 2 } });
-  await expect(page.getByTestId('history-at')).toHaveText(/^\d{1,2}:\d{2}/);
+  await expect(page.getByTestId('history-at')).toHaveText(/^(yesterday )?\d{1,2}:\d{2}/);
   await expect(page.getByTestId('history-cpu')).toHaveText(/^\d+% · peak \d+%$/);
   await page.screenshot({ path: join(SHOTS, info.project.name, 'node-history-hover.png') });
   await check(page, w, info, 'node-history-24h');
@@ -7620,6 +7620,80 @@ test('node header, Overview and Runs tab: cosmetics online, unreachable, long na
       await expect(h1).toHaveAttribute('title', LONG);
       if (phone) expect(await h1.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
       await check(page, w, info, `${tag}-long-name`);
+    }
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('node System, Devices and Resources tabs: cosmetics at every width and theme (VM-705)', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const node = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!;
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm705-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base()}/nodes/${node.id}/system`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // Docker is a card with a header like System, not a bare heading over a dashed box.
+      const docker = page.getByRole('region', { name: 'Docker' });
+      await expect(docker.getByRole('heading', { name: 'Docker', level: 2 })).toBeVisible();
+      await expect(docker.getByLabel('Containers summary')).toBeVisible();
+      expect(await docker.locator('.border-dashed').count(), `${tag}: dashed empty box`).toBe(0);
+      // Disks: the long path is cut, its filesystem stays visible; TB-sized disks in TB, one precision.
+      const disks = page.getByRole('list', { name: 'Mounts' });
+      const long = disks.getByRole('listitem').filter({ hasText: '/mnt/very/long' });
+      const fs = long.getByText('btrfs', { exact: true });
+      await expect(fs).toBeVisible();
+      const [fsBox, rowBox] = [(await fs.boundingBox())!, (await long.boundingBox())!];
+      expect(fsBox.x + fsBox.width, `${tag}: fs cut`).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
+      await expect(long).toContainText('2.0 TB free of 3.6 TB');
+      await expect(disks).toContainText('293 GB free of 469 GB');
+      await check(page, w, info, `${tag}-system`);
+
+      // Devices: one row layout — name and facts first, then pills and Edit…; the GPU's Edit dialog uses its model.
+      await page.goto(`${base()}/nodes/${node.id}/devices`);
+      await settle(page);
+      const rows = page.getByRole('list', { name: 'Devices' }).getByRole('listitem');
+      const n = await rows.count();
+      for (let i = 0; i < n; i++) {
+        const row = rows.nth(i);
+        const name = (await row.locator('span.font-\\[600\\]').first().boundingBox())!;
+        const edit = (await row.getByRole('button', { name: /^Edit / }).boundingBox())!;
+        expect(
+          await row
+            .locator('span.font-\\[600\\]')
+            .first()
+            .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+        ).toBe(true);
+        if (phone) expect(edit.y, `${tag}: row ${i} Edit beside the name`).toBeGreaterThan(name.y + name.height - 1);
+        const unplugged = row.getByText('unplugged', { exact: true });
+        if (phone && (await unplugged.count()))
+          expect((await unplugged.boundingBox())!.y, `${tag}: unplugged in the name line`).toBeGreaterThan(name.y + 4);
+      }
+      await check(page, w, info, `${tag}-devices`);
+      await page.getByRole('button', { name: 'Edit NVIDIA GeForce RTX 4060 Ti' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('heading', { name: 'Device: NVIDIA GeForce RTX 4060 Ti' })).toBeVisible();
+      await expect(dialog.getByRole('textbox').first()).toHaveAttribute('placeholder', 'NVIDIA GeForce RTX 4060 Ti');
+      await check(page, w, info, `${tag}-device-dialog`);
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+      // Resources: the GPU name is not cut, the controls row sits under it at every width; 24 h starts "yesterday".
+      await page.goto(`${base()}/nodes/${node.id}/resources`);
+      await settle(page);
+      const gpu = page.getByRole('list', { name: 'GPUs' }).getByRole('listitem').first();
+      const title = gpu.getByText('NVIDIA GeForce RTX 4060 Ti', { exact: true });
+      expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${tag}: GPU name cut`).toBe(true);
+      const tBox = (await title.boundingBox())!;
+      const controls = (await gpu.getByTestId('gpu-controls').boundingBox())!;
+      expect(controls.y, `${tag}: controls beside the name`).toBeGreaterThan(tBox.y + tBox.height - 1);
+      await expect(page.getByText(/^yesterday \d{2}:\d{2} – now$/)).toBeVisible();
+      await check(page, w, info, `${tag}-resources`);
     }
   }
   expect(w.problems).toEqual([]);
