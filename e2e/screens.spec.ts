@@ -2913,7 +2913,7 @@ test("node history: the agent's heap and working set over 24 h (VM-687)", async 
   await mem.scrollIntoViewIfNeeded();
   const box = (await mem.boundingBox())!;
   await mem.hover({ position: { x: box.width * 0.3, y: box.height / 2 } });
-  await expect(page.getByTestId('history-at')).toHaveText(/^\d{1,2}:\d{2}/);
+  await expect(page.getByTestId('history-at')).toHaveText(/^(yesterday )?\d{1,2}:\d{2}/);
   await expect(page.getByTestId('history-agent')).toHaveText(/^\d+% · \d+ MB \+ \d+ MB cache of 768 MB$/);
   const value = (await page.getByTestId('history-agent').boundingBox())!;
   expect(value.x + value.width).toBeLessThanOrEqual(box.x + box.width + 1);
