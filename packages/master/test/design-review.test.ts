@@ -433,4 +433,36 @@ describe('design variants review (VM-504)', () => {
     expect(text).toContain(`vibem inbox answer ${item.id} pick:codex`);
     expect(text).toContain('changes:<name>');
   });
+
+  it('edge (test run): an unknown pick option is refused and changes nothing', () => {
+    const { design, claude, codex, finish } = variants();
+    finish(claude, 'claude');
+    finish(codex, 'codex');
+    const [item] = variantItems();
+    expect(() => inbox.answer(item!, { option: 'pick:nope' }, owner)).toThrow();
+    expect([tasks.load(claude.id).status, tasks.load(codex.id).status]).toEqual(['review', 'review']);
+    expect(tasks.load(design.id).status).not.toBe('done');
+    expect(mdb.repos.inbox.get(item!.id)!.status).toBe('open');
+  });
+
+  it('edge (test run): a second answer after a pick is refused', () => {
+    const { claude, codex, finish } = variants();
+    finish(claude, 'claude');
+    finish(codex, 'codex');
+    const [item] = variantItems();
+    inbox.answer(item!, { option: 'pick:claude' }, owner);
+    expect(() => inbox.answer(mdb.repos.inbox.get(item!.id)!, { option: 'pick:codex' }, owner)).toThrow();
+    expect(tasks.load(claude.id).status).toBe('done');
+    expect(tasks.load(codex.id).status).toBe('cancelled');
+  });
+
+  it('edge (test run): one variant cancelled by the owner; the other in review makes the item alone', () => {
+    const { claude, codex, finish } = variants();
+    tasks.act(tasks.load(claude.id), 'cancel', owner, 'Not needed.');
+    finish(codex, 'codex');
+    const open = variantItems().filter((i) => i.status === 'open');
+    expect(open).toHaveLength(1);
+    expect(open[0]!.options.map((o) => o.key)).toContain('pick:codex');
+    expect(open[0]!.options.map((o) => o.key)).not.toContain('pick:claude');
+  });
 });
