@@ -236,6 +236,8 @@ export interface EventListFilter {
   limit?: number;
   /** Default `desc` (newest first); `asc` for replay. */
   order?: 'asc' | 'desc';
+  /** Leave out job progress ticks (`job.updated` with `change: progress`): the activity log shows what happened (VM-383). */
+  without_progress?: boolean;
 }
 
 /** Append-only activity / audit log. */
@@ -291,6 +293,9 @@ export function eventRepository({ db, newId, now }: RepoContext) {
               ? sql`(${events.actor} = ${filter.actor} OR substr(${events.actor}, 1, ${filter.actor.length + 1}) = ${`${filter.actor}:`})`
               : undefined,
             filter.after_seq !== undefined ? gt(events.seq, filter.after_seq) : undefined,
+            filter.without_progress
+              ? sql`NOT (${events.type} = 'job.updated' AND coalesce(json_extract(${events.data}, '$.change'), '') = 'progress')`
+              : undefined,
           ),
         )
         .orderBy(filter.order === 'asc' ? asc(events.seq) : desc(events.seq));

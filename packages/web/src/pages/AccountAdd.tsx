@@ -403,7 +403,7 @@ function TestStep({ account, onClose }: { account: Account; onClose: () => void 
       <p role="status" className="text-[12px] font-semibold text-green">
         {`Works — ${r.node_name} got an answer.`}
         {r.windows.length
-          ? ` ${r.windows.map((w) => `${w.name.replace(/_/g, ' ')} ${Math.round(w.utilization * 100)} %`).join(' · ')}`
+          ? ` ${r.windows.map((w) => `${w.name.replace(/_/g, ' ')} ${Math.round(w.utilization * 100)}%`).join(' · ')}`
           : ''}
       </p>
     );

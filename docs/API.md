@@ -439,7 +439,8 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 | GET | /activity `?project&type&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C | `vibem activity` |
 
 - `/activity`: newest first; `type` = comma list of types or prefixes (`task` = `task` + `task.*`); `since` = ISO
-  timestamp (`ts >= since`); `limit` 1–500 (default 100, 25 for controllers); `next_cursor` pages backwards. Project controllers see only
+  timestamp (`ts >= since`); `limit` 1–500 (default 100, 25 for controllers); `next_cursor` pages backwards. Job progress
+  ticks (`job.updated` with `change: progress`) are left out: the log shows what happened, live progress is on Jobs (VM-383). Project controllers see only
   their project (another `?project` → 403). Audit entries (`actor` = `owner`, `controller:<id|global>`, `run:<id>`,
   `node:<id>`, `system`) include `token.created|revoked`, `auth.password_reset` (actor `admin:local`) and `secret.put|deleted` (names/scopes only, never values).
 

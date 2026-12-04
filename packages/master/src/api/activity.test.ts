@@ -66,6 +66,25 @@ describe('GET /activity (task 27)', () => {
     }
   }
 
+  it('leaves job progress ticks out: one job is queued, started, succeeded (VM-383)', async () => {
+    const job = { id: 'J1', kind: 'backup' };
+    for (const change of ['queued', 'started', 'progress', 'progress', undefined]) {
+      bus.publish({
+        type: change === undefined ? 'job.finished' : change === 'queued' ? 'job.created' : 'job.updated',
+        actor: 'system',
+        summary: `job backup ${change ?? 'succeeded'}`,
+        data: { job, ...(change && change !== 'queued' ? { change } : {}) },
+      });
+      clock += 1000;
+    }
+    const res = await get('?type=job');
+    expect(res.items.map((e) => e.summary)).toEqual([
+      'job backup succeeded',
+      'job backup started',
+      'job backup queued',
+    ]);
+  });
+
   it('lists newest first and filters by project (slug or id), type prefix and since', async () => {
     const { a, b } = seed();
     const all = await get('');

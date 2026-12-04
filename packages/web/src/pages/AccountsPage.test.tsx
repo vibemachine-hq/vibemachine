@@ -313,7 +313,7 @@ describe('provider-reported windows (task 528)', () => {
       });
       c.setQueryData(ACCOUNTS_KEYS.list, [a]);
     });
-    expect(html).toContain('35 %');
+    expect(html).toContain('35%');
     expect(html).toContain('from provider · 3 min ago');
     expect(html).toContain('reset since report');
   });

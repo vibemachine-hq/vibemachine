@@ -77,6 +77,10 @@ describe('dashboard helpers', () => {
     expect(topItems(items).map((i) => i.id)).toEqual(['urgent', 'block', 'appr']);
     expect(inboxTone(item({ type: 'approval' }))).toBe('ac');
     expect(inboxTone(item({ type: 'question', urgency: 'urgent' }))).toBe('red');
+    // VM-383: the inbox's colours — health red, owner tasks orange, updates blue.
+    expect(inboxTone(item({ type: 'health' }))).toBe('red');
+    expect(inboxTone(item({ type: 'owner_task' }))).toBe('ac');
+    expect(inboxTone(item({ type: 'update' }))).toBe('blue');
   });
 
   it('a 5 h window that started more than 5 h ago counts as empty', () => {

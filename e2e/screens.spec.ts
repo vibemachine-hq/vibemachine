@@ -2733,7 +2733,7 @@ test('screen accounts: Refresh limits asks once and shows the provider windows (
   await dialog.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('Refreshed on pi5-master').filter({ visible: true })).toBeVisible();
   await expect(
-    page.getByRole('meter', { name: `${acc.name} 5 h window: 42 % used` }).filter({ visible: true }),
+    page.getByRole('meter', { name: `${acc.name} 5 h window: 42% used` }).filter({ visible: true }),
   ).toBeVisible();
   expect(calls).toBe(1);
   await check(page, w, info, 'accounts-refreshed');
@@ -5409,6 +5409,54 @@ test('dashboard empty states: Add node / Add account in the empty cards, Live ru
   await expect(card('Live runs')).toContainText('Nothing running: the scheduler is off.');
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
   expect(w.problems).toEqual([]);
+});
+
+test('dashboard cosmetics: one-line meter labels, one % format, run meta wraps whole, inbox labels, no job ticks (VM-383)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const card = (name: string) => page.getByRole('heading', { name }).locator('xpath=ancestor::section[1]');
+    // Every meter label (nodes: CPU/RAM/Temp, accounts: 5 h) stays on one line.
+    const meters = page.locator('main [role="meter"]');
+    expect(await meters.count()).toBeGreaterThan(0);
+    const labels = await meters.evaluateAll((els) =>
+      els.map((m) => {
+        const label = m.previousElementSibling as HTMLElement;
+        return {
+          text: label.innerText,
+          lines: Math.round(label.offsetHeight / parseFloat(getComputedStyle(label).lineHeight)),
+        };
+      }),
+    );
+    for (const l of labels) expect(l.lines, `meter label "${l.text}"`).toBe(1);
+    // One percent format: "43%", never "16 %".
+    for (const name of ['Accounts · 5 h window', 'Nodes']) {
+      await expect(card(name)).toContainText(/\d%/);
+      expect(await card(name).innerText()).not.toMatch(/\d %/);
+    }
+    // Live run cards: tokens and the commit count stay on one line.
+    const runs = card('Live runs').getByTitle('commits');
+    expect(await runs.count()).toBeGreaterThan(0);
+    for (const c of await runs.all()) {
+      const tok = c.locator('xpath=preceding-sibling::span[1]');
+      await expect(tok).toContainText(/tok$/);
+      const [a, b] = [await tok.boundingBox(), await c.boundingBox()];
+      expect(Math.abs(a!.y + a!.height / 2 - (b!.y + b!.height / 2))).toBeLessThan(4);
+    }
+    // Needs you: the inbox's labels ("system health", red), not raw type names.
+    const needs = card('Needs you');
+    await expect(needs.getByText('urgent system health').first()).toBeVisible();
+    expect(await needs.innerText()).not.toMatch(/urgent health\b/);
+    // One job is one or a few rows, never its progress ticks.
+    await expect(card('Recent activity')).not.toContainText(/job \S+ progress/);
+    await check(page, w, info, `dashboard-cosmetics-${theme}`);
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
 test('limited accounts are red on the Dashboard accounts card and the Accounts page (VM-377)', async ({
@@ -9329,7 +9377,7 @@ test('usage: Runs and Average run tiles agree with the runs list; sessions are n
   expect(list.some((r) => ['chat', 'controller'].includes(r.mode) && r.status !== 'running')).toBe(true);
   await page.goto(`${base()}/usage`);
   const tile = (label: string) => page.locator(`section:has(> div:text-is("${label}"))`);
-  await expect(tile('Runs')).toContainText(`${Math.round((ok / work.length) * 100)} % of ${work.length} succeeded`);
+  await expect(tile('Runs')).toContainText(`${Math.round((ok / work.length) * 100)}% of ${work.length} succeeded`);
   await expect(tile('Average run')).toContainText(`${timed} timed run`);
   await check(page, w, info, 'usage-kpis-sessions');
   await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));

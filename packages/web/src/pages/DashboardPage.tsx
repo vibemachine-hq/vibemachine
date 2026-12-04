@@ -8,11 +8,21 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
-import { ChevronRight, Cpu, GitCommitHorizontal, Plus, Wrench } from 'lucide-react';
+import {
+  ChevronRight,
+  CircleArrowUp,
+  Cpu,
+  GitCommitHorizontal,
+  HeartPulse,
+  Newspaper,
+  Plus,
+  Wrench,
+} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ActivityFeed } from './ActivityPage.js';
+import { edgeTone, typeLabel } from './InboxPage.js';
 import { ago, clock, tokens, usd } from '../ui/format.js';
 import {
   Card,
@@ -436,10 +446,13 @@ function RunCard({
             ) : null}
             <span className="truncate">{run.model}</span>
           </span>
-          <span className="font-mono">{tokens(tok)} tok</span>
-          <span className="inline-flex items-center gap-1 font-mono">
-            <GitCommitHorizontal size={12} aria-hidden="true" />
-            {run.commits.length}
+          {/* Tokens and commits wrap as one item (VM-383): never a lone "⊸ 0" on its own line. */}
+          <span className="inline-flex items-center gap-3 font-mono whitespace-nowrap">
+            <span>{tokens(tok)} tok</span>
+            <span className="inline-flex items-center gap-1" title="commits">
+              <GitCommitHorizontal size={12} aria-hidden="true" />
+              {run.commits.length}
+            </span>
           </span>
         </div>
         {prog.pct !== null && (
@@ -478,22 +491,9 @@ function RunCard({
   );
 }
 
-/** Inbox type colours (DESIGN §4 InboxCard). */
+/** Inbox type colours (DESIGN §4 InboxCard): the inbox's own, urgent items red (VM-383: health is red too). */
 export function inboxTone(item: Pick<InboxItem, 'type' | 'urgency'>): Tone {
-  if (item.urgency === 'urgent') return 'red';
-  switch (item.type) {
-    case 'approval':
-    case 'blocked':
-      return 'ac';
-    case 'question':
-      return 'blue';
-    case 'proposal':
-      return 'yellow';
-    case 'limit':
-      return 'red';
-    default:
-      return 'gray';
-  }
+  return edgeTone(item.type, item.urgency);
 }
 
 /** Most pressing first: urgent, then blocking, then approvals, then oldest. */
@@ -540,7 +540,12 @@ function NeedsYou({
                   className={`block px-4 py-2.5 hover:bg-s2 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Pill tone={inboxTone(i)}>{i.urgency === 'urgent' ? `urgent ${i.type}` : i.type}</Pill>
+                    <Pill tone={inboxTone(i)}>
+                      {i.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
+                      {i.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
+                      {i.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
+                      {i.urgency === 'urgent' ? `urgent ${typeLabel(i.type)}` : typeLabel(i.type)}
+                    </Pill>
                     {i.blocking && <Pill tone="ac">blocking</Pill>}
                     <span className="truncate text-[12px] text-tx3">
                       {i.project_id ? (projects.get(i.project_id)?.name ?? '') : 'global'} · {ago(i.created_at)}
@@ -707,18 +712,21 @@ function AccountsCard({
                     <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
                     {state !== 'ok' && <StatusPill status={state} />}
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">
-                      {providerWindow(a, 'five') ? `${providerWindow(a, 'five')!.pct} %` : 'unknown'}
+                      {providerWindow(a, 'five') ? `${providerWindow(a, 'five')!.pct}%` : 'unknown'}
                     </span>
                   </div>
-                  {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens as the label. */}
+                  {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens and cost as the value. */}
                   <ResourceMeter
-                    label={`${tokens(used(a))} tok`}
+                    label="5 h"
                     color={accountColor(a.color)}
                     pct={providerWindow(a, 'five')?.pct ?? 0}
                     value={
-                      state === 'limited' && a.limited_until
-                        ? `until ${clock(a.limited_until)}`
-                        : usd(liveWindow(a).cost_usd)
+                      // VM-383: VibeMachine's tokens in the value, so the label column keeps a one-line "5 h".
+                      `${tokens(used(a))} tok · ${
+                        state === 'limited' && a.limited_until
+                          ? `until ${clock(a.limited_until)}`
+                          : usd(liveWindow(a).cost_usd)
+                      }`
                     }
                   />
                 </li>

@@ -269,21 +269,23 @@ export function ActivityRow({
   const tone = activityTone(ev);
   const danger = isDanger(ev);
   const link = activityLink(ev, project?.slug, project?.internal === true);
+  // One-line row only from a 1024 px container (VM-383): narrower, the fixed columns left the text ~215 px and a
+  // wider screen made rows taller than the stacked layout; at 1024 px the text keeps ~480 px.
   return (
     <li
       {...(link ? rowProps() : {})}
-      className={`${link ? ROW : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @3xl:flex-row @3xl:items-center @3xl:gap-3`}
+      className={`${link ? ROW : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @5xl:flex-row @5xl:items-center @5xl:gap-3`}
       data-type={ev.type}
       data-danger={danger ? 'true' : undefined}
     >
-      <div className="flex min-w-0 items-center gap-2 @3xl:shrink-0">
+      <div className="flex min-w-0 items-center gap-2 @5xl:shrink-0">
         <time dateTime={ev.ts} title={fullTime(ev.ts)} className="w-11 shrink-0 font-mono text-[12px] text-tx3">
           {clock(ev.ts)}
         </time>
         <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />
-        <span className="flex shrink-0 @3xl:w-[172px]">
+        <span className="flex shrink-0 @5xl:w-[136px]">
           <Pill tone={danger ? 'red' : 'gray'} mono title={ev.type}>
-            <span className="max-w-[160px] truncate">{ev.type}</span>
+            <span className="max-w-[120px] truncate">{ev.type}</span>
           </Pill>
         </span>
         {showProject ? (
@@ -291,12 +293,12 @@ export function ActivityRow({
             <Link
               to={project.internal ? '/controller' : `/projects/${encodeURIComponent(project.slug)}`}
               title={project.name}
-              className="min-w-0 truncate text-[12px] text-tx2 hover:underline @3xl:w-28 @3xl:shrink-0"
+              className="min-w-0 truncate text-[12px] text-tx2 hover:underline @5xl:w-36 @5xl:shrink-0"
             >
               {project.name}
             </Link>
           ) : (
-            <span className="text-[12px] text-tx3 @max-3xl:hidden @3xl:w-28 @3xl:shrink-0">global</span>
+            <span className="text-[12px] text-tx3 @max-5xl:hidden @5xl:w-36 @5xl:shrink-0">global</span>
           )
         ) : null}
       </div>
@@ -306,7 +308,7 @@ export function ActivityRow({
       >
         <TaskKeyText text={readableSummary(ev.summary)} />
       </p>
-      <div className="flex min-w-0 items-center gap-3 text-[12px] @3xl:w-[160px] @3xl:shrink-0 @3xl:justify-end">
+      <div className="flex min-w-0 items-center gap-3 text-[12px] @5xl:w-[160px] @5xl:shrink-0 @5xl:justify-end">
         <span className="truncate font-mono text-tx3" title={ev.actor}>
           {actorLabel(ev.actor)}
         </span>

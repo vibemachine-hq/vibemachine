@@ -59,7 +59,7 @@ export function shortDuration(ms: number | null): string {
  */
 export function successRate(g: Pick<RunGroup, 'succeeded' | 'failed' | 'other'>): string {
   const ended = endedRuns(g);
-  return ended === 0 ? '—' : `${Math.round((g.succeeded / ended) * 100)} %`;
+  return ended === 0 ? '—' : `${Math.round((g.succeeded / ended) * 100)}%`;
 }
 
 /** Ended unattended runs (dev, test, merge, research): the base of the success rate (VM-410). */
