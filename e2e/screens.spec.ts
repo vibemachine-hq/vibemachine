@@ -1408,6 +1408,9 @@ test('screen global controller: composer at the bottom with a short transcript (
       return box ? view.height - (box.y + box.height) : 9999;
     })
     .toBeLessThan(info.project.name === 'phone' ? 160 : 90);
+  // The per-turn usage line: "·" between every number group, like the status bar's stats (VM-385).
+  const usage = page.getByTestId('usage-line').first();
+  await expect(usage).toHaveText(/usage\s*claude-haiku-5-5\s*\d+ in\s*· \d+ out\s*· [\d.]+k? cache\s*· \$[\d.]+/);
   mkdirSync(join(SHOTS, info.project.name), { recursive: true });
   await page.screenshot({ path: join(SHOTS, info.project.name, 'controller-global.png') });
   expect(w.problems, 'controller-global: errors').toEqual([]);

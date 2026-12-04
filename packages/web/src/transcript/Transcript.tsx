@@ -586,6 +586,23 @@ function ToolGroupRow({
   );
 }
 
+type TurnUsage = Extract<Block, { type: 'usage' }>['usage'];
+
+/**
+ * The number groups of a per-turn usage line (VM-385): "4 in", "73 out", "37k cache", optional reasoning and cost —
+ * rendered with "·" between them, the same separators as the status bar's session stats.
+ */
+export function usageParts(usage: TurnUsage): string[] {
+  const parts = [
+    `${tokens(usage.input)} in`,
+    `${tokens(usage.output)} out`,
+    `${tokens(usage.cache_read + usage.cache_write)} cache`,
+  ];
+  if (usage.reasoning) parts.push(`${tokens(usage.reasoning)} reasoning`);
+  if (usage.cost_usd !== undefined) parts.push(usd(usage.cost_usd));
+  return parts;
+}
+
 type OwnerBlock = Extract<Block, { type: 'owner' }>;
 
 /**
@@ -664,15 +681,16 @@ function BlockRow({
     case 'usage':
       return (
         <p
+          data-testid="usage-line"
           className="flex flex-wrap gap-x-2 px-1 font-mono text-[11px] text-tx3"
           title={`cache read ${block.usage.cache_read}, cache write ${block.usage.cache_write}`}
         >
           <span>usage</span>
           <span className="break-all">{block.model}</span>
-          <span>{`${tokens(block.usage.input)} in · ${tokens(block.usage.output)} out`}</span>
-          <span>{`${tokens(block.usage.cache_read + block.usage.cache_write)} cache`}</span>
-          {block.usage.reasoning ? <span>{`${tokens(block.usage.reasoning)} reasoning`}</span> : null}
-          {block.usage.cost_usd !== undefined ? <span>{usd(block.usage.cost_usd)}</span> : null}
+          {/* One "·" between the number groups, like the status bar's session stats (VM-385). */}
+          {usageParts(block.usage).map((part, i) => (
+            <span key={i}>{i === 0 ? part : `· ${part}`}</span>
+          ))}
         </p>
       );
     case 'result':

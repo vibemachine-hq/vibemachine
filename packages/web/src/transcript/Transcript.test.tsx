@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { buildBlocks, groupSummary, groupTools, withDays, type Block } from './model.js';
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { DayDivider } from '../ui/DayDivider.js';
-import { imageSrc, TranscriptView } from './Transcript.js';
+import { imageSrc, TranscriptView, usageParts } from './Transcript.js';
 import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
 const render = (blocks: Block[], opts: { live?: boolean; expanded?: string[] } = {}) =>
@@ -28,6 +28,19 @@ describe('transcript view (task 65)', () => {
     expect(html).toContain('claude-haiku-5-5');
     // The summary counts match the filter chips (the finished turn counts as a message, task 342).
     expect(html).toMatch(/2 msg · 1 tool</);
+  });
+
+  it('usage line separates every number group with "·" (VM-385)', () => {
+    const usage = { requests: 1, input: 4, output: 73, cache_read: 36_000, cache_write: 1_000, cost_usd: 0.0017 };
+    expect(usageParts(usage).join(' · ')).toBe('4 in · 73 out · 37k cache · $0.0017');
+    expect(
+      usageParts({ requests: 1, input: 4, output: 73, cache_read: 36_000, cache_write: 1_000, reasoning: 1_200 }).join(
+        ' · ',
+      ),
+    ).toBe('4 in · 73 out · 37k cache · 1.2k reasoning');
+    const { items, facts } = claudeFixture();
+    const text = render(buildBlocks(items, facts)).replace(/<[^>]+>|<!-- -->/g, '');
+    expect(text).toMatch(/\d+ in · \d+ out · [\d.k]+ cache/);
   });
 
   it('expanded Claude tool row shows the result output', () => {
