@@ -683,7 +683,7 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
           {/* Touch screens have no Alt key (VM-424): phones name the touch moves of DESIGN §5 Board instead. */}
           <p className="text-[12px] text-tx3" data-testid="board-move-hint">
             {isPhone
-              ? 'Move a card: hold it, then drag it onto a column tab above the board, or use its ⋮ menu.'
+              ? 'Move a card by holding it and dragging it onto a column tab above the board, or with its ⋮ menu.'
               : 'Move a focused card with Alt+←/→ (next column) and Alt+↑ (backlog → ready), or with its ⋮ menu.'}
           </p>
         </div>

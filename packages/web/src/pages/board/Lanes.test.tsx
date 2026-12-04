@@ -8,7 +8,9 @@ import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
 import {
   LANES_PANEL_KEY,
+  LaneBadge,
   LaneDetails,
+  MAIN_STREAM_COLOR,
   laneColor,
   lanesKey,
   lanesPanelOpen,
@@ -94,6 +96,20 @@ function render(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: R
     </QueryClientProvider>,
   );
 }
+
+describe('lane colours (VM-424)', () => {
+  it('never gray like the main stream; lanes A–D all distinct, C and D outlined', () => {
+    const keys = ['A', 'B', 'C', 'D'];
+    const colors = keys.map((key) => laneColor({ key }));
+    expect(new Set(colors).size).toBe(4);
+    expect(colors).not.toContain(MAIN_STREAM_COLOR);
+    expect(colors).not.toContain('var(--tx2)');
+    const tone = (key: string) => /data-lane-tone="(\w+)"/.exec(renderToString(<LaneBadge lane={{ key }} />))![1];
+    expect(keys.map(tone)).toEqual(['fill', 'fill', 'outline', 'outline']);
+    expect(tone('E')).toBe('fill');
+    expect(/data-lane-tone="(\w+)"/.exec(renderToString(<LaneBadge lane={null} />))![1]).toBe('main');
+  });
+});
 
 describe('lanes on the board (task 476)', () => {
   it('one stream by default: no lanes panel, no Lanes view', () => {

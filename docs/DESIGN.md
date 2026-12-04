@@ -162,7 +162,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `VersionMatrix` | tool × node versions; outdated yellow, missing "—", policy select per row, pin source |
 | `RunbookCard` | title, Run now (primary), schedule / trigger in mono, policy segmented ask/auto (only when scheduled, VM-429), last run line; cards size to their content |
 | `SummaryStrip` | s2 box above a chat: "Where we left off" label + summary of the last session |
-| `LaneBadge` | micro caps badge "lane A" in the lane colour (blue, teal; gray = main stream) |
+| `LaneBadge` | micro caps badge "lane A" in the lane colour (blue, teal; lanes C, D: a deeper tone of the same hues with an outlined badge; gray = main stream only) |
 | `LaneCard` | 3 px top border in lane colour, badge, name, live run pill, owned-path chips (`PathChip`, mono outlined), justification, Close lane |
 | `LaneLimit` | accent pill "n of max parallel lanes (owner-set)" |
 | `CommandBlock` | dark terminal-surface code block with a Copy button in the corner |
@@ -577,7 +577,7 @@ section; platform-only sections have no project link). The **Ctrl K** palette ad
   place below the strip (colour top border, owned-path chips, idle reason, justification, "Its n tasks in the Lanes
   view" = `?view=lanes&lane=<key>` with "Show all lanes", a small red "Close lane…" text button, ✕ hides); swimlane board (rows = lanes + "main stream", columns ready / in progress /
   review / done, live cards with accent border); Runs list grouped by lane with the exclusive test session on its own
-  "all" row. Lane colours come from the status-neutral set (blue, teal, then gray for main stream).
+  "all" row. Lane colours come from the status-neutral set (blue, teal, then gray for main stream); a third and fourth lane take a deeper blue / teal with an outlined badge (VM-424), never the main stream's gray.
 - **Add node** (`AddNode`): dialog over Nodes: join token (one-time, expiry, pins the CA, New token); method segmented
   docker compose / install.sh with a dark `CommandBlock` + Copy; live `JoinProgress` checklist (connected + TLS,
   hello with hardware, data dir, tool preinstall job with per-tool bars, account logins still needed with a direct

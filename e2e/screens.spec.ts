@@ -2341,6 +2341,177 @@ test('board cards and list rows show the run working on a task (VM-397)', async 
   }
 });
 
+test('board and milestones cosmetics: toolbar, filters, lanes, drawer, hints, milestone bars, dialogs (VM-424)', async ({
+  page,
+}, info) => {
+  // Two themes × board views, drawer, popover and Milestones with screenshots: well beyond the default budget.
+  test.setTimeout(180_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const shop = await api<Item>(page, '/projects/shop');
+  // Shop's tasks without labels (the label select has nothing to offer) — in the board's list only.
+  await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { labels: string[] }[] };
+    await route.fulfill({ response: res, json: { ...body, items: body.items.map((t) => ({ ...t, labels: [] })) } });
+  });
+  // Three milestones whose labels differ in width ('0/0 0%' vs '12/14 86%'), for Shop's Milestones page only.
+  const ms = (key: string, order: number, total: number, done: number) => ({
+    id: `01JVM424MS${String(order).padStart(16, '0')}`,
+    version: 1,
+    project_id: shop.id,
+    key,
+    title: `Milestone ${key}`,
+    acceptance: [],
+    order,
+    status: total && done === total ? 'done' : 'open',
+    checked: null,
+    progress: { total, done, cancelled: 0, open: total - done },
+  });
+  await page.route(`**/api/v1/projects/${shop.id}/milestones?*`, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          json: { items: [ms('M0', 0, 0, 0), ms('M1', 1, 14, 12), ms('M2', 2, 1, 0)], next_cursor: null },
+        })
+      : route.fallback(),
+  );
+  const visible = (sel: ReturnType<Page['locator']>) => sel.filter({ visible: true });
+  const filtersOpen = async () => {
+    if (phone) await page.getByRole('button', { name: /^Filters/ }).click();
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => {
+      localStorage.setItem('vm-theme', t);
+      localStorage.removeItem('vm-board');
+      localStorage.removeItem('vm-lanes-panel');
+    }, theme);
+
+    // Kanban on a project with three views: "+ Task" stays on the first row with the view switch.
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await settle(page);
+    const view = page.getByRole('radiogroup', { name: 'View' });
+    const add = page.getByRole('button', { name: 'Task', exact: true });
+    const vb = (await view.boundingBox())!;
+    const ab = (await add.boundingBox())!;
+    expect(Math.abs(ab.y + ab.height / 2 - (vb.y + vb.height / 2)), '+ Task on the view row').toBeLessThan(4);
+    // A card with a lane badge keeps its source tag whole, in the meta line (desktop cards; phones show one column).
+    if (!phone) {
+      const laneCard = visible(page.locator('article', { hasText: /lane A/i })).first();
+      await expect(laneCard.getByTestId('card-source')).toBeVisible();
+    }
+    // Board settings: keyboard hints on desktop, touch moves on phones.
+    await filtersOpen();
+    await page.getByRole('button', { name: 'Board', exact: true }).click();
+    const hint = page.getByTestId('board-move-hint');
+    await expect(hint).toBeVisible();
+    if (phone) {
+      await expect(hint).toContainText('holding it');
+      await expect(hint).not.toContainText('Alt+');
+    } else await expect(hint).toContainText('Alt+');
+    await check(page, w, info, `board424-kanban-settings-${theme}`);
+    await page.keyboard.press('Escape');
+
+    // Phone: the collapsed Lanes row keeps each dot with its badge (a wider gap between lanes than badge → dot).
+    if (phone) {
+      const lanes = page.getByTestId('lanes-collapsed').getByRole('button');
+      expect(await lanes.count()).toBeGreaterThanOrEqual(3);
+      const a = (await lanes.nth(0).boundingBox())!;
+      const b = (await lanes.nth(1).boundingBox())!;
+      if (Math.abs(a.y - b.y) < 4) expect(b.x - (a.x + a.width), 'gap between lanes').toBeGreaterThanOrEqual(10);
+    }
+
+    // Lanes view: lane C is neither gray like the main stream nor lane A's look; runs use the one short-id format.
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+    await settle(page);
+    const table = page.getByRole('table', { name: 'Lanes board' });
+    const laneC = table.locator('[data-lane-tone]', { hasText: /^lane C$/i }).first();
+    const main = table.locator('[data-lane-tone="main"]').first();
+    await expect(laneC).toHaveAttribute('data-lane-tone', 'outline');
+    const colorOf = (l: ReturnType<Page['locator']>) => l.evaluate((el) => getComputedStyle(el).color);
+    expect(await colorOf(laneC)).not.toBe(await colorOf(main));
+    expect(await colorOf(laneC)).not.toBe(
+      await colorOf(table.locator('[data-lane-tone]', { hasText: /^lane A$/i }).first()),
+    );
+    expect(await visible(page.getByRole('link', { name: /^run [0-9a-z]{8}$/ })).count()).toBeGreaterThan(0);
+    expect(await visible(page.getByRole('link', { name: /^[0-9A-Z]{6}$/ })).count()).toBe(0);
+    await check(page, w, info, `board424-lanes-${theme}`);
+    // No task matches: the same empty state as the List view.
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes&q=zzqx-no-such-task`);
+    await settle(page);
+    await expect(page.getByText('No task matches')).toBeVisible();
+    await check(page, w, info, `board424-lanes-empty-${theme}`);
+
+    // List: no "MS" column of dashes; the row menu centred with the row.
+    await page.goto(`${base()}/projects/sync-music/board?view=list`);
+    await settle(page);
+    await expect(page.getByText('MS', { exact: true })).toHaveCount(0);
+    const menu = visible(page.getByRole('button', { name: /^Actions for / })).first();
+    if (await menu.count()) {
+      const row = page.locator('li').filter({ has: menu });
+      const mb = (await menu.boundingBox())!;
+      const rb = (await row.locator('> div').first().boundingBox())!;
+      expect(Math.abs(mb.y + mb.height / 2 - (rb.y + rb.height / 2)), '⋮ centred in its row').toBeLessThan(3);
+    }
+    await check(page, w, info, `board424-list-${theme}`);
+    // Drawer of a lane task: the lane is a field; label and value side by side at both widths.
+    await visible(page.getByText('Playlist sync: conflict dialog')).first().click();
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByTestId('task-lane')).toContainText(/lane A/i);
+    const typeLabel = drawer.getByText('Type', { exact: true });
+    const lb = (await typeLabel.boundingBox())!;
+    const vb2 = (await typeLabel.locator('xpath=following-sibling::div').boundingBox())!;
+    expect(Math.abs(lb.y - vb2.y), 'Type label and value on one line').toBeLessThan(4);
+    expect(vb2.x).toBeGreaterThan(lb.x + lb.width);
+    await check(page, w, info, `board424-drawer-${theme}`);
+
+    // Shop: no task has a label, so no label select; the New task dialog's Cancel is the shared secondary button.
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await filtersOpen();
+    await expect(page.getByRole('combobox', { name: 'Label' })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Milestone' })).toBeVisible();
+    await page.getByRole('button', { name: 'Task', exact: true }).click();
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancel).toBeVisible();
+    const look = (l: ReturnType<Page['locator']>) =>
+      l.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return [s.backgroundColor, s.borderTopColor, s.color, s.fontSize, s.borderRadius].join(' ');
+      });
+    const taskCancel = await look(cancel);
+    await check(page, w, info, `board424-new-task-${theme}`);
+    await cancel.click();
+
+    // Milestones: the bars end at the same x whatever the width of their label.
+    await page.goto(`${base()}/projects/shop/milestones`);
+    await settle(page);
+    const ends = await Promise.all(
+      ['M0', 'M1', 'M2'].map(async (k) => {
+        const b = (await page.getByLabel(`${k} progress`).first().boundingBox())!;
+        return b.x + b.width;
+      }),
+    );
+    expect(Math.max(...ends) - Math.min(...ends), `bars end at ${ends.join(', ')}`).toBeLessThan(1.5);
+    await check(page, w, info, `milestones424-cards-${theme}`);
+    await page.getByRole('button', { name: 'Milestone', exact: true }).click();
+    const msCancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(msCancel).toBeVisible();
+    expect(await look(msCancel), 'one Cancel look in New milestone and New task').toBe(taskCancel);
+    await check(page, w, info, `milestones424-new-${theme}`);
+    await msCancel.click();
+
+    // Empty: the one action sits in the empty state.
+    await page.goto(`${base()}/projects/sync-music/milestones`);
+    await settle(page);
+    const empty = page.locator('section', { hasText: 'No milestones yet' });
+    await expect(empty.getByRole('button', { name: 'Milestone', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Milestone', exact: true })).toHaveCount(1);
+    await check(page, w, info, `milestones424-empty-${theme}`);
+  }
+});
+
 test('opening a live run or a long chat keeps its header in view; the transcript follows in its box (VM-399)', async ({
   page,
 }, info) => {
