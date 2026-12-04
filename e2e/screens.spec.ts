@@ -7931,10 +7931,15 @@ test("Git providers count only the owner's projects, not the internal global-con
 }, info) => {
   const w = watch(page);
   const visible = await api<{ items: { git_provider: string | null }[] }>(page, '/projects');
-  const n = visible.items.filter((p) => p.git_provider === 'builtin').length;
-  expect(n, 'seed: visible builtin projects').toBe(4);
+  const builtin = (items: { git_provider: string | null }[]) =>
+    items.filter((p) => p.git_provider === 'builtin').length;
+  expect(builtin(visible.items), 'seed: visible builtin projects').toBe(4);
   const all = await api<{ items: unknown[] }>(page, '/projects?internal=true');
   expect(all.items.length, 'seed has the internal project').toBe(visible.items.length + 1);
+  // Trashed projects still use their provider (a restore brings them back; removing the provider is refused): earlier
+  // specs in this worker's master trash some (VM-677's), and the count includes them (VM-742).
+  const trashed = await api<{ items: { git_provider: string | null }[] }>(page, '/projects?filter[status]=deleted');
+  const n = builtin(visible.items) + builtin(trashed.items);
   for (const theme of ['light', 'dark'] as const) {
     await page.goto(`${base()}/settings/git`);
     await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
