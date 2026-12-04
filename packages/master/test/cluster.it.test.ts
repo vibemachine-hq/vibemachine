@@ -6,7 +6,7 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const env = process.env;
 const enabled = env.VIBEM_IT_CLUSTER === '1';
@@ -14,15 +14,27 @@ const url = env.VIBEM_IT_CLUSTER_URL ?? '';
 const token = env.VIBEM_IT_CLUSTER_TOKEN ?? '';
 const CLI = join(import.meta.dirname, '..', '..', 'cli', 'dist', 'bundle', 'vibem.mjs');
 const started: string[] = [];
+/**
+ * Nodes a single scenario started (all but the shared `1` and `2`): removed when it ends (VM-674). The run's Docker
+ * proxy counts every container it created against docker_in_run.mem_limit_mb, stopped ones too, so a scenario's node
+ * kept until afterAll left the later ones without memory (drain refused: 128 MB left).
+ */
+const scenarioNodes: string[] = [];
+
+function removeContainer(name: string): void {
+  try {
+    execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' });
+  } catch {
+    // Already gone; the script's trap removes the rest.
+  }
+}
+
+afterEach(() => {
+  for (const name of scenarioNodes.splice(0)) removeContainer(name);
+});
 
 afterAll(() => {
-  for (const name of started) {
-    try {
-      execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' });
-    } catch {
-      // Already gone; the script's trap removes the rest.
-    }
-  }
+  for (const name of started) removeContainer(name);
 });
 
 async function api<T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> {
@@ -137,6 +149,7 @@ function startNode(
     { encoding: 'utf8' },
   ).trim();
   started.push(name);
+  if (n !== '1' && n !== '2') scenarioNodes.push(name);
   // -a: keep the tar's owners (the foreign tree is the node user's, uid 1000, so it can write /data).
   execFileSync('docker', ['cp', ...(foreign ? ['-a'] : []), '-', `${id}:/`], {
     input: readFileSync(foreign ? foreign.overlay : env.VIBEM_IT_CLUSTER_OVERLAY!),
@@ -548,6 +561,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         240_000,
       );
       expect(lost.reason).toMatch(/^node it-1 unreachable for \d+ min; the session is gone/);
+      // The dead node's container keeps its memory in the run's Docker budget until removed (VM-674).
+      removeContainer(node1);
       const released = (await api<{ status: string }>('GET', `/tasks/${task.body.key}`)).body;
       expect(released.status).toBe('ready');
       // The task continues on the node that is up.
