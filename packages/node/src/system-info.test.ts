@@ -87,6 +87,54 @@ describe('collectSystemInfo (task VM-133)', () => {
     });
   });
 
+  it('names a device by a directory mount, not a file bind mount listed first (VM-611)', async () => {
+    const mountsOf = async (
+      lines: string[],
+      dirs: Record<string, boolean | null>,
+      dataDir = '/var/lib/vibemachine',
+    ) => {
+      const base = sources(null);
+      const disked: string[] = [];
+      const info = await collectSystemInfo({
+        ...base,
+        dataDir,
+        probe: {
+          ...base.probe,
+          readFile: (p: string) => (p === '/proc/mounts' ? Promise.resolve(lines.join('\n')) : base.probe.readFile(p)),
+          disk: (p: string) => (disked.push(p), Promise.resolve({ total: 1024 * 1024, free: 1024 * 1024 })),
+        },
+        isDirectory: async (p) => dirs[p] ?? true,
+      });
+      return { paths: info.mounts.map((m) => m.path), disked };
+    };
+    // A containerised node: the root device shows up first at the docker-init file bind mount.
+    const container = [
+      'overlay / overlay rw 0 0',
+      '/dev/nvme0n1p2 /usr/sbin/docker-init ext4 ro 0 0',
+      '/dev/nvme0n1p2 /nix ext4 rw 0 0',
+      '/dev/nvme0n1p2 /etc/hostname ext4 rw 0 0',
+      '/dev/nvme0n1p2 /var/lib/vibemachine ext4 rw 0 0',
+      '/dev/sda1 /mnt/backup\\040disk btrfs rw 0 0',
+    ];
+    const files = { '/usr/sbin/docker-init': false, '/etc/hostname': false };
+    expect(await mountsOf(container, files)).toEqual({
+      paths: ['/var/lib/vibemachine', '/mnt/backup\\040disk'],
+      disked: ['/var/lib/vibemachine', '/mnt/backup disk'],
+    });
+    // No mount holds the data dir: the shortest directory.
+    expect((await mountsOf(container, files, '/data')).paths[0]).toBe('/nix');
+    // '/' wins whenever the device has it.
+    expect((await mountsOf(['/dev/sda2 /etc/hosts ext4 rw 0 0', '/dev/sda2 / ext4 rw 0 0'], {})).paths).toEqual(['/']);
+    // Seen only through file bind mounts (the host root behind docker-init): left out.
+    expect(
+      (
+        await mountsOf(['/dev/sda2 /usr/sbin/docker-init ext4 ro 0 0', '/dev/sdb1 /data xfs rw 0 0'], {
+          '/usr/sbin/docker-init': false,
+        })
+      ).paths,
+    ).toEqual(['/data']);
+  });
+
   it('carries the container platforms when probed (task VM-509); a failing probe leaves them out', async () => {
     const platforms = {
       checked_at: '2026-11-30T12:00:00.000Z',
