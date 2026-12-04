@@ -50,7 +50,10 @@ describe('ToolManager (task 211)', () => {
     const { installer, installs } = fakeInstaller({ failing: ['0.9.0'] });
     let latest = '0.172.0';
     const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve(latest) }, installer });
-    expect(await Promise.all([tools.ensureCurrent('codex'), tools.ensureCurrent('codex')])).toEqual(['0.172.0', null]);
+    // Exactly one of the two callers installs; which one wins the lock depends on timing (VM-479).
+    const both = await Promise.all([tools.ensureCurrent('codex'), tools.ensureCurrent('codex')]);
+    expect(both.filter((v) => v !== null)).toEqual(['0.172.0']);
+    expect(both.filter((v) => v === null)).toHaveLength(1);
     expect(installs).toEqual(['@openai/codex@0.172.0']);
     expect(await data.currentTool('codex')).toBe('0.172.0');
     latest = '0.180.0';
