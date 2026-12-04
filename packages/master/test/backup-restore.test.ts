@@ -14,7 +14,7 @@ import { Redactor } from '../src/redact.js';
 import { loadMasterKey } from '../src/secrets/key.js';
 import { SecretVault } from '../src/secrets/vault.js';
 import { startMaster, type RunningMaster } from '../src/server.js';
-import { freeTestPort } from './ports.js';
+import { listenOnTestPort } from './ports.js';
 
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
 const agit = (cwd: string, ...args: string[]) =>
@@ -35,18 +35,23 @@ afterEach(async () => {
 });
 
 async function start(dataDir: string): Promise<{ master: RunningMaster; port: number; vars: Record<string, string> }> {
-  const port = await freeTestPort();
-  const vars = {
-    VIBEM_ROLE: 'master',
-    VIBEM_HOST: '127.0.0.1',
-    VIBEM_PORT: String(port),
-    VIBEM_DATA_DIR: dataDir,
-    VIBEM_LOG_LEVEL: 'silent',
-    VIBEM_GIT_BASE_URL: `http://127.0.0.1:${port}`,
-  };
-  const master = await startMaster(loadEnv(vars), undefined, { VIBEM_MASTER_LOCK_WAIT_MS: '0' });
-  masters.push(master);
-  return { master, port, vars };
+  // Another vitest worker may take a probed port before the master binds it (EADDRINUSE, task VM-716): retried on the
+  // next free one (a failed start releases its locks and database).
+  let master: RunningMaster | undefined;
+  let vars: Record<string, string> = {};
+  const port = await listenOnTestPort(async (p) => {
+    vars = {
+      VIBEM_ROLE: 'master',
+      VIBEM_HOST: '127.0.0.1',
+      VIBEM_PORT: String(p),
+      VIBEM_DATA_DIR: dataDir,
+      VIBEM_LOG_LEVEL: 'silent',
+      VIBEM_GIT_BASE_URL: `http://127.0.0.1:${p}`,
+    };
+    master = await startMaster(loadEnv(vars), undefined, { VIBEM_MASTER_LOCK_WAIT_MS: '0' });
+  });
+  masters.push(master!);
+  return { master: master!, port, vars };
 }
 
 function client(port: number, token: string) {
