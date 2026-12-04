@@ -40,6 +40,20 @@ export function flatten(value: unknown, prefix = '', out = new Map<string, strin
   return out;
 }
 
+/**
+ * A diff value for display: a JSON string with line breaks shows them as real lines (indented under the path), not
+ * as `\n` escapes (VM-380); every other value stays its JSON text.
+ */
+export function diffValueText(value: string): string {
+  if (!value.startsWith('"') || !value.includes('\\n')) return value;
+  try {
+    const text = JSON.parse(value) as unknown;
+    return typeof text === 'string' ? `"${text.replace(/\n/g, '\n    ')}"` : value;
+  } catch {
+    return value;
+  }
+}
+
 export interface DiffLine {
   path: string;
   kind: 'add' | 'del';
@@ -155,9 +169,7 @@ export function HistoryPage() {
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <header className="flex min-w-0 flex-wrap items-center gap-2.5">
         {/* The top bar carries the title ("History & undo"). */}
-        <span className="font-mono text-[12px] text-tx3 max-md:w-full">
-          every version is kept · revert creates a new version
-        </span>
+        <span className="text-[12px] text-tx3 max-md:w-full">every version is kept · revert creates a new version</span>
         <span className="flex-1 max-md:hidden" />
         <select
           aria-label="Entity type"
@@ -278,13 +290,11 @@ function Versions({
   return (
     <div className="flex min-w-0 flex-wrap items-start gap-3.5">
       <Card className="flex flex-[0_0_260px] flex-col gap-0.5 p-2 max-md:flex-[1_1_100%]">
+        {/* The entity's title as typed, not in the uppercase label style (VM-380). */}
         {/* Two lines before clipping: long task titles stay readable (task 410). */}
         {/* Padding on a wrapper: inside the clamped box it would show part of a third line (task 416). */}
         <span className="block px-1.5 pt-1 pb-1.5">
-          <span
-            className="line-clamp-2 text-[11px] font-semibold tracking-[.06em] break-words text-tx3 uppercase"
-            title={title}
-          >
+          <span className="line-clamp-2 text-[13px] font-semibold break-words text-tx2" title={title}>
             {title}
           </span>
         </span>
@@ -338,13 +348,13 @@ function Versions({
             {lines.map((l, i) => (
               <div
                 key={`${l.path}-${l.kind}-${i}`}
-                className={`px-3 break-all whitespace-pre-wrap ${
+                className={`px-3 break-words whitespace-pre-wrap ${
                   l.kind === 'del'
                     ? 'bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red'
                     : 'bg-[color-mix(in_srgb,var(--green)_10%,transparent)] text-green'
                 }`}
               >
-                {`${l.kind === 'del' ? '-' : '+'} ${l.path}: ${l.value}`}
+                {`${l.kind === 'del' ? '-' : '+'} ${l.path}: ${diffValueText(l.value)}`}
               </div>
             ))}
           </div>

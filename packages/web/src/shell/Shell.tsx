@@ -572,8 +572,10 @@ export function UpdateBanner({ state, onReload }: { state: Exclude<UpdateState, 
 function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: string }) {
   const tabs = PHONE_TABS.map((to) => NAV.find((n) => n.to === to)!);
   // More is active on /more and the screens it lists — not on search or an unknown path (task 349).
+  // History & undo is a More row too (VM-380).
   const moreActive =
     pathname === '/more' ||
+    isActive('/history', pathname) ||
     NAV.some((n) => !(PHONE_TABS as readonly string[]).includes(n.to) && isActive(n.to, pathname));
   const cls = (active: boolean) =>
     `relative flex h-[52px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${active ? 'font-semibold text-tx' : 'text-tx3'}`;
@@ -606,11 +608,12 @@ function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: 
           </NavLink>
         );
       })}
-      <NavLink to="/more" className={cls(moreActive)} aria-current={moreActive ? 'page' : undefined}>
+      {/* A plain Link: NavLink sets aria-current only on /more itself and drops ours (VM-380). */}
+      <Link to="/more" className={cls(moreActive)} aria-current={moreActive ? 'page' : undefined}>
         {moreActive && <span className="absolute top-0 h-0.5 w-8 rounded bg-ac" aria-hidden="true" />}
         <MoreHorizontal size={20} strokeWidth={1.8} aria-hidden="true" />
         More
-      </NavLink>
+      </Link>
     </nav>
   );
 }

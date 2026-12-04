@@ -1,7 +1,7 @@
 // History & undo (task 381): flattened field diff and the version list summary.
 import type { HistoryEntry } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { actorLabel, diffLines, flatten, versionSummary } from './HistoryPage.js';
+import { actorLabel, diffLines, diffValueText, flatten, versionSummary } from './HistoryPage.js';
 
 const entry = (version: number, data: Record<string, unknown>, op: HistoryEntry['op'] = 'update') =>
   ({
@@ -57,5 +57,15 @@ describe('history diff (task 381)', () => {
     expect(actorLabel('automation:01AUTO', autos)).toBe('automation · Deploy dev');
     expect(actorLabel('automation:01GONE', autos)).toBe('automation:01GONE');
     expect(actorLabel('owner', autos)).toBe('owner');
+  });
+});
+
+describe('history diff values (VM-380)', () => {
+  it('multi-line strings show real lines, indented under the path; other values stay JSON', () => {
+    expect(diffValueText(JSON.stringify('gross.\nB2B orders'))).toBe('"gross.\n    B2B orders"');
+    expect(diffValueText(JSON.stringify('one line'))).toBe('"one line"');
+    expect(diffValueText('3')).toBe('3');
+    expect(diffValueText('["a\\nb"]')).toBe('["a\\nb"]');
+    expect(diffValueText('"broken')).toBe('"broken');
   });
 });

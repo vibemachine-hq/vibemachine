@@ -10933,6 +10933,47 @@ test('search cosmetics: full titles on phones, no orange inbox pill, plain snipp
   }
 });
 
+test('history cosmetics: words unbroken, real line breaks, title as typed, More active on phones (VM-380)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const shop = await api<Item>(page, '/projects/shop');
+  const tasks = (await api<{ items: { id: string; title: string }[] }>(page, `/projects/${shop.id}/tasks?limit=200`))
+    .items;
+  const vat = tasks.find((t) => t.title === 'Checkout: apply VAT per country')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/history?entity=task&project=shop&id=${vat.id}&v=1`);
+    await settle(page);
+    // The title keeps its case.
+    const title = page.getByText(/^task · SHO-\d+ Checkout: apply VAT per country$/);
+    await expect(title).toBeVisible();
+    expect(await title.evaluate((e) => getComputedStyle(e).textTransform)).toBe('none');
+    // The multi-line description renders as lines, no literal \n; diff lines wrap at word boundaries.
+    const changes = page.getByLabel('Changes');
+    const description = changes.locator('div').filter({ hasText: 'description:' });
+    await expect(description).toContainText('gross.');
+    await expect(description).not.toContainText('\\n');
+    expect((await description.innerText()).split('\n').length).toBeGreaterThan(1);
+    const breaks = await changes
+      .locator('div')
+      .evaluateAll((els) => els.map((e) => getComputedStyle(e).wordBreak).filter((b) => b === 'break-all').length);
+    expect(breaks).toBe(0);
+    // The page note is prose, not mono.
+    const note = page.getByText('every version is kept', { exact: false });
+    expect(await note.evaluate((e) => getComputedStyle(e).fontFamily)).not.toMatch(/mono/i);
+    if (phone) {
+      await expect(page.getByRole('navigation').getByRole('link', { name: 'More' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    }
+    await check(page, w, info, `vm380-history-${theme}`);
+  }
+});
+
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
   const w = watch(page);
   const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });
