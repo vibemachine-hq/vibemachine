@@ -6072,6 +6072,42 @@ test('automations: a webhook signing secret is pasted into the vault, never echo
   });
 });
 
+test('projects table: names are never cut by their pills, workshop/dormant pills visible, task not cramped (VM-384)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const rows = page.locator('main li[data-row], main ul.divide-y > li');
+    expect(await rows.count()).toBeGreaterThan(1);
+    // Every name link shows its whole text (the seed's longest, the Cyrillic one, wraps onto two lines at most).
+    const names = await page.locator('main ul.divide-y > li a[title]').evaluateAll((els) =>
+      els
+        .filter((e) => (e as HTMLElement).offsetParent !== null && e.getAttribute('href')?.startsWith('/projects/'))
+        .map((e) => {
+          // Cut = a line box of the text lies outside the link's box (line-clamp / truncate hide it).
+          const el = e as HTMLElement;
+          const box = el.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const cut = [...range.getClientRects()].some((r) => r.bottom > box.bottom + 1 || r.right > box.right + 1);
+          return { name: el.title, cut };
+        }),
+    );
+    expect(names.length).toBeGreaterThan(1);
+    for (const n of names) if (n.name.length < 60) expect(n.cut, `name "${n.name}" cut`).toBe(false);
+    const tcl = page.locator('main ul.divide-y > li', { hasText: 'TCL TV cleanup' });
+    await expect(tcl.getByText('TCL TV cleanup', { exact: true })).toBeVisible();
+    await expect(tcl.getByText('workshop', { exact: true })).toBeVisible();
+    await expect(tcl.getByText('dormant', { exact: true })).toBeVisible();
+    await check(page, w, info, `projects-names-${theme}`);
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
 test('interaction: clicking empty space in a Projects row opens the project (task 534)', async ({ page }) => {
   await page.goto(`${base()}/projects`);
   await settle(page);

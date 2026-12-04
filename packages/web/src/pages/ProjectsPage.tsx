@@ -161,7 +161,7 @@ export function ProjectsPage() {
         <Card>
           <div
             role="row"
-            className="grid grid-cols-[minmax(0,1.6fr)_112px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
+            className="grid grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_64px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
           >
             <span>Project</span>
             <span>Status</span>
@@ -283,28 +283,35 @@ function ProjectRow({
   return (
     <li
       {...rowProps()}
-      className={`${ROW} grid grid-cols-[minmax(0,1.6fr)_112px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5`}
+      className={`${ROW} grid grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5`}
     >
       <div className="min-w-0">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <RowLink to={href} className="min-w-0 truncate font-[650] hover:underline" title={project.name}>
+        {/* VM-384: the name has the room (up to two lines), the kind/dormant pills sit on the meta line. */}
+        <div className="flex min-w-0 items-start gap-1.5">
+          <RowLink
+            to={href}
+            className="line-clamp-2 min-w-0 font-[650] [overflow-wrap:anywhere] hover:underline"
+            title={project.name}
+          >
             {project.name}
           </RowLink>
           {pinned ? (
-            <Pin size={12} fill="currentColor" className="shrink-0 text-ac" aria-label="pinned" role="img" />
+            <Pin size={12} fill="currentColor" className="mt-1 shrink-0 text-ac" aria-label="pinned" role="img" />
           ) : null}
+        </div>
+        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span className="truncate font-mono text-[11px] text-tx3">
+            {project.key_prefix} · P{project.priority}
+          </span>
           <KindPill kind={project.kind} />
           <DormantPill project={project} />
-        </div>
-        <div className="truncate font-mono text-[11px] text-tx3">
-          {project.key_prefix} · P{project.priority}
         </div>
       </div>
       <div className="flex items-center gap-1 max-lg:justify-self-end">
         <StatusPill status={project.status} />
         <RowMenu project={project} pinned={pinned} onTogglePin={onTogglePin} />
       </div>
-      <div className="min-w-0 truncate text-tx2 max-lg:col-span-2">
+      <div className="line-clamp-2 min-w-0 text-tx2 [overflow-wrap:anywhere] max-lg:col-span-2">
         {task.data ? (
           <>
             <span className="font-mono text-tx3">{task.data.key}</span> {task.data.title}
