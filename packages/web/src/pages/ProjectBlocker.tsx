@@ -1,0 +1,80 @@
+/**
+ * The first real reason no run of a project can start (VM-416): no open task, no node, no provider account. The project
+ * header shows it with its one next action instead of the scheduler line, and Run now is disabled with it
+ * (DESIGN.md §6: say what will appear and offer the one next action).
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { Account, Node, Project } from '@vibem/shared';
+import { CalendarClock, Plus } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { api } from '../lib/api.js';
+import { AddAccountDialog } from './AccountAdd.js';
+import { AddNodeDialog } from './provisions/AddNodeDialog.js';
+
+export type BlockerKind = 'no_task' | 'no_node' | 'no_account';
+
+export interface ProjectBlocker {
+  kind: BlockerKind;
+  /** "no task yet — add one to run" (after "Waiting:" and as Run now's title). */
+  reason: string;
+}
+
+/** The first blocker that is known; unknown parts (still loading) count as no blocker. */
+export function projectBlocker(
+  openTasks: number | null,
+  nodes: readonly unknown[] | undefined,
+  accounts: readonly unknown[] | undefined,
+): ProjectBlocker | null {
+  if (openTasks === 0) return { kind: 'no_task', reason: 'no task yet — a run needs one to work on.' };
+  if (nodes && nodes.length === 0) return { kind: 'no_node', reason: 'no node has joined yet — runs need one.' };
+  if (accounts && accounts.length === 0)
+    return { kind: 'no_account', reason: 'no provider account yet — add a Claude or Codex account.' };
+  return null;
+}
+
+/** Nodes and accounts in the caches the Nodes and Accounts pages use. */
+export function useProjectBlocker(openTasks: number | null, enabled: boolean): ProjectBlocker | null {
+  const nodes = useQuery({
+    queryKey: ['nodes', 'list'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
+    refetchInterval: 30_000,
+    enabled,
+  });
+  const accounts = useQuery({
+    queryKey: ['accounts', 'list'],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+    enabled,
+  });
+  return enabled ? projectBlocker(openTasks, nodes.data, accounts.data) : null;
+}
+
+const ACTION_CLASS = 'inline-flex items-center gap-1 font-semibold text-blue hover:underline';
+
+/** "Waiting: no node has joined yet — runs need one. + Add node" under the project header. */
+export function ProjectBlockerLine({ project, blocker }: { project: Pick<Project, 'slug'>; blocker: ProjectBlocker }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <p
+      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-tx3"
+      data-testid="project-blocker-line"
+      data-kind={blocker.kind}
+    >
+      <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        <span className="font-semibold text-tx2">Waiting:</span> {blocker.reason}
+      </span>
+      {blocker.kind === 'no_task' ? (
+        <Link to={`/projects/${encodeURIComponent(project.slug)}/board?new=1`} className={ACTION_CLASS}>
+          <Plus size={12} aria-hidden="true" /> Task
+        </Link>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)} className={ACTION_CLASS}>
+          <Plus size={12} aria-hidden="true" /> {blocker.kind === 'no_node' ? 'Add node' : 'Add account'}
+        </button>
+      )}
+      {open && blocker.kind === 'no_node' ? <AddNodeDialog onClose={() => setOpen(false)} /> : null}
+      {open && blocker.kind === 'no_account' ? <AddAccountDialog onClose={() => setOpen(false)} /> : null}
+    </p>
+  );
+}

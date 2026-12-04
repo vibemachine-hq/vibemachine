@@ -11424,3 +11424,57 @@ test('containers tab (docker): an unreachable node means unknown containers, no 
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
+
+test('project header names the first real blocker and disables Run now: no task, no node, no account (VM-416)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const empty = (pattern: RegExp) =>
+    page.route(pattern, async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const res = await r.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await r.fulfill({ response: res, json: { ...body, items: [], next_cursor: null } });
+    });
+  const TASKS = /\/api\/v1\/projects\/[^/]+\/tasks(\?.*)?$/;
+  const NODES = /\/api\/v1\/nodes(\?.*)?$/;
+  const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
+  const line = page.getByTestId('project-blocker-line').filter({ visible: true });
+  const runNow = page.getByRole('button', { name: 'Run now' }).filter({ visible: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await empty(TASKS);
+    await page.goto(`${base()}/projects/shop/milestones`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await expect(line).toHaveAttribute('data-kind', 'no_task');
+    await expect(line).toContainText('Waiting: no task yet — a run needs one to work on.');
+    await expect(page.getByTestId('project-scheduler-line').filter({ visible: true })).toHaveCount(0);
+    await expect(runNow).toBeDisabled();
+    await expect(runNow).toHaveAttribute('title', /^Nothing can start: no task yet/);
+    await check(page, w, info, `project-blocker-task-${theme}`);
+    await page.unroute(TASKS);
+  }
+  await empty(NODES);
+  await page.goto(`${base()}/projects/shop/milestones`);
+  await settle(page);
+  await expect(line).toHaveAttribute('data-kind', 'no_node');
+  await expect(runNow).toBeDisabled();
+  await line.getByRole('button', { name: 'Add node' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check(page, w, info, 'project-blocker-node');
+  await page.unroute(NODES);
+  await empty(ACCOUNTS);
+  await page.goto(`${base()}/projects/shop/milestones`);
+  await settle(page);
+  await expect(line).toHaveAttribute('data-kind', 'no_account');
+  await expect(line.getByRole('button', { name: 'Add account' })).toBeVisible();
+  await page.unroute(ACCOUNTS);
+  // Seeded projects are unchanged: the scheduler line and an enabled Run now.
+  await page.goto(`${base()}/projects/shop/milestones`);
+  await settle(page);
+  await expect(line).toHaveCount(0);
+  await expect(page.getByTestId('project-scheduler-line').filter({ visible: true })).toBeVisible();
+  await expect(runNow).toBeEnabled();
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});

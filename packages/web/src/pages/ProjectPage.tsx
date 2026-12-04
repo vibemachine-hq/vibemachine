@@ -34,6 +34,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog } from './controls.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
+import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { PendingPausePoints } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 
@@ -295,6 +296,8 @@ function ProjectHeader({
       void navigate(`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`);
     },
   });
+  // Nothing can start (VM-416): the first real blocker replaces the scheduler line and disables Run now.
+  const blocker = useProjectBlocker(stats.openTasks, !workshop && project.status === 'active');
   const error = pause.error ?? run.error;
   // A run refused only for taken resources (task VM-177): Start anyway.
   const forceRun = forceableOf(run.error);
@@ -349,7 +352,8 @@ function ProjectHeader({
             </button>
           )}
           <RunNowButton
-            disabled={project.status !== 'active' || run.isPending}
+            disabled={project.status !== 'active' || run.isPending || blocker !== null}
+            reason={blocker ? `Nothing can start: ${blocker.reason}` : undefined}
             onRun={(m) => run.mutate({ mode: m })}
           />
         </>
@@ -358,7 +362,11 @@ function ProjectHeader({
   );
   const scheduler = workshop ? null : (
     <>
-      <ProjectSchedulerLine projectId={project.id} />
+      {blocker ? (
+        <ProjectBlockerLine project={project} blocker={blocker} />
+      ) : (
+        <ProjectSchedulerLine projectId={project.id} />
+      )}
       <PendingPausePoints projectId={project.id} />
     </>
   );
@@ -586,9 +594,12 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
 /** "Run now ▾" split menu (DESIGN §4 SplitButton). */
 function RunNowButton({
   disabled,
+  reason,
   onRun,
 }: {
   disabled: boolean;
+  /** Why it is disabled (VM-416), as its tooltip. */
+  reason?: string | undefined;
   onRun: (mode: 'dev' | 'test' | 'merge' | null) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -611,6 +622,7 @@ function RunNowButton({
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
+        title={reason}
         onClick={() => setOpen((o) => !o)}
         className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold whitespace-nowrap text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11"
       >
