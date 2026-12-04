@@ -4948,9 +4948,16 @@ test('project settings: the host root setup field sits in Safety next to the hos
 test('node detail: Allowed modes keeps a mode the page does not know; unticking dev/test saves (VM-342)', async ({
   page,
 }, info) => {
+  test.setTimeout(150_000);
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
+  // The seeded node never connects: about a minute after the master starts, its sweep marks the node unreachable,
+  // which bumps the node's version. Landing on that moment with the dialog open made Save stale ('Stale version:
+  // expected 2, current is 3', VM-662). Wait until the sweep has nothing left to change (it only flips ready/draining).
+  await expect
+    .poll(async () => (await api<{ status: string }>(page, `/nodes/${id}`)).status, { timeout: 120_000 })
+    .not.toMatch(/^(ready|draining)$/);
   const key = 'runtime.allowed_modes';
   const sent: { settings?: Record<string, unknown> }[] = [];
   // A newer master: the node's value holds a mode this page's bundle has never heard of ('warp').
