@@ -2543,6 +2543,14 @@ test('board columns wrap instead of scrolling sideways: Cancelled and the Classi
 
 test('board cards and list rows show the run working on a task (VM-397)', async ({ page }, info) => {
   const w = watch(page);
+  // The seeded node gets no heartbeats: after a minute it is unreachable and the live mark turns red (node down, VM-683)
+  // instead of the accent (VM-741). The node list is kept fresh, as the other node tests do.
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map(freshNode) } });
+  });
   const music = await api<Item>(page, '/projects/sync-music');
   type R = Item & { mode: string; task_ids: string[]; lane_id: string | null };
   const runs = (await api<{ items: R[] }>(page, `/runs?project=${music.id}&limit=100`)).items;
