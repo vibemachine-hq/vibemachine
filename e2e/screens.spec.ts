@@ -9834,6 +9834,111 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   expect(w.problems).toEqual([]);
 });
 
+test('automations tab cosmetics: one button style, shared inputs, clause chips, whole names and commands (VM-426)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const colorOf = (css: string) =>
+    page.evaluate((v) => {
+      const probe = document.createElement('span');
+      probe.style.color = v;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, css);
+  const bg = (l: ReturnType<Page['locator']>) => l.evaluate((el) => getComputedStyle(el).backgroundColor);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/automations`);
+    await settle(page);
+    const accent = await colorOf('var(--ac)');
+    const s1 = await colorOf('var(--s1)');
+    const rules = page.getByRole('region', { name: 'Automations' });
+    const schedules = page.getByRole('region', { name: 'Schedules' });
+    const envs = page.getByRole('region', { name: 'Environments' });
+    // The add actions share one (secondary) style; no orange button on the tab.
+    const adds = [
+      rules.getByRole('button', { name: 'Add rule' }),
+      schedules.getByRole('button', { name: 'Add schedule' }),
+      envs.getByRole('button', { name: 'Add environment' }),
+    ];
+    const looks = await Promise.all(adds.map(bg));
+    expect(new Set(looks).size, `add buttons ${looks.join(' | ')}`).toBe(1);
+    const orange = await page
+      .locator(
+        '#main section[aria-label="Automations"] button, #main section[aria-label="Schedules"] button, #main section[aria-label="Environments"] button',
+      )
+      .evaluateAll((els, ac) => els.filter((e) => getComputedStyle(e).backgroundColor === ac).length, accent);
+    expect(orange, 'orange buttons on the Automations tab').toBe(0);
+    await expect(schedules.getByText(/^\d+ schedules? · times in /)).toBeVisible();
+    // Rule clauses: chips with the keyword in the accent colour.
+    const when = rules.locator('[data-clause="WHEN"]').first();
+    await expect(when).toBeVisible();
+    expect(
+      await when
+        .locator('span')
+        .first()
+        .evaluate((el) => getComputedStyle(el).color),
+    ).toBe(accent);
+    await expect(rules.locator('[data-clause="THEN"]').first()).toBeVisible();
+    // Names are never cut (phones: the buttons move to a row of their own).
+    for (const region of [rules, schedules]) {
+      const names = await region
+        .getByRole('button', { name: /^Edit / })
+        .evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? '').slice(5)));
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        const el = region.locator(`[title="${name.replace(/"/g, '\\"')}"]`).first();
+        const cut = await el.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+        expect(cut, `${name} cut`).toBe(false);
+      }
+    }
+    // Environment cards: one pending-approval label and tone; commands and checks wrap instead of being cut.
+    await expect(envs.getByText('pending approval', { exact: true })).toHaveCount(0);
+    expect(await envs.getByText('waits for approval', { exact: true }).count()).toBeGreaterThanOrEqual(2);
+    const check1 = envs.getByText('node $ docker compose -p shop-dev ps --status running');
+    await expect(check1).toBeVisible();
+    expect(await check1.evaluate((e) => e.scrollWidth > e.clientWidth + 1)).toBe(false);
+    await check(page, w, info, `automations426-${theme}`);
+
+    // Dialogs: the shared input (on s1) and the accent checkbox.
+    await envs.getByRole('button', { name: 'Edit prod' }).first().click();
+    const edit = page.getByRole('dialog', { name: 'Edit prod' });
+    const name = edit.getByLabel('Name', { exact: true });
+    expect(await bg(name)).toBe(s1);
+    expect((await name.boundingBox())!.height).toBe(phone ? 44 : 36);
+    const gate = edit.getByRole('checkbox', { name: /Ask for approval/ });
+    expect(await gate.evaluate((e) => getComputedStyle(e).accentColor)).toBe(accent);
+    await check(page, w, info, `automations426-env-dialog-${theme}`);
+    await edit.getByRole('button', { name: 'Cancel' }).click();
+    await rules.getByRole('button', { name: 'Add rule' }).click();
+    const rule = page.getByRole('dialog').last();
+    expect(await bg(rule.locator('input:not([type=checkbox])').first())).toBe(s1);
+    await check(page, w, info, `automations426-rule-dialog-${theme}`);
+    await rule.getByRole('button', { name: 'Cancel' }).click();
+    await schedules.getByRole('button', { name: 'Add schedule' }).click();
+    const sched = page.getByRole('dialog').last();
+    expect(await bg(sched.locator('input:not([type=checkbox])').first())).toBe(s1);
+    await check(page, w, info, `automations426-schedule-dialog-${theme}`);
+    await sched.getByRole('button', { name: 'Cancel' }).click();
+  }
+  // No environments: the example command stays on one line.
+  const shop = await api<Item>(page, '/projects/shop');
+  await page.route(`**/api/v1/projects/${shop.id}/environments?*`, (route) =>
+    route.fulfill({ json: { items: [], next_cursor: null } }),
+  );
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  const cmd = page.getByRole('region', { name: 'Environments' }).getByText('docker compose up -d --build');
+  await expect(cmd).toBeVisible();
+  expect((await cmd.boundingBox())!.height).toBeLessThan(24);
+  await check(page, w, info, 'automations426-env-empty');
+});
+
 test('rename an environment from its edit dialog; deploy rules follow (VM-103)', async ({ page }, info) => {
   const w = watch(page);
   const tag = info.project.name === 'phone' ? 'p' : 'd';
