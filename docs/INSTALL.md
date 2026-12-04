@@ -1,0 +1,138 @@
+# Installing the master
+
+This page installs a VibeMachine master with Docker Compose on one Linux machine. The master runs in the
+`master+node` role: it is also the first node, so agent runs start on the same machine. More machines join later as
+nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bundle
+([`INSTALL-NATIVE.md`](INSTALL-NATIVE.md)). Day-two topics — upgrades, backups, troubleshooting — are in
+[`OPERATIONS.md`](OPERATIONS.md); every setting is in [`CONFIG.md`](CONFIG.md).
+
+## Requirements
+
+- Linux on `amd64` or `arm64` (a Raspberry Pi 5 with 8 GB works) with Docker Engine and the Compose v2 plugin
+  (`docker compose version`), and git.
+- About 2 GB of free memory for the master and one run, more for parallel runs; 15 GB of free disk for the two images
+  (`df -h /`).
+- A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
+  install; credentials stay on the node's data directory and are never put into images.
+- Your user in the `docker` group (or `sudo` for the docker commands below).
+
+## 1. Get the source
+
+```sh
+git clone https://github.com/vibemachine-hq/vibemachine.git
+cd vibemachine
+```
+
+The images are built on this machine, natively for its architecture.
+
+## 2. Prepare the environment
+
+The master container runs as your user and starts run containers through the host's Docker socket. Set these in the
+shell (or put them in a `.env` file next to `docker-compose.yml`, `KEY=value` per line):
+
+```sh
+export VIBEM_UID=$(id -u) VIBEM_GID=$(id -g)
+export VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+export VIBEM_NODE_DATA_DIR=$HOME/.local/share/vibemachine/node
+export VIBEM_RUN_MASTER_URL=http://192.0.2.10:3100   # this machine's LAN address: how run containers reach the master
+mkdir -p "$VIBEM_NODE_DATA_DIR" && chmod 700 "$VIBEM_NODE_DATA_DIR"
+```
+
+`VIBEM_NODE_DATA_DIR` is the in-process node's data directory (provider accounts, tools, workspaces, caches). It is
+bind-mounted at the same path inside the container because Docker resolves the run containers' mounts on the host,
+so it must be a real host directory owned by `VIBEM_UID`. `VIBEM_RUN_MASTER_URL` must be an address containers can
+reach — not `localhost`.
+
+## 3. Build the run image
+
+Agent sessions run in the run image `vibemachine-run:latest` (Node, git, Python, the provider CLIs' runtime, a headless
+Chromium). Build it once per machine (it takes a while; nodes need it too):
+
+```sh
+docker build -t vibemachine-run:latest -f images/vibemachine-run/Dockerfile .
+```
+
+A deploy script of your own may tag it per commit instead and pass the tag as `VIBEM_RUN_IMAGE` (see
+`scripts/lib/run-image.sh`).
+
+## 4. Start the master
+
+```sh
+docker compose -p vibem --profile master up -d --build
+docker compose -p vibem logs master 2>&1 | grep 'setup code'
+```
+
+The first command builds the `vibemachine:dev` image and starts the container `vibem-master-1` (memory limit 512 MB,
+`VIBEM_MEM_LIMIT`). The log line shows the one-time setup code. Check that it answers:
+
+```sh
+curl -s http://localhost:3100/api/v1/health    # {"status":"ok",…}
+```
+
+If your user id is not 1000, hand the data volume to it once: stop the master, run
+`docker run --rm -v vibem_vibem-data:/data alpine chown -R "$VIBEM_UID:$VIBEM_GID" /data`, start it again
+(`scripts/lib/compose-host.sh`, `compose_host_chown_data`, does the same).
+
+## 5. First-run setup
+
+Open `http://<this machine>:3100` in a browser (a phone on the same network works too) and follow the setup:
+
+1. Enter the setup code and choose the owner password.
+2. Choose the tools every node preinstalls (`recommended`: Claude Code, Codex, Playwright with Chromium).
+3. Choose the git hosting for projects: the master's built-in git hosting (default), an existing Gitea, or plain
+   remotes. A bundled Gitea is a compose profile of its own (see the README).
+4. Add a provider account (Accounts): sign in with a Claude or Codex subscription in the browser, or paste an API key.
+5. Create the first project (Projects › New project), add its repos and a few tasks, then start a run from the project
+   page — or let the scheduler start runs when tasks are ready.
+
+The `vibem` CLI is in the image: `docker exec -it vibem-master-1 vibem login` (reads the owner password), then for
+example `docker exec vibem-master-1 vibem node ls`. On another machine, install the CLI from a checkout
+(`pnpm install && pnpm build`, then `node packages/cli/dist/bundle/vibem.mjs`) and point it at the master with
+`VIBEM_API=http://<master>:3100 vibem login`.
+
+## 6. Check the install
+
+```sh
+docker exec vibem-master-1 vibem doctor     # self-test of the master and its node: each check ok/warn/fail with a fix
+```
+
+Settings › Diagnostics shows the same report. The node `master` should be `ready` (`vibem node ls`, or Nodes in the
+UI) with the run image present.
+
+## Environment variables
+
+Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. Settings that
+can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md)).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VIBEM_PORT` | `3100` | Host port of the web UI and API. |
+| `VIBEM_UID`, `VIBEM_GID` | `1000` | User the master (and its runs) run as; owner of the node data directory. |
+| `VIBEM_DOCKER_GID` | `0` | Group id of `/var/run/docker.sock` on the host (`stat -c %g /var/run/docker.sock`). |
+| `VIBEM_NODE_DATA_DIR` | `/var/lib/vibemachine/node` | Host directory of the in-process node (accounts, tools, workspaces, caches). |
+| `VIBEM_RUN_MASTER_URL` | — | URL run containers use to reach the master, e.g. `http://192.0.2.10:3100`. |
+| `VIBEM_RUN_IMAGE` | `vibemachine-run:latest` | Run image of the sessions. |
+| `VIBEM_MEM_LIMIT` | `512m` | Memory limit of the master container (master + in-process node; the JavaScript heap follows it). |
+| `VIBEM_ROLE` | `master+node` | `master` alone runs no sessions on this machine. |
+| `VIBEM_NODE_NAME` | `master` | Name of the master's own node. |
+| `VIBEM_PUBLIC_HOSTS` | — | Host names / IPs the master is reached by (e.g. `myagent.local,192.0.2.10`); they go into the node TLS certificate and allow trusted-network sign-in. |
+| `VIBEM_TRUSTED_CIDRS` | — | Networks whose browsers are signed in as the owner without a password (e.g. `10.0.1.0/24`); empty = always ask. |
+| `VIBEM_TRUSTED_PROXIES` | — | Reverse proxies whose `X-Forwarded-For`/`-Proto` are honoured (a TLS proxy's address). |
+| `VIBEM_ALLOWED_ORIGINS` | — | Extra browser origins allowed to use the API with cookies (a UI dev server). |
+| `VIBEM_PREVIEW_HOST` | — | Wildcard DNS name for app previews ([`PREVIEW-DNS.md`](PREVIEW-DNS.md)); empty = `<master ip>.sslip.io`. |
+| `VIBEM_MASTER_KEY_FILE` | `/data/master.key` | Secrets vault key file (generated on first start); keep a copy when you supply your own. |
+| `VIBEM_SETUP_TOOLS` | `recommended` | Tools every node preinstalls, unless the setup chooses: `recommended`, `none` or a list such as `codex,playwright`. |
+| `VIBEM_SCHEDULER` | `1` | `0` starts a fresh install with the scheduler off (Settings wins afterwards); `VIBEM_SCHEDULER_LOCK=off` keeps it off. |
+| `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER` | — | An existing Gitea for project repos and the owner of the repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
+| `VIBEM_GITEA_ROOT_URL`, `VIBEM_GITEA_PORT` | `http://localhost:3120/`, `3120` | The bundled Gitea's public URL and port (profile `gitea`). |
+| `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `VIBEM_TAG` | `dev` | Tag of the `vibemachine` image the compose file builds and runs. |
+
+Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
+`VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).
+
+## Next steps
+
+- More machines: [`INSTALL-NODE.md`](INSTALL-NODE.md).
+- Upgrades, backups and restore, troubleshooting: [`OPERATIONS.md`](OPERATIONS.md).
+- What is protected how: [`SECURITY.md`](SECURITY.md).

@@ -21,6 +21,7 @@
     "build": "pnpm -r --workspace-concurrency=2 build",
     "test": "node scripts/test-rerun.mjs",
     "test:watch": "vitest",
+    "docs:config": "VIBEM_UPDATE_CONFIG_DOCS=1 vitest run packages/shared/src/config/reference.test.ts && prettier --write docs/CONFIG.md",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

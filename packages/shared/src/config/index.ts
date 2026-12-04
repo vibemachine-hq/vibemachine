@@ -8,3 +8,4 @@ export * from './meta.js';
 export * from './controls.js';
 export * from './refs.js';
 export * from './full-access.js';
+export * from './reference.js';

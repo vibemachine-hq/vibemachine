@@ -37,12 +37,15 @@ export VIBEM_UID=$(id -u) VIBEM_GID=$(id -g) VIBEM_DOCKER_GID=$(stat -c %g /var/
 export VIBEM_NODE_DATA_DIR=$HOME/.local/share/vibemachine/node
 export VIBEM_RUN_MASTER_URL=http://<this machine's LAN IP>:3100   # how run containers reach the master
 mkdir -p "$VIBEM_NODE_DATA_DIR" && chmod 700 "$VIBEM_NODE_DATA_DIR"
+docker build -t vibemachine-run:latest -f images/vibemachine-run/Dockerfile .   # the run image agents work in
 docker compose -p vibem --profile master up -d --build
 docker logs vibem-master-1 2>&1 | grep 'setup code'
 ```
 
 Open `http://<this machine>:3100`, enter the setup code, choose the owner password and follow the setup (provider
-accounts, git provider, first project). If your user id is not 1000, hand the data volume to it once as
+accounts, git provider, first project). The full walk-through, with every environment variable:
+[`docs/INSTALL.md`](docs/INSTALL.md); upgrades, backups and troubleshooting: [`docs/OPERATIONS.md`](docs/OPERATIONS.md);
+every setting: [`docs/CONFIG.md`](docs/CONFIG.md). If your user id is not 1000, hand the data volume to it once as
 `scripts/lib/compose-host.sh` (`compose_host_chown_data`) shows. More machines join as nodes:
 [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md). Preview URLs for apps under development:
 [`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md).
@@ -74,11 +77,13 @@ you supply it as `VIBEM_MASTER_KEY_FILE` — then keep that file yourself), the 
 artifacts and transcripts. To restore, stop the master and run the restore with the image's admin command:
 
 ```sh
-docker compose --profile master stop master
-docker compose --profile master run --rm --no-deps master \
+docker compose -p vibem --profile master stop master
+docker compose -p vibem --profile master run --rm --no-deps master \
   vibem-master restore /data/backups/vibem-backup-<time> --force   # --force: move the current state aside
-docker compose --profile master start master
+docker compose -p vibem --profile master start master
 ```
+
+More in [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (restoring on a new machine, what a backup holds).
 
 ## Documentation
 
@@ -89,6 +94,8 @@ docker compose --profile master start master
 - [`docs/DESIGN.md`](docs/DESIGN.md) — UI design system and screens ([`docs/design/`](docs/design/) mockups)
 - [`docs/SECURITY.md`](docs/SECURITY.md) — threat model, controls and security testing
 - [`docs/EXTENDING.md`](docs/EXTENDING.md) — adapters, skills, MCP servers and tools
+- [`docs/INSTALL.md`](docs/INSTALL.md) — installing the master; [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — upgrades,
+  backups and restore, troubleshooting; [`docs/CONFIG.md`](docs/CONFIG.md) — every setting (generated)
 - [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md), [`docs/INSTALL-NATIVE.md`](docs/INSTALL-NATIVE.md) (without Docker),
   [`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md),
   [`docs/TOOLS-CATALOG.md`](docs/TOOLS-CATALOG.md)

@@ -1,0 +1,100 @@
+# Operating VibeMachine
+
+Upgrades, backups and restore, troubleshooting and removal of a Docker Compose install
+([`INSTALL.md`](INSTALL.md)). The native install has its own commands ([`INSTALL-NATIVE.md`](INSTALL-NATIVE.md));
+the concepts are the same. Commands assume the compose project `vibem` (`-p vibem`) and its master container
+`vibem-master-1`; run them in the checkout you installed from, with the same environment (`.env`).
+
+## Upgrade
+
+VibeMachine is pre-1.0: the database, the API and the configuration may change between versions. Migrations ship with
+each version and apply when the new master starts, but take a backup first.
+
+```sh
+docker exec vibem-master-1 vibem backup --wait          # a backup in /data/backups (see below)
+git pull
+docker build -t vibemachine-run:latest -f images/vibemachine-run/Dockerfile .   # the run image of this version
+docker compose -p vibem --profile master up -d --build
+docker exec vibem-master-1 vibem doctor
+```
+
+Upgrade when no runs are active (or accept that active runs end as `lost`; their tasks go back to the queue and their
+work branches are salvaged by the node). Rebuild the run image with every upgrade: runs use the tools and helpers of the
+version that built it. Nodes in containers are upgraded the same way on their machine
+(`docker compose -p vibem-node --profile node up -d --build`), or from the master: the node's page › Update node (the
+master has the node image built or pulled for the node's architecture and the node swaps its container). A master
+accepts nodes one protocol version older; a node too old is cordoned with a "protocol mismatch" problem until it is
+updated.
+
+To go back, check out the previous version, rebuild and start it, and restore the backup taken before the upgrade:
+a database migrated by a newer version is not supported by an older one.
+
+## Backups
+
+The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in
+Settings › History and cleanup (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](CONFIG.md)).
+A copy on the same volume does not survive the loss of the disk: mount another disk at the path you set in
+`backups.path`, or copy the directories off the machine regularly.
+
+```sh
+docker exec vibem-master-1 vibem backup --wait    # one now, as a job
+docker exec vibem-master-1 vibem backup ls        # the backups, newest first, and the settings
+```
+
+A backup is a directory `vibem-backup-<time>` holding the database (an online backup, safe next to a running master),
+the vault key (unless you supply it as `VIBEM_MASTER_KEY_FILE` — then keep that file yourself), the internal CA and
+TLS files, the built-in git repos, artifacts, transcripts and the in-process node's settings. It does not hold provider
+credentials (they stay in each node's data directory), node workspaces or package caches.
+
+## Restore
+
+Restore into a stopped master; the command refuses a data volume that already holds state unless `--force`, which moves
+that state to `/data/pre-restore-<time>/`:
+
+```sh
+docker compose -p vibem --profile master stop master
+docker compose -p vibem --profile master run --rm --no-deps master \
+  vibem-master restore /data/backups/vibem-backup-<time> --force
+docker compose -p vibem --profile master start master
+```
+
+On a new machine: install as in [`INSTALL.md`](INSTALL.md) but do not open the setup; copy the backup directory into
+the new data volume (for example `docker cp vibem-backup-<time> vibem-master-1:/data/backups/`), then run the three
+commands above. Projects, tasks, memory, secrets, tokens, nodes and the built-in git repos come back; nodes reconnect
+with their own tokens (the CA is part of the backup). Sign in to the provider accounts again on the master's node.
+
+## Troubleshooting
+
+Start with the self-test: `docker exec vibem-master-1 vibem doctor` (Settings › Diagnostics in the UI). Each failing
+check says what to fix, and "Diagnose with controller" lets the global controller look into logs and propose a fix
+plan. When the master does not start at all, `docker compose -p vibem --profile master run --rm --no-deps master
+vibem-master doctor` checks the data volume (disk, permissions, database, TLS) without a running master;
+`--fix` repairs the data directory's permissions.
+
+| Symptom | Cause and fix |
+| --- | --- |
+| No setup code in the log | The code is printed only while no owner password exists. Lost it: `docker compose -p vibem restart master` prints a new one, or set `VIBEM_SETUP_CODE` (12+ characters). |
+| Owner password forgotten | `docker exec -i vibem-master-1 vibem-master reset-password` and type the new password (signs out every browser session). |
+| The container restarts, log says `EACCES` / permission denied on `/data` | The data volume belongs to another user: `vibem-master doctor --fix` (see above), or chown it to `VIBEM_UID:VIBEM_GID` as in [`INSTALL.md`](INSTALL.md). |
+| Runs fail at start: image not found | The run image is missing on that node: build `vibemachine-run:latest` there ([`INSTALL.md`](INSTALL.md) step 3) or set `VIBEM_RUN_IMAGE`. The node page shows the run image state. |
+| Node `master` shows "Docker unavailable" | The container cannot use the Docker socket: `VIBEM_DOCKER_GID` must be the socket's group (`stat -c %g /var/run/docker.sock`); recreate with `up -d`. |
+| Runs cannot reach the master (`vibem` in a run fails to connect) | `VIBEM_RUN_MASTER_URL` is unset or `localhost`: set it to the machine's LAN address and recreate the master. |
+| A node is `unreachable` | No heartbeat for 60 s. Check the node container (`docker logs vibem-node-node-1` on the node), its network path to the master and its clock; it reconnects on its own. Its runs end as `lost` after 10 minutes offline and their tasks go back to the queue. |
+| "Node agent memory high" / heap warnings | The master or node container is near its memory limit: raise `VIBEM_MEM_LIMIT` (master) or `VIBEM_NODE_MEM_LIMIT` (node) and recreate the container when no runs are active. A live heap that keeps rising over hours on the node page is a leak: file a bug with the log. |
+| Runs wait and never start | The scheduler is off (Settings), every node is cordoned or full, or the project is paused. The project page's state line says why. |
+| Disk filling up | Settings › History and cleanup (retention of transcripts, artifacts, backups); the node page's Disk card shows what uses the node's disk; old images: `docker image prune`. |
+
+Logs: `docker compose -p vibem logs -f master` (the master and the in-process node), a run's transcript on its run
+page, node agent logs on the node page (Logs) or `vibem node logs <node> -f`.
+
+## Removing VibeMachine
+
+```sh
+docker compose -p vibem --profile master down        # containers and network; data volumes stay
+docker compose -p vibem --profile master down -v     # also the data volumes: projects, tasks, secrets, backups
+rm -rf "$VIBEM_NODE_DATA_DIR"                        # the in-process node's accounts, workspaces and caches
+docker image rm vibemachine:dev vibemachine-run:latest
+```
+
+Run containers left behind (`docker ps -a --filter label=vibem.managed=true`) are removed by the node on its next
+start; remove them by hand after an uninstall.
