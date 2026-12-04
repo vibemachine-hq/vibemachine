@@ -1,4 +1,6 @@
 import {
+  accountLimitedUntil,
+  providerLimitUntil,
   resolveConfig,
   type Account,
   type Config,
@@ -618,12 +620,14 @@ export class AccountService {
   explain(q: AccountQuery): string {
     const limits = this.limitsFor(q.projectId);
     const { accounts, listed } = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode);
-    const state = (a: Account) =>
-      a.state === 'limited' && a.limited_until
-        ? `${a.name} limited until ${a.limited_until}`
-        : a.state !== 'ok'
-          ? `${a.name} ${a.state}`
-          : `${a.name} not usable on this node or project`;
+    const state = (a: Account) => {
+      const until = accountLimitedUntil(a, this.now());
+      if (until) {
+        const fromProvider = providerLimitUntil(a.provider_limits, this.now()) === until;
+        return `${a.name} limited until ${until}${fromProvider ? ' (provider window at 100 %)' : ''}`;
+      }
+      return a.state !== 'ok' ? `${a.name} ${a.state}` : `${a.name} not usable on this node or project`;
+    };
     const busy = accounts.filter((a) => !this.usable(a, q));
     const who = q.mode ? `${q.mode} runs` : 'runs';
     if (accounts.length === 0) {
@@ -663,16 +667,16 @@ export class AccountService {
   }
 
   /**
-   * Whether `account` can serve a run of `q` now: state `ok` (or `limited` whose reset has passed), allowed for the
-   * project, and a credential reachable on the node — vault-backed accounts work on every node, node logins only on
-   * the nodes in `nodes[]`.
+   * Whether `account` can serve a run of `q` now: state `ok` (or `limited` whose reset has passed) and no
+   * provider-reported window (5 h / weekly) at 100 % with a future reset (VM-738), allowed for the project, and a
+   * credential reachable on the node — vault-backed accounts work on every node, node logins only on the nodes in
+   * `nodes[]`.
    */
   usable(account: Account, q: AccountQuery): boolean {
     if (account.provider !== q.provider) return false;
     if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(q.projectId)) return false;
-    if (account.state === 'limited') {
-      if (account.limited_until && Date.parse(account.limited_until) > this.now()) return false;
-    } else if (account.state !== 'ok') return false;
+    if (account.state !== 'ok' && account.state !== 'limited') return false;
+    if (accountLimitedUntil(account, this.now())) return false;
     if (account.secret !== null) return true;
     // A node login: present on the node and not refused there (task 215).
     return account.nodes.includes(q.nodeId) && account.node_states[q.nodeId]?.state !== 'invalid';
@@ -827,9 +831,12 @@ export class AccountService {
     if (!run.account_id) return;
     if (ev.kind === 'result') {
       this.nodeLoginOk(run);
-      // A successful result proves the limit is gone (task VM-452); an error result says nothing about it.
+      // A successful result proves the limit is gone (task VM-452); an error result says nothing about it. Not while
+      // the provider still reports a full window (VM-738): a late result of a run that finished before the limit.
       const account = this.opts.repos.accounts.get(run.account_id);
-      if (account?.state === 'limited' && ev.ok) this.clearLimit(account, `run ${run.id} succeeded`, run);
+      if (account?.state === 'limited' && ev.ok && !providerLimitUntil(account.provider_limits, this.now())) {
+        this.clearLimit(account, `run ${run.id} succeeded`, run);
+      }
       return;
     }
     if (ev.kind === 'rate_windows') {
@@ -847,7 +854,13 @@ export class AccountService {
     if (ev.kind === 'limit') {
       if (ev.reason === 'credits') this.setState(run, 'exhausted', null, ev.message);
       else {
-        const until = ev.resetAt ?? new Date(this.now() + DEFAULT_LIMIT_BACKOFF_MS).toISOString();
+        // Without a reset in the event: the provider-reported full window's reset, else +1 h (VM-738). setState
+        // never shortens a stored later reset, so follow-up events of the same limit cannot cut it to +1 h.
+        const account = this.opts.repos.accounts.get(run.account_id);
+        const until =
+          ev.resetAt ??
+          providerLimitUntil(account?.provider_limits, this.now()) ??
+          new Date(this.now() + DEFAULT_LIMIT_BACKOFF_MS).toISOString();
         this.setState(run, 'limited', until, ev.message);
       }
     } else if (ev.kind === 'error' && ev.reason === 'auth') {
@@ -881,9 +894,14 @@ export class AccountService {
         window_minutes: w.windowMinutes ?? null,
       });
     }
-    this.opts.repos.accounts.update(accountId, {
+    const updated = this.opts.repos.accounts.update(accountId, {
       provider_limits: { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() },
     });
+    // A used-up 5 h / weekly window is a limit even without a limit event (VM-738): limited until its reset.
+    const until = updated ? providerLimitUntil(updated.provider_limits, this.now()) : null;
+    if (until && (updated!.state === 'ok' || updated!.state === 'limited')) {
+      this.setState({ account_id: accountId }, 'limited', until, 'the provider reports a used-up limit window');
+    }
   }
 
   /** A session authenticated: remember it for the node login (`last_ok_at`). */
@@ -943,14 +961,29 @@ export class AccountService {
     });
   }
 
+  /**
+   * Stores an account state from a run's event (or, without `run.id`, from a provider report). `limited` never
+   * shortens a stored future `limited_until` (VM-738): a limit reports itself several times per run, the follow-ups
+   * often without a reset time (+1 h default) — the later reset wins.
+   */
   private setState(
-    run: Pick<Run, 'id' | 'account_id' | 'project_id'>,
+    run: Pick<Run, 'account_id'> & Partial<Pick<Run, 'id' | 'project_id'>>,
     state: AccountState,
-    limitedUntil: string | null,
+    until: string | null,
     message: string,
   ): void {
     const account = this.opts.repos.accounts.get(run.account_id!);
     if (!account) return;
+    let limitedUntil = until;
+    if (
+      state === 'limited' &&
+      account.state === 'limited' &&
+      account.limited_until &&
+      Date.parse(account.limited_until) > this.now() &&
+      (!limitedUntil || Date.parse(account.limited_until) > Date.parse(limitedUntil))
+    ) {
+      limitedUntil = account.limited_until;
+    }
     const reason = message.slice(0, 500);
     const stored = state === 'limited' ? null : reason;
     if (account.state === state && account.limited_until === limitedUntil && account.state_reason === stored) return;
@@ -963,15 +996,21 @@ export class AccountService {
       this.opts.events?.publish({
         type: 'account.state',
         actor: 'system',
-        project_id: run.project_id,
-        run_id: run.id,
+        ...(run.id ? { project_id: run.project_id, run_id: run.id } : {}),
         summary:
           `account ${account.name}: ${account.state} → ${state}` +
           (limitedUntil ? ` until ${limitedUntil}` : '') +
           (state === 'limited' ? '' : ` (${reason.slice(0, 120)})`),
-        data: { account: updated, previous: account.state, reason, run_id: run.id } as unknown as JsonObject,
+        data: {
+          account: updated,
+          previous: account.state,
+          reason,
+          ...(run.id ? { run_id: run.id } : {}),
+        } as unknown as JsonObject,
       });
-      if (state === 'invalid' && account.state !== 'invalid') this.reloginItem(updated, run, reason);
+      if (state === 'invalid' && account.state !== 'invalid' && run.id) {
+        this.reloginItem(updated, { id: run.id, project_id: run.project_id! }, reason);
+      }
     });
   }
 

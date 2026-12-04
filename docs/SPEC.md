@@ -1754,7 +1754,14 @@ event's `data.placement`.
   passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
   → `limited` until the reported reset (default +1 h when unknown) — it goes back to `ok` (event `account.state`
   `limited → ok`) once `limited_until` has passed (checked on every account read and selection) or when a run of the
-  account ends with a successful `result` (task VM-452) —, spend/credits → `exhausted`, a login failure
+  account ends with a successful `result` (task VM-452) —; a limit reports itself several times per run (rate-limit
+  event, error message, result), so a `limit` event never shortens a stored future `limited_until`: the later reset
+  wins, and an event without a reset takes the provider-reported full window's reset before the +1 h default
+  (VM-738). A provider-reported 5 h or weekly window (task 528; Claude `five_hour`/`seven_day`, Codex
+  `primary`/`secondary`, not model-only windows) at 100 % (or `rejected`) with a future reset makes the account
+  `limited` until that reset even without a limit event: selection, the scheduler's explanation and the Accounts
+  State column use the later of both, and a successful `result` does not clear the limit while such a window is
+  full (VM-738) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - Switching: when a run hits a limit, the account becomes `limited_until`; the next run picks the next account

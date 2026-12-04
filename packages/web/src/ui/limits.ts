@@ -1,5 +1,5 @@
 /** Provider-reported account limits in the UI (task 528): Accounts page bars and the Dashboard accounts card. */
-import type { Account } from '@vibem/shared';
+import { accountLimitedUntil, type Account } from '@vibem/shared';
 import { useEffect, useState } from 'react';
 
 /** Provider window names per column (task 528): Claude `five_hour` / `seven_day`, Codex `primary` / `secondary`. */
@@ -28,24 +28,34 @@ export function providerWindow(
   };
 }
 
+/** What the limit state is judged from: the stored state and the provider-reported windows (VM-738). */
+export type LimitFields = Pick<Account, 'state' | 'limited_until'> & Partial<Pick<Account, 'provider_limits'>>;
+
 /**
- * The state to show (task VM-452): `limited` whose `limited_until` has passed is `ok` — the master stores that on its
- * next read, but a page loaded before the reset must not keep a red pill.
+ * Until when the account is at its limit as of `now`, null when it is not (VM-738): the stored `limited_until` while
+ * ahead, or later the reset of a provider-reported 5 h / weekly window at 100 % — the master places no run there.
  */
-export function shownState(a: Pick<Account, 'state' | 'limited_until'>, now = Date.now()): Account['state'] {
-  if (a.state !== 'limited') return a.state;
-  return a.limited_until && Date.parse(a.limited_until) > now ? 'limited' : 'ok';
+export function limitedUntil(a: LimitFields, now = Date.now()): string | null {
+  return accountLimitedUntil(a, now);
 }
 
-/** The earliest `limited_until` still ahead of `now` among limited accounts (ms), null when none. */
-export function nextLimitReset(
-  accounts: readonly Pick<Account, 'state' | 'limited_until'>[] | undefined,
-  now = Date.now(),
-): number | null {
+/**
+ * The state to show (task VM-452): `limited` whose `limited_until` has passed is `ok` — the master stores that on its
+ * next read, but a page loaded before the reset must not keep a red pill. An `ok` account whose provider window is
+ * full until a future reset shows `limited` (VM-738).
+ */
+export function shownState(a: LimitFields, now = Date.now()): Account['state'] {
+  if (limitedUntil(a, now)) return 'limited';
+  return a.state === 'limited' ? 'ok' : a.state;
+}
+
+/** The earliest limit reset still ahead of `now` among limited accounts (ms), null when none. */
+export function nextLimitReset(accounts: readonly LimitFields[] | undefined, now = Date.now()): number | null {
   let next: number | null = null;
   for (const a of accounts ?? []) {
-    if (a.state !== 'limited' || !a.limited_until) continue;
-    const at = Date.parse(a.limited_until);
+    const until = limitedUntil(a, now);
+    if (!until) continue;
+    const at = Date.parse(until);
     if (Number.isFinite(at) && at > now && (next === null || at < next)) next = at;
   }
   return next;
@@ -55,7 +65,7 @@ export function nextLimitReset(
  * The time to judge {@link shownState} by (task VM-482): re-renders the moment the next shown limit resets, so a page
  * left open across a reset turns the `limited` pill into `ok` without a reload or a refetch.
  */
-export function useLimitResetNow(accounts: readonly Pick<Account, 'state' | 'limited_until'>[] | undefined): number {
+export function useLimitResetNow(accounts: readonly LimitFields[] | undefined): number {
   const [now, setNow] = useState(() => Date.now());
   const current = Date.now();
   const next = nextLimitReset(accounts, Math.max(now, current));

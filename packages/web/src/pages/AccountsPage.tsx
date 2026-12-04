@@ -22,7 +22,7 @@ import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
-import { ageLabel, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
+import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { useNodeList } from './NodesPage.js';
 
 export const ACCOUNTS_KEYS = {
@@ -462,13 +462,15 @@ function WindowBar({
 
 function AccountState({ a, now }: { a: Account; now: number }) {
   const state = shownState(a, now);
+  // The stored reset or the provider's full window, whichever is later (VM-738).
+  const until = limitedUntil(a, now);
   return (
     <div className="min-w-0">
       <Pill tone={stateTone(state)} title={a.state_reason ?? undefined}>
         {state}
       </Pill>
-      {state === 'limited' && a.limited_until && (
-        <div className="mt-0.5 truncate text-[11px] text-tx3">until {resetLabel(a.limited_until, now)}</div>
+      {state === 'limited' && until && (
+        <div className="mt-0.5 truncate text-[11px] text-tx3">until {resetLabel(until, now)}</div>
       )}
       {a.state_reason && state !== 'ok' && (
         <div className="mt-0.5 line-clamp-2 text-[11px] text-tx3" title={a.state_reason}>

@@ -4,7 +4,7 @@ import type { Account, UsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { nextLimitReset, shownState } from '../ui/limits.js';
+import { limitedUntil, nextLimitReset, shownState } from '../ui/limits.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
 import {
@@ -202,6 +202,40 @@ describe('AccountsPage (task 71)', () => {
     expect(shownState({ state: 'limited', limited_until: null }, NOW)).toBe('ok');
     expect(shownState({ state: 'exhausted', limited_until: null }, NOW)).toBe('exhausted');
     expect(shownState({ state: 'invalid', limited_until: at(-1) }, NOW)).toBe('invalid');
+  });
+
+  it('a provider window at 100 % with a future reset shows limited until that reset (VM-738)', () => {
+    const at = (ms: number) => new Date(NOW + ms).toISOString();
+    const weekly = at(2 * 86_400_000);
+    const full = (name: string, resets: string | null, utilization = 1) => ({
+      windows: [{ name, utilization, resets_at: resets, status: null, window_minutes: null }],
+      updated_at: at(0),
+    });
+    // The owner's case: stored +1 h, the weekly window full until days later → the later reset.
+    const owner = {
+      state: 'limited' as const,
+      limited_until: at(3_600_000),
+      provider_limits: full('seven_day', weekly),
+    };
+    expect(shownState(owner, NOW)).toBe('limited');
+    expect(limitedUntil(owner, NOW)).toBe(weekly);
+    // Stored limit passed (or never set): the full window alone keeps it limited.
+    expect(shownState({ ...owner, limited_until: at(-1) }, NOW)).toBe('limited');
+    expect(shownState({ ...owner, state: 'ok', limited_until: null }, NOW)).toBe('limited');
+    expect(nextLimitReset([{ ...owner, state: 'ok', limited_until: null }], NOW)).toBe(Date.parse(weekly));
+    // Not full, reset passed, model-only window, or another state: as before.
+    expect(shownState({ state: 'ok', limited_until: null, provider_limits: full('five_hour', weekly, 0.9) }, NOW)).toBe(
+      'ok',
+    );
+    expect(shownState({ state: 'ok', limited_until: null, provider_limits: full('seven_day', at(-1)) }, NOW)).toBe(
+      'ok',
+    );
+    expect(shownState({ state: 'ok', limited_until: null, provider_limits: full('seven_day_opus', weekly) }, NOW)).toBe(
+      'ok',
+    );
+    expect(shownState({ state: 'invalid', limited_until: null, provider_limits: full('five_hour', weekly) }, NOW)).toBe(
+      'invalid',
+    );
   });
 
   it('nextLimitReset: the earliest reset still ahead, for the re-render at that moment (VM-482)', () => {

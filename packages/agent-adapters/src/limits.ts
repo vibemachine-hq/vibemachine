@@ -22,10 +22,11 @@ export function limitFromText(text: string, now: Date): TextLimit | null {
 /**
  * Reset times in provider limit messages (SPEC §6.4, a text fallback for `seconds_until_reset`):
  * `Claude AI usage limit reached|1795609800` (epoch seconds), `resets 3:30pm`, `resets at 3pm (Europe/Lisbon)`,
- * `resets Mon 12:00am`, Codex's `try again at 3:05 PM` and `try again in 2 days 3 hours 5 minutes`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
+ * `resets Mon 12:00am`, `resets Dec 6, 9am`, Codex's `try again at 3:05 PM`, `try again at Dec 6th, 2026 9:00 AM` and `try again in 2 days 3 hours 5 minutes`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
  * to the next such moment after `now`.
  */
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 export function resetFromText(text: string, now: Date): string | undefined {
   const epoch = /limit reached\|(\d{9,11})\b/i.exec(text);
@@ -40,24 +41,38 @@ export function resetFromText(text: string, now: Date): string | undefined {
     if (ms > 0) return new Date(now.getTime() + ms).toISOString();
   }
   const m =
-    /(?:resets?|try again)\s+(?:at\s+)?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^)]+)\))?/i.exec(
+    /(?:resets?|try again)\s+(?:at\s+|on\s+)?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^)]+)\))?/i.exec(
       text,
     );
   if (!m) return undefined;
-  let hour = Number(m[2]);
-  const minute = m[3] ? Number(m[3]) : 0;
-  const ampm = m[4]?.toLowerCase();
+  let hour = Number(m[5]);
+  const minute = m[6] ? Number(m[6]) : 0;
+  const ampm = m[7]?.toLowerCase();
   if (ampm) {
     if (hour < 1 || hour > 12) return undefined;
     hour = (hour % 12) + (ampm === 'pm' ? 12 : 0);
-  } else if (!m[3]) {
+  } else if (!m[6]) {
     return undefined; // a bare number ("resets 3") is too ambiguous
   }
   if (hour > 23 || minute > 59) return undefined;
-  const zone = m[5] && isZone(m[5].trim()) ? m[5].trim() : 'UTC';
-  const weekday = m[1] ? DAYS.indexOf(m[1].toLowerCase()) : -1;
-
+  const zone = m[8] && isZone(m[8].trim()) ? m[8].trim() : 'UTC';
   const today = wallDate(now, zone);
+
+  if (m[2]) {
+    // A calendar date (`resets Dec 6, 9am`, Codex `try again at Dec 6th, 2026 9:00 AM`; VM-738): that day, in the year
+    // given, else the first such date that is still ahead (a December message about January rolls over).
+    const month = MONTHS.indexOf(m[2].toLowerCase());
+    const day = Number(m[3]);
+    if (day < 1 || day > 31) return undefined;
+    const years = m[4] ? [Number(m[4])] : [today.y, today.y + 1];
+    for (const y of years) {
+      const at = zonedToUtc(y, month, day, hour, minute, zone);
+      if (m[4] || at.getTime() > now.getTime()) return at.toISOString();
+    }
+    return undefined;
+  }
+
+  const weekday = m[1] ? DAYS.indexOf(m[1].toLowerCase()) : -1;
   for (let add = 0; add <= 7; add++) {
     const day = new Date(Date.UTC(today.y, today.m, today.d + add));
     if (weekday >= 0 && day.getUTCDay() !== weekday) continue;

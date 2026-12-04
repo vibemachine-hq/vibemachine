@@ -8,6 +8,9 @@
   (a real limit hit cannot be recorded on demand): `rate_limit_event` with `status: "rejected"`, an assistant message
   with `error: "rate_limit"` / `"billing_error"` and an error result; and a successful run whose own prose mentions
   limits (must not count).
+- `weekly-limit.jsonl` — **synthetic** (task VM-738), same shapes as `usage-limit.jsonl` for a weekly limit days away:
+  the `rate_limit_event` also carries `unifiedWindows` (`seven_day` at 100 %, `rejected`) and the message gives a
+  calendar date (`resets Dec 6, 9am (UTC)`), as Claude Code prints it when the reset is not today.
 - `compaction.jsonl` — **synthetic** (task VM-77; a compaction needs a ~150k-token session, too costly to record on
   demand), built from the recorded `init`/`assistant`/`result` lines plus the Claude Code SDK's documented system
   events: `status` (`status: "compacting"`, then `null`) around a `compact_boundary` with

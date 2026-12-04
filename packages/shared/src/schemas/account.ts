@@ -60,6 +60,45 @@ export const ProviderLimits = named(
 export type ProviderLimits = z.infer<typeof ProviderLimits>;
 
 /**
+ * Provider windows that block the whole account when full (VM-738): Claude's 5 h and weekly windows, Codex's primary
+ * and secondary. Model-specific windows (`seven_day_opus`, `seven_day_sonnet`) do not: other models still work.
+ */
+export const BLOCKING_PROVIDER_WINDOWS: readonly string[] = ['five_hour', 'seven_day', 'primary', 'secondary'];
+
+/**
+ * When the provider-reported limits free the account again (VM-738): the latest future reset among the blocking
+ * windows that are used up (utilization ≥ 100 % or status `rejected`); null when none is full or the report has no
+ * future reset for it (a past reset means the window restarted since the report).
+ */
+export function providerLimitUntil(limits: ProviderLimits | null | undefined, now: number): string | null {
+  let until: string | null = null;
+  for (const w of limits?.windows ?? []) {
+    if (!BLOCKING_PROVIDER_WINDOWS.includes(w.name)) continue;
+    if (w.utilization < 1 && w.status !== 'rejected') continue;
+    if (!w.resets_at || Date.parse(w.resets_at) <= now) continue;
+    if (until === null || Date.parse(w.resets_at) > Date.parse(until)) until = w.resets_at;
+  }
+  return until;
+}
+
+/**
+ * Until when an account is at its usage limit as of `now` (VM-738), null when it is not: the later of a stored
+ * `limited` state's future `limited_until` and the provider-reported full window ({@link providerLimitUntil}).
+ * Only `ok` and `limited` accounts are judged; other states are unusable anyway.
+ */
+export function accountLimitedUntil(
+  a: { state: string; limited_until: string | null; provider_limits?: ProviderLimits | null },
+  now: number,
+): string | null {
+  if (a.state !== 'ok' && a.state !== 'limited') return null;
+  const stored = a.state === 'limited' && a.limited_until && Date.parse(a.limited_until) > now ? a.limited_until : null;
+  const provider = providerLimitUntil(a.provider_limits, now);
+  if (!stored) return provider;
+  if (!provider) return stored;
+  return Date.parse(provider) > Date.parse(stored) ? provider : stored;
+}
+
+/**
  * State of a node-local login on one node (SPEC §17.30.1, task 215): `invalid` after the provider refused it in a run
  * there (e.g. a used refresh token) — placement skips the pair until a re-login or `vibem account set --state ok
  * --node`. Vault-backed accounts have no per-node state (one credential everywhere: the account itself turns invalid).

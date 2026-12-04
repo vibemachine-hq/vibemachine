@@ -55,7 +55,7 @@ import {
 } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
-import { providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
+import { limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
 import { useSchedulerStatus } from '../ui/scheduler.js';
 import { Button } from './controls.js';
@@ -713,8 +713,8 @@ function AccountsCard({
                     value={
                       // VM-383: VibeMachine's tokens in the value, so the label column keeps a one-line "5 h".
                       `${tokens(used(a))} tok · ${
-                        state === 'limited' && a.limited_until
-                          ? `until ${clock(a.limited_until)}`
+                        state === 'limited' && limitedUntil(a, now)
+                          ? `until ${clock(limitedUntil(a, now)!)}`
                           : usd(liveWindow(a).cost_usd)
                       }`
                     }

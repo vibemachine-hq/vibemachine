@@ -315,6 +315,11 @@ describe('resetFromText', () => {
     ['weekly limit · resets Mon 12:00am', '2026-11-30T00:00:00.000Z'],
     ['resets 14:05', '2026-11-25T14:05:00.000Z'],
     ['resets 3pm (Not/AZone)', '2026-11-25T15:00:00.000Z'],
+    // Weekly limits days away carry a date (VM-738); without it the account fell back to +1 h.
+    ["You've hit your weekly limit · resets Nov 29, 9am (UTC)", '2026-11-29T09:00:00.000Z'],
+    ['weekly limit · resets Dec 6 at 9:00am (Europe/Lisbon)', '2026-12-06T09:00:00.000Z'],
+    ['resets Nov 29, 9am (America/New_York)', '2026-11-29T14:00:00.000Z'],
+    ['resets Jan 2, 9am', '2027-01-02T09:00:00.000Z'],
   ])('%s → %s', (text, iso) => {
     expect(resetFromText(text, now)).toBe(iso);
   });
@@ -322,12 +327,17 @@ describe('resetFromText', () => {
     ['try again at 3:05 PM', '2026-11-25T15:05:00.000Z'],
     ['or try again in 2 hours 15 minutes.', '2026-11-25T12:15:00.000Z'],
     ['try again in 1 day, 3 hours and 5 minutes', '2026-11-26T13:05:00.000Z'],
+    ['or try again at Dec 6th, 2026 9:00 AM.', '2026-12-06T09:00:00.000Z'],
+    ['try again at Nov 28th, 2026 3:45 PM', '2026-11-28T15:45:00.000Z'],
   ])('codex: %s → %s', (text, iso) => {
     expect(resetFromText(text, now)).toBe(iso);
   });
-  it.each(['usage limit reached', 'resets 3', 'resets 13pm', 'resets 25:00'])('%s → undefined', (text) => {
-    expect(resetFromText(text, now)).toBeUndefined();
-  });
+  it.each(['usage limit reached', 'resets 3', 'resets 13pm', 'resets 25:00', 'resets Dec 40, 9am'])(
+    '%s → undefined',
+    (text) => {
+      expect(resetFromText(text, now)).toBeUndefined();
+    },
+  );
 });
 
 describe('ClaudeCodeAdapter.parse (background tasks and wake-ups, task VM-240)', () => {

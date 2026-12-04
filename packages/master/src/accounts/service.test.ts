@@ -46,6 +46,13 @@ function runOf(accountId: string | null, projectId = project.id): Run {
   } as never);
 }
 
+/** A vault-backed Claude account: usable on every node. */
+function vaultAccount(name: string) {
+  const secret = `TOKEN_${name.toUpperCase().replace(/-/g, '_')}`;
+  vault.put({ name: secret, value: 'sk-ant-oat01-abcdef' });
+  return svc.create({ provider: 'claude', name, kind: 'subscription', secret }, 'owner');
+}
+
 describe('AccountService credentials', () => {
   it('enforces the credential rules per provider and kind', () => {
     expect(() => svc.create({ provider: 'claude', name: 'c', kind: 'api_key' }, 'owner')).toThrow(/needs `secret`/);
@@ -237,8 +244,9 @@ describe('AccountService state from transcripts', () => {
 
     ingest({ kind: 'limit', message: 'usage limit', reason: 'usage', resetAt: '2026-11-25T15:00:00.000Z' });
     expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: '2026-11-25T15:00:00.000Z' });
+    // A follow-up without a reset keeps the later stored one (VM-738).
     ingest({ kind: 'limit', message: 'usage limit', reason: 'usage' });
-    expect(svc.load(acc.id).limited_until).toBe(new Date(NOW + DEFAULT_LIMIT_BACKOFF_MS).toISOString());
+    expect(svc.load(acc.id).limited_until).toBe('2026-11-25T15:00:00.000Z');
     ingest({ kind: 'limit', message: 'insufficient_quota', reason: 'credits' });
     expect(svc.load(acc.id)).toMatchObject({
       state: 'exhausted',
@@ -263,8 +271,8 @@ describe('AccountService state from transcripts', () => {
       dedup_key: `account:${acc.id}@${n.id}`,
     });
     const states = mdb.repos.events.list({ type: 'account.state', order: 'asc' }).map((e) => e.summary);
-    expect(states).toHaveLength(4);
-    expect(states[3]).toMatch(/codex-pi on pi: ok → invalid/);
+    expect(states).toHaveLength(3);
+    expect(states[2]).toMatch(/codex-pi on pi: ok → invalid/);
 
     const reset = svc.update(svc.load(acc.id), { state: 'ok' }, 'owner');
     expect(reset).toMatchObject({ state: 'ok', limited_until: null, state_reason: null, node_states: {} });
@@ -313,6 +321,60 @@ describe('AccountService state from transcripts', () => {
     svc.observe(run, { kind: 'result', ok: true });
     expect(svc.load(acc.id).state).toBe('exhausted');
     expect(mdb.repos.events.list({ type: 'account.state' })).toHaveLength(states.length);
+  });
+
+  it('a limit without a reset never shortens a stored later reset; alone it gets +1 h (VM-738)', () => {
+    const acc = vaultAccount('claude-w');
+    const run = runOf(acc.id);
+    const weekly = '2026-11-28T09:00:00.000Z';
+    svc.observe(run, { kind: 'limit', message: 'usage limit (seven_day)', reason: 'usage', resetAt: weekly });
+    svc.observe(run, { kind: 'limit', message: "You've hit your weekly limit", reason: 'usage' });
+    svc.observe(run, { kind: 'limit', message: "You've hit your weekly limit", reason: 'usage' });
+    expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: weekly });
+    // An earlier explicit reset does not shorten it either; a later one extends it.
+    svc.observe(run, { kind: 'limit', message: 'resets 3pm', reason: 'usage', resetAt: '2026-11-25T15:00:00.000Z' });
+    expect(svc.load(acc.id).limited_until).toBe(weekly);
+    svc.observe(run, { kind: 'limit', message: 'x', reason: 'usage', resetAt: '2026-11-29T09:00:00.000Z' });
+    expect(svc.load(acc.id).limited_until).toBe('2026-11-29T09:00:00.000Z');
+    expect(mdb.repos.events.list({ type: 'account.state', order: 'asc' }).map((e) => e.summary)).toEqual([
+      `account claude-w: ok → limited until ${weekly}`,
+      'account claude-w: limited → limited until 2026-11-29T09:00:00.000Z',
+    ]);
+    // Placement skips it until that reset.
+    const q = { provider: 'claude' as const, projectId: project.id, nodeId: 'n1' };
+    clock = Date.parse('2026-11-29T08:59:00.000Z');
+    expect(svc.select(q)).toBeUndefined();
+    expect(svc.explain(q)).toBe('claude-w limited until 2026-11-29T09:00:00.000Z');
+    clock = Date.parse('2026-11-29T09:00:00.000Z');
+    expect(svc.select(q)?.id).toBe(acc.id);
+
+    // A past stored reset does not hold a new limit back: the default +1 h applies.
+    svc.observe(run, { kind: 'limit', message: 'usage limit', reason: 'usage' });
+    expect(svc.load(acc.id).limited_until).toBe(new Date(clock + DEFAULT_LIMIT_BACKOFF_MS).toISOString());
+  });
+
+  it('the replayed weekly-limit Claude transcript leaves the account limited until the reset in it (VM-738)', () => {
+    clock = Date.parse('2026-12-04T06:22:00.000Z');
+    const acc = svc.create({ provider: 'claude', name: 'claude-trofa', kind: 'subscription' }, 'owner');
+    const run = runOf(acc.id);
+    const adapter = new ClaudeCodeAdapter({ now: () => new Date(clock) });
+    const lines = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', 'agent-adapters', 'test', 'fixtures', 'claude', 'weekly-limit.jsonl'),
+      'utf8',
+    ).split('\n');
+    const evs = lines.flatMap((l) => adapter.parse(l));
+    // Every limit event carries the reset (the rate_limit_event's resetsAt and the dated message) ...
+    const limits = evs.filter((e) => e.kind === 'limit');
+    expect(limits.length).toBeGreaterThanOrEqual(3);
+    for (const l of limits) expect(l).toMatchObject({ resetAt: '2026-12-06T09:00:00.000Z' });
+    // ... and the CLI's result of the limit hit is not a success that would clear the limit.
+    expect(evs.filter((e) => e.kind === 'result')).toEqual([expect.objectContaining({ ok: false })]);
+    for (const ev of evs) svc.observe(run, ev);
+    expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: '2026-12-06T09:00:00.000Z' });
+    // Even with text the adapter cannot date, follow-ups keep the stored reset.
+    svc.observe(run, { kind: 'limit', message: 'usage limit reached', reason: 'usage' });
+    clock += 2 * 3_600_000;
+    expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: '2026-12-06T09:00:00.000Z' });
   });
 
   it('ignores runs without an account', () => {
@@ -508,6 +570,60 @@ describe('AccountService provider limits (task 528)', () => {
       ['five_hour', 0.5],
       ['seven_day', 0.09],
     ]);
+  });
+});
+
+describe('AccountService provider-reported full windows (VM-738)', () => {
+  const weekly = '2026-11-29T09:00:00.000Z';
+  const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1' });
+
+  it('a 5 h or weekly window at 100 % with a future reset limits the account until that reset', () => {
+    const acc = vaultAccount('claude-p');
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0, resetsAt: '2026-11-25T14:00:00.000Z' },
+      { name: 'seven_day', utilization: 1, resetsAt: weekly, status: 'rejected' },
+    ]);
+    expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: weekly });
+    expect(svc.select(q())).toBeUndefined();
+    expect(svc.explain(q())).toBe(`claude-p limited until ${weekly} (provider window at 100 %)`);
+    const [ev] = mdb.repos.events.list({ type: 'account.state' });
+    expect(ev).toMatchObject({ summary: `account claude-p: ok → limited until ${weekly}`, run_id: null });
+    // A successful result (a run that finished before the limit) does not clear it while the window is full.
+    svc.observe(runOf(acc.id), { kind: 'result', ok: true });
+    expect(svc.load(acc.id).state).toBe('limited');
+    clock = Date.parse(weekly);
+    expect(svc.select(q())?.id).toBe(acc.id);
+    expect(svc.load(acc.id).state).toBe('ok');
+  });
+
+  it('usable() honours a full window stored before the state was (no new report needed)', () => {
+    const acc = vaultAccount('claude-s');
+    // Stored as the owner's account was: limited until +1 h, the weekly window full until Sunday.
+    mdb.repos.accounts.update(acc.id, {
+      state: 'limited',
+      limited_until: '2026-11-25T13:00:00.000Z',
+      provider_limits: {
+        windows: [{ name: 'seven_day', utilization: 1, resets_at: weekly, status: null, window_minutes: null }],
+        updated_at: new Date(clock).toISOString(),
+      },
+    });
+    clock = Date.parse('2026-11-25T13:30:00.000Z');
+    expect(svc.usable(mdb.repos.accounts.get(acc.id)!, q())).toBe(false);
+    expect(svc.select(q())).toBeUndefined();
+    // A limit event without a reset takes the provider's.
+    svc.observe(runOf(acc.id), { kind: 'limit', message: 'usage limit reached', reason: 'usage' });
+    expect(svc.load(acc.id).limited_until).toBe(weekly);
+  });
+
+  it('below 100 %, a past reset or a model-only window does not limit', () => {
+    const acc = vaultAccount('claude-o');
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.99, resetsAt: '2026-11-25T14:00:00.000Z' },
+      { name: 'seven_day', utilization: 1, resetsAt: '2026-11-25T11:00:00.000Z' },
+      { name: 'seven_day_opus', utilization: 1, resetsAt: weekly },
+    ]);
+    expect(svc.load(acc.id).state).toBe('ok');
+    expect(svc.select(q())?.id).toBe(acc.id);
   });
 });
 
