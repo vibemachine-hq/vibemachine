@@ -3,10 +3,10 @@
 // the unbundled dist/bin.js took ~200 ms). `bench.mjs` measures cold/warm against a master; `pnpm perf` (serial, in the
 // gate) tracks it against the baseline. The host is shared (parallel test files, builds, other agents) and load only
 // ever adds time, so the test passes as soon as one run after a warm-up is within budget and keeps trying for up to
-// 20 s while the host is busy. With every CPU taken (VIBEM_TEST_WORKERS = CPUs, VM-538) no run gets under 100 ms and a
-// budget scaled by load is noise, so a host that is still busy at the end — a bare `node -e 0` started between the
-// runs takes over 1.5× its idle time (median) — skips the check and leaves it to `pnpm perf`. On a quiet host a real
-// regression (an eager heavy import) is slow in every run and still fails.
+// 20 s while the host is busy. With every CPU taken (VIBEM_TEST_WORKERS = CPUs, VM-538) no run gets under 100 ms, so
+// then it compares with a bare `node -e 0` started right after each run, which the load slows alike: the median of
+// `vibem --version` stays under MAX_RATIO × the median bare start (measured 2–2.5× idle and under full load on amd64;
+// an eager heavy import made it ~4×). A real regression is slow in every run and against the bare start, and fails.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +14,8 @@ import { describe, expect, it } from 'vitest';
 
 const bin = fileURLToPath(new URL('../dist/bundle/vibem.mjs', import.meta.url));
 const BUDGET_MS = 100;
-/** A bare `node -e 0` on an idle host (Pi 5 and amd64: 30–40 ms). */
-const BARE_IDLE_MS = 40;
-/** Busy: the median bare node start is over 1.5× the idle one. */
-const BUSY_FACTOR = 1.5;
+/** On a busy host: `vibem --version` (median) at most this many times a bare node start (median). */
+const MAX_RATIO = 3;
 
 const time = (args: string[]): { ms: number; status: number | null; stdout: string } => {
   const start = performance.now();
@@ -28,8 +26,8 @@ const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floo
 
 describe('startup time', () => {
   it.skipIf(!existsSync(bin))(
-    'vibem --version runs in < 100 ms (bundled bin; a busy host leaves it to pnpm perf)',
-    (ctx) => {
+    'vibem --version runs in < 100 ms (bundled bin; on a busy host < 3× a bare node start)',
+    () => {
       const run = () => {
         const res = time([bin, '--version']);
         expect(res.status).toBe(0);
@@ -50,10 +48,11 @@ describe('startup time', () => {
           .map((t) => Math.round(t))
           .join(', ')}`;
       const note = `vibem --version: ${ms(times)} ms; bare node: ${ms(bare)} ms (median ${Math.round(median(bare))})`;
-      if (Math.min(...times) >= BUDGET_MS && median(bare) > BARE_IDLE_MS * BUSY_FACTOR) {
-        ctx.skip(`host busy, startup not measurable (pnpm perf measures it): ${note}`);
-      }
-      expect(Math.min(...times), note).toBeLessThan(BUDGET_MS);
+      if (Math.min(...times) < BUDGET_MS) return;
+      // Busy all along: against the bare node start, which the same load slows.
+      expect(median(times) / median(bare), `${note}; vibem median ${Math.round(median(times))} ms`).toBeLessThan(
+        MAX_RATIO,
+      );
     },
     30_000,
   );
