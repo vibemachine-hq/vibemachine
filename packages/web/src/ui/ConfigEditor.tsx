@@ -84,6 +84,7 @@ export function ConfigTable({
   onEdit,
   onUndo,
   errors,
+  saving = false,
   hints,
   dangerHref,
   inheritHref,
@@ -107,6 +108,8 @@ export function ConfigTable({
   onEdit: (path: string, edit: PendingEdit) => void;
   onUndo: (path: string) => void;
   errors?: ReadonlyMap<string, string>;
+  /** A save is running: the rows' controls are disabled until the refetched document lands (VM-650). */
+  saving?: boolean;
 }) {
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
   const ctx: SettingContext = {
@@ -136,6 +139,7 @@ export function ConfigTable({
           {...(dangerHref ? { dangerHref } : {})}
           inheritHref={inheritHref}
           explain={explainInline ? <ExplainPanel row={r} compact /> : undefined}
+          saving={saving}
         />
       ))}
     </ul>
@@ -274,14 +278,28 @@ export function useConfigEditing(
   const [pending, setPending] = useState<Map<string, PendingEdit>>(new Map());
   const [selected, setSelected] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: (v: { body: Record<string, unknown>; version: number; force?: boolean }) =>
-      patch(v.body, v.version, v.force),
-    onSuccess: () => setPending(new Map()),
+    mutationFn: (v: {
+      body: Record<string, unknown>;
+      version: number;
+      force?: boolean;
+      sent: ReadonlyMap<string, PendingEdit>;
+    }) => patch(v.body, v.version, v.force),
+    // The saved edits leave only once the refetched document shows them (VM-650): cleared before, the rows fell back to
+    // the old document for a moment (a switch just saved on showed off), and a click then toggled the stale value.
+    // Edits made while saving stay pending.
+    onSuccess: async (_doc, v) => {
+      await qc.invalidateQueries({ queryKey: ['config'] });
+      setPending((p) => {
+        const next = new Map(p);
+        for (const [path, e] of v.sent) if (next.get(path) === e) next.delete(path);
+        return next;
+      });
+    },
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ['config'] });
       // A secret pasted into a setting created or rotated a vault secret, and `used_by` changes with the config.
       void qc.invalidateQueries({ queryKey: ['secrets'] });
     },
+    onError: () => void qc.invalidateQueries({ queryKey: ['config'] }),
   });
   const invalid = invalidEdits(pending);
   const blocked = invalid.length > 0;
@@ -304,11 +322,11 @@ export function useConfigEditing(
       setPending(new Map());
     },
     submit: () => {
-      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version });
+      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version, sent: pending });
     },
     submitForce:
       save.error instanceof ApiError && save.error.code === 'no_node_fits' && doc && !blocked
-        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true })
+        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: pending })
         : undefined,
     saving: save.isPending,
     error: invalidEditsMessage(invalid) ?? (save.error ? saveError(save.error) : null),
@@ -350,6 +368,7 @@ export function ConfigSectionPanel({
           onEdit={editing.edit}
           onUndo={editing.undo}
           errors={editing.fieldErrors}
+          saving={editing.saving}
         />
       </Card>
       <Card className="sticky top-[var(--vm-head,0px)] max-lg:hidden">

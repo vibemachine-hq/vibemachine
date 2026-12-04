@@ -7,9 +7,9 @@
  * and the usage total are also polled, as they change without domain events the UI listens for.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, InboxItem, Node, Run, UsageReport } from '@vibem/shared';
-import { ChevronRight, Cpu, GitCommitHorizontal, Wrench } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
+import { ChevronRight, Cpu, GitCommitHorizontal, Plus, Wrench } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ActivityFeed } from './ActivityPage.js';
@@ -46,6 +46,10 @@ import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
 import { providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
+import { useSchedulerStatus } from '../ui/scheduler.js';
+import { Button } from './controls.js';
+import { AddNodeDialog } from './provisions/AddNodeDialog.js';
+import { AddAccountDialog } from './AccountAdd.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
 
@@ -64,6 +68,43 @@ export function startOfToday(now = Date.now()): string {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   return d.toISOString();
+}
+
+/**
+ * The Live runs empty text (VM-409): the first real reason nothing runs — no node, no provider account, the scheduler
+ * off or locked, no project with work to start — so it never promises the scheduler under a "Scheduler is off" banner.
+ * Unknown parts (still loading) are skipped.
+ */
+export function idleText(
+  nodes: readonly Node[] | undefined,
+  accounts: readonly Account[] | undefined,
+  scheduler: SchedulerStatus | undefined,
+): string {
+  if (nodes && nodes.length === 0) return 'Nothing running: no node has joined yet. Add a node to run tasks on.';
+  if (accounts && accounts.length === 0)
+    return 'Nothing running: no provider account yet. Add a Claude or Codex account.';
+  if (scheduler?.locked_by) {
+    return `Nothing running: the scheduler is locked off by the environment (${scheduler.locked_by}). Start runs with Run now on a project.`;
+  }
+  if (scheduler?.setting === 'off')
+    return 'Nothing running: the scheduler is off. Start runs with Run now on a project.';
+  if (scheduler && !scheduler.projects.some((p) => p.state === 'ready' || p.state === 'running')) {
+    return 'Nothing running: no project has a ready task. The scheduler starts a run when one does.';
+  }
+  return 'Nothing running. The scheduler starts runs when projects have ready tasks.';
+}
+
+/** The one next action of an empty card (VM-409): a button that opens the add dialog right here. */
+function AddAction({ label, dialog }: { label: string; dialog: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="px-4 pb-3">
+      <Button kind="primary" onClick={() => setOpen(true)}>
+        <Plus size={14} aria-hidden /> {label}
+      </Button>
+      {open ? dialog(() => setOpen(false)) : null}
+    </div>
+  );
 }
 
 /** Minutes since the run started and the share of its time limit (null when unknown). */
@@ -235,8 +276,8 @@ export function DashboardPage() {
             loading={d.runs.isPending}
             error={d.runs.error}
             projects={projects}
-            nodes={d.nodes.data ?? []}
-            accounts={d.accounts.data ?? []}
+            nodes={d.nodes.data}
+            accounts={d.accounts.data}
             config={d.config.data}
           />
           <div className="flex flex-col gap-4 lg:hidden">
@@ -286,16 +327,17 @@ function LiveRuns({
   loading: boolean;
   error: unknown;
   projects: ProjectMap;
-  nodes: Node[];
-  accounts: Account[];
+  nodes: Node[] | undefined;
+  accounts: Account[] | undefined;
   config: EffectiveConfig | undefined;
 }) {
+  const scheduler = useSchedulerStatus();
   return (
     <Card>
       <CardHeader title="Live runs" right={runs.length ? <span className="font-mono">{runs.length}</span> : null} />
       <Loading loading={loading} error={error}>
         {runs.length === 0 ? (
-          <Note>Nothing running. The scheduler starts runs when projects have ready tasks.</Note>
+          <Note>{idleText(nodes, accounts, scheduler.data)}</Note>
         ) : (
           <ul className="divide-y divide-bd">
             {runs.map((r) => (
@@ -303,8 +345,8 @@ function LiveRuns({
                 key={r.id}
                 run={r}
                 project={projects.get(r.project_id)}
-                node={nodes.find((n) => n.id === r.node_id)}
-                account={accounts.find((a) => a.id === r.account_id)}
+                node={nodes?.find((n) => n.id === r.node_id)}
+                account={accounts?.find((a) => a.id === r.account_id)}
                 limitMin={r.control?.max_run_minutes ?? config?.modes?.[r.mode]?.max_run_minutes ?? null}
               />
             ))}
@@ -552,7 +594,10 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
       />
       <Loading loading={loading} error={error}>
         {!nodes?.length ? (
-          <Note>No node has joined yet.</Note>
+          <>
+            <Note>No node has joined yet. Its meters and runs show here.</Note>
+            <AddAction label="Add node" dialog={(close) => <AddNodeDialog onClose={close} />} />
+          </>
         ) : (
           <ul className="divide-y divide-bd">
             {nodes.map((n) => {
@@ -646,7 +691,10 @@ function AccountsCard({
       />
       <Loading loading={loading} error={error}>
         {!accounts?.length ? (
-          <Note>No provider account yet.</Note>
+          <>
+            <Note>No provider account yet. Its 5-hour usage window shows here.</Note>
+            <AddAction label="Add account" dialog={(close) => <AddAccountDialog onClose={close} />} />
+          </>
         ) : (
           <ul className="flex flex-col gap-2.5 px-4 py-3">
             {[...accounts]

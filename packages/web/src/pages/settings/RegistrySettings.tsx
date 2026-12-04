@@ -121,6 +121,7 @@ export function RegistrySettings({
         onEdit={editing.edit}
         onUndo={editing.undo}
         errors={editing.fieldErrors}
+        saving={editing.saving}
         hints={{ 'registry.kind': KIND_HINT[kind] }}
         inheritHref={inheritHref}
       />

@@ -4674,6 +4674,41 @@ test('settings security: Danger zone — allow_all with its own warning, on with
   expect(w.problems).toEqual([]);
 });
 
+test('project settings danger zone: a globally-on switch shows as inherited, its project toggle disabled (VM-621)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const on = await page.request.post(`${base()}/api/v1/config/danger`, {
+    data: { switch: 'allow_approvals', on: true, password: 'e2e-owner-password', revert_after_minutes: 60 },
+  });
+  expect(on.ok(), 'turn allow_approvals on globally').toBe(true);
+  try {
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    const card = page.locator('section').filter({ hasText: 'Danger zone (this project)' });
+    await expect(card).toContainText('1 on globally');
+    await expect(card).not.toContainText('1 switch on');
+    const row = card.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+    await expect(row).toContainText(/on globally · (1 h 0|59) min left/);
+    await expect(row.getByTestId('danger-inherited')).toContainText('On for all projects');
+    await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeDisabled();
+    await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeChecked();
+    // The other switches stay usable in the project.
+    await expect(card.getByRole('switch', { name: 'Controllers may do everything' })).toBeEnabled();
+    await check(page, w, info, 'project-danger-inherited');
+    // The link leads to where it can be turned off: the global card shows it as its own.
+    await row.getByRole('link', { name: 'Settings › Security' }).click();
+    await expect(page).toHaveURL(/\/settings\?section=security/);
+    await settle(page);
+    const global = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+    await expect(global).toContainText(/on · (1 h 0|59) min left/);
+    await expect(global.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeEnabled();
+  } finally {
+    await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'allow_approvals', on: false } });
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('settings security: danger mode — its own warning, duration and host, the banner and chat strip with Stop now (VM-471)', async ({
   page,
 }, info) => {
@@ -5266,6 +5301,62 @@ test('inbox: "Tap an option" only on items with option buttons — not health or
       await check(page, w, info, `inbox-tap-option-${name}-${theme}`);
     }
   }
+});
+
+test('dashboard empty states: Add node / Add account in the empty cards, Live runs names the first blocker (VM-409)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // An empty master as the dashboard sees it: no node, no account, no run (the seeded scheduler is off).
+  const empty = (re: RegExp) =>
+    page.route(re, async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      await r.fulfill({ json: { items: [], next_cursor: null } });
+    });
+  const NODES = /\/api\/v1\/nodes(\?.*)?$/;
+  const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
+  await empty(NODES);
+  await empty(ACCOUNTS);
+  await empty(/\/api\/v1\/runs\?limit=50$/);
+  const card = (title: string) =>
+    page
+      .getByRole('heading', { name: title, exact: true })
+      .filter({ visible: true })
+      .locator('xpath=ancestor::section[1]');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await expect(card('Live runs')).toContainText('Nothing running: no node has joined yet.');
+    await expect(card('Live runs')).not.toContainText('The scheduler starts runs');
+    await expect(card('Nodes')).toContainText('No node has joined yet.');
+    await expect(card('Nodes').getByRole('button', { name: 'Add node' })).toBeVisible();
+    await expect(card('Accounts · 5 h window').getByRole('button', { name: 'Add account' })).toBeVisible();
+    await check(page, w, info, `dashboard-empty-${theme}`);
+  }
+  // The actions open their dialogs right on the dashboard.
+  await card('Nodes').getByRole('button', { name: 'Add node' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add node' })).toBeVisible();
+  await check(page, w, info, 'dashboard-empty-add-node');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await card('Accounts · 5 h window').getByRole('button', { name: 'Add account' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check(page, w, info, 'dashboard-empty-add-account');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // With a node the next blocker is the account; with both, the scheduler that is off.
+  await page.unroute(NODES);
+  await page.reload();
+  await settle(page);
+  await expect(card('Live runs')).toContainText('Nothing running: no provider account yet.');
+  await page.unroute(ACCOUNTS);
+  await page.reload();
+  await settle(page);
+  await expect(card('Live runs')).toContainText('Nothing running: the scheduler is off.');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  expect(w.problems).toEqual([]);
 });
 
 test('limited accounts are red on the Dashboard accounts card and the Accounts page (VM-377)', async ({
@@ -6665,6 +6756,11 @@ test('settings: the Daily budget switch turns on with a USD amount, saves, and o
       .toBe(v);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await saved(10);
+  // The form's post-save state (VM-650): the controls stay disabled until the refetched document lands and the switch
+  // never flips back to the old value in between, so the next click turns it off.
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('button', { name: /^Sav(e|ing)/ })).toHaveCount(0);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await page.getByRole('button', { name: 'Save', exact: true }).click();

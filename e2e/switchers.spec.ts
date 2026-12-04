@@ -143,6 +143,58 @@ test('switchers: board settings, new task and task drawer pause point (VM-249)',
   await check(page, info, 'pause-point');
 });
 
+test('board settings fit the viewport above the tab bar and below the sticky head, also scrolled (VM-615)', async ({
+  page,
+}, info) => {
+  await page.goto(`${base()}/projects/shop/board`);
+  await settle(page);
+  if (info.project.name === 'phone') await page.getByRole('button', { name: /^Filters/ }).click();
+  await page.getByRole('button', { name: 'Board', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Board settings' });
+  await expect(dialog).toBeVisible();
+  const fits = async (shot: string, whole = true) => {
+    const r = await page.evaluate(() => {
+      const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
+      const d = box(document.querySelector('[role="dialog"][aria-label="Board settings"]'))!;
+      const head = box(document.querySelector('[data-testid="project-head"]'));
+      const nav = [...document.querySelectorAll('nav[aria-label="Main"]')].find(
+        (n) => getComputedStyle(n).position === 'fixed' && (n as HTMLElement).checkVisibility(),
+      );
+      return {
+        top: d.top,
+        bottom: d.bottom,
+        right: d.right,
+        left: d.left,
+        headBottom: head?.bottom ?? 0,
+        navTop: nav ? nav.getBoundingClientRect().top : window.innerHeight,
+        vw: window.innerWidth,
+      };
+    });
+    expect(r.top, `${shot}: top below the sticky project head`).toBeGreaterThanOrEqual(r.headBottom);
+    expect(r.bottom, `${shot}: bottom above the tab bar / screen bottom`).toBeLessThanOrEqual(r.navTop);
+    expect(r.left).toBeGreaterThanOrEqual(0);
+    expect(r.right).toBeLessThanOrEqual(r.vw);
+    // The last line is not cut off: the whole sheet content is visible (no inner scroll needed at this size).
+    if (whole) await expect(dialog.getByText('or with its ⋮ menu.')).toBeInViewport({ ratio: 1 });
+    const dir = join(SHOTS, 'switchers', info.project.name);
+    mkdirSync(dir, { recursive: true });
+    await page.screenshot({ path: join(dir, `${shot}.png`) });
+  };
+  await fits('board-settings-fit');
+  // Scroll the page as far as it goes: the settings stay where they are and never slide over the sticky head.
+  await page.locator('#main').evaluate((m) => m.scrollTo(0, m.scrollHeight));
+  await settle(page);
+  await expect(dialog).toBeVisible();
+  await fits('board-settings-fit-scrolled');
+  if (info.project.name !== 'phone') return;
+  // A short phone screen with the page at the top (the scheduler banner pushes the head down): the sheet is capped to
+  // the room between the head and the tab bar and scrolls inside.
+  await page.locator('#main').evaluate((m) => m.scrollTo(0, 0));
+  await page.setViewportSize({ width: 390, height: 520 });
+  await settle(page);
+  await fits('board-settings-fit-short', false);
+});
+
 test('switchers: new chat, add repo, MCP server, memory entry (VM-249)', async ({ page }, info) => {
   await page.goto(`${base()}/projects/shop/chats`);
   await settle(page);

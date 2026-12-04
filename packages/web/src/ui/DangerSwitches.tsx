@@ -2,10 +2,14 @@
  * Danger switches card (decision 51, tasks 319, 70, 326, VM-264): turn `controllers.allow_approvals` /
  * `allow_security_changes` / `allow_all` on (re-entered owner password, auto-revert 1 h / 8 h / until off) or off, in the global
  * layer or a project's. The state comes from the layer's effective config; the shell's red banner shows active ones.
+ * In a project's card a switch that is on only in the global layer is marked "on globally" (task VM-621): its project
+ * toggle cannot turn it off (off only removes the project's own override), so it is disabled with the way to turn it
+ * off — Settings › Security or the banner.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Button, Dialog, Toggle } from '../pages/controls.js';
 import { Card, CardHeader } from './kit.js';
@@ -67,10 +71,45 @@ export function switchState(
   key: SwitchKey,
   now = Date.now(),
 ): { on: boolean; until: string | null } {
-  const c = (doc?.effective as { controllers?: Record<string, unknown> } | undefined)?.controllers ?? {};
+  return stateIn(doc?.effective, key, now);
+}
+
+function stateIn(config: unknown, key: SwitchKey, now: number): { on: boolean; until: string | null } {
+  const c = (config as { controllers?: Record<string, unknown> } | undefined)?.controllers ?? {};
   const until = (c[`${key}_until`] as string | null | undefined) ?? null;
   const on = c[key] === true && (until === null || Date.parse(until) > now);
   return { on, until };
+}
+
+/**
+ * A switch's state as a layer's card shows it (task VM-621): `inherited` = on in the effective config but not in this
+ * project layer's own overrides (`doc.data`), i.e. on from the global layer. Always false in the global card.
+ */
+export function layerSwitchState(
+  doc: ConfigDocument | undefined,
+  key: SwitchKey,
+  projectId: string | undefined,
+  now = Date.now(),
+): { on: boolean; until: string | null; inherited: boolean } {
+  const st = switchState(doc, key, now);
+  const inherited = !!projectId && st.on && !stateIn(doc?.data, key, now).on;
+  return { ...st, inherited };
+}
+
+/** The card header's count: the layer's own switches, then the ones on globally ("1 switch on · 1 on globally"). */
+export function switchCount(doc: ConfigDocument | undefined, projectId: string | undefined, now = Date.now()): string {
+  const states = switchesOf(projectId).map((s) => layerSwitchState(doc, s.key, projectId, now));
+  const own = states.filter((st) => st.on && !st.inherited).length;
+  const inherited = states.filter((st) => st.inherited).length;
+  return [own ? `${own} switch${own === 1 ? '' : 'es'} on` : '', inherited ? `${inherited} on globally` : '']
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** "on globally · 52 min left" for a switch inherited from the global layer. */
+function timeLabel(st: { until: string | null; inherited: boolean }): string {
+  const label = onLabel(st.until);
+  return st.inherited ? label.replace(/^on/, 'on globally') : label;
 }
 
 export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undefined; projectId?: string }) {
@@ -97,20 +136,29 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
       <CardHeader
         title={projectId ? 'Danger zone (this project)' : 'Danger zone (all projects)'}
         right={(() => {
-          const on = switchesOf(projectId).filter((s) => switchState(doc, s.key).on).length;
-          return on ? <span className="text-red">{`${on} switch${on === 1 ? '' : 'es'} on`}</span> : undefined;
+          const count = switchCount(doc, projectId);
+          return count ? <span className="text-red">{count}</span> : undefined;
         })()}
       />
       <p className="px-4 pt-3 text-[13px] text-red">{danger.data?.warning ?? ''}</p>
       <ul className="divide-y divide-bd">
         {switchesOf(projectId).map((s) => {
-          const st = switchState(doc, s.key);
+          const st = layerSwitchState(doc, s.key, projectId);
           return (
             <li key={s.key} className="flex items-center gap-3 px-4 py-3">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-semibold">{s.label}</span>
                 <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx3">{`controllers.${s.key}`}</span>
                 <span className="text-[12px] text-tx3">{s.hint}</span>
+                {st.inherited ? (
+                  <span data-testid="danger-inherited" className="text-[12px] text-tx2">
+                    On for all projects — turn it off in{' '}
+                    <Link to="/settings?section=security" className="text-blue hover:underline">
+                      Settings › Security
+                    </Link>{' '}
+                    or with the banner's Turn off.
+                  </span>
+                ) : null}
                 {/* Phones: the remaining time on a line of its own, never over the key (task VM-407). */}
                 {st.on ? (
                   <span
@@ -118,7 +166,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
                     className="font-mono text-[12px] text-red md:hidden"
                     title={st.until ? new Date(st.until).toLocaleString() : undefined}
                   >
-                    {onLabel(st.until)}
+                    {timeLabel(st)}
                   </span>
                 ) : null}
               </span>
@@ -128,7 +176,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
                   className="shrink-0 font-mono text-[12px] text-red max-md:hidden"
                   title={st.until ? new Date(st.until).toLocaleString() : undefined}
                 >
-                  {onLabel(st.until)}
+                  {timeLabel(st)}
                 </span>
               ) : null}
               {/* Off → on asks for the password (dialog); on → off is immediate. */}
@@ -136,7 +184,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
                 danger
                 on={st.on}
                 label={s.label}
-                disabled={toggle.isPending}
+                disabled={toggle.isPending || st.inherited}
                 onChange={(on) => (on ? setTurningOn(s.key) : toggle.mutate({ switch: s.key, on: false }))}
               />
             </li>

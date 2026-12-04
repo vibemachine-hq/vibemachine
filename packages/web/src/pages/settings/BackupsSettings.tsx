@@ -150,6 +150,7 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
             onEdit={editing.edit}
             onUndo={editing.undo}
             errors={editing.fieldErrors}
+            saving={editing.saving}
           />
         </Card>
       ) : null}

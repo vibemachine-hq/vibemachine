@@ -266,6 +266,7 @@ export function SettingsGroups({
                   onEdit={editing.edit}
                   onUndo={editing.undo}
                   errors={editing.fieldErrors}
+                  saving={editing.saving}
                   hints={hints}
                 />
               ) : null}

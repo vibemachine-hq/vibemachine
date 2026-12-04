@@ -30,6 +30,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -42,6 +43,7 @@ import { ago, plural } from '../../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Segmented, Tag } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
@@ -563,9 +565,39 @@ function Toolbar({
   );
 }
 
+/**
+ * On phones the Board settings are a sheet fixed right above the bottom tab bar (task VM-615): an absolute popover
+ * under the button ran past the screen bottom over the tab bar, and scrolling to it slid it over the sticky project
+ * head. Fixed, it stays put while `#main` scrolls; its height is capped to the room between the sticky project head
+ * (or the top of `#main` outside a project) and the tab bar — measured when it opens and on resize, since the head
+ * only moves up from there — and it scrolls inside when that is not enough.
+ */
+const SHEET_GAP_PX = 8;
+
+function usePhoneSheetStyle(on: boolean): CSSProperties | undefined {
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    if (!on) return;
+    const measure = () => {
+      const above = document.querySelector('[data-testid="project-head"]') ?? document.getElementById('main');
+      setTop(above ? Math.max(0, above.getBoundingClientRect()[above.id === 'main' ? 'top' : 'bottom']) : 0);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [on]);
+  if (!on) return undefined;
+  return {
+    bottom: `calc(${TAB_BAR_PX + SHEET_GAP_PX}px + env(safe-area-inset-bottom))`,
+    maxHeight: `calc(100dvh - ${Math.ceil(top) + TAB_BAR_PX + 2 * SHEET_GAP_PX}px - env(safe-area-inset-bottom))`,
+  };
+}
+
 /** Board settings popover: column set (Simple / Classic), card density, expand collapsed columns. */
 function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
   const [open, setOpen] = useState(false);
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const sheet = usePhoneSheetStyle(isPhone && open);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -597,7 +629,10 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
         <div
           role="dialog"
           aria-label="Board settings"
-          className="absolute right-0 z-30 mt-1 flex w-72 flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl"
+          style={sheet}
+          className={`z-30 flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
+            isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute right-0 mt-1 w-72'
+          }`}
         >
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Columns</span>
