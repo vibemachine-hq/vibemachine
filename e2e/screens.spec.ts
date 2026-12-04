@@ -11289,3 +11289,57 @@ test('run page cosmetics round 2: phone tabs span the cards, Log one column and 
   await settle(page);
   await check(page, w, info, 'vm623-run-transcript');
 });
+
+test('chats cosmetics: New chat controls in one style, empty and not-found states without a double frame, back link (VM-709)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const style = (l: ReturnType<Page['locator']>) =>
+    l.evaluate((e) => {
+      const s = getComputedStyle(e);
+      return { bg: s.backgroundColor, font: s.fontFamily, h: Math.round(e.getBoundingClientRect().height) };
+    });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/chats`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    if (!phone) {
+      // No chat picked: one dashed frame, not inside another card.
+      const empty = page.getByRole('heading', { name: 'Pick a chat or start a new one' }).locator('xpath=..');
+      await expect(empty).toBeVisible();
+      expect(await empty.locator('xpath=ancestor::section').count()).toBe(0);
+    }
+    await check(page, w, info, `vm709-chats-${theme}`);
+
+    // New chat: Model, Effort and Node share one surface, height and font.
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const model = await style(dialog.getByRole('combobox', { name: 'Model' }));
+    const effort = await style(dialog.locator('label', { hasText: 'Effort' }).locator('select'));
+    const node = await style(dialog.locator('label', { hasText: 'Node' }).locator('select'));
+    expect(effort).toEqual(model);
+    expect(node).toEqual(model);
+    await check(page, w, info, `vm709-new-chat-${theme}`);
+    await page.keyboard.press('Escape');
+
+    // A stale chat id: one frame and the way back.
+    await page.goto(`${base()}/projects/shop/chats/01JNOSUCHCHAT0000000000000`);
+    await settle(page);
+    const missing = page.getByRole('heading', { name: 'Chat not found' }).locator('xpath=..');
+    await expect(missing).toBeVisible();
+    expect(await missing.locator('xpath=ancestor::section').count()).toBe(0);
+    if (phone) {
+      // The same back link as Memory: chevron 16 px, 40 px tall.
+      const back = page.locator('a', { hasText: /^Chats$/, has: page.locator('svg') }).filter({ visible: true });
+      await expect(back).toBeVisible();
+      expect(Math.round((await back.boundingBox())!.height)).toBe(40);
+      expect(Math.round((await back.locator('svg').boundingBox())!.width)).toBe(16);
+      await expect(back.locator('svg')).toHaveClass(/lucide-chevron-left/);
+    }
+    await check(page, w, info, `vm709-chat-not-found-${theme}`);
+  }
+});
