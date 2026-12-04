@@ -11771,6 +11771,80 @@ test('dashboard shows node problems: live runs on an unreachable node warn, a no
   expect(w.problems).toEqual([]);
 });
 
+test("board live mark, runs rows and project header say when a live run's node is unreachable (VM-683)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  // pi5-master is unreachable, last seen 7 min ago; the seeded live lane run of sync-music is still on it.
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const items = body.items.map((n) => {
+      const fresh = freshNode(n);
+      const hb = fresh.last_heartbeat as Record<string, unknown> | null;
+      return {
+        ...fresh,
+        status: 'unreachable',
+        last_heartbeat: hb ? { ...hb, at: new Date(Date.now() - 7 * 60_000).toISOString() } : hb,
+      };
+    });
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  const music = await api<Item>(page, '/projects/sync-music');
+  type R = Item & { mode: string; task_ids: string[]; lane_id: string | null };
+  const runs = (await api<{ items: R[] }>(page, `/runs?project=${music.id}&limit=100`)).items;
+  const live = runs.find((r) => r.status === 'running' && r.lane_id && r.task_ids.length)!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
+  const task = await api<{ key: string; title: string }>(page, `/tasks/${live.task_ids[0]}`);
+  const short = live.id.slice(-8).toLowerCase();
+  const color = (v: string) =>
+    page.evaluate((value) => {
+      const probe = document.createElement('span');
+      probe.style.color = value;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, v);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await settle(page);
+    if (phone) await page.getByRole('tab', { name: /^In progress/ }).click();
+    // Board: no accent border, the live mark red with "offline", the header line names the node.
+    const card = page.locator('article[data-live="node-down"]').filter({ visible: true }).filter({ hasText: task.key });
+    await expect(card).toHaveCount(1);
+    await expect(card).not.toHaveCSS('border-top-color', await color('var(--ac)'));
+    const mark = card.getByTestId('live-run');
+    await expect(mark).toContainText(`node offline · ${live.mode} run ${short}`);
+    await expect(mark).toHaveCSS('color', await color('var(--red)'));
+    const header = page.getByTestId('project-node-down');
+    await expect(header).toBeVisible();
+    await expect(header).toContainText('node pi5-master unreachable · last seen 7 min ago');
+    await expect(header).toHaveCSS('color', await color('var(--red)'));
+    await check(page, w, info, `board683-node-down-${theme}`);
+    // Runs tab: the live run's row (a card on phones) has a red "node offline" pill.
+    await page.goto(`${base()}/projects/sync-music/runs`);
+    await settle(page);
+    const pill = page
+      .locator(phone ? 'li' : 'tr', { hasText: short })
+      .filter({ visible: true })
+      .first()
+      .getByTestId('run-node-down');
+    await expect(pill).toContainText('node offline');
+    await expect(pill.locator('[title]').first()).toHaveAttribute(
+      'title',
+      /node pi5-master unreachable · last seen 7 min ago/,
+    );
+    await check(page, w, info, `runs683-node-down-${theme}`);
+  }
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
+  expect(w.problems).toEqual([]);
+});
+
 test('run page cosmetics round 2: phone tabs span the cards, Log one column and 1 CPU, Skills mono (VM-623)', async ({
   page,
 }, info) => {

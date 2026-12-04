@@ -63,7 +63,7 @@ describe('runs on an unreachable node (VM-683)', () => {
     ).values();
     expect(live!.down).toBe(down);
     const html = render(<LiveMark live={live!} />);
-    expect(html).toContain(`test ${shortRun(live!.run.id)} · pi5-master offline`);
+    expect(html).toContain(`node offline · test ${shortRun(live!.run.id)}`);
     expect(html).toContain('text-red');
     expect(html).toContain('data-node-down');
     expect(html).not.toContain('animate-pulse');

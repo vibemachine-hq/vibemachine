@@ -1246,7 +1246,10 @@ export function LiveMark({ live }: { live: LiveRun }) {
         className={`size-1.5 shrink-0 rounded-full ${down ? 'bg-tx3' : 'animate-pulse bg-ac'}`}
         aria-hidden="true"
       />
-      <span className="min-w-0 truncate">{`${run.mode} ${shortRun(run.id)} · ${node}${down ? ' offline' : ''}`}</span>
+      {/* The warning first (its node is named in the tooltip and the header): a narrow card cuts the end of the line. */}
+      <span className="min-w-0 truncate">
+        {down ? `node offline · ${run.mode} ${shortRun(run.id)}` : `${run.mode} ${shortRun(run.id)} · ${node}`}
+      </span>
     </span>
   );
 }
