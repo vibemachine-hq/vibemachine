@@ -13036,3 +13036,43 @@ test('automations execution log: the whole failure reason is shown, wrapped, and
   }
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
+
+test('accounts: a provider window at 100 % shows limited until its reset, not the stored +1 h (VM-738)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const weekly = new Date(Date.now() + 2 * 86_400_000);
+  weekly.setMinutes(0, 0, 0);
+  const hour = new Date(Date.now() + 3_600_000).toISOString();
+  // The owner's case: limited until +1 h stored, the weekly window used up until days later.
+  await page.route(/\/api\/v1\/accounts(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    for (const a of body.items) {
+      if (a.name !== 'claude-max') continue;
+      a.state = 'limited';
+      a.limited_until = hour;
+      a.provider_limits = {
+        updated_at: new Date().toISOString(),
+        windows: [
+          { name: 'five_hour', utilization: 0, resets_at: hour, status: 'allowed', window_minutes: null },
+          {
+            name: 'seven_day',
+            utilization: 1,
+            resets_at: weekly.toISOString(),
+            status: 'rejected',
+            window_minutes: null,
+          },
+        ],
+      };
+    }
+    return r.fulfill({ response: res, json: body });
+  });
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  const time = weekly.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const day = weekly.toLocaleDateString('en-GB', { weekday: 'short' });
+  await expect(page.getByText(`until ${day} ${time}`).filter({ visible: true }).first()).toBeVisible();
+  await check(page, w, info, 'accounts-limited-provider-window');
+});
