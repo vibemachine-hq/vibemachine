@@ -14291,3 +14291,30 @@ test('command palette: action icons are neutral, dialog actions hinted "dialog" 
     await page.keyboard.press('Escape');
   }
 });
+
+test('wide screens: one 1240 px page column on every page at 1920 (VM-386)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'a desktop-width check');
+  const w = watch(page);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const edges: Record<string, { x: number; width: number }> = {};
+  for (const [name, path] of [
+    ['activity', '/activity'],
+    ['global-controller', '/controller'],
+    ['dashboard', '/'],
+    ['search', '/search?q=cart'],
+    ['board', '/projects/shop/board'],
+    ['project-controller', '/projects/shop/controller'],
+  ] as const) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const column = page.locator('main [class*="max-w-[1240px]"]').filter({ visible: true }).first();
+    await expect(column, `${name}: page column`).toBeVisible();
+    const box = (await column.boundingBox())!;
+    edges[name] = { x: Math.round(box.x), width: Math.round(box.width) };
+    await check(page, w, info, `vm386-wide-${name}`);
+  }
+  for (const [name, e] of Object.entries(edges)) {
+    expect(e.width, `${name}: column width`).toBe(1240);
+    expect(e.x, `${name}: column left edge`).toBe(edges.dashboard!.x);
+  }
+});

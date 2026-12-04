@@ -33,7 +33,8 @@ export function ControllerPage() {
   // Its internal project (task VM-613): earlier sessions load from it while there is no current session to learn it from.
   const internal = useAllProjects().data?.find((p) => p.internal)?.id;
   return (
-    <div className="flex flex-col gap-3">
+    // The page column of every page (DESIGN §3, VM-386): the same 1240 px as the project controller.
+    <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-3">
       <ControllerChat
         draftKey="controller:global"
         queryKey={['controller', 'global']}

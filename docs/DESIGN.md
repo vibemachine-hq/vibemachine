@@ -65,6 +65,13 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 - **Project page**: header (name, status pill, meta in mono, Pause, "Run now ▾" split button with mode choice) +
   tab bar: Controller (default) · Board · Milestones · Runs (live count) · Chats · Memory · Repos · Settings.
   Active tab = 2 px orange underline.
+- **Wide screens** (task VM-386): every page's content is one centred column of at most **1240 px** (`mx-auto
+  max-w-[1240px]`) — work surfaces (Board, Lanes, Runs, Activity, Usage, tables) and reading pages (Inbox, Search,
+  Settings, the global and project controllers) alike, so the content edges never jump between pages. Inside the
+  column, prose keeps a readable measure of its own (transcript messages and chat summaries at most 72ch); the
+  project tab-bar divider ends at the column edges. Below 1240 px plus the sidebar and padding the column simply
+  fills the main area (1280/390 layouts unchanged). Full-height tools (Workbench, Chats, run transcript) follow their
+  own layout.
 - Everything is reachable by URL (`/projects/:slug/board?task=SM-312`), drawers included.
 - Live data via WS `/events`; new items fade in, never reorder under the cursor.
 

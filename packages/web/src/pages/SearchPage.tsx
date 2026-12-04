@@ -328,7 +328,7 @@ export function SearchPage() {
   const fileProject = project ? projectMap.get(project) : undefined;
 
   return (
-    <div className="mx-auto flex max-w-[960px] min-w-0 flex-col gap-3">
+    <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <form role="search" onSubmit={submit} className="flex min-w-0 flex-col gap-1">
         <div className="relative min-w-0">
           <Search size={18} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-tx3" />

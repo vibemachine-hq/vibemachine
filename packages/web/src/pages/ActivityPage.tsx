@@ -426,7 +426,7 @@ export function ActivityPage() {
   const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11 max-md:flex-1';
 
   return (
-    <div className="mx-auto flex max-w-[1100px] min-w-0 flex-col gap-3">
+    <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center">
         <div className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-0.5" role="group" aria-label="Type">
           {ACTIVITY_GROUPS.map((g) => (
