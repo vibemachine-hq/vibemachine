@@ -1394,6 +1394,35 @@ test('slash commands in a manual chat: /model says the chat keeps its model, /st
   await check(page, w, info, 'chat-slash-manual');
 });
 
+test('slash menu: an unavailable command shows its reason as visible text, also on phones (VM-419)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await page.getByRole('textbox', { name: 'Message' }).fill('/');
+    const fresh = page.getByTestId('slash-menu').getByRole('option').filter({ hasText: '/fresh' });
+    await expect(fresh).toHaveAttribute('aria-disabled', 'true');
+    const reason = fresh.locator('[data-slash-reason]');
+    await expect(reason).toBeVisible();
+    await expect(reason).toHaveText('unavailable: a chat has no Fresh context — start a new chat');
+    // Not clipped: the whole reason fits inside its row (no ellipsis, no overflow).
+    const clipped = await reason.evaluate((el) => {
+      const row = el.closest('[role="option"]')!.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      return el.scrollWidth > el.clientWidth + 1 || r.right > row.right + 1 || r.bottom > row.bottom + 1;
+    });
+    expect(clipped, `${theme}: reason clipped`).toBe(false);
+    await check(page, w, info, `slash-menu-unavailable-${theme}`);
+  }
+});
+
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/controller`);

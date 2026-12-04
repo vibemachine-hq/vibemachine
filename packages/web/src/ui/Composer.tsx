@@ -324,7 +324,7 @@ export function SlashMenu({
           role="option"
           aria-selected={i === active}
           aria-disabled={c.unavailable ? true : undefined}
-          title={c.unavailable ? `Unavailable: ${c.unavailable}` : c.description}
+          title={c.description}
           onMouseDown={(e) => e.preventDefault()}
           onMouseEnter={() => onHover(i)}
           onClick={() => onPick(c)}
@@ -332,8 +332,15 @@ export function SlashMenu({
         >
           <span className="shrink-0 font-mono text-[12px] text-tx">{`/${c.name}`}</span>
           {c.args ? <span className="shrink-0 font-mono text-[11px] text-tx3 max-md:hidden">{c.args}</span> : null}
-          <span className="min-w-0 flex-1 truncate text-tx2">
-            {c.unavailable ? `${c.description} — ${c.unavailable}` : c.description}
+          {/* The reason an unavailable command cannot run stays visible (VM-419): its own span after the description
+              that wraps to a second line when the row is too narrow, never cut off by the description's ellipsis. */}
+          <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+            <span className="max-w-full min-w-0 truncate text-tx2">{c.description}</span>
+            {c.unavailable ? (
+              <span data-slash-reason className="min-w-0 break-words text-tx">
+                {`unavailable: ${c.unavailable}`}
+              </span>
+            ) : null}
           </span>
           {c.source === 'agent' ? (
             <span className="shrink-0 rounded border border-bd px-1 font-mono text-[10px] text-tx3">agent</span>

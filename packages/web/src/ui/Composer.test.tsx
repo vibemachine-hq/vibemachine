@@ -159,7 +159,10 @@ describe('Composer slash commands (task VM-80)', () => {
     expect(out.match(/role="option"/g)).toHaveLength(4);
     expect(out).toContain('/model');
     expect(out).toContain('[model]');
-    expect(out).toContain('Fresh context — no session yet');
+    // The reason is its own visible span after the description, outside the truncating one (VM-419).
+    expect(out).toMatch(
+      /<span class="[^"]*truncate[^"]*">Fresh context<\/span><span data-slash-reason[^>]*>unavailable: no session yet</,
+    );
     expect(out).toContain('aria-disabled="true"');
     expect(out).toContain('>agent<');
   });
