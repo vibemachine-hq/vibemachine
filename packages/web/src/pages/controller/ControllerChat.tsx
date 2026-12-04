@@ -70,6 +70,11 @@ export interface ControllerChatProps {
    */
   refreshConfig?: RefreshConfig | undefined;
   /**
+   * The model the next session starts with (the effective `controller.*` config, VM-708): the composer shows it as its
+   * model · effort chip while there is no session yet.
+   */
+  nextModel?: NextModel | undefined;
+  /**
    * Compact in place (task VM-79, `POST …/compact`): the provider's `/compact [instructions]` goes into the same
    * session; `/compact` typed in the composer goes here too.
    */
@@ -136,6 +141,7 @@ export function ControllerChat({
   loadPending,
   refresh,
   refreshConfig,
+  nextModel,
   compact,
   end,
   headerExtra,
@@ -464,7 +470,10 @@ export function ControllerChat({
             controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
             filters and actions out, and a running step comes right after the state so it stays in view. */}
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
-            <span className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : ''}`}>
+            {/* Without a session the hint is the only explanation: the scope gives way on narrow cards (VM-708). */}
+            <span
+              className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : 'hidden @xl:inline'}`}
+            >
               {scope}
             </span>
             {run ? (
@@ -501,7 +510,7 @@ export function ControllerChat({
                 {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
               </>
             ) : (
-              <span className="min-w-0 truncate text-tx3">{hint}</span>
+              <span className="min-w-0 text-tx3 @xl:truncate">{hint}</span>
             )}
             {doRefresh.isPending ? <LiveStep label="Writing summary…" elapsed={refreshingFor} /> : null}
           </div>
@@ -655,7 +664,8 @@ export function ControllerChat({
               toolbarIn={toolbarIn}
             />
           ) : refreshedFrom && history ? null : (
-            <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
+            // Short inline code (a CLI line) never breaks inside a flag (VM-708).
+            <div className="px-4 py-6 text-[13px] text-tx2 [&_code]:whitespace-nowrap">{intro}</div>
           )}
           {/* Fresh context (task VM-77): the summary is written before the session ends; show that it is under way. */}
           {doRefresh.isPending && refreshStarted ? (
@@ -707,6 +717,13 @@ export function ControllerChat({
                   {run.effort ? <span className="max-md:hidden">{` · ${run.effort}`}</span> : null}
                 </ComposerChip>
               </>
+            ) : nextModel && !closed ? (
+              <ComposerChip
+                title={`The first message starts a ${nextModel.provider} session on ${nextModel.model}${nextModel.effort ? ` · effort ${nextModel.effort}` : ''} (Settings → Controller)`}
+              >
+                {nextModel.model}
+                {nextModel.effort ? <span className="max-md:hidden">{` · ${nextModel.effort}`}</span> : null}
+              </ComposerChip>
             ) : null
           }
           error={say.error ? errorMessage(say.error) : doCompact.error ? errorMessage(doCompact.error) : null}
@@ -754,6 +771,25 @@ export function refreshAfter(doc: { effective?: unknown } | undefined): RefreshC
     ...(typeof c.refresh_after === 'number' && c.refresh_after > 0 ? { refresh_after: c.refresh_after } : {}),
     refresh_after_tokens:
       typeof c.refresh_after_tokens === 'number' && c.refresh_after_tokens > 0 ? c.refresh_after_tokens : null,
+  };
+}
+
+/** The controller model of the next session (VM-708). */
+export interface NextModel {
+  provider: string;
+  model: string;
+  effort: string | null;
+}
+
+/** The controller's provider, model and effort in an effective config document (VM-708). */
+export function controllerModel(doc: { effective?: unknown } | undefined): NextModel | undefined {
+  const c = (doc?.effective as { controller?: { provider?: unknown; model?: unknown; effort?: unknown } } | undefined)
+    ?.controller;
+  if (!c || typeof c.model !== 'string' || !c.model) return undefined;
+  return {
+    provider: typeof c.provider === 'string' ? c.provider : '',
+    model: c.model,
+    effort: typeof c.effort === 'string' && c.effort ? c.effort : null,
   };
 }
 

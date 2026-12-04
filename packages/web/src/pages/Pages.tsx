@@ -10,7 +10,7 @@ import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Sh
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
-import { ControllerChat, refreshAfter } from './controller/ControllerChat.js';
+import { ControllerChat, controllerModel, refreshAfter } from './controller/ControllerChat.js';
 import { GlobalSettings } from './settings/GlobalSettings.js';
 import { useAllProjects } from '../ui/projects.js';
 
@@ -47,6 +47,7 @@ export function ControllerPage() {
           (await api.ops.compactGlobalController({ body: instructions ? { instructions } : {} })) as Run
         }
         refreshConfig={refreshAfter(config.data)}
+        nextModel={controllerModel(config.data)}
         scope="controller:global"
         confirmActor="controller:global"
         projectId={internal}

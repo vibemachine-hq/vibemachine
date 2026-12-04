@@ -25,6 +25,8 @@ describe('transcript view (task 65)', () => {
     expect(html).not.toContain('the secret word is pineapple'); // collapsed
     expect(html).toContain('pineapple');
     expect(html).toContain('turn finished');
+    // The finished turn's time is HH:mm:ss like the message lines (VM-708).
+    expect(html).toMatch(/turn finished<\/span>(?:<\/span>)?<span[^>]*>\d\d:\d\d:\d\d</);
     expect(html).toContain('claude-haiku-5-5');
     // The summary counts match the filter chips (the finished turn counts as a message, task 342).
     expect(html).toMatch(/2 msg · 1 tool</);

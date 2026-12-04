@@ -28,7 +28,7 @@ import { MemoryPage } from './memory/MemoryPage.js';
 import { ReposPage, reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
-import { ControllerChat, refreshAfter } from './controller/ControllerChat.js';
+import { ControllerChat, controllerModel, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
 import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
@@ -675,6 +675,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
         })) as Run
       }
       refreshConfig={refreshAfter(config.data)}
+      nextModel={controllerModel(config.data)}
       scope={`controller:${project.slug}`}
       confirmActor={`controller:${project.id}`}
       history

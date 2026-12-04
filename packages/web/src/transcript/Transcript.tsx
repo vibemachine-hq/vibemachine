@@ -698,8 +698,9 @@ function BlockRow({
         <div className="flex flex-col gap-1.5 border-t border-bd pt-2">
           <p className="flex items-center gap-2 text-[12px] text-tx2">
             <Pill tone={block.ok ? 'green' : 'red'}>{block.ok ? 'turn finished' : 'turn failed'}</Pill>
+            {/* HH:mm:ss like the message lines (DESIGN §4 TranscriptMessage, VM-708). */}
             <span className="font-mono text-tx3" title={fullTime(block.at)}>
-              {clock(block.at)}
+              {messageTime(block.at)}
             </span>
           </p>
           {block.summary ? <Markdown text={block.summary} className="max-w-[72ch] px-1 text-[13px]" /> : null}

@@ -890,6 +890,33 @@ test('controller chat works on a paused project (VM-160)', async ({ page }, info
   expect(w.problems).toEqual([]);
 });
 
+test('controller before and after the first message: model chip, readable status line, HH:mm:ss turn time (VM-708)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    // Before: no session yet on sync-music.
+    await page.goto(`${base()}/projects/sync-music/controller`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const bar = page.getByTestId('chat-status-bar');
+    const hint = bar.locator('span.text-tx3', { hasText: 'Your first message starts the session.' });
+    await expect(hint).toBeVisible();
+    expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}: hint cut`).toBe(true);
+    await expect(page.getByTestId('composer-box')).toContainText(/claude-|gpt-/);
+    const code = page.locator('#main code').filter({ hasText: 'vibem controller say' });
+    expect(await code.evaluate((el) => el.getClientRects().length), `${theme}: inline code breaks`).toBe(1);
+    await check(page, w, info, `controller-first-message-${theme}`);
+    // After: the global controller's finished turn shows HH:mm:ss like its messages.
+    await page.goto(`${base()}/controller`);
+    await settle(page);
+    const finished = page.getByText('turn finished').first().locator('xpath=ancestor::p[1]');
+    await expect(finished).toContainText(/\d\d:\d\d:\d\d/);
+    await check(page, w, info, `controller-after-first-message-${theme}`);
+  }
+});
+
 test('project header and tabs stay on screen while a tab scrolls (VM-71)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');

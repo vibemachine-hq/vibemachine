@@ -7,6 +7,7 @@ import type { Block } from '../../transcript/model.js';
 import {
   ContextMeter,
   ControllerChat,
+  controllerModel,
   mergeByTime,
   ownerBlocks,
   replacedSession,
@@ -160,6 +161,46 @@ describe('controller chat (task 406)', () => {
     expect(render(run({ status: 'starting' }), refresh)).not.toContain('Fresh context');
     expect(render(null, refresh)).not.toContain('Fresh context');
     expect(idle).not.toContain('Fresh context');
+  });
+
+  it("before the first message: the next session's model chip, the hint before the scope, unbroken inline code (VM-708)", () => {
+    expect(
+      controllerModel({
+        effective: { controller: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' } },
+      }),
+    ).toEqual({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+    });
+    expect(controllerModel({ effective: { controller: { provider: 'codex', model: 'gpt-x' } } })).toEqual({
+      provider: 'codex',
+      model: 'gpt-x',
+      effort: null,
+    });
+    expect(controllerModel(undefined)).toBeUndefined();
+    expect(controllerModel({ effective: {} })).toBeUndefined();
+    const c = new QueryClient();
+    c.setQueryData(['controller', 'p'], null);
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <ControllerChat
+          queryKey={['controller', 'p']}
+          load={() => Promise.reject(new Error('unused'))}
+          send={() => Promise.reject(new Error('unused'))}
+          nextModel={{ provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }}
+          scope="controller:sync-music"
+          intro={<code>vibem controller say "…" -p sync-music</code>}
+          placeholder="Ask"
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toMatch(/title="The first message starts a claude session on claude-opus-5-5 · effort medium[^"]*"/);
+    expect(html).toMatch(/claude-opus-5-5<span class="max-md:hidden"> · medium<\/span>/);
+    // Narrow cards drop the scope and let the hint wrap instead of cutting both.
+    expect(html).toMatch(/class="[^"]*hidden @xl:inline"[^>]*>controller:sync-music</);
+    expect(html).toMatch(/class="min-w-0 text-tx3 @xl:truncate">Your first message starts the session.</);
+    expect(html).toContain('[&amp;_code]:whitespace-nowrap');
   });
 
   it('keeps the session in one sticky status bar: state tooltip, context meter, icon actions (VM-76)', () => {
