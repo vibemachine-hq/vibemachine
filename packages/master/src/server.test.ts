@@ -14,6 +14,22 @@ afterEach(async () => {
   master = undefined;
 });
 
+/**
+ * A master that must start, on a free test port: another vitest worker may take a probed port before the bind
+ * (EADDRINUSE under the full suite, task VM-725), so the start is retried on the next free one (a failed start
+ * releases its locks and database). Masters that are refused by a lock fail before they bind: any port does.
+ */
+async function startOnTestPort(
+  vars: Record<string, string>,
+  processEnv?: Record<string, string>,
+): Promise<{ master: RunningMaster; port: number }> {
+  let started: RunningMaster | undefined;
+  const port = await listenOnTestPort(async (p) => {
+    started = await startMaster(loadEnv({ ...vars, VIBEM_PORT: String(p) }), undefined, processEnv);
+  });
+  return { master: started!, port };
+}
+
 describe('startMaster', () => {
   it('creates the data dir, listens and shuts down gracefully', async () => {
     dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
@@ -42,7 +58,8 @@ describe('startMaster', () => {
     installShutdown(master, 5_000, exit as unknown as (code: number) => never);
     process.emit('SIGTERM', 'SIGTERM');
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
-    await expect(fetch(`http://127.0.0.1:${port}/api/v1/health`)).rejects.toThrow();
+    // Its server is closed. (Not "the port refuses": another vitest worker may bind the freed port at once, VM-725.)
+    expect(master.app.server.listening).toBe(false);
   });
 });
 
@@ -55,7 +72,7 @@ describe('single-master lock (task 179)', () => {
       VIBEM_DATA_DIR: join(dir, 'data'),
       VIBEM_LOG_LEVEL: 'silent',
     };
-    master = await startMaster(loadEnv({ ...vars, VIBEM_PORT: String(await freeTestPort()) }));
+    master = (await startOnTestPort(vars)).master;
     expect((await stat(join(dir, 'data', 'master.lock'))).isFile()).toBe(true);
     const second = startMaster(loadEnv({ ...vars, VIBEM_PORT: String(await freeTestPort()) }), undefined, {
       VIBEM_MASTER_LOCK_WAIT_MS: '100',
@@ -64,7 +81,7 @@ describe('single-master lock (task 179)', () => {
     await master.close();
     master = undefined;
     await expect(stat(join(dir, 'data', 'master.lock'))).rejects.toThrow();
-    master = await startMaster(loadEnv({ ...vars, VIBEM_PORT: String(await freeTestPort()) }));
+    master = (await startOnTestPort(vars)).master;
   });
 
   it('locks a database outside the data dir too', async () => {
@@ -75,9 +92,7 @@ describe('single-master lock (task 179)', () => {
       VIBEM_LOG_LEVEL: 'silent',
       VIBEM_DB_PATH: join(dir, 'db', 'vm.db'),
     };
-    master = await startMaster(
-      loadEnv({ ...vars, VIBEM_DATA_DIR: join(dir, 'a'), VIBEM_PORT: String(await freeTestPort()) }),
-    );
+    master = (await startOnTestPort({ ...vars, VIBEM_DATA_DIR: join(dir, 'a') })).master;
     expect((await stat(join(dir, 'db', 'vm.db.lock'))).isFile()).toBe(true);
     const other = startMaster(
       loadEnv({ ...vars, VIBEM_DATA_DIR: join(dir, 'b'), VIBEM_PORT: String(await freeTestPort()) }),
@@ -94,9 +109,7 @@ describe('single-master lock on a shared database (task 249)', () => {
   it("a master with another data dir but VIBEM_DB_PATH inside A's data dir refuses; A's DB is locked", async () => {
     dir = await mkdtemp(join(tmpdir(), 'vibem-master-lock-'));
     const base = { VIBEM_ROLE: 'master', VIBEM_HOST: '127.0.0.1', VIBEM_LOG_LEVEL: 'silent' };
-    master = await startMaster(
-      loadEnv({ ...base, VIBEM_DATA_DIR: join(dir, 'data'), VIBEM_PORT: String(await freeTestPort()) }),
-    );
+    master = (await startOnTestPort({ ...base, VIBEM_DATA_DIR: join(dir, 'data') })).master;
     expect((await stat(join(dir, 'data', 'vibemachine.db.lock'))).isFile()).toBe(true);
     // Another spelling of the same directory (symlink) shares the lock.
     await symlink(join(dir, 'data'), join(dir, 'alias'));
@@ -127,13 +140,9 @@ describe('data dir permissions (task 231)', () => {
     dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
     const old = process.umask(0o022);
     try {
-      const env = loadEnv({
-        VIBEM_PORT: String(await freeTestPort()),
-        VIBEM_HOST: '127.0.0.1',
-        VIBEM_DATA_DIR: join(dir, 'data'),
-        VIBEM_LOG_LEVEL: 'silent',
-      });
-      master = await startMaster(env);
+      master = (
+        await startOnTestPort({ VIBEM_HOST: '127.0.0.1', VIBEM_DATA_DIR: join(dir, 'data'), VIBEM_LOG_LEVEL: 'silent' })
+      ).master;
       // Write something so the WAL exists.
       master.db.repos.projects.list();
       expect(await mode(join(dir, 'data'))).toBe('700');
@@ -156,36 +165,25 @@ describe('data dir permissions (task 231)', () => {
     await chmod(data, 0o755);
     await appendFile(join(data, 'vibemachine.db'), '', { mode: 0o644 });
     await chmod(join(data, 'vibemachine.db'), 0o644);
-    const env = loadEnv({
-      VIBEM_PORT: String(await freeTestPort()),
-      VIBEM_HOST: '127.0.0.1',
-      VIBEM_DATA_DIR: data,
-      VIBEM_LOG_LEVEL: 'silent',
-    });
-    master = await startMaster(env);
+    master = (await startOnTestPort({ VIBEM_HOST: '127.0.0.1', VIBEM_DATA_DIR: data, VIBEM_LOG_LEVEL: 'silent' }))
+      .master;
     expect(await mode(data)).toBe('700');
     expect(await mode(join(data, 'vibemachine.db'))).toBe('600');
   });
 });
 
 describe('master+node (task 32)', () => {
-  const start = async (role: string, port: number) =>
-    startMaster(
-      loadEnv({
-        VIBEM_ROLE: role,
-        VIBEM_PORT: String(port),
-        VIBEM_HOST: '127.0.0.1',
-        VIBEM_DATA_DIR: join(dir!, 'data'),
-        VIBEM_LOG_LEVEL: 'silent',
-      }),
-      undefined,
-      { VIBEM_NODE_NAME: 'pi-master', VIBEM_NODE_REAP_ORPHANS: '0' },
-    );
+  const start = async (role: string) =>
+    (
+      await startOnTestPort(
+        { VIBEM_ROLE: role, VIBEM_HOST: '127.0.0.1', VIBEM_DATA_DIR: join(dir!, 'data'), VIBEM_LOG_LEVEL: 'silent' },
+        { VIBEM_NODE_NAME: 'pi-master', VIBEM_NODE_REAP_ORPHANS: '0' },
+      )
+    ).master;
 
   it('the master shows itself as a connected node with heartbeats; a restart re-registers the same node', async () => {
     dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
-    const port = await freeTestPort();
-    master = await start('master+node', port);
+    master = await start('master+node');
     const m = master;
     await vi.waitFor(() => expect(m.localNode?.agent.state).toBe('connected'), { timeout: 5_000 });
     const [node] = m.db.repos.nodes.list();
@@ -200,7 +198,8 @@ describe('master+node (task 32)', () => {
     const first = tokens()[0]!.id;
     await m.close();
 
-    master = await start('master+node', port);
+    // The restart may come back on another port: the local node follows its master.
+    master = await start('master+node');
     const again = master;
     await vi.waitFor(() => expect(again.localNode?.agent.state).toBe('connected'), { timeout: 5_000 });
     expect(again.db.repos.nodes.list().map((n) => n.id)).toEqual([node!.id]);
@@ -214,7 +213,7 @@ describe('master+node (task 32)', () => {
 
   it('role master runs no node', async () => {
     dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
-    master = await start('master', await freeTestPort());
+    master = await start('master');
     expect(master.localNode).toBeUndefined();
     expect(master.db.repos.nodes.list()).toEqual([]);
   });
