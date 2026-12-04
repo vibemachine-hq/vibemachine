@@ -10974,6 +10974,56 @@ test('history cosmetics: words unbroken, real line breaks, title as typed, More 
   }
 });
 
+test('jobs cosmetics: dark log with cursor, sentence-case headers, progress readable, phone card actions (VM-432)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const jobs = (await api<{ items: { id: string; kind: string; status: string }[] }>(page, '/jobs?limit=200')).items;
+  const running = jobs.find((j) => j.kind === 'image_build' && j.status === 'running')!;
+  const failed = jobs.find((j) => j.kind === 'prune' && j.status === 'failed')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/jobs`);
+    await settle(page);
+    if (!phone) {
+      const header = page.locator('thead th').first();
+      expect(await header.evaluate((e) => getComputedStyle(e).textTransform)).toBe('none');
+      const progress = page.getByTitle('step 7/11 · installing playwright browsers').first();
+      expect(await progress.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${theme}: progress cut`).toBe(true);
+    } else {
+      const runningCard = page.getByRole('group', { name: 'Actions of image_build' }).first();
+      await expect(runningCard.getByRole('button', { name: 'Logs' })).toBeVisible();
+      await expect(runningCard.getByRole('button', { name: 'Cancel' })).toBeVisible();
+      const failedCard = page.getByRole('group', { name: 'Actions of prune' }).first();
+      await expect(failedCard.getByRole('button', { name: 'Retry' })).toBeVisible();
+      await expect(failedCard.getByRole('button', { name: 'Logs' })).toBeVisible();
+      await expect(page.locator('li').filter({ hasText: 'image_build' }).first()).toContainText(/ ago|just now/);
+    }
+    await check(page, w, info, `vm432-jobs-${theme}`);
+    // Drawer of the running job: the log is a terminal surface in both themes, the latest line has the cursor.
+    await page.goto(`${base()}/jobs?job=${running.id}`);
+    await settle(page);
+    const log = page.getByRole('region', { name: 'Job log' }).locator('pre');
+    await expect(log).toContainText('playwright install');
+    expect(await log.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(11, 13, 16)');
+    await expect(log.locator('[data-log-cursor]')).toHaveCount(1);
+    await check(page, w, info, `vm432-drawer-running-${theme}`);
+    // Drawer of the failed job: the error is flush with the log.
+    await page.goto(`${base()}/jobs?job=${failed.id}`);
+    await settle(page);
+    const drawer = page.getByRole('complementary', { name: 'Job details' });
+    const error = drawer.getByText('docker: permission denied', { exact: false }).first();
+    const [errorBox, logBox] = await Promise.all([
+      error.boundingBox(),
+      drawer.getByRole('region', { name: 'Job log' }).boundingBox(),
+    ]);
+    expect(Math.abs(errorBox!.x - logBox!.x)).toBeLessThanOrEqual(1);
+    await check(page, w, info, `vm432-drawer-failed-${theme}`);
+  }
+});
+
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
   const w = watch(page);
   const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });

@@ -140,20 +140,22 @@ export function JobsPage() {
           <table className="w-full table-fixed text-[13px] max-md:hidden">
             <colgroup>
               <col />
-              <col className="w-[150px]" />
-              <col className="w-[110px]" />
-              <col className="w-[26%]" />
-              <col className="w-[80px]" />
               <col className="w-[140px]" />
+              <col className="w-[104px]" />
+              {/* Progress gets the room (VM-432: 'installing playwri…' was cut beside a half-empty Attempts). */}
+              <col className="w-[34%]" />
+              <col className="w-[72px]" />
+              <col className="w-[120px]" />
             </colgroup>
             <thead>
-              <tr className="border-b border-bd text-left text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
-                <th className="px-4 py-2">Job</th>
-                <th className="px-2 py-2">Scope</th>
-                <th className="px-2 py-2">Status</th>
-                <th className="px-2 py-2">Progress</th>
-                <th className="px-2 py-2">Attempts</th>
-                <th className="px-4 py-2 text-right">Started</th>
+              {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
+              <tr className="border-b border-bd text-left text-[12px] text-tx3">
+                <th className="px-4 py-2 font-normal">Job</th>
+                <th className="px-2 py-2 font-normal">Scope</th>
+                <th className="px-2 py-2 font-normal">Status</th>
+                <th className="px-2 py-2 font-normal">Progress</th>
+                <th className="px-2 py-2 font-normal">Attempts</th>
+                <th className="px-4 py-2 text-right font-normal">Started</th>
               </tr>
             </thead>
             <tbody>
@@ -194,19 +196,25 @@ export function JobsPage() {
           </table>
           <ul className="divide-y divide-bd md:hidden">
             {shown.map((j) => (
-              <li key={j.id}>
+              <li key={j.id} className="flex flex-col">
                 <button
                   type="button"
                   onClick={() => set('job', j.id)}
-                  className="flex w-full min-w-0 flex-col gap-1.5 px-3 py-3 text-left"
+                  className="flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-left"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{j.kind}</span>
                     <Pill tone={statusTone(j.status)}>{j.status}</Pill>
                   </span>
-                  <span className="truncate text-[12px] text-tx2">{target(j, projects, nodes)}</span>
+                  <span className="flex min-w-0 items-center gap-2 text-[12px]">
+                    <span className="min-w-0 flex-1 truncate text-tx2">{target(j, projects, nodes)}</span>
+                    <span className="shrink-0 text-tx3" title={fullTime(j.started_at ?? j.created_at)}>
+                      {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
+                    </span>
+                  </span>
                   <ProgressCell job={j} />
                 </button>
+                <JobCardActions job={j} onLogs={() => set('job', j.id)} />
               </li>
             ))}
           </ul>
@@ -217,6 +225,36 @@ export function JobsPage() {
       ) : open && q.data ? (
         <Note tone="red">{`Job ${open} not found.`}</Note>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Phone job card actions (DESIGN §5 JobsPhone, VM-432): Logs always; Cancel while it runs or waits; Retry after a
+ * failure or a cancel.
+ */
+function JobCardActions({ job, onLogs }: { job: Job; onLogs: () => void }) {
+  const qc = useQueryClient();
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['jobs'] });
+  const cancel = useMutation({ mutationFn: () => api.ops.cancelJob({ params: { id: job.id } }), onSuccess: refresh });
+  const retry = useMutation({ mutationFn: () => api.ops.retryJob({ params: { id: job.id } }), onSuccess: refresh });
+  const live = !JOB_TERMINAL.includes(job.status);
+  const error = cancel.error ?? retry.error;
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 pb-3" aria-label={`Actions of ${job.kind}`} role="group">
+      <Button onClick={onLogs}>Logs</Button>
+      {live ? (
+        <Button kind="danger" disabled={cancel.isPending || job.cancel_requested} onClick={() => cancel.mutate()}>
+          {job.cancel_requested ? 'Cancelling…' : 'Cancel'}
+        </Button>
+      ) : null}
+      {job.status === 'failed' || job.status === 'cancelled' ? (
+        <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
+          <RotateCcw size={14} aria-hidden="true" />
+          Retry
+        </Button>
+      ) : null}
+      {error ? <span className="basis-full text-[12px] text-red">{errorMessage(error)}</span> : null}
     </div>
   );
 }
@@ -304,7 +342,8 @@ function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: 
             />
           </span>
         </div>
-        {job.error ? <Note tone="red">{job.error}</Note> : null}
+        {/* Flush with the drawer's other blocks (a Note's own padding indented it 16 px, VM-432). */}
+        {job.error ? <p className="text-[13px] [overflow-wrap:anywhere] text-red">{job.error}</p> : null}
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
           <dt className="text-tx3">Attempts</dt>
           <dd className="font-mono">{`${job.attempts} of ${job.max_attempts}`}</dd>
@@ -334,12 +373,26 @@ function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: 
           {logs.error ? (
             <Note tone="red">{errorMessage(logs.error)}</Note>
           ) : (
-            <pre className="min-h-0 flex-1 overflow-auto rounded-md border border-bd bg-bg p-2 font-mono text-[11px] leading-[17px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]">
-              {!logs.data
-                ? 'Loading…'
-                : lines.length === 0
-                  ? 'No log lines yet.'
-                  : lines.map((l) => `${job.attempts > 1 ? `#${l.attempt} ` : ''}${l.line}`).join('\n')}
+            // The terminal surface in both themes, the latest line with the orange cursor (DESIGN §2, §4 LogViewer;
+            // VM-432), like the node log (VM-706).
+            <pre
+              data-surface="terminal"
+              className="min-h-0 flex-1 overflow-auto rounded-md bg-[#0B0D10] p-2 font-mono text-[11px] leading-[17px] whitespace-pre-wrap text-[#D7DBE0] [overflow-wrap:anywhere]"
+            >
+              {!logs.data ? (
+                <span className="text-[#8B94A1]">Loading…</span>
+              ) : lines.length === 0 ? (
+                <span className="text-[#8B94A1]">No log lines yet.</span>
+              ) : (
+                <>
+                  {lines.map((l) => `${job.attempts > 1 ? `#${l.attempt} ` : ''}${l.line}`).join('\n')}
+                  <span
+                    aria-hidden="true"
+                    data-log-cursor=""
+                    className={`ml-1 inline-block h-[1.1em] w-[0.55em] bg-[#FF8C42] align-[-0.15em] ${live ? 'animate-pulse' : ''}`}
+                  />
+                </>
+              )}
             </pre>
           )}
         </section>
