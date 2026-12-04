@@ -16,7 +16,8 @@ import { unclaimedReview } from '../tasks/test-scope.js';
 import { BudgetMonitor } from '../usage/budget.js';
 import { DeviceService, requiredDevices } from '../nodes/devices.js';
 import { UsageService } from '../usage/service.js';
-import { Scheduler, streakMs, type SchedulerOptions } from './service.js';
+import { ownerFixable, Scheduler, streakMs, type SchedulerOptions } from './service.js';
+import { HealthItems } from '../inbox/health.js';
 
 let mdb: MasterDatabase;
 let runs: RunService;
@@ -815,6 +816,80 @@ describe('stuck placement (task VM-117)', () => {
     now += 60 * 60_000;
     await s.tick();
     expect(raised).toHaveLength(1);
+  });
+});
+
+describe('usage-limit waits are not stuck placement (VM-446)', () => {
+  const limited = 'claude-a limited until 2026-12-02T09:00:00.000Z, claude-b limited until 2026-12-02T10:00:00.000Z';
+
+  it('classifies refusals: limit-only waits are not owner-fixable; logged-out, invalid or unexplained ones are', () => {
+    // The owner's case: one node refuses the mode, the other has only limited accounts.
+    const night =
+      'no node can take the run: master: dev runs not allowed (node setting runtime.allowed_modes); ' +
+      `steamdeck: no usable claude account (${limited})`;
+    expect(ownerFixable(night)).toBe(false);
+    expect(
+      ownerFixable(
+        `no node can take the run: pi: no usable claude account (claude-a limited until 2026-12-06T09:00:00.000Z (provider window at 100 %))`,
+      ),
+    ).toBe(false);
+    expect(
+      ownerFixable(
+        'no node can take the run: pi: no usable claude account (design runs use only claude-b (limits.accounts.design): claude-b limited until 2026-12-02T09:00:00.000Z)',
+      ),
+    ).toBe(false);
+    // An account that needs the owner: still fixable, also beside a limited one and an allowed_modes refusal.
+    expect(
+      ownerFixable(
+        `no node can take the run: pi: no usable claude account (claude-a limited until 2026-12-02T09:00:00.000Z, claude-b invalid)`,
+      ),
+    ).toBe(true);
+    expect(
+      ownerFixable(
+        'no node can take the run: master: dev runs not allowed (node setting runtime.allowed_modes); pi: no usable claude account (claude-a disabled)',
+      ),
+    ).toBe(true);
+    expect(
+      ownerFixable(
+        'no node can take the run: pi: no usable claude account (claude-a not usable on this node or project)',
+      ),
+    ).toBe(true);
+    expect(ownerFixable('no node can take the run: pi: no usable claude account')).toBe(true);
+    // Mixed: one node limit-only, the other a per-run max → fixable.
+    expect(
+      ownerFixable(
+        `no node can take the run: a: no usable claude account (${limited}); b: run limits above the node's per-run max (cpus 4 > 3)`,
+      ),
+    ).toBe(true);
+  });
+
+  it('a limit-only refusal for an hour raises no urgent item beside the open limit-wait item; a logged-out account does', async () => {
+    node('pi', 5);
+    project('a');
+    const health = new HealthItems({ repos: mdb.repos, now: () => now });
+    health.raise({
+      key: 'limit-wait:a:claude',
+      title: 'Runs of a wait for claude usage limits',
+      context: 'every claude account hit its usage limit',
+      urgency: 'low',
+    });
+    let refusal = `no node can take the run: pi: no usable claude account (${limited})`;
+    const fake = Object.create(runs) as RunService;
+    fake.start = () => Promise.reject(new Error(refusal));
+    const raised: string[] = [];
+    const s = scheduler({ runs: fake, stuck: { raise: (_p, reason) => raised.push(reason), resolve: () => {} } });
+    await s.tick();
+    now += 60 * 60_000;
+    await s.tick();
+    expect(raised).toEqual([]);
+    expect(s.status().projects.find((p) => p.slug === 'a')?.cannot_start).toBeUndefined();
+    // The account is logged out instead: urgent after the stuck delay.
+    refusal =
+      'no node can take the run: pi: no usable claude account (claude-a invalid, claude-b limited until 2026-12-02T10:00:00.000Z)';
+    await s.tick();
+    now += 11 * 60_000;
+    await s.tick();
+    expect(raised).toEqual([refusal]);
   });
 });
 

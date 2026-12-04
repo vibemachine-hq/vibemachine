@@ -927,11 +927,29 @@ export function waitReasons(input: {
 /** How long owner-fixable refusals last before the inbox hears of them (task VM-117). */
 export const STUCK_AFTER_MS = 10 * 60_000;
 
+const FIXABLE = /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runtime|device|required mount/i;
+
 /**
  * Refusals only the owner can fix (task VM-117): run limits above a node's per-run max, missing labels/devices/runtime,
  * a required node mount whose source is missing (VM-226),
- * no usable account. Busy nodes, full slots and offline nodes (the self-test reports those) are not counted.
+ * no usable account. Busy nodes, full slots and offline nodes (the self-test reports those) are not counted, and
+ * neither is a usage-limit wait (VM-446): an account refusal whose accounts are all only limited until a reset
+ * (`no usable claude account (claude-a limited until …)`) is waiting, which the low-urgency limit-wait item reports.
+ * A logged-out, invalid, exhausted or switched-off account, or one the refusal does not explain, still counts.
  */
 export function ownerFixable(reason: string): boolean {
-  return /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runtime|device|required mount/i.test(reason);
+  // One refusal per node (`<node>: <why>`, joined with "; "); the account explanation joins accounts with ", ".
+  return reason.split('; ').some((part) => FIXABLE.test(part) && !limitWaitOnly(part));
+}
+
+/** `no usable <p> account (<why>)` where every account in the why is `limited until …` (VM-446). */
+export function limitWaitOnly(part: string): boolean {
+  const m = /no usable (?:\w+ )?account \((.*)\)\s*$/i.exec(part);
+  if (!m || /per-run max|labels: needs|no \w+ runtime|device|required mount/i.test(part)) return false;
+  // The mode's account list may lead the why (`dev runs use only a, b (limits.accounts.dev): …`, VM-503).
+  const why = m[1]!.replace(/^.*?\(limits\.accounts\.\w+\):\s*/, '');
+  const accounts = why.split(', ');
+  return (
+    accounts.length > 0 && accounts.every((a) => /^\S+ limited until \S+( \(provider window at 100 %\))?$/.test(a))
+  );
 }
