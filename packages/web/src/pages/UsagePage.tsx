@@ -10,7 +10,18 @@ import { Fragment, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
-import { Card, CardHeader, Chip, Kpi, ModePill, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  Chip,
+  Kpi,
+  ModePill,
+  Note,
+  SCROLL_FADE,
+  StatusPill,
+  statusTone,
+  toneVar,
+} from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountDot } from '../ui/accountColors.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
@@ -144,6 +155,16 @@ export function usageBuckets(report: Pick<UsageReport, 'since' | 'until' | 'by' 
   return [...byAt.values()].sort((a, b) => a.at - b.at);
 }
 
+/**
+ * Start of a range's chart window, aligned to whole buckets so an N-day range has N bars and 24 hours 24 (VM-433: a
+ * rolling `since` floored into one partial bucket more, '7 days' drew 8 bars and 24 h started and ended at '02:00').
+ */
+export function rangeStart(range: UsageRange, now: number): string {
+  const step = range === '24h' ? 3_600_000 : 86_400_000;
+  const count = range === '24h' ? 24 : range === '7d' ? 7 : 30;
+  return new Date(Math.floor(now / step) * step - (count - 1) * step).toISOString();
+}
+
 function bucketLabel(at: number, by: UsageReport['by']): string {
   const d = new Date(at);
   if (by === 'day') return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
@@ -158,7 +179,7 @@ function useUsageReport(range: UsageRange, project: string | null, byAccount: bo
     queryFn: async () =>
       (await api.ops.getUsage({
         query: {
-          since: range,
+          since: rangeStart(range, Date.now()),
           by: range === '24h' ? 'hour' : 'day',
           ...(project ? { project } : {}),
           ...(byAccount ? { group: 'account' } : {}),
@@ -252,7 +273,7 @@ export function UsagePage() {
           aria-label="Project"
           value={project ?? ''}
           onChange={(e) => set('project', e.target.value || null)}
-          className="h-8 max-w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx md:ml-auto"
+          className="h-8 w-[240px] max-w-full min-w-0 truncate rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx md:ml-auto"
         >
           <option value="">All projects</option>
           {projects.map((p) => (
@@ -328,13 +349,16 @@ export function UsagePage() {
         onSplit={(on) => set('split', on ? 'account' : null)}
         range={range}
       />
-      <Breakdown
-        breakdown={breakdown}
-        onBreakdown={(b) => set('by', b === 'project' ? null : b)}
-        since={since}
-        project={project}
-      />
-      <TopRuns since={since} project={project} />
+      {/* Side by side on wide screens: a full 1240 px row left ~750 px between a name and its numbers (VM-433). */}
+      <div className="grid min-w-0 items-start gap-3 min-[1600px]:grid-cols-2">
+        <Breakdown
+          breakdown={breakdown}
+          onBreakdown={(b) => set('by', b === 'project' ? null : b)}
+          since={since}
+          project={project}
+        />
+        <TopRuns since={since} project={project} />
+      </div>
     </div>
   );
 }
@@ -525,9 +549,20 @@ function Breakdown({
   const groups = [...(stats.data?.groups ?? [])].sort((a, b) => b.cost_usd - a.cost_usd || b.runs - a.runs);
   const top = groups.slice(0, ROWS);
   const tasks = useTasks(breakdown === 'task' ? top.flatMap((g) => (g.key.task_id ? [g.key.task_id] : [])) : []);
-  const name = (g: RunGroup): { text: string; sub: string | null; href: string | null; color?: number | undefined } => {
+  // Ids in mono (DESIGN §6, VM-433): model names and task keys, like the model in Most expensive runs.
+  const name = (
+    g: RunGroup,
+  ): {
+    text: string;
+    sub: string | null;
+    href: string | null;
+    color?: number | undefined;
+    mono?: boolean;
+    key?: string;
+  } => {
     const k = g.key;
-    if (breakdown === 'model') return { text: k.model ?? 'unknown', sub: k.provider ?? null, href: null };
+    if (breakdown === 'model')
+      return { text: k.model ?? 'unknown', sub: k.provider ?? null, href: null, mono: k.model !== null };
     if (breakdown === 'project') {
       const p = k.project_id ? projectMap.get(k.project_id) : undefined;
       return {
@@ -549,7 +584,8 @@ function Breakdown({
     const t = tasks.get(k.task_id);
     const p = t ? projectMap.get(t.project_id) : undefined;
     return {
-      text: t ? `${t.key} ${t.title}` : k.task_id.slice(-6),
+      text: t ? t.title : k.task_id.slice(-6),
+      ...(t ? { key: t.key } : { mono: true }),
       sub: null,
       href: t && p ? `/projects/${encodeURIComponent(p.slug)}/board?task=${encodeURIComponent(t.key)}` : null,
     };
@@ -596,14 +632,18 @@ function Breakdown({
                 return (
                   <tr key={JSON.stringify(g.key)} className="border-b border-bd last:border-b-0">
                     <td className={`${TD} min-w-0`}>
-                      <div className="flex min-w-0 items-center gap-1.5" title={n.text}>
+                      <div className="flex min-w-0 items-center gap-1.5" title={n.key ? `${n.key} ${n.text}` : n.text}>
                         {n.color !== undefined ? <AccountDot color={n.color} /> : null}
+                        {n.key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{n.key}</span> : null}
                         {n.href ? (
-                          <Link to={n.href} className="min-w-0 truncate hover:underline">
+                          <Link
+                            to={n.href}
+                            className={`min-w-0 truncate hover:underline ${n.mono ? 'font-mono text-[12px]' : ''}`}
+                          >
                             {n.text}
                           </Link>
                         ) : (
-                          <span className="min-w-0 truncate">{n.text}</span>
+                          <span className={`min-w-0 truncate ${n.mono ? 'font-mono text-[12px]' : ''}`}>{n.text}</span>
                         )}
                       </div>
                       {n.sub ? <div className="truncate text-[12px] text-tx3">{n.sub}</div> : null}
@@ -663,20 +703,30 @@ function TopRuns({ since, project }: { since: string; project: string | null }) 
             const href = runHref(p, r.id);
             const label = (
               <>
-                <span className="flex min-w-0 items-center gap-2">
+                <span className="flex min-w-0 flex-1 items-center gap-2">
                   <ModePill mode={r.mode} />
+                  {/* The project's name, as in Breakdown and the sidebar (VM-433). */}
                   <span className="truncate">
-                    {p ? (p.internal ? 'Global controller' : p.slug) : r.project_id.slice(-6)}
+                    {p ? (p.internal ? 'Global controller' : p.name) : r.project_id.slice(-6)}
                   </span>
                   <span className="truncate font-mono text-[12px] text-tx3 max-md:hidden">{r.model}</span>
                 </span>
+                {/* Fixed columns, so durations, tokens, costs and statuses line up row to row (VM-433). */}
                 <span className="flex shrink-0 items-center gap-3 font-mono text-[12px] tabular-nums">
-                  <span className="text-tx3 max-md:hidden">{shortDuration(runDuration(r))}</span>
-                  <span className="text-tx2">{tokens(totalTokens(r.usage))}</span>
+                  <span className="w-[56px] text-right text-tx3 max-md:hidden">{shortDuration(runDuration(r))}</span>
+                  <span className="w-[52px] text-right text-tx2">{tokens(totalTokens(r.usage))}</span>
                   <span className="w-[64px] text-right">{usd(r.usage.cost_usd)}</span>
-                  <span className="max-md:hidden">
+                  <span className="w-[84px] max-md:hidden">
                     <StatusPill status={r.status} />
                   </span>
+                  {/* Phones keep the outcome as a coloured dot (VM-433). */}
+                  <span
+                    className="size-2 shrink-0 rounded-full md:hidden"
+                    style={{ background: toneVar(statusTone(r.status) === 'tx2' ? 'tx3' : statusTone(r.status)) }}
+                    title={r.status.replace(/_/g, ' ')}
+                    role="img"
+                    aria-label={r.status.replace(/_/g, ' ')}
+                  />
                 </span>
               </>
             );

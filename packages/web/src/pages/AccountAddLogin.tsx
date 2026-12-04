@@ -9,6 +9,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Account, SetupTokenFinish, SetupTokenPrompt } from '@vibem/shared';
 import { Check, Copy, ExternalLink, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, ApiError, errorMessage } from '../lib/api.js';
 import { copyText } from '../ui/clipboard.js';
 import { fullTime } from '../ui/format.js';
@@ -68,10 +69,13 @@ export function SetupTokenLogin({
   target,
   onDone,
   onFallback,
+  actionSlot,
 }: {
   target: SetupTarget | null;
   onDone: (a: Account) => void;
   onFallback?: () => void;
+  /** The dialog footer to put Start in (VM-433: the primary action sits in the footer, like every other method). */
+  actionSlot?: HTMLElement | null;
 }) {
   const qc = useQueryClient();
   const hasNode = useHasReadyNode();
@@ -150,13 +154,22 @@ export function SetupTokenLogin({
           ) : null}
         </div>
       ) : null}
-      {!prompt && !start.isPending && !start.error ? (
-        <div>
-          <Button kind="primary" disabled={hasNode === false} onClick={() => start.mutate()}>
-            Start
-          </Button>
-        </div>
-      ) : null}
+      {!prompt && !start.isPending && !start.error
+        ? actionSlot
+          ? createPortal(
+              <Button kind="primary" disabled={hasNode === false} onClick={() => start.mutate()}>
+                Start
+              </Button>,
+              actionSlot,
+            )
+          : actionSlot === undefined && (
+              <div>
+                <Button kind="primary" disabled={hasNode === false} onClick={() => start.mutate()}>
+                  Start
+                </Button>
+              </div>
+            )
+        : null}
       {start.isPending ? (
         <p role="status" className="flex items-center gap-1.5">
           <Loader2 size={14} className="animate-spin" aria-hidden="true" />

@@ -468,6 +468,14 @@ function InfoActions({ item, mutations }: { item: InboxItem; mutations: Mutation
 type Mutations = ReturnType<typeof useInboxMutations>;
 
 /** The open updates digest (task VM-486) with tool offers: "Update all" applies to it. */
+/** A design review's context without its `## Screenshots` link list (the Screenshots gallery shows them, VM-572). */
+export function withoutScreenshotLinks(context: string): string {
+  return context
+    .replace(/(^|\n)## Screenshots\n(?:- \[[^\]\n]*\]\(\/api\/v1\/artifacts\/[^)\s]+\)\n?)+/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function isUpdateDigest(item: Pick<InboxItem, 'type' | 'status' | 'dedup_key' | 'context'>): boolean {
   return (
     item.type === 'update' &&
@@ -1274,8 +1282,10 @@ function DetailCard({
         </Section>
       ) : item.context.trim() ? (
         <Section label="Context">
-          <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words whitespace-pre-wrap max-md:max-h-none max-md:text-[14px]">
-            <TaskKeyText text={item.context} />
+          {/* Contexts are Markdown (bold, code, links, lists; VM-572); a design review's screenshot links are left
+              out, the gallery below shows them. */}
+          <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
+            <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(item.context) : item.context} />
           </div>
         </Section>
       ) : null}

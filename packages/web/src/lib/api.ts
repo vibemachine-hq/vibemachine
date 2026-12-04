@@ -20,6 +20,7 @@ export function errorMessage(err: unknown): string {
 function sentence(msg: string): string {
   const t = msg.trim();
   if (!t) return t;
-  const cap = t[0]!.toUpperCase() + t.slice(1);
+  // A leading identifier (a config key like `controllers.allow_approvals`, a path) keeps its case (VM-656).
+  const cap = /^[a-z][\w-]*[._/][\w./-]*/.test(t) ? t : t[0]!.toUpperCase() + t.slice(1);
   return /[.!?…)]$/.test(cap) ? cap : `${cap}.`;
 }

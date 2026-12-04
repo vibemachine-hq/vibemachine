@@ -33,6 +33,20 @@ const HTTP_URL = /^https?:\/\/\S+$/;
 
 const ACTIVE: ReadonlySet<string> = new Set(['pending_approval', 'queued', 'running']);
 
+/**
+ * Why a new deploy of `env` is not possible now, or null: a deploy waiting for approval says so (VM-620: it read 'in
+ * progress'), a queued or running one is in progress.
+ */
+export function busyReason(
+  env: Pick<Environment, 'name'>,
+  last: Pick<Deployment, 'status'> | undefined,
+): string | null {
+  if (!last || !ACTIVE.has(last.status)) return null;
+  return last.status === 'pending_approval'
+    ? `A deploy of ${env.name} waits for your approval in the inbox.`
+    : `A deployment of ${env.name} is in progress; deploy when it ends.`;
+}
+
 /** What the last deployment says about an environment (the card's state pill). */
 export function envState(last: Pick<Deployment, 'status'> | undefined): { label: string; tone: Tone } {
   switch (last?.status) {
@@ -303,10 +317,7 @@ export function EnvironmentsSection({ project }: { project: Project }) {
           env={deploying.env}
           from={deploying.from}
           deployments={list.filter((d) => d.environment_id === deploying.env.id)}
-          busy={(() => {
-            const last = lastOf(deploying.env);
-            return last !== undefined && ACTIVE.has(last.status);
-          })()}
+          busy={busyReason(deploying.env, lastOf(deploying.env))}
           onClose={() => setDeploying(null)}
         />
       ) : null}
@@ -345,7 +356,7 @@ function EnvironmentCard({
     },
   });
   const state = envState(last);
-  const busy = last !== undefined && ACTIVE.has(last.status);
+  const busy = busyReason(env, last);
   const gated = env.gate === 'approval';
   const rows: { k: string; v: React.ReactNode }[] = [
     {
@@ -443,11 +454,7 @@ function EnvironmentCard({
         ) : null}
         <span className="ml-auto flex shrink-0 gap-1.5">
           {/* Secondary like the add actions (VM-426, DESIGN §4 Button: one primary per view, none on a list). */}
-          <Button
-            disabled={busy}
-            onClick={onDeploy}
-            title={busy ? 'A deployment of this environment is in progress' : undefined}
-          >
+          <Button disabled={busy !== null} onClick={onDeploy} title={busy ?? undefined}>
             <Rocket size={13} aria-hidden="true" />
             {gated ? 'Request deploy' : 'Deploy'}
           </Button>
@@ -621,7 +628,8 @@ function DeployDialog({
   env: Environment;
   from?: Deployment;
   deployments: readonly Deployment[];
-  busy: boolean;
+  /** Why a deploy cannot start now ({@link busyReason}), or null. */
+  busy: string | null;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -667,9 +675,9 @@ function DeployDialog({
           <Button onClick={onClose}>Cancel</Button>
           <Button
             kind="primary"
-            disabled={deploy.isPending || busy || problem !== null}
+            disabled={deploy.isPending || busy !== null || problem !== null}
             onClick={() => deploy.mutate()}
-            title={busy ? 'A deployment of this environment is in progress' : undefined}
+            title={busy ?? undefined}
           >
             <Rocket size={13} aria-hidden="true" />
             {gated ? 'Request deploy' : 'Deploy'}
@@ -764,7 +772,7 @@ function DeployDialog({
             {chosen ? <span className="font-mono break-words text-tx3">{commitsLine(chosen.commits)}</span> : null}
           </label>
         ) : null}
-        {busy ? <p className="text-yellow">A deployment of {env.name} is in progress; deploy when it ends.</p> : null}
+        {busy ? <p className="text-yellow">{busy}</p> : null}
         {gated ? <p className="text-tx3">Gated: the deploy waits for your approval in the inbox.</p> : null}
         {problem && touched ? (
           <p className="text-yellow">{problem}</p>

@@ -97,11 +97,40 @@ describe('task attachments (task VM-148)', () => {
     expect(html).toMatch(/href="\/api\/v1\/artifacts\/log\/content" download="101500-server.log"/);
     expect(html).toContain('aria-label="Remove 101500-server.log"');
     // Run artifacts are shown, grouped, without a remove button.
-    expect(html).toContain('from run');
+    expect(html).toMatch(/from <span[^>]*>run [0-9a-z]{8}<\/span>/);
+    // The run is named once (VM-549: 'from run run 2cacwkzm').
+    expect(html).not.toMatch(/run\s*(<[^>]*>\s*)*run /);
     expect(html).toContain('junit.xml');
     expect(html).not.toContain('aria-label="Remove junit.xml"');
     // Adding: pickers and the paste/drop box.
     expect(html).toContain('aria-label="Attach files"');
     expect(html).toContain('Paste, drop or pick screenshots and files');
+  });
+
+  it('only run artifacts: no "No files attached" line above them (VM-549)', () => {
+    const c = new QueryClient();
+    c.setQueryData(taskAttachmentsKey('T1'), [
+      art('rep', { run_id: '01M8RUN0000000000000000000', kind: 'screenshot', name: 'a.png', mime: 'image/png' }),
+    ]);
+    const render = (key: string) =>
+      renderToString(
+        <QueryClientProvider client={c}>
+          <TaskAttachments
+            task={{ id: key, key: 'VM-1' }}
+            section={(title, right, body) => (
+              <section>
+                <h3>
+                  {title}
+                  {right}
+                </h3>
+                {body}
+              </section>
+            )}
+          />
+        </QueryClientProvider>,
+      );
+    expect(render('T1')).not.toContain('No files attached');
+    c.setQueryData(taskAttachmentsKey('T2'), []);
+    expect(render('T2')).toContain('No files attached to this task yet.');
   });
 });

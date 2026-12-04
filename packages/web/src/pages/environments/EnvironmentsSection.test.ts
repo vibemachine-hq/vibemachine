@@ -1,6 +1,7 @@
 // Environments UI (task 405): the card's state from the last deployment, commit lines, form checks before saving.
 import { describe, expect, it } from 'vitest';
 import {
+  busyReason,
   commitsLine,
   deploySource,
   envState,
@@ -179,5 +180,18 @@ describe('node checks in the form (VM-334)', () => {
       error: 'Node checks: at most 10',
     });
     expect(parseChecks(`ok\n${'x'.repeat(4001)}`, undefined)).toEqual({ error: expect.stringMatching(/line 2/) });
+  });
+});
+
+describe('deploy button reason (VM-620)', () => {
+  it('a deploy waiting for approval says so; queued and running are in progress; ended ones block nothing', () => {
+    const env = { name: 'prod' };
+    expect(busyReason(env, { status: 'pending_approval' })).toBe(
+      'A deploy of prod waits for your approval in the inbox.',
+    );
+    expect(busyReason(env, { status: 'running' })).toBe('A deployment of prod is in progress; deploy when it ends.');
+    expect(busyReason(env, { status: 'queued' })).toMatch(/in progress/);
+    expect(busyReason(env, { status: 'succeeded' })).toBeNull();
+    expect(busyReason(env, undefined)).toBeNull();
   });
 });

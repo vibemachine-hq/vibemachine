@@ -12,7 +12,7 @@ import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
-import { Button, Dialog, Segmented } from '../controls.js';
+import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
 import {
@@ -35,10 +35,10 @@ import {
 } from './model.js';
 
 /** Disabled fields (built-in servers) get a muted surface and text: opacity alone looked editable in dark (VM-422). */
-const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3 disabled:opacity-70 max-md:h-11';
+/** Inputs sit on `--s1` like every dialog (the shared `INPUT`; on `--bg` placeholders read like values, VM-735). */
+const input = `${INPUT} disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3`;
 const area =
-  'w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3 disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3 disabled:opacity-70';
+  'w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3 disabled:opacity-60';
 
 function Labeled({
   label,
@@ -520,7 +520,7 @@ function PairsField({
             aria-label={`Insert a vault secret into ${label}`}
             value=""
             onChange={(e) => onPick(e.target.value)}
-            className="h-7 max-w-[180px] rounded-md border border-bd bg-bg px-1.5 text-[12px] text-tx max-md:h-10"
+            className="h-7 max-w-[180px] rounded-md border border-bd bg-s1 px-1.5 text-[12px] text-tx max-md:h-10"
           >
             <option value="">Insert secret…</option>
             {secrets

@@ -120,6 +120,13 @@ const ago = (ms: number) => {
   return h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`;
 };
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** A readable UTC day for details ('29 Nov 2036'), not a raw ISO timestamp (VM-735); unparsable input stays as is. */
+export const day = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+};
+
 const DB_TITLE = 'Database and migrations';
 const db: DoctorCheckDef = {
   id: 'db',
@@ -357,9 +364,10 @@ const tls: DoctorCheckDef = {
         c.name === 'server'
           ? 'Restart the master: it re-issues its server certificate from the internal CA when it expires soon.'
           : 'The internal CA must be replaced: move <data dir>/tls aside, restart the master and re-join every node (`vibem node join-token`).';
-      if (left <= 0) return bad('fail', id, title, `expired on ${c.not_after}`, fix);
-      if (left < CERT_WARN_DAYS * DAY) return bad('warn', id, title, `expires in ${ago(left)} (${c.not_after})`, fix);
-      return ok(id, title, `valid until ${c.not_after}`);
+      if (left <= 0) return bad('fail', id, title, `expired on ${day(c.not_after)}`, fix);
+      if (left < CERT_WARN_DAYS * DAY)
+        return bad('warn', id, title, `expires in ${ago(left)} (${day(c.not_after)})`, fix);
+      return ok(id, title, `valid until ${day(c.not_after)}`);
     });
   },
 };
@@ -400,11 +408,11 @@ const accounts: DoctorCheckDef = {
           'Wait for the reset, or add another account for this provider.',
         );
       }
-      return ok(
-        id,
-        title,
-        `${a.enabled === false ? 'switched off, ' : ''}${a.state}, logged in on ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}`,
-      );
+      // A vault credential on no node is fine: say so instead of 'logged in on 0 nodes', which read like a problem (VM-735).
+      const where = a.nodes.length
+        ? `logged in on ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}${a.secret ? ', vault credential for the others' : ''}`
+        : 'vault credential, usable on every node';
+      return ok(id, title, `${a.enabled === false ? 'switched off, ' : ''}${a.state}, ${where}`);
     });
   },
 };

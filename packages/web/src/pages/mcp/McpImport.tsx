@@ -61,7 +61,7 @@ export function McpImport({ onClose }: { onClose: () => void }) {
               reset();
             }}
             placeholder={'{\n  "mcpServers": {\n    "linear": { "url": "https://mcp.linear.app/mcp" }\n  }\n}'}
-            className="w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3"
+            className="w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3"
           />
         </label>
         <div className="flex flex-wrap items-center gap-3">
@@ -74,7 +74,7 @@ export function McpImport({ onClose }: { onClose: () => void }) {
                 setProject(e.target.value);
                 reset();
               }}
-              className="h-8 max-w-[220px] rounded-md border border-bd bg-bg px-2 text-[13px] text-tx max-md:h-11"
+              className="h-8 max-w-[220px] rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11"
             >
               <option value="">all projects</option>
               {(projects.data ?? []).map((p) => (

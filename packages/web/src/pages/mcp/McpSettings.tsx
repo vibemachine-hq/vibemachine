@@ -65,8 +65,8 @@ export function McpSettings() {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full">
-          Servers runs and controllers can use. Projects switch them per mode; every enabled server adds its tool
-          schemas to each session.
+          MCP servers that runs and controllers can use. Projects switch them on per mode; every enabled server adds its
+          tool schemas to each session.
         </p>
         <Button onClick={() => setImporting((v) => !v)}>
           <FileDown size={14} aria-hidden="true" />
@@ -164,13 +164,13 @@ export function McpSettings() {
                     </span>
                     {/* Unknown values are a bare dash in the desktop columns; the phone row has no headers, so hide them. */}
                     <span
-                      className={`w-16 shrink-0 text-right font-mono text-[12px] text-tx2 max-md:w-auto ${sum.tools === null ? 'max-md:hidden' : ''}`}
+                      className={`w-16 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tools === null ? 'text-tx3 max-md:hidden' : 'text-tx2'}`}
                       title="Tools exposed"
                     >
                       {sum.tools === null ? '–' : `${sum.tools} tools`}
                     </span>
                     <span
-                      className={`w-14 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tokens === null ? 'max-md:hidden' : ''}`}
+                      className={`w-14 shrink-0 text-right font-mono text-[12px] max-md:w-auto ${sum.tokens === null ? 'text-tx3 max-md:hidden' : ''}`}
                       style={sum.tokens !== null ? { color: toneVar(tokenTone(sum.tokens)) } : undefined}
                       title="Estimated tokens the tool schemas add to every session"
                     >

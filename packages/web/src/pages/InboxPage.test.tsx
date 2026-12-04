@@ -29,6 +29,7 @@ import {
   typeTone,
   untilText,
   autoResolveLead,
+  withoutScreenshotLinks,
 } from './InboxPage.js';
 
 const P1 = '01JPROJ0000000000000000001';
@@ -602,5 +603,21 @@ describe('agent decisions (VM-97)', () => {
     );
     expect(html).toContain('Agent decisions');
     expect(html).toContain('agent decisions');
+  });
+});
+
+describe('design review context (VM-572)', () => {
+  it('drops the screenshot link list, keeps the other sections', () => {
+    const ctx = [
+      'A design run finished **SHO-1 Checkout** and sent it to review.',
+      '## Screenshots\n- [usage-1280.png](/api/v1/artifacts/01A/content)\n- [usage-390.png](/api/v1/artifacts/01B/content)',
+      "## Summary (the run's handoff)\nDone.",
+    ].join('\n\n');
+    expect(withoutScreenshotLinks(ctx)).toBe(
+      "A design run finished **SHO-1 Checkout** and sent it to review.\n\n## Summary (the run's handoff)\nDone.",
+    );
+    expect(withoutScreenshotLinks('No screenshots were attached to the task.')).toBe(
+      'No screenshots were attached to the task.',
+    );
   });
 });

@@ -343,8 +343,8 @@ export function AccountsPage() {
                   {/* Narrower meters leave the Account column room for 'claude · subscription' at 1280 (task 401). */}
                   <th className="w-[16%] px-2 py-2 font-normal">5 h window</th>
                   <th className="w-[16%] px-2 py-2 font-normal">Weekly</th>
-                  <th className="w-[14%] px-2 py-2 font-normal">Nodes</th>
-                  <th className="w-[7%] px-2 py-2 font-normal">Projects</th>
+                  <th className="w-[15%] px-2 py-2 font-normal">Nodes</th>
+                  <th className="w-[6%] px-2 py-2 font-normal">Projects</th>
                   <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
                 </tr>
               </thead>
@@ -458,9 +458,12 @@ function WindowBar({
       >
         {p ? <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: fill }} /> : null}
       </span>
+      {/* Two lines, no separator left dangling at a wrap; only the number in mono (VM-433). */}
       <div className="mt-0.5 text-[11px] break-words text-tx3">
         {p ? `from provider · ${ageLabel(p.updatedAt, now)}` : 'updates after the first use'}
-        <span className="font-mono">{` · ${tokens(w.tokens)} tok via VibeMachine`}</span>
+      </div>
+      <div className="text-[11px] text-tx3">
+        <span className="font-mono">{tokens(w.tokens)}</span> tok via VibeMachine
       </div>
     </div>
   );
@@ -529,7 +532,8 @@ function NodeList({ a, ctx }: { a: Account; ctx: RowCtx }) {
     return (
       <span className="block min-w-0 text-[12px] text-tx3">
         vault · all nodes
-        <span className="block truncate font-mono text-[11px]" title={a.secret}>
+        {/* The whole name, wrapped at any point if it must (VM-433: 'CLAUDE_SETUP_TOK…' at 1280). */}
+        <span className="block font-mono text-[11px] [overflow-wrap:anywhere]" title={a.secret}>
           {a.secret}
         </span>
       </span>
@@ -755,7 +759,8 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
     <li className="flex flex-col gap-2 px-4 py-3">
       {/* Rank, name and the order arrows share the top row (task 349); the state sits under the name. */}
       <div className="flex min-w-0 items-start gap-2">
-        <span className="pt-0.5">
+        {/* As tall as the name row (its 36 px edit button), so the number sits on the name's line (VM-433). */}
+        <span className="flex h-9 items-center">
           <Rank index={index} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">

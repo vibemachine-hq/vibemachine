@@ -1,7 +1,7 @@
 // The self-test checks (SPEC §17.37, task VM-121), each against fakes.
 import type { Account, Node } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { runChecks, type DoctorDeps, type DoctorFs } from './checks.js';
+import { day, runChecks, type DoctorDeps, type DoctorFs } from './checks.js';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 const GB = 1024 ** 3;
@@ -208,7 +208,17 @@ describe('runChecks', () => {
       status: 'warn',
       detail: expect.stringContaining('no node'),
     });
-    expect(m.find((c) => c.id === 'account.A4')?.status).toBe('ok');
+    expect(m.find((c) => c.id === 'account.A4')).toMatchObject({
+      status: 'ok',
+      detail: 'ok, vault credential, usable on every node',
+    });
+  });
+
+  it('dates in details read as a day, not a raw ISO timestamp (VM-735)', async () => {
+    expect(day('2036-11-29T02:38:59.000Z')).toBe('29 Nov 2036');
+    expect(day('not a date')).toBe('not a date');
+    const m = await byId(deps());
+    expect(m.get('tls.ca')?.detail).toMatch(/^valid until \d{1,2} [A-Z][a-z]{2} \d{4}$/);
   });
 
   it('database: integrity error or pending migrations → fail; newer schema → warn', async () => {

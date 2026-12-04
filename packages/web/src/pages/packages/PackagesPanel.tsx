@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InboxItem, Job, PackagesOverview, Project } from '@vibem/shared';
 import { Check, Pin, PinOff, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
@@ -26,8 +27,15 @@ import {
   shortRev,
 } from './model.js';
 
+/** Human labels of `packages.agent_policy` (no raw enums in the UI, VM-735). */
+const AGENT_POLICY_LABEL: Record<PackagesOverview['agent_policy'], string> = {
+  catalog: 'catalog packages only',
+  ask: 'ask you first',
+  allow: 'any package',
+};
+
 const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11';
 
 /**
  * The master is building the search index of the cluster's nixpkgs revision (task 304): the index job to wait for,
@@ -99,11 +107,19 @@ export function PackagesPanel({ project }: { project: Project | null }) {
           {o ? (
             <>
               {' '}
-              Agents asking for more: <Pill tone={o.agent_policy === 'allow' ? 'yellow' : 'tx2'}>{o.agent_policy}</Pill>
+              Agents adding packages:{' '}
+              <Link
+                to="/settings?setting=packages.agent_policy"
+                className="hover:underline"
+                title="packages.agent_policy — change it in Settings"
+              >
+                <Pill tone={o.agent_policy === 'allow' ? 'yellow' : 'tx2'}>{AGENT_POLICY_LABEL[o.agent_policy]}</Pill>
+              </Link>
             </>
           ) : null}
         </p>
-        {o ? (
+        {/* The shared page shows the revision in its nixpkgs card below; only a project page needs it here (VM-735). */}
+        {o && project ? (
           <span className="font-mono text-[12px] text-tx3" title={o.nixpkgs}>
             {`nixpkgs ${shortRev(o.nixpkgs)} · ${o.channel}`}
           </span>

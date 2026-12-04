@@ -12,6 +12,7 @@ import {
   parseTypes,
   searchHref,
   searchKey,
+  plainMarkdown,
   searchTypeTone,
   splitHighlights,
   toggleType,
@@ -147,8 +148,27 @@ describe('search helpers (task 72)', () => {
     expect(searchHref('', ['task'], P1)).toBe(`/search?types=task&project=${P1}`);
     expect(searchHref('')).toBe('/search');
     expect(searchTypeTone('task')).toBe('blue');
-    expect(searchTypeTone('inbox')).toBe('ac');
+    // Orange is reserved for actions (VM-379).
+    expect(searchTypeTone('inbox')).toBe('yellow');
     expect(searchTypeTone('memory')).toBe('teal');
+  });
+
+  it('snippets drop Markdown block markers at line starts, keep inline dashes (VM-379)', () => {
+    const m = (t: string) => `\uE000${t}\uE001`;
+    expect(plainMarkdown('## Now\n- Checkout with VAT\n  * nested\n1. first\n> quoted')).toBe(
+      'Now\nCheckout with VAT\n  nested\nfirst\nquoted',
+    );
+    expect(plainMarkdown('…### Open items\n- SH-12 [in_progress]')).toBe('…Open items\nSH-12 [in_progress]');
+    expect(plainMarkdown(`${m('##')} x`)).toBe(`${m('##')} x`);
+    expect(plainMarkdown(`- ${m('cart')} badge - stale`)).toBe(`${m('cart')} badge - stale`);
+    expect(plainMarkdown('a - b #1 and 2. c')).toBe('a - b #1 and 2. c');
+    expect(plainMarkdown('see [the item](/inbox?item=01M8ABC) and [x](https://example.com/a)')).toBe(
+      'see the item and x',
+    );
+    expect(splitHighlights(`…## Now\n- ${m('Checkout')}`)).toEqual([
+      { text: '…Now\n', mark: false },
+      { text: 'Checkout', mark: true },
+    ]);
   });
 });
 

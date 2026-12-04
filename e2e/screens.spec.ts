@@ -249,6 +249,101 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
   }
 });
 
+test('settings cosmetics: MCP, Skills, Packages, Diagnostics (VM-735)', async ({ page }, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // MCP: the intro reads as a sentence; unknown Tools/Tokens dashes in one muted colour; drawer inputs on --s1.
+    await page.goto(`${base()}/settings?section=mcp`);
+    await settle(page);
+    await expect(page.getByText(/^MCP servers that runs and controllers can use\./)).toBeVisible();
+    if (!phone) {
+      const dashes = page.locator('span[title="Tools exposed"], span[title^="Estimated tokens"]').filter({
+        hasText: /^–$/,
+      });
+      expect(await dashes.count()).toBeGreaterThan(0);
+      const colours = new Set(await dashes.evaluateAll((els) => els.map((e) => getComputedStyle(e).color)));
+      expect(colours.size, `${theme}: unknown dashes in one colour`).toBe(1);
+    }
+    await check(page, w, info, `vm735-mcp-${theme}`);
+    await page.getByRole('button', { name: 'Add server' }).click();
+    const drawer = page.getByRole('dialog', { name: /MCP server/ });
+    const nameInput = drawer.getByLabel('Server name');
+    await expect(nameInput).toBeVisible();
+    const [inputBg, drawerBg] = await Promise.all([
+      nameInput.evaluate((el) => getComputedStyle(el).backgroundColor),
+      page.evaluate(() => {
+        const probe = document.createElement('div');
+        probe.style.background = 'var(--s1)';
+        document.body.append(probe);
+        const c = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return c;
+      }),
+    ]);
+    expect(inputBg, `${theme}: drawer input on --s1`).toBe(drawerBg);
+    await check(page, w, info, `vm735-mcp-drawer-${theme}`);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+
+    // Skills: one primary button; 'Enabled for' in view with the skill; a new skill says 'new' once.
+    await page.goto(`${base()}/settings?section=skills`);
+    await settle(page);
+    const editor = page.locator('section[aria-label^="Skill "]').first();
+    await expect(editor).toBeVisible();
+    const enabledFor = editor.getByText(/^Enabled for · global$/);
+    await expect(enabledFor).toBeVisible();
+    if (!phone) {
+      // Above the fold at 1280 (it landed ~1500 px down before).
+      expect((await enabledFor.boundingBox())!.y).toBeLessThan(720);
+    }
+    await expect(page.locator('#main button.bg-ac')).toHaveCount(1);
+    await check(page, w, info, `vm735-skills-${theme}`);
+    await page.getByRole('button', { name: 'New skill' }).click();
+    const fresh = page.getByRole('region', { name: 'New skill' });
+    await expect(fresh).toBeVisible();
+    await expect(fresh.getByText(/(^|\W)new(\W|$)/)).toHaveCount(1);
+    await check(page, w, info, `vm735-skills-new-${theme}`);
+    await fresh.getByRole('button', { name: 'Cancel' }).click();
+    // An empty filter: one full-width empty state with its next action.
+    await page
+      .getByRole('group', { name: 'Kind' })
+      .getByRole('button', { name: /^Overrides/ })
+      .click();
+    const empty = page.getByRole('heading', { name: 'No overrides yet' });
+    if (await empty.count()) {
+      await expect(page.getByRole('button', { name: 'Show built-in skills' })).toBeVisible();
+      const width = (await empty.locator('xpath=..').boundingBox())!.width;
+      expect(width).toBeGreaterThan(phone ? 300 : 600);
+      await check(page, w, info, `vm735-skills-empty-${theme}`);
+    }
+
+    // Packages: the agent policy in words, linking to its setting; the revision once.
+    await page.goto(`${base()}/settings?section=packages`);
+    await settle(page);
+    const policy = page.getByRole('link', { name: /catalog packages only|ask you first|any package/ });
+    await expect(policy).toHaveAttribute('href', '/settings?setting=packages.agent_policy');
+    await expect(page.getByText(/^nixpkgs [0-9a-f]{7,}/)).toHaveCount(0);
+    await check(page, w, info, `vm735-packages-${theme}`);
+
+    // Diagnostics: no raw ISO timestamps; an account with a vault credential reads as fine.
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    await settle(page);
+    // The seed has no self-test yet: run one, so the check details (TLS, accounts) are on the page.
+    const runNow = page.getByRole('button', { name: 'Run now' });
+    if (await runNow.isVisible()) await runNow.click();
+    await expect(page.getByText(/valid until \d{1,2} [A-Z][a-z]{2} \d{4}/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/claude-max.*vault credential, usable on every node/).first()).toBeVisible();
+    await settle(page);
+    const body = await page.locator('main, #main').first().innerText();
+    expect(body).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    expect(body).not.toMatch(/logged in on 0 nodes/);
+    await check(page, w, info, `vm735-diagnostics-${theme}`);
+  }
+});
+
 test('settings shared rows: help icon kept with the label, keys wrap, Related links, human option labels, danger hint, commands wrap at spaces (VM-734)', async ({
   page,
 }, info) => {
@@ -6371,6 +6466,11 @@ test('inbox: design review — screenshots, Approve / Request changes with the t
   await expect(screens.getByRole('button', { name: /^View usage-/ })).toHaveCount(2);
   await expect(screens.locator('img').first()).toHaveJSProperty('complete', true);
   await expect(page.getByText('Approve marks the design done and lets its implementation start')).toBeVisible();
+  // The context is rendered Markdown, without the screenshot links the gallery shows (VM-572).
+  const context = page.locator('section:has(> h3:text-is("Context"))');
+  await expect(context.locator('strong').first()).toBeVisible();
+  await expect(context.getByText("Summary (the run's handoff)")).toBeVisible();
+  for (const raw of ['**', '## ', '/api/v1/artifacts', 'usage-1280.png']) await expect(context).not.toContainText(raw);
   await check(page, w, info, 'inbox-design-review');
   await screens.getByRole('button', { name: 'View usage-390.png' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -7596,7 +7696,7 @@ test('history: revert a global config change and preview an undo (task 381)', as
   }
 });
 
-test('history: a revert that would turn a danger switch back on is refused with the reason inline (VM-603)', async ({
+test('history: a revert that would turn a danger switch back on is refused with the reason inline (VM-603, VM-656)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -7617,6 +7717,9 @@ test('history: a revert that would turn a danger switch back on is refused with 
     await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
     await expect(page.getByText(/danger switches are turned on only with the owner password/)).toBeVisible();
     await expect(page.getByText(/a revert may only turn them off/)).toBeVisible();
+    // The dialog closes so the reason is readable, and the raw key keeps its case (VM-656).
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText(/Controllers\.allow_approvals/)).toHaveCount(0);
     const state = (await (await page.request.get(`${base()}/api/v1/config/danger`)).json()) as {
       active: { switch: string }[];
     };
@@ -10992,6 +11095,284 @@ test('search: only query hits are marked, never Markdown bold of a memory body (
   expect(marks.length).toBe(words.length);
   for (const m of marks) expect(m).toMatch(/^cart\w*$/i);
   await check(page, w, info, 'search-bold-not-marked');
+});
+
+test('search cosmetics: full titles on phones, no orange inbox pill, plain snippets, every chip counted (VM-379)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/search?q=checkout`);
+    await settle(page);
+    const results = page.getByRole('list', { name: 'Search results' });
+    await expect(results.getByRole('listitem').first()).toBeVisible();
+    // Titles are never cut on a phone (they wrap; the meta goes below).
+    if (phone) {
+      const cut = await results
+        .locator('li a > span:first-child > span.font-semibold')
+        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+      expect(cut, `${theme}: truncated titles`).toBe(0);
+    }
+    // No orange type pill: inbox results use a neutral tone.
+    const acColour = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--ac)';
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+    const inboxPill = results.getByText('inbox', { exact: true }).first();
+    await expect(inboxPill).toBeVisible();
+    expect(await inboxPill.evaluate((e) => getComputedStyle(e).color)).not.toBe(acColour);
+    // Snippets have no leading Markdown block markers.
+    for (const text of await results.locator('li a > span.line-clamp-2').allTextContents()) {
+      expect(text, `${theme}: snippet '${text}'`).not.toMatch(/(^|\n)\s*…?\s*(#{1,6}|[-*+]|>)\s/);
+    }
+    await check(page, w, info, `vm379-search-${theme}`);
+    // Counts stay on every type chip after picking one; Files shows a dash.
+    const filters = page.getByRole('group', { name: 'Filters' });
+    await filters.getByRole('button', { name: /^Tasks/ }).click();
+    await settle(page);
+    for (const label of ['Tasks', 'Inbox', 'Memory']) {
+      await expect(filters.getByRole('button', { name: new RegExp(`^${label}`) })).toHaveText(
+        new RegExp(`^${label}\\s*\\d+$`),
+      );
+    }
+    await expect(filters.getByRole('button', { name: 'Files' })).toHaveText(/^Files\s*–$/);
+    await check(page, w, info, `vm379-search-tasks-${theme}`);
+  }
+});
+
+test('history cosmetics: words unbroken, real line breaks, title as typed, More active on phones (VM-380)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const shop = await api<Item>(page, '/projects/shop');
+  const tasks = (await api<{ items: { id: string; title: string }[] }>(page, `/projects/${shop.id}/tasks?limit=200`))
+    .items;
+  const vat = tasks.find((t) => t.title === 'Checkout: apply VAT per country')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/history?entity=task&project=shop&id=${vat.id}&v=1`);
+    await settle(page);
+    // The title keeps its case.
+    const title = page.getByText(/^task · SHO-\d+ Checkout: apply VAT per country$/);
+    await expect(title).toBeVisible();
+    expect(await title.evaluate((e) => getComputedStyle(e).textTransform)).toBe('none');
+    // The multi-line description renders as lines, no literal \n; diff lines wrap at word boundaries.
+    const changes = page.getByLabel('Changes');
+    const description = changes.locator('div').filter({ hasText: 'description:' });
+    await expect(description).toContainText('gross.');
+    await expect(description).not.toContainText('\\n');
+    expect((await description.innerText()).split('\n').length).toBeGreaterThan(1);
+    const breaks = await changes
+      .locator('div')
+      .evaluateAll((els) => els.map((e) => getComputedStyle(e).wordBreak).filter((b) => b === 'break-all').length);
+    expect(breaks).toBe(0);
+    // The page note is prose, not mono.
+    const note = page.getByText('every version is kept', { exact: false });
+    expect(await note.evaluate((e) => getComputedStyle(e).fontFamily)).not.toMatch(/mono/i);
+    if (phone) {
+      await expect(page.getByRole('navigation').getByRole('link', { name: 'More' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    }
+    await check(page, w, info, `vm380-history-${theme}`);
+  }
+});
+
+test('jobs cosmetics: dark log with cursor, sentence-case headers, progress readable, phone card actions (VM-432)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const jobs = (await api<{ items: { id: string; kind: string; status: string }[] }>(page, '/jobs?limit=200')).items;
+  const running = jobs.find((j) => j.kind === 'image_build' && j.status === 'running')!;
+  const failed = jobs.find((j) => j.kind === 'prune' && j.status === 'failed')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/jobs`);
+    await settle(page);
+    if (!phone) {
+      const header = page.locator('thead th').first();
+      expect(await header.evaluate((e) => getComputedStyle(e).textTransform)).toBe('none');
+      const progress = page.getByTitle('step 7/11 · installing playwright browsers').first();
+      expect(await progress.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${theme}: progress cut`).toBe(true);
+    } else {
+      const runningCard = page.getByRole('group', { name: 'Actions of image_build' }).first();
+      await expect(runningCard.getByRole('button', { name: 'Logs' })).toBeVisible();
+      await expect(runningCard.getByRole('button', { name: 'Cancel' })).toBeVisible();
+      const failedCard = page.getByRole('group', { name: 'Actions of prune' }).first();
+      await expect(failedCard.getByRole('button', { name: 'Retry' })).toBeVisible();
+      await expect(failedCard.getByRole('button', { name: 'Logs' })).toBeVisible();
+      await expect(page.locator('li').filter({ hasText: 'image_build' }).first()).toContainText(/ ago|just now/);
+    }
+    await check(page, w, info, `vm432-jobs-${theme}`);
+    // Drawer of the running job: the log is a terminal surface in both themes, the latest line has the cursor.
+    await page.goto(`${base()}/jobs?job=${running.id}`);
+    await settle(page);
+    const log = page.getByRole('region', { name: 'Job log' }).locator('pre');
+    await expect(log).toContainText('playwright install');
+    expect(await log.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(11, 13, 16)');
+    await expect(log.locator('[data-log-cursor]')).toHaveCount(1);
+    await check(page, w, info, `vm432-drawer-running-${theme}`);
+    // Drawer of the failed job: the error is flush with the log.
+    await page.goto(`${base()}/jobs?job=${failed.id}`);
+    await settle(page);
+    const drawer = page.getByRole('complementary', { name: 'Job details' });
+    const error = drawer.getByText('docker: permission denied', { exact: false }).first();
+    const [errorBox, logBox] = await Promise.all([
+      error.boundingBox(),
+      drawer.getByRole('region', { name: 'Job log' }).boundingBox(),
+    ]);
+    expect(Math.abs(errorBox!.x - logBox!.x)).toBeLessThanOrEqual(1);
+    await check(page, w, info, `vm432-drawer-failed-${theme}`);
+  }
+});
+
+test('usage and accounts cosmetics: aligned columns, N buckets, names, mono ids, limit cells, footer Start (VM-433)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // Usage: N bars for an N-day range, distinct 24 h labels, a fixed-width project select.
+    await page.goto(`${base()}/usage?range=24h`);
+    await settle(page);
+    const axis = page.locator('div.justify-between.font-mono.text-tx3').first();
+    const labels = await axis.locator('span').allInnerTexts();
+    expect(labels[0], `${theme}: 24 h start and end differ`).not.toBe(labels[2]);
+    await page.goto(`${base()}/usage`);
+    await settle(page);
+    const select = page.getByRole('combobox', { name: 'Project' });
+    if (!phone) expect((await select.boundingBox())!.width).toBeLessThanOrEqual(241);
+    // Most expensive runs: project names, costs in one column, a status cue on phones.
+    const top = page.locator('section, div').filter({ has: page.getByText('Most expensive runs', { exact: true }) });
+    const rows = top.last().locator('ul > li');
+    expect(await rows.count()).toBeGreaterThan(1);
+    const text = await rows.allInnerTexts();
+    expect(text.join('\n')).not.toMatch(/\bsync-music\b|\bkvartyrna-bukhhalteriia\b/);
+    const costs = rows.locator('span.w-\\[64px\\]');
+    const xs = await costs.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().right)));
+    expect(new Set(xs).size, `${theme}: costs in one column`).toBe(1);
+    if (phone) expect(await rows.locator('[role="img"]').count()).toBe(await rows.count());
+    // Breakdown › Models: model names in mono.
+    await page.goto(`${base()}/usage?by=model`);
+    await settle(page);
+    const model = page.locator('table td').first().locator('span, a').first();
+    expect(await model.evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/mono/i);
+    await check(page, w, info, `vm433-usage-${theme}`);
+
+    // Accounts: the vault secret whole; two limit lines without a dangling separator; the rank on the name's line.
+    await page.goto(`${base()}/accounts`);
+    await settle(page);
+    const secret = page.getByTitle('CLAUDE_SETUP_TOKEN').filter({ visible: true }).first();
+    await expect(secret).toBeVisible();
+    expect(await secret.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    const via = page
+      .getByText(/tok via VibeMachine$/)
+      .filter({ visible: true })
+      .first();
+    expect((await via.innerText()).trim()).toMatch(/^\S+ tok via VibeMachine$/);
+    await check(page, w, info, `vm433-accounts-${theme}`);
+    // Logins per node: the secret name in mono.
+    await page.getByRole('radio', { name: 'Logins per node' }).click();
+    if (!phone) {
+      const name = page.locator('table').getByText('CLAUDE_SETUP_TOKEN', { exact: true }).first();
+      expect(await name.evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/mono/i);
+    }
+    // Add account › Log in here: Start in the footer, like the other methods' primary action.
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button').filter({ hasText: 'Log in here' }).click();
+    await expect(dialog.locator('footer').getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+    await check(page, w, info, `vm433-add-login-${theme}`);
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    await page.keyboard.press('Escape');
+  }
+  if (!phone) {
+    // 1920: the board's tab divider ends at the content edges; Breakdown and Most expensive runs side by side.
+    await page.setViewportSize({ width: 1920, height: 1000 });
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    const nav = page.getByRole('navigation', { name: 'Project sections' });
+    const head = page.getByTestId('project-head').locator('h1').first();
+    const [navBox, headBox] = await Promise.all([nav.boundingBox(), head.boundingBox()]);
+    expect(Math.abs(navBox!.x - headBox!.x)).toBeLessThanOrEqual(1);
+    await check(page, w, info, 'vm433-board-1920');
+    await page.goto(`${base()}/usage`);
+    await settle(page);
+    const [b, t] = await Promise.all([
+      page.getByText('Breakdown', { exact: true }).boundingBox(),
+      page.getByText('Most expensive runs', { exact: true }).boundingBox(),
+    ]);
+    expect(Math.abs(b!.y - t!.y)).toBeLessThanOrEqual(2);
+    await check(page, w, info, 'vm433-usage-1920');
+  }
+});
+
+test('task attachments: no empty line above run screenshots, the run named once (VM-549)', async ({ page }, info) => {
+  const w = watch(page);
+  // The seeded design task with its run's screenshots (its key depends on the seed order).
+  const music = await api<Item>(page, '/projects/sync-music');
+  const tasks = (await api<{ items: { key: string; title: string }[] }>(page, `/projects/${music.id}/tasks?limit=200`))
+    .items;
+  const design = tasks.find((t) => t.title === 'Design the playlist export page')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/sync-music/board?task=${design.key}`);
+    await settle(page);
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    const group = drawer.getByText(/^from run [0-9a-z]{8}$/).first();
+    await group.scrollIntoViewIfNeeded();
+    await expect(group).toBeVisible();
+    await expect(drawer.getByText(/run run/)).toHaveCount(0);
+    await expect(drawer.getByText('No files attached to this task yet.')).toHaveCount(0);
+    await check(page, w, info, `vm549-attachments-${theme}`);
+  }
+});
+
+test('inbox context renders Markdown: code, bold, no backticks (VM-572)', async ({ page }, info) => {
+  const w = watch(page);
+  const items = (await api<{ items: { id: string; context: string }[] }>(page, '/inbox?status=open&limit=200')).items;
+  const withCode = items.find((i) => /`[^`\n]+`/.test(i.context))!;
+  expect(withCode, 'a seeded open item with inline code in its context').toBeTruthy();
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/inbox?item=${withCode.id}`);
+    await settle(page);
+    const context = page.locator('section:has(> h3:text-is("Context"))').filter({ visible: true }).first();
+    await expect(context.locator('code').first()).toBeVisible();
+    await expect(context).not.toContainText('`');
+    await check(page, w, info, `vm572-inbox-context-${theme}`);
+  }
+});
+
+test('environments: a deploy waiting for approval gives its own disabled reason (VM-620)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/automations`);
+    await settle(page);
+    const request = page.getByRole('button', { name: 'Request deploy' }).first();
+    await request.scrollIntoViewIfNeeded();
+    await expect(request).toBeDisabled();
+    await expect(request).toHaveAttribute('title', /^A deploy of \S+ waits for your approval in the inbox\.$/);
+    await check(page, w, info, `vm620-environments-${theme}`);
+  }
 });
 
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
