@@ -3388,10 +3388,16 @@ function noteWake(input: NonNullable<ActiveRun['input']>, ev: AgentEvent, now: n
     input.wakeAt = ev.delaySeconds === null ? undefined : now + Math.max(0, ev.delaySeconds) * 1000;
   } else if (ev.kind === 'background_task') {
     if (ev.status === 'started' || ev.status === 'running') {
-      const job = input.jobs.get(ev.id) ?? {};
+      // A progress notification names the task id only (a Monitor event, VM-387): it updates the job started under
+      // its tool-use id instead of adding a second one.
+      const known = [...input.jobs.entries()].find(
+        ([, j]) => j.taskId !== undefined && (j.taskId === ev.id || j.taskId === ev.taskId),
+      )?.[0];
+      const key = input.jobs.has(ev.id) ? ev.id : (known ?? ev.id);
+      const job = input.jobs.get(key) ?? {};
       if (ev.taskId) job.taskId = ev.taskId;
       if (ev.command) job.command = ev.command;
-      input.jobs.set(ev.id, job);
+      input.jobs.set(key, job);
     } else {
       input.jobs.delete(ev.id);
       for (const [id, job] of input.jobs)

@@ -341,6 +341,24 @@ describe('resetFromText', () => {
 });
 
 describe('ClaudeCodeAdapter.parse (background tasks and wake-ups, task VM-240)', () => {
+  it('Monitor (VM-387): task id from "Monitor started", events are progress, the end and the expiry complete it', () => {
+    const bg = ofKind(parseAll(fixture('monitor')), 'background_task');
+    expect(bg.map((e) => [e.id, e.status, e.taskId])).toEqual([
+      ['toolu_01Mexit', 'started', undefined],
+      ['toolu_02Mexp', 'started', undefined],
+      ['toolu_01Mexit', 'running', 'bvyu944oz'],
+      ['toolu_02Mexp', 'running', 'bauu7oujl'],
+      ['bvyu944oz', 'running', 'bvyu944oz'],
+      ['bauu7oujl', 'running', 'bauu7oujl'],
+      ['bvyu944oz', 'running', 'bvyu944oz'],
+      ['toolu_01Mexit', 'completed', 'bvyu944oz'],
+      ['bauu7oujl', 'completed', 'bauu7oujl'],
+    ]);
+    expect(bg[4]).toMatchObject({ summary: 'Monitor event: "build steps (exits)"' });
+    expect(bg[7]).toMatchObject({ summary: 'Monitor "build steps (exits)" stream ended' });
+    expect(bg.at(-1)?.summary).toMatch(/^\[Monitor expired after 4s/);
+  });
+
   it('a background Bash call: started, running with task id and output file, failed with the exit code', () => {
     const events = parseAll(fixture('background'));
     const bg = ofKind(events, 'background_task');

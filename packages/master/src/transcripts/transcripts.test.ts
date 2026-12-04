@@ -320,6 +320,41 @@ describe('GET /runs/:id/transcript', () => {
 });
 
 describe('TranscriptService.activity: background tasks and wake-ups (task VM-240)', () => {
+  it('Monitors (VM-387): events update the task started under its tool-use id; the end and the expiry close it', async () => {
+    const { ClaudeCodeAdapter } = await import('@vibem/agent-adapters');
+    const { readFileSync } = await import('node:fs');
+    const lines = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', 'agent-adapters', 'test', 'fixtures', 'claude', 'monitor.jsonl'),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean);
+    const adapter = new ClaudeCodeAdapter();
+    const { node, run } = fixture();
+    const svc = new TranscriptService({ repos: db.repos, store: new MemoryTranscriptStore() });
+    const t0 = Date.parse('2026-12-04T07:27:00.000Z');
+    const entries: TranscriptEntry[] = lines.map((line, i) => ({
+      seq: i + 1,
+      at: new Date(t0 + i * 1000).toISOString(),
+      line,
+      events: adapter.parse(line) as TranscriptEntry['events'],
+    }));
+    // Started and the first events: two tasks, both running (an event is not a completion).
+    svc.ingest(node.id, run.id, entries.slice(0, 6));
+    const mid = svc.activity(run.id).background;
+    expect(mid.map((b) => [b.id, b.task_id, b.tool, b.status])).toEqual([
+      ['toolu_01Mexit', 'bvyu944oz', 'Monitor', 'running'],
+      ['toolu_02Mexp', 'bauu7oujl', 'Monitor', 'running'],
+    ]);
+    svc.ingest(node.id, run.id, entries.slice(6));
+    const end = svc.activity(run.id).background;
+    expect(end.map((b) => [b.id, b.status]).sort()).toEqual([
+      ['toolu_01Mexit', 'completed'],
+      ['toolu_02Mexp', 'completed'],
+    ]);
+    expect(end.find((b) => b.id === 'toolu_02Mexp')!.summary).toMatch(/^\[Monitor expired after 4s/);
+  });
+
   it('from the Claude fixture: running task + wake-up → waiting; the notification and the next turn clear it', async () => {
     const { ClaudeCodeAdapter } = await import('@vibem/agent-adapters');
     const { readFileSync } = await import('node:fs');

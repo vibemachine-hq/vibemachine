@@ -333,8 +333,11 @@ function backgroundCall(name: string, id: string | null, input: Json | null): Ag
   ];
 }
 
-/** "Command running in background with ID: X. Output is being written to: P." (Claude Code 2.x tool results). */
-const BACKGROUND_ID = /running in (?:the )?background with ID:\s*([\w-]+)/i;
+/**
+ * "Command running in background with ID: X. Output is being written to: P." (Claude Code 2.x tool results); a Monitor
+ * answers "Monitor started (task X, expires in 30m unless the source ends first; …)" (VM-387, Claude Code 2.1.333).
+ */
+const BACKGROUND_ID = /running in (?:the )?background with ID:\s*([\w-]+)|^\s*Monitor started \(task ([\w-]+)/i;
 const BACKGROUND_OUTPUT = /Output is being written to:\s*(\S+?)\.?(?:\s|$)/i;
 
 /** Tool results that say a call went to the background: its task id and output file (task VM-240). */
@@ -346,7 +349,8 @@ function backgroundResults(ev: Json): AgentEvent[] {
     const c = obj(raw);
     if (c?.type !== 'tool_result' || typeof c.tool_use_id !== 'string') continue;
     const text = typeof c.content === 'string' ? c.content : textOf(c.content);
-    const id = BACKGROUND_ID.exec(text)?.[1];
+    const hit = BACKGROUND_ID.exec(text);
+    const id = hit?.[1] ?? hit?.[2];
     if (!id) continue;
     const path = BACKGROUND_OUTPUT.exec(text)?.[1];
     out.push({
@@ -379,6 +383,11 @@ const unescapeXml = (s: string) => s.replace(/&(?:amp|lt|gt|quot|#39);/g, (m) =>
  * (`task-id`, `tool-use-id`, `status`, `summary` ending in `(exit code N)`, `output-file`) to the session as a queued
  * message; whatever message carries them (user, system, queued command), every string of the line is searched. Never
  * the agent's own text (assistant messages are not passed here).
+ *
+ * A Monitor (VM-387, recorded with Claude Code 2.1.333) also sends one notification per event: `task-id`, `summary`
+ * `Monitor event: "<description>"` and `<event>` with the output lines, no `tool-use-id`, no `status` — progress, the
+ * task still runs. Its end is a normal completion (`status completed`, summary `Monitor "…" stream ended`), its expiry
+ * an event whose text is `[Monitor expired after 4s with 1 event delivered. …]` — completed too.
  */
 function taskNotifications(ev: Json): AgentEvent[] {
   const strings: string[] = [];
@@ -401,9 +410,23 @@ function taskNotifications(ev: Json): AgentEvent[] {
       };
       const taskId = get('task-id');
       const id = get('tool-use-id') ?? taskId;
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      const summary = get('summary');
+      const event = get('event');
+      // A Monitor event is progress, unless it is the expiry notice (VM-387).
+      const progress = event !== undefined && get('status') === undefined && !/^\[Monitor expired\b/i.test(event);
+      const key = `${id}:${progress ? 'progress' : 'end'}`;
+      if (!id || seen.has(key)) continue;
+      seen.add(key);
+      const summary = event !== undefined && !progress ? event : get('summary');
+      if (progress) {
+        out.push({
+          kind: 'background_task',
+          id,
+          status: 'running',
+          ...(taskId ? { taskId } : {}),
+          ...(summary ? { summary: summary.slice(0, 2000) } : {}),
+        });
+        continue;
+      }
       const code = summary ? /exit code (-?\d+)/i.exec(summary)?.[1] : undefined;
       const exitCode = code !== undefined ? Number(code) : undefined;
       const raw = (get('status') ?? 'completed').toLowerCase();

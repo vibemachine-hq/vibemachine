@@ -155,8 +155,13 @@ export class TranscriptService {
             ? null
             : { at: new Date(Date.parse(e.at) + delay * 1000).toISOString(), reason: str('reason') };
       } else if (ev.kind === 'background_task') {
-        const id = str('id');
-        if (!id) continue;
+        const raw = str('id');
+        if (!raw) continue;
+        // A notification naming only the task id (a Monitor event or expiry, VM-387) belongs to the task started under
+        // its tool-use id.
+        const id = a.tasks.has(raw)
+          ? raw
+          : ([...a.tasks.values()].find((t) => t.task_id !== null && t.task_id === raw)?.id ?? raw);
         const status = str('status') as RunBackgroundTask['status'] | null;
         const prev = a.tasks.get(id);
         const task: RunBackgroundTask = prev ?? {

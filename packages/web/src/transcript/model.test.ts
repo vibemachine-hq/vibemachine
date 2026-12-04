@@ -494,6 +494,53 @@ describe('session commands (task VM-80)', () => {
 });
 
 describe('background tasks and wake-ups inline (task VM-242)', () => {
+  it('a Monitor (VM-387): events add nothing; its expiry, named by task id, shows with the start’s description', () => {
+    const items: TranscriptItem[] = [
+      {
+        seq: 1,
+        at: AT,
+        events: [
+          { kind: 'tool', name: 'Monitor', input: { command: 'tail -f app.log', description: 'app errors' } },
+          {
+            kind: 'background_task',
+            id: 'toolu_m',
+            status: 'started',
+            tool: 'Monitor',
+            description: 'app errors',
+            command: 'tail -f app.log',
+          },
+        ],
+      },
+      { seq: 2, at: AT, events: [{ kind: 'background_task', id: 'toolu_m', status: 'running', taskId: 'bw1' }] },
+      {
+        seq: 3,
+        at: AT,
+        events: [{ kind: 'background_task', id: 'bw1', status: 'running', taskId: 'bw1', summary: 'Monitor event' }],
+      },
+      {
+        seq: 4,
+        at: AT,
+        events: [
+          {
+            kind: 'background_task',
+            id: 'bw1',
+            status: 'completed',
+            taskId: 'bw1',
+            summary: '[Monitor expired after 30m]',
+          },
+        ],
+      },
+    ];
+    const blocks = buildBlocks(items);
+    expect(types(blocks)).toEqual(['tool', 'background']);
+    expect(blocks[1]).toMatchObject({
+      status: 'completed',
+      description: 'app errors',
+      command: 'tail -f app.log',
+      summary: '[Monitor expired after 30m]',
+    });
+  });
+
   it('a completion shows where it arrived, with the start’s description and command; a wake-up and its cancel', () => {
     const items: TranscriptItem[] = [
       {

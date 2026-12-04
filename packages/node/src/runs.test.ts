@@ -1673,6 +1673,61 @@ describe('RunExecutor steer (task 316)', () => {
       expect(inputOf().closed).toBe(true);
     });
 
+    it('a Monitor holds until it expires or ends; its events neither end the hold nor add a job (VM-387)', async () => {
+      executor = new RunExecutor(executorOptions({ inputQuietMs: 30 }));
+      executor.attach(channel);
+      const user = (content: unknown[]) => JSON.stringify({ type: 'user', message: { role: 'user', content } });
+      const notify = (body: string) =>
+        user([{ type: 'text', text: `<task-notification>\n${body}\n</task-notification>` }]);
+      runtime.script({
+        hang: true,
+        output: [
+          JSON.stringify({
+            type: 'assistant',
+            message: {
+              content: [
+                {
+                  type: 'tool_use',
+                  id: 'mon1',
+                  name: 'Monitor',
+                  input: { command: 'tail -f app.log', description: 'app errors' },
+                },
+              ],
+            },
+          }),
+          user([
+            {
+              tool_use_id: 'mon1',
+              type: 'tool_result',
+              content:
+                'Monitor started (task bwks1, expires in 30m unless the source ends first; you get one notice at expiry).',
+            },
+          ]),
+          result('watching'),
+        ],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => holdSteps().length > 0);
+      expect(holdSteps()[0]).toMatch(/^holding for background job bwks1 \(tail -f app\.log\)/);
+      // An event: still one job, still held.
+      runtime.emit([
+        notify('<task-id>bwks1</task-id>\n<summary>Monitor event: "app errors"</summary>\n<event>ERROR x</event>'),
+      ]);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(exitReport()).toBeUndefined();
+      expect(inputOf().closed).toBe(false);
+      // The expiry notice (task id only, no status) completes it: the run ends.
+      runtime.emit([
+        notify(
+          '<task-id>bwks1</task-id>\n<summary>Monitor event: "app errors"</summary>\n<event>[Monitor expired after 30m with 1 event delivered. Re-arm it if you still need the watch.]</event>',
+        ),
+      ]);
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().closed).toBe(true);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
     it('a job whose completion never shows is held at most background_hold_minutes (VM-338)', async () => {
       executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
       executor.attach(channel);

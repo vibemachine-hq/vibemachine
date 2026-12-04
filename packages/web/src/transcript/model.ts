@@ -400,6 +400,8 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
   let pending = -1;
   // Background tasks by id: what their start said, for the completion line (task VM-242).
   const started = new Map<string, { description: string; command: string }>();
+  /** Task id → the tool-use id its call started under (VM-387). */
+  const taskIds = new Map<string, string>();
   const flushTodos = (beforeSeq: number) => {
     while (ti < todoAt.length && todoAt[ti]![1].seq < beforeSeq) {
       const [id, t] = todoAt[ti++]!;
@@ -541,7 +543,10 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           return;
         }
         case 'background_task': {
-          const id = str(ev.id);
+          // A notification naming only the task id (a Monitor event or expiry, VM-387) belongs to the call started
+          // under its tool-use id.
+          const id = started.has(str(ev.id)) ? str(ev.id) : (taskIds.get(str(ev.id)) ?? str(ev.id));
+          if (str(ev.taskId)) taskIds.set(str(ev.taskId), id);
           const known = started.get(id) ?? { description: '', command: '' };
           const description = str(ev.description) || known.description;
           const command = str(ev.command) || known.command;

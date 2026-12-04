@@ -22,6 +22,12 @@
   `user` message and the next turn. The stream-json wrapper of the notification was not recorded; the adapter searches
   every string of non-assistant lines for the block, so the wrapper does not matter. The agent's own text mentioning
   `<task-notification>` must not count.
+- `monitor.jsonl` — **synthetic** (task VM-387), with the tool results and `<task-notification>` texts verbatim from
+  a real Claude Code 2.1.333 session (2026-12-04: one Monitor whose command exits, one that expires after 4 s): the
+  tool result "Monitor started (task <id>, expires in …)", one notification per event (`task-id`, `summary`
+  `Monitor event: "…"`, `<event>`; no tool-use id, no status), the end (`status completed`, "… stream ended") and the
+  expiry (an event `[Monitor expired after 4s with 1 event delivered. …]`). In the session log they came as queued
+  commands; the stream-json wrapper is a `user` message here (the adapter searches every non-assistant string).
 - `resume-not-found.jsonl` — **recorded** 2026-12-01 (task VM-252) with Claude Code 2.1.333:
   `claude -p --resume 00000000-0000-4000-8000-000000000000 --output-format stream-json --verbose "hi"` — the CLI finds
   no conversation and answers with one error `result` (`errors: ["No conversation found with session ID: …"]`, also
