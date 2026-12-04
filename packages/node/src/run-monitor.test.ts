@@ -144,4 +144,32 @@ describe('run monitor (task 183)', () => {
     const s = await new RunMonitor(engine).snapshot(RUN);
     expect(s).toMatchObject({ container: null, processes: [], error: 'the run container does not exist on this node' });
   });
+
+  it('keeps a previous sample only while it can give a CPU delta, not one per run ever monitored (VM-688)', async () => {
+    let t = Date.parse('2026-11-25T12:00:00Z');
+    const base = fakeEngine(Array.from({ length: 6 }, () => procText(500)));
+    // The same container under the run id the snapshot asks for.
+    const engine: MonitorEngine = {
+      ...base,
+      json: async <T>(method: string, path: string): Promise<T> => {
+        const res = await base.json<unknown>(method, path);
+        const run = /vibem\.run=([0-9A-Z]+)/.exec(decodeURIComponent(path))?.[1];
+        if (!run || !Array.isArray(res)) return res as T;
+        return res.map((c: { Names: string[] }, i: number) =>
+          i === 0 ? { ...c, Names: [`/vibem-run-${run.toLowerCase()}`] } : c,
+        ) as T;
+      },
+    };
+    const m = new RunMonitor(engine, { now: () => t });
+    const runs = ['01KAVJ5Y3M8Q2S7T4W6X9Z0B1D', '01KAVJ5Y3M8Q2S7T4W6X9Z0B1E', '01KAVJ5Y3M8Q2S7T4W6X9Z0B1F'];
+    for (const id of runs) {
+      expect((await m.snapshot(id)).error).toBeNull();
+      t += 10_000;
+    }
+    expect(m.tracked).toBe(3);
+    // A minute later the old samples give no delta any more and are dropped.
+    t += 60_000;
+    await m.snapshot(RUN);
+    expect(m.tracked).toBe(1);
+  });
 });

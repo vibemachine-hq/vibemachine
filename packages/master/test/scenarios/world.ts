@@ -17,6 +17,7 @@ import { loadEnv } from '../../src/env.js';
 import { createLogger } from '../../src/logger.js';
 import { startLocalNode, type LocalNode } from '../../src/nodes/local.js';
 import { Redactor } from '../../src/redact.js';
+import { FileTranscriptStore } from '../../src/transcripts/index.js';
 import type { Scheduler, SchedulerPass } from '../../src/scheduler/service.js';
 import { listenOnTestPort } from '../ports.js';
 import { BareGitProvider, git, serveGit } from './git-server.js';
@@ -106,6 +107,8 @@ export interface WorldOptions {
    * a danger mode session can start (task VM-460). Default: Docker-style sessions only.
    */
   hostRuntime?: boolean;
+  /** Transcripts on disk like a real master (`FileTranscriptStore` in the world's temp dir; default: in memory). */
+  fileTranscripts?: boolean;
 }
 
 export interface World {
@@ -246,6 +249,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       tokens,
       git: provider,
       scheduler: true,
+      ...(opts.fileTranscripts ? { transcripts: new FileTranscriptStore(join(tmp, 'transcripts')) } : {}),
     });
     // The test drives the scheduler; the global switch keeps its own ticks idle.
     const schedulerSwitch = (on: boolean) => {
