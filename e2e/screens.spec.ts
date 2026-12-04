@@ -11359,3 +11359,68 @@ test('dashboard shows node problems: live runs on an unreachable node warn, a no
   await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
   expect(w.problems).toEqual([]);
 });
+
+test('containers tab (docker): an unreachable node means unknown containers, no node means Add node (VM-412)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  let mode: 'unreachable' | 'docker' | 'none' = 'unreachable';
+  const docker = {
+    code: 'docker_unavailable',
+    severity: 'error',
+    title: 'Docker unavailable',
+    message: 'The node cannot reach Docker.',
+    since: null,
+    fix: null,
+  };
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const items =
+      mode === 'none'
+        ? []
+        : body.items.map((n) => {
+            const fresh = freshNode(n);
+            const hb = fresh.last_heartbeat as Record<string, unknown> | null;
+            return mode === 'docker'
+              ? { ...fresh, problems: [docker] }
+              : {
+                  ...fresh,
+                  status: 'unreachable',
+                  last_heartbeat: hb ? { ...hb, at: new Date(Date.now() - 7 * 60_000).toISOString() } : hb,
+                };
+          });
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/containers$/, (r) =>
+    r.fulfill({ json: { containers: [], images: [], volumes: [] } }),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    mode = 'unreachable';
+    await page.goto(`${base()}/projects/shop/containers`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const main = page.locator('main');
+    await expect(main.getByRole('heading', { name: 'Containers unknown' })).toBeVisible();
+    await expect(main).toContainText(
+      /pi5-master is unreachable \(last seen \d+ min ago\) — its containers are unknown\./,
+    );
+    await expect(main).not.toContainText('No containers, images or volumes');
+    await expect(main).not.toContainText('0 running');
+    await check(page, w, info, `containers-unknown-${theme}`);
+  }
+  mode = 'docker';
+  await page.reload();
+  await settle(page);
+  await expect(page.locator('main')).toContainText('pi5-master cannot read Docker — its containers are unknown.');
+  mode = 'none';
+  await page.reload();
+  await settle(page);
+  await expect(page.locator('main').getByRole('heading', { name: 'No node yet' })).toBeVisible();
+  await check(page, w, info, 'containers-no-node');
+  await page.locator('main').getByRole('button', { name: 'Add node' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
