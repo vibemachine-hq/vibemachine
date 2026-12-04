@@ -90,11 +90,15 @@ export function gitProviderRepository({ db, now }: RepoContext) {
       return db.delete(gitProviders).where(eq(gitProviders.name, name)).run().changes > 0;
     },
 
-    /** Projects per provider name. */
-    usage(): Map<string, number> {
+    /**
+     * Projects per provider name. The master's internal project (global controller, task 77) is not one of the
+     * owner's projects and is left out unless `includeInternal` (VM-421: the count matches the Projects page).
+     */
+    usage(opts: { includeInternal?: boolean } = {}): Map<string, number> {
       const rows = db
         .select({ name: projects.git_provider, n: count() })
         .from(projects)
+        .where(opts.includeInternal ? undefined : eq(projects.internal, false))
         .groupBy(projects.git_provider)
         .all();
       return new Map(rows.filter((r) => r.name !== null).map((r) => [r.name!, r.n]));

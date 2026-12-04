@@ -321,7 +321,8 @@ export class GitProviderService implements ProjectGit {
     const row = this.row(name);
     if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
     if (row.is_default) throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
-    const used = this.repos.usage().get(name) ?? 0;
+    // Every project counts here, the internal one too: removing its provider would break the global controller.
+    const used = this.repos.usage({ includeInternal: true }).get(name) ?? 0;
     if (used > 0) throw HttpError.conflict(`${used} project${used === 1 ? '' : 's'} use ${name}`, { projects: used });
     const result = this.atomic(() => {
       this.repos.delete(name);

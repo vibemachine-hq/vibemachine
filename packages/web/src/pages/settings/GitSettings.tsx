@@ -163,7 +163,8 @@ function ProvidersCard() {
                   </span>
                   <span className="min-w-0 text-tx2 max-md:hidden">{PROVIDER_KIND[g.kind] ?? g.kind}</span>
                   <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={g.url ?? undefined}>
-                    <span className="md:hidden">{`${PROVIDER_KIND[g.kind] ?? g.kind}${g.url ? ' · ' : ''}`}</span>
+                    {/* Phone: the Projects column is hidden, so the count joins the kind (VM-421). */}
+                    <span className="md:hidden">{`${PROVIDER_KIND[g.kind] ?? g.kind} · ${g.projects} project${g.projects === 1 ? '' : 's'}${g.url ? ' · ' : ''}`}</span>
                     {g.url ?? (
                       <span className="max-md:hidden" aria-label="no URL">
                         —

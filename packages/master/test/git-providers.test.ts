@@ -192,6 +192,23 @@ describe('GitProviderService (task 411)', () => {
     expect(providers.forProject(db.repos.projects.getBySlug('on-g2')!.id)).not.toBe(first);
   });
 
+  it("the projects count leaves out the master's internal project; removal still counts it (VM-421)", async () => {
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    await projects.create({ name: 'Shop' }, 'owner');
+    db.repos.projects.create({
+      slug: 'global-controller',
+      name: 'Global',
+      internal: true,
+      git_provider: 'builtin',
+    } as never);
+    expect(providers.list().find((p) => p.name === 'builtin')).toMatchObject({ projects: 1 });
+    providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'owner');
+    db.repos.projects.create({ slug: 'internal-g2', name: 'Internal', internal: true, git_provider: 'g2' } as never);
+    expect(providers.list().find((p) => p.name === 'g2')).toMatchObject({ projects: 0 });
+    expect(() => providers.delete('g2', 'owner')).toThrow(/1 project use g2/);
+  });
+
   it('provider refs resolve against the project provider: gitea:… and <name>:… on an added Gitea (task VM-48)', async () => {
     setup();
     providers.create({ name: 'home-gitea', kind: 'gitea', url: 'http://gitea.lan:3000', token_secret: 'T' }, 'owner');

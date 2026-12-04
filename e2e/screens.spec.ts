@@ -7127,6 +7127,27 @@ test('project settings: grouped settings, a jump to an Advanced key opens Advanc
   await check(page, w, info, 'project-settings-jump');
 });
 
+test("Git providers count only the owner's projects, not the internal global-controller one (VM-421)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const visible = await api<{ items: { git_provider: string | null }[] }>(page, '/projects');
+  const n = visible.items.filter((p) => p.git_provider === 'builtin').length;
+  expect(n, 'seed: visible builtin projects').toBe(4);
+  const all = await api<{ items: unknown[] }>(page, '/projects?internal=true');
+  expect(all.items.length, 'seed has the internal project').toBe(visible.items.length + 1);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/settings/git`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const row = page.getByRole('list', { name: 'Git providers' }).getByRole('listitem').filter({ hasText: 'builtin' });
+    if (info.project.name === 'phone') await expect(row).toContainText(`Built-in · ${n} projects`);
+    else await expect(row.locator('span.text-right')).toHaveText(String(n));
+    await check(page, w, info, `settings-git-provider-count-${theme}`);
+  }
+});
+
 test('settings search: test cadence on the platform and in a project, jump with highlight (task 549)', async ({
   page,
 }, info) => {
