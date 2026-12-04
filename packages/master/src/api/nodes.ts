@@ -183,6 +183,20 @@ export function registerNodeRoutes(
     }
     return out;
   };
+  // The key of each run's first task (VM-704): the node's run rows name what they work on.
+  const withTaskKeys = (
+    rr: NonNullable<Node['runs_resources']>,
+    active: readonly { id: string; task_ids: readonly string[] }[],
+  ): NonNullable<Node['runs_resources']> => {
+    const first = new Map(active.map((r) => [r.id, r.task_ids[0]]));
+    return {
+      ...rr,
+      runs: rr.runs.map((r) => {
+        const id = first.get(r.run_id);
+        return { ...r, task_key: id ? (deps.repos.tasks.get(id)?.key ?? null) : null };
+      }),
+    };
+  };
   const withRuns = (node: Node, since: Map<string, string> = statusSince()): Node => {
     const active = (['queued', 'starting', 'running'] as const).flatMap((status) =>
       deps.repos.runs.list({ node_id: node.id, status }),
@@ -190,7 +204,7 @@ export function registerNodeRoutes(
     const live = nodes.liveBuild(node.id);
     const full: Node = {
       ...node,
-      runs_resources: nodeRunResources(node, active),
+      runs_resources: withTaskKeys(nodeRunResources(node, active), active),
       // The build it runs (VM-533): version + the commit of its hello.
       build: live ? buildIdent({ version: node.vibem_version, commit: live.commit }) : null,
       // Live from the node's hello (VM-257): the master stores no deploy targets.

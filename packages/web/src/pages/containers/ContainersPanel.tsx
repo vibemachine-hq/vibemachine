@@ -67,8 +67,17 @@ function useContainers(scope: Scope) {
   });
 }
 
-export function ContainersPanel(props: { project: Project } | { nodeId: string }) {
+export function ContainersPanel(
+  props: ({ project: Project } | { nodeId: string }) & {
+    /**
+     * A card title (the node page's "Docker", VM-705): the summary, Prune and the empty text sit in a card with this
+     * header like the cards around it; the object tables follow as their own cards.
+     */
+    card?: string;
+  },
+) {
   const scope: Scope = 'project' in props ? { project: props.project } : { nodeId: props.nodeId };
+  const card = props.card;
   const q = useContainers(scope);
   const [node, setNode] = useState<string | null>(null);
   const [pruning, setPruning] = useState(false);
@@ -89,7 +98,7 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
   // Docker could not be read and nothing came back (VM-607): only the error and what to do, no zero counts and no
   // "reported no containers" empty state — nothing was read.
   if ('error' in all && all.error && empty) {
-    return (
+    const failed = (
       <div className="flex min-w-0 flex-col items-start gap-2" role="alert">
         <p className="text-[13px] break-words text-red">{`The node cannot read Docker: ${all.error}`}</p>
         <p className="text-[12px] text-tx2">
@@ -103,40 +112,85 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
         </Button>
       </div>
     );
+    return card ? (
+      <Card>
+        <CardHeader title={card} />
+        <div className="px-4 py-3">{failed}</div>
+      </Card>
+    ) : (
+      failed
+    );
+  }
+  const emptyText = scope.project
+    ? 'No containers, images or volumes of this project on any node right now.'
+    : 'This node reported no containers, images or volumes.';
+  const head = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <p className="min-w-0 flex-1 text-[13px] text-tx2" aria-label="Containers summary">
+        {`${s.running} running · ${capped(s.containers, 'container')} · ${capped(s.images, 'image')} (${bytes(s.imageBytes)}) · ${capped(s.volumes, 'volume')}`}
+        {s.orphans ? <span className="text-ac">{` · ${s.orphans} orphaned`}</span> : null}
+        {'truncated' in all && all.truncated ? (
+          <span
+            className="text-ac"
+            title={`The node reports at most ${INVENTORY_MAX_ITEMS} containers, images and volumes each; counts at that number are lower bounds.`}
+          >
+            {` · lists capped at ${INVENTORY_MAX_ITEMS}`}
+          </span>
+        ) : null}
+        {'receivedAt' in all && all.receivedAt ? (
+          <span className="text-tx3" title={fullTime(all.receivedAt)}>{` · reported ${ago(all.receivedAt)}`}</span>
+        ) : null}
+      </p>
+      {/* Nothing reported on any node → nothing to prune (task 73 review). */}
+      {nodes.length === 0 ? null : (
+        <>
+          {pruneNode ? null : <span className="text-[12px] text-tx3">Pick a node below to prune</span>}
+          <Button
+            kind="primary"
+            onClick={() => setPruning(true)}
+            disabled={!pruneNode}
+            title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
+          >
+            Prune…
+          </Button>
+        </>
+      )}
+    </div>
+  );
+  const dialogs = (
+    <>
+      {pruning && pruneNode ? (
+        <PruneDialog scope={scope} nodeId={pruneNode} data={all} onClose={() => setPruning(false)} />
+      ) : null}
+      {logs ? <LogsDialog container={logs} onClose={() => setLogs(null)} /> : null}
+    </>
+  );
+  const tables = (
+    <>
+      <ContainerTable data={d} scope={scope} onLogs={setLogs} />
+      <ImageTable data={d} scope={scope} />
+      <VolumeTable data={d} scope={scope} />
+    </>
+  );
+  if (card) {
+    return (
+      <div className="flex min-w-0 flex-col gap-4">
+        <Card>
+          <CardHeader title={card} />
+          <div className="flex min-w-0 flex-col gap-2 px-4 py-3">
+            {head}
+            {'error' in all && all.error ? <Note tone="red">{`The node cannot read Docker: ${all.error}`}</Note> : null}
+            {empty ? <p className="text-[13px] text-tx3">{emptyText}</p> : null}
+          </div>
+        </Card>
+        {empty ? null : tables}
+        {dialogs}
+      </div>
+    );
   }
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-[13px] text-tx2" aria-label="Containers summary">
-          {`${s.running} running · ${capped(s.containers, 'container')} · ${capped(s.images, 'image')} (${bytes(s.imageBytes)}) · ${capped(s.volumes, 'volume')}`}
-          {s.orphans ? <span className="text-ac">{` · ${s.orphans} orphaned`}</span> : null}
-          {'truncated' in all && all.truncated ? (
-            <span
-              className="text-ac"
-              title={`The node reports at most ${INVENTORY_MAX_ITEMS} containers, images and volumes each; counts at that number are lower bounds.`}
-            >
-              {` · lists capped at ${INVENTORY_MAX_ITEMS}`}
-            </span>
-          ) : null}
-          {'receivedAt' in all && all.receivedAt ? (
-            <span className="text-tx3" title={fullTime(all.receivedAt)}>{` · reported ${ago(all.receivedAt)}`}</span>
-          ) : null}
-        </p>
-        {/* Nothing reported on any node → nothing to prune (task 73 review). */}
-        {nodes.length === 0 ? null : (
-          <>
-            {pruneNode ? null : <span className="text-[12px] text-tx3">Pick a node below to prune</span>}
-            <Button
-              kind="primary"
-              onClick={() => setPruning(true)}
-              disabled={!pruneNode}
-              title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
-            >
-              Prune…
-            </Button>
-          </>
-        )}
-      </div>
+      {head}
       {scope.project && nodes.length > 1 ? (
         <div className={`flex gap-1.5 overflow-x-auto pb-0.5 ${SCROLL_FADE}`} aria-label="Node filter">
           <Chip active={node === null} onClick={() => setNode(null)}>
@@ -150,23 +204,8 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
         </div>
       ) : null}
       {'error' in all && all.error ? <Note tone="red">{`The node cannot read Docker: ${all.error}`}</Note> : null}
-      {empty ? (
-        <EmptyState title="No containers, images or volumes">
-          {scope.project
-            ? 'No containers, images or volumes of this project on any node right now.'
-            : 'This node reported no containers, images or volumes.'}
-        </EmptyState>
-      ) : (
-        <>
-          <ContainerTable data={d} scope={scope} onLogs={setLogs} />
-          <ImageTable data={d} scope={scope} />
-          <VolumeTable data={d} scope={scope} />
-        </>
-      )}
-      {pruning && pruneNode ? (
-        <PruneDialog scope={scope} nodeId={pruneNode} data={all} onClose={() => setPruning(false)} />
-      ) : null}
-      {logs ? <LogsDialog container={logs} onClose={() => setLogs(null)} /> : null}
+      {empty ? <EmptyState title="No containers, images or volumes">{emptyText}</EmptyState> : tables}
+      {dialogs}
     </div>
   );
 }

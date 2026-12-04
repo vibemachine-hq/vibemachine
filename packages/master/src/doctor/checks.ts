@@ -265,7 +265,7 @@ export function nodeConnection(
       'fail',
       'node.connection',
       'Node connection',
-      `${n.name} is offline (last heartbeat ${n.last_heartbeat?.at ?? 'never'})`,
+      `${n.name} is unreachable (last heartbeat ${n.last_heartbeat?.at ?? 'never'})`,
       `Check the machine is on and the node service runs (\`docker logs vibem-node\` on it); it reconnects by itself. Remove it with \`vibem node rm ${n.name}\` if it is gone for good.`,
       at,
     );

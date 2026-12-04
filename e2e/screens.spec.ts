@@ -2885,7 +2885,7 @@ test('node detail: resource history charts CPU, memory and disk over a range (VM
   await cpu.scrollIntoViewIfNeeded();
   const box = (await cpu.boundingBox())!;
   await cpu.hover({ position: { x: box.width * 0.5, y: box.height / 2 } });
-  await expect(page.getByTestId('history-at')).toHaveText(/^\d{1,2}:\d{2}/);
+  await expect(page.getByTestId('history-at')).toHaveText(/^(yesterday )?\d{1,2}:\d{2}/);
   await expect(page.getByTestId('history-cpu')).toHaveText(/^\d+% · peak \d+%$/);
   await page.screenshot({ path: join(SHOTS, info.project.name, 'node-history-hover.png') });
   await check(page, w, info, 'node-history-24h');
@@ -7229,7 +7229,7 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   const text = (await line.innerText()).trim();
   expect(text).toMatch(/^curl -fsSL http:\/\/\S+:\d+\/bootstrap\/\S+ \| sudo sh$/);
   // Opened over loopback (VM-201): the master picks another address when it knows one, and says so either way.
-  await expect(dialog.getByText(/you reached the master over loopback|only a loopback address/)).toBeVisible();
+  await expect(dialog.getByText(/You reached the master over loopback|Only a loopback address/)).toBeVisible();
   await expect(dialog.getByText('Waiting for the machine to run the line…')).toBeVisible();
   // The machine runs the line: its probe registers with the token (it never connects here, so it shows offline).
   const token = /\/bootstrap\/(\S+) /.exec(text)![1]!;
@@ -7250,10 +7250,147 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   const url = /VIBEM_MASTER_URL=(\S+)/.exec(await cmd.innerText())![1]!;
   const loopback = /^https?:\/\/(localhost|127\.|\[::1\])/.test(url);
   if (new URL(base()).hostname === '127.0.0.1' || loopback)
-    await expect(dialog.getByText(/you reached the master over loopback|only a loopback address/)).toBeVisible();
+    await expect(dialog.getByText(/You reached the master over loopback|Only a loopback address/)).toBeVisible();
   await check(page, w, info, 'add-node-manual');
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
+/** True when the text `needle` inside `el` renders on one line (not split by a wrap). */
+async function onOneLine(page: Page, selector: string, needle: string): Promise<boolean> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el, n) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        const at = (t.textContent ?? '').indexOf(n);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(t, at);
+        range.setEnd(t, at + n.length);
+        const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+        return tops.size === 1;
+      }
+      return false;
+    }, needle);
+}
+
+test('nodes list, Add node and Remove node dialogs: cosmetics at every width and theme (VM-703)', async ({
+  page,
+}, info) => {
+  test.setTimeout(180_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  let empty = false;
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    if (!empty || r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    await r.fulfill({ response: res, json: { ...body, items: [] } });
+  });
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm703-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      empty = false;
+      await page.goto(`${base()}/nodes`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // Machines being added: "Open" is a link colour (--blue), the pills sit next to the name, not ~550 px away.
+      const card = page.locator('section', { hasText: 'Machines being added' });
+      const open = card.getByText('Open', { exact: true }).first();
+      await expect(open).toBeVisible();
+      const [openColor, blue] = await open.evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--blue)';
+        el.parentElement!.appendChild(probe);
+        const c = getComputedStyle(probe).color;
+        probe.remove();
+        return [getComputedStyle(el).color, c];
+      });
+      expect(openColor, `${tag}: Open link colour`).toBe(blue);
+      const row = card.locator('li').filter({ has: page.getByRole('link', { name: /Provisioning session of/ }) });
+      const nameBox = (await row.first().locator('div').first().boundingBox())!;
+      const linkBox = (await row.first().getByRole('link').boundingBox())!;
+      if (!phone) expect(linkBox.x - nameBox.x, `${tag}: pills far from the name`).toBeLessThanOrEqual(24 * 16 + 16);
+      // Phone: the cluster summary takes the whole row; the buttons go below it.
+      const summary = page.getByLabel('Cluster summary');
+      const main = (await page.locator('#main').boundingBox())!;
+      const sBox = (await summary.boundingBox())!;
+      if (phone) expect(sBox.width, `${tag}: summary squeezed`).toBeGreaterThan(main.width - 64);
+      await check(page, w, info, `${tag}-nodes`);
+
+      // Add node: plain bullets, a mono docs path, no jump between the methods.
+      await page.getByRole('button', { name: 'Add node' }).first().click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('list', { name: 'Owner steps' })).toBeVisible();
+      await expect(dialog).not.toContainText('☐');
+      expect(
+        await dialog.getByRole('list', { name: 'Owner steps' }).evaluate((el) => getComputedStyle(el).listStyleType),
+      ).toBe('disc');
+      const top = (await dialog.boundingBox())!.y;
+      await check(page, w, info, `${tag}-add-node`);
+      await dialog.getByRole('radio', { name: 'Manual' }).click();
+      await expect(dialog.getByRole('button', { name: 'Create join token' })).toBeVisible();
+      expect(Math.abs((await dialog.boundingBox())!.y - top), `${tag}: dialog jumped`).toBeLessThanOrEqual(1);
+      const docs = dialog.getByText('docs/INSTALL-NODE.md', { exact: true }).first();
+      expect(await docs.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/mono/i);
+      await dialog.getByRole('radio', { name: 'Autonomous (recommended)' }).click();
+      expect(Math.abs((await dialog.boundingBox())!.y - top), `${tag}: dialog jumped back`).toBeLessThanOrEqual(1);
+      await dialog.getByRole('radio', { name: 'Manual' }).click();
+      await dialog.getByRole('button', { name: 'Create join token' }).click();
+      const cmd = dialog.getByLabel('join command', { exact: true });
+      await expect(cmd).toContainText('VIBEM_JOIN_TOKEN=');
+      // One variable per line, never split inside a name.
+      for (const name of [
+        'VIBEM_MASTER_URL',
+        'VIBEM_JOIN_TOKEN',
+        'VIBEM_JOIN_CA_SHA256',
+        'docker compose -p vibem-node',
+      ])
+        if ((await cmd.innerText()).includes(name))
+          expect(await onOneLine(page, '[role=dialog] pre[aria-label="join command"]', name), `${tag}: ${name}`).toBe(
+            true,
+          );
+      // Sentence case: a loopback note starts with a capital letter.
+      const note = dialog.getByText(/reached the master over loopback|loopback address of the master/i);
+      if ((await note.count()) > 0) expect(await note.first().innerText()).toMatch(/^[A-Z]/);
+      await check(page, w, info, `${tag}-add-node-manual`);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+      await expect(dialog).toHaveCount(0);
+
+      // Empty Nodes: a full-width empty state with Add node inside it.
+      empty = true;
+      await page.reload();
+      await settle(page);
+      const box = page.locator('section', { hasText: 'No node has joined yet' }).last();
+      await expect(box.getByRole('button', { name: 'Add node' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Add node' })).toHaveCount(1);
+      const tokens = page.locator('section', { hasText: 'Join tokens' }).last();
+      const eBox = (await box.boundingBox())!;
+      const tBox = (await tokens.boundingBox())!;
+      expect(Math.abs(eBox.width - tBox.width), `${tag}: empty state narrower than the cards`).toBeLessThanOrEqual(2);
+      await check(page, w, info, `${tag}-nodes-empty`);
+      empty = false;
+
+      // Remove node: the compose project name is not split.
+      await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Remove node…' }).click();
+      await expect(dialog).toContainText('The machine keeps its data');
+      expect(
+        await onOneLine(page, '[role=dialog]', 'docker compose -p vibem-node down'),
+        `${tag}: compose command split`,
+      ).toBe(true);
+      await check(page, w, info, `${tag}-node-remove`);
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+    }
+  }
   expect(w.problems).toEqual([]);
 });
 
@@ -7453,6 +7590,251 @@ const freshNode = (n: Record<string, unknown>): Record<string, unknown> => {
  * The node page's GET of the seeded node answered as an idle node (no active runs): Remove is offered then (VM-610:
  * an online node with active runs gets a disabled Remove), for the dialog tests that stub the removal itself.
  */
+test('node header, Overview and Runs tab: cosmetics online, unreachable, long name, active runs (VM-704)', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items[0]!;
+  const LONG = 'build-server-in-the-basement-next-to-the-washing-machine-0123';
+  let variant: 'online' | 'unreachable' | 'long' = 'online';
+  await page.route(`**/api/v1/nodes/${node.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as { last_heartbeat: { at: string } | null; status: string; name: string };
+    const hb = n.last_heartbeat ? { ...n.last_heartbeat, at: new Date().toISOString() } : null;
+    await r.fulfill({
+      response: res,
+      json:
+        variant === 'unreachable'
+          ? { ...n, status: 'unreachable' }
+          : {
+              ...n,
+              status: 'ready',
+              cordon_reason: null,
+              last_heartbeat: hb,
+              ...(variant === 'long' ? { name: LONG } : {}),
+            },
+    });
+  });
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm704-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      variant = 'online';
+      await page.goto(`${base()}/nodes/${node.id}`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // One track length for the bars of the Live card.
+      const live = page.locator('section', { has: page.getByRole('heading', { name: 'Live', exact: true }) });
+      const bars = await live.getByRole('meter').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
+      expect(bars.length, `${tag}: meters`).toBe(3);
+      expect(Math.max(...bars) - Math.min(...bars), `${tag}: bar lengths ${bars.join(', ')}`).toBeLessThanOrEqual(1);
+      // Tile sub lines are never cut.
+      const tiles = page.getByTestId('node-tiles');
+      const cut = await tiles
+        .locator('span.text-tx2')
+        .evaluateAll((els) =>
+          els
+            .filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)
+            .map((e) => e.textContent),
+        );
+      expect(cut, `${tag}: cut tile lines`).toEqual([]);
+      // RAM: the header chip's total is the Live card's total.
+      const liveRam = (
+        await live.getByRole('meter', { name: 'RAM' }).locator('xpath=following-sibling::span').innerText()
+      ).trim();
+      const total = /\/(.+)$/.exec(liveRam)?.[1];
+      if (total)
+        await expect(
+          page.locator('h1').locator('xpath=ancestor::section[1]').getByText(total, { exact: true }).first(),
+        ).toBeVisible();
+      // Phone header: name, facts, then the actions — the facts are not split by the buttons.
+      const facts = (await page.getByTestId('node-facts').boundingBox())!;
+      const remove = (await page.getByRole('button', { name: 'Remove node…' }).boundingBox())!;
+      if (phone)
+        expect(remove.y, `${tag}: actions inside the facts`).toBeGreaterThanOrEqual(facts.y + facts.height - 1);
+      // Active runs: mode pill, short id like the runs list, one dash.
+      const runs = page.locator('section', { has: page.getByRole('heading', { name: 'Active runs' }) });
+      const rows = runs.locator('li');
+      if ((await rows.count()) > 0) {
+        const text = await rows.first().innerText();
+        expect(text, `${tag}: run row`).toMatch(/\b(dev|test|merge|controller|chat|terminal|research|design)\b/);
+        expect(text).toMatch(/run [0-9a-z]{8}/);
+        // The usage line (cpu / mem / disk) uses one dash for "no value".
+        const usage = await rows.locator('div.font-mono').allInnerTexts();
+        expect(usage.join('\n'), `${tag}: mixed dashes`).not.toContain('—');
+      }
+      // Pending updates: a version never breaks inside itself (when it fits a line).
+      const updates = page.locator('section', { has: page.getByRole('heading', { name: 'Pending updates' }) });
+      if ((await updates.count()) > 0) {
+        const split = await updates.locator('li span.font-mono span').evaluateAll((els) =>
+          els
+            .filter((e) => {
+              const r = document.createRange();
+              r.selectNodeContents(e);
+              const tops = new Set([...r.getClientRects()].map((x) => Math.round(x.top)));
+              return tops.size > 1 && e.scrollWidth <= (e.parentElement?.clientWidth ?? 0);
+            })
+            .map((e) => e.textContent),
+        );
+        expect(split, `${tag}: versions broken`).toEqual([]);
+      }
+      await check(page, w, info, `${tag}-overview`);
+      await page.goto(`${base()}/nodes/${node.id}/runs`);
+      await settle(page);
+      await check(page, w, info, `${tag}-runs`);
+
+      // Unreachable: one word for the state on the page.
+      variant = 'unreachable';
+      await page.goto(`${base()}/nodes/${node.id}`);
+      await settle(page);
+      await expect(tiles.getByText('unreachable', { exact: true })).toBeVisible();
+      await expect(tiles.getByText('offline', { exact: true })).toHaveCount(0);
+      await check(page, w, info, `${tag}-unreachable`);
+
+      // A long name wraps on the phone (no cut) and has a title.
+      variant = 'long';
+      await page.reload();
+      await settle(page);
+      const h1 = page.locator('h1', { hasText: LONG });
+      await expect(h1).toHaveAttribute('title', LONG);
+      if (phone) expect(await h1.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+      await check(page, w, info, `${tag}-long-name`);
+    }
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('node System, Devices and Resources tabs: cosmetics at every width and theme (VM-705)', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const node = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!;
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm705-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base()}/nodes/${node.id}/system`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // Docker is a card with a header like System, not a bare heading over a dashed box.
+      const docker = page.getByRole('region', { name: 'Docker' });
+      await expect(docker.getByRole('heading', { name: 'Docker', level: 2 })).toBeVisible();
+      await expect(docker.getByLabel('Containers summary')).toBeVisible();
+      expect(await docker.locator('.border-dashed').count(), `${tag}: dashed empty box`).toBe(0);
+      // Disks: the long path is cut, its filesystem stays visible; TB-sized disks in TB, one precision.
+      const disks = page.getByRole('list', { name: 'Mounts' });
+      const long = disks.getByRole('listitem').filter({ hasText: '/mnt/very/long' });
+      const fs = long.getByText('btrfs', { exact: true });
+      await expect(fs).toBeVisible();
+      const [fsBox, rowBox] = [(await fs.boundingBox())!, (await long.boundingBox())!];
+      expect(fsBox.x + fsBox.width, `${tag}: fs cut`).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
+      await expect(long).toContainText('2.0 TB free of 3.6 TB');
+      await expect(disks).toContainText('293 GB free of 469 GB');
+      await check(page, w, info, `${tag}-system`);
+
+      // Devices: one row layout — name and facts first, then pills and Edit…; the GPU's Edit dialog uses its model.
+      await page.goto(`${base()}/nodes/${node.id}/devices`);
+      await settle(page);
+      const rows = page.getByRole('list', { name: 'Devices' }).getByRole('listitem');
+      const n = await rows.count();
+      for (let i = 0; i < n; i++) {
+        const row = rows.nth(i);
+        const name = (await row.locator('span.font-\\[600\\]').first().boundingBox())!;
+        const edit = (await row.getByRole('button', { name: /^Edit / }).boundingBox())!;
+        expect(
+          await row
+            .locator('span.font-\\[600\\]')
+            .first()
+            .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+        ).toBe(true);
+        if (phone) expect(edit.y, `${tag}: row ${i} Edit beside the name`).toBeGreaterThan(name.y + name.height - 1);
+        const unplugged = row.getByText('unplugged', { exact: true });
+        if (phone && (await unplugged.count()))
+          expect((await unplugged.boundingBox())!.y, `${tag}: unplugged in the name line`).toBeGreaterThan(name.y + 4);
+      }
+      await check(page, w, info, `${tag}-devices`);
+      await page.getByRole('button', { name: 'Edit NVIDIA GeForce RTX 4060 Ti' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('heading', { name: 'Device: NVIDIA GeForce RTX 4060 Ti' })).toBeVisible();
+      await expect(dialog.getByRole('textbox').first()).toHaveAttribute('placeholder', 'NVIDIA GeForce RTX 4060 Ti');
+      await check(page, w, info, `${tag}-device-dialog`);
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+      // Resources: the GPU name is not cut, the controls row sits under it at every width; 24 h starts "yesterday".
+      await page.goto(`${base()}/nodes/${node.id}/resources`);
+      await settle(page);
+      const gpu = page.getByRole('list', { name: 'GPUs' }).getByRole('listitem').first();
+      const title = gpu.getByText('NVIDIA GeForce RTX 4060 Ti', { exact: true });
+      expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), `${tag}: GPU name cut`).toBe(true);
+      const tBox = (await title.boundingBox())!;
+      const controls = (await gpu.getByTestId('gpu-controls').boundingBox())!;
+      expect(controls.y, `${tag}: controls beside the name`).toBeGreaterThan(tBox.y + tBox.height - 1);
+      await expect(page.getByText(/^yesterday \d{2}:\d{2} – now$/)).toBeVisible();
+      await check(page, w, info, `${tag}-resources`);
+    }
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('node Logs and Settings tabs: cosmetics at every width and theme (VM-706)', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const node = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!;
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm706-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base()}/nodes/${node.id}/logs`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // Logs: the dark terminal surface in both themes, local times, the cursor on the latest line.
+      const log = page.getByRole('log', { name: 'Node log' });
+      await expect(log.getByRole('listitem').first()).toBeVisible();
+      expect(await log.evaluate((e) => getComputedStyle(e).backgroundColor), `${tag}: log surface`).toBe(
+        'rgb(11, 13, 16)',
+      );
+      const times = await log.locator('time').allInnerTexts();
+      for (const t of times) expect(t, `${tag}: log time`).toMatch(/^(\d{1,2} [A-Z][a-z]{2} )?\d{2}:\d{2}:\d{2}$/);
+      await expect(log.locator('[data-log-cursor]')).toHaveCount(1);
+      await expect(log.getByRole('listitem').last().locator('[data-log-cursor]')).toHaveCount(1);
+      await check(page, w, info, `${tag}-logs`);
+
+      // Settings: 'Max terminals', named defaults in the Effective column, the index follows scrolling.
+      await page.goto(`${base()}/nodes/${node.id}/settings`);
+      await settle(page);
+      const card = page.getByTestId('node-settings');
+      await expect(card.getByText('Max terminals', { exact: true })).toBeVisible();
+      await expect(card.getByText('Max terminal terminals')).toHaveCount(0);
+      const dev = card.locator('[data-key="max_runs_per_mode.dev"]');
+      await expect(dev.locator('span.font-mono').first()).toHaveText('no limit');
+      const index = card.getByRole('navigation', { name: 'Settings sections' });
+      await expect(index.getByRole('button', { name: 'Capacity & reserve' })).toHaveAttribute('aria-current', 'page');
+      await check(page, w, info, `${tag}-settings`);
+      // Scroll (not click) to Runtime & isolation: the index marks it.
+      await card
+        .getByRole('region', { name: 'Runtime & isolation' })
+        .evaluate((e) => e.scrollIntoView({ block: 'start' }));
+      await expect(index.getByRole('button', { name: 'Runtime & isolation' })).toHaveAttribute('aria-current', 'page');
+      await expect(index.getByRole('button', { name: 'Capacity & reserve' })).not.toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      await check(page, w, info, `${tag}-settings-scrolled`);
+    }
+  }
+  expect(w.problems).toEqual([]);
+});
+
 async function idleNodeGet(r: Route): Promise<void> {
   const res = await r.fetch();
   const n = (await res.json()) as { runs_resources?: Record<string, unknown> };
@@ -9861,7 +10243,7 @@ test('health: a node that stops heartbeating keeps one open offline item through
   await expect(page.getByText(/is offline \(recovered/)).toHaveCount(earlier.length);
   await page.goto(`${base()}/settings/diagnostics`);
   await settle(page);
-  await expect(page.getByText(`${node.name} is offline`, { exact: false }).first()).toBeVisible();
+  await expect(page.getByText(`${node.name} is unreachable`, { exact: false }).first()).toBeVisible();
   await check(page, w, info, 'health-node-offline-diagnostics');
 });
 

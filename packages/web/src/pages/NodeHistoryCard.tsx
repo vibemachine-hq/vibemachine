@@ -115,11 +115,20 @@ export function nearestSample(
   return dist <= stepMs ? best : null;
 }
 
-/** Time of a bucket: hours and minutes within a day, else day and time. */
-export function historyTime(at: string, range: HistoryRange): string {
+/**
+ * Time of a bucket: hours and minutes today; on the short ranges a time of another day says which (VM-705: the 24 h
+ * range started "12:00" yesterday and read like a few minutes) — `yesterday 12:00`, else day and time.
+ */
+export function historyTime(at: string, range: HistoryRange, now: number = Date.now()): string {
   const d = new Date(at);
   const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  if (range === '1h' || range === '24h') return hm;
+  const day = (t: Date) => `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}`;
+  if (range === '1h' || range === '24h') {
+    const today = new Date(now);
+    if (day(d) === day(today)) return hm;
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    if (day(d) === day(yesterday)) return `yesterday ${hm}`;
+  }
   return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${hm}`;
 }
 

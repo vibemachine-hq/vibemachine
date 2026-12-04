@@ -31,9 +31,9 @@ describe('imageBuildBlocker (task VM-278)', () => {
     expect(imageBuildBlocker(node(), NOW)).toBeNull();
   });
   it('offline, old or unknown protocol, no Docker, Docker without BuildKit', () => {
-    expect(imageBuildBlocker(node({ at: null }), NOW)).toMatch(/offline/);
-    expect(imageBuildBlocker(node({ status: 'unreachable' }), NOW)).toMatch(/offline/);
-    expect(imageBuildBlocker(node({ at: new Date(NOW - 600_000).toISOString() }), NOW)).toMatch(/offline/);
+    expect(imageBuildBlocker(node({ at: null }), NOW)).toMatch(/unreachable/);
+    expect(imageBuildBlocker(node({ status: 'unreachable' }), NOW)).toMatch(/unreachable/);
+    expect(imageBuildBlocker(node({ at: new Date(NOW - 600_000).toISOString() }), NOW)).toMatch(/unreachable/);
     expect(imageBuildBlocker(node({ proto: 29 }), NOW)).toBe(
       `The node agent speaks protocol 29; building needs ${IMAGE_BUILD_PROTOCOL} or newer — update the node first.`,
     );

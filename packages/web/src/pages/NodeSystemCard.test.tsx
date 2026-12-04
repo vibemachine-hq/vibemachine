@@ -2,7 +2,7 @@
 import type { Node } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { agentMemoryText, NodeSystemCard, uptimeText } from './NodeSystemCard.js';
+import { agentMemoryText, gb, NodeSystemCard, uptimeText } from './NodeSystemCard.js';
 
 const system = {
   collected_at: new Date().toISOString(),
@@ -36,6 +36,19 @@ const system = {
 };
 const node = (hb: object | null) => ({ last_heartbeat: hb }) as unknown as Node;
 
+describe('gb (VM-705)', () => {
+  it('one precision per range and TB for TB-sized disks', () => {
+    expect([512, 2048, 8062, 300_032, 480_051, 3_800_000].map(gb)).toEqual([
+      '512 MB',
+      '2.0 GB',
+      '7.9 GB',
+      '293 GB',
+      '469 GB',
+      '3.6 TB',
+    ]);
+  });
+});
+
 describe('NodeSystemCard (task VM-133)', () => {
   it('shows hardware, disks, OS, Docker, host, network and VibeMachine sections', () => {
     const html = renderToString(
@@ -47,8 +60,8 @@ describe('NodeSystemCard (task VM-133)', () => {
       '3 pending (1 security) · reboot required · apt, checked',
       'Cortex-A76 · 4 cores · arm64',
       '7.9 GB (3.9 GB free)',
-      '2 GB (1 GB free)',
-      '293 GB free of 468.8 GB',
+      '2.0 GB (1.0 GB free)',
+      '293 GB free of 469 GB',
       'Debian GNU/Linux 13 (trixie)',
       '1 d 1 h',
       'overlayfs · /var/lib/docker',

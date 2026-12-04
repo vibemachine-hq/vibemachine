@@ -58,7 +58,8 @@ export interface NodeSettingMeta {
 const MODE_LIMITS: NodeSettingMeta[] = NODE_RUN_MODES.map((mode) => ({
   key: `max_runs_per_mode.${mode}`,
   group: 'resources',
-  label: `Max ${mode} ${mode === 'terminal' ? 'terminals' : 'runs'}`,
+  // 'Max terminals', not 'Max terminal terminals' (VM-706).
+  label: mode === 'terminal' ? 'Max terminals' : `Max ${mode} runs`,
   description:
     mode === 'terminal'
       ? 'Workspace terminals open at once on this node; empty = no limit of its own.'
@@ -586,7 +587,8 @@ export function nodeSettingDefaultText(meta: NodeSettingMeta): string {
 
 /** A value as text, with its unit. */
 export function formatNodeSetting(meta: NodeSettingMeta, value: unknown): string {
-  if (value === null || value === undefined) return '—';
+  // Unset = the named default in force ('no limit', 'by hand', …; VM-706), '—' only when nothing names it.
+  if (value === null || value === undefined) return meta.defaultText ?? '—';
   if (Array.isArray(value)) return value.length ? value.join(', ') : 'none';
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (typeof value === 'object') {

@@ -153,7 +153,7 @@ describe('runChecks', () => {
     const off = await runChecks(deps({ nodes: () => [node({ status: 'unreachable', vibem_version: '0.9.0' })] }));
     expect(off.find((c) => c.id === 'node.connection')).toMatchObject({
       status: 'fail',
-      detail: expect.stringContaining('offline'),
+      detail: expect.stringContaining('unreachable'),
       fix: expect.stringContaining('docker logs vibem-node'),
     });
     expect(off.find((c) => c.id === 'node.version')?.status).toBe('warn');

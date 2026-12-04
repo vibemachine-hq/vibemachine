@@ -94,20 +94,26 @@ export function joinWarning(
 ): string | null {
   if (created.master_url) return created.master_url_warning ?? null;
   return isLoopbackOrigin(browserOrigin)
-    ? 'you reached the master over loopback (e.g. an SSH tunnel): another machine cannot use this address — replace ' +
+    ? 'You reached the master over loopback (e.g. an SSH tunnel): another machine cannot use this address — replace ' +
         'it by the master’s LAN address, or set VIBEM_PUBLIC_HOSTS / VIBEM_RUN_MASTER_URL'
     : null;
 }
 
-/** The Docker command of a manual node (docs/INSTALL-NODE.md), with the internal TLS when the master has it. */
+/**
+ * The Docker command of a manual node (docs/INSTALL-NODE.md), with the internal TLS when the master has it. One
+ * variable per line (VM-703): the block wraps at spaces and never splits a variable name.
+ */
 export function manualCommand(browserOrigin: string, created: JoinCreated) {
   const master = joinMasterUrl(browserOrigin, created);
   return [
     'sudo install -d -o 1000 -g 1000 /var/lib/vibemachine/node',
     'export VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)',
-    `VIBEM_MASTER_URL=${master} VIBEM_JOIN_TOKEN=${created.secret}` +
-      (created.ca_fingerprint ? ` VIBEM_JOIN_CA_SHA256=${created.ca_fingerprint}` : '') +
-      ' \\\n  docker compose -p vibem-node --profile node up -d --build',
+    [
+      `VIBEM_MASTER_URL=${master}`,
+      `  VIBEM_JOIN_TOKEN=${created.secret}`,
+      ...(created.ca_fingerprint ? [`  VIBEM_JOIN_CA_SHA256=${created.ca_fingerprint}`] : []),
+      '  docker compose -p vibem-node --profile node up -d --build',
+    ].join(' \\\n'),
   ].join('\n');
 }
 
@@ -221,14 +227,13 @@ function Autonomous({ onClose }: { onClose: () => void }) {
         it as a node.
       </p>
       <Section n={1} title="Before you start">
-        <ul className="flex flex-col gap-1 text-[12px] text-tx2" aria-label="Owner steps">
+        {/* Plain bullets: "☐" glyphs looked like checkboxes that cannot be ticked (VM-703). */}
+        <ul
+          className="flex list-disc flex-col gap-1 pl-5 text-[12px] text-tx2 marker:text-tx3"
+          aria-label="Owner steps"
+        >
           {OWNER_STEPS.map((s) => (
-            <li key={s} className="flex gap-2">
-              <span aria-hidden className="text-tx3">
-                ☐
-              </span>
-              <span className="min-w-0">{s}</span>
-            </li>
+            <li key={s}>{s}</li>
           ))}
         </ul>
       </Section>
@@ -357,7 +362,8 @@ function Manual() {
     <div className="flex flex-col gap-4">
       <p className="text-[13px] text-tx2">
         For a machine you set up yourself: Docker installed and a checkout of the VibeMachine repository (the image
-        builds for the machine&apos;s architecture). Details: docs/INSTALL-NODE.md.
+        builds for the machine&apos;s architecture). Details:{' '}
+        <span className="font-mono text-[12px]">docs/INSTALL-NODE.md</span>.
       </p>
       <Section n={1} title="Join token">
         {!created ? (
@@ -397,7 +403,7 @@ function Manual() {
       </Section>
       {created ? (
         <Section n={2} title="Run on the new machine">
-          <CommandBlock text={manualCommand(origin, created)} label="join command" />
+          <CommandBlock text={manualCommand(origin, created)} label="join command" wrap="words" />
           {joinWarning(origin, created) ? <Note tone="yellow">{joinWarning(origin, created)}</Note> : null}
           <p className="text-[12px] text-tx3">
             The node shows up in the list within seconds of its first start; the token is used up then.
@@ -408,8 +414,8 @@ function Manual() {
         <Section n={3} title="Optional: foreign-architecture test containers">
           <p className="text-[13px] text-tx2">
             Recommended: QEMU emulation lets runs test linux/amd64 containers on an arm64 machine (and the other way
-            round). Test containers only — images stay native. Debian/Ubuntu (other distributions:
-            docs/INSTALL-NODE.md):
+            round). Test containers only — images stay native. Debian/Ubuntu (other distributions:{' '}
+            <span className="font-mono text-[12px]">docs/INSTALL-NODE.md</span>):
           </p>
           <CommandBlock text={QEMU_INSTALL} label="QEMU install command" />
           <p className="text-[12px] text-tx3">
@@ -425,7 +431,7 @@ function Manual() {
 export function AddNodeDialog({ onClose }: { onClose: () => void }) {
   const [method, setMethod] = useState<Method>('autonomous');
   return (
-    <Dialog title="Add node" onClose={onClose} wide actions={<Button onClick={onClose}>Close</Button>}>
+    <Dialog title="Add node" onClose={onClose} wide anchor="top" actions={<Button onClick={onClose}>Close</Button>}>
       <div className="flex flex-col gap-4">
         <Segmented
           label="Method"

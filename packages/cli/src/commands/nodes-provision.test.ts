@@ -32,14 +32,14 @@ describe('vibem node provision', () => {
     const r = await provision({
       ...created,
       bootstrap_url: 'http://10.0.1.140:3200/bootstrap/vbp_secret',
-      bootstrap_warning: 'you reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (10.0.1.140)',
+      bootstrap_warning: 'You reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (10.0.1.140)',
     });
     expect(r.code, r.err.join('\n')).toBe(0);
     expect(r.out).toContain(
       'on the new machine (Linux with systemd, arm64/amd64): curl -fsSL http://10.0.1.140:3200/bootstrap/vbp_secret | sudo sh',
     );
     expect(r.out).toContain(
-      'note: you reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (10.0.1.140)',
+      'note: You reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (10.0.1.140)',
     );
     expect(r.out.join('\n')).not.toContain('127.0.0.1');
   });

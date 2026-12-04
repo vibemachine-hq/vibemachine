@@ -21,7 +21,7 @@ import {
   type NodeSettingMeta,
 } from '@vibem/shared';
 import { Pencil, Search } from 'lucide-react';
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { SettingsSubNav } from '../ui/ConfigEditor.js';
 import { Card, CardHeader } from '../ui/kit.js';
@@ -245,7 +245,43 @@ export function NodeSettingsCard({
     const settings = Object.fromEntries(parsed.map((p) => [p.meta.key, (p.result as { value: unknown }).value]));
     patch.mutate({ settings }, { onSuccess: () => setDrafts({}) });
   };
+  // Scroll spy (VM-706): the index marks the section in view, not only the one last clicked. The section whose top
+  // passed the upper fifth of the scroller is the current one; at the bottom the last section wins.
+  const shownKeys = shown.map((s) => s.key).join(',');
+  // A click on the index wins while its smooth scroll runs (a short last section never reaches the top).
+  const clickedAt = useRef(0);
+  useEffect(() => {
+    const keys = shownKeys.split(',').filter(Boolean) as NodeSettingSection[];
+    const scroller = document.getElementById('main');
+    const target: HTMLElement | Window = scroller ?? window;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      if (Date.now() - clickedAt.current < 1000) return;
+      const top = scroller ? scroller.getBoundingClientRect().top : 0;
+      const height = scroller ? scroller.clientHeight : window.innerHeight;
+      const atEnd = scroller
+        ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+        : window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+      let current: NodeSettingSection | null = null;
+      for (const k of keys) {
+        const el = document.getElementById(`node-settings-${k}`);
+        if (el && el.getBoundingClientRect().top - top <= height * 0.2) current = k;
+      }
+      if (atEnd && keys.length) current = keys[keys.length - 1]!;
+      if (current) setActive(current);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    target.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      target.removeEventListener('scroll', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [shownKeys]);
   const jump = (key: NodeSettingSection) => {
+    clickedAt.current = Date.now();
     setActive(key);
     document.getElementById(`node-settings-${key}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };

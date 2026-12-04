@@ -182,7 +182,7 @@ describe('vibem node', () => {
       expect(settings.out).toContain('resources:');
       expect(settings.out).toContain('  runs.swap_mb  512 MB  set  default 0 MB');
       expect(settings.out).toContain('  runs.cpu_shares  256  default 256');
-      expect(settings.out).toContain('  maintenance.prune_window  —  default by hand');
+      expect(settings.out).toContain('  maintenance.prune_window  by hand  default by hand');
       expect((await vibem(['node', 'set', 'pi-5', '--set', 'runs.swap_mb=default'])).out[1]).toBe(
         '  runs.swap_mb = 0 MB',
       );

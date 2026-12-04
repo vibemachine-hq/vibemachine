@@ -10,8 +10,8 @@ import { formatNodeLogLine, logLevelAtLeast, NODE_LOG_KEEP_LINES, type NodeLogLe
 import { Download } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
-import { ago } from '../ui/format.js';
-import { Card, CardHeader, Note, toneVar } from '../ui/kit.js';
+import { ago, messageFullTime, messageTime, sameDay } from '../ui/format.js';
+import { Card, CardHeader, Note } from '../ui/kit.js';
 import { Button, Segmented, Toggle } from './controls.js';
 import { nodeQueryEnabled } from './node-removal.js';
 
@@ -21,7 +21,21 @@ const LIVE_KEEP = 2000;
 const FILTERS = ['all', 'warn', 'error'] as const;
 type Filter = (typeof FILTERS)[number];
 const FILTER_LABELS: Record<Filter, string> = { all: 'All', warn: 'Warnings', error: 'Errors' };
-const LEVEL_TONE = { error: 'red', warn: 'yellow', info: 'tx3' } as const;
+/** Level colours on the terminal surface: the dark theme's red / yellow / tx3 in both themes (VM-706). */
+const LEVEL_COLOR = { error: '#FF7B72', warn: '#E9C46A', info: '#8B94A1' } as const;
+
+/**
+ * A log line's time in the browser's zone (VM-706; it was sliced from the UTC ISO string as `12-03 11:47:31`, read as
+ * 12 March): `11:47:31` today, `3 Dec 11:47:31` on another day.
+ */
+export function logTime(iso: string, now: number = Date.now()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const t = messageTime(iso);
+  return sameDay(iso, new Date(now).toISOString())
+    ? t
+    : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${t}`;
+}
 
 export const nodeLogsKey = (id: string) => ['nodes', 'logs', id] as const;
 
@@ -146,10 +160,12 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
         ref={box}
         role="log"
         aria-label="Node log"
-        className="max-h-[65vh] min-h-[160px] overflow-y-auto px-4 py-2 font-mono text-[11.5px] leading-[1.5]"
+        // The terminal surface in both themes (DESIGN.md §2, §4 LogViewer; VM-706).
+        className="max-h-[65vh] min-h-[160px] overflow-y-auto rounded-b-lg bg-[#0B0D10] px-4 py-2 font-mono text-[11.5px] leading-[1.5] text-[#D7DBE0]"
+        data-surface="terminal"
       >
         {lines.length === 0 ? (
-          <p className="py-6 text-center font-sans text-[13px] text-tx3">
+          <p className="py-6 text-center font-sans text-[13px] text-[#8B94A1]">
             {stored.isPending || (live && streamed.length === 0 && !streamError)
               ? 'Loading…'
               : all.length > 0
@@ -161,16 +177,24 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
             {lines.map((l, i) => (
               <li
                 key={`${l.seq}-${l.at}-${i}`}
-                className="flex flex-wrap gap-x-2 border-b border-bd/40 py-0.5 last:border-b-0 md:flex-nowrap"
+                className="flex flex-wrap gap-x-2 border-b border-[#2A303A]/60 py-0.5 last:border-b-0 md:flex-nowrap"
               >
-                <time dateTime={l.at} title={l.at} className="shrink-0 text-tx3">
-                  {l.at.slice(5, 10)} {l.at.slice(11, 19)}
+                <time dateTime={l.at} title={messageFullTime(l.at)} className="shrink-0 text-[#8B94A1]">
+                  {logTime(l.at)}
                 </time>
-                <span className="w-11 shrink-0 font-semibold uppercase" style={{ color: toneVar(LEVEL_TONE[l.level]) }}>
+                <span className="w-11 shrink-0 font-semibold uppercase" style={{ color: LEVEL_COLOR[l.level] }}>
                   {l.level}
                 </span>
-                <span className="min-w-0 basis-full [overflow-wrap:anywhere] whitespace-pre-wrap text-tx md:basis-auto">
+                <span className="min-w-0 basis-full [overflow-wrap:anywhere] whitespace-pre-wrap md:basis-auto">
                   {l.text}
+                  {/* The latest line carries the orange cursor (DESIGN.md §4 LogViewer). */}
+                  {i === lines.length - 1 ? (
+                    <span
+                      aria-hidden="true"
+                      data-log-cursor=""
+                      className="ml-1 inline-block h-[1.1em] w-[0.55em] animate-pulse bg-[#FF8C42] align-[-0.15em]"
+                    />
+                  ) : null}
                 </span>
               </li>
             ))}

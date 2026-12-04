@@ -65,7 +65,7 @@ describe('bootstrapUrl', () => {
   it('only loopback known: keeps it and says another machine cannot use it', () => {
     const r = bootstrapUrl({ requestHost: '127.0.0.1:3100', certHosts: ['localhost', '127.0.0.1'], listenPort: 3100 });
     expect(r.origin).toBe('http://127.0.0.1:3100');
-    expect(r.warning).toMatch(/only a loopback address/);
+    expect(r.warning).toMatch(/^Only a loopback address/);
     expect(bootstrapUrl({ listenPort: 3105 }).origin).toBe('http://127.0.0.1:3105');
   });
 

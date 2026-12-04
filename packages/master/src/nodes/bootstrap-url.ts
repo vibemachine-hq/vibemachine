@@ -91,7 +91,7 @@ export function bootstrapUrl(input: BootstrapUrlInput): BootstrapUrl {
     if (named || !isLikelyInternal(run.hostname)) {
       return {
         origin: `http://${hostPart(run.hostname)}${run.port ? `:${run.port}` : ''}`,
-        warning: `you reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (${run.hostname}) — the new machine must reach it`,
+        warning: `You reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (${run.hostname}) — the new machine must reach it`,
       };
     }
   }
@@ -102,7 +102,7 @@ export function bootstrapUrl(input: BootstrapUrlInput): BootstrapUrl {
     return {
       origin: `http://${hostPart(fromPublic)}:${port}`,
       warning:
-        `you reached the master over loopback; this line uses ${fromPublic} from VIBEM_PUBLIC_HOSTS on port ${port}` +
+        `You reached the master over loopback; this line uses ${fromPublic} from VIBEM_PUBLIC_HOSTS on port ${port}` +
         (run?.port ? '' : ' (if the master is published under another port, change it)'),
     };
   }
@@ -112,7 +112,7 @@ export function bootstrapUrl(input: BootstrapUrlInput): BootstrapUrl {
     return {
       origin: `http://${hostPart(fromCert)}:${port}`,
       warning:
-        `you reached the master over loopback; this line uses ${fromCert}, an address of the master's host` +
+        `You reached the master over loopback; this line uses ${fromCert}, an address of the master's host` +
         (isLikelyInternal(fromCert) ? ' that looks container-internal' : '') +
         ` — check the new machine reaches it, or set VIBEM_PUBLIC_HOSTS / VIBEM_RUN_MASTER_URL`,
     };
@@ -121,7 +121,7 @@ export function bootstrapUrl(input: BootstrapUrlInput): BootstrapUrl {
   return {
     origin: own,
     warning:
-      'only a loopback address of the master is known: another machine cannot use this line — set ' +
+      'Only a loopback address of the master is known: another machine cannot use this line — set ' +
       'VIBEM_PUBLIC_HOSTS or VIBEM_RUN_MASTER_URL, or replace the address by the master’s LAN address',
   };
 }

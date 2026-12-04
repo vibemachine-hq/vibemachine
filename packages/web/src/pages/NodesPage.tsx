@@ -33,6 +33,7 @@ import {
   Card,
   CardHeader,
   EmptyState,
+  ModePill,
   Note,
   Pill,
   ResourceMeter,
@@ -59,6 +60,7 @@ import { NodeImageCard } from './NodeImageCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
+import { shortRun } from './runs/model.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -352,17 +354,19 @@ function NodeList() {
   if (q.data.length === 0) {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
-        {/* Machines being added autonomously (task 512) show even before any node joined. */}
-        <div className="flex justify-end">
-          <AddNodeButton />
-        </div>
-        <ProvisionsCard />
-        <EmptyState title="No node has joined yet">
-          Add one with <b>Add node</b>: paste a one-line bootstrap on the machine and let an agent set it up, or join a
-          machine you set up yourself with a token (also{' '}
-          <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
-          <span className="font-mono text-[12px]">vibem node token create</span>).
+        {/* The one next action sits inside the empty state, full width like the cards below (VM-703). */}
+        <EmptyState title="No node has joined yet" wide>
+          <span className="flex flex-col items-center gap-3">
+            <span>
+              Paste a one-line bootstrap on the machine and let an agent set it up, or join a machine you set up
+              yourself with a token (also <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
+              <span className="font-mono text-[12px]">vibem node token create</span>).
+            </span>
+            <AddNodeButton />
+          </span>
         </EmptyState>
+        {/* Machines being added autonomously (task 512) show even before any node joined. */}
+        <ProvisionsCard />
         <JoinTokensCard />
       </div>
     );
@@ -383,8 +387,12 @@ function NodeList() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       {/* Cluster summary (task 383): ready nodes, run slots in use, versions. */}
+      {/* On phones the summary takes its own full-width row, the buttons the next one (VM-703). */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <p className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[13px] text-tx2" aria-label="Cluster summary">
+        <p
+          className="flex min-w-0 flex-1 flex-wrap max-md:basis-full gap-x-4 gap-y-1 text-[13px] text-tx2"
+          aria-label="Cluster summary"
+        >
           <span>
             <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
           </span>
@@ -491,7 +499,8 @@ function ramOf(n: Node) {
   const used = ram.total_mb - ram.free_mb;
   return {
     pct: (used / ram.total_mb) * 100,
-    value: `${(used / 1024).toFixed(1)}/${(ram.total_mb / 1024).toFixed(0)} GB`,
+    // The total rounded like the header's RAM chip (VM-704): 4.5/7.9 GB, not 4.5/8 GB beside a 7.9 GB chip.
+    value: `${(used / 1024).toFixed(1)}/${mb(ram.total_mb)}`,
   };
 }
 
@@ -686,9 +695,9 @@ function NodeDetail() {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">
             <NodeSystemCard node={n} />
-            <section aria-label="Docker" className="flex min-w-0 flex-col gap-2">
-              <h2 className="text-[15px] font-[650]">Docker</h2>
-              <ContainersPanel nodeId={n.id} />
+            {/* A card like System and Node image (VM-705), not a bare heading over a dashed box. */}
+            <section aria-label="Docker" className="min-w-0">
+              <ContainersPanel nodeId={n.id} card="Docker" />
             </section>
           </div>
           <div className="flex min-w-0 flex-col gap-4">
@@ -933,8 +942,9 @@ export function nodeTiles(
   return [
     {
       label: 'Health',
+      // The StatusPill's word for it (VM-704): one name per state across the node pages.
       value: offline
-        ? 'offline'
+        ? 'unreachable'
         : fails || errors.length
           ? 'failing'
           : warns || warnings.length
@@ -1016,7 +1026,8 @@ function StatTiles({ node: n }: { node: Node }) {
           >
             {t.value}
           </span>
-          <span className="truncate text-[12px] text-tx2" title={t.title ?? t.sub}>
+          {/* Two lines before it is cut (VM-704): '1 security · reboot required' must stay readable. */}
+          <span className="line-clamp-2 text-[12px] break-words text-tx2" title={t.title ?? t.sub}>
             {t.sub}
           </span>
         </div>
@@ -1041,9 +1052,11 @@ function PendingUpdatesCard({ node: n }: { node: Node }) {
         {shown.map((p) => (
           <li key={p.name} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">
             <span className="min-w-0 truncate font-[600]">{p.name}</span>
-            <span className="ml-auto min-w-0 text-right font-mono text-[12px] break-all text-tx2">
-              {p.from ? `${p.from} → ` : ''}
-              {p.to}
+            {/* Versions wrap at the arrow, never inside a version (VM-704); one too long alone breaks anywhere. */}
+            <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right font-mono text-[12px] text-tx2">
+              {p.from ? <span className="min-w-0 [overflow-wrap:anywhere]">{p.from}</span> : null}
+              {p.from ? <span aria-hidden="true">→</span> : null}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{p.to}</span>
             </span>
           </li>
         ))}
@@ -1105,19 +1118,24 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const ram = n.effective_resources.totals.memory_mb;
   return (
     <Card className="px-4 py-3">
+      {/* Phone (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="min-w-0 truncate text-[18px] font-[650]">{n.name}</h1>
-        <RenameNode node={n} />
-        <NodeStatePill state={nodeState(n)} />
-        {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
-        <TestMachinePill node={n} />
-        <div className="flex flex-wrap gap-1">
-          <Tag>{n.arch}</Tag>
-          {cores !== null && <Tag>{cores} cores</Tag>}
-          {ram !== null && <Tag>{mb(ram)}</Tag>}
-          {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
+            {n.name}
+          </h1>
+          <RenameNode node={n} />
+          <NodeStatePill state={nodeState(n)} />
+          {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <TestMachinePill node={n} />
+          <div className="flex flex-wrap gap-1">
+            <Tag>{n.arch}</Tag>
+            {cores !== null && <Tag>{cores} cores</Tag>}
+            {ram !== null && <Tag>{mb(ram)}</Tag>}
+            {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
+          </div>
         </div>
-        <div className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
+        <div className="ml-auto flex flex-wrap gap-2 max-md:order-2 max-md:ml-0 max-md:w-full">
           <DiagnoseButton subject={{ kind: 'node', id: n.id }} />
           <RemoveNode node={n} />
           {!NODE_ACTIONS_OFFERED ? null : (
@@ -1147,8 +1165,8 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
             </div>
           )}
         </div>
+        <NodeFacts node={n} />
       </div>
-      <NodeFacts node={n} />
       {action.error && !confirm ? <p className="mt-2 text-[12px] text-red">{errorMessage(action.error)}</p> : null}
       {nav}
       {confirm && (
@@ -1179,7 +1197,10 @@ function NodeFacts({ node: n }: { node: Node }) {
   const gpus = n.devices.filter((d) => d.kind === 'gpu');
   const runtimes = hb?.runtimes ?? ['docker'];
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2" data-testid="node-facts">
+    <div
+      className="flex basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2 max-md:order-1 md:-mt-0.5"
+      data-testid="node-facts"
+    >
       <span className="min-w-0 break-words">
         {gpus.length ? (
           <span className="font-mono text-tx">
@@ -1374,8 +1395,8 @@ function RemoveNode({ node: n }: { node: Node }) {
               {mode === 'keep' ? (
                 <p>
                   The machine keeps its data and the node process: stop it there (for example{' '}
-                  <span className="break-all font-mono text-[12px]">docker compose -p vibem-node down</span>). Joining
-                  again creates a new node.
+                  <span className="whitespace-nowrap font-mono text-[12px]">docker compose -p vibem-node down</span>).
+                  Joining again creates a new node.
                 </p>
               ) : (
                 <p className="text-red">
@@ -1679,10 +1700,12 @@ function GpusCard({ node }: { node: Node }) {
             const holders = gpuHolders(d);
             const title = deviceTitle(d);
             return (
-              <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-[13px]">
-                <div className="min-w-[min(100%,14rem)] flex-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 truncate font-[600]">{title}</span>
+              // Two stable lines at every width (VM-705): the GPU (name never cut) and its facts, then one controls row —
+              // expose, share, VRAM, assigned run — as columns on wide screens.
+              <li key={d.id} className="flex flex-col gap-2 px-4 py-2.5 text-[13px]">
+                <div className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="min-w-0 font-[600] break-words">{title}</span>
                     {blocker ? (
                       <Pill tone={d.expose ? 'yellow' : 'gray'}>{blocker}</Pill>
                     ) : (
@@ -1690,49 +1713,58 @@ function GpusCard({ node }: { node: Node }) {
                     )}
                   </div>
                   {d.gpu ? (
-                    <div className="truncate font-mono text-[11px] text-tx3" data-testid="gpu-facts">
+                    <div className="font-mono text-[11px] break-words text-tx3" data-testid="gpu-facts">
                       {gpuFacts(d.gpu)}
                     </div>
                   ) : null}
                   {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
                 </div>
-                <div className="flex items-center gap-1.5 text-[12px] text-tx2">
-                  <Toggle
-                    on={d.expose}
-                    label={`Expose ${title}`}
-                    disabled={patch.isPending}
-                    onChange={(on) => patch.mutate({ d, body: { expose: on } })}
-                  />
-                  <span>expose</span>
-                </div>
-                <Segmented
-                  label={`${title} share`}
-                  value={d.share}
-                  options={['exclusive', 'shared'] as const}
-                  labels={{ shared: `shared · max ${d.max_shared_runs ?? 1}` }}
-                  disabled={patch.isPending}
-                  onChange={(share) => patch.mutate({ d, body: { share } })}
-                />
-                <div className="w-[200px] max-md:w-full" title="VRAM in use (last heartbeat)">
-                  <div className="relative h-2 overflow-hidden rounded bg-s3">
-                    {vramPct !== null ? (
-                      <span
-                        className="absolute inset-y-0 left-0"
-                        style={{ width: `${vramPct}%`, background: 'var(--teal)' }}
-                      />
-                    ) : null}
+                <div
+                  className="flex flex-wrap items-center gap-x-4 gap-y-2 md:grid md:grid-cols-[auto_auto_minmax(10rem,1fr)_minmax(7rem,auto)]"
+                  data-testid="gpu-controls"
+                >
+                  <div className="flex items-center gap-1.5 text-[12px] text-tx2">
+                    <Toggle
+                      on={d.expose}
+                      label={`Expose ${title}`}
+                      disabled={patch.isPending}
+                      onChange={(on) => patch.mutate({ d, body: { expose: on } })}
+                    />
+                    <span>expose</span>
                   </div>
-                  <span className="block truncate font-mono text-[11px] text-tx2">
-                    {gpuUsageText(use)?.replace(/^in use /, '') ??
-                      (vramTotal ? `— / ${mb(vramTotal)} VRAM` : 'no usage reported')}
-                  </span>
-                </div>
-                <div className="min-w-[7rem] font-mono text-[12px] text-tx2 max-md:w-full">
-                  {holders.length ? (
-                    holders.map((id) => <span key={id} className="block truncate">{`run ${id.slice(-8)}`}</span>)
-                  ) : (
-                    <span className="text-tx3">{blocker ? 'no run' : 'free'}</span>
-                  )}
+                  <Segmented
+                    label={`${title} share`}
+                    value={d.share}
+                    options={['exclusive', 'shared'] as const}
+                    labels={{ shared: `shared · max ${d.max_shared_runs ?? 1}` }}
+                    disabled={patch.isPending}
+                    onChange={(share) => patch.mutate({ d, body: { share } })}
+                  />
+                  <div className="min-w-0 max-md:w-full" title="VRAM in use (last heartbeat)">
+                    <div className="relative h-2 overflow-hidden rounded bg-s3">
+                      {vramPct !== null ? (
+                        <span
+                          className="absolute inset-y-0 left-0"
+                          style={{ width: `${vramPct}%`, background: 'var(--teal)' }}
+                        />
+                      ) : null}
+                    </div>
+                    <span className="block truncate font-mono text-[11px] text-tx2">
+                      {gpuUsageText(use)?.replace(/^in use /, '') ??
+                        (vramTotal ? `— / ${mb(vramTotal)} VRAM` : 'no usage reported')}
+                    </span>
+                  </div>
+                  <div className="min-w-0 font-mono text-[12px] text-tx2 max-md:w-full md:text-right">
+                    {holders.length ? (
+                      holders.map((id) => (
+                        <span key={id} className="block truncate">
+                          {shortRun(id)}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-tx3">{blocker ? 'no run' : 'free'}</span>
+                    )}
+                  </div>
                 </div>
               </li>
             );
@@ -1773,8 +1805,13 @@ function RunsCard({ node }: { node: Node }) {
                   ) : (
                     <span className="min-w-0 truncate font-[650]">{name}</span>
                   )}
+                  {r.mode ? <ModePill mode={r.mode} /> : null}
+                  {r.task_key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{r.task_key}</span> : null}
                   <StatusPill status={r.status} />
-                  <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{r.run_id.slice(-8)}</span>
+                  {/* The runs list's short id (VM-704): "run 1a2b3c4d", not the uppercase tail. */}
+                  <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3" title={r.run_id}>
+                    {shortRun(r.run_id)}
+                  </span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[11px] text-tx3">
                   <span>
@@ -1786,12 +1823,12 @@ function RunsCard({ node }: { node: Node }) {
                     {r.limits ? ` / lim ${r.limits.cpus}` : ''}
                   </span>
                   <span>
-                    mem {mb(r.usage?.memory_mb)}
+                    mem {r.usage?.memory_mb != null ? mb(r.usage.memory_mb) : '–'}
                     {r.requests ? ` / req ${mb(r.requests.memory_mb)}` : ''}
                     {r.limits ? ` / lim ${mb(r.limits.memory_mb)}` : ''}
                   </span>
                   <span>
-                    disk {mb(r.usage?.disk_mb)}
+                    disk {r.usage?.disk_mb != null ? mb(r.usage.disk_mb) : '–'}
                     {r.limits ? ` / lim ${r.limits.disk_gb} GB` : ''}
                   </span>
                 </div>
@@ -1901,32 +1938,34 @@ function DevicesCard({ node }: { node: Node }) {
         // A wrapping list, not a table: names stay readable and Edit stays in the card at every width.
         <ul className="divide-y divide-bd" aria-label="Devices">
           {devices.map((d) => (
+            // One layout per row (VM-705): name and facts (full width on a phone, never cut), then the state pills and
+            // Edit… on their own line; on wide screens pills and Edit sit on the right.
             <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]">
-              <div className="min-w-[min(100%,14rem)] flex-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 truncate font-[600]">{deviceTitle(d)}</span>
+              <div className="min-w-0 basis-full md:basis-0 md:flex-1">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span className="min-w-0 font-[600] break-words">{deviceTitle(d)}</span>
                   <span className="shrink-0 font-mono text-[12px] text-tx3">{d.kind}</span>
-                  {!d.connected && <Pill tone="tx3">unplugged</Pill>}
                 </div>
-                <div className="truncate font-mono text-[11px] text-tx3">
+                <div className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx3">
                   {[d.label ? d.name : '', d.dev_path, deviceIdentity(d)].filter(Boolean).join(' · ')}
                 </div>
                 {d.gpu ? (
-                  <div className="truncate font-mono text-[11px] text-tx2" data-testid="gpu-facts">
+                  <div className="font-mono text-[11px] break-words text-tx2" data-testid="gpu-facts">
                     {gpuFacts(d.gpu)}
                   </div>
                 ) : null}
                 {(() => {
                   const use = d.kind === 'gpu' && d.connected ? gpuUsageText(gpuUsageOf(node, d)) : null;
                   return use ? (
-                    <div className="truncate font-mono text-[11px] text-tx2" data-testid="gpu-usage">
+                    <div className="font-mono text-[11px] break-words text-tx2" data-testid="gpu-usage">
                       {use}
                     </div>
                   ) : null;
                 })()}
                 {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 md:flex-none md:justify-end">
+                {!d.connected && <Pill tone="tx3">unplugged</Pill>}
                 <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>
                 {d.kind === 'gpu' && d.share === 'shared' ? (
                   <Pill tone="blue">{`shared · up to ${d.max_shared_runs ?? 1} runs`}</Pill>
@@ -1940,7 +1979,7 @@ function DevicesCard({ node }: { node: Node }) {
                   </Pill>
                 ) : null}
                 {d.gpu?.unavailable ? <Pill tone="yellow">unavailable</Pill> : null}
-                {d.lock_run_id ? <Pill tone="teal">{`locked · ${d.lock_run_id.slice(-8)}`}</Pill> : null}
+                {d.lock_run_id ? <Pill tone="teal">{`locked · ${shortRun(d.lock_run_id).slice(4)}`}</Pill> : null}
               </div>
               <Button onClick={() => setEditing(d)} label={`Edit ${deviceTitle(d)}`}>
                 Edit…
@@ -2054,7 +2093,8 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
   const box = 'h-4 w-4 accent-[var(--ac)]';
   return (
     <Dialog
-      title={`Device: ${d.name || d.kind}`}
+      // The name the list shows (VM-705): the label or GPU model, not the raw PCI name.
+      title={`Device: ${deviceTitle(d)}`}
       onClose={onClose}
       actions={
         <>
@@ -2075,7 +2115,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             maxLength={100}
-            placeholder={d.name}
+            placeholder={d.gpu?.model || d.name}
             className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
           />
         </label>

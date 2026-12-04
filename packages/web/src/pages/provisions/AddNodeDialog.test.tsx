@@ -54,12 +54,12 @@ describe('Add node dialog (task 422)', () => {
 
   it('the manual command joins over TLS pinned to the CA when the master has one', () => {
     const tls = manualCommand('http://10.0.1.140:3100', { secret: 'vbm_join', ca_fingerprint: 'sha256:ab' });
-    expect(tls).toContain('VIBEM_MASTER_URL=https://10.0.1.140:3100 VIBEM_JOIN_TOKEN=vbm_join');
+    expect(tls).toContain('VIBEM_MASTER_URL=https://10.0.1.140:3100 \\\n  VIBEM_JOIN_TOKEN=vbm_join \\\n');
     expect(tls).toContain('VIBEM_JOIN_CA_SHA256=sha256:ab');
     expect(tls).toContain('docker compose -p vibem-node --profile node up -d --build');
     expect(tls.split('\n')[0]).toBe('sudo install -d -o 1000 -g 1000 /var/lib/vibemachine/node');
     const plain = manualCommand('http://10.0.1.140:3100', { secret: 'vbm_join', ca_fingerprint: null });
-    expect(plain).toContain('VIBEM_MASTER_URL=http://10.0.1.140:3100 VIBEM_JOIN_TOKEN=vbm_join \\');
+    expect(plain).toContain('VIBEM_MASTER_URL=http://10.0.1.140:3100 \\\n  VIBEM_JOIN_TOKEN=vbm_join \\\n  docker');
     expect(plain).not.toContain('CA_SHA256');
   });
 
@@ -68,10 +68,10 @@ describe('Add node dialog (task 422)', () => {
       secret: 'vbm_join',
       ca_fingerprint: 'sha256:ab',
       master_url: 'https://10.0.1.140:3113',
-      master_url_warning: 'you reached the master over loopback; this line uses 10.0.1.140 from VIBEM_PUBLIC_HOSTS',
+      master_url_warning: 'You reached the master over loopback; this line uses 10.0.1.140 from VIBEM_PUBLIC_HOSTS',
     };
     const cmd = manualCommand('http://127.0.0.1:3113', created);
-    expect(cmd).toContain('VIBEM_MASTER_URL=https://10.0.1.140:3113 VIBEM_JOIN_TOKEN=vbm_join');
+    expect(cmd).toContain('VIBEM_MASTER_URL=https://10.0.1.140:3113 \\\n  VIBEM_JOIN_TOKEN=vbm_join');
     expect(cmd).not.toContain('127.0.0.1');
     expect(joinWarning('http://127.0.0.1:3113', created)).toMatch(/over loopback/);
     // Reached over the LAN: the master keeps that address and has nothing to say.

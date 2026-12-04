@@ -204,6 +204,7 @@ export function Dialog({
   onClose,
   actions,
   wide = false,
+  anchor = 'center',
 }: {
   title: string;
   children: ReactNode;
@@ -211,6 +212,11 @@ export function Dialog({
   actions: ReactNode;
   /** Logs, previews and lists: up to 860 px instead of 420 px. */
   wide?: boolean;
+  /**
+   * `top`: the dialog's top edge stays put while its body changes height (tabs/methods inside the dialog), instead of
+   * re-centring and jumping (VM-703, Add node's Autonomous ↔ Manual).
+   */
+  anchor?: 'center' | 'top';
 }) {
   const id = useId();
   useEffect(() => {
@@ -219,7 +225,10 @@ export function Dialog({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'var(--scrim)' }}>
+    <div
+      className={`fixed inset-0 z-50 flex justify-center p-4 ${anchor === 'top' ? 'items-start md:pt-[8vh]' : 'items-center'}`}
+      style={{ background: 'var(--scrim)' }}
+    >
       <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
       <div
         role="dialog"

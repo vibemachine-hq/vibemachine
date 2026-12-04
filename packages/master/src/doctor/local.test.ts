@@ -48,7 +48,7 @@ describe('vibem-master doctor', () => {
     expect(status('node.connection')).toBe('fail');
     expect(report.checks.find((c) => c.id.startsWith('account.'))).toMatchObject({ status: 'fail' });
     expect(code).toBe(1);
-    expect(text).toContain('FAIL  pi · Node connection: pi is offline');
+    expect(text).toContain('FAIL  pi · Node connection: pi is unreachable');
     expect(text).toContain('      fix: ');
     expect(text).toMatch(/self-test FAILED: 2 failing/);
     expect(statSync(db).mtimeMs).toBe(before);

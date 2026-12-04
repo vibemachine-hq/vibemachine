@@ -202,8 +202,10 @@ describe('GET /nodes/:id runs_resources (task 277)', () => {
       limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
       requests: { cpus, memory_mb, pids: 1024, disk_gb: 20 },
     });
-    const mk = (status: string, resources: object) =>
+    const task = db.repos.tasks.create({ project_id: project.id, title: 'Login page' } as never);
+    const mk = (status: string, resources: object, task_ids: string[] = []) =>
       db.repos.runs.create({
+        task_ids,
         project_id: project.id,
         mode: 'dev',
         provider: 'codex',
@@ -213,7 +215,7 @@ describe('GET /nodes/:id runs_resources (task 277)', () => {
         status,
         resources,
       } as never);
-    const a = mk('running', res(1, 2048));
+    const a = mk('running', res(1, 2048), [task.id]);
     const b = mk('queued', res(0.5, 1024));
     mk('succeeded', res(2, 3072)); // ended runs hold nothing
     db.repos.nodes.recordHeartbeat(node.id, {
@@ -235,8 +237,12 @@ describe('GET /nodes/:id runs_resources (task 277)', () => {
       requests: { cpus: 1, memory_mb: 2048 },
       limits: { cpus: 2, memory_mb: 3072 },
       usage: { cpu_pct: 35.2, memory_mb: 812.4, disk_mb: 120 },
+      // Its first task's key and its mode name the row on the node page (VM-704); a run without a task has none.
+      mode: 'dev',
+      task_key: task.key,
     });
     expect(byId.get(b.id)?.usage).toBeNull();
+    expect(byId.get(b.id)?.task_key).toBeNull();
     const list: { items: Node[] } = await get('/api/v1/nodes');
     expect(list.items[0]!.runs_resources?.active_runs).toBe(2);
   });
