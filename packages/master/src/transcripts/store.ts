@@ -4,6 +4,7 @@
  * are synchronous appends (called from the node channel handler, in order). Entries are stored once per seq; the
  * service keeps them contiguous.
  */
+import { boundedSet } from '../bounded-map.js';
 import { ensurePrivateDir } from '../fs-private.js';
 import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,8 +59,11 @@ export class MemoryTranscriptStore implements TranscriptStore {
   }
 }
 
+/** Runs whose last seq is cached; live runs append all the time and stay in. */
+const LAST_SEQ_KEPT = 1000;
+
 export class FileTranscriptStore implements TranscriptStore {
-  /** Last seq per run, read from disk once. */
+  /** Last seq per run, read from disk once (the most recently used {@link LAST_SEQ_KEPT} runs, VM-688). */
   private readonly last = new Map<string, number>();
 
   constructor(private readonly dir: string) {
@@ -78,7 +82,7 @@ export class FileTranscriptStore implements TranscriptStore {
     if (known !== undefined) return known;
     const all = this.readAll(runId);
     const seq = all.at(-1)?.seq ?? 0;
-    this.last.set(runId, seq);
+    boundedSet(this.last, runId, seq, LAST_SEQ_KEPT);
     return seq;
   }
 
@@ -90,7 +94,7 @@ export class FileTranscriptStore implements TranscriptStore {
       rmSync(this.gz(runId));
     }
     appendFileSync(this.plain(runId), entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
-    this.last.set(runId, entries.at(-1)!.seq);
+    boundedSet(this.last, runId, entries.at(-1)!.seq, LAST_SEQ_KEPT);
   }
 
   read(runId: string, afterSeq: number, limit: number): TranscriptEntry[] {

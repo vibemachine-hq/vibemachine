@@ -38,6 +38,7 @@ import {
   tempTone,
   type Tone,
 } from '../ui/kit.js';
+import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import {
@@ -118,17 +119,6 @@ function AddAction({ label, dialog }: { label: string; dialog: (close: () => voi
 }
 
 /** Minutes since the run started and the share of its time limit (null when unknown). */
-/** A node that reports: not marked unreachable and a heartbeat in the last 2 min (as the node pill shows it). */
-export function nodeReports(node: Node | undefined, now = Date.now()): boolean {
-  const at = node?.last_heartbeat?.at;
-  return !!node && node.status !== 'unreachable' && !!at && now - Date.parse(at) <= 120_000;
-}
-
-/** An active run whose node stopped reporting (VM-608); unplaced runs and ended runs never count. */
-export function runNodeDown(run: Pick<Run, 'status'>, node: Node | undefined, now = Date.now()): boolean {
-  return !!node && ACTIVE_RUN.has(run.status) && !nodeReports(node, now);
-}
-
 export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMin: number | null, now = Date.now()) {
   const start = Date.parse(run.started_at ?? run.created_at);
   const minutes = Math.max(0, Math.round((now - start) / 60_000));

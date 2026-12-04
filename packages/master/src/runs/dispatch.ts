@@ -153,6 +153,9 @@ export const runGitTokenNames = (runId: string) => {
  * `run.status` (container up → `running`) and `run.exit` (→ the run's final status) reports; `run.stop`. The session
  * env (run token, account credential, vault secrets) is delivered by `secrets.request` (see {@link sessionEnv}).
  */
+/** How long a revoked run's tokens stay registered with the redactor (VM-688): late lines are still redacted. */
+export const SECRET_RETIRE_MS = 60 * 60_000;
+
 export class NodeRunDispatcher implements RunDispatcher {
   /** The changed paths of the last `run.exit` per run (task VM-170), taken by {@link takeChangedPaths}. */
   private readonly exitPaths = new Map<string, Record<string, string[]>>();
@@ -175,6 +178,10 @@ export class NodeRunDispatcher implements RunDispatcher {
   private readonly dangerPrincipals = new Map<string, { projectId: string; slug: string }[]>();
   /** Git provider token calls per principal, in order: a run's revocation never races the next run's issue. */
   private readonly gitQueue = new Map<string, Promise<unknown>>();
+  /** Secrets each run, script or terminal registered with the redactor (VM-688), until they are retired. */
+  private readonly ownSecrets = new Map<string, string[]>();
+  /** Revoked owners' secrets, oldest first, removed from the redactor after {@link SECRET_RETIRE_MS}. */
+  private readonly retiring: { at: number; values: string[] }[] = [];
 
   constructor(private readonly opts: NodeRunDispatcherOptions) {
     this.now = opts.now ?? Date.now;
@@ -272,9 +279,7 @@ export class NodeRunDispatcher implements RunDispatcher {
           .join('; '),
       });
     }
-    await this.issueGitCredentials(run, payload);
-    await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
-    await this.opts.nodes.startRun(run.node_id, payload);
+    await this.startOnNode(run, run.node_id, payload);
   }
 
   /**
@@ -364,9 +369,20 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.attachDevices(run, payload);
     this.nodeCeilings(run, payload);
     this.nodeMounts(run, payload);
-    await this.issueGitCredentials(run, payload);
-    await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
-    await this.opts.nodes.startRun(run.node_id, payload);
+    await this.startOnNode(run, run.node_id, payload);
+  }
+
+  /** Git credentials, known hosts and `run.start` on the node (a fresh start or a resume). */
+  private async startOnNode(run: Run, nodeId: string, payload: NodeRunStartMessage['run']): Promise<void> {
+    try {
+      await this.issueGitCredentials(run, payload);
+      await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
+      await this.opts.nodes.startRun(nodeId, payload);
+    } catch (err) {
+      // The start failed (VM-688): its git credentials go and its tokens are revoked, or they stayed for good.
+      this.endGit(run.id);
+      throw err;
+    }
   }
 
   /** A steer message on the run's node (task 316). */
@@ -750,7 +766,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         ? `controller:${run.project_id}`
         : `run:${run.id}`;
     const { secret } = this.opts.tokens.create({ scope, name: `run ${run.id}` });
-    this.opts.redactor?.addSecret(secret);
+    this.addOwnSecret(run.id, secret);
     return {
       ...this.gitEnv.get(run.id),
       VIBEM_TOKEN: secret,
@@ -916,7 +932,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     const names = [...new Set(creds.map((c) => readProxyName(c.remote)).filter((n): n is string => !!n))];
     if (names.length === 0) return {};
     const read = this.opts.readProxy.issue(run.id, names);
-    this.opts.redactor?.addSecret(read.token);
+    this.addOwnSecret(run.id, read.token);
     return { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token, VIBEM_GIT_PROXY: READ_PROXY_PREFIX };
   }
 
@@ -950,6 +966,7 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** Revokes a workspace terminal's read and push tokens (best effort). */
   revokeTerminalGit(slug: string, tokenName: string): Promise<void> {
+    this.retireSecrets(tokenName);
     const project = this.opts.repos.projects.getBySlug(slug);
     const git = project ? this.git(project.id) : this.opts.git;
     if (!git) return Promise.resolve();
@@ -958,6 +975,7 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** Revokes a script's token (best effort, queued behind the principal's other token calls). */
   revokeScriptGit(slug: string, tokenName: string): Promise<void> {
+    this.retireSecrets(tokenName);
     const project = this.opts.repos.projects.getBySlug(slug);
     const git = project ? this.git(project.id) : this.opts.git;
     if (!git) return Promise.resolve();
@@ -1016,12 +1034,12 @@ export class NodeRunDispatcher implements RunDispatcher {
         if (!fallback) throw err;
         return fallback;
       }
-      this.opts.redactor?.addSecret(read.token);
+      this.addOwnSecret(names.read, read.token);
       const push =
         names.push && access.some((r) => r.access === 'write')
           ? await git.issueScopedToken({ principal, repos: access, tokenName: names.push, scope: 'write' })
           : undefined;
-      if (push) this.opts.redactor?.addSecret(push.token);
+      if (push) this.addOwnSecret(names.read, push.token);
       return {
         VIBEM_GIT_USER: read.username,
         VIBEM_GIT_TOKEN: read.token,
@@ -1056,6 +1074,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   /** The run ended: forget its git credentials and revoke its tokens at the provider (best effort, task 238). */
   private endGit(runId: string): void {
     this.gitEnv.delete(runId);
+    this.retireSecrets(runId);
+    this.retireSecrets(runGitTokenNames(runId).read);
     this.opts.readProxy?.revoke(runId);
     const run = this.opts.repos.runs.get(runId);
     const git = run ? this.git(run.project_id) : this.opts.git;
@@ -1082,6 +1102,36 @@ export class NodeRunDispatcher implements RunDispatcher {
           error: err instanceof Error ? err.message : String(err),
         }),
     );
+  }
+
+  /** Registers a secret with the redactor under its owner (a run id, or a script's/terminal's token name). */
+  private addOwnSecret(owner: string, value: string): void {
+    this.opts.redactor?.addSecret(value);
+    const list = this.ownSecrets.get(owner) ?? [];
+    list.push(value);
+    this.ownSecrets.set(owner, list);
+  }
+
+  /**
+   * The owner's tokens are revoked (VM-688): its secrets leave the redactor {@link SECRET_RETIRE_MS} later — late log
+   * and transcript lines are still redacted, and the redactor no longer grows by a few values per run (every string it
+   * redacts was checked against every token of every run since the start).
+   */
+  private retireSecrets(owner: string): void {
+    const now = this.now();
+    const values = this.ownSecrets.get(owner);
+    this.ownSecrets.delete(owner);
+    if (values?.length) this.retiring.push({ at: now, values });
+    while (this.retiring.length && now - this.retiring[0]!.at >= SECRET_RETIRE_MS) {
+      for (const v of this.retiring.shift()!.values) this.opts.redactor?.removeSecret(v);
+    }
+  }
+
+  /** Secrets registered per owner and not yet removed from the redactor (tests). */
+  get ownSecretCount(): number {
+    let n = this.retiring.reduce((sum, r) => sum + r.values.length, 0);
+    for (const v of this.ownSecrets.values()) n += v.length;
+    return n;
   }
 
   /** Runs `fn` after the principal's earlier git token calls (each call's failure stays its own). */

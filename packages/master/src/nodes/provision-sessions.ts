@@ -214,6 +214,8 @@ export class ProvisionSessionService {
   }
 
   private update(r: ProvisionSessionRecord, patch: Parameters<Repositories['provisionSessions']['update']>[1]) {
+    // An ended session (done, failed, cancelled, expired) needs no more evidence (VM-688: cancel and failures kept it).
+    if (patch.status && ended({ status: patch.status })) this.evidence.delete(r.id);
     return this.opts.repos.provisionSessions.update(r.id, patch) ?? r;
   }
 
@@ -1151,6 +1153,11 @@ export class ProvisionSessionService {
       this.opts.repos.provisionSessions.delete(s.id);
     }
     return [...nodes];
+  }
+
+  /** Sessions with command evidence in memory (tests). */
+  get evidenceCount(): number {
+    return this.evidence.size;
   }
 
   cancel(id: string, actor: string, grant?: Grant | null): ProvisionSession {

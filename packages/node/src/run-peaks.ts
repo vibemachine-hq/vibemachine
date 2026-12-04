@@ -37,26 +37,49 @@ export async function cgroupPeakMb(read: CgroupRead, paths: readonly string[]): 
   return null;
 }
 
+/** A peak nobody took for this long is forgotten (VM-688): a sample after the exit's take, or a run that never exits here. */
+export const RUN_PEAK_STALE_MS = 6 * 60 * 60_000;
+
 export class RunPeaks {
-  private readonly peaks = new Map<string, number>();
+  private readonly peaks = new Map<string, { mb: number; at: number }>();
+  private readonly now: () => number;
+
+  constructor(opts: { now?: () => number } = {}) {
+    this.now = opts.now ?? Date.now;
+  }
 
   /** Records a measurement (MB); the peak is the highest seen. */
   observe(runId: string, mb: number | null | undefined): void {
     if (mb === null || mb === undefined || !Number.isFinite(mb)) return;
+    const at = this.now();
+    this.prune(at);
     const was = this.peaks.get(runId);
-    if (was === undefined || mb > was) this.peaks.set(runId, mb);
+    this.peaks.set(runId, { mb: was === undefined || mb > was.mb ? mb : was.mb, at });
   }
 
   /** The current peak of a running run (run monitor), or null. */
   peak(runId: string): number | null {
-    return this.peaks.get(runId) ?? null;
+    return this.peaks.get(runId)?.mb ?? null;
   }
 
   /** The run's peak, forgotten afterwards (its exit). */
   take(runId: string): number | null {
-    const peak = this.peaks.get(runId) ?? null;
+    const peak = this.peaks.get(runId)?.mb ?? null;
     this.peaks.delete(runId);
     return peak;
+  }
+
+  /** Runs with a recorded peak (tests). */
+  get size(): number {
+    return this.peaks.size;
+  }
+
+  /**
+   * Drops peaks not measured for {@link RUN_PEAK_STALE_MS}: a heartbeat sample racing the exit re-adds a run after
+   * `take`, and a run lost with the node never exits here; neither may stay for the node's lifetime.
+   */
+  private prune(now: number): void {
+    for (const [id, p] of this.peaks) if (now - p.at > RUN_PEAK_STALE_MS) this.peaks.delete(id);
   }
 }
 

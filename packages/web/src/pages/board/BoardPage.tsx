@@ -9,6 +9,7 @@
  * (pointer, long-press on touch), Alt+Arrow or "Move to…" — runs the one status action that gets it there; illegal
  * moves are refused before any request, with the reason shown.
  */
+import { nodeDownText } from '../../ui/nodeDown.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InboxItem, MilestoneView, Project, Run, Task, TaskAction, TaskStatus } from '@vibem/shared';
 import {
@@ -252,7 +253,7 @@ export function BoardPage({ project }: { project: Project }) {
   };
 
   const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
-  const liveRuns = liveRunIndex(runs.data ?? [], runNames.node);
+  const liveRuns = liveRunIndex(runs.data ?? [], runNames.node, runNames.nodeDown);
 
   return (
     <LaneContext.Provider value={laneIndex(openLanes)}>
@@ -1150,13 +1151,15 @@ export function TaskCard({
       }}
       onPointerDown={dragProps?.onPointerDown}
       data-owner-wait={wait ? '' : undefined}
-      data-live={live ? '' : undefined}
+      data-live={live ? (live.down ? 'node-down' : '') : undefined}
       // A run works on the task (VM-397): the accent border, as on the Lanes view.
       className={`group relative cursor-pointer rounded-md border text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
         wait
           ? 'border-yellow/50 border-l-[3px] border-l-yellow bg-yellow/10'
           : live
-            ? 'border-ac bg-s1'
+            ? live.down
+              ? 'border-red/50 bg-s1'
+              : 'border-ac bg-s1'
             : 'border-bd bg-s1'
       } ${
         compact ? 'px-2 py-1.5' : 'px-3 py-2'
@@ -1225,16 +1228,28 @@ export function TaskCard({
 }
 
 /** "● dev run 1a2b3c4d · pi5-master": the run working on a task and its node (VM-397, DESIGN §4 TaskCard meta). */
-function LiveMark({ live }: { live: LiveRun }) {
-  const { run, node } = live;
+export function LiveMark({ live }: { live: LiveRun }) {
+  const { run, node, down } = live;
+  // Its node stopped reporting (VM-683): red text, a still grey dot and "offline", as the chat's 'node offline' pill.
   return (
     <span
       data-testid="live-run"
-      className="inline-flex min-w-0 items-center gap-1 font-mono text-[11px] text-ac"
-      title={`${run.mode} ${shortRun(run.id)} is ${run.status} on ${node}`}
+      data-node-down={down ? '' : undefined}
+      className={`inline-flex min-w-0 items-center gap-1 font-mono text-[11px] ${down ? 'text-red' : 'text-ac'}`}
+      title={
+        down
+          ? `${run.mode} ${shortRun(run.id)} is ${run.status}, but its ${nodeDownText(down)}`
+          : `${run.mode} ${shortRun(run.id)} is ${run.status} on ${node}`
+      }
     >
-      <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-ac" aria-hidden="true" />
-      <span className="min-w-0 truncate">{`${run.mode} ${shortRun(run.id)} · ${node}`}</span>
+      <span
+        className={`size-1.5 shrink-0 rounded-full ${down ? 'bg-tx3' : 'animate-pulse bg-ac'}`}
+        aria-hidden="true"
+      />
+      {/* The warning first (its node is named in the tooltip and the header): a narrow card cuts the end of the line. */}
+      <span className="min-w-0 truncate">
+        {down ? `node offline · ${run.mode} ${shortRun(run.id)}` : `${run.mode} ${shortRun(run.id)} · ${node}`}
+      </span>
     </span>
   );
 }

@@ -1,6 +1,6 @@
 // Peak memory of runs (task VM-441): cgroup high-water marks from fake cgroup files, sampled maxima, the exit's peak.
 import { describe, expect, it } from 'vitest';
-import { cgroupPeakMb, containerPeakPaths, exitPeak, RunPeaks } from './run-peaks.js';
+import { cgroupPeakMb, containerPeakPaths, exitPeak, RUN_PEAK_STALE_MS, RunPeaks } from './run-peaks.js';
 import { RunStatsCollector } from './run-stats.js';
 
 const MB = 1024 * 1024;
@@ -59,5 +59,22 @@ describe('cgroup peak (task VM-441)', () => {
     });
     expect((await cg.collect()).R1).toMatchObject({ memory_mb: 500, peak_mb: 2048 });
     expect(peaks.take('R1')).toBe(2048);
+  });
+
+  it('forgets a peak nobody took: a sample after the exit, a run that never exits here (VM-688)', () => {
+    let t = 0;
+    const peaks = new RunPeaks({ now: () => t });
+    peaks.observe('R1', 300);
+    expect(peaks.take('R1')).toBe(300);
+    // A heartbeat sample that raced the exit re-adds the run; nothing takes it again.
+    peaks.observe('R1', 310);
+    peaks.observe('R2', 100);
+    t += RUN_PEAK_STALE_MS / 2;
+    peaks.observe('R3', 200);
+    expect(peaks.size).toBe(3);
+    t += RUN_PEAK_STALE_MS / 2 + 1;
+    peaks.observe('R3', 250);
+    expect(peaks.size).toBe(1);
+    expect(peaks.peak('R3')).toBe(250);
   });
 });

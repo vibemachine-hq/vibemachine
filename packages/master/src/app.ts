@@ -799,12 +799,15 @@ export async function buildApp({
         })
       : undefined;
   app.decorate('outbox', outbox);
-  app.decorate(
-    'guards',
-    db
-      ? new GuardService({ repos: db.repos, transaction: db.transaction, now, ...(bus ? { events: bus } : {}) })
-      : undefined,
-  );
+  const guardService = db
+    ? new GuardService({ repos: db.repos, transaction: db.transaction, now, ...(bus ? { events: bus } : {}) })
+    : undefined;
+  app.decorate('guards', guardService);
+  if (guardService && bus) {
+    // An ended run's guard counters go (VM-688).
+    const off = bus.subscribe((event) => guardService.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
   if (outbox) {
     app.addHook('onReady', async () => outbox.start());
     app.addHook('onClose', async () => outbox.stop());

@@ -1,3 +1,4 @@
+import { boundedSet } from '../bounded-map.js';
 import {
   OOM_CHILD_NOTE,
   parseProviderRef,
@@ -248,6 +249,8 @@ interface HeldInput {
 
 /** Delivered/dropped messages kept per run for `GET /runs/:id/inputs`. */
 const INPUT_HISTORY = 50;
+/** Runs whose message history is kept (VM-688): the most recently messaged ones, not every run since the start. */
+export const INPUT_HISTORY_RUNS = 200;
 /** Run events that show a turn is running (task VM-172); `result` ends it. */
 const TURN_EVENTS = new Set(['text', 'tool', 'compacting']);
 
@@ -1213,7 +1216,7 @@ export class RunService {
     const list = this.inputHistory.get(r.run_id) ?? [];
     list.push(r);
     if (list.length > INPUT_HISTORY) list.splice(0, list.length - INPUT_HISTORY);
-    this.inputHistory.set(r.run_id, list);
+    boundedSet(this.inputHistory, r.run_id, list, INPUT_HISTORY_RUNS);
   }
 
   /** `GET /runs/:id/inputs` (task VM-172): the latest delivered/dropped messages, then the queued ones. */

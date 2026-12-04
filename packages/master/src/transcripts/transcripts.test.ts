@@ -13,6 +13,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
 import { Redactor } from '../redact.js';
 import { FileTranscriptStore, MemoryTranscriptStore, TranscriptService } from './index.js';
+import { ACTIVITIES_KEPT } from './service.js';
 
 let db: MasterDatabase;
 let tmp: string;
@@ -380,6 +381,17 @@ describe('TranscriptService.activity: background tasks and wake-ups (task VM-240
     // A fresh service (master restart) rebuilds the same from the store.
     const again = new TranscriptService({ repos: db.repos, store }).activity(run.id);
     expect(again).toEqual(next);
+  });
+
+  it('keeps the activity of the most recently asked-for runs only; a dropped one is rebuilt from the store (VM-688)', () => {
+    const { node, run } = fixture();
+    const store = new MemoryTranscriptStore();
+    const svc = new TranscriptService({ repos: db.repos, store });
+    svc.ingest(node.id, run.id, [entry(1, [{ kind: 'tool', name: 'Bash', input: { command: 'ls' } }])]);
+    const first = svc.activity(run.id);
+    for (let i = 0; i < ACTIVITIES_KEPT + 5; i++) svc.activity(`01K${String(i).padStart(23, '0')}`);
+    expect(svc.trackedActivities).toBe(ACTIVITIES_KEPT);
+    expect(svc.activity(run.id)).toEqual(first);
   });
 
   it('GET /runs/:id/activity: owner and the run itself; another run token is refused', async () => {

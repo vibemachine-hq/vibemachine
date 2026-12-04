@@ -8,6 +8,7 @@
  * A node whose last heartbeat is older than 2 min shows as `unreachable` (the master marks it after 60 s, but only
  * on its own sweep). Queries are keyed `['nodes', …]`, so `node.*` live events refresh them; heartbeats are polled.
  */
+import { useNodesQuery } from '../ui/nodeDown.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
 import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-removal.js';
@@ -269,11 +270,7 @@ export async function nodeAction(id: string, action: 'cordon' | 'uncordon' | 'dr
 // ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function useNodeList() {
-  return useQuery({
-    queryKey: NODES_KEYS.list,
-    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
-    refetchInterval: 30_000,
-  });
+  return useNodesQuery();
 }
 
 function useNode(id: string) {

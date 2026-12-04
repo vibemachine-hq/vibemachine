@@ -135,6 +135,9 @@ export interface RunMonitorOptions {
   peaks?: Pick<RunPeaks, 'peak'>;
 }
 
+/** A previous sample older than this gives no CPU delta. */
+const PREV_FRESH_MS = 60_000;
+
 /** Collects {@link RunMonitorSnapshot}s; keeps the previous sample per run for CPU deltas. */
 export class RunMonitor {
   private readonly prev = new Map<string, { at: number; ticks: Map<number, number> }>();
@@ -218,7 +221,9 @@ export class RunMonitor {
     }
     const procs = snap.procs.filter((p) => !own.has(p.pid));
     const prev = this.prev.get(runId);
-    const fresh = prev && at - prev.at > 0 && at - prev.at < 60_000 ? prev : undefined;
+    const fresh = prev && at - prev.at > 0 && at - prev.at < PREV_FRESH_MS ? prev : undefined;
+    // Older samples are never used again (VM-688): without this every run whose monitor was ever opened stayed here.
+    for (const [id, p] of this.prev) if (at - p.at >= PREV_FRESH_MS) this.prev.delete(id);
     this.prev.set(runId, { at, ticks: new Map(procs.map((p) => [p.pid, p.ticks])) });
     // The main process: the oldest child of PID 1 (the init the runtime adds); other children of PID 1 are leftovers.
     const init = procs.find((p) => p.pid === 1);
@@ -269,6 +274,11 @@ export class RunMonitor {
   }
 
   /** Forgets the CPU baseline of a run. */
+  /** Runs with a kept sample (tests). */
+  get tracked(): number {
+    return this.prev.size;
+  }
+
   forget(runId: string): void {
     this.prev.delete(runId);
   }

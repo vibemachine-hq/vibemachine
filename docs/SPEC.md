@@ -268,7 +268,11 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   "transcript entry dropped: <reason>", reported once per run as a `health` item and acknowledged like any other, and a
   batch the master cannot store at all is acknowledged and dropped, so one poison entry never closes the channel), appends them to `<data>/transcripts/<run>.jsonl`
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
-  replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. Bounded (task VM-592): at most 16 MB of unacknowledged entries stay in the node's memory over all runs, older ones are read back from the spool file by byte offset; event strings are cut at 32 KB; the node sends at most 4 MB per run not yet acknowledged (messages ≤ 1 MB) and each `run.ack` sends the next, so a slow or stuck master costs disk, not the agent's heap. A node that misses heartbeats for 60 s → `unreachable`; its runs →
+  replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. Bounded (task VM-592): at most 16 MB of unacknowledged entries stay in the node's memory over all runs, older ones are read back from the spool file by byte offset; event strings are cut at 32 KB; the node sends at most 4 MB per run not yet acknowledged (messages ≤ 1 MB) and each `run.ack` sends the next, so a slow or stuck master costs disk, not the agent's heap. Long uptime (task VM-688): the master's and the node's
+  per-run in-memory state goes with the run or is capped (activity and input history of the most recently used 200
+  runs, guard counters dropped at `run.ended`, rate buckets once refilled, run monitor/peak samples once stale); a
+  soak (`VIBEM_SOAK=1 packages/master/test/node-heap-soak.test.ts`) checks that the heap after a forced GC returns to
+  its baseline across many runs and node reconnects. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
   Implemented (task VM-4): the node sweep (every 10 s) hands nodes whose last heartbeat is older than
   `NODE_LOST_AFTER_MS` (10 min; the master env `VIBEM_NODE_LOST_AFTER_S` changes it, at least 30 s — task VM-267,
@@ -2143,7 +2147,10 @@ event's `data.placement`.
   into runs that are allowed; redacted from transcripts, logs and events (exact-value + pattern redaction). Text
   written through the API (tasks, memory, inbox, summaries — every JSON body except `/secrets` and `/auth/*`) has
   registered vault values of ≥ 8 characters replaced by `[REDACTED]` before it is stored (exact values only, no
-  patterns; task 246).
+  patterns; task 246). Per-run secrets (the run's API token, its read-proxy and scoped provider tokens; a script's or
+  workspace terminal's tokens) are registered with the redactor while they live and leave it 1 h after they are
+  revoked at the run's end (task VM-688: late lines are still redacted; the redactor no longer grows by a few values
+  per run). Vault values and provider credentials stay registered.
   *Inline secrets (task VM-43/VM-65):* every field that takes a secret accepts the value directly; the master stores it
   as an auto-named vault secret scoped to what uses it (`created_for`), keeps only the reference, rotates it on a new
   value and offers to delete it once unused (API.md "Inline secrets"). The secrets list shows `used_by` for each.
