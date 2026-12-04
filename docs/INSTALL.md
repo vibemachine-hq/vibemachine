@@ -9,7 +9,9 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
 ## Requirements
 
 - Linux on `amd64` or `arm64` (a Raspberry Pi 5 with 8 GB works) with Docker Engine and the Compose v2 plugin
-  (`docker compose version`), and git.
+  (`docker compose version`), and git. The images need BuildKit: Docker 23 or newer uses it by default; with an older
+  Docker (Debian 12's `docker.io` is 20.10) install the buildx plugin and `export DOCKER_BUILDKIT=1` before building,
+  else the build stops with "the --mount option requires BuildKit".
 - About 2 GB of free memory for the master and one run, more for parallel runs; 15 GB of free disk for the two images
   (`df -h /`).
 - A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
