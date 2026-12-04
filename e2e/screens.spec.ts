@@ -12221,7 +12221,7 @@ test('containers tab (docker): an unreachable node means unknown containers, no 
   await settle(page);
   await expect(page.locator('main').getByRole('heading', { name: 'No node yet' })).toBeVisible();
   await check(page, w, info, 'containers-no-node');
-  await page.locator('main').getByRole('button', { name: 'Add node' }).click();
+  await page.locator('main section').getByRole('button', { name: 'Add node' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
