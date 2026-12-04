@@ -3,12 +3,15 @@
  * task's screenshots as thumbnails; a tap opens them in the lightbox. The item's context still links them by name.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Artifact, InboxItem } from '@vibem/shared';
+import type { Artifact, InboxItem, Task } from '@vibem/shared';
+import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { Lightbox } from '../ui/Lightbox.js';
 import { isViewableImage, taskAttachmentsKey } from './board/TaskAttachments.js';
 import { contentUrl } from './runs/RunArtifacts.js';
+import { useTaskRuns } from './board/TaskDrawer.js';
+import { usd } from '../ui/format.js';
 
 /** Whether an inbox item is a design's review item. */
 export const isDesignReview = (item: Pick<InboxItem, 'type' | 'gate'>) =>
@@ -65,5 +68,115 @@ export function DesignScreens({ taskId }: { taskId: string }) {
         />
       ) : null}
     </>
+  );
+}
+
+/** Option key prefix of a variants review (VM-504): `pick:<name>`. */
+export const VARIANT_PICK = 'pick:';
+
+/** Whether an inbox item reviews a design's variants (VM-504): one `pick:<name>` option per variant. */
+export const isVariantsReview = (item: Pick<InboxItem, 'type' | 'gate' | 'options'>) =>
+  isDesignReview(item) && item.options.some((o) => o.key.startsWith(VARIANT_PICK));
+
+/** The variants of a variants review: name and subtask id (`task_ids` = design, variants in option order, …). */
+export function reviewedVariants(item: Pick<InboxItem, 'options' | 'task_ids'>): { name: string; taskId: string }[] {
+  return item.options
+    .filter((o) => o.key.startsWith(VARIANT_PICK))
+    .map((o, i) => ({ name: o.key.slice(VARIANT_PICK.length), taskId: item.task_ids[i + 1] ?? '' }))
+    .filter((v) => v.taskId !== '');
+}
+
+/**
+ * A design's variants side by side (VM-504): per variant its provider/model, the cost of its runs, its screenshots
+ * (lightbox), its summary and Pick (while the item is open). On a phone the columns stack.
+ */
+export function DesignVariants({
+  item,
+  onPick,
+  disabled,
+}: {
+  item: InboxItem;
+  onPick?: ((key: string) => void) | undefined;
+  disabled?: boolean | undefined;
+}) {
+  const variants = reviewedVariants(item);
+  return (
+    <ul
+      className="grid gap-3 md:grid-cols-[repeat(auto-fit,minmax(220px,1fr))]"
+      aria-label="Design variants"
+      data-testid="design-variants"
+    >
+      {variants.map((v) => (
+        <VariantColumn
+          key={v.taskId}
+          name={v.name}
+          taskId={v.taskId}
+          picked={item.answer?.option === `${VARIANT_PICK}${v.name}`}
+          onPick={onPick ? () => onPick(`${VARIANT_PICK}${v.name}`) : undefined}
+          disabled={disabled}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function VariantColumn({
+  name,
+  taskId,
+  picked,
+  onPick,
+  disabled,
+}: {
+  name: string;
+  taskId: string;
+  picked: boolean;
+  onPick?: (() => void) | undefined;
+  disabled?: boolean | undefined;
+}) {
+  const task = useQuery({
+    queryKey: ['task', taskId],
+    queryFn: () => api.ops.getTask({ params: { id: taskId } }) as Promise<Task>,
+  });
+  const runs = useTaskRuns(taskId);
+  const latest = runs.data?.[0];
+  const cost = (runs.data ?? []).reduce((sum, r) => sum + (r.usage?.cost_usd ?? 0), 0);
+  const summary = task.data?.handoff?.trim();
+  return (
+    <li
+      className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 ${picked ? 'border-ac' : 'border-bd'}`}
+      data-testid={`variant-${name}`}
+    >
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <h4 className="text-[14px] font-semibold break-words">Variant {name}</h4>
+        {task.data ? <span className="font-mono text-[12px] text-tx3">{task.data.key}</span> : null}
+        {picked ? <span className="rounded border border-ac px-1 text-[10px] font-bold text-ac">picked</span> : null}
+      </div>
+      <p className="text-[12px] break-words text-tx2">
+        {latest
+          ? `${latest.provider} · ${latest.model} · ${latest.effort}`
+          : runs.isPending
+            ? 'Loading run…'
+            : 'No run'}
+        {runs.data?.length ? ` · ${usd(cost)}` : ''}
+      </p>
+      <DesignScreens taskId={taskId} />
+      {summary ? (
+        <details className="text-[12px] text-tx2">
+          <summary className="cursor-pointer text-tx">Summary</summary>
+          <p className="mt-1 break-words whitespace-pre-wrap">{summary}</p>
+        </details>
+      ) : null}
+      {onPick ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onPick}
+          className="mt-auto flex min-h-9 w-full items-center justify-center gap-2 rounded-md border border-ac bg-ac px-3 py-1.5 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-60 max-md:min-h-12 max-md:text-[14px]"
+        >
+          <Check size={16} aria-hidden />
+          Pick {name}
+        </button>
+      ) : null}
+    </li>
   );
 }

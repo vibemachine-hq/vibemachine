@@ -38,7 +38,7 @@ import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button } from './controls.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
-import { DesignScreens, isDesignReview } from './DesignScreens.js';
+import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -243,7 +243,8 @@ export function controllersMayApprove(
 
 /** The note under the answer form: where the answer goes and what it does (API.md, inbox). */
 export function answerDestination(
-  item: Pick<InboxItem, 'type' | 'gate' | 'blocking' | 'task_ids' | 'default_option' | 'run_id' | 'project_id'>,
+  item: Pick<InboxItem, 'type' | 'gate' | 'blocking' | 'task_ids' | 'default_option' | 'run_id' | 'project_id'> &
+    Partial<Pick<InboxItem, 'options'>>,
   controllersMayApprove = false,
 ): string {
   const tasks = item.task_ids.length;
@@ -254,6 +255,9 @@ export function answerDestination(
       ? 'Controllers can answer approvals too while the danger switch is on.'
       : 'Only you can answer approvals.';
     // A design's review (VM-218): who answers follows `modes.design.approval`; the item says so in its context.
+    if (item.options && isVariantsReview({ ...item, options: item.options })) {
+      return 'Pick makes that variant the design: its implementation starts and its dev runs get this variant to match; the other variants are kept as not chosen. Request changes sends every variant (or the one you name) back to its design run with your text.';
+    }
     if (item.gate === 'design') {
       return 'Approve marks the design done and lets its implementation start (its dev runs get this design to match). Request changes sends it back to a design run with your text, starting from this proposal.';
     }
@@ -290,7 +294,7 @@ export function needsText(item: Pick<InboxItem, 'type' | 'gate'>, option: string
   return (
     (item.type === 'assumption' && option === 'change') ||
     // Request changes on a design (VM-218) says what to change.
-    (isDesignReview(item) && option === 'changes')
+    (isDesignReview(item) && (option === 'changes' || !!option?.startsWith('changes:')))
   );
 }
 
@@ -1254,6 +1258,13 @@ function DetailCard({
         <Section label="Steps">
           <OwnerChecklist item={item} parts={ownerCheck} />
         </Section>
+      ) : isVariantsReview(item) ? (
+        // A variants review (VM-504): markdown built by the master (a section per variant).
+        <Section label="Context">
+          <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
+            <Markdown text={item.context} />
+          </div>
+        </Section>
       ) : item.type === 'digest' ? (
         // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
         <Section label="Summary">
@@ -1269,7 +1280,11 @@ function DetailCard({
         </Section>
       ) : null}
 
-      {isDesignReview(item) && item.task_ids[0] ? (
+      {isVariantsReview(item) ? (
+        <Section label="Variants">
+          <DesignVariants item={item} onPick={answerable ? pick : undefined} disabled={busy} />
+        </Section>
+      ) : isDesignReview(item) && item.task_ids[0] ? (
         <Section label="Screenshots">
           <DesignScreens taskId={item.task_ids[0]} />
         </Section>
@@ -1364,7 +1379,19 @@ function DetailCard({
                 : 'The default applied on its own. Answer differently to create a "Revisit assumption" task.'}
             </p>
           ) : null}
-          {item.options.length ? <OptionButtons item={item} onPick={pick} selected={option} disabled={busy} /> : null}
+          {item.options.length ? (
+            <OptionButtons
+              // A variants review (VM-504): Pick sits in each variant's column; the buttons here request changes.
+              item={
+                isVariantsReview(item)
+                  ? { ...item, options: item.options.filter((o) => !o.key.startsWith(VARIANT_PICK)) }
+                  : item
+              }
+              onPick={pick}
+              selected={option}
+              disabled={busy}
+            />
+          ) : null}
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             <span>
               {needsText(item, option)
@@ -1393,7 +1420,11 @@ function DetailCard({
             />
             <span className="text-[11px] text-tx3">
               {approval
-                ? 'Approve or Reject sends it with your note.'
+                ? isVariantsReview(item)
+                  ? 'Pick or Request changes sends it with your note.'
+                  : isDesignReview(item)
+                    ? 'Approve or Request changes sends it with your note.'
+                    : 'Approve or Reject sends it with your note.'
                 : item.options.length && option === null
                   ? `An option sends it with your note · ${keys.hint}`
                   : keys.hint}

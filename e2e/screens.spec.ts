@@ -6391,6 +6391,212 @@ test('inbox: design review — screenshots, Approve / Request changes with the t
   expect(w.problems).toEqual([]);
 });
 
+test('inbox: design variants side by side — screenshots per variant, Pick one, Request changes to one (VM-504)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // A variants review item (stubbed: no design runs in the seed): the design and two variant subtasks.
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&limit=1');
+  const projects = await api<{ items: { id: string; slug: string }[] }>(page, '/projects');
+  // A project with three tasks: the design and its two variants.
+  let project = projects.items[0]!;
+  let picked: { id: string; key: string }[] = [];
+  for (const p of projects.items) {
+    const list = await api<{ items: { id: string; key: string }[] }>(page, `/projects/${p.id}/tasks?limit=3`);
+    if (list.items.length === 3) {
+      project = p;
+      picked = list.items;
+      break;
+    }
+  }
+  const [design, claude, codex] = picked;
+  const at = new Date().toISOString();
+  const id = '01KDESIGNVARIANTS000000001';
+  const variants = [
+    {
+      name: 'claude',
+      task: claude!,
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'high',
+      cost: 1.84,
+      handoff:
+        'Two artboards per state: filled, empty, error, a very long project name and 中文 / العربية labels. Open question: show bytes or GB in the usage column?',
+      shots: ['01KDESIGNVSHOT00000000001', '01KDESIGNVSHOT00000000002'],
+      run: '01KDESIGNVRUNC000000000001',
+    },
+    {
+      name: 'codex',
+      task: codex!,
+      provider: 'codex',
+      model: 'gpt-6-luna',
+      effort: 'high',
+      cost: 0.97,
+      handoff: 'A denser table with inline bars; the phone layout stacks the bars under each row.',
+      shots: ['01KDESIGNVSHOT00000000003', '01KDESIGNVSHOT00000000004'],
+      run: '01KDESIGNVRUNX000000000001',
+    },
+  ];
+  const shotName = (v: (typeof variants)[number], i: number) => `${v.name}-${i === 0 ? '1280' : '390'}.png`;
+  const item: Record<string, unknown> = {
+    ...seeded.items[0],
+    id,
+    type: 'approval',
+    gate: 'design',
+    status: 'open',
+    urgency: 'normal',
+    blocking: false,
+    project_id: project.id,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    dedup_key: null,
+    default_option: null,
+    auto_resolve_at: null,
+    answer: null,
+    thread: [],
+    task_ids: [design!.id, claude!.id, codex!.id],
+    title: `Pick a design for ${design!.key}: Design the registry usage page`,
+    context: [
+      `2 variants of the design **${design!.key} Design the registry usage page** are ready: pick the one to build.`,
+      ...variants.map(
+        (v) =>
+          `## Variant ${v.name} — ${v.task.key}\n\n${v.provider} ${v.model} (${v.effort}) · cost $${v.cost.toFixed(2)} · folder \`docs/design/proposals/${design!.key}/${v.name}/\``,
+      ),
+    ].join('\n\n'),
+    options: [
+      ...variants.map((v) => ({ key: `pick:${v.name}`, label: `Pick ${v.name}` })),
+      { key: 'changes', label: 'Request changes', description: 'Every variant goes back to its design run.' },
+      ...variants.map((v) => ({
+        key: `changes:${v.name}`,
+        label: `Request changes to ${v.name}`,
+        description: `Only variant ${v.name} goes back to its design run with your text; the others wait.`,
+      })),
+    ],
+    created_by: 'run:01KDESIGNRUN00000000000002',
+    created_at: at,
+    updated_at: at,
+  };
+  await page.goto(`${base()}/`);
+  await settle(page);
+  const png = await page.screenshot();
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const res = await r.fetch().catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { items: Record<string, unknown>[] } | null;
+    if (!res || !body) return r.abort().catch(() => undefined);
+    const type = url.searchParams.get('type');
+    const extra = (!type || type === 'approval') && url.searchParams.get('status') === item.status ? [item] : [];
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: item }));
+  for (const v of variants) {
+    await page.route(`**/api/v1/tasks/${v.task.id}`, async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const res = await r.fetch();
+      const task = await res.json();
+      return r.fulfill({ response: res, json: { ...task, handoff: v.handoff } });
+    });
+    await page.route(`**/api/v1/tasks/${v.task.id}/attachments**`, (r) =>
+      r.fulfill({
+        json: {
+          items: v.shots.map((sid, i) => ({
+            id: sid,
+            project_id: project.id,
+            run_id: v.run,
+            task_ids: [v.task.id],
+            kind: 'screenshot',
+            name: shotName(v, i),
+            mime: 'image/png',
+            size: png.length,
+            sha256: 'x',
+            created_by: `run:${v.run}`,
+            created_at: at,
+            expires_at: '2027-01-01T00:00:00.000Z',
+          })),
+          next_cursor: null,
+        },
+      }),
+    );
+    for (const sid of v.shots) {
+      await page.route(`**/api/v1/artifacts/${sid}/content`, (r) => r.fulfill({ body: png, contentType: 'image/png' }));
+    }
+  }
+  // The variants' runs: the column shows provider, model, effort and cost.
+  await page.route('**/api/v1/runs?**', async (r) => {
+    const url = new URL(r.request().url());
+    const v = variants.find((x) => url.searchParams.get('filter[task_ids]') === x.task.id);
+    if (!v) return r.fallback();
+    return r.fulfill({
+      json: {
+        items: [
+          {
+            id: v.run,
+            project_id: project.id,
+            mode: 'design',
+            status: 'succeeded',
+            provider: v.provider,
+            model: v.model,
+            effort: v.effort,
+            task_ids: [v.task.id],
+            usage: { input: 1000, output: 500, cache_read: 0, cache_write: 0, cost_usd: v.cost },
+            created_at: at,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  const answers: unknown[] = [];
+  await page.route(`**/api/v1/inbox/${id}/answer`, async (r) => {
+    const body = r.request().postDataJSON() as { option?: string; text?: string };
+    answers.push(body);
+    Object.assign(item, {
+      status: 'resolved',
+      answer: { option: body.option ?? null, text: body.text ?? null, by: 'owner', at },
+    });
+    await r.fulfill({ json: item });
+  });
+
+  await page.goto(`${base()}/inbox?item=${id}`);
+  await settle(page);
+  const col = (name: string) => page.getByTestId(`variant-${name}`);
+  await expect(page.getByTestId('design-variants').getByRole('heading')).toHaveCount(2);
+  await expect(col('claude')).toContainText('claude · claude-opus-5-5 · high');
+  await expect(col('codex')).toContainText('codex · gpt-6-luna · high');
+  await expect(col('claude')).toContainText('$1.84');
+  await expect(col('codex').getByRole('button', { name: /^View codex-/ })).toHaveCount(2);
+  await expect(col('codex').locator('img').first()).toHaveJSProperty('complete', true);
+  await col('claude').getByText('Summary').click();
+  await expect(col('claude')).toContainText('中文 / العربية');
+  await expect(page.getByText('Pick makes that variant the design')).toBeVisible();
+  // Pick sits in the columns; the option buttons only request changes.
+  const options = page.locator('section:has(> h3:text-is("Options"))');
+  await expect(options.getByRole('button', { name: /^Pick/ })).toHaveCount(0);
+  await check(page, w, info, 'inbox-design-variants');
+  await col('codex').getByRole('button', { name: 'View codex-390.png' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check(page, w, info, 'inbox-design-variants-lightbox');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Request changes to one variant needs a text first.
+  await options.getByRole('button', { name: /Request changes to claude/ }).click();
+  await expect(page.getByText('What should change?')).toBeVisible();
+  const answer = page.getByRole('button', { name: 'Answer', exact: true });
+  await expect(answer).toBeDisabled();
+  await page.getByPlaceholder(/Describe the changes/).fill('Larger type in the table.');
+  await check(page, w, info, 'inbox-design-variants-changes');
+  await options.getByRole('button', { name: /Request changes to claude/ }).click(); // unpick
+  // Pick codex answers at once, with the note typed so far.
+  await col('codex').getByRole('button', { name: 'Pick codex' }).click();
+  await expect.poll(() => answers).toEqual([{ option: 'pick:codex', text: 'Larger type in the table.' }]);
+  await expect(col('codex')).toContainText('picked');
+  await check(page, w, info, 'inbox-design-variants-picked');
+  expect(w.problems).toEqual([]);
+});
+
 test('inbox: a Re-login account item offers Re-login with the credential dialog (task 555)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = await api<{ items: { id: string; name: string; secret: string | null }[] }>(page, '/accounts');
