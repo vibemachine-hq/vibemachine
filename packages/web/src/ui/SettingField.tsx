@@ -27,7 +27,7 @@ import {
   type SettingMeta,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, CircleHelp, Plus, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
@@ -36,6 +36,7 @@ import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLay
 import { DanglingRefs, useDangling } from './dangling.js';
 import { Pill } from './kit.js';
 import { useProjects } from './projects.js';
+import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 
 const FIELD =
@@ -182,6 +183,7 @@ const EMPTY_IS_NULL: ReadonlySet<SettingControl['kind']> = new Set([
   'chips',
   'cron',
   'node',
+  'git_provider',
   'project',
   'account',
 ]);
@@ -366,6 +368,7 @@ function PolicyRules({
                 />
               </div>
             </div>
+            {/* Provider and effort side by side, the model below at full width: no select wraps alone (VM-734). */}
             <div className="flex min-w-0 flex-wrap items-start gap-2 text-[12px] text-tx2">
               <span className="w-12 shrink-0 pt-2">set</span>
               <SelectBox
@@ -376,16 +379,6 @@ function PolicyRules({
                 label={`${n}: provider`}
                 disabled={disabled}
               />
-              <ModelPicker
-                value={r.set.model ?? ''}
-                onChange={(v) => setField(i, 'model', v.trim())}
-                provider={provider}
-                label={`${n}: model`}
-                placeholder="model: keep"
-                disabled={disabled}
-                className="min-w-0 flex-1 basis-[200px]"
-                inputClassName={FIELD}
-              />
               <SelectBox
                 value={r.set.effort ?? ''}
                 options={['', ...(provider ? PROVIDER_EFFORTS[provider] : EFFORTS)]}
@@ -393,6 +386,16 @@ function PolicyRules({
                 onChange={(v) => setField(i, 'effort', v)}
                 label={`${n}: effort`}
                 disabled={disabled}
+              />
+              <ModelPicker
+                value={r.set.model ?? ''}
+                onChange={(v) => setField(i, 'model', v.trim())}
+                provider={provider}
+                label={`${n}: model`}
+                placeholder="model: keep"
+                disabled={disabled}
+                className="min-w-0 basis-full pl-14"
+                inputClassName={FIELD}
               />
             </div>
           </div>
@@ -456,7 +459,7 @@ function Choice({
   options: readonly string[];
   onChange: (v: string) => void;
   label: string;
-  labels?: Record<string, string>;
+  labels?: Readonly<Record<string, string>>;
   disabled?: boolean | undefined;
 }) {
   if (options.length <= 4 && options.includes(value)) {
@@ -586,12 +589,15 @@ function TimeRange({
 function ChipsInput({
   value,
   options,
+  labels,
   onChange,
   label,
   disabled,
 }: {
   value: readonly (string | number)[];
   options?: readonly string[] | undefined;
+  /** Human names (VM-734): shown in the UI font; raw values stay mono. */
+  labels?: Readonly<Record<string, string>> | undefined;
   onChange: (v: (string | number)[]) => void;
   label: string;
   disabled?: boolean | undefined;
@@ -614,13 +620,13 @@ function ChipsInput({
               title={unknownOption ? 'unknown to this page' : undefined}
               data-unknown-option={unknownOption ? '' : undefined}
               onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}
-              className={`h-7 rounded-md border px-2 font-mono text-[11px] max-md:h-9 ${
+              className={`h-7 rounded-md border px-2 max-md:h-9 ${labels?.[String(o)] ? 'text-[12px]' : 'font-mono text-[11px]'} ${
                 on
                   ? 'border-ac bg-[color-mix(in_srgb,var(--ac)_12%,transparent)] text-tx'
                   : 'border-bd text-tx3 hover:text-tx'
               }`}
             >
-              {o}
+              {labels?.[String(o)] ?? o}
               {unknownOption ? <span className="ml-1 font-sans text-tx3">unknown to this page</span> : null}
             </button>
           );
@@ -909,6 +915,34 @@ function NodePicker(props: {
   );
 }
 
+/** A configured git provider by name (VM-732); a name no provider has any more stays selectable as it is. */
+function GitProviderPicker(props: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+  gitea: boolean;
+  nullLabel: string;
+}) {
+  const providers = useGitProviders();
+  const current = typeof props.value === 'string' ? props.value : '';
+  const names = (providers.data ?? []).filter((g) => !props.gitea || g.kind === 'gitea').map((g) => g.name);
+  const options = ['', ...names, ...(current && !names.includes(current) ? [current] : [])];
+  return (
+    <SelectBox
+      value={current}
+      options={options}
+      labels={{
+        '': props.nullLabel,
+        ...(current && !names.includes(current) ? { [current]: `${current} (unknown)` } : {}),
+      }}
+      onChange={(v) => props.onChange(v || null)}
+      label={props.label}
+      disabled={props.disabled}
+    />
+  );
+}
+
 function ProjectPicker(props: {
   value: unknown;
   onChange: (v: unknown) => void;
@@ -974,7 +1008,11 @@ function JsonInput({
   if (text === null) {
     return (
       <span className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={showValue(value)}>
+        {/* Wraps (up to three lines) instead of an ellipsis: a rule's conditions are short JSON (VM-734). */}
+        <span
+          className="line-clamp-3 min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2"
+          title={showValue(value)}
+        >
           {displayValue('', value)}
         </span>
         <Button disabled={disabled} onClick={() => setText(editText(value))}>
@@ -1084,7 +1122,14 @@ export function SettingInput({
       break;
     case 'select':
       widget = (
-        <Choice value={String(value ?? '')} options={c.options} onChange={onChange} label={label} disabled={disabled} />
+        <Choice
+          value={String(value ?? '')}
+          options={c.options}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+          {...(c.labels ? { labels: c.labels } : {})}
+        />
       );
       break;
     case 'provider':
@@ -1239,6 +1284,7 @@ export function SettingInput({
         <ChipsInput
           value={Array.isArray(value) ? (value as (string | number)[]) : []}
           options={c.options}
+          labels={c.labels}
           onChange={onChange}
           label={label}
           disabled={disabled}
@@ -1264,6 +1310,18 @@ export function SettingInput({
       break;
     case 'node':
       widget = <NodePicker value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'git_provider':
+      widget = (
+        <GitProviderPicker
+          value={value}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+          gitea={c.gitea === true}
+          nullLabel={nullLabel}
+        />
+      );
       break;
     case 'project':
       widget = (
@@ -1332,7 +1390,7 @@ const EFFECT: Record<SettingMeta['effect'], string> = {
   restart: 'after a master restart',
 };
 
-const LAYER_TONE: Record<ConfigLayer, 'tx3' | 'blue' | 'yellow' | 'teal'> = {
+export const LAYER_TONE: Record<ConfigLayer, 'tx3' | 'blue' | 'yellow' | 'teal'> = {
   default: 'tx3',
   global: 'tx3',
   project: 'blue',
@@ -1415,6 +1473,43 @@ export function SettingField({
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
+  // The label's last word goes with the help icon (VM-734); the space between stays outside both spans.
+  const cut = meta.label.lastIndexOf(' ');
+  const labelHead = cut > 0 ? meta.label.slice(0, cut) : '';
+  const labelTail = cut > 0 ? meta.label.slice(cut + 1) : meta.label;
+  // One button whose name is the whole label; the last word repeats the click without a second role. A span, not a
+  // button: a button is always inline-block, so a long label would push the help icon to its own line.
+  const labelText = (text: string, main: boolean) =>
+    !onSelect ? (
+      <span className="text-[13px] break-words text-tx">{text}</span>
+    ) : main ? (
+      <span
+        role="button"
+        tabIndex={0}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        aria-expanded={selected}
+        aria-label={meta.label}
+        className="cursor-pointer text-[13px] break-words text-tx hover:underline"
+        title={`${row.path} — where the value comes from`}
+      >
+        {text}
+      </span>
+    ) : (
+      <span
+        aria-hidden="true"
+        onClick={onSelect}
+        className="cursor-pointer text-[13px] text-tx hover:underline"
+        title={`${row.path} — where the value comes from`}
+      >
+        {text}
+      </span>
+    );
   const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
   const shownError = (edit?.kind === 'set' ? edit.invalid : undefined) ?? serverError;
   // Names no account, secret, MCP server or skill answers to (task VM-235).
@@ -1435,44 +1530,37 @@ export function SettingField({
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 @2xl:grid-cols-[minmax(180px,32%)_minmax(0,1fr)_auto]">
         <div className="flex min-w-0 flex-col @2xl:pt-1">
           <span className="min-w-0 leading-5 [&>*]:align-middle">
-            {onSelect ? (
-              // A span, not a button: a button is always inline-block, so a long label would push the help icon to its
-              // own line.
-              <span
-                role="button"
-                tabIndex={0}
-                onClick={onSelect}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelect();
-                  }
-                }}
-                aria-expanded={selected}
-                className="cursor-pointer text-[13px] break-words text-tx hover:underline"
-                title={`${row.path} — where the value comes from`}
+            {labelHead ? <>{labelText(labelHead, true)} </> : null}
+            {/* The last word, the help icon and the risk pill never break apart (VM-734: a lone '?' on its own line;
+                'dangerous' inline on one row and wrapped on the next). */}
+            <span className="whitespace-nowrap [&>*]:align-middle">
+              {labelText(labelTail, !labelHead)}
+              <button
+                type="button"
+                aria-label={`Help: ${meta.label}`}
+                aria-expanded={help}
+                onClick={() => setHelp((h) => !h)}
+                className={`ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-tx3 hover:text-tx max-md:size-7 ${help ? 'text-tx' : ''}`}
               >
-                {meta.label}
-              </span>
-            ) : (
-              <span className="text-[13px] break-words text-tx">{meta.label}</span>
-            )}
-            <button
-              type="button"
-              aria-label={`Help: ${meta.label}`}
-              aria-expanded={help}
-              onClick={() => setHelp((h) => !h)}
-              className={`ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-tx3 hover:text-tx max-md:size-7 ${help ? 'text-tx' : ''}`}
-            >
-              <CircleHelp size={13} aria-hidden="true" />
-            </button>
-            {danger || meta.risk === 'careful' ? (
-              <span className="ml-1.5 inline-flex">
-                <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
-              </span>
-            ) : null}
+                <CircleHelp size={13} aria-hidden="true" />
+              </button>
+              {danger || meta.risk === 'careful' ? (
+                <span className="ml-1.5 inline-flex">
+                  <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
+                </span>
+              ) : null}
+            </span>
           </span>
-          <span className="truncate font-mono text-[11px] text-tx3">{row.path}</span>
+          {/* Wraps at the dots instead of an ellipsis in the label column (VM-734). */}
+          <span className="font-mono text-[11px] break-words text-tx3">
+            {row.path.split('.').map((seg, i) => (
+              <Fragment key={i}>
+                {i ? '.' : ''}
+                {i ? <wbr /> : null}
+                {seg}
+              </Fragment>
+            ))}
+          </span>
           {layer === 'project' && !readOnly && (source === 'project' || source === 'global') ? (
             <span className="text-[11px]">
               {source === 'project' ? (
@@ -1561,11 +1649,22 @@ export function SettingField({
               <>
                 <dt className="text-tx3">Related</dt>
                 <dd className="flex flex-wrap gap-x-2">
-                  {meta.related.map((r) => (
-                    <span key={r} className="font-mono">
-                      {r}
-                    </span>
-                  ))}
+                  {/* Links to the key on this page (VM-734); a pattern (`limits.fallback.*`) stays text. */}
+                  {meta.related.map((r) =>
+                    r.includes('*') ? (
+                      <span key={r} className="font-mono">
+                        {r}
+                      </span>
+                    ) : (
+                      <Link
+                        key={r}
+                        to={`?setting=${encodeURIComponent(r)}`}
+                        className="font-mono text-blue hover:underline"
+                      >
+                        {r}
+                      </Link>
+                    ),
+                  )}
                 </dd>
               </>
             ) : null}

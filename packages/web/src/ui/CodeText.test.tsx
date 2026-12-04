@@ -20,7 +20,9 @@ describe('inline code in hints (VM-369)', () => {
   it('renders code as mono without backticks', () => {
     const html = renderToString(<CodeText text="run `vibem env show dev -p shop` first" />);
     expect(html).toContain('<code');
-    expect(html).toContain('vibem env show dev -p shop</code>');
+    // Each word unbreakable, so the command wraps only at spaces (VM-734); the text itself is unchanged.
+    expect(html.replace(/<[^>]+>/g, '')).toContain('vibem env show dev -p shop');
+    expect(html).toContain('<span class="whitespace-nowrap">-p</span>');
     expect(html).not.toContain('`');
   });
 });
@@ -42,7 +44,7 @@ describe('timestamps in server texts (VM-547)', () => {
     const html = renderToString(<CodeText text={text} times now={NOW} />);
     expect(html).toContain('last heartbeat <time dateTime="2026-12-03T01:41:10.419Z" title="');
     expect(html).toContain('>11 min ago</time>)');
-    expect(html).toContain('date -d 2026-12-03T01:41:10Z</code>');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('date -d 2026-12-03T01:41:10Z');
     // A future time (a certificate's expiry) is the local date, not "just now".
     const cert = renderToString(<CodeText text="expires in 8 d (2026-12-11T00:00:00.000Z)" times now={NOW} />);
     expect(cert).toMatch(/>11 Dec 2026, \d\d:\d\d<\/time>\)/);

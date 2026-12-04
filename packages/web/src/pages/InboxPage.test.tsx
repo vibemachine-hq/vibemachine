@@ -436,6 +436,20 @@ describe('system health items (VM-145)', () => {
     expect(similarOpen([g1, g2], { ...g1, status: 'resolved' })).toEqual([]);
   });
 
+  it('cosmetics (VM-624): urgent rows keep their option line on desktop; Got it is secondary', () => {
+    const html = render('/inbox', [question]);
+    // The option line (hidden on phones, where the quick buttons replace it) and the phone buttons.
+    expect(html).toMatch(
+      /data-testid="option-line" class="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-\[12px\] text-tx2 max-md:hidden"/,
+    );
+    expect(html.match(/PostgreSQL/g)!.length).toBeGreaterThanOrEqual(2);
+    const health = item({ id: '01JITEM000000000000000000K', type: 'health', status: 'open', dedup_key: 'guard:R9' });
+    const got = /<button[^>]*>(?:<svg[\s\S]*?<\/svg>)? ?(?:<!-- -->)?Got it<\/button>/.exec(render('/inbox', [health]));
+    expect(got?.[0]).toBeDefined();
+    expect(got![0]).not.toContain('bg-ac');
+    expect(got![0]).toContain('border-bd');
+  });
+
   it('self-test items are one family per check, not one for every doctor: key (VM-604)', () => {
     const h = (id: string, dedup_key: string) => item({ id, type: 'health', status: 'open', dedup_key });
     const env1 = h('01JITEM000000000000000000D', 'doctor:environment.01JENV00000000000000000001');

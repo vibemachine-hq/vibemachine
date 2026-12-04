@@ -46,6 +46,7 @@ function allowed(schema: z.ZodType): SettingControlKind[] {
       'cron',
       'timezone',
       'node',
+      'git_provider',
       'project',
       'account',
     ];
@@ -191,5 +192,18 @@ describe('setting metadata (task 546)', () => {
     expect(settingMeta('network.dev.policy')!.related).toEqual(['network.dev.allow']);
     expect(settingMeta('inbox.auto_resolve_minutes.blocked.urgent')!.label).toBe('Auto-resolve blocked (urgent)');
     expect(settingMeta('no.such.key')).toBeUndefined();
+  });
+});
+
+describe('human labels (VM-734)', () => {
+  it('provider names in labels, option labels for raw enums', () => {
+    expect(settingMeta('model_policy.providers.claude.model')?.label).toBe('Model when switching to Claude');
+    expect(settingMeta('model_policy.providers.codex.effort')?.label).toBe('Effort when switching to Codex');
+    expect(settingMeta('ui.send_with')?.control).toMatchObject({
+      labels: { enter: 'Enter', ctrl_enter: 'Ctrl+Enter' },
+    });
+    expect(settingMeta('notifications.channels')?.control).toMatchObject({
+      labels: { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' },
+    });
   });
 });

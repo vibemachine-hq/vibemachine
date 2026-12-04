@@ -221,11 +221,12 @@ describe('GET /registry/node-images (task VM-279)', () => {
     expect(unknown.manifest.state).toBe('older');
   });
 
-  it('target=run (VM-314): the run image tag of VIBEM_RUN_IMAGE with run image builds only; 409 without one', async () => {
+  it('target=run (VM-314): the run image tag of VIBEM_RUN_IMAGE with run image builds only; configured: false without one', async () => {
     await configure();
     const none = await api('GET', '/registry/node-images?target=run');
-    expect(none.statusCode).toBe(409);
-    expect(none.json().error.details).toMatchObject({ reason: 'no_run_image' });
+    // An expected state (VM-616): 200 with the reason, no failed request in the browser.
+    expect(none.statusCode).toBe(200);
+    expect(none.json()).toMatchObject({ configured: false, reason: 'no_run_image', arches: [] });
 
     await app.close();
     await start({ VIBEM_RUN_IMAGE: 'vibemachine-run:prod-abc' });

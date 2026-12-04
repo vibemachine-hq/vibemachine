@@ -763,6 +763,18 @@ export function useFillMain<T extends HTMLElement>() {
 }
 
 /** The controller's refresh settings in an effective config document (tasks 78, VM-78). */
+/** Run statuses after which a controller session is over (master `ENDED_RUN_STATUSES`). */
+const RUN_ENDED: ReadonlySet<string> = new Set(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
+
+/**
+ * Whether a project has a live controller session, asked as a run list (tasks 526, VM-616): no session is the normal
+ * empty state, and asking the session itself would be a 404 the browser logs as a console error.
+ */
+export async function hasControllerSession(projectId: string): Promise<boolean> {
+  const recent = (await api.ops.listRuns({ query: { project: projectId, mode: 'controller', limit: 20 } })).items;
+  return recent.some((r) => !RUN_ENDED.has(r.status));
+}
+
 export function refreshAfter(doc: { effective?: unknown } | undefined): RefreshConfig | undefined {
   const c = (doc?.effective as { controller?: { refresh_after?: unknown; refresh_after_tokens?: unknown } } | undefined)
     ?.controller;

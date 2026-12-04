@@ -160,7 +160,7 @@ export function GlobalSettings() {
         <Plus size={14} aria-hidden="true" /> Create token
       </Button>
     ) : section === 'security' || section === 'updates' ? (
-      <Pill tone="tx3">owner only</Pill>
+      <Pill tone="tx3">owner-only</Pill>
     ) : null;
   return (
     <DanglingProvider projectId={null}>
@@ -169,12 +169,15 @@ export function GlobalSettings() {
           value={section}
           onChange={go}
           history="/history?entity=config"
+          phoneSelect
           items={SETTINGS_NAV.map((n) => ({
             ...n,
+            ...(n.key === 'general' && overrides ? { badgeText: overrideCount(overrides) } : {}),
             badge:
               n.key === 'general' && overrides ? (
-                <span className="font-mono text-[11px] text-tx2" title="Global overrides">
-                  {overrides}
+                // Labelled, not a bare number (VM-732).
+                <span className="text-[11px] text-tx2" title="Settings changed from their defaults">
+                  {overrideCount(overrides)}
                 </span>
               ) : LATER[n.key] ? (
                 <span className="text-[11px] text-tx3">soon</span>
@@ -293,3 +296,6 @@ function ConfigGroup({
 
 /** Keys with their own settings section (MCP, Prompt builder, Skills): not repeated under Other (task 355). */
 const DEDICATED_PREFIXES = ['mcp', 'prompt_builder', 'skills'] as const;
+
+/** `1 override` / `3 overrides` (VM-732). */
+export const overrideCount = (n: number) => `${n} override${n === 1 ? '' : 's'}`;

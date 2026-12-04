@@ -2656,3 +2656,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   build of an identical image. A failed build warns and runs the base image with a note to the agent instead of
   failing the run: a failing run could never fix its own Dockerfile. Runs get the registry access node-only whenever a
   registry is configured. Recorded as assumptions on VM-302 for the owner.
+- 2026-12-04 (task VM-616): **an expected empty state is not an HTTP error.** The browser logs every 4xx a page
+  fetches as a console error, so screens whose normal state is "nothing there" ask in a way that answers 200:
+  `GET /registry/node-images?target=run` without `VIBEM_RUN_IMAGE` answers `configured: false, reason: no_run_image`
+  (was 409; the build route keeps its 409), and the web asks lists with `filter[id]` / `filter[slug]` (new `id`
+  filters on `GET /runs` and `GET /projects`) before the single-item routes for a chat id, a project slug and the
+  global controller's session (as task 526 did for the project controller). The single-item routes keep their 404s.

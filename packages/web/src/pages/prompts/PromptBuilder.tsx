@@ -15,11 +15,13 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf, type ConfigRow } from '../../ui/config.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
+import { LAYER_TONE } from '../../ui/SettingField.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented, Toggle } from '../controls.js';
 import {
   BUILDER_MODES,
+  blockLayer,
   builderVersions,
   changeCount,
   clone,
@@ -28,6 +30,7 @@ import {
   FORBIDDABLE,
   mergePatch,
   OPTION_GROUPS,
+  reflow,
   RUNTIME_FORBIDS,
   show,
   sourceOf,
@@ -38,7 +41,8 @@ import {
   type OptionDef,
 } from './model.js';
 
-const field = 'h-8 min-w-0 rounded-md border border-bd bg-bg px-2 text-[12px] text-tx disabled:opacity-60 max-md:h-11';
+// Inputs on --s1 like every form (VM-733, DESIGN §2).
+const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx disabled:opacity-60 max-md:h-11';
 
 export function PromptBuilder({
   project,
@@ -243,26 +247,31 @@ export function PromptBuilder({
                 {preview.data.blocks.map((b) => {
                   const changed = savedBlocks.size > 0 && savedBlocks.get(b.id) !== b.text;
                   const src = [...new Set(b.sources.map((s) => s.source))].filter((s) => s !== 'default');
+                  const from = blockLayer(b.sources);
                   return (
                     <section
                       key={b.id}
-                      className="min-w-0 rounded-md border px-2.5 py-2"
+                      data-layer={from}
+                      className="min-w-0 rounded-md border border-l-[3px] px-2.5 py-2"
                       style={{
                         borderColor: changed ? 'var(--ac)' : 'var(--bd)',
+                        // The provenance edge (VM-733, DESIGN §4 PromptBlock).
+                        borderLeftColor: `var(--${LAYER_TONE[from]})`,
                         background: changed ? 'color-mix(in srgb, var(--ac) 7%, transparent)' : undefined,
                       }}
                       aria-label={`Block ${b.id}${changed ? ' (changed)' : ''}`}
                     >
                       <header className="mb-1 flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">{b.id}</span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">
+                          {`## ${b.id} · ${from} · ${b.tokens} tokens`}
+                        </span>
                         {changed ? <Pill tone="ac">changed</Pill> : null}
                         {src.map((s) => (
                           <ProvenanceBadge key={s} source={s as ConfigLayer} />
                         ))}
-                        <span className="font-mono text-[11px] text-tx3">{b.tokens}</span>
                       </header>
                       <pre className="font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap [overflow-wrap:anywhere] text-tx2">
-                        {b.text}
+                        {reflow(b.text)}
                       </pre>
                     </section>
                   );
@@ -350,7 +359,8 @@ function OptionRow({
 }) {
   const head = (control: ReactNode) => (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-      <span className="min-w-0 flex-1 text-[13px]">{def.label}</span>
+      {/* At least 8 rem: the control wraps below rather than the label into three lines (VM-733). */}
+      <span className="min-w-[8rem] flex-1 text-[13px]">{def.label}</span>
       <span className="flex shrink-0 items-center gap-2">
         {control}
         <ProvenanceBadge source={source} />
@@ -435,7 +445,7 @@ function OptionRow({
             )
           }
           placeholder="checkout flow&#10;Cyrillic input"
-          className="w-full rounded-md border border-bd bg-bg px-2.5 py-1.5 text-[12px] text-tx"
+          className="w-full rounded-md border border-bd bg-s1 px-2.5 py-1.5 text-[12px] text-tx"
         />
         {def.hint ? <span className="text-[11px] text-tx3">{def.hint}</span> : null}
       </li>
@@ -447,18 +457,23 @@ function OptionRow({
       {head(null)}
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 max-md:grid-cols-1" role="group" aria-label="Not allowed">
         {FORBIDDABLE.map(([k, label]) => (
-          <label key={k} className="flex items-center gap-1.5 text-[12px] max-md:min-h-11">
+          <label key={k} className="flex items-start gap-1.5 text-[12px] max-md:min-h-11 max-md:items-center">
             <input
               type="checkbox"
+              className="mt-0.5 shrink-0 max-md:mt-0"
               checked={list.includes(k)}
               onChange={(e) => onChange(e.target.checked ? [...list, k] : list.filter((x) => x !== k))}
             />
-            <span>{label}</span>
-            {RUNTIME_FORBIDS.has(k) ? (
-              <span className="text-[10px] text-tx3" title="Also enforced in the run container">
-                runtime
-              </span>
-            ) : null}
+            {/* The pill wraps under the label when the column is narrow, never over the next column. */}
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span>{label}</span>
+              {RUNTIME_FORBIDS.has(k) ? (
+                // A grey pill, not a bare word (VM-733, DESIGN §4 PromptOption).
+                <span className="shrink-0 whitespace-nowrap" title="Also enforced in the run container">
+                  <Pill tone="tx3">enforced by runtime</Pill>
+                </span>
+              ) : null}
+            </span>
           </label>
         ))}
       </div>
@@ -488,7 +503,7 @@ function ExtraField({
         rows={Math.max(3, value.split('\n').length + 1)}
         onChange={(e) => onChange(e.target.value)}
         placeholder="Plain words the agent should follow (shown as its own block)."
-        className="w-full rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3"
+        className="w-full rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3"
       />
     </label>
   );

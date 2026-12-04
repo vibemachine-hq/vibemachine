@@ -65,6 +65,10 @@ describe('StallMonitor (task 49)', () => {
     const [item] = stallItems();
     expect(item).toMatchObject({ title: 'Loop: 3 runs without progress', blocking: false, status: 'open' });
     expect(item!.context).toContain(`${third.id} (dev, failed)`);
+    // A human time, not ISO (VM-624).
+    expect(item!.context).toContain('pauses this project for 60 min (until ');
+    expect(item!.context).toMatch(/until (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2} UTC;/);
+    expect(item!.context).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
     expect(item!.options.map((o) => o.key)).toEqual(['resume', 'wait']);
     expect(mdb.repos.events.list({ type: 'project.stalled' })[0]?.data).toMatchObject({ item_id: item!.id });
     // The cooldown ends by itself.

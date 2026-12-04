@@ -125,7 +125,7 @@ describe('RegistryUsageCard (task VM-318)', () => {
         }),
       ),
     );
-    expect(t).toContain('No usable registry: no container registry is configured');
+    expect(t).toContain('Needs a usable registry (see Container registry above).');
     expect(t).not.toContain('Prune…');
     expect(text(render(usage({ projects: [], total_bytes: 0, last_cleanup: null })))).toContain(
       'No project images in the registry yet.',

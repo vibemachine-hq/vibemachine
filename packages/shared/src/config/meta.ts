@@ -106,7 +106,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
 /** Control hint for a setting (the UI picks the widget; e.g. a select with ≤ 4 options may render segmented). */
 export type SettingControl =
   | { kind: 'switch' }
-  | { kind: 'select'; options: readonly string[] }
+  /** `labels`: human names of the values (VM-734: no raw enums in the UI); the value stays the enum. */
+  | { kind: 'select'; options: readonly string[]; labels?: Readonly<Record<string, string>> }
   | {
       kind: 'slider';
       min: number;
@@ -131,7 +132,7 @@ export type SettingControl =
   | { kind: 'datetime' }
   | { kind: 'cron' }
   /** A list of strings or numbers; `options` = a fixed set to pick from. */
-  | { kind: 'chips'; options?: readonly string[] }
+  | { kind: 'chips'; options?: readonly string[]; labels?: Readonly<Record<string, string>> }
   /** A vault secret name. */
   | { kind: 'secret' }
   /** A model id; `providerPath` = the config key holding the provider it belongs to, or a provider name itself. */
@@ -142,6 +143,8 @@ export type SettingControl =
   | { kind: 'provider'; allowNone?: boolean }
   | { kind: 'effort' }
   | { kind: 'node' }
+  /** A configured git provider by name (VM-732: `registry.provider`); `gitea` = Gitea providers only. */
+  | { kind: 'git_provider'; gitea?: boolean }
   | { kind: 'project'; /** A list of project slugs (VM-561: controllers.danger_repos). */ multiple?: boolean }
   /** An account name; `multiple` = an ordered list. */
   | { kind: 'account'; multiple?: boolean; /** What an empty list means (VM-503). */ empty?: string }
@@ -188,13 +191,16 @@ function group(g: SettingGroup, entries: Record<string, Entry>): Record<string, 
 }
 
 const sw = { kind: 'switch' } as const;
-const sel = (options: readonly string[]): SettingControl => ({ kind: 'select', options });
+const sel = (options: readonly string[], labels?: Readonly<Record<string, string>>): SettingControl =>
+  labels ? { kind: 'select', options, labels } : { kind: 'select', options };
 const minutes = { kind: 'duration', unit: 'minutes' } as const;
 const hours = { kind: 'duration', unit: 'hours' } as const;
 const days = { kind: 'duration', unit: 'days' } as const;
 const num = (min?: number, max?: number): SettingControl => ({ kind: 'number', min, max });
-const chips = (options?: readonly string[]): SettingControl =>
-  options ? { kind: 'chips', options } : { kind: 'chips' };
+const chips = (options?: readonly string[], labels?: Readonly<Record<string, string>>): SettingControl =>
+  options ? { kind: 'chips', options, ...(labels ? { labels } : {}) } : { kind: 'chips' };
+/** Human names of the notification channels (VM-734). */
+const CHANNEL_LABELS = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' } as const;
 const json = { kind: 'json' } as const;
 const text = { kind: 'text' } as const;
 const FORBID_HELP =
@@ -395,15 +401,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     // The settings list shows the record per key (task VM-100: the model with the provider's searchable picker).
     'model_policy.providers.*.model': {
-      label: 'Model when switching to {1}',
+      label: 'Model when switching to {p1}',
       description:
-        'The model a run uses when the policy or a usage-limit fallback switches it to {1} without naming a model.',
+        'The model a run uses when the policy or a usage-limit fallback switches it to {p1} without naming a model.',
       control: { kind: 'model', providerPath: '{1}' },
       related: ['limits.fallback.*', 'model_policy.rules'],
     },
     'model_policy.providers.*.effort': {
-      label: 'Effort when switching to {1}',
-      description: 'The effort of a run switched to {1} by the policy or a usage-limit fallback.',
+      label: 'Effort when switching to {p1}',
+      description: 'The effort of a run switched to {p1} by the policy or a usage-limit fallback.',
       control: { kind: 'effort' },
     },
     'prompt_builder.extra': {
@@ -1009,7 +1015,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Registry: Gitea provider',
       description:
         'The git provider (a Gitea) whose Packages registry is used with kind gitea. Empty = the default provider.',
-      control: text,
+      control: { kind: 'git_provider', gitea: true },
       effect: 'next_run',
       nullLabel: 'default provider',
     },
@@ -1426,7 +1432,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot) or ntfy. Each ' +
         'channel needs its own setup below.',
-      control: chips(NOTIFICATION_CHANNELS),
+      control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       basic: true,
       effect: 'immediate',
       risk: 'careful',
@@ -1557,7 +1563,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Which channels notify you of {1} events. A channel must also be enabled in Notification channels; empty ' +
         '= this event only shows in the UI.',
-      control: chips(NOTIFICATION_CHANNELS),
+      control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       effect: 'immediate',
       risk: 'careful',
     },
@@ -1569,7 +1575,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'In every chat, controller and inbox answer: enter = Enter sends and Ctrl/Shift+Enter adds a line; ' +
         'ctrl_enter = Ctrl+Enter sends and Enter adds a line.',
-      control: sel(['enter', 'ctrl_enter']),
+      control: sel(['enter', 'ctrl_enter'], { enter: 'Enter', ctrl_enter: 'Ctrl+Enter' }),
       basic: true,
       effect: 'immediate',
     },
@@ -1847,7 +1853,15 @@ function moreSpecific(a: string[], b: string[]): boolean {
   return false;
 }
 
-const fill = (s: string, captured: string[]) => s.replace(/\{(\d+)\}/g, (m, n) => captured[Number(n) - 1] ?? m);
+/** Provider ids as people read them (`{p1}`, VM-734: 'switching to Claude', not 'claude'). */
+const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
+const fill = (s: string, captured: string[]) =>
+  s
+    .replace(/\{p(\d+)\}/g, (m, n) => {
+      const v = captured[Number(n) - 1];
+      return v === undefined ? m : (PROVIDER_NAMES[v] ?? v);
+    })
+    .replace(/\{(\d+)\}/g, (m, n) => captured[Number(n) - 1] ?? m);
 
 /** The registry pattern that applies to a concrete path (most specific match), or undefined. */
 export function settingPattern(path: string): string | undefined {

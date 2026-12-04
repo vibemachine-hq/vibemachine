@@ -141,9 +141,9 @@ describe('NodeImagesCard (task VM-279)', () => {
       },
       [],
     );
-    expect(html).toContain(
-      'No usable registry: no container registry is configured (kind none): every node keeps its own images. Node',
-    );
+    // One short line; the reason itself is at the registry settings above (VM-732).
+    expect(html).toContain('Needs a usable registry (see Container registry above). Node images are stored');
+    expect(html).toContain('title="no container registry is configured (kind none): every node keeps its own images"');
     expect(html).not.toContain('<table');
   });
 
@@ -175,6 +175,27 @@ describe('NodeImagesCard (task VM-279)', () => {
     // The owner's build line is for node images only.
     expect(html).not.toContain('Build on a machine');
     expect(html).toContain('No riscv64 node has joined.');
+  });
+
+  it('target run without a run image (VM-616): a note from the 200 answer, no tag, no table', () => {
+    const html = render(
+      {
+        configured: false,
+        reason: 'no_run_image',
+        message: 'this master has no run image (VIBEM_RUN_IMAGE is not set)',
+        version: '',
+        repository: null,
+        manifest: { image: null, state: 'unknown', error: null },
+        arches: [],
+      },
+      [],
+      'run',
+    );
+    expect(html).toContain(
+      'This master has no run image (VIBEM_RUN_IMAGE is not set). Nodes then run their own run image.',
+    );
+    expect(html).not.toContain('vibemachine-run:');
+    expect(html).not.toContain('No usable registry');
   });
 
   it('buildCandidate: the first node that can build, else why none can', () => {

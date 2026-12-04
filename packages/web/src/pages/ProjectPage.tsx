@@ -5,6 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
+import { PROJECT_STATUSES } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
@@ -28,7 +29,7 @@ import { MemoryPage } from './memory/MemoryPage.js';
 import { ReposPage, reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
-import { ControllerChat, controllerModel, refreshAfter } from './controller/ControllerChat.js';
+import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
 import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
@@ -92,6 +93,18 @@ export const RUN_MODES = [
 
 export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
 
+const ULID_REF = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+/**
+ * `GET /projects` query of the project behind a route's `:slug` (VM-616): by slug, or by id for a ULID; the internal
+ * project and every status (a trashed project shows its page too), at most one item.
+ */
+export const projectRefQuery = (ref: string) =>
+  ({
+    internal: 'true',
+    limit: 1,
+    filter: { ...(ULID_REF.test(ref) ? { id: ref } : { slug: ref }), status: PROJECT_STATUSES.join(',') },
+  }) as const;
+
 const CLOSED_TASK = new Set(['done', 'cancelled']);
 
 /**
@@ -127,9 +140,11 @@ export function useProjectStats(project: Project) {
 
 export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
+  // Loaded from the list (VM-616): an unknown slug is an empty page (null), not a 404 logged as a console error.
   const q = useQuery({
     queryKey: projectKey(slug),
-    queryFn: () => api.ops.getProject({ params: { id: slug } }),
+    queryFn: async () =>
+      ((await api.ops.listProjects({ query: projectRefQuery(slug) })).items[0] ?? null) as Project | null,
   });
   const tabs = projectTabs(q.data?.kind ?? 'product');
   const current = tabs.find((t) => rest.split('/')[0] === t.tab.path) ?? tabs[0]!;
@@ -138,10 +153,10 @@ export function ProjectPage() {
   useDocumentTitle(q.data ? `${q.data.name} · ${current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${tab.path}|${q.data !== undefined}`);
-  if (q.error) {
+  if (q.error || q.data === null) {
     return (
       <EmptyState title="Project not found">
-        {q.error instanceof ApiError && q.error.status === 404
+        {q.data === null || (q.error instanceof ApiError && q.error.status === 404)
           ? `There is no project “${slug}”.`
           : errorMessage(q.error)}{' '}
         <Link className="text-blue hover:underline" to="/projects">
@@ -694,9 +709,6 @@ function RunNowButton({
   );
 }
 
-/** Run statuses after which a controller session is over (master `ENDED_RUN_STATUSES`). */
-const RUN_ENDED: ReadonlySet<string> = new Set(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
-
 /** The project's pinned controller chat (tasks 76, 406) with its context limit (task 78). */
 function ProjectControllerChat({ project }: { project: Project }) {
   const config = useProjectConfig(project.id);
@@ -707,10 +719,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
       load={async () => {
         // A project without a controller session is the normal empty state: ask the run list first, so the browser
         // does not log a failed 404 request for it (task 526).
-        const recent = (
-          await api.ops.listRuns({ query: { project: project.id, mode: 'controller', limit: 20 } as never })
-        ).items as Run[];
-        if (!recent.some((r) => !RUN_ENDED.has(r.status))) return null;
+        if (!(await hasControllerSession(project.id))) return null;
         return (await api.ops.getProjectController({ params: { id: project.id } })) as Run;
       }}
       send={async (text, attachments) =>

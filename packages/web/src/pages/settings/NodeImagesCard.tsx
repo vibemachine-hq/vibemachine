@@ -61,7 +61,7 @@ function useNodeImages(target: ImageTarget) {
   return useQuery({
     queryKey: [...NODE_IMAGES_KEY, target],
     queryFn: () => api.ops.getNodeImages(target === 'run' ? { query: { target } } : {}) as Promise<NodeImagesStatus>,
-    // A master without a run image answers 409 no_run_image: shown as a note, not retried.
+    // A master without a run image answers `configured: false, reason: no_run_image` (VM-616; 409 before).
     retry: (n, err) => !(err instanceof ApiError && err.status === 409) && n < 2,
     refetchInterval: (q) => (q.state.data?.arches.some((a) => a.state === 'building') ? 5000 : false),
   });
@@ -199,12 +199,13 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
   const d = q.data;
   const run = target === 'run';
   const repo = run ? 'vibemachine-run' : 'vibemachine';
-  const noRunImage = q.error instanceof ApiError && q.error.status === 409;
+  // A 409 from an older master (before VM-616) means the same.
+  const noRunImage = d?.reason === 'no_run_image' || (q.error instanceof ApiError && q.error.status === 409);
   return (
     <Card>
       <CardHeader
         title={run ? 'Run images' : 'Node images'}
-        right={d ? <span className="truncate font-mono">{`${repo}:${d.version}`}</span> : null}
+        right={d && !noRunImage ? <span className="truncate font-mono">{`${repo}:${d.version}`}</span> : null}
       />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
         {run ? (
@@ -221,19 +222,22 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
         )}
       </p>
       {noRunImage ? (
-        <Note>{errorMessage(q.error)} Nodes then run their own run image.</Note>
+        <p
+          className={CARD_NOTE}
+        >{`${capital(d?.message ?? errorMessage(q.error))}. Nodes then run their own run image.`}</p>
       ) : q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !d ? (
         <Note>Loading…</Note>
       ) : !d.configured ? (
-        <Note>
-          {`No usable registry: ${(d.message ?? '').replace(/\.?$/, '.')} ${
+        // The reason is spelled out once, at the registry settings above (VM-732); here only what it means.
+        <p className={CARD_NOTE} title={d.message ?? undefined}>
+          {`Needs a usable registry (see Container registry above). ${
             run
-              ? 'Run images are stored once a registry is set above; until then each node runs its own.'
-              : 'Node images are stored once a registry is set above; until then machines that join build their image themselves.'
+              ? 'Run images are stored once there is one; until then each node runs its own.'
+              : 'Node images are stored once there is one; until then machines that join build their image themselves.'
           }`}
-        </Note>
+        </p>
       ) : (
         <>
           <table className="w-full table-fixed text-[13px] max-md:hidden">
@@ -314,3 +318,8 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
     </Card>
   );
 }
+
+const capital = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s).replace(/\.$/, '');
+
+/** A note in the card's own 12 px body size (VM-732: 13 px notes under 12 px descriptions). */
+export const CARD_NOTE = 'px-4 py-3 text-[12px] text-tx2';

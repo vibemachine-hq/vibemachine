@@ -80,7 +80,7 @@ describe('DangerSwitches card (VM-621)', () => {
     const html = render(doc({}, on), P);
     expect(html).toContain('1 on globally');
     expect(html).not.toContain('1 switch on');
-    expect(html).toMatch(/on globally · (59|60) min left|on globally · 1 h 0 min left/);
+    expect(html).toMatch(/on globally · (59|60) min left|on globally · 1 h 00 min left/);
     expect(html).toContain('href="/settings?section=security"');
     expect(html).toContain('Settings › Security');
     expect(html).toMatch(

@@ -161,16 +161,157 @@ test('tools: run-image entries and package managers with their cache env (VM-90)
   await page.goto(`${base()}/settings?section=tools`);
   await settle(page);
   const catalog = page.getByRole('list', { name: 'Tool catalog' });
-  await page.getByRole('button', { name: 'image', exact: true }).click();
+  await page.getByRole('button', { name: 'Image', exact: true }).click();
   await expect(catalog.getByText('pnpm', { exact: true })).toBeVisible();
   await expect(catalog.getByText('built in').first()).toBeVisible();
   await expect(catalog.getByRole('switch', { name: 'Preinstall pnpm' })).toHaveCount(0);
   await check(page, w, info, 'tools-image');
-  await page.getByRole('button', { name: 'nix', exact: true }).click();
+  await page.getByRole('button', { name: 'Nix', exact: true }).click();
   const gradle = catalog.locator('li', { hasText: 'Gradle build tool' });
   await gradle.scrollIntoViewIfNeeded();
   await expect(gradle.getByText('cache: GRADLE_USER_HOME')).toBeVisible();
   await check(page, w, info, 'tools-package-managers');
+});
+
+test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools, Preview DNS, phone sections (VM-732)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // General: the scheduler hint says only that it is off (the label says what off means).
+    await page.goto(`${base()}/settings?setting=cluster.scheduler`);
+    await settle(page);
+    const scheduler = page.locator('[data-setting="cluster.scheduler"]');
+    await expect(scheduler).toContainText('now off');
+    await expect(scheduler).not.toContainText('runs start only manually');
+    if (phone) {
+      // Every section in one picker, the count labelled.
+      const picker = page.getByRole('combobox', { name: 'Settings section' });
+      await expect(picker).toBeVisible();
+      await expect(picker.locator('option')).toHaveCount(17);
+      await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden();
+    }
+    await check(page, w, info, `vm732-general-${theme}`);
+    // Security: this device first; one 'owner-only' spelling.
+    await page.goto(`${base()}/settings?section=security`);
+    await settle(page);
+    await expect(page.getByText('owner-only').first()).toBeVisible();
+    await expect(page.getByText('owner only', { exact: true })).toHaveCount(0);
+    await check(page, w, info, `vm732-security-${theme}`);
+    // Git: '+ Provider' is the one primary button; Test connection is secondary.
+    await page.goto(`${base()}/settings?section=git`);
+    await settle(page);
+    const testConnection = page.getByRole('button', { name: 'Test connection' });
+    await expect(testConnection).not.toHaveClass(/bg-ac/);
+    await check(page, w, info, `vm732-git-${theme}`);
+    // Registry: the address error once, the cards point to it.
+    await page.goto(`${base()}/settings?section=registry`);
+    await settle(page);
+    await expect(page.getByText(/address of the built-in registry is unknown/)).toHaveCount(1);
+    await expect(page.getByText(/Needs a usable registry \(see Container registry above\)/)).toHaveCount(2);
+    await check(page, w, info, `vm732-registry-${theme}`);
+    // Tools: title-case chips, category groups, the exclusions link.
+    await page.goto(`${base()}/settings?section=tools`);
+    await settle(page);
+    const chips = page.getByRole('group', { name: 'Tool filters' });
+    for (const label of ['Tools', 'Nix', 'MCP', 'Image']) {
+      await expect(chips.getByRole('button', { name: label, exact: true })).toBeVisible();
+    }
+    if (!phone) {
+      // The chips stay on one row.
+      const tops = await chips.getByRole('button').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+      expect(new Set(tops.map(Math.round)).size).toBe(1);
+    }
+    await expect(page.getByTestId('tool-category').first()).toBeVisible();
+    await expect(page.getByRole('link', { name: /tools\.exclude \(General › Advanced\)/ })).toHaveAttribute(
+      'href',
+      '/settings?setting=tools.exclude',
+    );
+    await check(page, w, info, `vm732-tools-${theme}`);
+    // Preview DNS: no roadmap code.
+    await page.goto(`${base()}/settings?section=preview`);
+    await settle(page);
+    await expect(page.getByText('(coming later)')).toBeVisible();
+    await expect(page.getByText('(M9)')).toHaveCount(0);
+    await check(page, w, info, `vm732-preview-${theme}`);
+    // Notifications: the Telegram inputs line up (desktop: side by side).
+    await page.goto(`${base()}/settings?section=notifications`);
+    await settle(page);
+    if (!phone) {
+      const token = await page.getByLabel('Bot token value').boundingBox();
+      const chat = await page.getByLabel('Telegram chat id').boundingBox();
+      expect(Math.abs(token!.y - chat!.y)).toBeLessThanOrEqual(2);
+    }
+    await check(page, w, info, `vm732-notifications-${theme}`);
+  }
+});
+
+test('settings shared rows: help icon kept with the label, keys wrap, Related links, human option labels, danger hint, commands wrap at spaces (VM-734)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/settings?setting=modes.dev.model`);
+    await settle(page);
+    const row = page.locator('[data-setting="modes.dev.model"]');
+    const help = row.getByRole('button', { name: /^Help: / });
+    // The help icon stays on the label's last line, never alone on a line of its own (a long label).
+    await page.goto(`${base()}/settings?setting=alternation.test_review_threshold`);
+    await settle(page);
+    const longHelp = page.locator('[data-setting="alternation.test_review_threshold"]').getByRole('button', {
+      name: /^Help: /,
+    });
+    const [helpMid, lastLineMid] = await longHelp.evaluate((el) => {
+      // The label's last word is the help icon's sibling inside its no-wrap group.
+      const rects = el.previousElementSibling!.getClientRects();
+      const last = rects[rects.length - 1]!;
+      const own = el.getBoundingClientRect();
+      return [own.top + own.height / 2, last.top + last.height / 2];
+    });
+    expect(Math.abs(helpMid - lastLineMid)).toBeLessThanOrEqual(6);
+    await page.goto(`${base()}/settings?setting=modes.dev.model`);
+    await settle(page);
+    await help.click();
+    const related = row.getByRole('link', { name: 'modes.dev.effort' });
+    await expect(related).toHaveAttribute('href', /\?setting=modes\.dev\.effort$/);
+    await check(page, w, info, `vm734-help-related-${theme}`);
+    // Human option labels: notification channels and the send key.
+    await page.goto(`${base()}/settings?setting=notifications.channels`);
+    await settle(page);
+    const channels = page.locator('[data-setting="notifications.channels"]');
+    await expect(channels.getByRole('button', { name: 'Web push' })).toBeVisible();
+    await expect(channels.getByText('webpush', { exact: true })).toHaveCount(0);
+    await page.goto(`${base()}/settings?setting=ui.send_with`);
+    await settle(page);
+    await expect(page.locator('[data-setting="ui.send_with"]').getByText('Ctrl+Enter', { exact: true })).toBeVisible();
+    await check(page, w, info, `vm734-send-with-${theme}`);
+    // Danger zone: the hint is never squeezed beside the select.
+    await page.goto(`${base()}/settings?section=security`);
+    await settle(page);
+    const hint = page.getByText(/Turning a switch on asks for your password/);
+    await hint.scrollIntoViewIfNeeded();
+    expect((await hint.boundingBox())!.width).toBeGreaterThan(phone ? 280 : 240);
+    await check(page, w, info, `vm734-danger-zone-${theme}`);
+    // Inline commands wrap only at spaces: no bare text inside a code span but spaces.
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    await settle(page);
+    const loose = await page
+      .locator('code.bg-s2')
+      .evaluateAll(
+        (els) =>
+          els.filter((el) =>
+            [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== ''),
+          ).length,
+      );
+    expect(loose).toBe(0);
+    await check(page, w, info, `vm734-diagnostics-${theme}`);
+  }
 });
 
 test('screen run page: transcript, live, details', async ({ page }, info) => {
@@ -1599,10 +1740,14 @@ test('project tabs: the active tab is fully in view on every tab after the count
     }
     if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
   }
-  // The Settings section strip (phone: a scrolling chip row) keeps its active section in view too.
+  // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
   for (const section of ['packages', 'notifications', 'diagnostics']) {
     await page.goto(`${base()}/settings?section=${section}`);
     await settle(page);
+    if (phone) {
+      await expect(page.getByRole('combobox', { name: 'Settings section' })).toHaveValue(section);
+      continue;
+    }
     const strip = page.getByRole('navigation', { name: 'Settings sections' }).first();
     await expect.poll(() => inView(strip), `settings ${section}: active section in view`).toBe(true);
   }
@@ -2678,6 +2823,61 @@ test('workbench files without a ready node: Add node on an empty master, the dow
       await expect(page.getByLabel('Repository')).not.toContainText('workspace (workspace)');
       await check(page, w, info, `vm619-files-${e ? 'no-node' : 'node-down'}-${theme}`);
     }
+  }
+});
+
+test('expected states log no failed request: no run image, unknown chat, unknown project, global controller (VM-616)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Stricter than watch(): every console error counts, "Failed to load resource" (a 4xx the UI handles) too.
+  const strict: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') strict.push(`console: ${m.text()}`);
+  });
+  page.on('response', (r) => {
+    if (r.status() >= 400 && r.url().includes('/api/'))
+      strict.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`);
+  });
+  const screens: [string, string, () => Promise<void>][] = [
+    // The seeded master has no VIBEM_RUN_IMAGE.
+    [
+      '/settings/registry',
+      'vm616-registry-no-run-image',
+      async () => {
+        const card = page.locator('section', { hasText: 'Run images' });
+        await expect(card.getByText(/no run image \(VIBEM_RUN_IMAGE is not set\)/).first()).toBeVisible();
+      },
+    ],
+    [
+      '/projects/shop/chats/01JNOSUCHCHAT0000000000000',
+      'vm616-unknown-chat',
+      async () => {
+        await expect(page.getByRole('heading', { name: 'Chat not found' })).toBeVisible();
+      },
+    ],
+    [
+      '/projects/no-such-project/board',
+      'vm616-unknown-project',
+      async () => {
+        await expect(page.getByText('There is no project “no-such-project”.')).toBeVisible();
+      },
+    ],
+    [
+      '/controller',
+      'vm616-global-controller',
+      async () => {
+        await expect(page.getByText('Global controller').first()).toBeVisible();
+      },
+    ],
+  ];
+  for (const [path, name, ready] of screens) {
+    strict.length = 0;
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    await ready();
+    await check(page, w, info, name);
+    expect(strict, `${name}: failed requests / console errors`).toEqual([]);
   }
 });
 
@@ -3936,7 +4136,7 @@ test('settings registry: Node images card — not configured, every state, Build
   try {
     await page.goto(`${base()}/settings?section=registry`);
     await settle(page);
-    await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+    await expect(card.getByText(/Needs a usable registry \(see Container registry above\)/)).toBeVisible();
     await card.scrollIntoViewIfNeeded();
     await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-none-card.png') });
   } finally {
@@ -4110,7 +4310,7 @@ test('settings registry: Usage and cleanup — usage per project, last cleanup, 
   try {
     await page.goto(`${base()}/settings?section=registry`);
     await settle(page);
-    await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+    await expect(card.getByText(/Needs a usable registry \(see Container registry above\)/)).toBeVisible();
     await card.scrollIntoViewIfNeeded();
     await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-usage-none-card.png') });
   } finally {
@@ -4946,7 +5146,7 @@ test('settings security: Danger zone — allow_all with its own warning, on with
   await dialog.getByLabel(/password/i).fill('e2e-owner-password');
   await dialog.getByRole('button', { name: /turn on/i }).click();
   try {
-    await expect(row).toContainText(/on · (1 h 0|59) min left/);
+    await expect(row).toContainText(/on · (1 h 00|59) min left/);
     await expect(page.getByText('Controllers can change every owner-only setting').first()).toBeVisible();
     await check(page, w, info, 'danger-allow-all-on');
   } finally {
@@ -4973,7 +5173,7 @@ test('project settings danger zone: a globally-on switch shows as inherited, its
     await expect(card).toContainText('1 on globally');
     await expect(card).not.toContainText('1 switch on');
     const row = card.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
-    await expect(row).toContainText(/on globally · (1 h 0|59) min left/);
+    await expect(row).toContainText(/on globally · (1 h 00|59) min left/);
     await expect(row.getByTestId('danger-inherited')).toContainText('On for all projects');
     await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeDisabled();
     await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeChecked();
@@ -4985,7 +5185,7 @@ test('project settings danger zone: a globally-on switch shows as inherited, its
     await expect(page).toHaveURL(/\/settings\?section=security/);
     await settle(page);
     const global = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
-    await expect(global).toContainText(/on · (1 h 0|59) min left/);
+    await expect(global).toContainText(/on · (1 h 00|59) min left/);
     await expect(global.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeEnabled();
   } finally {
     await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'allow_approvals', on: false } });
@@ -5010,12 +5210,23 @@ test('settings security: danger mode — its own warning, duration and host, the
   await dialog.getByLabel(/password/i).fill('e2e-owner-password');
   await dialog.getByRole('button', { name: /turn on/i }).click();
   try {
-    await expect(row).toContainText(/on · (2 h 0|1 h 59) min left/);
+    await expect(row).toContainText(/on · (2 h 00|1 h 59) min left/);
     const banner = page
       .getByRole('alert')
       .filter({ hasText: 'Danger mode: the global controller acts as you on the host' });
     await expect(banner).toContainText("(the master's host)");
     await expect(banner.getByRole('button', { name: 'Stop now' })).toBeVisible();
+    // A solid red bar with white text (VM-734).
+    const [bannerBg, red, bannerColor] = await banner.evaluate((el) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--red)';
+      document.body.append(probe);
+      const r = getComputedStyle(probe).color;
+      probe.remove();
+      return [getComputedStyle(el).backgroundColor, r, getComputedStyle(el).color];
+    });
+    expect(bannerBg).toBe(red);
+    expect(bannerColor).toBe('rgb(255, 255, 255)');
     await check(page, w, info, 'danger-mode-on');
     await page.goto(`${base()}/controller`);
     await settle(page);
@@ -5890,6 +6101,87 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
   await expect(page.getByRole('button', { name: 'Got it' }).first()).toBeVisible();
   await check(page, w, info, 'dashboard-got-it');
   expect(w.problems).toEqual([]);
+});
+
+test('inbox cosmetics: urgent rows keep their option line on desktop, Got it is secondary, stall time is human (VM-624)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  // A stall item as the master writes it (stubbed: a real one needs three empty runs).
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&type=health&limit=1');
+  const at = new Date().toISOString();
+  const stall = {
+    ...seeded.items[0],
+    id: '01KSTALLITEM0000000000000A',
+    type: 'blocked',
+    status: 'open',
+    urgency: 'urgent',
+    blocking: false,
+    project_id: null,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    options: [
+      { key: 'resume', label: 'Resume now' },
+      { key: 'wait', label: 'Keep the cooldown' },
+    ],
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    dedup_key: null,
+    title: 'Shop: 3 runs without progress',
+    context:
+      'The last 3 runs made no commits and changed no tasks or memory. The scheduler pauses this project for 60 min ' +
+      '(until 13:07 UTC; config stall.cooldown_minutes); answering resumes it now.\n\n- run 01KRUN (dev, failed)',
+    thread: [],
+    created_at: at,
+    updated_at: at,
+  };
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const type = url.searchParams.get('type');
+    const extra = url.searchParams.get('status') === 'open' && (!type || type === 'blocked') ? [stall] : [];
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  await page.route(`**/api/v1/inbox/${stall.id}`, (r) => r.fulfill({ json: stall }));
+
+  await page.goto(`${base()}/inbox`);
+  await settle(page);
+  const row = page.locator('article').filter({ hasText: 'Shop: 3 runs without progress' });
+  await expect(row).toBeVisible();
+  // Desktop: the option line in the row; phone: the quick buttons instead.
+  const line = row.getByTestId('option-line');
+  if (phone) {
+    await expect(line).toBeHidden();
+    await expect(row.getByRole('group', { name: 'Options' }).getByRole('button', { name: 'Resume now' })).toBeVisible();
+  } else {
+    await expect(line).toBeVisible();
+    await expect(line).toContainText('Resume now');
+    await expect(line).toContainText('Keep the cooldown');
+  }
+  // Got it on health rows is a secondary button: no accent fill.
+  const got = page.getByTestId('got-it').first().getByRole('button', { name: 'Got it', exact: true });
+  await expect(got).toBeVisible();
+  const [bg, accent] = await got.evaluate((el) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--ac)';
+    document.body.append(probe);
+    const ac = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(el).backgroundColor, ac];
+  });
+  expect(bg).not.toBe(accent);
+  await check(page, w, info, 'vm624-inbox-list');
+  // The item: a human time, no ISO stamp.
+  await page.goto(`${base()}/inbox?item=${stall.id}`);
+  await settle(page);
+  await expect(page.getByText(/pauses this project for 60 min \(until 13:07 UTC/).first()).toBeVisible();
+  expect(await page.locator('main, #main').first().innerText()).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+  await check(page, w, info, 'vm624-inbox-stall');
 });
 
 test('inbox: Got it for all like this only groups items of the same self-test check (VM-604)', async ({
@@ -11216,6 +11508,49 @@ test('design side mode: settings rows that save, the design prompt per project w
   await check(page, w, info, 'task-design-screenshots');
 });
 
+test('prompt builder cosmetics: provenance edge, block header, reflowed text, runtime pill, inputs on s1, merge label (VM-733)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/settings/prompts`);
+    await settle(page);
+    const blocks = page.getByRole('region', { name: /^Block / });
+    const first = page.locator('section[data-layer]').first();
+    await expect(first).toBeVisible();
+    expect(await first.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('3px');
+    await expect(first.locator('header')).toContainText(/^## \S+ · (default|global|project) · \d+ tokens/);
+    // Hard-wrapped source lines are joined: the protocol's first sentence is one line.
+    const protocol = page.locator('section[data-layer]', { hasText: '## protocol' }).locator('pre');
+    await expect(protocol).toContainText('a fresh session per run');
+    expect(await blocks.count()).toBeGreaterThan(0);
+    await expect(page.getByText('enforced by runtime').first()).toBeVisible();
+    // Inputs on --s1, not the page background.
+    const [bg, s1] = await page
+      .locator('textarea')
+      .first()
+      .evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = 'var(--s1)';
+        document.body.append(probe);
+        const v = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [getComputedStyle(el).backgroundColor, v];
+      });
+    expect(bg).toBe(s1);
+    await check(page, w, info, `vm733-prompts-${theme}`);
+    // Merge: the long label stays on at most two lines; the select wraps below instead.
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'merge' }).click();
+    const label = page.getByText('Ask the owner about conflicts', { exact: true });
+    await expect(label).toBeVisible();
+    const box = await label.boundingBox();
+    expect(box!.height).toBeLessThanOrEqual(40);
+    await check(page, w, info, `vm733-prompts-merge-${theme}`);
+  }
+});
+
 test('prompt builder: merge runs take every pending branch — Merge tasks per run, plan-first steps (VM-327)', async ({
   page,
 }, info) => {
@@ -11257,6 +11592,46 @@ test('prompt builder: Reset to global deletes the project prompt, the preview fo
   // Modes running with the global prompt have no reset.
   await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'dev' }).click();
   await expect(page.getByRole('button', { name: 'Reset to global' })).toBeHidden();
+});
+
+test('prompt builder: project prompt overrides beyond builder modes — controller reset, merge-rules deleted (VM-563)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const [name, body] of [
+    ['controller', '# Shop controller\nКонтролер магазину: плануй спершу оплату.\n'],
+    ['merge-rules', '# Merge rules\nKeep the lockfile of main.\n'],
+  ]) {
+    const put = await page.request.put(`${base()}/api/v1/projects/shop/prompts/${name}`, { data: { body } });
+    expect(put.ok(), `create the project ${name} prompt`).toBe(true);
+  }
+  await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+  await settle(page);
+  const list = page.getByRole('list', { name: 'Prompt overrides' });
+  await list.scrollIntoViewIfNeeded();
+  await expect(list).toContainText('controller');
+  await expect(list).toContainText('merge-rules');
+  await expect(list).toContainText('project only');
+  await check(page, w, info, 'prompt-overrides');
+  // controller: a global one exists, so the project follows it again.
+  await list.getByRole('button', { name: 'Reset controller to global' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Reset the controller prompt to global?');
+  await check(page, w, info, 'prompt-overrides-reset-dialog');
+  await dialog.getByRole('button', { name: 'Reset to global' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(list.getByRole('button', { name: 'Reset controller to global' })).toBeHidden();
+  expect((await api<{ scope: string }>(page, '/projects/shop/prompts/controller')).scope).toBe('global');
+  // merge-rules: no global prompt of that name, so it is deleted.
+  await list.getByRole('button', { name: 'Delete merge-rules' }).click();
+  await expect(dialog).toContainText('Delete the merge-rules prompt?');
+  await expect(dialog).toContainText('nothing replaces it');
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('this project runs with the global prompts')).toBeVisible();
+  const r = await page.request.get(`${base()}/api/v1/projects/shop/prompts/merge-rules`);
+  expect(r.status()).toBe(404);
+  await check(page, w, info, 'prompt-overrides-empty');
 });
 
 test('run details: a research run that raised its task limit shows "Task limit raised 10 → 36" (VM-445)', async ({
@@ -11855,7 +12230,7 @@ test('settings on phones: Save bar on the tab bar, long token/secret names keep 
       const row = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
       const time = row.getByTestId('danger-time').filter({ visible: true });
       await expect(time).toHaveCount(1);
-      await expect(time).toHaveText(/on · (1 h 0|59|58) min left/);
+      await expect(time).toHaveText(/on · (1 h 00|59|58) min left/);
       const key = row.getByText('controllers.allow_approvals', { exact: true });
       const [k, t] = [(await key.boundingBox())!, (await time.boundingBox())!];
       const overlap = k.x < t.x + t.width && t.x < k.x + k.width && k.y < t.y + t.height && t.y < k.y + k.height;

@@ -76,7 +76,16 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
           title="Preview DNS"
           right={
             settings.data ? (
-              <span className="text-[12px] text-tx3">{`now: ${settings.data.suffix ?? 'path mode only'} (${settings.data.source})`}</span>
+              // The host name in mono, like every host on the page (VM-732).
+              <span className="text-[12px] text-tx3">
+                {'now: '}
+                {settings.data.suffix ? (
+                  <span className="font-mono text-tx2">{settings.data.suffix}</span>
+                ) : (
+                  'path mode only'
+                )}
+                {` (${settings.data.source})`}
+              </span>
             ) : undefined
           }
         />
@@ -147,7 +156,9 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
           </div>
           {check.error ? <p className="text-[12px] text-red">{errorMessage(check.error)}</p> : null}
           {result && !pendingChange && mode !== 'off' ? <CheckResult r={result} /> : null}
-          <p className="text-[12px] text-tx3">TLS: previews are plain HTTP until public HTTPS is set up (M9).</p>
+          <p className="text-[12px] text-tx3">
+            TLS: previews are plain HTTP until public HTTPS is set up (coming later).
+          </p>
         </div>
       </Card>
       {mode === 'own' ? <Instructions domain={own || 'preview.home.lan'} ip={ip ?? '10.0.1.140'} /> : null}
