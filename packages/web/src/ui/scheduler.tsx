@@ -5,7 +5,17 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
-import { AlertTriangle, CalendarClock, FlaskConical, GitBranch, Palette, PauseCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  FlaskConical,
+  GitBranch,
+  Palette,
+  PauseCircle,
+} from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { nodeDownText, runsOnDownNodes, useNodesQuery } from './nodeDown.js';
@@ -76,11 +86,93 @@ export function SchedulerBanner() {
   );
 }
 
+/** Whether the per-lane and side-slot lines are expanded (VM-737): one choice per browser, not per project. */
+export const SCHEDULER_LINES_KEY = 'vm-scheduler-lines-open';
+
+function readLinesOpen(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(SCHEDULER_LINES_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeLinesOpen(open: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(SCHEDULER_LINES_KEY, open ? '1' : '0');
+  } catch {
+    // private mode / storage full: the choice lasts this page only
+  }
+}
+
+type Entry = SchedulerStatus['projects'][number];
+type Stream = NonNullable<Entry['streams']>[number];
+type Side = NonNullable<Entry['side']>[number];
+
+/**
+ * The collapsed summary of the detail lines (VM-737): `4 lanes idle, 1 waiting · design waiting`. Streams are counted
+ * by state (waiting first: it wants attention), side slots named one by one; null when there is nothing to fold.
+ */
+export function schedulerSummary(streams: readonly Stream[], side: readonly Side[]): string | null {
+  const parts: string[] = [];
+  if (streams.length) {
+    const noun = (n: number) =>
+      streams.every((st) => st.stream !== 'main') ? (n === 1 ? 'lane' : 'lanes') : n === 1 ? 'stream' : 'streams';
+    const counts = (['waiting', 'ready', 'idle'] as const)
+      .map((state) => [state, streams.filter((st) => st.state === state).length] as const)
+      .filter(([, n]) => n > 0)
+      .map(([state, n], i) => `${n}${i === 0 ? ` ${noun(n)}` : ''} ${STATE_LABEL[state].toLowerCase()}`);
+    parts.push(counts.join(', '));
+  }
+  for (const slot of side) parts.push(`${slot.mode} ${STATE_LABEL[slot.state].toLowerCase()}`);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+/**
+ * One detail line (VM-737): a single line with an ellipsis and the full text in its title; a tap (or Enter) wraps it
+ * to show everything, another folds it again.
+ */
+function DetailLine({
+  icon,
+  head,
+  reason,
+  waiting,
+  testId,
+  data,
+}: {
+  icon: ReactNode;
+  head: string;
+  reason: string;
+  waiting: boolean;
+  testId: string;
+  data: Record<string, string>;
+}) {
+  const [wrapped, setWrapped] = useState(false);
+  return (
+    <p className="flex min-w-0 items-center text-[12px] text-tx3" data-testid={testId} {...data}>
+      <button
+        type="button"
+        title={`${head} ${reason}`}
+        aria-expanded={wrapped}
+        onClick={() => setWrapped((w) => !w)}
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+      >
+        {icon}
+        <span className={`min-w-0 ${wrapped ? 'break-words' : 'truncate'}`}>
+          <span className={waiting ? 'font-semibold text-tx2' : 'text-tx2'}>{head}</span> {reason}
+        </span>
+      </button>
+    </p>
+  );
+}
+
 /** "Next: dev run starts on the next pass" / "Waiting: the project is paused" under the project header. */
 export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const q = useSchedulerStatus();
   const runs = useRunsOverview();
   const nodes = useNodesQuery();
+  const [open, setOpen] = useState(readLinesOpen);
+  const detailsId = useId();
   const entry = q.data?.projects.find((p) => p.project_id === projectId);
   if (!entry) return null;
   // A running project whose run's node stopped reporting (VM-683): said in red after the reason.
@@ -93,48 +185,71 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const label = STATE_LABEL[entry.state];
   // The side slots (VM-112, task VM-224): research and design runs beside the work run, one line each. An idle slot
   // ("no ready design task") says nothing to act on and is left out (VM-521: two side modes on every project).
-  const side = (entry.side ?? [])
-    .filter((slot) => slot.state !== 'idle')
-    .map((slot) => (
-      <p
-        key={slot.mode}
-        className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
-        data-testid="project-side-line"
-        data-mode={slot.mode}
-      >
-        {slot.mode === 'design' ? (
+  const sideSlots = (entry.side ?? []).filter((slot) => slot.state !== 'idle');
+  // Lanes and the main stream (VM-184): one line per stream that does not run, with why.
+  const idleStreams = (entry.streams ?? []).filter((st) => st.state !== 'running');
+  const side = sideSlots.map((slot) => (
+    <DetailLine
+      key={slot.mode}
+      testId="project-side-line"
+      data={{ 'data-mode': slot.mode }}
+      icon={
+        slot.mode === 'design' ? (
           <Palette size={13} className="shrink-0" aria-hidden="true" />
         ) : (
           <FlaskConical size={13} className="shrink-0" aria-hidden="true" />
-        )}
-        <span className="min-w-0 break-words">
-          <span className={slot.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>
-            {`${slot.mode[0]!.toUpperCase()}${slot.mode.slice(1)} · ${STATE_LABEL[slot.state].toLowerCase()}:`}
-          </span>{' '}
-          {slot.reason}
-        </span>
-      </p>
-    ));
-  // Lanes and the main stream (VM-184): one line per stream that does not run, with why.
-  const streams = (entry.streams ?? [])
-    .filter((st) => st.state !== 'running')
-    .map((st) => (
-      <p
-        key={st.stream}
-        className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
-        data-testid="project-stream-line"
-        data-stream={st.stream}
-      >
-        <GitBranch size={13} className="shrink-0" aria-hidden="true" />
-        <span className="min-w-0 break-words">
-          <span className={st.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>
-            {`${st.stream === 'main' ? 'Main stream' : `Lane ${st.stream}`} · ${STATE_LABEL[st.state].toLowerCase()}:`}
-          </span>{' '}
-          {st.reason}
-        </span>
-      </p>
-    ));
-  // Runs cannot start for a reason the owner has to fix (task VM-117): a banner instead of a quiet line.
+        )
+      }
+      head={`${slot.mode[0]!.toUpperCase()}${slot.mode.slice(1)} · ${STATE_LABEL[slot.state].toLowerCase()}:`}
+      reason={slot.reason}
+      waiting={slot.state === 'waiting'}
+    />
+  ));
+  const streams = idleStreams.map((st) => (
+    <DetailLine
+      key={st.stream}
+      testId="project-stream-line"
+      data={{ 'data-stream': st.stream }}
+      icon={<GitBranch size={13} className="shrink-0" aria-hidden="true" />}
+      head={`${st.stream === 'main' ? 'Main stream' : `Lane ${st.stream}`} · ${STATE_LABEL[st.state].toLowerCase()}:`}
+      reason={st.reason}
+      waiting={st.state === 'waiting'}
+    />
+  ));
+  // Folded by default (VM-737): one summary button after the main line; the lines below only when expanded.
+  const summary = schedulerSummary(idleStreams, sideSlots);
+  const attention = [...idleStreams, ...sideSlots].some((x) => x.state === 'waiting');
+  const toggle = summary ? (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={detailsId}
+      data-testid="project-scheduler-toggle"
+      title={open ? 'Hide the lane and side-slot lines' : 'Show the lane and side-slot lines'}
+      onClick={() => {
+        setOpen(!open);
+        writeLinesOpen(!open);
+      }}
+      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 rounded text-left text-[12px] hover:text-tx max-md:min-h-8 ${
+        attention ? 'font-semibold text-tx2' : 'text-tx3'
+      }`}
+    >
+      {open ? (
+        <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
+      ) : (
+        <ChevronRight size={13} className="shrink-0" aria-hidden="true" />
+      )}
+      <span className="min-w-0 break-words">{summary}</span>
+    </button>
+  ) : null;
+  const details =
+    summary && open ? (
+      <div id={detailsId} className="flex min-w-0 flex-col" data-testid="project-scheduler-details">
+        {streams}
+        {side}
+      </div>
+    ) : null;
+  // Runs cannot start for a reason the owner has to fix (task VM-117): a banner instead of a quiet line, never folded.
   if (entry.cannot_start) {
     return (
       <>
@@ -151,8 +266,8 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
             </Link>
           </span>
         </div>
-        {streams}
-        {side}
+        {toggle ? <div className="flex min-w-0">{toggle}</div> : null}
+        {details}
       </>
     );
   }
@@ -160,18 +275,24 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const banner = schedulerOff(q.data) && entry.state === 'waiting' && entry.reason === q.data!.reason;
   return (
     <>
-      {banner && !downNote ? null : (
-        <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
-          <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 break-words">
-            <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
-            {entry.reason}
-            {downNote}
-          </span>
-        </p>
+      {banner && !downNote ? (
+        toggle ? (
+          <div className="flex min-w-0">{toggle}</div>
+        ) : null
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
+            <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">
+              <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
+              {entry.reason}
+              {downNote}
+            </span>
+          </p>
+          {toggle}
+        </div>
       )}
-      {streams}
-      {side}
+      {details}
     </>
   );
 }

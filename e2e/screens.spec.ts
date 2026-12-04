@@ -11041,6 +11041,8 @@ test('research side mode: runs list mode, the side slot under the project header
     expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual(['research', 'design']);
     await page.goto(`${base()}/projects/shop/board?type=research`);
     await settle(page);
+    // Folded into the summary by default (VM-737): expand it.
+    await page.getByTestId('project-scheduler-toggle').filter({ visible: true }).click();
     await expect(page.locator('[data-testid="project-side-line"][data-mode="research"]')).toContainText('Research ·');
     // Design has no ready task here: its idle slot is not shown (VM-521).
     await expect(page.locator('[data-testid="project-side-line"][data-mode="design"]')).toHaveCount(0);
@@ -11664,6 +11666,10 @@ test('lanes: the project header names each stream that does not run and why (VM-
   });
   await page.goto(`${base()}/projects/sync-music/board`);
   await settle(page);
+  // Folded into the summary by default (VM-737): expand it.
+  const toggle = page.getByTestId('project-scheduler-toggle').filter({ visible: true });
+  await expect(toggle).toHaveText('2 streams waiting, 1 idle');
+  await toggle.click();
   const lines = page.getByTestId('project-stream-line');
   await expect(lines).toHaveCount(3);
   await expect(lines.nth(0)).toContainText('Lane B · waiting: paused: merge conflict: SM-12');
@@ -13096,5 +13102,78 @@ test('accounts: switch an account off and on — dimmed row and a disabled chip 
     await page.getByRole('switch', { name: 'claude-max off' }).filter({ visible: true }).click();
     await expect(page.getByRole('switch', { name: 'claude-max on' }).filter({ visible: true })).toBeVisible();
     await expect(page.getByText('disabled', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  }
+});
+
+test('project header: lane and side-slot lines fold into one summary, expand on click, remembered (VM-737)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const design =
+    'design run: no node can take the run: master: design runs not allowed (node setting runtime.allowed_modes); ' +
+    'steamdeck: design runs not allowed (node setting runtime.allowed_modes)';
+  // The owner's screenshot: one running lane, four idle or waiting ones and a waiting design slot.
+  await page.route('**/api/v1/scheduler', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { projects: Record<string, unknown>[] };
+    for (const p of body.projects) {
+      if (p.slug !== 'sync-music') continue;
+      p.state = 'running';
+      p.reason = 'dev run running; test waits: dev run PWW3SA running (a test session runs alone)';
+      p.streams = [
+        { stream: 'A', lane_id: null, state: 'running', reason: 'dev run 4KQ9ZX running' },
+        { stream: 'B', lane_id: null, state: 'idle', reason: 'no ready dev task in this lane (open: 1 waiting)' },
+        {
+          stream: 'H',
+          lane_id: null,
+          state: 'idle',
+          reason: 'no actionable dev task in this lane: VM-425 has open subtasks VM-712 (ready)',
+        },
+        {
+          stream: 'I',
+          lane_id: null,
+          state: 'waiting',
+          reason: 'a test is due (15 tasks in review (threshold 15)): dev waits until it ran',
+        },
+        { stream: 'J', lane_id: null, state: 'idle', reason: 'no ready dev task in this lane (open: 5 review)' },
+      ];
+      p.side = [{ mode: 'design', state: 'waiting', reason: design, runs: 0 }];
+    }
+    await r.fulfill({ response: res, json: body });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await page.evaluate((t) => {
+      localStorage.setItem('vm-theme', t);
+      localStorage.removeItem('vm-scheduler-lines-open');
+    }, theme);
+    await page.reload();
+    await settle(page);
+    const toggle = page.getByTestId('project-scheduler-toggle').filter({ visible: true });
+    await expect(toggle).toHaveText('1 lane waiting, 3 idle · design waiting');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('project-stream-line')).toHaveCount(0);
+    await check(page, w, info, `project-scheduler-collapsed-${theme}`);
+    // Keyboard: Enter expands; the lines are one line each, the full text in the title.
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('project-stream-line')).toHaveCount(4);
+    const designLine = page.locator('[data-testid="project-side-line"][data-mode="design"] button');
+    await expect(designLine).toHaveAttribute('title', `Design · waiting: ${design}`);
+    const box = await designLine.boundingBox();
+    expect(box!.height).toBeLessThan(30);
+    await check(page, w, info, `project-scheduler-expanded-${theme}`);
+    // A tap wraps the long line to show all of it.
+    await designLine.click();
+    await expect(designLine).toHaveAttribute('aria-expanded', 'true');
+    expect((await designLine.boundingBox())!.height).toBeGreaterThan(box!.height);
+    // Remembered per browser: another project's page and a reload keep it open.
+    await page.goto(`${base()}/projects/shop/board`);
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await settle(page);
+    await expect(page.getByTestId('project-stream-line')).toHaveCount(4);
+    await page.getByTestId('project-scheduler-toggle').filter({ visible: true }).click();
+    await expect(page.getByTestId('project-stream-line')).toHaveCount(0);
   }
 });

@@ -3,8 +3,25 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { SchedulerStatus } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
-import { ProjectSchedulerLine, SCHEDULER_KEY, SchedulerBanner, schedulerOff } from './scheduler.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ProjectSchedulerLine,
+  SCHEDULER_KEY,
+  SCHEDULER_LINES_KEY,
+  SchedulerBanner,
+  schedulerOff,
+  schedulerSummary,
+} from './scheduler.js';
+
+/** The detail lines expanded (VM-737): the stored choice of this browser. */
+function expanded(open = true) {
+  const store = new Map([[SCHEDULER_LINES_KEY, open ? '1' : '0']]);
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+  });
+}
+afterEach(() => vi.unstubAllGlobals());
 
 const status = (over: Partial<SchedulerStatus> = {}): SchedulerStatus => ({
   enabled: true,
@@ -75,6 +92,7 @@ describe('scheduler UI (task 530)', () => {
 
 describe('side slot line (VM-224)', () => {
   it('one line per side mode under the work line, also under a cannot-start banner; none without side modes', () => {
+    expanded();
     const side = [
       { mode: 'research' as const, state: 'running' as const, reason: '1 research run (at most 1)', runs: 1 },
     ];
@@ -151,5 +169,75 @@ describe('scheduler line under the off banner (VM-423)', () => {
     );
     expect(running).toContain('project-scheduler-line');
     expect(running).toMatch(/Running(<!-- -->)?:<\/span> (<!-- -->)?dev run<\/span>/);
+  });
+});
+
+describe('lane and side-slot lines fold into one summary (VM-737)', () => {
+  const streams = [
+    { stream: 'A', lane_id: null, state: 'running' as const, reason: 'dev run 4KQ9ZX running' },
+    { stream: 'B', lane_id: null, state: 'idle' as const, reason: 'no ready dev task in this lane (open: 1 waiting)' },
+    { stream: 'H', lane_id: null, state: 'idle' as const, reason: 'no actionable dev task in this lane' },
+    { stream: 'I', lane_id: null, state: 'waiting' as const, reason: 'a test is due (15 tasks in review)' },
+    { stream: 'J', lane_id: null, state: 'idle' as const, reason: 'no ready dev task in this lane (open: 5 review)' },
+  ];
+  const design =
+    'design run: no node can take the run: master: design runs not allowed (node setting runtime.allowed_modes); ' +
+    'steamdeck: design runs not allowed (node setting runtime.allowed_modes)';
+  const side = [{ mode: 'design' as const, state: 'waiting' as const, reason: design, runs: 0 }];
+  const project = (over: object = {}) =>
+    status({
+      projects: [
+        { project_id: 'P1', slug: 'demo', state: 'running', reason: 'dev run running', streams, side, ...over },
+      ],
+    });
+
+  it('summary: streams counted by state (waiting first), side slots by name; null with nothing to fold', () => {
+    expect(schedulerSummary(streams.slice(1), side)).toBe('1 lane waiting, 3 idle · design waiting');
+    expect(schedulerSummary([{ ...streams[1]!, stream: 'main' }], [])).toBe('1 stream idle');
+    expect(schedulerSummary([], [{ mode: 'research', state: 'ready', reason: 'x', runs: 0 }])).toBe('research next');
+    expect(schedulerSummary([], [])).toBeNull();
+  });
+
+  it('collapsed by default: the main line and one summary button, no per-lane lines; waiting is emphasised', () => {
+    const html = render(<ProjectSchedulerLine projectId="P1" />, project());
+    expect(html).toContain('data-testid="project-scheduler-line"');
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-testid="project-scheduler-toggle"/);
+    expect(html).toContain('1 lane waiting, 3 idle · design waiting');
+    expect(html).toMatch(/font-semibold text-tx2[^"]*"><svg[^>]*lucide-chevron-right/);
+    expect(html).not.toContain('project-stream-line');
+    expect(html).not.toContain('project-side-line');
+    // Nothing waiting: a quiet summary.
+    const quiet = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      project({ streams: streams.filter((st) => st.state !== 'waiting'), side: [] }),
+    );
+    expect(quiet).toContain('3 lanes idle');
+    expect(quiet).not.toContain('font-semibold text-tx2 ');
+    // Nothing to fold: no button.
+    expect(render(<ProjectSchedulerLine projectId="P1" />, project({ streams: [], side: [] }))).not.toContain(
+      'project-scheduler-toggle',
+    );
+  });
+
+  it('expanded (stored per browser): the lines as before, one line each with the full text in the title', () => {
+    expanded();
+    const html = render(<ProjectSchedulerLine projectId="P1" />, project());
+    expect(html).toMatch(/aria-expanded="true"[^>]*data-testid="project-scheduler-toggle"/);
+    expect(html.match(/data-testid="project-stream-line"/g)).toHaveLength(4);
+    expect(html).toContain('data-testid="project-side-line"');
+    expect(html).toContain(`title="Design · waiting: ${design}"`);
+    expect(html).toMatch(/class="min-w-0 truncate"/);
+    expanded(false);
+    expect(render(<ProjectSchedulerLine projectId="P1" />, project())).not.toContain('project-stream-line');
+  });
+
+  it('the cannot-start banner is never folded; the summary follows it', () => {
+    const html = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      project({ state: 'waiting', cannot_start: { reason: 'no node fits', since: '2026-12-02T10:00:00Z' } }),
+    );
+    expect(html).toContain('Runs cannot start:');
+    expect(html).toContain('project-scheduler-toggle');
+    expect(html).not.toContain('project-stream-line');
   });
 });
