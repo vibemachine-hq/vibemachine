@@ -40,8 +40,17 @@ async function startMaster(db: MasterDatabase, tokens: TokenService, store: File
     git: new FakeGitProvider(),
     transcripts: store,
   });
-  await app.listen({ port, host: '127.0.0.1' });
-  return app;
+  // The restart must come back on the same port; another vitest worker may hold it for a moment (task VM-713).
+  const until = Date.now() + 15_000;
+  for (;;) {
+    try {
+      await app.listen({ port, host: '127.0.0.1' });
+      return app;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > until) throw err;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
 }
 
 describe('run transcripts over the node channel (task 39)', () => {

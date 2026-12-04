@@ -11,7 +11,7 @@ import {
   type TunnelOpenMessage,
 } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenServerOnTestPort } from '../../master/test/ports.js';
 import { TunnelHandler } from './tunnel.js';
 
 const open = (id: string): TunnelOpenMessage => ({
@@ -67,13 +67,12 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 describe('TunnelHandler target headers (task 361)', () => {
   it('adds the resolver headers to HTTP requests and WebSocket upgrades, over the client headers', async () => {
-    const port = await freeTestPort();
     const got: Record<string, string | string[] | undefined>[] = [];
     const server = createServer((req, res) => {
       got.push(req.headers);
       res.end('ok');
     });
-    await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+    const port = await listenServerOnTestPort(server);
     try {
       const sent: NodeToMasterMessage[] = [];
       const wsHeaders: Record<string, string>[] = [];

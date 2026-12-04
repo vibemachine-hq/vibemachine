@@ -153,7 +153,7 @@ describe('node container platforms (task VM-509)', () => {
     expect(calls).toBe(1);
     now = 1500;
     await get();
-    await new Promise((r) => setTimeout(r, 10));
-    expect(calls).toBe(2);
+    // The re-probe runs in the background (reads the binfmt dir first): a fixed 10 ms lost under the full suite (VM-713).
+    await vi.waitFor(() => expect(calls).toBe(2));
   });
 });

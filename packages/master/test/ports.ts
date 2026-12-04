@@ -1,4 +1,4 @@
-import { createServer } from 'node:net';
+import { createServer, type Server } from 'node:net';
 
 const FIRST = 3101;
 const LAST = 3119;
@@ -62,4 +62,23 @@ export async function listenOnTestPort(listen: (port: number) => Promise<unknown
       port = await freeTestPort(port >= LAST ? FIRST : port + 1);
     }
   }
+}
+
+/**
+ * A plain `node:http`/`node:net` server on a free test port, retried like {@link listenOnTestPort} (task VM-713):
+ * `server.listen(port, host, cb)` never calls back on EADDRINUSE (it emits `error`), so a test awaiting it hung or failed
+ * when another vitest worker took the port between the check and the bind.
+ */
+export function listenServerOnTestPort(server: Server, host = '127.0.0.1', from?: number): Promise<number> {
+  return listenOnTestPort(
+    (port) =>
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, host, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      }),
+    from,
+  );
 }

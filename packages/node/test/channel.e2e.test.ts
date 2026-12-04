@@ -20,7 +20,7 @@ import { FakeGitProvider } from '../../master/src/git/index.js';
 import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort } from '../../master/test/ports.js';
+import { freeTestPort, listenOnTestPort } from '../../master/test/ports.js';
 import { NodeAgent, joinMaster, nodeHello, nodeMain, type AgentState } from '../src/index.js';
 
 type App = Awaited<ReturnType<typeof buildApp>>;
@@ -752,8 +752,10 @@ describe('built-in registry trust (task VM-292)', () => {
       git: new FakeGitProvider(),
       nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
     });
-    const port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
-    await app.listen({ port, host: '127.0.0.1' });
+    const port = await listenOnTestPort(
+      (p) => app.listen({ port: p, host: '127.0.0.1' }),
+      lastPort >= 3119 ? 3101 : lastPort + 1,
+    );
     lastPort = port;
     cleanups.push(async () => {
       await app.close();
@@ -802,8 +804,10 @@ describe('built-in registry trust (task VM-292)', () => {
       git: new FakeGitProvider(),
       nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
     });
-    const port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
-    await app.listen({ port, host: '127.0.0.1' });
+    const port = await listenOnTestPort(
+      (p) => app.listen({ port: p, host: '127.0.0.1' }),
+      lastPort >= 3119 ? 3101 : lastPort + 1,
+    );
     lastPort = port;
     cleanups.push(async () => {
       await app.close();

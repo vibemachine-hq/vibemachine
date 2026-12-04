@@ -6,7 +6,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../../master/test/ports.js';
+import { freeTestPort, listenServerOnTestPort } from '../../../master/test/ports.js';
 import { EGRESS_PROXY_SCRIPT } from './script.js';
 
 let upstream: Server;
@@ -18,9 +18,8 @@ let dir: string;
 const logs: string[] = [];
 
 beforeAll(async () => {
-  upstreamPort = await freeTestPort();
   upstream = createServer((req, res) => res.end(`upstream ${req.method} ${req.url}`));
-  await new Promise<void>((r) => upstream.listen(upstreamPort, '127.0.0.1', r));
+  upstreamPort = await listenServerOnTestPort(upstream);
   dir = mkdtempSync(join(tmpdir(), 'vibem-egress-'));
   writeFileSync(join(dir, 'proxy.mjs'), EGRESS_PROXY_SCRIPT);
   // freeTestPort only probes: a parallel test file can take the port before the child binds it (EADDRINUSE → exit

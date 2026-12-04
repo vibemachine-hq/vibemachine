@@ -2,7 +2,7 @@
 import { createServer, type Server } from 'node:http';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenServerOnTestPort } from '../../master/test/ports.js';
 import { checkMcpServer, stderrExcerpt } from './mcp-check.js';
 
 const tools = [
@@ -100,8 +100,7 @@ describe('checkMcpServer (http)', () => {
         }
       });
     });
-    const port = await freeTestPort(3112);
-    await new Promise<void>((r) => server!.listen(port, '127.0.0.1', r));
+    const port = await listenServerOnTestPort(server);
     const r = await checkMcpServer({
       name: 'remote',
       transport: 'http',

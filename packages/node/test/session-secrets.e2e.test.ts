@@ -14,7 +14,7 @@ import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { SecretVault } from '../../master/src/secrets/index.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenOnTestPort } from '../../master/test/ports.js';
 import { AccountLocks, NodeDataDir } from '../src/data-dir.js';
 import { NodeAgent, SecretsError, TranscriptSpool, joinMaster, nodeHello } from '../src/index.js';
 
@@ -60,8 +60,8 @@ async function setup(opts: { host?: string } = {}) {
     vault,
     git: new FakeGitProvider(),
   });
-  const port = await freeTestPort(3109);
-  await app.listen({ port, host: opts.host ?? '127.0.0.1' });
+  // Bound with a retry: another vitest worker may take a probed port before the bind (EADDRINUSE, task VM-713).
+  const port = await listenOnTestPort((p) => app.listen({ port: p, host: opts.host ?? '127.0.0.1' }));
   cleanups.push(async () => {
     await app.close();
     db.close();
