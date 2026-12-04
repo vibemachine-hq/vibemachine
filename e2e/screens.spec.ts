@@ -5158,6 +5158,62 @@ test('inbox: "Tap an option" only on items with option buttons — not health or
   }
 });
 
+test('dashboard empty states: Add node / Add account in the empty cards, Live runs names the first blocker (VM-409)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // An empty master as the dashboard sees it: no node, no account, no run (the seeded scheduler is off).
+  const empty = (re: RegExp) =>
+    page.route(re, async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      await r.fulfill({ json: { items: [], next_cursor: null } });
+    });
+  const NODES = /\/api\/v1\/nodes(\?.*)?$/;
+  const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
+  await empty(NODES);
+  await empty(ACCOUNTS);
+  await empty(/\/api\/v1\/runs\?limit=50$/);
+  const card = (title: string) =>
+    page
+      .getByRole('heading', { name: title, exact: true })
+      .filter({ visible: true })
+      .locator('xpath=ancestor::section[1]');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await expect(card('Live runs')).toContainText('Nothing running: no node has joined yet.');
+    await expect(card('Live runs')).not.toContainText('The scheduler starts runs');
+    await expect(card('Nodes')).toContainText('No node has joined yet.');
+    await expect(card('Nodes').getByRole('button', { name: 'Add node' })).toBeVisible();
+    await expect(card('Accounts · 5 h window').getByRole('button', { name: 'Add account' })).toBeVisible();
+    await check(page, w, info, `dashboard-empty-${theme}`);
+  }
+  // The actions open their dialogs right on the dashboard.
+  await card('Nodes').getByRole('button', { name: 'Add node' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add node' })).toBeVisible();
+  await check(page, w, info, 'dashboard-empty-add-node');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await card('Accounts · 5 h window').getByRole('button', { name: 'Add account' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check(page, w, info, 'dashboard-empty-add-account');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // With a node the next blocker is the account; with both, the scheduler that is off.
+  await page.unroute(NODES);
+  await page.reload();
+  await settle(page);
+  await expect(card('Live runs')).toContainText('Nothing running: no provider account yet.');
+  await page.unroute(ACCOUNTS);
+  await page.reload();
+  await settle(page);
+  await expect(card('Live runs')).toContainText('Nothing running: the scheduler is off.');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  expect(w.problems).toEqual([]);
+});
+
 test('limited accounts are red on the Dashboard accounts card and the Accounts page (VM-377)', async ({
   page,
 }, info) => {

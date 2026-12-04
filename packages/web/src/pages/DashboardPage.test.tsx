@@ -1,6 +1,6 @@
 // Dashboard (task 61): KPIs, live runs, needs-you ordering, node meters, accounts — rendered from preloaded queries.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Account, InboxItem, Node, Run } from '@vibem/shared';
+import type { Account, InboxItem, Node, Run, SchedulerStatus } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import {
   sessionsNote,
   DASH_KEYS,
   DashboardPage,
+  idleText,
   inboxTone,
   liveWindow,
   runKpi,
@@ -264,10 +265,46 @@ describe('DashboardPage (task 61)', () => {
       c.setQueryData(DASH_KEYS.nodes, []);
       c.setQueryData(DASH_KEYS.accounts, []);
     });
-    expect(html).toContain('Nothing running.');
+    expect(html).toContain('Nothing running: no node has joined yet.');
     expect(html).toContain('Nothing waits for you.');
-    expect(html).toContain('No node has joined yet.');
+    expect(html).toContain('No node has joined yet. Its meters and runs show here.');
     expect(html).toContain('No provider account yet.');
+    // VM-409: the empty Nodes and Accounts cards offer their one next action.
+    expect(html).toMatch(/<button[^>]*>.*?Add node<\/button>/);
+    expect(html).toMatch(/<button[^>]*>.*?Add account<\/button>/);
+  });
+});
+
+describe('Live runs empty text (VM-409)', () => {
+  const sched = (over: Partial<SchedulerStatus> = {}): SchedulerStatus =>
+    ({ enabled: true, setting: 'on', locked_by: null, reason: null, projects: [], ...over }) as SchedulerStatus;
+  const node = { id: 'N1' } as Node;
+  const account = { id: 'A1' } as Account;
+  const project = (state: 'running' | 'ready' | 'idle' | 'waiting') =>
+    ({ project_id: 'P1', slug: 'shop', state, reason: '' }) as SchedulerStatus['projects'][number];
+
+  it('names the first real blocker: node, account, scheduler off/locked, no ready task', () => {
+    expect(idleText([], [], sched({ setting: 'off' }))).toMatch(/no node has joined yet/);
+    expect(idleText([node], [], sched({ setting: 'off' }))).toMatch(/no provider account yet/);
+    expect(idleText([node], [account], sched({ setting: 'off', enabled: false }))).toBe(
+      'Nothing running: the scheduler is off. Start runs with Run now on a project.',
+    );
+    expect(idleText([node], [account], sched({ locked_by: 'VIBEM_SCHEDULER_LOCK' }))).toMatch(
+      /locked off by the environment \(VIBEM_SCHEDULER_LOCK\)/,
+    );
+    expect(idleText([node], [account], sched({ projects: [project('idle'), project('waiting')] }))).toMatch(
+      /no project has a ready task/,
+    );
+    expect(idleText([node], [account], sched({ projects: [project('ready')] }))).toBe(
+      'Nothing running. The scheduler starts runs when projects have ready tasks.',
+    );
+  });
+
+  it('never claims the scheduler starts runs while it is off; unknown parts are skipped', () => {
+    expect(idleText(undefined, undefined, sched({ setting: 'off' }))).not.toMatch(/scheduler starts/);
+    expect(idleText(undefined, undefined, undefined)).toBe(
+      'Nothing running. The scheduler starts runs when projects have ready tasks.',
+    );
   });
 });
 
