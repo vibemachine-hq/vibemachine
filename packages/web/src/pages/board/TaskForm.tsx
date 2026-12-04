@@ -16,11 +16,12 @@ import {
   editTask,
   EMPTY_FORM,
   formOf,
+  formProblem,
   TASK_MODES,
   TASK_TYPES,
   taskKey,
   upsert,
-  validateForm,
+  type FormField,
   type TaskForm,
 } from './model.js';
 
@@ -30,16 +31,22 @@ const input =
 const textarea =
   'min-h-24 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3';
 
+/** The input class with a red border on an invalid field (VM-418, DESIGN §4: field errors at the field). */
+const bad = (on: boolean) => (on ? input.replace('border-bd', 'border-red') : input);
+
 function Row({
   label,
   htmlFor,
   children,
   hint,
+  error,
 }: {
   label: string;
   htmlFor?: string;
   children: ReactNode;
   hint?: string;
+  /** Validation message shown under the field (id `${htmlFor}-err` for aria-describedby). */
+  error?: string | null;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -47,6 +54,11 @@ function Row({
         {label}
       </label>
       {children}
+      {error ? (
+        <p id={htmlFor ? `${htmlFor}-err` : undefined} role="alert" className="text-[12px] text-red">
+          {error}
+        </p>
+      ) : null}
       {hint ? <p className="text-[11px] text-tx3">{hint}</p> : null}
     </div>
   );
@@ -76,8 +88,10 @@ export function TaskFormDialog({
     form: task ? formOf(task, keyOf) : EMPTY_FORM,
   }));
   const [form, setForm] = useState<TaskForm>(base.form);
-  const [invalid, setInvalid] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<{ field: FormField; message: string } | null>(null);
   const title = useRef<HTMLInputElement>(null);
+  const labels = useRef<HTMLInputElement>(null);
+  const maxAttempts = useRef<HTMLInputElement>(null);
   useEffect(() => title.current?.focus(), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -108,12 +122,27 @@ export function TaskFormDialog({
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const err = validateForm(form);
-    setInvalid(err);
-    if (!err) save.mutate(form);
+    const problem = formProblem(form);
+    setInvalid(problem);
+    if (!problem) {
+      save.mutate(form);
+      return;
+    }
+    // Move to the field at fault: focus it and bring it into view (on phones the form is taller than the screen).
+    const el = { title, labels, max_attempts: maxAttempts }[problem.field].current;
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: 'center' });
   };
-  const set = <K extends keyof TaskForm>(k: K, v: TaskForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const set = <K extends keyof TaskForm>(k: K, v: TaskForm[K]) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    // Editing the field at fault clears its error; the next submit validates again.
+    if (invalid?.field === k) setInvalid(null);
+  };
   const f = (name: string) => `${id}-${name}`;
+  const fieldId: Record<FormField, string> = { title: 'title', labels: 'labels', max_attempts: 'max' };
+  const errorOf = (field: FormField) => (invalid?.field === field ? invalid.message : null);
+  const invalidProps = (field: FormField) =>
+    invalid?.field === field ? { 'aria-invalid': true, 'aria-describedby': `${f(fieldId[field])}-err` } : {};
 
   return (
     <div
@@ -143,7 +172,7 @@ export function TaskFormDialog({
           </button>
         </header>
         <div className="flex flex-col gap-3 px-5 py-4 max-md:px-4">
-          <Row label="Title" htmlFor={f('title')}>
+          <Row label="Title" htmlFor={f('title')} error={errorOf('title')}>
             <input
               id={f('title')}
               ref={title}
@@ -151,7 +180,8 @@ export function TaskFormDialog({
               maxLength={200}
               onChange={(e) => set('title', e.target.value)}
               placeholder="What should be done"
-              className={input}
+              className={bad(!!errorOf('title'))}
+              {...invalidProps('title')}
             />
           </Row>
           <Row label="Description" htmlFor={f('desc')}>
@@ -226,13 +256,15 @@ export function TaskFormDialog({
               onChange={(m) => set('mode', m as TaskForm['mode'])}
             />
           </div>
-          <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated.">
+          <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated." error={errorOf('labels')}>
             <input
               id={f('labels')}
+              ref={labels}
               value={form.labels}
               onChange={(e) => set('labels', e.target.value)}
               placeholder="ui, api"
-              className={input}
+              className={bad(!!errorOf('labels'))}
+              {...invalidProps('labels')}
             />
           </Row>
           <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
@@ -263,14 +295,16 @@ export function TaskFormDialog({
               />
               Owner review before done
             </label>
-            <Row label="Max attempts" htmlFor={f('max')}>
+            <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
               <input
                 id={f('max')}
+                ref={maxAttempts}
                 type="number"
                 min={1}
                 value={form.max_attempts}
                 onChange={(e) => set('max_attempts', Number(e.target.value))}
-                className={input}
+                className={bad(!!errorOf('max_attempts'))}
+                {...invalidProps('max_attempts')}
               />
             </Row>
           </div>
@@ -285,7 +319,6 @@ export function TaskFormDialog({
               />
             </div>
           ) : null}
-          {invalid ? <p className="text-[13px] text-red">{invalid}</p> : null}
           {save.error ? (
             <p role="alert" className="text-[13px] text-red">
               {conflict ? 'The task changed while you were editing. ' : errorMessage(save.error)}

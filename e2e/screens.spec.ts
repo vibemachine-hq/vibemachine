@@ -6278,6 +6278,50 @@ test('command palette: actions of the open project; Create task opens the form (
   await expect(page).not.toHaveURL(/new=1/);
 });
 
+test('New task without a title: Title marked invalid, focused and scrolled into view (VM-418)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Shorter than the form at 1280 too (the audit saw it at 800 px height), so Title leaves the screen on submit.
+  if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 700 });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/board?new=1`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const dialog = page.getByRole('dialog', { name: 'New task' });
+    const title = dialog.getByRole('textbox', { name: 'Title' });
+    await expect(title).toBeFocused();
+    await expect(title).not.toHaveAttribute('aria-invalid');
+    const create = dialog.getByRole('button', { name: 'Create task' });
+    await create.scrollIntoViewIfNeeded();
+    await expect(title, `${theme}: Title still on screen before submit`).not.toBeInViewport();
+    await create.click();
+    await expect(title).toHaveAttribute('aria-invalid', 'true');
+    await expect(title).toBeFocused();
+    await expect(title).toBeInViewport();
+    const error = dialog.getByRole('alert').filter({ hasText: 'The title is required.' });
+    await expect(error).toBeVisible();
+    await expect(error).toBeInViewport();
+    await expect(title).toHaveAccessibleDescription('The title is required.');
+    // Red border: the theme's --red, not the plain border colour.
+    const colors = await title.evaluate((el) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--red)';
+      document.body.append(probe);
+      const red = getComputedStyle(probe).color;
+      probe.remove();
+      return { border: getComputedStyle(el).borderTopColor, red };
+    });
+    expect(colors.border, `${theme}: Title border`).toBe(colors.red);
+    await check(page, w, info, `new-task-empty-title-${theme}`);
+    // Typing clears the mark; nothing was created.
+    await title.fill('x');
+    await expect(title).not.toHaveAttribute('aria-invalid');
+    await expect(error).toHaveCount(0);
+  }
+});
+
 test('command palette: actions are matched by their verb (task 400)', async ({ page }, info) => {
   test.skip(info.project.name === 'phone', 'keyboard shortcut is desktop only');
   const w = watch(page);

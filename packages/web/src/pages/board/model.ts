@@ -598,13 +598,23 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
 }
 
 /** Client-side checks before a request (the master validates again). Returns an error message or null. */
-export function validateForm(f: TaskForm): string | null {
+/** The form field a validation problem belongs to (VM-418: the error shows at that field). */
+export type FormField = 'title' | 'labels' | 'max_attempts';
+
+/** The first validation problem with its field, or null. */
+export function formProblem(f: TaskForm): { field: FormField; message: string } | null {
   const title = f.title.trim();
-  if (!title) return 'The title is required.';
-  if (title.length > 200) return 'The title is at most 200 characters.';
-  if (labelList(f.labels).some((l) => l.length > 50)) return 'Labels are at most 50 characters each.';
-  if (!Number.isInteger(f.max_attempts) || f.max_attempts < 1) return 'Max attempts must be 1 or more.';
+  if (!title) return { field: 'title', message: 'The title is required.' };
+  if (title.length > 200) return { field: 'title', message: 'The title is at most 200 characters.' };
+  if (labelList(f.labels).some((l) => l.length > 50))
+    return { field: 'labels', message: 'Labels are at most 50 characters each.' };
+  if (!Number.isInteger(f.max_attempts) || f.max_attempts < 1)
+    return { field: 'max_attempts', message: 'Max attempts must be 1 or more.' };
   return null;
+}
+
+export function validateForm(f: TaskForm): string | null {
+  return formProblem(f)?.message ?? null;
 }
 
 export function createBody(f: TaskForm): TaskCreate {

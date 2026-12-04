@@ -39,6 +39,7 @@ import {
   sourceLabel,
   taskFlags,
   validateForm,
+  formProblem,
   type BoardClient,
 } from './model.js';
 
@@ -339,6 +340,10 @@ describe('task form (task 63)', () => {
     expect(validateForm({ ...EMPTY_FORM, title: 'x', labels: 'a'.repeat(51) })).toContain('50');
     expect(validateForm({ ...EMPTY_FORM, title: 'x', max_attempts: 0 })).toContain('Max attempts');
     expect(validateForm({ ...EMPTY_FORM, title: 'x' })).toBeNull();
+    expect(formProblem({ ...EMPTY_FORM, title: '' })?.field).toBe('title');
+    expect(formProblem({ ...EMPTY_FORM, title: 'x'.repeat(201) })?.field).toBe('title');
+    expect(formProblem({ ...EMPTY_FORM, title: 'x', labels: 'a'.repeat(51) })?.field).toBe('labels');
+    expect(formProblem({ ...EMPTY_FORM, title: 'x', max_attempts: 0 })?.field).toBe('max_attempts');
   });
 
   it('patch body carries only changed fields; milestone cleared as null', () => {
