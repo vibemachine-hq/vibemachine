@@ -158,9 +158,22 @@ export function RunsPage({ project }: { project: Project }) {
         <Note>Loading…</Note>
       ) : runs.length === 0 ? (
         <EmptyState title={filtered ? 'No runs match' : 'No runs yet'}>
-          {filtered
-            ? 'Try another status or mode.'
-            : 'Runs appear here when the scheduler or “Run now” starts one for this project.'}
+          {filtered ? (
+            'Try another status or mode.'
+          ) : project.kind === 'workshop' ? (
+            // A workshop has no scheduler and no Run now (DESIGN §5 Workshop: chat + runbooks, VM-394).
+            <>
+              Chat sessions and runbook runs of this workshop appear here.{' '}
+              <Link
+                to={`/projects/${encodeURIComponent(project.slug)}/chats`}
+                className="whitespace-nowrap text-ac hover:underline"
+              >
+                Open the chat
+              </Link>
+            </>
+          ) : (
+            'Runs appear here when the scheduler or “Run now” starts one for this project.'
+          )}
         </EmptyState>
       ) : (
         <>

@@ -5777,6 +5777,26 @@ test('interaction: run a runbook asks for its inputs (task 331)', async ({ page 
   await check(page, w, info, 'runbook-run-dialog');
 });
 
+test('workshop Runs empty state names chat sessions and runbook runs, no scheduler or Run now (VM-394)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/tcl-tv-cleanup/runs`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const empty = page.locator('section').filter({ has: page.getByRole('heading', { name: 'No runs yet' }) });
+    await expect(empty).toContainText('Chat sessions and runbook runs of this workshop appear here.');
+    await expect(empty).not.toContainText(/scheduler|Run now/);
+    await empty.getByRole('link', { name: 'Open the chat' }).scrollIntoViewIfNeeded();
+    await check(page, w, info, `workshop-runs-empty-${theme}`);
+  }
+  await page.locator('section').getByRole('link', { name: 'Open the chat' }).click();
+  await expect(page).toHaveURL(/\/projects\/tcl-tv-cleanup\/chats/);
+  expect(w.problems, 'workshop-runs-empty: errors').toEqual([]);
+});
+
 test('interaction: command palette (desktop)', async ({ page }, info) => {
   test.skip(info.project.name === 'phone', 'keyboard shortcut is desktop only');
   const w = watch(page);
