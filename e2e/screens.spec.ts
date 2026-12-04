@@ -7419,6 +7419,39 @@ test('project settings cosmetics: links blue, delete dialog copy, secret name er
   }
 });
 
+test('memory cosmetics: decision tag not orange, kind chips wrap on phones, short run ids in tags (VM-428)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const colorOf = (css: string) =>
+    page.evaluate((v) => {
+      const probe = document.createElement('span');
+      probe.style.color = v;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, css);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/memory`);
+    await settle(page);
+    const accent = await colorOf('var(--ac)');
+    const decision = page.getByText('decision', { exact: true }).filter({ visible: true }).first();
+    await expect(decision).toBeVisible();
+    expect(await decision.evaluate((e) => getComputedStyle(e).color)).not.toBe(accent);
+    // Every kind chip is inside the viewport (they wrap instead of scrolling sideways).
+    for (const name of ['All', 'State', 'Decisions', 'Facts', 'Summaries', 'Notes']) {
+      await expect(page.getByRole('button', { name: new RegExp(`^${name}`) }).first()).toBeInViewport({ ratio: 1 });
+    }
+    // Run tags: the short id of the runs list, never the raw lowercase ULID.
+    await expect(page.getByText(/#run:[0-9a-z]{26}/)).toHaveCount(0);
+    await expect(page.getByText(/#run [0-9a-z]{8}/).first()).toBeVisible();
+    await check(page, w, info, `memory428-${theme}`);
+  }
+});
+
 test('run page: the owner’s messages (run.input) show in the transcript (task 552)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop`);
