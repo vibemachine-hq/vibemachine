@@ -115,6 +115,8 @@ project's dev and test runs.
 - English only in the UI text. Plausible content, never real personal data.
 
 ## Output (one folder per task: \`docs/design/proposals/<KEY>/\`)
+A design variant (a subtask labelled \`design-variant:<name>\`) draws its parent's design on its own: it writes to
+\`docs/design/proposals/<parent KEY>/<name>/\` as its description says and never reads the other variants' folders.
 1. Standalone \`*.html\` artboards that render without a server or network (inline CSS with the design tokens; no
    external fonts, scripts or images), one file per screen or state group.
 2. \`README.md\`: intent, the states drawn, responsive notes, components reused and new, and open questions.

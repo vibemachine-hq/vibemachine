@@ -54,7 +54,7 @@ import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
 import { sideRoutes } from './side-modes.js';
-import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
+import { chatModel, chooseModel, variantModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
 import { requiredMountRefusal } from '../nodes/mounts.js';
@@ -417,6 +417,17 @@ export class RunService {
       requests?: Partial<RunResources['requests']>;
       /** The automatic retry of a run killed for memory (task VM-322): its raised memory limit, stamped on the run. */
       oomRetry?: { of: string; memoryMb: number };
+      /**
+       * A design variant's run (VM-504, the scheduler): its provider/model/effort instead of the model policy's, and
+       * only its accounts when they name accounts of the provider.
+       */
+      variant?: {
+        name: string;
+        provider: Provider;
+        model?: string | undefined;
+        effort?: Effort | undefined;
+        accounts: readonly string[];
+      };
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
@@ -555,11 +566,11 @@ export class RunService {
       }
     }
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
-    const wanted = interactive?.profile;
+    const wanted = interactive?.profile ?? opts.variant;
     let chosen: ModelChoice | null = null;
     if (wanted) {
       try {
-        chosen = chatModel(config, wanted);
+        chosen = opts.variant ? variantModel(config, mode, opts.variant) : chatModel(config, wanted);
       } catch (err) {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
       }
@@ -591,6 +602,7 @@ export class RunService {
               fullAccess,
               devices,
               gpu,
+              opts.variant?.accounts,
             );
             return true;
           } catch {
@@ -612,6 +624,7 @@ export class RunService {
       fullAccess,
       devices,
       gpu,
+      opts.variant?.accounts,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) {
@@ -2222,6 +2235,8 @@ export class RunService {
     devices: readonly string[] = [],
     /** GPUs the run asks for (task VM-271). */
     gpu: GpuRequest | null = null,
+    /** A design variant's account names (VM-504): only those when they name accounts of the provider. */
+    accountNames?: readonly string[],
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -2272,6 +2287,7 @@ export class RunService {
       projectId: project.id,
       nodeId: node.id,
       ...(accountMode ? { mode: accountMode } : {}),
+      ...(accountNames?.length ? { names: accountNames } : {}),
     });
     // Without the devices repository (tests without devices) a device requirement cannot be met anywhere.
     const deviceRefusal = (node: Node): string | null => {

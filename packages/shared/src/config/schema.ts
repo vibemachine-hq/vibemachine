@@ -187,7 +187,32 @@ function build() {
        * starts — `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it
        * against DESIGN.md and may leave it to the owner) or `none` (done at once; the item is only a record).
        */
-      design: sideProfile.extend({ approval: z.enum(DESIGN_APPROVALS) }),
+      design: sideProfile.extend({
+        approval: z.enum(DESIGN_APPROVALS),
+        /**
+         * Design variants (VM-504): with two or more profiles each design task is drawn once per profile (a design
+         * subtask per variant, each run with that provider/model/effort and, when listed, only those accounts) and the
+         * reviewer picks one. Empty or one profile = one design run as before. A task's label `variants:<n>` takes the
+         * first n profiles (`variants:1` = no variants).
+         */
+        variants: z
+          .array(
+            obj({
+              /** Variant name (folder `docs/design/proposals/<KEY>/<name>/`); default the provider, numbered when taken. */
+              name: z
+                .string()
+                .regex(/^[a-z0-9][a-z0-9-]{0,30}$/)
+                .optional(),
+              provider,
+              /** Default: the mode's model when the provider is the mode's, else `model_policy.providers.<provider>`. */
+              model: z.string().min(1).optional(),
+              effort: z.enum(EFFORTS).optional(),
+              /** Account names this variant's runs may use (in order); empty = the design accounts. */
+              accounts: z.array(z.string().min(1)).max(20).optional(),
+            }),
+          )
+          .max(4),
+      }),
     }),
     controller: obj({
       provider,
@@ -999,6 +1024,7 @@ export const DEFAULT_CONFIG: Config = {
       task_types: ['design'],
       write_paths: ['docs/design/**'],
       approval: 'owner',
+      variants: [],
     },
   },
   controller: {

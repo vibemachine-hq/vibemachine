@@ -106,6 +106,33 @@ export function chatModel(
   );
 }
 
+/**
+ * A design variant's provider/model/effort (VM-504): what the variant names; the rest from the mode's profile when the
+ * provider is the mode's, else from `model_policy.providers.<provider>`.
+ */
+export function variantModel(
+  config: Pick<Config, 'modes' | 'model_policy'>,
+  mode: ScheduledMode,
+  want: { name: string; provider: Provider; model?: string | undefined; effort?: Effort | undefined },
+): ModelChoice {
+  const own = config.modes[mode];
+  const base = want.provider === own.provider ? own : config.model_policy.providers[want.provider];
+  if (!base && !want.model) {
+    throw new Error(
+      `design variant ${want.name}: no model configured for ${want.provider} (set its model or model_policy.providers.${want.provider})`,
+    );
+  }
+  return fitModel(
+    {
+      provider: want.provider,
+      model: want.model ?? base!.model,
+      effort: want.effort ?? base?.effort ?? own.effort,
+      reason: `design variant ${want.name}`,
+    },
+    config.model_policy,
+  );
+}
+
 function fitModel(c: ModelChoice, policy: Config['model_policy']): ModelChoice {
   const owner = modelProvider(c.model);
   if (!owner || owner === c.provider) return c;

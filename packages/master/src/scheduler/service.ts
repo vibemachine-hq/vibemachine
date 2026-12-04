@@ -36,6 +36,7 @@ import {
   type SideMode,
 } from '@vibem/shared';
 import { sideRoutes } from '../runs/side-modes.js';
+import type { DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
 import type { ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
@@ -65,6 +66,11 @@ export interface SchedulerOptions {
   selectMode: (project: Project, config: Config) => ModeChoice;
   /** Whether a side mode (VM-112) has a ready task in the project; without it no side run starts. */
   sideWork?: (project: Project, mode: SideMode) => boolean;
+  /**
+   * Design variants (VM-504): the ready variant subtasks of a project no run was started for, best first, with their
+   * profile (null = the design mode's own); each gets a design run of its own before the design slot takes other work.
+   */
+  designVariants?: (project: Project, preview?: boolean) => { task: string; variant: DesignVariant | null }[];
   /**
    * Device tasks (VM-2) and GPU tasks (VM-435): the key of the dev task a stream (a lane's ULID, null = the main
    * stream, undefined = a project without lanes) takes next when it requires devices or GPUs, else null. Such a task gets a run of its own (`{task}`), placed
@@ -382,22 +388,46 @@ export class Scheduler {
       if (this.opts.setupHold?.(project)) continue;
       if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) continue;
       for (const { mode } of routes) {
-        const running = activeSide.filter((r) => r.project_id === project.id && r.mode === mode).length;
-        if (running >= config.modes[mode].concurrency || !this.opts.sideWork(project, mode)) continue;
-        try {
-          const run = await this.opts.runs.start(project, { mode }, 'scheduler', { nodeCaps: true });
-          if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
-          result.started.push({ project: project.slug, run: run.id, mode: run.mode });
-        } catch (err) {
-          const reason = `${mode} run: ${err instanceof Error ? err.message : String(err)}`;
-          result.refused.push({ project: project.slug, reason });
-          const key = `${project.id}:${mode}`;
-          if (this.reported.get(key) !== reason) {
-            this.reported.set(key, reason);
-            this.opts.log?.('scheduler could not start a side run', { project: project.slug, mode, reason });
-          }
+        let running = activeSide.filter((r) => r.project_id === project.id && r.mode === mode).length;
+        // Design variants first (VM-504): a run per variant subtask, with the variant's profile, while slots allow —
+        // in parallel with enough `concurrency`, else one after another.
+        const variants = mode === 'design' ? (this.opts.designVariants?.(project) ?? []) : [];
+        for (const v of variants) {
+          if (running >= config.modes[mode].concurrency) break;
+          // A refused variant (e.g. its account is limited) waits; the others still start.
+          if (await this.startSide(result, project, mode, { mode, task: v.task }, v.variant)) running++;
         }
+        if (running >= config.modes[mode].concurrency || !this.opts.sideWork(project, mode)) continue;
+        await this.startSide(result, project, mode, { mode }, null);
       }
+    }
+  }
+
+  /** Starts one side run; a refusal is reported once per reason. Whether it started. */
+  private async startSide(
+    result: SchedulerPass,
+    project: Project,
+    mode: SideMode,
+    body: { mode: SideMode; task?: string },
+    variant: DesignVariant | null,
+  ): Promise<boolean> {
+    try {
+      const run = await this.opts.runs.start(project, body, 'scheduler', {
+        nodeCaps: true,
+        ...(variant ? { variant } : {}),
+      });
+      if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
+      result.started.push({ project: project.slug, run: run.id, mode: run.mode });
+      return true;
+    } catch (err) {
+      const reason = `${mode} run${body.task ? ` for ${body.task}` : ''}: ${err instanceof Error ? err.message : String(err)}`;
+      result.refused.push({ project: project.slug, reason });
+      const key = `${project.id}:${mode}`;
+      if (this.reported.get(key) !== reason) {
+        this.reported.set(key, reason);
+        this.opts.log?.('scheduler could not start a side run', { project: project.slug, mode, reason });
+      }
+      return false;
     }
   }
 
@@ -636,8 +666,12 @@ export class Scheduler {
       const why = this.sideWaits(project, config, ctx);
       if (runs > 0) {
         slot('running', `${runs} ${mode} run${runs === 1 ? '' : 's'} (at most ${max})`);
-      } else if (!this.opts.sideWork?.(project, mode)) slot('idle', `no ready ${mode} task`);
-      else if (why) slot('waiting', why);
+      } else if (
+        !this.opts.sideWork?.(project, mode) &&
+        !(mode === 'design' && this.opts.designVariants?.(project, true).length)
+      ) {
+        slot('idle', `no ready ${mode} task`);
+      } else if (why) slot('waiting', why);
       else {
         const refused = this.reported.get(`${project.id}:${mode}`);
         if (refused) slot('waiting', refused);

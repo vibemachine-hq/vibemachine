@@ -40,6 +40,13 @@ import {
   dependencySatisfied,
   designFolder,
 } from './design-review.js';
+import {
+  designVariants,
+  isVariant,
+  variantDescription,
+  variantProfile,
+  type DesignVariant,
+} from './design-variants.js';
 import type { EventBus } from '../events/bus.js';
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
@@ -399,6 +406,12 @@ export class TaskService {
       (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
     // A test session beside dev (VM-183) verifies only what was merged when it started.
     const testScope = mode === 'test' ? testRunScope(repos, run) : null;
+    // Design variants (VM-504): a variant subtask goes only to the run started for it (its own task, above); a design
+    // that still has to be split into variants waits for the scheduler to split it.
+    const variantsOf = mode === 'design' ? this.variantConfig(projectId) : null;
+    const variantHeld = (t: Task) =>
+      isVariant(t) ||
+      (variantsOf !== null && this.repos.tasks.children(t.id).length === 0 && designVariants(variantsOf, t).length > 0);
     // Parallel test sessions (VM-333): a review task another active test session holds is not offered.
     const parallelTests = mode === 'test' && run?.mode === 'test' && this.maxTestSessions(projectId) > 1;
     const claimed = parallelTests ? claimedByOtherTests(repos, projectId, run.id) : null;
@@ -412,6 +425,7 @@ export class TaskService {
       if (
         t &&
         (!testScope || testScope(t)) &&
+        !variantHeld(t) &&
         !claimed?.has(t.id) &&
         !unmerged?.has(t.id) &&
         !designReview?.has(t.id) &&
@@ -436,6 +450,11 @@ export class TaskService {
       const outside = (c: Task) => (scope && !inScope(c.id) ? (scope.only ? ', outside the lane' : ', in a lane') : '');
       const blockedBy = (t: Task): string | null => {
         if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
+        if (variantHeld(t)) {
+          return isVariant(t)
+            ? `${t.key} is a design variant: only the run started for it takes it`
+            : `${t.key} is drawn in variants: the scheduler splits it into one subtask per variant`;
+        }
         if (claimed?.has(t.id)) return `${t.key} is held by another test session`;
         if (designReview?.has(t.id)) return `${t.key} is a design waiting for its review item`;
         const why = unmerged?.get(t.id);
@@ -498,6 +517,76 @@ export class TaskService {
       ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
       : [];
     return { task, answers };
+  }
+
+  /** The project's effective config for design variants (VM-504); null without a config repository. */
+  private variantConfig(projectId: string) {
+    const config = this.repos.config;
+    return config ? projectConfigOf({ config, projects: this.repos.projects }, projectId) : null;
+  }
+
+  /**
+   * Design variants to start (VM-504, the scheduler's design side pass): first every ready design task drawn in
+   * variants whose dependencies are met and that has no subtasks yet gets one design subtask per variant (label
+   * `design-variant:<name>`, the task's dependencies, priority and milestone); then the ready variant subtasks no active
+   * run was started for, best first, each with its variant profile (null = the variant left the config: the design
+   * mode's own profile). `preview` (the scheduler's status, read-only): nothing is split; a design that would be
+   * split counts as pending work itself.
+   */
+  variantWork(projectId: string, preview = false): { task: Task; variant: DesignVariant | null }[] {
+    const config = this.variantConfig(projectId);
+    if (!config || !config.modes.design.enabled) return [];
+    const repos = this.repos;
+    const depOk = (t: Task) =>
+      t.depends_on.every((id) => dependencySatisfied(repos.tasks.get(id), new Set(['done', 'review'])));
+    const ready = repos.tasks.list(projectId, { status: 'ready' });
+    const pending: { task: Task; variant: DesignVariant | null }[] = [];
+    for (const parent of ready) {
+      const variants = designVariants(config, parent);
+      if (!variants.length || !depOk(parent) || repos.tasks.children(parent.id).length) continue;
+      if (preview) pending.push({ task: parent, variant: null });
+      else this.splitVariants(parent, variants);
+    }
+    if (pending.length) return pending;
+    const held = new Set(
+      ACTIVE_RUN.flatMap((status) => repos.runs.list({ project_id: projectId, status })).flatMap((r) => r.task_ids),
+    );
+    const focus = pauseFocus(repos, projectId);
+    return repos.tasks
+      .nextCandidateIds(projectId, 'design', { types: config.modes.design.task_types })
+      .map((id) => repos.tasks.get(id))
+      .filter((t): t is Task => !!t && isVariant(t) && !held.has(t.id) && depOk(t) && (!focus || focus.has(t.id)))
+      .map((task) => {
+        const parent = repos.tasks.get(task.parent_id!);
+        return { task, variant: parent ? variantProfile(config, parent, task) : null };
+      });
+  }
+
+  /** One design subtask per variant of `parent` (VM-504), in one transaction. */
+  private splitVariants(parent: Task, variants: readonly DesignVariant[]): Task[] {
+    const names = variants.map((v) => v.name);
+    const children = this.atomic(() =>
+      variants.map((v) =>
+        this.doCreate(
+          parent.project_id,
+          {
+            title: `${parent.title} — variant ${v.name}`.slice(0, 200),
+            description: variantDescription(parent, v, names),
+            acceptance: parent.acceptance,
+            type: 'design',
+            priority: parent.priority,
+            milestone_id: parent.milestone_id,
+            parent_id: parent.id,
+            depends_on: parent.depends_on,
+            labels: [`design-variant:${v.name}`],
+            mode: parent.mode,
+            requirements: parent.requirements,
+          },
+          SYSTEM,
+        ),
+      ),
+    );
+    return children;
   }
 
   /** `parallel.max_test_sessions` of the project (task VM-333); 1 without a config repository. */

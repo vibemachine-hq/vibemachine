@@ -62,6 +62,18 @@ export interface AccountQuery {
   nodeId: string;
   /** The run's role (VM-503): its `limits.accounts.<mode>` list and the reserved accounts apply. */
   mode?: AccountMode;
+  /**
+   * A design variant's accounts (VM-504): when they name accounts of the provider, only those, in this order (else
+   * the mode's accounts).
+   */
+  names?: readonly string[];
+}
+
+/** {@link modeAccounts} narrowed to a design variant's account names when any of them is in the list (VM-504). */
+function narrowed<A extends Pick<Account, 'name'>>(accounts: A[], names: readonly string[] | undefined): A[] {
+  if (!names?.length) return accounts;
+  const picked = names.map((n) => accounts.find((a) => a.name === n)).filter((a): a is A => a !== undefined);
+  return picked.length ? picked : accounts;
 }
 
 /** Keys of `limits.accounts` (VM-503): the session modes plus the global controller's sessions. */
@@ -624,7 +636,10 @@ export class AccountService {
    */
   explain(q: AccountQuery): string {
     const limits = this.limitsFor(q.projectId);
-    const { accounts, listed } = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode);
+    const mode = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode);
+    const accounts = narrowed(mode.accounts, q.names);
+    const variant = accounts !== mode.accounts;
+    const listed = mode.listed || variant;
     const state = (a: Account) => {
       if (a.enabled === false) return `${a.name} disabled`;
       const until = accountLimitedUntil(a, this.now());
@@ -640,7 +655,9 @@ export class AccountService {
       const reserved = q.mode && limits.reserved_accounts.length ? ' (the others are reserved for other modes)' : '';
       return `no ${q.provider} account for ${who}${reserved}`;
     }
-    const scope = listed ? `${who} use only ${accounts.map((a) => a.name).join(', ')} (limits.accounts.${q.mode})` : '';
+    const scope = listed
+      ? `${who} use only ${accounts.map((a) => a.name).join(', ')} (${variant ? 'the design variant' : `limits.accounts.${q.mode}`})`
+      : '';
     return `${scope ? `${scope}: ` : ''}${busy.map(state).join(', ')}`.slice(0, 500);
   }
 
@@ -724,9 +741,8 @@ export class AccountService {
    */
   select(q: AccountQuery): Account | undefined {
     const limits = this.limitsFor(q.projectId);
-    return modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode).accounts.find((a) =>
-      this.usable(a, q),
-    );
+    const pool = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode).accounts;
+    return narrowed(pool, q.names).find((a) => this.usable(a, q));
   }
 
   /** The accounts `mode` may use in the project, in selection order (VM-503; the Accounts page roles, explain). */

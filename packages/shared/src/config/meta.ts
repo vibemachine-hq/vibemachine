@@ -338,6 +338,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['owner', 'controller', 'none']),
       related: ['modes.design.enabled'],
     },
+    'modes.design.variants': {
+      label: 'Design variants',
+      description:
+        'Draw each design several times — e.g. once by Claude and once by Codex — and pick the best one from a single ' +
+        'inbox item that shows them side by side. A list of profiles {name?, provider, model?, effort?, accounts?}; ' +
+        'empty or one profile = one design run. A design task with the label variants:<n> uses the first n profiles.',
+      control: json,
+      effect: 'next_run',
+      example: '[{"provider":"claude"},{"provider":"codex"}]',
+      related: ['modes.design.enabled', 'modes.design.approval', 'limits.accounts.*'],
+    },
     'controller.provider': {
       label: 'Controller provider',
       description:

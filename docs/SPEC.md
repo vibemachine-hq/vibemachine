@@ -1439,7 +1439,21 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   `changes -m "…"`, or leave it open for the owner with `vibem inbox say`); controllers may answer design items only
   then; when no controller session can take it, the item's thread says it is the owner's. `none`: the design is done
   at once and the item is created already resolved, as a record. Headless design runs cannot read claude.ai artifact
-  comments (no `ArtifactComments`, VM-536): the reviewer's feedback is the answer text and the item's thread. **Design tools (VM-524 finding, VM-536):** headless
+  comments (no `ArtifactComments`, VM-536): the reviewer's feedback is the answer text and the item's thread.
+  **Variants (VM-504):** `modes.design.variants` (list of `{name?, provider, model?, effort?, accounts?}`, at most 4;
+  empty or one = one design run) draws each design once per profile; a design task's label `variants:<n>` takes the
+  first n (`variants:1` = none). The scheduler's design side pass first splits every ready design task whose
+  dependencies are met and that has no subtasks into one design subtask per variant (label `design-variant:<name>`;
+  name = the profile's, else its provider, numbered on repeats; the parent's dependencies, priority, milestone and
+  acceptance; a description naming the folder `docs/design/proposals/<parent KEY>/<name>/`), then starts a design run
+  for each ready variant no active run was started for (`{task}`) with the variant's provider/model/effort — the
+  rest from `modes.design` for its provider, else `model_policy.providers.<provider>` — and, when its `accounts`
+  name accounts of the provider, only those (else `limits.accounts.design`), while `modes.design.concurrency`
+  allows: in parallel, or one after another. A refused variant does not hold the others. `tasks/next` gives a variant
+  only to its own run and no design run takes a design still to be split (reasons `<KEY> is a design variant: only
+  the run started for it takes it` / `<KEY> is drawn in variants: …`); the parent is a container while its variants
+  are open. `GET /scheduler` counts a design still to be split as ready work without splitting it. Each variant
+  merges like any design run (separate folders, no conflicts). **Design tools (VM-524 finding, VM-536):** headless
   runs get no Claude Artifact tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `ArtifactCheck`: off by default
   for `-p`/SDK sessions, and they need a full claude.ai `/login` — the vault's `claude setup-token` token, injected as
   `CLAUDE_CODE_OAUTH_TOKEN`, carries only `user:inference` and cannot publish) and no working `DesignSync` (it needs

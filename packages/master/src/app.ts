@@ -1827,6 +1827,14 @@ export async function buildApp({
       testBacklog: (projectId: string) => unclaimedReview(db.repos, projectId),
       // Side modes (VM-112): a side run starts only when a task of its types is ready.
       sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
+      // Design variants (VM-504): splits designs into variant subtasks and lists those to start, one run each.
+      designVariants: (project, preview) =>
+        new TaskService({ db, ...(bus ? { events: bus } : {}) })
+          .variantWork(project.id, preview)
+          .map(({ task, variant }) => ({
+            task: task.key,
+            variant,
+          })),
       now,
       log: (msg, data) => app.log.info(data ?? {}, msg),
       // Stall cooldown (task 49) and budget hold (task 55): the later end wins.

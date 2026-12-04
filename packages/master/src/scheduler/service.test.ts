@@ -21,6 +21,7 @@ import { HealthItems } from '../inbox/health.js';
 
 let mdb: MasterDatabase;
 let runs: RunService;
+let accounts: AccountService;
 let connected: Set<string>;
 let now: number;
 const HOUR = 3_600_000;
@@ -61,7 +62,7 @@ beforeEach(() => {
   const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
   vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
-  const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
+  accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
   accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
   connected = new Set();
   now = Date.now();
@@ -1192,6 +1193,97 @@ describe('side modes (VM-112)', () => {
     // Every side mode off: no side slot at all.
     setGlobal({ modes: { research: { enabled: false }, design: { enabled: false } } });
     expect(slots()).toBeUndefined();
+  });
+});
+
+describe('design variants (VM-504)', () => {
+  const sideWork: SchedulerOptions['sideWork'] = (p, mode) =>
+    new TaskService({ db: mdb }).next(p.id, mode).task !== null;
+  const designVariants: SchedulerOptions['designVariants'] = (p, preview) =>
+    new TaskService({ db: mdb }).variantWork(p.id, preview).map(({ task, variant }) => ({ task: task.key, variant }));
+  const design = (p: Project, labels: string[] = []) =>
+    mdb.repos.tasks.create({ project_id: p.id, title: 'Settings page', type: 'design', labels } as never);
+
+  beforeEach(() => {
+    accounts.create(
+      { provider: 'claude', name: 'design-claude', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+  });
+  /** A node with a Codex login on it (Codex subscriptions log in per node). */
+  const nodeWithCodex = (name: string) => {
+    const n = node(name, 5);
+    accounts.create({ provider: 'codex', name: 'cx', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('cx').id, { nodes: [n.id] });
+    return n;
+  };
+
+  it('two profiles: the design is split into two variant subtasks, each run with its provider/model/accounts', async () => {
+    nodeWithCodex('pi');
+    setGlobal({
+      modes: {
+        design: {
+          concurrency: 2,
+          variants: [
+            { provider: 'claude', accounts: ['design-claude'] },
+            { provider: 'codex', effort: 'high' },
+          ],
+        },
+      },
+    });
+    const a = project('a', { work: false });
+    const parent = design(a);
+    const s = scheduler({ sideWork, designVariants });
+    // Read-only status: the pending split counts as design work, nothing is created yet.
+    expect(
+      s
+        .status()
+        .projects.find((x) => x.slug === 'a')
+        ?.side?.find((x) => x.mode === 'design')?.state,
+    ).toBe('ready');
+    expect(mdb.repos.tasks.children(parent.id)).toEqual([]);
+    const pass = await s.tick();
+    expect(pass.refused).toEqual([]);
+    expect(pass.started.map((x) => x.mode)).toEqual(['design', 'design']);
+    const children = mdb.repos.tasks.children(parent.id);
+    expect(children.map((c) => c.labels)).toEqual([['design-variant:claude'], ['design-variant:codex']]);
+    expect(children[0]!.description).toContain(`docs/design/proposals/${parent.key}/claude/`);
+    const started = mdb.repos.runs.list({ project_id: a.id });
+    const byTask = (id: string) => started.find((r) => r.task_ids.includes(id))!;
+    expect(byTask(children[0]!.id)).toMatchObject({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'high',
+      account_id: accounts.list({ provider: 'claude' }).find((x) => x.name === 'design-claude')!.id,
+    });
+    expect(byTask(children[1]!.id)).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'high' });
+    // No third run: both variants are held by their runs, the parent is a container.
+    expect((await s.tick()).started).toEqual([]);
+    expect(new TaskService({ db: mdb }).next(a.id, 'design', { explain: true }).task).toBeNull();
+  });
+
+  it('concurrency 1: variants run one after another; a label variants:1 draws the design once', async () => {
+    node('pi', 5);
+    setGlobal({ modes: { design: { variants: [{ provider: 'claude' }, { provider: 'claude', effort: 'max' }] } } });
+    const a = project('a', { work: false });
+    const parent = design(a);
+    const s = scheduler({ sideWork, designVariants });
+    expect((await s.tick()).started).toHaveLength(1);
+    const [first, second] = mdb.repos.tasks.children(parent.id);
+    expect(second!.labels).toEqual(['design-variant:claude-2']);
+    expect((await s.tick()).started).toEqual([]);
+    for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r, 'succeeded', 'done', 'design');
+    mdb.repos.tasks.update(first!.id, { status: 'review' });
+    expect((await s.tick()).started).toHaveLength(1);
+    expect(mdb.repos.runs.list({ project_id: a.id }).find((r) => r.task_ids.includes(second!.id))).toMatchObject({
+      effort: 'max',
+    });
+
+    const b = project('b', { work: false });
+    const single = design(b, ['variants:1']);
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['b']);
+    expect(mdb.repos.tasks.children(single.id)).toEqual([]);
+    expect(mdb.repos.runs.list({ project_id: b.id })[0]!.task_ids).toEqual([]);
   });
 });
 
