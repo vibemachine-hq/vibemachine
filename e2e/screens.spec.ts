@@ -6155,7 +6155,9 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
     const res = await r.fetch();
     const body = (await res.json()) as { items: Record<string, unknown>[] };
     const extra = [...items.values()].filter((i) => (!type || type === 'health') && i.status === status);
-    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+    // Only the stubbed guard items count for "all 2 like this", whatever the worker's master holds (VM-701).
+    const real = body.items.filter((i) => !String(i.dedup_key ?? '').startsWith('guard:'));
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...real] } });
   });
   for (const id of items.keys()) {
     await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: items.get(id) }));
@@ -6311,6 +6313,10 @@ test('inbox: Got it for all like this only groups items of the same self-test ch
   const off1 = fake(2, 'doctor:node.connection@01KNODE00000000000000000001', 'Node edge-1 is offline');
   const off2 = fake(3, 'doctor:node.connection@01KNODE00000000000000000002', 'Node edge-2 is offline');
   const items = new Map<string, Record<string, unknown>>([env, off1, off2].map((i) => [i.id, i]));
+  // The worker's master has real items of these families once its seeded node is offline (the health watch, VM-352's
+  // self-test): they would join the stubbed ones ("all 3 like this", VM-701), so the stubs are the only ones.
+  const stubbedFamily = (i: Record<string, unknown>) =>
+    /^doctor:(node\.connection@|environment)/.test(String(i.dedup_key ?? ''));
   await page.route('**/api/v1/inbox?**', async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const url = new URL(r.request().url());
@@ -6319,7 +6325,8 @@ test('inbox: Got it for all like this only groups items of the same self-test ch
     const res = await r.fetch();
     const body = (await res.json()) as { items: Record<string, unknown>[] };
     const extra = [...items.values()].filter((i) => (!type || type === 'health') && i.status === status);
-    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+    const real = body.items.filter((i) => !stubbedFamily(i));
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...real] } });
   });
   for (const id of items.keys()) {
     await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: items.get(id) }));
