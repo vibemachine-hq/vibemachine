@@ -246,6 +246,18 @@ describe('design review answers (VM-218)', () => {
     tasks.act(tasks.load(design.id), 'done', owner);
     expect(mdb.repos.inbox.get(item!.id)?.status).toBe('resolved');
   });
+
+  it('a second review round leaves one open item: the owner reject resolved the first (VM-543)', () => {
+    const { design, item } = finishedDesign();
+    tasks.act(tasks.load(design.id), 'reject', owner, 'Wrong layout.');
+    expect(mdb.repos.inbox.get(item!.id)?.status).toBe('resolved');
+    const run = runOf('design') as Extract<TaskActor, { kind: 'run' }>;
+    tasks.act(tasks.load(design.id), 'start', run);
+    tasks.act(tasks.load(design.id), 'review', run);
+    const open = items().filter((i) => i.gate === 'design' && i.status === 'open');
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(item!.id);
+  });
 });
 
 describe('controller design review routing (VM-218)', () => {
