@@ -7145,7 +7145,7 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   const text = (await line.innerText()).trim();
   expect(text).toMatch(/^curl -fsSL http:\/\/\S+:\d+\/bootstrap\/\S+ \| sudo sh$/);
   // Opened over loopback (VM-201): the master picks another address when it knows one, and says so either way.
-  await expect(dialog.getByText(/you reached the master over loopback|only a loopback address/)).toBeVisible();
+  await expect(dialog.getByText(/You reached the master over loopback|Only a loopback address/)).toBeVisible();
   await expect(dialog.getByText('Waiting for the machine to run the line…')).toBeVisible();
   // The machine runs the line: its probe registers with the token (it never connects here, so it shows offline).
   const token = /\/bootstrap\/(\S+) /.exec(text)![1]!;
@@ -7166,10 +7166,147 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   const url = /VIBEM_MASTER_URL=(\S+)/.exec(await cmd.innerText())![1]!;
   const loopback = /^https?:\/\/(localhost|127\.|\[::1\])/.test(url);
   if (new URL(base()).hostname === '127.0.0.1' || loopback)
-    await expect(dialog.getByText(/you reached the master over loopback|only a loopback address/)).toBeVisible();
+    await expect(dialog.getByText(/You reached the master over loopback|Only a loopback address/)).toBeVisible();
   await check(page, w, info, 'add-node-manual');
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
+/** True when the text `needle` inside `el` renders on one line (not split by a wrap). */
+async function onOneLine(page: Page, selector: string, needle: string): Promise<boolean> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el, n) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+        const at = (t.textContent ?? '').indexOf(n);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(t, at);
+        range.setEnd(t, at + n.length);
+        const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+        return tops.size === 1;
+      }
+      return false;
+    }, needle);
+}
+
+test('nodes list, Add node and Remove node dialogs: cosmetics at every width and theme (VM-703)', async ({
+  page,
+}, info) => {
+  test.setTimeout(180_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  let empty = false;
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    if (!empty || r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    await r.fulfill({ response: res, json: { ...body, items: [] } });
+  });
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm703-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      empty = false;
+      await page.goto(`${base()}/nodes`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // Machines being added: "Open" is a link colour (--blue), the pills sit next to the name, not ~550 px away.
+      const card = page.locator('section', { hasText: 'Machines being added' });
+      const open = card.getByText('Open', { exact: true }).first();
+      await expect(open).toBeVisible();
+      const [openColor, blue] = await open.evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--blue)';
+        el.parentElement!.appendChild(probe);
+        const c = getComputedStyle(probe).color;
+        probe.remove();
+        return [getComputedStyle(el).color, c];
+      });
+      expect(openColor, `${tag}: Open link colour`).toBe(blue);
+      const row = card.locator('li').filter({ has: page.getByRole('link', { name: /Provisioning session of/ }) });
+      const nameBox = (await row.first().locator('div').first().boundingBox())!;
+      const linkBox = (await row.first().getByRole('link').boundingBox())!;
+      if (!phone) expect(linkBox.x - nameBox.x, `${tag}: pills far from the name`).toBeLessThanOrEqual(24 * 16 + 16);
+      // Phone: the cluster summary takes the whole row; the buttons go below it.
+      const summary = page.getByLabel('Cluster summary');
+      const main = (await page.locator('#main').boundingBox())!;
+      const sBox = (await summary.boundingBox())!;
+      if (phone) expect(sBox.width, `${tag}: summary squeezed`).toBeGreaterThan(main.width - 64);
+      await check(page, w, info, `${tag}-nodes`);
+
+      // Add node: plain bullets, a mono docs path, no jump between the methods.
+      await page.getByRole('button', { name: 'Add node' }).first().click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('list', { name: 'Owner steps' })).toBeVisible();
+      await expect(dialog).not.toContainText('☐');
+      expect(
+        await dialog.getByRole('list', { name: 'Owner steps' }).evaluate((el) => getComputedStyle(el).listStyleType),
+      ).toBe('disc');
+      const top = (await dialog.boundingBox())!.y;
+      await check(page, w, info, `${tag}-add-node`);
+      await dialog.getByRole('radio', { name: 'Manual' }).click();
+      await expect(dialog.getByRole('button', { name: 'Create join token' })).toBeVisible();
+      expect(Math.abs((await dialog.boundingBox())!.y - top), `${tag}: dialog jumped`).toBeLessThanOrEqual(1);
+      const docs = dialog.getByText('docs/INSTALL-NODE.md', { exact: true }).first();
+      expect(await docs.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/mono/i);
+      await dialog.getByRole('radio', { name: 'Autonomous (recommended)' }).click();
+      expect(Math.abs((await dialog.boundingBox())!.y - top), `${tag}: dialog jumped back`).toBeLessThanOrEqual(1);
+      await dialog.getByRole('radio', { name: 'Manual' }).click();
+      await dialog.getByRole('button', { name: 'Create join token' }).click();
+      const cmd = dialog.getByLabel('join command', { exact: true });
+      await expect(cmd).toContainText('VIBEM_JOIN_TOKEN=');
+      // One variable per line, never split inside a name.
+      for (const name of [
+        'VIBEM_MASTER_URL',
+        'VIBEM_JOIN_TOKEN',
+        'VIBEM_JOIN_CA_SHA256',
+        'docker compose -p vibem-node',
+      ])
+        if ((await cmd.innerText()).includes(name))
+          expect(await onOneLine(page, '[role=dialog] pre[aria-label="join command"]', name), `${tag}: ${name}`).toBe(
+            true,
+          );
+      // Sentence case: a loopback note starts with a capital letter.
+      const note = dialog.getByText(/reached the master over loopback|loopback address of the master/i);
+      if ((await note.count()) > 0) expect(await note.first().innerText()).toMatch(/^[A-Z]/);
+      await check(page, w, info, `${tag}-add-node-manual`);
+      await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+      await expect(dialog).toHaveCount(0);
+
+      // Empty Nodes: a full-width empty state with Add node inside it.
+      empty = true;
+      await page.reload();
+      await settle(page);
+      const box = page.locator('section', { hasText: 'No node has joined yet' }).last();
+      await expect(box.getByRole('button', { name: 'Add node' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Add node' })).toHaveCount(1);
+      const tokens = page.locator('section', { hasText: 'Join tokens' }).last();
+      const eBox = (await box.boundingBox())!;
+      const tBox = (await tokens.boundingBox())!;
+      expect(Math.abs(eBox.width - tBox.width), `${tag}: empty state narrower than the cards`).toBeLessThanOrEqual(2);
+      await check(page, w, info, `${tag}-nodes-empty`);
+      empty = false;
+
+      // Remove node: the compose project name is not split.
+      await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Remove node…' }).click();
+      await expect(dialog).toContainText('The machine keeps its data');
+      expect(
+        await onOneLine(page, '[role=dialog]', 'docker compose -p vibem-node down'),
+        `${tag}: compose command split`,
+      ).toBe(true);
+      await check(page, w, info, `${tag}-node-remove`);
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+    }
+  }
   expect(w.problems).toEqual([]);
 });
 

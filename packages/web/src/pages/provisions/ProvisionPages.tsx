@@ -230,8 +230,9 @@ export function ProvisionsCard() {
               {...(s ? rowProps() : {})}
               className={`${s ? ROW : ''} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]`}
             >
-              {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516). */}
-              <div className="min-w-[min(100%,14rem)] flex-1">
+              {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516); at
+                  most 24rem on wide screens so the pills stay next to the name, actions on the right (VM-703). */}
+              <div className="min-w-[min(100%,14rem)] flex-1 md:max-w-[24rem]">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="min-w-0 truncate font-[600]">{p.name}</span>
                   <Pill tone={p.status === 'connected' ? 'green' : 'red'}>
@@ -251,22 +252,24 @@ export function ProvisionsCard() {
                   <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
                   <AgentPill session={s} />
                   {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
-                  <span className="text-ac">Open</span>
+                  <span className="text-blue">Open</span>
                 </RowLink>
               ) : null}
-              {!active ? (
-                <Button
-                  kind={s ? 'secondary' : 'primary'}
-                  disabled={start.isPending || p.status !== 'connected'}
-                  title={p.status !== 'connected' ? 'The probe is offline' : undefined}
-                  onClick={() => start.mutate(p.id)}
-                >
-                  {s ? 'Provision again' : 'Start provisioning'}
+              <span className="ml-auto flex flex-wrap items-center gap-2">
+                {!active ? (
+                  <Button
+                    kind={s ? 'secondary' : 'primary'}
+                    disabled={start.isPending || p.status !== 'connected'}
+                    title={p.status !== 'connected' ? 'The probe is offline' : undefined}
+                    onClick={() => start.mutate(p.id)}
+                  >
+                    {s ? 'Provision again' : 'Start provisioning'}
+                  </Button>
+                ) : null}
+                <Button onClick={() => setRemoving(p)} label={`Remove ${p.name}`}>
+                  Remove…
                 </Button>
-              ) : null}
-              <Button onClick={() => setRemoving(p)} label={`Remove ${p.name}`}>
-                Remove…
-              </Button>
+              </span>
             </li>
           );
         })}

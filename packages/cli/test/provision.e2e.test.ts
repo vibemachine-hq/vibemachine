@@ -60,7 +60,7 @@ describe('vibem node provision from a loopback CLI (VM-201)', () => {
     expect(text).toMatch(/curl -fsSL http:\/\/10\.0\.1\.140:3200\/bootstrap\/vbm_prov_[0-9a-f]+ \| sudo sh/);
     expect(text).not.toContain('127.0.0.1');
     expect(text).toContain(
-      'note: you reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (10.0.1.140)',
+      'note: You reached the master over loopback; this line uses VIBEM_RUN_MASTER_URL (10.0.1.140)',
     );
   });
 });

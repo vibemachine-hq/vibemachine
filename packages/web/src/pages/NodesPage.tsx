@@ -352,17 +352,19 @@ function NodeList() {
   if (q.data.length === 0) {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
-        {/* Machines being added autonomously (task 512) show even before any node joined. */}
-        <div className="flex justify-end">
-          <AddNodeButton />
-        </div>
-        <ProvisionsCard />
-        <EmptyState title="No node has joined yet">
-          Add one with <b>Add node</b>: paste a one-line bootstrap on the machine and let an agent set it up, or join a
-          machine you set up yourself with a token (also{' '}
-          <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
-          <span className="font-mono text-[12px]">vibem node token create</span>).
+        {/* The one next action sits inside the empty state, full width like the cards below (VM-703). */}
+        <EmptyState title="No node has joined yet" wide>
+          <span className="flex flex-col items-center gap-3">
+            <span>
+              Paste a one-line bootstrap on the machine and let an agent set it up, or join a machine you set up
+              yourself with a token (also <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
+              <span className="font-mono text-[12px]">vibem node token create</span>).
+            </span>
+            <AddNodeButton />
+          </span>
         </EmptyState>
+        {/* Machines being added autonomously (task 512) show even before any node joined. */}
+        <ProvisionsCard />
         <JoinTokensCard />
       </div>
     );
@@ -383,8 +385,12 @@ function NodeList() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       {/* Cluster summary (task 383): ready nodes, run slots in use, versions. */}
+      {/* On phones the summary takes its own full-width row, the buttons the next one (VM-703). */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <p className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1 text-[13px] text-tx2" aria-label="Cluster summary">
+        <p
+          className="flex min-w-0 flex-1 flex-wrap max-md:basis-full gap-x-4 gap-y-1 text-[13px] text-tx2"
+          aria-label="Cluster summary"
+        >
           <span>
             <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
           </span>
@@ -1374,8 +1380,8 @@ function RemoveNode({ node: n }: { node: Node }) {
               {mode === 'keep' ? (
                 <p>
                   The machine keeps its data and the node process: stop it there (for example{' '}
-                  <span className="break-all font-mono text-[12px]">docker compose -p vibem-node down</span>). Joining
-                  again creates a new node.
+                  <span className="whitespace-nowrap font-mono text-[12px]">docker compose -p vibem-node down</span>).
+                  Joining again creates a new node.
                 </p>
               ) : (
                 <p className="text-red">
