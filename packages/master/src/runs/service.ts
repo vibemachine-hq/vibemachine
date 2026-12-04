@@ -93,6 +93,11 @@ import {
 } from './attachments.js';
 
 /** Statuses after which a run is over (no stop, no dispatch). */
+/** A CPU amount for log lines: `1 CPU`, `0.1 CPUs`, `2 CPUs` (task VM-623). */
+export function cpusText(n: number): string {
+  return `${n} ${n === 1 ? 'CPU' : 'CPUs'}`;
+}
+
 /** A controller/chat session that was refreshed but has not ended yet (its stop is on the way to the node). */
 export function refreshPending(run: Pick<Run, 'status' | 'reason'>): boolean {
   return !ENDED_RUN_STATUSES.has(run.status) && (run.reason?.startsWith('refreshed (') ?? false);
@@ -710,9 +715,9 @@ export class RunService {
       step: 'placement',
       state: resources.notes?.length ? 'warn' : 'info',
       detail:
-        `limits ${resources.limits.cpus} CPUs, ${resources.limits.memory_mb} MB` +
+        `limits ${cpusText(resources.limits.cpus)}, ${resources.limits.memory_mb} MB` +
         `${resources.auto?.length ? ` (${resources.auto.map((k) => (k === 'cpus' ? 'CPU' : 'memory')).join(' and ')} auto: node default)` : ''}` +
-        `; requests ${resources.requests.cpus} CPUs, ${resources.requests.memory_mb} MB` +
+        `; requests ${cpusText(resources.requests.cpus)}, ${resources.requests.memory_mb} MB` +
         `${resources.notes?.length ? ` — ${resources.notes.join('; ')}` : ''}`,
     });
     // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side),
@@ -2365,7 +2370,7 @@ function describeControl(a: RunControlAction): string {
       return `child container ${a.container} stopped`;
     case 'limits':
       return `limits → ${[
-        a.cpus !== undefined ? `${a.cpus} CPUs` : null,
+        a.cpus !== undefined ? cpusText(a.cpus) : null,
         a.memory_mb !== undefined ? `${a.memory_mb} MB` : null,
       ]
         .filter(Boolean)
