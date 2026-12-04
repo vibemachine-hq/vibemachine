@@ -138,6 +138,12 @@ const FROM: Record<TaskAction, readonly TaskStatus[]> = {
 
 const TEXT_MAX = 65_536;
 
+/** Side routes per config layers (VM-319), keyed by the global and project overrides as JSON. */
+const SIDE_ROUTES = new Map<string, SideRoute[]>();
+
+/** Ranked next-task candidates read per query (VM-319). */
+const CANDIDATE_PAGE = 64;
+
 /** Statuses a task may leave to wait for an owner check (task VM-113). */
 const OWNER_WAIT_FROM: readonly TaskStatus[] = ['in_progress', 'review'];
 
@@ -422,10 +428,21 @@ export class TaskService {
     // Parallel test sessions (VM-333): a review task another active test session holds is not offered.
     const parallelTests = mode === 'test' && run?.mode === 'test' && this.maxTestSessions(projectId) > 1;
     const claimed = parallelTests ? claimedByOtherTests(repos, projectId, run.id) : null;
-    // Candidates come ranked from the database (task 295); only those looked at are loaded.
-    for (const id of found
-      ? []
-      : repos.tasks.nextCandidateIds(projectId, mode, side ? { types: side.types } : { exclude })) {
+    // Candidates come ranked from the database (task 295); only those looked at are loaded, a page at a time
+    // (VM-319: ranking thousands of ready tasks for the first one cost most of a `tasks/next`). A count reads them all.
+    const routing = side ? { types: side.types } : { exclude };
+    function* candidates(): Generator<string> {
+      if (context.count) {
+        yield* repos.tasks.nextCandidateIds(projectId, mode, routing);
+        return;
+      }
+      for (let offset = 0; ; offset += CANDIDATE_PAGE) {
+        const page = repos.tasks.nextCandidateIds(projectId, mode, routing, { limit: CANDIDATE_PAGE, offset });
+        yield* page;
+        if (page.length < CANDIDATE_PAGE) return;
+      }
+    }
+    for (const id of found ? [] : candidates()) {
       if (!inScope(id)) continue;
       const t = repos.tasks.get(id);
       // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
@@ -608,7 +625,19 @@ export class TaskService {
   sideModesOf(projectId: string): SideRoute[] {
     if (this.opts.sideModes) return this.opts.sideModes(projectId);
     const config = this.repos.config;
-    return config ? sideRoutes(projectConfigOf({ config, projects: this.repos.projects }, projectId)) : [];
+    if (!config) return [];
+    // Resolving the config costs ~1 ms (VM-319): the routes are kept per config layers.
+    const key = JSON.stringify([
+      config.get()?.data ?? null,
+      this.repos.projects.get(projectId)?.config_overrides ?? null,
+    ]);
+    let routes = SIDE_ROUTES.get(key);
+    if (!routes) {
+      routes = sideRoutes(projectConfigOf({ config, projects: this.repos.projects }, projectId));
+      if (SIDE_ROUTES.size >= 64) SIDE_ROUTES.clear();
+      SIDE_ROUTES.set(key, routes);
+    }
+    return routes.map((r) => ({ ...r }));
   }
 
   /**

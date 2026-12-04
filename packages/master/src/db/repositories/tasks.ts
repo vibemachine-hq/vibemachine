@@ -65,6 +65,12 @@ export interface NextCandidateRouting {
   exclude?: readonly string[];
 }
 
+/** A page of ranked candidates (VM-319): `tasks/next` usually needs only the first few of thousands. */
+export interface NextCandidatePage {
+  limit: number;
+  offset: number;
+}
+
 export function taskRepository({ db, newId, now, history }: RepoContext) {
   // Hot lookups as prepared statements (task 295): building the query costs ~0.3 ms per call on the Pi. Prepared on
   // first use, so a database opened at an older migration (migration tests) does not fail on newer task columns.
@@ -219,7 +225,12 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
      * (none last), owner-created first, oldest, lowest key. Only ids, so a project with thousands of tasks costs a
      * single index scan; the service loads candidates one by one until one has its dependencies done.
      */
-    nextCandidateIds(projectId: string, mode: NextCandidateMode, routing: NextCandidateRouting = {}): string[] {
+    nextCandidateIds(
+      projectId: string,
+      mode: NextCandidateMode,
+      routing: NextCandidateRouting = {},
+      page?: NextCandidatePage,
+    ): string[] {
       const notSide = routing.exclude?.length ? notInArray(tasks.type, routing.exclude as Task['type'][]) : undefined;
       const candidate =
         mode === 'merge'
@@ -246,6 +257,8 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
           asc(tasks.created_at),
           asc(tasks.seq),
         )
+        .limit(page?.limit ?? -1)
+        .offset(page?.offset ?? 0)
         .all()
         .map((r) => r.id);
     },
