@@ -10419,6 +10419,15 @@ test('board: long columns never overlap cards; only the columns scroll', async (
   await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
     r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
   );
+  // The seeded node gets no heartbeats: once it is unreachable the project header adds a "node … unreachable" line,
+  // and on a phone the board then falls below its minimum height and the page scrolls 17 px (VM-743). The node list
+  // is kept fresh, as the other node tests do.
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map(freshNode) } });
+  });
   await page.goto(`${base()}/projects/shop/board`);
   const todo = page.locator('section[data-column="todo"]');
   await expect(todo.getByText('VM-100', { exact: true })).toBeVisible();
