@@ -3,6 +3,7 @@
 import { VERSION } from '@vibem/shared';
 import {
   managedLabels,
+  NODE_UNREACHABLE_AFTER_MS,
   PROTOCOL_VERSION,
   RUN_STEP_PROTOCOL,
   type Node,
@@ -10,7 +11,7 @@ import {
   type NodeInventoryView,
   type ProjectContainers,
 } from '@vibem/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
 import type { MasterDatabase } from '../../master/src/db/index.js';
@@ -307,6 +308,9 @@ describe('node join and channel (task 30)', () => {
   });
 
   it('marks silent nodes unreachable and back to ready on reconnect; re-joining replaces the node token', async () => {
+    // Only Date is faked (and keeps running): the master's clock can jump past the unreachable limit (VM-744).
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+    cleanups.push(() => vi.useRealTimers());
     const t = await setup();
     const join = async (name: string) =>
       joinMaster({
@@ -316,7 +320,10 @@ describe('node join and channel (task 30)', () => {
         hello: nodeHello(),
       });
     const first = await join('n1');
-    // Never connected: the sweep marks it unreachable.
+    // Just joined: not offline yet — the first hello takes a moment (VM-715).
+    expect(t.app.nodes?.sweep()).toEqual([]);
+    // Never connected and not seen past the limit: the sweep marks it unreachable.
+    vi.setSystemTime(Date.now() + NODE_UNREACHABLE_AFTER_MS + 1000);
     expect(t.app.nodes?.sweep().map((n) => n.name)).toEqual(['n1']);
     expect((await t.call<Node>('GET', '/nodes/n1')).body.status).toBe('unreachable');
     const agent = new NodeAgent({ master: t.url, token: first.token, hello: () => nodeHello(), heartbeat: () => ({}) });
