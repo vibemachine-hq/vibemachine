@@ -33,6 +33,7 @@ import {
   Card,
   CardHeader,
   EmptyState,
+  ModePill,
   Note,
   Pill,
   ResourceMeter,
@@ -59,6 +60,7 @@ import { NodeImageCard } from './NodeImageCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
+import { shortRun } from './runs/model.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -497,7 +499,8 @@ function ramOf(n: Node) {
   const used = ram.total_mb - ram.free_mb;
   return {
     pct: (used / ram.total_mb) * 100,
-    value: `${(used / 1024).toFixed(1)}/${(ram.total_mb / 1024).toFixed(0)} GB`,
+    // The total rounded like the header's RAM chip (VM-704): 4.5/7.9 GB, not 4.5/8 GB beside a 7.9 GB chip.
+    value: `${(used / 1024).toFixed(1)}/${mb(ram.total_mb)}`,
   };
 }
 
@@ -939,8 +942,9 @@ export function nodeTiles(
   return [
     {
       label: 'Health',
+      // The StatusPill's word for it (VM-704): one name per state across the node pages.
       value: offline
-        ? 'offline'
+        ? 'unreachable'
         : fails || errors.length
           ? 'failing'
           : warns || warnings.length
@@ -1022,7 +1026,8 @@ function StatTiles({ node: n }: { node: Node }) {
           >
             {t.value}
           </span>
-          <span className="truncate text-[12px] text-tx2" title={t.title ?? t.sub}>
+          {/* Two lines before it is cut (VM-704): '1 security · reboot required' must stay readable. */}
+          <span className="line-clamp-2 text-[12px] break-words text-tx2" title={t.title ?? t.sub}>
             {t.sub}
           </span>
         </div>
@@ -1047,9 +1052,11 @@ function PendingUpdatesCard({ node: n }: { node: Node }) {
         {shown.map((p) => (
           <li key={p.name} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">
             <span className="min-w-0 truncate font-[600]">{p.name}</span>
-            <span className="ml-auto min-w-0 text-right font-mono text-[12px] break-all text-tx2">
-              {p.from ? `${p.from} → ` : ''}
-              {p.to}
+            {/* Versions wrap at the arrow, never inside a version (VM-704); one too long alone breaks anywhere. */}
+            <span className="ml-auto flex min-w-0 flex-wrap justify-end gap-x-1 text-right font-mono text-[12px] text-tx2">
+              {p.from ? <span className="min-w-0 [overflow-wrap:anywhere]">{p.from}</span> : null}
+              {p.from ? <span aria-hidden="true">→</span> : null}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{p.to}</span>
             </span>
           </li>
         ))}
@@ -1111,19 +1118,24 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const ram = n.effective_resources.totals.memory_mb;
   return (
     <Card className="px-4 py-3">
+      {/* Phone (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="min-w-0 truncate text-[18px] font-[650]">{n.name}</h1>
-        <RenameNode node={n} />
-        <NodeStatePill state={nodeState(n)} />
-        {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
-        <TestMachinePill node={n} />
-        <div className="flex flex-wrap gap-1">
-          <Tag>{n.arch}</Tag>
-          {cores !== null && <Tag>{cores} cores</Tag>}
-          {ram !== null && <Tag>{mb(ram)}</Tag>}
-          {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
+            {n.name}
+          </h1>
+          <RenameNode node={n} />
+          <NodeStatePill state={nodeState(n)} />
+          {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <TestMachinePill node={n} />
+          <div className="flex flex-wrap gap-1">
+            <Tag>{n.arch}</Tag>
+            {cores !== null && <Tag>{cores} cores</Tag>}
+            {ram !== null && <Tag>{mb(ram)}</Tag>}
+            {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
+          </div>
         </div>
-        <div className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
+        <div className="ml-auto flex flex-wrap gap-2 max-md:order-2 max-md:ml-0 max-md:w-full">
           <DiagnoseButton subject={{ kind: 'node', id: n.id }} />
           <RemoveNode node={n} />
           {!NODE_ACTIONS_OFFERED ? null : (
@@ -1153,8 +1165,8 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
             </div>
           )}
         </div>
+        <NodeFacts node={n} />
       </div>
-      <NodeFacts node={n} />
       {action.error && !confirm ? <p className="mt-2 text-[12px] text-red">{errorMessage(action.error)}</p> : null}
       {nav}
       {confirm && (
@@ -1185,7 +1197,10 @@ function NodeFacts({ node: n }: { node: Node }) {
   const gpus = n.devices.filter((d) => d.kind === 'gpu');
   const runtimes = hb?.runtimes ?? ['docker'];
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2" data-testid="node-facts">
+    <div
+      className="flex basis-full flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2 max-md:order-1 md:-mt-0.5"
+      data-testid="node-facts"
+    >
       <span className="min-w-0 break-words">
         {gpus.length ? (
           <span className="font-mono text-tx">
@@ -1779,8 +1794,13 @@ function RunsCard({ node }: { node: Node }) {
                   ) : (
                     <span className="min-w-0 truncate font-[650]">{name}</span>
                   )}
+                  {r.mode ? <ModePill mode={r.mode} /> : null}
+                  {r.task_key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{r.task_key}</span> : null}
                   <StatusPill status={r.status} />
-                  <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{r.run_id.slice(-8)}</span>
+                  {/* The runs list's short id (VM-704): "run 1a2b3c4d", not the uppercase tail. */}
+                  <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3" title={r.run_id}>
+                    {shortRun(r.run_id)}
+                  </span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[11px] text-tx3">
                   <span>
@@ -1792,12 +1812,12 @@ function RunsCard({ node }: { node: Node }) {
                     {r.limits ? ` / lim ${r.limits.cpus}` : ''}
                   </span>
                   <span>
-                    mem {mb(r.usage?.memory_mb)}
+                    mem {r.usage?.memory_mb != null ? mb(r.usage.memory_mb) : '–'}
                     {r.requests ? ` / req ${mb(r.requests.memory_mb)}` : ''}
                     {r.limits ? ` / lim ${mb(r.limits.memory_mb)}` : ''}
                   </span>
                   <span>
-                    disk {mb(r.usage?.disk_mb)}
+                    disk {r.usage?.disk_mb != null ? mb(r.usage.disk_mb) : '–'}
                     {r.limits ? ` / lim ${r.limits.disk_gb} GB` : ''}
                   </span>
                 </div>

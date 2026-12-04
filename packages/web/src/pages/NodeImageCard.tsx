@@ -35,7 +35,7 @@ function majorMinor(v: string | null | undefined): [number, number] | null {
 export function imageBuildBlocker(n: Pick<Node, 'status' | 'last_heartbeat'>, now: number = Date.now()): string | null {
   const hb = n.last_heartbeat;
   if (n.status === 'unreachable' || !hb?.at || now - Date.parse(hb.at) > HEARTBEAT_STALE_MS) {
-    return 'The node is offline: it builds the image itself, so it has to be connected.';
+    return 'The node is unreachable: it builds the image itself, so it has to be connected.';
   }
   const proto = hb.system?.vibem.protocol;
   if (proto === undefined) {

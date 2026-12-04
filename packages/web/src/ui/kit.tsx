@@ -257,6 +257,13 @@ export function ResourceMeter({
 }
 
 /**
+ * A group of ResourceMeters sharing one grid (VM-704): each meter is a subgrid row, so the value column is as wide as
+ * the widest value and every bar of the card has the same track length.
+ */
+export const METER_GROUP =
+  'grid grid-cols-[44px_minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 [&>*]:col-span-3 [&>*]:grid-cols-subgrid';
+
+/**
  * Meters of a node that stopped reporting (task 327): greyed, with "last seen … ago" so old values do not read as
  * live ones.
  */
@@ -269,10 +276,10 @@ export function StaleMeters({
   lastSeen: string | null | undefined;
   children: ReactNode;
 }) {
-  if (!stale) return <div className="flex flex-col gap-1.5">{children}</div>;
+  if (!stale) return <div className={METER_GROUP}>{children}</div>;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex flex-col gap-1.5 opacity-45 grayscale" aria-describedby={undefined}>
+      <div className={`${METER_GROUP} opacity-45 grayscale`} aria-describedby={undefined}>
         {children}
       </div>
       <span className="text-[11px] text-tx3">{lastSeen ? `last seen ${agoShort(lastSeen)}` : 'no heartbeat yet'}</span>

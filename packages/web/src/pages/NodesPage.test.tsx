@@ -212,7 +212,7 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('pi5');
     expect(html).toContain('master');
     expect(html).toContain('50%');
-    expect(html).toContain('4.0/8 GB');
+    expect(html).toContain('4.0/8.0 GB');
     expect(html).toContain('71°C');
     expect(html).toContain('throttled 0x50005');
     expect(html).toContain('role=master');
@@ -373,7 +373,7 @@ describe('NodesPage (task 71)', () => {
     expect(tiles[0]).toMatchObject({ value: 'warnings', tone: 'yellow' });
     expect(nodeTiles(n, null)[0]).toMatchObject({ value: '–', sub: 'no self-test yet' });
     const stale = { ...n, last_heartbeat: { ...n.last_heartbeat, at: new Date(Date.now() - 600_000).toISOString() } };
-    expect(nodeTiles(stale as typeof n, [])[0]).toMatchObject({ value: 'offline', tone: 'red' });
+    expect(nodeTiles(stale as typeof n, [])[0]).toMatchObject({ value: 'unreachable', tone: 'red' });
     // A node with an error problem is never a green Health tile, even after an ok self-test (VM-605).
     const docker = {
       code: 'docker_unavailable',

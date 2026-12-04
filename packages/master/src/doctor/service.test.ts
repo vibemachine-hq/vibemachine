@@ -217,7 +217,7 @@ describe('DoctorService', () => {
     // Diagnostics (the served state) agrees with the Nodes pages: the node is offline.
     const conn = report!.checks.find((c) => c.id === 'node.connection')!;
     expect(conn).toMatchObject({ status: 'fail', node_id: 'N1', node_name: 'pi5', scope: 'node' });
-    expect(conn.detail).toContain('pi5 is offline');
+    expect(conn.detail).toContain('pi5 is unreachable');
     expect(report).toMatchObject({ status: 'fail', counts: { ok: 1, warn: 0, fail: 1 } });
     // A later self-test while still offline: the same one item (no second one for the outage).
     now += 60_000;

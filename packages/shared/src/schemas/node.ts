@@ -689,6 +689,8 @@ export const Node = named(
             status: z.string(),
             /** The run's mode (task VM-490); absent from older masters. */
             mode: z.string().optional(),
+            /** The key of the run's first task (`VM-12`, task VM-704); null for sessions, absent from older masters. */
+            task_key: z.string().nullable().optional(),
             requests: z
               .object({ cpus: z.number(), memory_mb: z.number(), pids: z.number(), disk_gb: z.number() })
               .nullable(),

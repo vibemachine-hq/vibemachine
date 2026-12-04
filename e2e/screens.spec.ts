@@ -7506,6 +7506,125 @@ const freshNode = (n: Record<string, unknown>): Record<string, unknown> => {
  * The node page's GET of the seeded node answered as an idle node (no active runs): Remove is offered then (VM-610:
  * an online node with active runs gets a disabled Remove), for the dialog tests that stub the removal itself.
  */
+test('node header, Overview and Runs tab: cosmetics online, unreachable, long name, active runs (VM-704)', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items[0]!;
+  const LONG = 'build-server-in-the-basement-next-to-the-washing-machine-0123';
+  let variant: 'online' | 'unreachable' | 'long' = 'online';
+  await page.route(`**/api/v1/nodes/${node.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as { last_heartbeat: { at: string } | null; status: string; name: string };
+    const hb = n.last_heartbeat ? { ...n.last_heartbeat, at: new Date().toISOString() } : null;
+    await r.fulfill({
+      response: res,
+      json:
+        variant === 'unreachable'
+          ? { ...n, status: 'unreachable' }
+          : {
+              ...n,
+              status: 'ready',
+              cordon_reason: null,
+              last_heartbeat: hb,
+              ...(variant === 'long' ? { name: LONG } : {}),
+            },
+    });
+  });
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm704-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      variant = 'online';
+      await page.goto(`${base()}/nodes/${node.id}`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // One track length for the bars of the Live card.
+      const live = page.locator('section', { has: page.getByRole('heading', { name: 'Live', exact: true }) });
+      const bars = await live.getByRole('meter').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
+      expect(bars.length, `${tag}: meters`).toBe(3);
+      expect(Math.max(...bars) - Math.min(...bars), `${tag}: bar lengths ${bars.join(', ')}`).toBeLessThanOrEqual(1);
+      // Tile sub lines are never cut.
+      const tiles = page.getByTestId('node-tiles');
+      const cut = await tiles
+        .locator('span.text-tx2')
+        .evaluateAll((els) =>
+          els
+            .filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)
+            .map((e) => e.textContent),
+        );
+      expect(cut, `${tag}: cut tile lines`).toEqual([]);
+      // RAM: the header chip's total is the Live card's total.
+      const liveRam = (
+        await live.getByRole('meter', { name: 'RAM' }).locator('xpath=following-sibling::span').innerText()
+      ).trim();
+      const total = /\/(.+)$/.exec(liveRam)?.[1];
+      if (total)
+        await expect(
+          page.locator('h1').locator('xpath=ancestor::section[1]').getByText(total, { exact: true }).first(),
+        ).toBeVisible();
+      // Phone header: name, facts, then the actions — the facts are not split by the buttons.
+      const facts = (await page.getByTestId('node-facts').boundingBox())!;
+      const remove = (await page.getByRole('button', { name: 'Remove node…' }).boundingBox())!;
+      if (phone)
+        expect(remove.y, `${tag}: actions inside the facts`).toBeGreaterThanOrEqual(facts.y + facts.height - 1);
+      // Active runs: mode pill, short id like the runs list, one dash.
+      const runs = page.locator('section', { has: page.getByRole('heading', { name: 'Active runs' }) });
+      const rows = runs.locator('li');
+      if ((await rows.count()) > 0) {
+        const text = await rows.first().innerText();
+        expect(text, `${tag}: run row`).toMatch(/\b(dev|test|merge|controller|chat|terminal|research|design)\b/);
+        expect(text).toMatch(/run [0-9a-z]{8}/);
+        // The usage line (cpu / mem / disk) uses one dash for "no value".
+        const usage = await rows.locator('div.font-mono').allInnerTexts();
+        expect(usage.join('\n'), `${tag}: mixed dashes`).not.toContain('—');
+      }
+      // Pending updates: a version never breaks inside itself (when it fits a line).
+      const updates = page.locator('section', { has: page.getByRole('heading', { name: 'Pending updates' }) });
+      if ((await updates.count()) > 0) {
+        const split = await updates.locator('li span.font-mono span').evaluateAll((els) =>
+          els
+            .filter((e) => {
+              const r = document.createRange();
+              r.selectNodeContents(e);
+              const tops = new Set([...r.getClientRects()].map((x) => Math.round(x.top)));
+              return tops.size > 1 && e.scrollWidth <= (e.parentElement?.clientWidth ?? 0);
+            })
+            .map((e) => e.textContent),
+        );
+        expect(split, `${tag}: versions broken`).toEqual([]);
+      }
+      await check(page, w, info, `${tag}-overview`);
+      await page.goto(`${base()}/nodes/${node.id}/runs`);
+      await settle(page);
+      await check(page, w, info, `${tag}-runs`);
+
+      // Unreachable: one word for the state on the page.
+      variant = 'unreachable';
+      await page.goto(`${base()}/nodes/${node.id}`);
+      await settle(page);
+      await expect(tiles.getByText('unreachable', { exact: true })).toBeVisible();
+      await expect(tiles.getByText('offline', { exact: true })).toHaveCount(0);
+      await check(page, w, info, `${tag}-unreachable`);
+
+      // A long name wraps on the phone (no cut) and has a title.
+      variant = 'long';
+      await page.reload();
+      await settle(page);
+      const h1 = page.locator('h1', { hasText: LONG });
+      await expect(h1).toHaveAttribute('title', LONG);
+      if (phone) expect(await h1.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+      await check(page, w, info, `${tag}-long-name`);
+    }
+  }
+  expect(w.problems).toEqual([]);
+});
+
 async function idleNodeGet(r: Route): Promise<void> {
   const res = await r.fetch();
   const n = (await res.json()) as { runs_resources?: Record<string, unknown> };
@@ -9914,7 +10033,7 @@ test('health: a node that stops heartbeating keeps one open offline item through
   await expect(page.getByText(/is offline \(recovered/)).toHaveCount(earlier.length);
   await page.goto(`${base()}/settings/diagnostics`);
   await settle(page);
-  await expect(page.getByText(`${node.name} is offline`, { exact: false }).first()).toBeVisible();
+  await expect(page.getByText(`${node.name} is unreachable`, { exact: false }).first()).toBeVisible();
   await check(page, w, info, 'health-node-offline-diagnostics');
 });
 
