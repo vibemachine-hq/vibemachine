@@ -114,7 +114,7 @@ export function rankJumps(targets: readonly JumpTarget[], q: string, max = PALET
 export interface PaletteAction {
   id: string;
   label: string;
-  /** Right-hand hint (project slug or "page"). */
+  /** Right-hand hint: the project slug, "page" (opens a page) or "dialog" (opens a dialog; task VM-382). */
   hint: string;
   href: string;
   do?: { op: 'run' | 'pause' | 'resume' | 'pin' | 'unpin'; project: Pick<Project, 'id' | 'slug'> };
@@ -125,8 +125,8 @@ const ACTION_PROJECTS = 2;
 
 const GLOBAL_ACTIONS: PaletteAction[] = [
   { id: 'action:history', label: 'History & undo', hint: 'page', href: '/history' },
-  { id: 'action:new-project', label: 'New project…', hint: 'page', href: '/projects?new=1' },
-  { id: 'action:new-workshop', label: 'New workshop…', hint: 'page', href: '/projects?new=workshop' },
+  { id: 'action:new-project', label: 'New project…', hint: 'dialog', href: '/projects?new=1' },
+  { id: 'action:new-workshop', label: 'New workshop…', hint: 'dialog', href: '/projects?new=workshop' },
 ];
 
 type ProjectVerb = 'run' | 'pause' | 'resume' | 'task' | 'pin' | 'unpin';
@@ -599,7 +599,7 @@ function ActionRow({ action }: { action: PaletteAction }) {
       : Plus;
   return (
     <>
-      <Icon size={14} aria-hidden className="shrink-0 text-ac" />
+      <Icon size={14} aria-hidden className="shrink-0 text-tx2" />
       <span className="min-w-0 flex-1 truncate text-tx">{action.label}</span>
       <span className="shrink-0 truncate font-mono text-[11px] text-tx3 max-md:hidden">{action.hint}</span>
     </>

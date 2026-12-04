@@ -14245,3 +14245,49 @@ test('skill preview: nested lists render nested, wrapped lines join (VM-370)', a
     await check(page, w, info, `vm370-skill-preview-${theme}`);
   }
 });
+
+test('command palette: action icons are neutral, dialog actions hinted "dialog" (VM-382)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'keyboard shortcut is desktop only');
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/board`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const actions = palette.getByRole('group', { name: 'Actions' });
+    await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
+    // The theme's colours, read from probes: icons tx2, never the orange accent.
+    const colours = await palette.evaluate((el) => {
+      const probe = (cls: string) => {
+        const s = document.createElement('span');
+        s.className = cls;
+        el.appendChild(s);
+        const c = getComputedStyle(s).color;
+        s.remove();
+        return c;
+      };
+      return { ac: probe('text-ac'), tx2: probe('text-tx2') };
+    });
+    const icons = await actions
+      .getByRole('option')
+      .locator('svg')
+      .evaluateAll((els) => els.map((e) => getComputedStyle(e).color));
+    expect(icons.length).toBeGreaterThan(1);
+    for (const c of icons) {
+      expect(c, `${theme}: action icon not orange`).not.toBe(colours.ac);
+      expect(c, `${theme}: action icon tx2`).toBe(colours.tx2);
+    }
+    await check(page, w, info, `vm382-palette-actions-${theme}`);
+    await page.keyboard.type('new');
+    for (const name of ['New project…', 'New workshop…']) {
+      const row = actions.getByRole('option', { name: new RegExp(name) });
+      await expect(row).toBeVisible();
+      await expect(row).toContainText('dialog');
+      await expect(row).not.toContainText('page');
+    }
+    await check(page, w, info, `vm382-palette-new-${theme}`);
+    await page.keyboard.press('Escape');
+  }
+});
