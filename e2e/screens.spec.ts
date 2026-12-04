@@ -7699,6 +7699,58 @@ test('node System, Devices and Resources tabs: cosmetics at every width and them
   expect(w.problems).toEqual([]);
 });
 
+test('node Logs and Settings tabs: cosmetics at every width and theme (VM-706)', async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const node = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!;
+  const widths = phone ? [390] : [1280, 1920];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of widths) {
+      const tag = `vm706-${theme}${width === 1920 ? '-1920' : ''}`;
+      if (!phone) await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base()}/nodes/${node.id}/logs`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      // Logs: the dark terminal surface in both themes, local times, the cursor on the latest line.
+      const log = page.getByRole('log', { name: 'Node log' });
+      await expect(log.getByRole('listitem').first()).toBeVisible();
+      expect(await log.evaluate((e) => getComputedStyle(e).backgroundColor), `${tag}: log surface`).toBe(
+        'rgb(11, 13, 16)',
+      );
+      const times = await log.locator('time').allInnerTexts();
+      for (const t of times) expect(t, `${tag}: log time`).toMatch(/^(\d{1,2} [A-Z][a-z]{2} )?\d{2}:\d{2}:\d{2}$/);
+      await expect(log.locator('[data-log-cursor]')).toHaveCount(1);
+      await expect(log.getByRole('listitem').last().locator('[data-log-cursor]')).toHaveCount(1);
+      await check(page, w, info, `${tag}-logs`);
+
+      // Settings: 'Max terminals', named defaults in the Effective column, the index follows scrolling.
+      await page.goto(`${base()}/nodes/${node.id}/settings`);
+      await settle(page);
+      const card = page.getByTestId('node-settings');
+      await expect(card.getByText('Max terminals', { exact: true })).toBeVisible();
+      await expect(card.getByText('Max terminal terminals')).toHaveCount(0);
+      const dev = card.locator('[data-key="max_runs_per_mode.dev"]');
+      await expect(dev.locator('span.font-mono').first()).toHaveText('no limit');
+      const index = card.getByRole('navigation', { name: 'Settings sections' });
+      await expect(index.getByRole('button', { name: 'Capacity & reserve' })).toHaveAttribute('aria-current', 'page');
+      await check(page, w, info, `${tag}-settings`);
+      // Scroll (not click) to Runtime & isolation: the index marks it.
+      await card
+        .getByRole('region', { name: 'Runtime & isolation' })
+        .evaluate((e) => e.scrollIntoView({ block: 'start' }));
+      await expect(index.getByRole('button', { name: 'Runtime & isolation' })).toHaveAttribute('aria-current', 'page');
+      await expect(index.getByRole('button', { name: 'Capacity & reserve' })).not.toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      await check(page, w, info, `${tag}-settings-scrolled`);
+    }
+  }
+  expect(w.problems).toEqual([]);
+});
+
 async function idleNodeGet(r: Route): Promise<void> {
   const res = await r.fetch();
   const n = (await res.json()) as { runs_resources?: Record<string, unknown> };

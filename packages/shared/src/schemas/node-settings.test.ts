@@ -142,6 +142,9 @@ describe('node settings catalog (task VM-134)', () => {
     expect(formatNodeSetting(nodeSettingMeta('runs.memory_high_pct')!, 95)).toBe('95%');
     expect(formatNodeSetting(nodeSettingMeta('runtime.gpus')!, false)).toBe('no');
     expect(formatNodeSetting(nodeSettingMeta('runtime.dns')!, [])).toBe('none');
+    // A named default reads as itself, not '—' (VM-706).
+    expect(formatNodeSetting(nodeSettingMeta('max_runs_per_mode.dev')!, null)).toBe('no limit');
+    expect(nodeSettingMeta('max_runs_per_mode.terminal')!.label).toBe('Max terminals');
     expect(nodeSettingDefaultText(nodeSettingMeta('reserve.memory_mb')!)).toContain('10 % of RAM');
   });
 
