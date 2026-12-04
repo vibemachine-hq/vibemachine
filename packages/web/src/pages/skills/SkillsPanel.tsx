@@ -136,7 +136,8 @@ export function SkillsPanel({
               {filter === 'custom' ? 'Create one with New skill.' : 'Override a built-in to change it for this scope.'}
             </EmptyState>
           ) : (
-            <ul className="flex flex-col gap-1 max-lg:max-h-[300px] max-lg:overflow-y-auto">
+            // The whole list on narrow screens, no inner scroller (VM-422: 5 of 11 rows showed, with no cue).
+            <ul className="flex flex-col gap-1">
               {shown.map((s) => {
                 const kind = skillKind(s);
                 const modes = SKILL_MODES.filter((m) => enabled[m].includes(s.name));

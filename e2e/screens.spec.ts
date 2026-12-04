@@ -9836,6 +9836,68 @@ test('environment card shows the health checks; the edit dialog edits node check
   expect(w.problems).toEqual([]);
 });
 
+test('settings small bugs: Check for updates says why it is off, phone Skills list scrolls with the page, MCP drawer (VM-422)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  let noNode = true;
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    await r.fulfill({ response: res, json: noNode ? { ...body, items: [] } : body });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    // Tools: with no ready node the disabled button names the reason, beside it and on hover.
+    noNode = true;
+    await page.goto(`${base()}/settings?section=tools`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const update = page.getByRole('button', { name: 'Check for updates' });
+    await expect(update).toBeDisabled();
+    await expect(update).toHaveAttribute('title', /No node is ready/);
+    await expect(page.getByTestId('no-ready-node').filter({ visible: true })).toContainText('No node is ready');
+    await check(page, w, info, `vm422-tools-no-node-${theme}`);
+    noNode = false;
+
+    // Skills: the whole list, no inner scroller (phones stacked it above the editor in a 300 px box).
+    await page.goto(`${base()}/settings?section=skills`);
+    await settle(page);
+    const list = page.getByRole('region', { name: 'Skills' }).getByRole('list').first();
+    await expect(list.getByRole('listitem').first()).toBeVisible();
+    const box = await list.evaluate((el) => ({
+      overflow: getComputedStyle(el).overflowY,
+      scroll: el.scrollHeight,
+      client: el.clientHeight,
+    }));
+    expect(box.overflow, `${theme}: skills list overflow`).toBe('visible');
+    expect(box.scroll, `${theme}: skills list cut`).toBeLessThanOrEqual(box.client + 1);
+    if (phone) await check(page, w, info, `vm422-skills-phone-${theme}`);
+
+    // MCP: the drawer is a modal dialog; a built-in's locked selects look disabled next to an editable field.
+    await page.goto(`${base()}/settings?section=mcp`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Edit context7' }).first().click();
+    const drawer = page.getByRole('dialog', { name: 'MCP server context7' });
+    await expect(drawer).toHaveAttribute('aria-modal', 'true');
+    const editable = drawer.getByLabel('Description');
+    await expect(editable).toBeEnabled();
+    for (const label of ['Scope', 'Install kind']) {
+      const sel = drawer.getByLabel(label, { exact: true });
+      await expect(sel).toBeDisabled();
+      const [off, on] = await Promise.all([
+        sel.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color })),
+        editable.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fg: getComputedStyle(el).color })),
+      ]);
+      expect(off.bg, `${theme}: ${label} background like an editable field`).not.toBe(on.bg);
+      expect(off.fg, `${theme}: ${label} text like an editable field`).not.toBe(on.fg);
+    }
+    await check(page, w, info, `vm422-mcp-drawer-builtin-${theme}`);
+    await drawer.getByRole('button', { name: 'Close' }).click();
+  }
+});
+
 test('rename an MCP server in its drawer and a skill through its SKILL.md name (VM-104)', async ({ page }, info) => {
   const w = watch(page);
   const tag = info.project.name === 'phone' ? 'p' : 'd';
@@ -9864,7 +9926,7 @@ test('rename an MCP server in its drawer and a skill through its SKILL.md name (
     .getByRole('button', { name: `Edit docs-${tag}` })
     .first()
     .click();
-  const drawer = page.getByRole('complementary', { name: `MCP server docs-${tag}` });
+  const drawer = page.getByRole('dialog', { name: `MCP server docs-${tag}` });
   await expect(drawer).toBeVisible();
   await drawer.getByLabel('Server name').fill(`docs-renamed-${tag}`);
   await expect(drawer.getByText(`Renaming: projects and modes that enable docs-${tag} follow`)).toBeVisible();
@@ -9876,7 +9938,7 @@ test('rename an MCP server in its drawer and a skill through its SKILL.md name (
   expect((await api<{ name: string }>(page, `/mcp/docs-${tag}`)).name).toBe(`docs-renamed-${tag}`);
   // A built-in's name is locked.
   await page.getByRole('button', { name: 'Edit context7' }).first().click();
-  const builtin = page.getByRole('complementary', { name: 'MCP server context7' });
+  const builtin = page.getByRole('dialog', { name: 'MCP server context7' });
   await expect(builtin.getByLabel('Server name')).toBeDisabled();
   await expect(builtin.getByText('Built-in servers keep their name.')).toBeVisible();
   await builtin.getByRole('button', { name: 'Close' }).click();

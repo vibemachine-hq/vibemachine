@@ -34,10 +34,11 @@ import {
   type PendingSecret,
 } from './model.js';
 
+/** Disabled fields (built-in servers) get a muted surface and text: opacity alone looked editable in dark (VM-422). */
 const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 disabled:opacity-60 max-md:h-11';
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx placeholder:text-tx3 disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3 disabled:opacity-70 max-md:h-11';
 const area =
-  'w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3 disabled:opacity-60';
+  'w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 font-mono text-[12px] text-tx placeholder:text-tx3 disabled:cursor-not-allowed disabled:bg-s2 disabled:text-tx3 disabled:opacity-70';
 
 function Labeled({
   label,
@@ -150,6 +151,8 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   return (
     <aside
       data-edit-scope
+      role="dialog"
+      aria-modal="true"
       aria-label={creating ? 'Add MCP server' : `MCP server ${server.name}`}
       className="fixed inset-y-0 right-0 z-40 flex w-[420px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
     >

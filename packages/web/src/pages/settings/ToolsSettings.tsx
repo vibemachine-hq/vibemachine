@@ -13,6 +13,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { NODES_KEYS } from '../NodesPage.js';
+import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
@@ -51,6 +52,8 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
   });
   const ready = (nodes.data ?? []).filter((n) => n.status === 'ready');
+  // VM-422: the disabled Check for updates says why (only once the node list is known: no flash while it loads).
+  const noNode = !!nodes.data && ready.length === 0;
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
   const [checked, setChecked] = useState<string | null>(null);
@@ -112,7 +115,11 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
               </Chip>
             ))}
           </div>
-          <Button disabled={ready.length === 0 || check.isPending} onClick={() => check.mutate()}>
+          <Button
+            disabled={ready.length === 0 || check.isPending}
+            title={noNode ? 'No node is ready: updates are checked on a node.' : undefined}
+            onClick={() => check.mutate()}
+          >
             Check for updates
           </Button>
           <Button onClick={() => setAdding(true)}>
@@ -120,6 +127,11 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
             Custom (nix)
           </Button>
         </div>
+        {noNode ? (
+          <div className="border-b border-bd px-4 py-2">
+            <NoReadyNode>No node is ready: Check for updates asks each ready node for its tool versions.</NoReadyNode>
+          </div>
+        ) : null}
         {checked || check.error ? (
           <p className={`border-b border-bd px-4 py-2 text-[12px] ${check.error ? 'text-red' : 'text-tx2'}`}>
             {check.error ? errorMessage(check.error) : checked}
