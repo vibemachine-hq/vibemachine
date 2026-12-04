@@ -13076,3 +13076,25 @@ test('accounts: a provider window at 100 % shows limited until its reset, not th
   await expect(page.getByText(`until ${day} ${time}`).filter({ visible: true }).first()).toBeVisible();
   await check(page, w, info, 'accounts-limited-provider-window');
 });
+
+test('accounts: switch an account off and on — dimmed row and a disabled chip (VM-739)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/accounts`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const sw = page.getByRole('switch', { name: 'claude-max on' }).filter({ visible: true });
+    await sw.click();
+    const off = page.getByRole('switch', { name: 'claude-max off' }).filter({ visible: true });
+    await expect(off).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByText('disabled', { exact: true }).filter({ visible: true })).toHaveCount(1);
+    await check(page, w, info, `accounts-disabled-${theme}`);
+    // The master stored it: a reload keeps it off; switching on again restores the row.
+    await page.reload();
+    await settle(page);
+    await page.getByRole('switch', { name: 'claude-max off' }).filter({ visible: true }).click();
+    await expect(page.getByRole('switch', { name: 'claude-max on' }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText('disabled', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  }
+});
