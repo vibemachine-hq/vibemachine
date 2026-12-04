@@ -1111,10 +1111,12 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-drain' });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       const container = startNode('drain', { token: created.body.secret, ca: created.body.ca_fingerprint! });
+      // A joined node's row is `ready` before its hello: wait for its first heartbeat (= connected), or uncordon finds
+      // it offline and leaves it `unreachable` (VM-557) — what the full suite hit under load (VM-685).
       const node = await until(
         async () =>
-          (await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items.find(
-            (n) => n.name === 'it-drain' && n.status === 'ready',
+          (await api<{ items: (NodeRow & { last_heartbeat: unknown })[] }>('GET', '/nodes')).body.items.find(
+            (n) => n.name === 'it-drain' && n.status === 'ready' && n.last_heartbeat,
           ),
         () => logs(container),
       );
