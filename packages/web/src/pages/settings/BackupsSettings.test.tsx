@@ -70,7 +70,7 @@ describe('Settings › Updates & backups (VM-579)', () => {
     });
     expect(html).not.toContain('coming soon');
     expect(html).toContain('Back up now');
-    expect(html).toContain('owner only');
+    expect(html).toContain('owner-only');
     expect(html).toContain('Every 24 h into /data/backups, the newest 7 kept.');
     expect(html).toContain('vibem-backup-20261203T130000Z');
     expect(html).toContain('52 MB');

@@ -16,6 +16,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { sizeText } from './NodeImagesCard.js';
+import { CARD_NOTE } from './NodeImagesCard.js';
 
 export const REGISTRY_USAGE_KEY = ['registry', 'usage'] as const;
 /** Rows shown before "Show all". */
@@ -152,10 +153,11 @@ export function RegistryUsageCard() {
           ))}
         </div>
       ) : !u.configured ? (
-        <Note>
-          {`No usable registry: ${(u.message ?? u.reason ?? '').replace(/\.?$/, '.')}`} Project images are stored and
-          cleaned up once a registry is set above; until then every node keeps the images it builds.
-        </Note>
+        // The reason is spelled out once, at the registry settings above (VM-732).
+        <p className={CARD_NOTE} title={u.message ?? u.reason ?? undefined}>
+          Needs a usable registry (see Container registry above). Project images are stored and cleaned up once there is
+          one; until then every node keeps the images it builds.
+        </p>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-4 py-2 text-[12px]">

@@ -3991,7 +3991,7 @@ test('settings registry: Node images card — not configured, every state, Build
   try {
     await page.goto(`${base()}/settings?section=registry`);
     await settle(page);
-    await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+    await expect(card.getByText(/Needs a usable registry \(see Container registry above\)/)).toBeVisible();
     await card.scrollIntoViewIfNeeded();
     await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-none-card.png') });
   } finally {
@@ -4165,7 +4165,7 @@ test('settings registry: Usage and cleanup — usage per project, last cleanup, 
   try {
     await page.goto(`${base()}/settings?section=registry`);
     await settle(page);
-    await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+    await expect(card.getByText(/Needs a usable registry \(see Container registry above\)/)).toBeVisible();
     await card.scrollIntoViewIfNeeded();
     await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-usage-none-card.png') });
   } finally {

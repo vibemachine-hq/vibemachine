@@ -141,9 +141,9 @@ describe('NodeImagesCard (task VM-279)', () => {
       },
       [],
     );
-    expect(html).toContain(
-      'No usable registry: no container registry is configured (kind none): every node keeps its own images. Node',
-    );
+    // One short line; the reason itself is at the registry settings above (VM-732).
+    expect(html).toContain('Needs a usable registry (see Container registry above). Node images are stored');
+    expect(html).toContain('title="no container registry is configured (kind none): every node keeps its own images"');
     expect(html).not.toContain('<table');
   });
 

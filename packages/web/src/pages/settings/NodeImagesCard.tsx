@@ -222,19 +222,22 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
         )}
       </p>
       {noRunImage ? (
-        <Note>{`${capital(d?.message ?? errorMessage(q.error))}. Nodes then run their own run image.`}</Note>
+        <p
+          className={CARD_NOTE}
+        >{`${capital(d?.message ?? errorMessage(q.error))}. Nodes then run their own run image.`}</p>
       ) : q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !d ? (
         <Note>Loading…</Note>
       ) : !d.configured ? (
-        <Note>
-          {`No usable registry: ${(d.message ?? '').replace(/\.?$/, '.')} ${
+        // The reason is spelled out once, at the registry settings above (VM-732); here only what it means.
+        <p className={CARD_NOTE} title={d.message ?? undefined}>
+          {`Needs a usable registry (see Container registry above). ${
             run
-              ? 'Run images are stored once a registry is set above; until then each node runs its own.'
-              : 'Node images are stored once a registry is set above; until then machines that join build their image themselves.'
+              ? 'Run images are stored once there is one; until then each node runs its own.'
+              : 'Node images are stored once there is one; until then machines that join build their image themselves.'
           }`}
-        </Note>
+        </p>
       ) : (
         <>
           <table className="w-full table-fixed text-[13px] max-md:hidden">
@@ -317,3 +320,6 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
 }
 
 const capital = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s).replace(/\.$/, '');
+
+/** A note in the card's own 12 px body size (VM-732: 13 px notes under 12 px descriptions). */
+export const CARD_NOTE = 'px-4 py-3 text-[12px] text-tx2';

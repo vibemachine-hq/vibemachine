@@ -161,7 +161,7 @@ function ProvidersCard() {
                       </span>
                     ) : null}
                   </span>
-                  <span className="min-w-0 text-tx2 max-md:hidden">{PROVIDER_KIND[g.kind] ?? g.kind}</span>
+                  <span className="whitespace-nowrap text-tx2 max-md:hidden">{PROVIDER_KIND[g.kind] ?? g.kind}</span>
                   <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={g.url ?? undefined}>
                     {/* Phone: the Projects column is hidden, so the count joins the kind (VM-421). */}
                     <span className="md:hidden">{`${PROVIDER_KIND[g.kind] ?? g.kind} · ${g.projects} project${g.projects === 1 ? '' : 's'}${g.url ? ' · ' : ''}`}</span>
@@ -300,7 +300,9 @@ export function ownedSecret(entry: GitProviderEntry, secrets: readonly Secret[] 
 
 /** Columns of the provider list: name, kind, URL (truncates), projects, actions; phone: name, URL and actions stacked. */
 const PROVIDER_GRID =
-  'grid items-center gap-x-3 gap-y-1 grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,2fr)_56px_184px] max-md:grid-cols-1';
+  // Kind wide enough for its longest label on one line, the name before the URL (VM-732: 'None (remotes only)' wrapped
+  // to three lines while the URL had room).
+  'grid items-center gap-x-3 gap-y-1 grid-cols-[minmax(0,1.6fr)_136px_minmax(0,1.6fr)_56px_184px] max-md:grid-cols-1';
 
 const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const RESERVED_PROVIDER_NAMES: readonly string[] = ['none', 'builtin', 'gitea'];
@@ -600,7 +602,8 @@ function TestRemote() {
               ))}
           </select>
         </label>
-        <Button type="submit" kind="primary" disabled={!remote.trim() || ssh || test.isPending}>
+        {/* Secondary: '+ Provider' is the page's one primary action (VM-732). */}
+        <Button type="submit" disabled={!remote.trim() || ssh || test.isPending}>
           <PlugZap size={14} aria-hidden="true" />
           {test.isPending ? 'Testing…' : 'Test connection'}
         </Button>

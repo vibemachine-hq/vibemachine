@@ -151,6 +151,13 @@ function ChangePassword() {
   );
 }
 
+/** This device first, then the most recently active (VM-732: sessions active "just now" sorted arbitrarily). */
+export function sessionOrder<T extends { current?: boolean; last_seen_at: string }>(list: readonly T[]): T[] {
+  return [...list].sort(
+    (a, b) => Number(b.current === true) - Number(a.current === true) || b.last_seen_at.localeCompare(a.last_seen_at),
+  );
+}
+
 function Sessions() {
   const qc = useQueryClient();
   const q = useQuery({
@@ -163,7 +170,7 @@ function Sessions() {
     onSuccess: refresh,
   });
   const others = useMutation({ mutationFn: () => api.ops.signOutOtherSessions({}), onSuccess: refresh });
-  const list = q.data ?? [];
+  const list = sessionOrder(q.data ?? []);
   const otherCount = list.filter((s) => !s.current).length;
   return (
     <Card>
@@ -233,7 +240,10 @@ function Sessions() {
                   })}
                 </td>
                 <td className="px-4 py-2 text-right max-md:ml-auto max-md:p-0">
-                  {s.current ? null : (
+                  {s.current ? (
+                    // Reserves the Sign out button's height: every row is as tall as the others (VM-732).
+                    <span aria-hidden="true" className="inline-block h-8 align-middle max-md:h-11" />
+                  ) : (
                     <Button
                       label={`Sign out ${deviceOf(s.user_agent)} (${s.ip ?? 'unknown IP'})`}
                       disabled={one.isPending}
