@@ -2605,7 +2605,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   master looks for a "Needs you" / "Needs the owner" / "Needs the controller" section in the run's own summary and in
   handoffs it wrote, and when the run filed no inbox item (question, decision, approval, blocked, owner task) and no
   request task, it files that section as one `owner_task` inbox item linked to the run and its tasks (scripted, no
-  model call; VM-245). Chats and controllers talk to the owner directly and are not checked. For anything else a run
+  model call; VM-245). An empty section ("nothing", "none", "n/a", also with a remark: "nothing — all good") files
+  nothing, and lines inside fenced code blocks never start a section (VM-251). Chats and controllers talk to the owner directly and are not checked. For anything else a run
   cannot do itself (cancel, merge or reprioritise others' tasks, settings) and every "needs you" point it files a
   **controller request** (VM-244, `vibem controller request "<what>" -d "<why>"`, `POST /runs/:id/controller-request`,
   MCP `request_controller`): a `question` item of the project (Done / Declined, never auto-resolved, linked to the run

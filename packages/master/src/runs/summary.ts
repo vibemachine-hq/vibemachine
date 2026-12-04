@@ -45,18 +45,58 @@ const ASKING_TYPES = new Set(['question', 'decision', 'approval', 'blocked', 'ow
 const NEEDS_YOU =
   /^[ \t]*(?:#{1,6}[ \t]*|[-*][ \t]+)?(?:\*\*|__)?needs?[ \t]+(?:you|the[ \t]+owner|owner(?:[ \t]+action)?|the[ \t]+controller)\b/im;
 
+/** A fence line of a Markdown code block: its marker (``` or ~~~, 3 or more) or null. */
+const fenceOf = (line: string): string | null => /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
+/** Whether a line closes the block opened by `open`: the same character, at least as long, nothing after it. */
+const closes = (open: string, line: string): boolean => {
+  const f = fenceOf(line);
+  return !!f && f[0] === open[0] && f.length >= open.length && line.trim() === f;
+};
+
+/**
+ * An empty "Needs you" body (tasks VM-245, VM-251): "nothing", "none", "n/a", "no", optionally qualified ("nothing
+ * new", "none right now") and followed by a remark after a separator ("nothing — all good", "None (all green)"),
+ * unless the remark carries a request after all ("nothing, but approve the deploy").
+ */
+const EMPTY_BODY =
+  /^(?:nothing|none|n\/a|no)(?:[ \t]+(?:new|urgent|pending|open|yet|today|now|right[ \t]+now|for[ \t]+now|at[ \t]+the[ \t]+moment|this[ \t]+run|from[ \t]+you|for[ \t]+you|needed|required))*(?:[ \t]*(?:[.,;:!—–(]|[ \t]-[ \t])(.*))?$/i;
+
+function emptyBody(firstLine: string): boolean {
+  const m = EMPTY_BODY.exec(firstLine.replace(/[.*_]+$/g, '').trim());
+  return !!m && !/\b(?:but|except|however|unless|though|although|please)\b/i.test(m[1] ?? '');
+}
+
 /**
  * The "Needs you" section of a text (task VM-245): from its line to the next heading (or bold label at a line start)
- * or the end, at most 2000 characters; null when there is none or it is empty ("Needs you: nothing").
+ * or the end, at most 2000 characters; null when there is none or it is empty ("Needs you: nothing — all good").
+ * Lines inside fenced code blocks never start a section (quoted examples, logs; task VM-251); a fenced block inside the
+ * section belongs to it, headings in it do not end it.
  */
 export function needsYouSection(text: string): string | null {
-  const m = NEEDS_YOU.exec(text);
-  if (!m) return null;
-  const rest = text.slice(m.index);
-  const lines = rest.split('\n');
-  const out = [lines[0]!];
-  for (const l of lines.slice(1)) {
-    if (/^[ \t]*#{1,6}[ \t]/.test(l) || /^[ \t]*(?:\*\*|__)[^*_]+(?:\*\*|__)[ \t]*:?[ \t]*$/.test(l)) break;
+  const lines = text.split('\n');
+  let fence: string | null = null;
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (fence) {
+      if (closes(fence, lines[i]!)) fence = null;
+      continue;
+    }
+    fence = fenceOf(lines[i]!);
+    if (fence) continue;
+    if (NEEDS_YOU.test(lines[i]!)) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  const out = [lines[start]!];
+  fence = null;
+  for (const l of lines.slice(start + 1)) {
+    if (fence) {
+      if (closes(fence, l)) fence = null;
+    } else if (fenceOf(l)) {
+      fence = fenceOf(l);
+    } else if (/^[ \t]*#{1,6}[ \t]/.test(l) || /^[ \t]*(?:\*\*|__)[^*_]+(?:\*\*|__)[ \t]*:?[ \t]*$/.test(l)) break;
     out.push(l);
   }
   const section = out.join('\n').trim().slice(0, 2000);
@@ -64,16 +104,7 @@ export function needsYouSection(text: string): string | null {
     .replace(NEEDS_YOU, '')
     .replace(/^[\s:*_—–-]+/, '')
     .trim();
-  if (
-    !body ||
-    /^(?:nothing|none|n\/a|no(?:thing)?\.?)$/i.test(
-      body
-        .split('\n')[0]!
-        .replace(/[.*_]+$/g, '')
-        .trim(),
-    )
-  )
-    return null;
+  if (!body || emptyBody(body.split('\n')[0]!)) return null;
   return section;
 }
 

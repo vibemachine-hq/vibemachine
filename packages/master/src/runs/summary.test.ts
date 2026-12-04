@@ -344,6 +344,34 @@ describe('post-run "Needs you" check (task VM-245)', () => {
     expect(needsYouSection('The parser needs your input files.')).toBeNull();
   });
 
+  it('"nothing — all good" is none, a fenced example never starts a section (task VM-251)', async () => {
+    const { needsYouSection } = await import('./summary.js');
+    for (const empty of [
+      'Needs you: nothing — all good',
+      'Needs you: Nothing - all green.',
+      'Needs you: none (all done)',
+      '**Needs you:** nothing new.',
+      '## Needs you\nNothing right now; the queue is empty.\n',
+      'Needs you: n/a, see the handoff',
+      'Needs you: —',
+    ])
+      expect(needsYouSection(empty), empty).toBeNull();
+    expect(needsYouSection('Needs you: nothing, but approve the deploy')).toBe(
+      'Needs you: nothing, but approve the deploy',
+    );
+    expect(needsYouSection('Needs you: nothing works without the key: rotate it')).toBe(
+      'Needs you: nothing works without the key: rotate it',
+    );
+    expect(needsYouSection('Done.\n\n```\nNeeds you: x\n```\n')).toBeNull();
+    expect(needsYouSection('Example:\n~~~~md\n## Needs the owner\n- a\n~~~~\nNext: b')).toBeNull();
+    // After a fenced block the real section is still found, and a block inside it belongs to it.
+    expect(
+      needsYouSection(
+        '```\nNeeds you: x\n```\n\n## Needs you\nRun this on the Pi:\n```sh\n# as root\nreboot\n```\n## Next\nc',
+      ),
+    ).toBe('## Needs you\nRun this on the Pi:\n```sh\n# as root\nreboot\n```');
+  });
+
   it('files one owner_task item from the summary or the run’s own handoff when the run asked nothing; else none', () => {
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const s = new RunSummaries({ repos: mdb.repos, memory: new MemoryService({ db: mdb, events }), tasks, events });
