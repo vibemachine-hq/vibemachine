@@ -439,7 +439,9 @@ describe('system health items (VM-145)', () => {
   it('cosmetics (VM-624): urgent rows keep their option line on desktop; Got it is secondary', () => {
     const html = render('/inbox', [question]);
     // The option line (hidden on phones, where the quick buttons replace it) and the phone buttons.
-    expect(html).toMatch(/data-testid="option-line" class="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-\[12px\] text-tx2 max-md:hidden"/);
+    expect(html).toMatch(
+      /data-testid="option-line" class="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-\[12px\] text-tx2 max-md:hidden"/,
+    );
     expect(html.match(/PostgreSQL/g)!.length).toBeGreaterThanOrEqual(2);
     const health = item({ id: '01JITEM000000000000000000K', type: 'health', status: 'open', dedup_key: 'guard:R9' });
     const got = /<button[^>]*>(?:<svg[\s\S]*?<\/svg>)? ?(?:<!-- -->)?Got it<\/button>/.exec(render('/inbox', [health]));
