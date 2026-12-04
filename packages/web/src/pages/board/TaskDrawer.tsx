@@ -15,7 +15,7 @@ import {
   type TaskAction,
 } from '@vibem/shared';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
@@ -24,8 +24,9 @@ import { ago, fullTime } from '../../ui/format.js';
 import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
-import { Button, Dialog, Field, Tag } from '../controls.js';
+import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { LaneBadge, LaneContext } from './Lanes.js';
 import { StartRunAction } from './StartRun.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
 import {
@@ -150,6 +151,19 @@ export function TaskDrawer({
   );
 }
 
+/**
+ * One drawer field: label and value side by side at every width (VM-424, DESIGN §4 `TaskDrawer` fields grid) — the
+ * shared `Field` stacks them on phones, which pushed the description ~520 px down.
+ */
+function DrawerField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[104px_minmax(0,1fr)] items-start gap-2 py-0.5 text-[13px] leading-6">
+      <span className="text-tx3">{label}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
 function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
     <section className="border-t border-bd px-4 py-3">
@@ -189,6 +203,9 @@ function DrawerBody({
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
   const closed = task.status === 'done' || task.status === 'verified';
   const taskRuns = useTaskRuns(task.id);
+  const laneOf = useContext(LaneContext);
+  const lane = laneOf.get(task.id);
+  const lanesOn = laneOf.size > 0;
   return (
     <>
       <div className="px-4 py-3">
@@ -209,19 +226,27 @@ function DrawerBody({
         <PauseAfter projectId={project.id} target={{ kind: 'task', id: task.id, key: task.key, status: task.status }} />
       </div>
       <Section title="Fields">
-        <Field label="Type">{task.type}</Field>
-        <Field label="Priority">
+        {lane || lanesOn ? (
+          <DrawerField label="Lane">
+            <span className="flex min-w-0 items-center gap-1.5" data-testid="task-lane">
+              <LaneBadge lane={lane ?? null} />
+              {lane ? <span className="min-w-0 truncate text-tx2">{lane.name}</span> : null}
+            </span>
+          </DrawerField>
+        ) : null}
+        <DrawerField label="Type">{task.type}</DrawerField>
+        <DrawerField label="Priority">
           <Pill tone={priorityTone(task.priority)} mono>
             {`P${task.priority}`}
           </Pill>
-        </Field>
-        <Field label="Source">
+        </DrawerField>
+        <DrawerField label="Source">
           <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
-        </Field>
-        <Field label="Mode">
+        </DrawerField>
+        <DrawerField label="Mode">
           <ModePill mode={task.mode} />
-        </Field>
-        <Field label="Milestone">
+        </DrawerField>
+        <DrawerField label="Milestone">
           {ms ? (
             <span className="break-words">
               <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
@@ -229,8 +254,8 @@ function DrawerBody({
           ) : (
             <span className="text-tx3">none</span>
           )}
-        </Field>
-        <Field label="Labels">
+        </DrawerField>
+        <DrawerField label="Labels">
           {task.labels.length ? (
             <span className="flex flex-wrap gap-1">
               {task.labels.map((l) => (
@@ -240,45 +265,45 @@ function DrawerBody({
           ) : (
             <span className="text-tx3">none</span>
           )}
-        </Field>
-        <Field label="Owner review">{task.owner_review ? 'required' : 'no'}</Field>
-        <Field label="Model override">
+        </DrawerField>
+        <DrawerField label="Owner review">{task.owner_review ? 'required' : 'no'}</DrawerField>
+        <DrawerField label="Model override">
           <ModelOverrideField task={task} />
-        </Field>
-        <Field label="Attempts">
+        </DrawerField>
+        <DrawerField label="Attempts">
           <span className="font-mono">{`${task.attempts} / ${task.max_attempts}`}</span>
-        </Field>
+        </DrawerField>
         {parent || task.parent_id ? (
-          <Field label="Parent">
+          <DrawerField label="Parent">
             {parent ? <TaskLink t={parent} onOpen={onOpen} /> : <span className="font-mono">{task.parent_id}</span>}
-          </Field>
+          </DrawerField>
         ) : null}
         {asking || task.for_task_id ? (
-          <Field label="Filed for">
+          <DrawerField label="Filed for">
             {asking ? <TaskLink t={asking} onOpen={onOpen} /> : <span className="font-mono">{task.for_task_id}</span>}
-          </Field>
+          </DrawerField>
         ) : null}
         {filedFor.length ? (
-          <Field label="Research">
+          <DrawerField label="Research">
             <span className="flex flex-col gap-1" data-testid="task-filed-for">
               {filedFor.map((t) => (
                 <TaskLink key={t.id} t={t} onOpen={onOpen} />
               ))}
             </span>
-          </Field>
+          </DrawerField>
         ) : null}
-        {task.allow_tasks ? <Field label="Files tasks">yes, as backlog</Field> : null}
+        {task.allow_tasks ? <DrawerField label="Files tasks">yes, as backlog</DrawerField> : null}
         {task.waiting_on ? (
-          <Field label="Waiting on">
+          <DrawerField label="Waiting on">
             <span className="font-mono text-[12px] break-all">{byId.get(task.waiting_on)?.key ?? task.waiting_on}</span>
-          </Field>
+          </DrawerField>
         ) : null}
-        <Field label="Created">
+        <DrawerField label="Created">
           <span title={fullTime(task.created_at)}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
-        </Field>
-        <Field label="Updated">{ago(task.updated_at)}</Field>
-        {task.started_at ? <Field label="Started">{ago(task.started_at)}</Field> : null}
-        {task.done_at ? <Field label="Done">{ago(task.done_at)}</Field> : null}
+        </DrawerField>
+        <DrawerField label="Updated">{ago(task.updated_at)}</DrawerField>
+        {task.started_at ? <DrawerField label="Started">{ago(task.started_at)}</DrawerField> : null}
+        {task.done_at ? <DrawerField label="Done">{ago(task.done_at)}</DrawerField> : null}
       </Section>
       <Section title="Description">
         {task.description.trim() ? (

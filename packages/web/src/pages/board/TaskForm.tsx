@@ -9,7 +9,7 @@ import type { MilestoneView, Project, Task } from '@vibem/shared';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, errorMessage } from '../../lib/api.js';
-import { Segmented } from '../controls.js';
+import { Button, Segmented } from '../controls.js';
 import {
   boardKey,
   createTask,
@@ -331,20 +331,11 @@ export function TaskFormDialog({
           ) : null}
         </div>
         <footer className="mt-auto flex justify-end gap-2 border-t border-bd px-5 py-3 max-md:px-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-9 rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2 max-md:h-11 max-md:flex-1"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={save.isPending}
-            className="h-9 rounded-md bg-ac px-4 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11 max-md:flex-1"
-          >
+          {/* The shared Button styles (VM-424): the same Cancel / primary pair as every other dialog. */}
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" type="submit" disabled={save.isPending}>
             {save.isPending ? 'Saving…' : base.task ? 'Save' : 'Create task'}
-          </button>
+          </Button>
         </footer>
       </form>
     </div>

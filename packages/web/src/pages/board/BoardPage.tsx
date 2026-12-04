@@ -306,18 +306,22 @@ export function BoardPage({ project }: { project: Project }) {
                   </EmptyState>
                 ) : view === 'lanes' ? (
                   <>
-                    <SwimlaneBoard
-                      lanes={openLanes}
-                      tasks={shown}
-                      runs={runs.data ?? []}
-                      onOpen={(t) => set('task', t.key)}
-                      only={params.get('lane')}
-                      allHref={(() => {
-                        const p = new URLSearchParams(params);
-                        p.delete('lane');
-                        return `?${p.toString()}`;
-                      })()}
-                    />
+                    {shown.length === 0 ? (
+                      <EmptyState title="No task matches">Try other filters.</EmptyState>
+                    ) : (
+                      <SwimlaneBoard
+                        lanes={openLanes}
+                        tasks={shown}
+                        runs={runs.data ?? []}
+                        onOpen={(t) => set('task', t.key)}
+                        only={params.get('lane')}
+                        allHref={(() => {
+                          const p = new URLSearchParams(params);
+                          p.delete('lane');
+                          return `?${p.toString()}`;
+                        })()}
+                      />
+                    )}
                     <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
                   </>
                 ) : view === 'kanban' ? (
@@ -433,6 +437,7 @@ function Toolbar({
     filter.stuck,
     filter.showCancelled,
   ].filter(Boolean).length;
+  const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -451,18 +456,21 @@ function Toolbar({
             placeholder="Search key, title, text"
             value={filter.q}
             onChange={(e) => set('q', e.target.value)}
-            className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10"
+            className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
           />
+          {/* Phones: the count sits inside the search row, so the first row (views, Filters, + Task) never wraps
+              (VM-424: with three views "+ Task" fell onto a row of its own). */}
+          <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
+            {countText}
+          </span>
         </label>
-        <span className="text-[12px] text-tx3">
-          {count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`}
-        </span>
+        <span className="text-[12px] text-tx3 max-md:sr-only">{countText}</span>
         <button
           type="button"
           aria-expanded={filtersOpen}
           aria-controls="board-filters"
           onClick={() => setFiltersOpen(!filtersOpen)}
-          className={`ml-auto inline-flex h-10 items-center gap-1.5 rounded-md border px-2.5 text-[12px] md:hidden ${
+          className={`ml-auto inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] md:hidden ${
             active ? 'border-ac text-tx' : 'border-bd text-tx2'
           }`}
         >
@@ -473,7 +481,7 @@ function Toolbar({
         <button
           type="button"
           onClick={onNew}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:h-10 md:ml-auto"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:h-10 md:ml-auto"
         >
           <Plus size={14} aria-hidden="true" /> Task
         </button>
@@ -506,19 +514,22 @@ function Toolbar({
             </option>
           ))}
         </select>
-        <select
-          aria-label="Label"
-          value={filter.label ?? ''}
-          onChange={(e) => set('label', e.target.value)}
-          className={select}
-        >
-          <option value="">All labels</option>
-          {labels.map((l) => (
-            <option key={l} value={l}>
-              {l}
-            </option>
-          ))}
-        </select>
+        {/* No task carries a label: a select with nothing to pick is hidden (VM-424); a label from the URL keeps it. */}
+        {labels.length || filter.label ? (
+          <select
+            aria-label="Label"
+            value={filter.label ?? ''}
+            onChange={(e) => set('label', e.target.value)}
+            className={select}
+          >
+            <option value="">All labels</option>
+            {[...new Set([...labels, ...(filter.label ? [filter.label] : [])])].map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        ) : null}
         <select
           aria-label="Mode"
           value={filter.mode ?? ''}
@@ -669,8 +680,11 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
               {`Expand ${prefs.collapsed.length} collapsed column${prefs.collapsed.length === 1 ? '' : 's'}`}
             </button>
           ) : null}
-          <p className="text-[12px] text-tx3">
-            Move a focused card with Alt+←/→ (next column) and Alt+↑ (backlog → ready), or with its ⋮ menu.
+          {/* Touch screens have no Alt key (VM-424): phones name the touch moves of DESIGN §5 Board instead. */}
+          <p className="text-[12px] text-tx3" data-testid="board-move-hint">
+            {isPhone
+              ? 'Move a card: hold it, then drag it onto a column tab above the board, or use its ⋮ menu.'
+              : 'Move a focused card with Alt+←/→ (next column) and Alt+↑ (backlog → ready), or with its ⋮ menu.'}
           </p>
         </div>
       ) : null}
@@ -1181,6 +1195,9 @@ export function TaskCard({
               {f.label}
             </Pill>
           ))
+        ) : lane ? (
+          // With a lane badge the head row has no room for the tag (VM-424: it was cut to 'o…'); it moves to the meta.
+          <span className="ml-auto" />
         ) : (
           <span className="ml-auto min-w-0 truncate">
             <Tag>{sourceLabel(task.source, projectName)}</Tag>
@@ -1204,6 +1221,7 @@ export function TaskCard({
       {!compact ? (
         <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
           {live ? <LiveMark live={live} /> : null}
+          {lane ? <span data-testid="card-source">{sourceLabel(task.source, projectName)}</span> : null}
           {ms ? <span>{ms}</span> : null}
           {task.mode !== 'any' ? <span>{task.mode}</span> : null}
           {task.type !== 'feature' ? <span>{task.type}</span> : null}
@@ -1443,7 +1461,11 @@ function TaskList({
   projectName: (id: string) => string | undefined;
   onOpen: (t: Task) => void;
 }) {
-  const grid = 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_56px_minmax(0,140px)_80px] items-center gap-3';
+  // The milestone column only when a listed task has one (VM-424: a column of '—' said nothing).
+  const withMs = tasks.some((t) => t.milestone_id && msKey.has(t.milestone_id));
+  const grid = withMs
+    ? 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_76px_minmax(0,140px)_80px] items-center gap-3'
+    : 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_minmax(0,140px)_80px] items-center gap-3';
   const laneOf = useContext(LaneContext);
   const waits = useContext(OwnerWaits);
   const lives = useContext(LiveRuns);
@@ -1456,7 +1478,7 @@ function TaskList({
         <span>Title</span>
         <span>Status</span>
         <span>Prio</span>
-        <span>MS</span>
+        {withMs ? <span>Milestone</span> : null}
         <span>Source</span>
         <span className="text-right">Updated</span>
       </div>
@@ -1468,7 +1490,7 @@ function TaskList({
           const live = lives.get(t.id);
           return (
             <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
-              <div className="flex min-w-0 items-start hover:bg-s2">
+              <div className="flex min-w-0 items-center hover:bg-s2">
                 <button
                   type="button"
                   onClick={() => onOpen(t)}
@@ -1497,9 +1519,11 @@ function TaskList({
                       {`P${t.priority}`}
                     </Pill>
                   </span>
-                  <span className="font-mono text-[12px] text-tx3 max-lg:hidden">
-                    {(t.milestone_id && msKey.get(t.milestone_id)) || '—'}
-                  </span>
+                  {withMs ? (
+                    <span className="truncate font-mono text-[12px] text-tx3 max-lg:hidden">
+                      {(t.milestone_id && msKey.get(t.milestone_id)) || '—'}
+                    </span>
+                  ) : null}
                   <span className="min-w-0 truncate max-lg:hidden">
                     <Tag>{sourceLabel(t.source, projectName)}</Tag>
                   </span>
@@ -1507,7 +1531,7 @@ function TaskList({
                     {ago(t.updated_at)}
                   </span>
                 </button>
-                <span className="flex w-12 shrink-0 justify-center pt-2.5 max-md:pt-1.5">
+                <span className="flex w-12 shrink-0 justify-center">
                   <MoveMenu task={t} className="" />
                 </span>
               </div>
