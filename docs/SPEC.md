@@ -169,7 +169,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   adapter; a real container-root smoke is documented there.
   Implemented (task 466, the `host` runtime itself; selection/placement in task 467, `run_user`/`setup.sh` in 468):
   `HostRuntime` (`packages/node/src/host/runtime.ts`) starts `systemd-run --unit vibem-run-<id> --service-type=exec
-  --wait --pipe --expand-environment=no` (systemd would expand `$`/`%` in a prompt otherwise). The container path
+  --wait --pipe --expand-environment=no` (systemd would expand `$`/`%` in a prompt otherwise); systemd < 254 (Debian 12,
+  Ubuntu 22.04) has no such option, so there every `$` of the command line is escaped as `$$` instead (`%` is not
+  expanded in a transient unit's command line; `systemctl --version` read once, VM-714). The container path
   layout is kept: mounts are `BindPaths=`/`BindReadOnlyPaths=` in the unit's mount namespace, top-level targets
   missing on the host (`/vibem`, `/nix`) get a `TemporaryFileSystem=` first (only the empty top directory appears on
   the host), `files` are staged in the node state dir and bound read-only, `/tmp` is private, `HOME` is a tmpfs
