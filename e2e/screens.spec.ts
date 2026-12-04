@@ -11430,6 +11430,49 @@ test('design side mode: settings rows that save, the design prompt per project w
   await check(page, w, info, 'task-design-screenshots');
 });
 
+test('prompt builder cosmetics: provenance edge, block header, reflowed text, runtime pill, inputs on s1, merge label (VM-733)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/settings/prompts`);
+    await settle(page);
+    const blocks = page.getByRole('region', { name: /^Block / });
+    const first = page.locator('section[data-layer]').first();
+    await expect(first).toBeVisible();
+    expect(await first.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('3px');
+    await expect(first.locator('header')).toContainText(/^## \S+ · (default|global|project) · \d+ tokens/);
+    // Hard-wrapped source lines are joined: the protocol's first sentence is one line.
+    const protocol = page.locator('section[data-layer]', { hasText: '## protocol' }).locator('pre');
+    await expect(protocol).toContainText('a fresh session per run');
+    expect(await blocks.count()).toBeGreaterThan(0);
+    await expect(page.getByText('enforced by runtime').first()).toBeVisible();
+    // Inputs on --s1, not the page background.
+    const [bg, s1] = await page
+      .locator('textarea')
+      .first()
+      .evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = 'var(--s1)';
+        document.body.append(probe);
+        const v = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return [getComputedStyle(el).backgroundColor, v];
+      });
+    expect(bg).toBe(s1);
+    await check(page, w, info, `vm733-prompts-${theme}`);
+    // Merge: the long label stays on at most two lines; the select wraps below instead.
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'merge' }).click();
+    const label = page.getByText('Ask the owner about conflicts', { exact: true });
+    await expect(label).toBeVisible();
+    const box = await label.boundingBox();
+    expect(box!.height).toBeLessThanOrEqual(40);
+    await check(page, w, info, `vm733-prompts-merge-${theme}`);
+  }
+});
+
 test('prompt builder: merge runs take every pending branch — Merge tasks per run, plan-first steps (VM-327)', async ({
   page,
 }, info) => {

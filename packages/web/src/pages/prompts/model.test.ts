@@ -2,6 +2,8 @@ import { SCHEDULED_MODES, type HistoryEntry } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   BUILDER_MODES,
+  blockLayer,
+  reflow,
   OPTION_GROUPS,
   builderVersions,
   changeCount,
@@ -86,5 +88,47 @@ describe('builder modes (VM-262)', () => {
     for (const m of BUILDER_MODES) expect(OPTION_GROUPS[m].length).toBeGreaterThan(0);
     expect(OPTION_GROUPS.research.flatMap((g) => g.options.map((o) => o.key))).toEqual(['forbid']);
     expect(withValue({}, 'research', 'extra', 'Cite sources.')).toEqual({ research: { extra: 'Cite sources.' } });
+  });
+});
+
+describe('preview blocks (VM-733)', () => {
+  it('reflow joins hard-wrapped lines, keeps lists, headings, blank lines and code fences', () => {
+    const src = [
+      '# Development run',
+      'You run unattended inside VibeMachine: a fresh',
+      'session per run.',
+      '',
+      '## Protocol',
+      '- `vibem` talks to VibeMachine (credentials are set; `--json` for machine-readable',
+      '  output):',
+      '  - nested item',
+      '  continued',
+      '1. first',
+      '```',
+      'keep this',
+      'as is',
+      '```',
+    ].join('\n');
+    expect(reflow(src)).toBe(
+      [
+        '# Development run',
+        'You run unattended inside VibeMachine: a fresh session per run.',
+        '',
+        '## Protocol',
+        '- `vibem` talks to VibeMachine (credentials are set; `--json` for machine-readable output):',
+        '  - nested item continued',
+        '1. first',
+        '```',
+        'keep this',
+        'as is',
+        '```',
+      ].join('\n'),
+    );
+  });
+
+  it('blockLayer: project over global over default', () => {
+    expect(blockLayer([{ source: 'default' }])).toBe('default');
+    expect(blockLayer([{ source: 'default' }, { source: 'global' }])).toBe('global');
+    expect(blockLayer([{ source: 'global' }, { source: 'project' }])).toBe('project');
   });
 });

@@ -1374,7 +1374,7 @@ const EFFECT: Record<SettingMeta['effect'], string> = {
   restart: 'after a master restart',
 };
 
-const LAYER_TONE: Record<ConfigLayer, 'tx3' | 'blue' | 'yellow' | 'teal'> = {
+export const LAYER_TONE: Record<ConfigLayer, 'tx3' | 'blue' | 'yellow' | 'teal'> = {
   default: 'tx3',
   global: 'tx3',
   project: 'blue',

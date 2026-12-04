@@ -279,3 +279,38 @@ export function sourceOf(
   if (inSaved) return layer === 'project' ? 'global' : 'default';
   return explain.get(path) ?? 'default';
 }
+
+/**
+ * The preview's text with hard-wrapped lines joined (VM-733): prompt sources wrap at ~110 characters with indented
+ * continuations, which break twice in a narrow column. A line continues the one above unless either is blank, it
+ * starts a list item, heading, table row or code fence, or it is inside a code fence.
+ */
+export function reflow(text: string): string {
+  const out: string[] = [];
+  let fence = false;
+  const starts = (l: string) => /^(\s*([-*+]|\d+[.)])\s|#|\||```|>)/.test(l);
+  for (const line of text.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      fence = !fence;
+      out.push(line);
+      continue;
+    }
+    const prev = out.at(-1);
+    const joinable =
+      !fence &&
+      prev !== undefined &&
+      prev.trim() !== '' &&
+      line.trim() !== '' &&
+      !starts(line) &&
+      !/^\s*(#|```|\|)/.test(prev);
+    if (joinable) out[out.length - 1] = `${prev.trimEnd()} ${line.trim()}`;
+    else out.push(line);
+  }
+  return out.join('\n');
+}
+
+/** The layer a preview block comes from: the highest non-default source, else `default` (VM-733). */
+export function blockLayer(sources: readonly { source: string }[]): 'default' | 'global' | 'project' {
+  const s = new Set(sources.map((x) => x.source));
+  return s.has('project') ? 'project' : s.has('global') ? 'global' : 'default';
+}
