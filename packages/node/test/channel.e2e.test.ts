@@ -310,7 +310,7 @@ describe('node join and channel (task 30)', () => {
   it('marks silent nodes unreachable and back to ready on reconnect; re-joining replaces the node token', async () => {
     // Only Date is faked (and keeps running): the master's clock can jump past the unreachable limit (VM-744).
     vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
-    cleanups.push(() => vi.useRealTimers());
+    cleanups.push(() => void vi.useRealTimers());
     const t = await setup();
     const join = async (name: string) =>
       joinMaster({
