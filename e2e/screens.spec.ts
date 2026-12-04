@@ -249,6 +249,95 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
   }
 });
 
+test('settings cosmetics: MCP, Skills, Packages, Diagnostics (VM-735)', async ({ page }, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // MCP: the intro reads as a sentence; unknown Tools/Tokens dashes in one muted colour; drawer inputs on --s1.
+    await page.goto(`${base()}/settings?section=mcp`);
+    await settle(page);
+    await expect(page.getByText(/^MCP servers that runs and controllers can use\./)).toBeVisible();
+    if (!phone) {
+      const dashes = page.locator('span[title="Tools exposed"], span[title^="Estimated tokens"]').filter({
+        hasText: /^–$/,
+      });
+      expect(await dashes.count()).toBeGreaterThan(0);
+      const colours = new Set(await dashes.evaluateAll((els) => els.map((e) => getComputedStyle(e).color)));
+      expect(colours.size, `${theme}: unknown dashes in one colour`).toBe(1);
+    }
+    await check(page, w, info, `vm735-mcp-${theme}`);
+    await page.getByRole('button', { name: 'Add server' }).click();
+    const drawer = page.getByRole('dialog', { name: /MCP server/ });
+    const nameInput = drawer.getByLabel('Server name');
+    await expect(nameInput).toBeVisible();
+    const [inputBg, drawerBg] = await Promise.all([
+      nameInput.evaluate((el) => getComputedStyle(el).backgroundColor),
+      page.evaluate(() => {
+        const probe = document.createElement('div');
+        probe.style.background = 'var(--s1)';
+        document.body.append(probe);
+        const c = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return c;
+      }),
+    ]);
+    expect(inputBg, `${theme}: drawer input on --s1`).toBe(drawerBg);
+    await check(page, w, info, `vm735-mcp-drawer-${theme}`);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+
+    // Skills: one primary button; 'Enabled for' in view with the skill; a new skill says 'new' once.
+    await page.goto(`${base()}/settings?section=skills`);
+    await settle(page);
+    const editor = page.locator('section[aria-label^="Skill "]').first();
+    await expect(editor).toBeVisible();
+    const enabledFor = editor.getByText(/^Enabled for · global$/);
+    await expect(enabledFor).toBeVisible();
+    if (!phone) {
+      // Above the fold at 1280 (it landed ~1500 px down before).
+      expect((await enabledFor.boundingBox())!.y).toBeLessThan(720);
+    }
+    await expect(page.locator('#main button.bg-ac')).toHaveCount(1);
+    await check(page, w, info, `vm735-skills-${theme}`);
+    await page.getByRole('button', { name: 'New skill' }).click();
+    const fresh = page.getByRole('region', { name: 'New skill' });
+    await expect(fresh).toBeVisible();
+    await expect(fresh.getByText(/(^|\W)new(\W|$)/)).toHaveCount(1);
+    await check(page, w, info, `vm735-skills-new-${theme}`);
+    await fresh.getByRole('button', { name: 'Cancel' }).click();
+    // An empty filter: one full-width empty state with its next action.
+    await page
+      .getByRole('group', { name: 'Kind' })
+      .getByRole('button', { name: /^Overrides/ })
+      .click();
+    const empty = page.getByRole('heading', { name: 'No overrides yet' });
+    if (await empty.count()) {
+      await expect(page.getByRole('button', { name: 'Show built-in skills' })).toBeVisible();
+      const width = (await empty.locator('xpath=..').boundingBox())!.width;
+      expect(width).toBeGreaterThan(phone ? 300 : 600);
+      await check(page, w, info, `vm735-skills-empty-${theme}`);
+    }
+
+    // Packages: the agent policy in words, linking to its setting; the revision once.
+    await page.goto(`${base()}/settings?section=packages`);
+    await settle(page);
+    const policy = page.getByRole('link', { name: /catalog packages only|ask you first|any package/ });
+    await expect(policy).toHaveAttribute('href', '/settings?setting=packages.agent_policy');
+    await expect(page.getByText(/^nixpkgs [0-9a-f]{7,}/)).toHaveCount(0);
+    await check(page, w, info, `vm735-packages-${theme}`);
+
+    // Diagnostics: no raw ISO timestamps; an account with a vault credential reads as fine.
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    await settle(page);
+    const body = await page.locator('main, #main').first().innerText();
+    expect(body).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    expect(body).not.toMatch(/logged in on 0 nodes/);
+    await check(page, w, info, `vm735-diagnostics-${theme}`);
+  }
+});
+
 test('settings shared rows: help icon kept with the label, keys wrap, Related links, human option labels, danger hint, commands wrap at spaces (VM-734)', async ({
   page,
 }, info) => {

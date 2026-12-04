@@ -127,81 +127,99 @@ export function SkillsPanel({
         ))}
       </div>
       {list.error ? <Note tone="red">{errorMessage(list.error)}</Note> : null}
-      <div className="flex min-w-0 items-start gap-4 max-lg:flex-col">
-        <section className="flex w-[260px] shrink-0 flex-col gap-2 max-lg:w-full" aria-label="Skills">
-          {!list.data ? (
-            <Note>Loading…</Note>
-          ) : shown.length === 0 ? (
-            <EmptyState title="No skills here">
-              {filter === 'custom' ? 'Create one with New skill.' : 'Override a built-in to change it for this scope.'}
-            </EmptyState>
+      {list.data && shown.length === 0 && !current && selected !== 'new' ? (
+        // A filter with no skills: one full-width empty state with its next action, not a small card beside a
+        // missing editor (VM-735).
+        <EmptyState wide title={filter === 'custom' ? 'No custom skills yet' : 'No overrides yet'}>
+          <p className="mb-3">
+            {filter === 'custom'
+              ? `A custom skill is your own SKILL.md for ${project ? project.name : 'every project'}; enable it per session mode.`
+              : `An override is a copy of a built-in skill that replaces it ${project ? `in ${project.name}` : 'globally'}: open a built-in and choose Override.`}
+          </p>
+          {filter === 'custom' ? (
+            <Button onClick={() => setSelected('new')}>
+              <Plus size={14} aria-hidden="true" />
+              New skill
+            </Button>
           ) : (
-            // The whole list on narrow screens, no inner scroller (VM-422: 5 of 11 rows showed, with no cue).
-            <ul className="flex flex-col gap-1">
-              {shown.map((s) => {
-                const kind = skillKind(s);
-                const modes = SKILL_MODES.filter((m) => enabled[m].includes(s.name));
-                const tokens = s.tokens_always ?? tokensOf(s.content).always;
-                const on = current?.id === s.id && selected !== 'new';
-                return (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      aria-current={on ? 'true' : undefined}
-                      onClick={() => setSelected(s.id)}
-                      className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left max-md:min-h-11 ${
-                        on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{s.name}</span>
-                        <Pill tone={KIND_TONE[kind]}>{kind}</Pill>
-                      </span>
-                      <span className="truncate font-mono text-[11px] text-tx3">
-                        {[
-                          s.scope === 'builtin' ? null : `v${s.version}`,
-                          modes.length
-                            ? modes.join(', ')
-                            : GLOBAL_CONTROLLER_SKILLS.includes(s.name)
-                              ? 'global controller'
-                              : 'not enabled',
-                          `~${tokens} tok`,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <Button onClick={() => setFilter('built-in')}>Show built-in skills</Button>
           )}
-        </section>
-        {selected === 'new' ? (
-          <SkillEditor
-            key="new"
-            skill={null}
-            project={project}
-            scopeLabel={scopeLabel}
-            enabled={enabled}
-            onModes={(mode, names) => setModes.mutate({ mode, names })}
-            modesBusy={setModes.isPending || !doc}
-            onSelect={setSelected}
-          />
-        ) : current ? (
-          <SkillEditor
-            key={`${current.id}@${current.version}`}
-            skill={current}
-            overridesGlobal={current.scope === 'project' && (current.shadows ?? []).includes('global')}
-            project={project}
-            scopeLabel={scopeLabel}
-            enabled={enabled}
-            onModes={(mode, names) => setModes.mutate({ mode, names })}
-            modesBusy={setModes.isPending || !doc}
-            onSelect={setSelected}
-          />
-        ) : null}
-      </div>
+        </EmptyState>
+      ) : (
+        <div className="flex min-w-0 items-start gap-4 max-lg:flex-col">
+          <section className="flex w-[260px] shrink-0 flex-col gap-2 max-lg:w-full" aria-label="Skills">
+            {!list.data ? (
+              <Note>Loading…</Note>
+            ) : shown.length === 0 ? (
+              <Note>No skills of this kind.</Note>
+            ) : (
+              // The whole list on narrow screens, no inner scroller (VM-422: 5 of 11 rows showed, with no cue).
+              <ul className="flex flex-col gap-1">
+                {shown.map((s) => {
+                  const kind = skillKind(s);
+                  const modes = SKILL_MODES.filter((m) => enabled[m].includes(s.name));
+                  const tokens = s.tokens_always ?? tokensOf(s.content).always;
+                  const on = current?.id === s.id && selected !== 'new';
+                  return (
+                    <li key={s.id}>
+                      <button
+                        type="button"
+                        aria-current={on ? 'true' : undefined}
+                        onClick={() => setSelected(s.id)}
+                        className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left max-md:min-h-11 ${
+                          on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{s.name}</span>
+                          <Pill tone={KIND_TONE[kind]}>{kind}</Pill>
+                        </span>
+                        <span className="truncate font-mono text-[11px] text-tx3">
+                          {[
+                            s.scope === 'builtin' ? null : `v${s.version}`,
+                            modes.length
+                              ? modes.join(', ')
+                              : GLOBAL_CONTROLLER_SKILLS.includes(s.name)
+                                ? 'global controller'
+                                : 'not enabled',
+                            `~${tokens} tok`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+          {selected === 'new' ? (
+            <SkillEditor
+              key="new"
+              skill={null}
+              project={project}
+              scopeLabel={scopeLabel}
+              enabled={enabled}
+              onModes={(mode, names) => setModes.mutate({ mode, names })}
+              modesBusy={setModes.isPending || !doc}
+              onSelect={setSelected}
+            />
+          ) : current ? (
+            <SkillEditor
+              key={`${current.id}@${current.version}`}
+              skill={current}
+              overridesGlobal={current.scope === 'project' && (current.shadows ?? []).includes('global')}
+              project={project}
+              scopeLabel={scopeLabel}
+              enabled={enabled}
+              onModes={(mode, names) => setModes.mutate({ mode, names })}
+              modesBusy={setModes.isPending || !doc}
+              onSelect={setSelected}
+            />
+          ) : null}
+        </div>
+      )}
       {setModes.error ? <Note tone="red">{errorMessage(setModes.error)}</Note> : null}
     </div>
   );
@@ -309,7 +327,7 @@ function SkillEditor({
         skill.scope === 'builtin' ? null : `v${skill.version}`,
         `~${tokens.always} tok always · ~${tokens.onUse} used`,
       ]
-    : [`new · ${scopeLabel}`, `~${tokens.always} tok always · ~${tokens.onUse} used`];
+    : [scopeLabel, `~${tokens.always} tok always · ~${tokens.onUse} used`];
   return (
     <section
       className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-bd bg-s1 max-lg:w-full"
@@ -323,8 +341,8 @@ function SkillEditor({
         </span>
         <span className="flex flex-wrap gap-1.5">
           {skill && !editable ? (
+            // Secondary: New skill is the page's one primary action (VM-735).
             <Button
-              kind="primary"
               disabled={busy}
               onClick={() => create.mutate({ content: skill.content, files: { ...skill.files } })}
               title={`A copy of ${skill.name} in this scope replaces it here`}
@@ -368,6 +386,41 @@ function SkillEditor({
           ) : null}
         </span>
       </div>
+      {/* "Enabled for" sits above the raw/preview split, so it stays in view however long the skill is (VM-735: at
+          1280 the halves stack and it landed ~1500 px down). */}
+      {skill ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-bd px-3.5 py-2">
+          <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
+            {`Enabled for · ${scopeLabel}`}
+          </span>
+          <span className="flex flex-wrap gap-x-4 gap-y-1">
+            {SKILL_MODES.map((m) => (
+              <label key={m} className="flex min-h-8 items-center gap-1.5 text-[13px] max-md:min-h-11">
+                <input
+                  type="checkbox"
+                  checked={enabled[m].includes(skill.name)}
+                  disabled={modesBusy}
+                  onChange={(e) => onModes(m, toggledName(enabled[m], skill.name, e.target.checked))}
+                  className="size-4 accent-[var(--ac)]"
+                />
+                {m}
+              </label>
+            ))}
+          </span>
+          {skill.scope !== 'builtin' ? (
+            <Link
+              to={`/history?entity=skill&id=${encodeURIComponent(skill.id)}`}
+              className="ml-auto text-[12px] text-blue hover:underline"
+            >
+              Version history
+            </Link>
+          ) : null}
+        </div>
+      ) : (
+        <p className="border-b border-bd px-3.5 py-2 text-[12px] text-tx3">
+          Enable it for session modes after creating it.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1 px-3.5 pt-2" role="tablist" aria-label="Skill files">
         {['SKILL.md', ...fileNames].map((f) => (
           <span key={f} className="inline-flex items-center">
@@ -426,7 +479,7 @@ function SkillEditor({
                 placeholder="reference/notes.md"
                 onChange={(e) => setNewFile(e.target.value)}
                 onKeyDown={(e) => e.key === 'Escape' && setNewFile(null)}
-                className="h-7 w-44 rounded-md border border-bd bg-bg px-2 font-mono text-[12px] max-md:h-9"
+                className="h-7 w-44 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] max-md:h-9"
               />
               <Button type="submit" disabled={!newFile.trim()}>
                 Add
@@ -467,7 +520,7 @@ function SkillEditor({
         </div>
       ) : (
         <div className="mt-2 flex min-w-0 flex-wrap border-t border-bd">
-          <div className="min-w-0 flex-[1_1_320px] border-r border-bd max-md:border-r-0 max-md:border-b">
+          <div className="min-w-0 flex-[1_1_240px] border-r border-bd max-md:border-r-0 max-md:border-b">
             {editingFile ? (
               <textarea
                 aria-label={`File ${tab}`}
@@ -495,7 +548,7 @@ function SkillEditor({
               <RawView text={content} />
             )}
           </div>
-          <article className="flex min-w-0 flex-[1_1_320px] flex-col gap-2 px-4 py-3">
+          <article className="flex min-w-0 flex-[1_1_240px] flex-col gap-2 px-4 py-3">
             <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">Preview</span>
             {editingFile ? (
               <p className="text-[12px] text-tx3">
@@ -511,39 +564,6 @@ function SkillEditor({
               </>
             ) : (
               <p className="text-[12px] text-red">No frontmatter block.</p>
-            )}
-            {skill ? (
-              <div className="mt-2 flex flex-col gap-1.5 border-t border-s3 pt-2.5">
-                <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">
-                  {`Enabled for · ${scopeLabel}`}
-                </span>
-                <div className="flex flex-wrap gap-x-4 gap-y-1">
-                  {SKILL_MODES.map((m) => (
-                    <label key={m} className="flex min-h-8 items-center gap-1.5 text-[13px] max-md:min-h-11">
-                      <input
-                        type="checkbox"
-                        checked={enabled[m].includes(skill.name)}
-                        disabled={modesBusy}
-                        onChange={(e) => onModes(m, toggledName(enabled[m], skill.name, e.target.checked))}
-                        className="size-4 accent-[var(--ac)]"
-                      />
-                      {m}
-                    </label>
-                  ))}
-                </div>
-                {skill.scope !== 'builtin' ? (
-                  <Link
-                    to={`/history?entity=skill&id=${encodeURIComponent(skill.id)}`}
-                    className="self-start text-[12px] text-blue hover:underline"
-                  >
-                    Version history
-                  </Link>
-                ) : null}
-              </div>
-            ) : (
-              <p className="mt-2 border-t border-s3 pt-2.5 text-[12px] text-tx3">
-                Enable it for session modes after creating it.
-              </p>
             )}
           </article>
         </div>
