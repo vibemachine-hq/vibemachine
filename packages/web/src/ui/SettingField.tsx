@@ -368,6 +368,7 @@ function PolicyRules({
                 />
               </div>
             </div>
+            {/* Provider and effort side by side, the model below at full width: no select wraps alone (VM-734). */}
             <div className="flex min-w-0 flex-wrap items-start gap-2 text-[12px] text-tx2">
               <span className="w-12 shrink-0 pt-2">set</span>
               <SelectBox
@@ -378,16 +379,6 @@ function PolicyRules({
                 label={`${n}: provider`}
                 disabled={disabled}
               />
-              <ModelPicker
-                value={r.set.model ?? ''}
-                onChange={(v) => setField(i, 'model', v.trim())}
-                provider={provider}
-                label={`${n}: model`}
-                placeholder="model: keep"
-                disabled={disabled}
-                className="min-w-0 flex-1 basis-[200px]"
-                inputClassName={FIELD}
-              />
               <SelectBox
                 value={r.set.effort ?? ''}
                 options={['', ...(provider ? PROVIDER_EFFORTS[provider] : EFFORTS)]}
@@ -395,6 +386,16 @@ function PolicyRules({
                 onChange={(v) => setField(i, 'effort', v)}
                 label={`${n}: effort`}
                 disabled={disabled}
+              />
+              <ModelPicker
+                value={r.set.model ?? ''}
+                onChange={(v) => setField(i, 'model', v.trim())}
+                provider={provider}
+                label={`${n}: model`}
+                placeholder="model: keep"
+                disabled={disabled}
+                className="min-w-0 basis-full pl-14"
+                inputClassName={FIELD}
               />
             </div>
           </div>
@@ -1007,7 +1008,11 @@ function JsonInput({
   if (text === null) {
     return (
       <span className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={showValue(value)}>
+        {/* Wraps (up to three lines) instead of an ellipsis: a rule's conditions are short JSON (VM-734). */}
+        <span
+          className="line-clamp-3 min-w-0 flex-1 font-mono text-[12px] [overflow-wrap:anywhere] text-tx2"
+          title={showValue(value)}
+        >
           {displayValue('', value)}
         </span>
         <Button disabled={disabled} onClick={() => setText(editText(value))}>
@@ -1468,43 +1473,42 @@ export function SettingField({
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
+  // The label's last word goes with the help icon (VM-734); the space between stays outside both spans.
   const cut = meta.label.lastIndexOf(' ');
-  const labelHead = cut > 0 ? meta.label.slice(0, cut + 1) : '';
+  const labelHead = cut > 0 ? meta.label.slice(0, cut) : '';
   const labelTail = cut > 0 ? meta.label.slice(cut + 1) : meta.label;
-  // A span, not a button: a button is always inline-block, so a long label would push the help icon to its own line.
-  // The label is one button (its name is the whole label); the last word repeats the click without a second role.
+  // One button whose name is the whole label; the last word repeats the click without a second role. A span, not a
+  // button: a button is always inline-block, so a long label would push the help icon to its own line.
   const labelText = (text: string, main: boolean) =>
-    onSelect ? (
-      main ? (
-        <span
-          role="button"
-          tabIndex={0}
-          onClick={onSelect}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelect();
-            }
-          }}
-          aria-expanded={selected}
-          aria-label={meta.label}
-          className="cursor-pointer text-[13px] break-words text-tx hover:underline"
-          title={`${row.path} — where the value comes from`}
-        >
-          {text}
-        </span>
-      ) : (
-        <span
-          aria-hidden="true"
-          onClick={onSelect}
-          className="cursor-pointer text-[13px] text-tx hover:underline"
-          title={`${row.path} — where the value comes from`}
-        >
-          {text}
-        </span>
-      )
-    ) : (
+    !onSelect ? (
       <span className="text-[13px] break-words text-tx">{text}</span>
+    ) : main ? (
+      <span
+        role="button"
+        tabIndex={0}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        aria-expanded={selected}
+        aria-label={meta.label}
+        className="cursor-pointer text-[13px] break-words text-tx hover:underline"
+        title={`${row.path} — where the value comes from`}
+      >
+        {text}
+      </span>
+    ) : (
+      <span
+        aria-hidden="true"
+        onClick={onSelect}
+        className="cursor-pointer text-[13px] text-tx hover:underline"
+        title={`${row.path} — where the value comes from`}
+      >
+        {text}
+      </span>
     );
   const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
   const shownError = (edit?.kind === 'set' ? edit.invalid : undefined) ?? serverError;
@@ -1526,7 +1530,7 @@ export function SettingField({
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 @2xl:grid-cols-[minmax(180px,32%)_minmax(0,1fr)_auto]">
         <div className="flex min-w-0 flex-col @2xl:pt-1">
           <span className="min-w-0 leading-5 [&>*]:align-middle">
-            {labelHead ? labelText(labelHead, true) : null}
+            {labelHead ? <>{labelText(labelHead, true)} </> : null}
             {/* The last word, the help icon and the risk pill never break apart (VM-734: a lone '?' on its own line;
                 'dangerous' inline on one row and wrapped on the next). */}
             <span className="whitespace-nowrap [&>*]:align-middle">

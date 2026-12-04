@@ -249,6 +249,71 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
   }
 });
 
+test('settings shared rows: help icon kept with the label, keys wrap, Related links, human option labels, danger hint, commands wrap at spaces (VM-734)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/settings?setting=modes.dev.model`);
+    await settle(page);
+    const row = page.locator('[data-setting="modes.dev.model"]');
+    const help = row.getByRole('button', { name: /^Help: / });
+    // The help icon stays on the label's last line, never alone on a line of its own (a long label).
+    await page.goto(`${base()}/settings?setting=alternation.test_review_threshold`);
+    await settle(page);
+    const longHelp = page.locator('[data-setting="alternation.test_review_threshold"]').getByRole('button', {
+      name: /^Help: /,
+    });
+    const [helpMid, lastLineMid] = await longHelp.evaluate((el) => {
+      // The label's last word is the help icon's sibling inside its no-wrap group.
+      const rects = el.previousElementSibling!.getClientRects();
+      const last = rects[rects.length - 1]!;
+      const own = el.getBoundingClientRect();
+      return [own.top + own.height / 2, last.top + last.height / 2];
+    });
+    expect(Math.abs(helpMid - lastLineMid)).toBeLessThanOrEqual(6);
+    await page.goto(`${base()}/settings?setting=modes.dev.model`);
+    await settle(page);
+    await help.click();
+    const related = row.getByRole('link', { name: 'modes.dev.effort' });
+    await expect(related).toHaveAttribute('href', /\?setting=modes\.dev\.effort$/);
+    await check(page, w, info, `vm734-help-related-${theme}`);
+    // Human option labels: notification channels and the send key.
+    await page.goto(`${base()}/settings?setting=notifications.channels`);
+    await settle(page);
+    const channels = page.locator('[data-setting="notifications.channels"]');
+    await expect(channels.getByRole('button', { name: 'Web push' })).toBeVisible();
+    await expect(channels.getByText('webpush', { exact: true })).toHaveCount(0);
+    await page.goto(`${base()}/settings?setting=ui.send_with`);
+    await settle(page);
+    await expect(page.locator('[data-setting="ui.send_with"]').getByText('Ctrl+Enter', { exact: true })).toBeVisible();
+    await check(page, w, info, `vm734-send-with-${theme}`);
+    // Danger zone: the hint is never squeezed beside the select.
+    await page.goto(`${base()}/settings?section=security`);
+    await settle(page);
+    const hint = page.getByText(/Turning a switch on asks for your password/);
+    await hint.scrollIntoViewIfNeeded();
+    expect((await hint.boundingBox())!.width).toBeGreaterThan(phone ? 280 : 240);
+    await check(page, w, info, `vm734-danger-zone-${theme}`);
+    // Inline commands wrap only at spaces: no bare text inside a code span but spaces.
+    await page.goto(`${base()}/settings?section=diagnostics`);
+    await settle(page);
+    const loose = await page
+      .locator('code.bg-s2')
+      .evaluateAll(
+        (els) =>
+          els.filter((el) =>
+            [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== ''),
+          ).length,
+      );
+    expect(loose).toBe(0);
+    await check(page, w, info, `vm734-diagnostics-${theme}`);
+  }
+});
+
 test('screen run page: transcript, live, details', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
@@ -5081,7 +5146,7 @@ test('settings security: Danger zone — allow_all with its own warning, on with
   await dialog.getByLabel(/password/i).fill('e2e-owner-password');
   await dialog.getByRole('button', { name: /turn on/i }).click();
   try {
-    await expect(row).toContainText(/on · (1 h 0|59) min left/);
+    await expect(row).toContainText(/on · (1 h 00|59) min left/);
     await expect(page.getByText('Controllers can change every owner-only setting').first()).toBeVisible();
     await check(page, w, info, 'danger-allow-all-on');
   } finally {
@@ -5108,7 +5173,7 @@ test('project settings danger zone: a globally-on switch shows as inherited, its
     await expect(card).toContainText('1 on globally');
     await expect(card).not.toContainText('1 switch on');
     const row = card.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
-    await expect(row).toContainText(/on globally · (1 h 0|59) min left/);
+    await expect(row).toContainText(/on globally · (1 h 00|59) min left/);
     await expect(row.getByTestId('danger-inherited')).toContainText('On for all projects');
     await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeDisabled();
     await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeChecked();
@@ -5120,7 +5185,7 @@ test('project settings danger zone: a globally-on switch shows as inherited, its
     await expect(page).toHaveURL(/\/settings\?section=security/);
     await settle(page);
     const global = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
-    await expect(global).toContainText(/on · (1 h 0|59) min left/);
+    await expect(global).toContainText(/on · (1 h 00|59) min left/);
     await expect(global.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeEnabled();
   } finally {
     await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'allow_approvals', on: false } });
@@ -5151,6 +5216,17 @@ test('settings security: danger mode — its own warning, duration and host, the
       .filter({ hasText: 'Danger mode: the global controller acts as you on the host' });
     await expect(banner).toContainText("(the master's host)");
     await expect(banner.getByRole('button', { name: 'Stop now' })).toBeVisible();
+    // A solid red bar with white text (VM-734).
+    const [bannerBg, red, bannerColor] = await banner.evaluate((el) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--red)';
+      document.body.append(probe);
+      const r = getComputedStyle(probe).color;
+      probe.remove();
+      return [getComputedStyle(el).backgroundColor, r, getComputedStyle(el).color];
+    });
+    expect(bannerBg).toBe(red);
+    expect(bannerColor).toBe('rgb(255, 255, 255)');
     await check(page, w, info, 'danger-mode-on');
     await page.goto(`${base()}/controller`);
     await settle(page);
@@ -12148,7 +12224,7 @@ test('settings on phones: Save bar on the tab bar, long token/secret names keep 
       const row = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
       const time = row.getByTestId('danger-time').filter({ visible: true });
       await expect(time).toHaveCount(1);
-      await expect(time).toHaveText(/on · (1 h 0|59|58) min left/);
+      await expect(time).toHaveText(/on · (1 h 00|59|58) min left/);
       const key = row.getByText('controllers.allow_approvals', { exact: true });
       const [k, t] = [(await key.boundingBox())!, (await time.boundingBox())!];
       const overlap = k.x < t.x + t.width && t.x < k.x + k.width && k.y < t.y + t.height && t.y < k.y + k.height;
