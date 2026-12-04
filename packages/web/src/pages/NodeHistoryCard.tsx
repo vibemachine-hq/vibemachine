@@ -256,8 +256,27 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
               <section key={m.key} aria-label={`${m.label} history`} className="flex min-w-0 flex-col gap-1">
                 {/* The value moves under the label when both do not fit (the agent's lines on a phone). */}
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
-                  <span className="shrink-0 font-medium text-tx">{m.label}</span>
-                  <span className="min-w-0 truncate font-mono text-tx2" data-testid={`history-${m.key}`}>
+                  <span className="flex shrink-0 items-baseline gap-2">
+                    <span className="font-medium text-tx">{m.label}</span>
+                    {livePaths.length > 0 && (
+                      // Which line is which (VM-726): solid = in use, dashed = live after the last major GC.
+                      <span className="text-[11px] text-tx3" data-testid="history-heap-legend">
+                        <span aria-hidden="true" style={{ color: 'var(--blue)' }}>
+                          ━
+                        </span>{' '}
+                        in use{' '}
+                        <span aria-hidden="true" style={{ color: 'var(--teal)' }}>
+                          ┅
+                        </span>{' '}
+                        live
+                      </span>
+                    )}
+                  </span>
+                  {/* The agent's values wrap rather than lose their end on a phone (VM-726: `… MB live · RSS …`). */}
+                  <span
+                    className={`min-w-0 font-mono text-tx2 ${agent ? 'break-words' : 'truncate'}`}
+                    data-testid={`history-${m.key}`}
+                  >
                     {value ? text(value) : '–'}
                   </span>
                 </div>
