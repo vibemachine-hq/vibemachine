@@ -226,7 +226,7 @@ test('switchers: accounts — add account wizard (VM-249)', async ({ page }, inf
   await settle(page);
   await page.getByRole('button', { name: 'Account', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('listitem').filter({ hasText: 'Paste a setup token' }).click();
+  await dialog.getByRole('button').filter({ hasText: 'Paste a setup token' }).click();
   await check(page, info, 'account-add', 0);
 });
 

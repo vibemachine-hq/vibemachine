@@ -2425,7 +2425,7 @@ test('node actions say "no ready node" up front and stay disabled without one (V
       await settle(page);
       await page.getByRole('button', { name: 'Account', exact: true }).click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByRole('listitem').filter({ hasText: 'Log in here' }).click();
+      await dialog.getByRole('button').filter({ hasText: 'Log in here' }).click();
       const start = dialog.getByRole('button', { name: 'Start', exact: true });
       if (off) {
         await expect(start).toBeDisabled();
@@ -2739,6 +2739,33 @@ test('screen accounts: Refresh limits asks once and shows the provider windows (
   await check(page, w, info, 'accounts-refreshed');
 });
 
+test('Add account: the sign-in methods are buttons in a list (VM-420)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/accounts`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add a provider account' });
+    const list = dialog.getByRole('list', { name: 'Sign-in methods' });
+    await expect(list.getByRole('listitem')).toHaveCount(5);
+    const methods = list.getByRole('listitem').getByRole('button');
+    await expect(methods).toHaveCount(5);
+    for (const name of ['Log in here', 'Paste a setup token']) {
+      await expect(dialog.getByRole('button', { name: new RegExp(name) }), `${theme}: ${name}`).toBeVisible();
+    }
+    // Every tile keeps its full-width hit area inside its list item.
+    for (const b of await methods.all()) {
+      const [btn, li] = await Promise.all([b.boundingBox(), b.locator('xpath=..').boundingBox()]);
+      expect(btn!.width, `${theme}: tile narrower than its list item`).toBeGreaterThanOrEqual(li!.width - 1);
+      expect(btn!.height).toBeGreaterThanOrEqual(44);
+    }
+    await check(page, w, info, `account-add-methods-${theme}`);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  }
+});
+
 test('screen accounts: Add account wizard — paste a setup token, test, done (task 527)', async ({ page }, info) => {
   const w = watch(page);
   const name = `claude-wizard-${info.project.name}`;
@@ -2759,7 +2786,7 @@ test('screen accounts: Add account wizard — paste a setup token, test, done (t
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('How does this account sign in?')).toBeVisible();
   await check(page, w, info, 'account-wizard-method');
-  await dialog.getByRole('listitem').filter({ hasText: 'Paste a setup token' }).click();
+  await dialog.getByRole('button').filter({ hasText: 'Paste a setup token' }).click();
   await expect(dialog.getByRole('textbox', { name: 'Command' })).toHaveValue('claude setup-token');
   await dialog.getByLabel('Setup token').fill('sk-ant-oat01-e2e-wizard-token'); // secret-scan: allow (fake)
   await dialog.getByLabel('Name').fill(name);
@@ -2823,7 +2850,7 @@ test('screen accounts: Add account wizard — Claude "Log in here" through a nod
   await settle(page);
   await page.getByRole('button', { name: 'Account', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('listitem').filter({ hasText: 'Log in here' }).click();
+  await dialog.getByRole('button').filter({ hasText: 'Log in here' }).click();
   await dialog.getByLabel('Name').fill(name);
   await dialog.getByRole('button', { name: 'Start', exact: true }).click();
   const open = dialog.getByRole('link', { name: 'Open sign-in page' });
@@ -6931,7 +6958,7 @@ test('accounts: Today column, 14-day token bars and the + Account dialog (task 3
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   // The wizard (task 527): method first; a pasted token is required before Add.
-  await dialog.getByRole('listitem').filter({ hasText: 'Paste a setup token' }).click();
+  await dialog.getByRole('button').filter({ hasText: 'Paste a setup token' }).click();
   await dialog.getByLabel('Name').fill('claude-alt');
   await expect(dialog.getByRole('button', { name: 'Add account' })).toBeDisabled();
   await check(page, w, info, 'accounts-add-dialog');

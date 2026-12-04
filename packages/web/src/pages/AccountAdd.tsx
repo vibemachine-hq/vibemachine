@@ -228,20 +228,21 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
     return (
       <Dialog title="Add a provider account" onClose={onClose} actions={<Button onClick={onClose}>Cancel</Button>}>
         <p className="mb-3 text-[13px] text-tx2">How does this account sign in?</p>
-        <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1" role="list">
+        {/* A list of native buttons (VM-420): role=listitem on the button hid it from assistive tech as a button. */}
+        <ul className="grid grid-cols-2 gap-2 max-md:grid-cols-1" aria-label="Sign-in methods">
           {(Object.keys(METHODS) as Method[]).map((k) => (
-            <button
-              key={k}
-              type="button"
-              role="listitem"
-              onClick={() => chooseMethod(k)}
-              className={`${k === DEFAULT_METHOD ? 'col-span-2 max-md:col-span-1 ' : ''}flex min-h-[72px] flex-col items-start gap-1 rounded-md border border-bd bg-s2 px-3 py-2.5 text-left hover:border-ac hover:bg-s3`}
-            >
-              <span className="text-[13px] font-[650] text-tx">{METHODS[k].title}</span>
-              <span className="text-[12px] text-tx3">{METHODS[k].hint}</span>
-            </button>
+            <li key={k} className={k === DEFAULT_METHOD ? 'col-span-2 max-md:col-span-1' : undefined}>
+              <button
+                type="button"
+                onClick={() => chooseMethod(k)}
+                className="flex size-full min-h-[72px] flex-col items-start gap-1 rounded-md border border-bd bg-s2 px-3 py-2.5 text-left hover:border-ac hover:bg-s3"
+              >
+                <span className="text-[13px] font-[650] text-tx">{METHODS[k].title}</span>
+                <span className="text-[12px] text-tx3">{METHODS[k].hint}</span>
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
       </Dialog>
     );
   }
