@@ -14,7 +14,10 @@ const KEYS = ['cpus', 'memory_mb', 'pids', 'disk_gb'] as const;
 type Key = (typeof KEYS)[number];
 const MAX_KEYS = ['cpus', 'memory_mb', 'disk_gb'] as const;
 const UNIT: Record<Key, string> = { cpus: ' CPUs', memory_mb: ' MB', pids: ' PIDs', disk_gb: ' GB' };
-const fmt = (k: Key, n: number) => `${Math.round(n * 100) / 100}${UNIT[k]}`;
+const fmt = (k: Key, n: number) => {
+  const v = Math.round(n * 100) / 100;
+  return `${v}${k === 'cpus' && v === 1 ? ' CPU' : UNIT[k]}`;
+};
 /** Resource names in messages; the unit comes with the amount (`memory 4096 MB > 3072 MB`, task 275). */
 const LABEL: Record<Key, string> = { cpus: 'cpus', memory_mb: 'memory', pids: 'pids', disk_gb: 'disk' };
 

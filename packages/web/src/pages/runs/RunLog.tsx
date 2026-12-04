@@ -14,7 +14,7 @@ import { fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note } from '../../ui/kit.js';
 import { LIVE_STATUSES, shortRun } from './model.js';
 import { Link } from 'react-router';
-import { CodeText } from '../../ui/CodeText.js';
+import { CodeText, splitInlineCode } from '../../ui/CodeText.js';
 
 export const runLogKey = (runId: string) => ['runs', runId, 'log'] as const;
 
@@ -115,12 +115,50 @@ function download(run: Run, items: readonly RunLogEntry[]): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** The Log tab's empty text by run status (VM-371): a live run's steps are still to come. */
-export function emptyLogText(run: Pick<Run, 'status'>): string {
-  if (LIVE_STATUSES.has(run.status)) return "Log lines appear as the run's steps start.";
-  if (run.status === 'idle') return 'No system log for this session.';
-  return 'No system log was recorded for this run.';
+/**
+ * The Log tab's empty text (VM-371): a live run's steps are still to come. Chat and controller runs are sessions
+ * whatever their status (VM-623; an idle session is one of them).
+ */
+export function emptyLogText(run: Pick<Run, 'status'> & { mode?: Run['mode'] }): string {
+  const session = run.mode === 'chat' || run.mode === 'controller' || run.status === 'idle';
+  if (LIVE_STATUSES.has(run.status))
+    return session ? 'Log lines appear as the session starts.' : "Log lines appear as the run's steps start.";
+  return session ? 'No system log for this session.' : 'No system log was recorded for this run.';
 }
+
+/**
+ * Identifiers in a step's detail (VM-623, DESIGN §6: ids, paths, commands always mono): branch names and paths
+ * (`vibem/run-…`), image tags (`name:tag`), `name@version`, ENV_NAMES and versions (`2.1.332`) become code spans. The
+ * master's step texts carry no backticks; parts already in backticks stay as they are.
+ */
+const IDENT =
+  /(?<![\w`./:@-])(?:[A-Za-z0-9._-]*[A-Za-z0-9][/:@][A-Za-z0-9._/:@-]*[A-Za-z0-9_]|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|\d+\.\d+\.\d+(?:[A-Za-z0-9.+-]*[A-Za-z0-9])?)(?![\w`/:@-])/g;
+
+export function markIdentifiers(text: string): string {
+  return text
+    .split(/(`[^`\n]+`)/)
+    .map((part) => (part.startsWith('`') && part.endsWith('`') && part.length > 1 ? part : part.replace(IDENT, '`$&`')))
+    .join('');
+}
+
+/** A step's detail: plain text with its identifiers in mono, each kept whole on a line where it fits (VM-623). */
+function StepDetail({ text }: { text: string }) {
+  return splitInlineCode(markIdentifiers(text)).map((p, i) =>
+    typeof p === 'string' ? (
+      p
+    ) : (
+      <code
+        key={i}
+        className="inline-block max-w-full rounded-sm bg-s2 px-1 font-mono text-[0.92em] [overflow-wrap:anywhere]"
+      >
+        {p.code}
+      </code>
+    ),
+  );
+}
+
+/** Log viewers stay dark in both themes (DESIGN §2 terminal surface, VM-623). */
+const TERMINAL = 'border border-[#2A303A] bg-[#0B0D10] text-[#D7DBE0]';
 
 /** The Log tab. */
 export function RunLogView({ run }: { run: Run }) {
@@ -171,7 +209,8 @@ function LogRowView({ row }: { row: LogRow }) {
         <span className="w-[68px] shrink-0 font-mono text-[11px] text-tx3" title={fullTime(row.startedAt)}>
           {clockSeconds(row.startedAt)}
         </span>
-        <span className="flex min-w-[124px] items-center gap-2">
+        {/* One width for every step + state (VM-623): 'Workspace failed' no longer pushes its detail right. */}
+        <span className="flex w-[160px] shrink-0 items-center gap-2 max-md:w-auto">
           <span
             className={`size-2 shrink-0 rounded-full ${row.running ? 'animate-pulse' : ''}`}
             style={{ background: color }}
@@ -183,7 +222,7 @@ function LogRowView({ row }: { row: LogRow }) {
           </span>
         </span>
         <span className="min-w-0 flex-1 text-[12px] break-words text-tx2 max-md:order-last max-md:basis-full">
-          {e.detail ? <CodeText text={e.detail} /> : null}
+          {e.detail ? <StepDetail text={e.detail} /> : null}
         </span>
         <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">
           {e.duration_ms !== null ? formatDuration(e.duration_ms) : row.running ? '…' : ''}
@@ -194,7 +233,9 @@ function LogRowView({ row }: { row: LogRow }) {
           <summary className="cursor-pointer text-[12px] text-tx3 select-none">
             Output ({e.output.split('\n').length} {e.output.split('\n').length === 1 ? 'line' : 'lines'})
           </summary>
-          <pre className="mt-1 max-h-72 overflow-auto rounded-md bg-s2 p-2 font-mono text-[11.5px] leading-[1.45] break-words whitespace-pre-wrap text-tx">
+          <pre
+            className={`mt-1 max-h-72 overflow-auto rounded-md p-2 font-mono text-[11.5px] leading-[1.45] break-words whitespace-pre-wrap ${TERMINAL}`}
+          >
             {e.output}
           </pre>
         </details>
@@ -256,7 +297,9 @@ export function FailedStep({ run, href }: { run: Pick<Run, 'id' | 'reason'>; hre
         ) : null}
       </span>
       {tail ? (
-        <pre className="max-h-32 overflow-auto rounded-md bg-s2 p-2 font-mono text-[11px] break-words whitespace-pre-wrap text-tx">
+        <pre
+          className={`max-h-32 overflow-auto rounded-md p-2 font-mono text-[11px] break-words whitespace-pre-wrap ${TERMINAL}`}
+        >
           {tail}
         </pre>
       ) : null}

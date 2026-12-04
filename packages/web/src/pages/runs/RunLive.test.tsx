@@ -132,7 +132,11 @@ describe('RunLive (task 185)', () => {
     expect(html).toContain('/projects/shop/containers');
     // The Child containers header shows a count like the other cards (task 401).
     expect(html).toMatch(/Child containers<\/h2><div[^>]*><span class="font-mono">2<\/span>/);
-    expect(html).toContain('Bash · just now');
+    // The tool name in mono, the time relative with the absolute one on hover, like Last event (VM-623).
+    expect(html).toMatch(/<span class="font-mono">Bash<\/span> · <span title="[^"]+">just now<\/span>/);
+    // An empty card is left out on phones (VM-623); the full ones stay.
+    expect(html).toMatch(/max-md:hidden"><header[^>]*><h2[^>]*>Browser session/);
+    expect(html).not.toMatch(/max-md:hidden"><header[^>]*><h2[^>]*>Ports/);
     expect(html).toContain('steer-box');
   });
 

@@ -109,7 +109,8 @@ describe('workbench files (task 168)', () => {
     expect(html).toContain('aria-label="File content"');
     expect(html).toMatch(/>1<\/span>/);
     expect(html).toContain('const');
-    expect(html).toContain('40 B · text/plain');
+    // Language · lines · size, not the raw mime (VM-710).
+    expect(html).toContain('TypeScript · 2 lines · 40 B');
     expect(html).toContain('aria-label="Download app.ts"');
   });
 
@@ -203,7 +204,10 @@ describe('workbench files (task 168)', () => {
     expect(html).toMatch(/<div id="L2" data-line="2" aria-current="location" class="[^"]*bg-yellow\/20/);
     expect(html).toContain('id="L1"');
     expect(html.match(/aria-current="location"/g)).toHaveLength(1);
-    expect(html).toMatch(/<h2 class="[^"]*truncate[^"]*" title="src\/app.ts">/);
+    // The directories truncate, the file name stays (VM-710).
+    expect(html).toMatch(
+      /<h2 class="[^"]*" title="src\/app.ts"><span class="[^"]*truncate[^"]*">src\/<\/span><span class="[^"]*shrink-0[^"]*">app.ts<\/span>/,
+    );
   });
 
   it('markdown: h1 > h2 > h3 sizes; a search hit opens the source (task 347)', () => {

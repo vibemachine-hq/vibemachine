@@ -42,7 +42,9 @@ export function Tag({
  * Segmented control (radio group semantics). `labels` overrides the shown text of options (default: the value).
  * As wide as its options, never wider (VM-249, DESIGN §4): `w-fit` keeps a flex column or grid parent from stretching
  * it with empty space after the last option, `max-w-full` lets long labels wrap inside their segment instead of
- * pushing the page sideways.
+ * pushing the page sideways. `fill` spans the full width on phones with equal segments — only for options that split
+ * it evenly (DESIGN §4, VM-623: run tabs, the runs status filter). Both states use the same weight, so switching never
+ * changes a segment's width (VM-623).
  */
 export function Segmented<T extends string>({
   value,
@@ -52,6 +54,7 @@ export function Segmented<T extends string>({
   disabled = false,
   labels,
   nowrap = false,
+  fill = false,
 }: {
   value: T | undefined;
   options: readonly T[];
@@ -61,12 +64,14 @@ export function Segmented<T extends string>({
   labels?: Partial<Record<T, ReactNode>>;
   /** Labels on one line (inside a horizontally scrolling strip). */
   nowrap?: boolean;
+  /** Full width with equal segments on phones. */
+  fill?: boolean;
 }) {
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className="inline-flex w-fit max-w-full rounded-md border border-bd bg-s2 p-0.5 max-md:p-px"
+      className={`inline-flex w-fit max-w-full rounded-md border border-bd bg-s2 p-0.5 max-md:p-px ${fill ? 'max-md:flex max-md:w-full' : ''}`}
     >
       {options.map((o) => (
         <button
@@ -76,9 +81,9 @@ export function Segmented<T extends string>({
           aria-checked={o === value}
           disabled={disabled}
           onClick={() => o !== value && onChange(o)}
-          className={`min-h-[26px] min-w-16 rounded px-3 py-0.5 text-[12px] leading-4 ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:min-h-11 ${
-            o === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
-          }`}
+          className={`min-h-[26px] min-w-16 rounded px-3 py-0.5 text-[12px] leading-4 font-medium ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:min-h-11 ${
+            fill ? 'max-md:min-w-0 max-md:flex-1 max-md:px-1' : ''
+          } ${o === value ? 'bg-s3 text-tx' : 'text-tx2 hover:text-tx'}`}
         >
           {labels?.[o] ?? o}
         </button>

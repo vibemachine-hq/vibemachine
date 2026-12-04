@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
-import { runGpusText, runKey } from './RunPage.js';
+import { runGpusText, runKey, runReasonText } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -172,5 +172,17 @@ describe('chat/controller runs (VM-393)', () => {
     expect(sessionLink({ id: '01ABC', mode: 'dev' }, p)).toBeNull();
     for (const m of ['chat', 'controller', 'test'] as const) expect(noTaskText(m)).not.toMatch(/picked its work/);
     expect(noTaskText('dev')).toMatch(/picked its work/);
+  });
+});
+
+describe('run reason (VM-623)', () => {
+  it('a session ended by Fresh context reads as such', () => {
+    expect(runReasonText({ mode: 'controller', reason: 'refreshed (by owner)' })).toBe(
+      'Ended by Fresh context (owner) — the controller continues in a new session',
+    );
+    expect(runReasonText({ mode: 'chat', reason: 'refreshed (by owner; the message went to a new session)' })).toBe(
+      'Ended by Fresh context (owner) — the chat continues in a new session',
+    );
+    expect(runReasonText({ mode: 'dev', reason: 'stopped by owner' })).toBe('stopped by owner');
   });
 });

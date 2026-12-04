@@ -364,7 +364,8 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
           ) : null}
           <div className="flex items-center justify-between gap-2 text-[12px]">
             <span className="text-tx2">Root shell</span>
-            <Toggle on={root} label="Root shell" onChange={setRoot} danger />
+            {/* A normal switch: the danger style is for the Danger zone only (VM-710, DESIGN §4). */}
+            <Toggle on={root} label="Root shell" onChange={setRoot} />
           </div>
         </>
       ) : null}

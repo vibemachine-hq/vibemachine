@@ -6,7 +6,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
-import { ArrowLeft, GitBranch, Plus } from 'lucide-react';
+import { ChevronLeft, GitBranch, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -135,18 +135,19 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
       <div className={`min-w-0 ${chatId ? '' : 'max-md:hidden'}`}>
         {chatId ? (
           <>
-            <Link to={base} className="mb-2 hidden items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
-              <ArrowLeft size={14} aria-hidden="true" /> Chats
+            {/* The project tabs' back link (VM-709): chevron 16 px, 40 px tall, as on Memory. */}
+            <Link to={base} className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
+              <ChevronLeft size={16} aria-hidden="true" />
+              Chats
             </Link>
             <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
           </>
         ) : (
-          <Card>
-            <EmptyState title="Pick a chat or start a new one">
-              Each chat works on its own branch <span className="font-mono">vibem/chat-…</span>; what it commits is
-              merged into the base branch like a run&apos;s work when the chat ends.
-            </EmptyState>
-          </Card>
+          // The dashed empty state is its own frame (VM-709): no card around it.
+          <EmptyState title="Pick a chat or start a new one">
+            Each chat works on its own branch <span className="font-mono">vibem/chat-…</span>; what it commits is merged
+            into the base branch like a run&apos;s work when the chat ends.
+          </EmptyState>
         )}
       </div>
       {creating ? <NewChatDialog project={project} onClose={() => setCreating(false)} base={base} /> : null}
@@ -216,14 +217,12 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
 /** An unknown chat id (a stale link, a deleted chat, another kind of run): title, one line, the way back. */
 function ChatNotFound({ project }: { project: Project }) {
   return (
-    <Card>
-      <EmptyState title="Chat not found">
-        This chat does not exist in {project.name} (an old link or a removed chat).{' '}
-        <Link to={`/projects/${encodeURIComponent(project.slug)}/chats`} className="text-blue hover:underline">
-          Back to Chats
-        </Link>
-      </EmptyState>
-    </Card>
+    <EmptyState title="Chat not found">
+      This chat does not exist in {project.name} (an old link or a removed chat).{' '}
+      <Link to={`/projects/${encodeURIComponent(project.slug)}/chats`} className="text-blue hover:underline">
+        Back to Chats
+      </Link>
+    </EmptyState>
   );
 }
 
@@ -266,7 +265,10 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
       void navigate(`${base}/${run.id}`);
     },
   });
-  const inputClass = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
+  // One control style in the dialog (VM-709, DESIGN §2 inputs on s1): the model picker is mono (ids), so are the
+  // selects beside it.
+  const inputClass = 'h-10 w-full rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx placeholder:text-tx3';
+  const selectClass = `${inputClass} font-mono`;
   return (
     <Dialog
       title="New chat"
@@ -306,7 +308,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
         <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
           <label className="flex flex-col gap-1">
             Effort
-            <select value={effort} onChange={(e) => setEffort(e.target.value as EffortChoice)} className={inputClass}>
+            <select value={effort} onChange={(e) => setEffort(e.target.value as EffortChoice)} className={selectClass}>
               {EFFORT_CHOICES.map((e) => (
                 <option key={e} value={e}>
                   {e === 'default' ? 'default' : e}
@@ -316,7 +318,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
           </label>
           <label className="flex flex-col gap-1">
             Node
-            <select value={node} onChange={(e) => setNode(e.target.value)} className={inputClass}>
+            <select value={node} onChange={(e) => setNode(e.target.value)} className={selectClass}>
               <option value="">auto</option>
               {(nodes.data ?? []).map((n) => (
                 <option key={n.id} value={n.name}>
@@ -337,7 +339,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
               onChange={(e) => setText(e.target.value)}
               onPaste={att.onPaste}
               placeholder="What should it look at? Paste or drop screenshots and files here."
-              className="min-h-[72px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
+              className="min-h-[72px] w-full resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
             />
           </label>
           <AttachmentTray att={att} />

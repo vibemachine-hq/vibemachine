@@ -10,7 +10,7 @@ import { EventBus } from '../events/bus.js';
 import { Redactor } from '../redact.js';
 import { SecretVault } from '../secrets/vault.js';
 import { formatDuration, RunLogService, runLogText } from './run-log.js';
-import { RunService } from './service.js';
+import { cpusText, RunService } from './service.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -125,8 +125,14 @@ describe('RunLogService (task VM-54)', () => {
       'end:failed',
     ]);
     expect(entries[1]!.detail).toMatch(/^node pi; claude .*; account claude-main/);
+    // Fallback limits are 2 CPUs; the singular reads '1 CPU' (VM-623).
+    expect(entries[2]!.detail).toMatch(/^limits 2 CPUs, 3072 MB .*; requests [\d.]+ CPUs?, /);
     expect(entries[4]).toMatchObject({ output: 'node pi is not connected', hint: expect.stringMatching(/node/) });
     expect(entries[5]!.detail).toMatch(/^failed: dispatch failed: node pi is not connected \(by system\)/);
+  });
+
+  it('CPU amounts read 1 CPU and 2 CPUs (VM-623)', () => {
+    expect([cpusText(1), cpusText(0.1), cpusText(2)]).toEqual(['1 CPU', '0.1 CPUs', '2 CPUs']);
   });
 
   it('a succeeded run during which a process was killed for memory ends with a warning (VM-313)', () => {

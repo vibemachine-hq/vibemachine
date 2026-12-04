@@ -471,6 +471,9 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
   );
 }
 
+/** Empty monitor cards are left out on phones (VM-623, DESIGN 'Run monitor panel' phone). */
+const PHONE_HIDDEN = 'max-md:hidden';
+
 function MonitorColumn({
   run,
   project,
@@ -538,9 +541,10 @@ function MonitorColumn({
         </div>
       </Card>
       <ProcessCard run={run} list={m.processes} unavailable={Boolean(m.error)} />
-      {/* Four small cards (task 394): 2×2 when the column is wide (phones, tablets, very wide screens). */}
+      {/* Four small cards (task 394): 2×2 when the column is wide (phones, tablets, very wide screens). Phones leave
+          empty ones out (VM-623), so the transcript and the steer box are not under a stack of 'None' cards. */}
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
-        <Card>
+        <Card className={background.length === 0 && !m.error ? PHONE_HIDDEN : ''}>
           <CardHeader
             title="Background jobs"
             right={<span className="font-mono">{m.error ? '–' : background.length}</span>}
@@ -561,7 +565,7 @@ function MonitorColumn({
             </ul>
           )}
         </Card>
-        <Card>
+        <Card className={m.ports.length === 0 && !m.error ? PHONE_HIDDEN : ''}>
           <CardHeader title="Ports" right={<span className="font-mono">{m.error ? '–' : m.ports.length}</span>} />
           {m.ports.length === 0 ? (
             <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'Nothing listening.'}</p>
@@ -602,15 +606,24 @@ function MonitorColumn({
       <Card>
         <CardHeader title="Now" />
         <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1 px-4 py-2.5 text-[12px]">
+          {/* One format for both times (VM-623): relative, the absolute time on hover; the tool name in mono. */}
           <dt className="text-tx3">Last tool call</dt>
-          <dd className="min-w-0 truncate font-mono">
-            {m.agent.last_tool ? `${m.agent.last_tool.name} · ${ago(m.agent.last_tool.at)}` : '—'}
+          <dd className="min-w-0 truncate">
+            {m.agent.last_tool ? (
+              <>
+                <span className="font-mono">{m.agent.last_tool.name}</span>
+                {' · '}
+                <span title={fullTime(m.agent.last_tool.at)}>{ago(m.agent.last_tool.at)}</span>
+              </>
+            ) : (
+              '—'
+            )}
           </dd>
           <dt className="text-tx3">Subagent calls</dt>
           <dd className="font-mono">{m.agent.subagent_calls}</dd>
           <dt className="text-tx3">Last event</dt>
           <dd title={m.agent.last_event_at ? fullTime(m.agent.last_event_at) : undefined}>
-            {ago(m.agent.last_event_at)}
+            {m.agent.last_event_at ? ago(m.agent.last_event_at) : '—'}
           </dd>
         </dl>
       </Card>
@@ -707,7 +720,7 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
   const [removing, setRemoving] = useState<RunMonitor['children'][number] | null>(null);
   const removingRunning = removing?.state === 'running';
   return (
-    <Card>
+    <Card className={m.children.length === 0 && !m.error && !control.error ? PHONE_HIDDEN : ''}>
       <CardHeader
         title="Child containers"
         right={
@@ -797,7 +810,7 @@ function BrowserCard({ project }: { project: Project }) {
   });
   const list = sessions.data ?? [];
   return (
-    <Card>
+    <Card className={list.length === 0 && !sessions.error ? PHONE_HIDDEN : ''}>
       <CardHeader title="Browser session" right={<span className="font-mono">{list.length}</span>} />
       {sessions.error ? (
         <p className="px-4 py-2.5 text-[12px] text-tx3">{`Unavailable: ${errorMessage(sessions.error)}`}</p>

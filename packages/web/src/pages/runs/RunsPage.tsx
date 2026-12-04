@@ -5,11 +5,11 @@
  */
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago, fullTime, tokens, usd } from '../../ui/format.js';
+import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Card, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
@@ -114,8 +114,9 @@ export function RunsPage({ project }: { project: Project }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="max-w-full overflow-x-auto">
+        <div className="max-w-full overflow-x-auto max-md:w-full">
           <Segmented<StatusGroup>
+            fill
             label="Status"
             value={filter.group}
             options={STATUS_GROUPS.map((s) => s.key)}
@@ -265,24 +266,27 @@ function RunRow({
         <td className="px-2 py-2">
           {/* The waiting chip (VM-242) goes under the status when the table is tight, never over the next column. */}
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            <StatusPill status={run.status} />
+            {/* The status pill and the 'Why it failed' chevron stay on one line (VM-623). */}
+            <span className="flex shrink-0 items-center gap-1">
+              <StatusPill status={run.status} />
+              {isFailedLike(run.status) ? (
+                <button
+                  type="button"
+                  data-row-stop=""
+                  aria-expanded={why}
+                  aria-label={why ? 'Hide why the run failed' : 'Why the run failed'}
+                  title={run.reason ?? 'Why the run failed'}
+                  onClick={() => setWhy((w) => !w)}
+                  className="flex size-6 items-center justify-center rounded-md text-tx3 hover:bg-s3 hover:text-tx"
+                >
+                  <ChevronDown size={14} className={why ? 'rotate-180' : ''} aria-hidden="true" />
+                </button>
+              ) : null}
+            </span>
             {run.takeover ? <StatusPill status="takeover" /> : null}
             <RunPlacePills run={run} />
             <OomRetryPills run={run} retry={retry} />
             <RunWaiting run={run} />
-            {isFailedLike(run.status) ? (
-              <button
-                type="button"
-                data-row-stop=""
-                aria-expanded={why}
-                aria-label={why ? 'Hide why the run failed' : 'Why the run failed'}
-                title={run.reason ?? 'Why the run failed'}
-                onClick={() => setWhy((w) => !w)}
-                className="flex size-6 items-center justify-center rounded-md text-tx3 hover:bg-s3 hover:text-tx"
-              >
-                <ChevronDown size={14} className={why ? 'rotate-180' : ''} aria-hidden="true" />
-              </button>
-            ) : null}
           </span>
         </td>
         {/* Node over account and model over effort, each cut with a tooltip: every column fits 1280 px (VM-330). */}
@@ -364,8 +368,8 @@ function RunCard({
 }) {
   const dur = runDuration(run);
   return (
-    <li>
-      <Link to={href} className="flex flex-col gap-1.5 rounded-lg border border-bd bg-s1 px-3 py-2.5 hover:bg-s2">
+    <li className="overflow-hidden rounded-lg border border-bd bg-s1">
+      <Link to={href} className="flex flex-col gap-1.5 px-3 py-2.5 hover:bg-s2">
         <span className="flex flex-wrap items-center gap-2">
           <ModePill mode={run.mode} />
           {lane ? <LaneBadge lane={lane} /> : null}
@@ -386,13 +390,17 @@ function RunCard({
           {peakMemoryText(run) ? <span>{peakMemoryText(run)}</span> : null}
           {noUsage(run) ? null : <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>}
           {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
-          {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}
+          {run.commits.length ? <span>{plural(run.commits.length, 'commit')}</span> : null}
         </span>
       </Link>
       {isFailedLike(run.status) ? (
-        <details className="mt-1 px-1">
-          <summary className="cursor-pointer py-1.5 text-[12px] text-tx2 select-none">Why it failed</summary>
-          <div className="flex flex-col gap-1.5 pb-1">
+        // Inside the card, its last line (VM-623): a full-width 44 px row, not loose between two cards.
+        <details className="group border-t border-bd">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 px-3 text-[12px] text-tx2 select-none [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={14} className="shrink-0 text-tx3 group-open:rotate-90" aria-hidden="true" />
+            Why it failed
+          </summary>
+          <div className="flex flex-col gap-1.5 px-3 pb-2.5">
             <FailedStep run={run} href={href} />
           </div>
         </details>

@@ -138,3 +138,30 @@ describe('empty log text by status (VM-371)', () => {
     }
   });
 });
+
+describe('step details and sessions (VM-623)', () => {
+  it('sets branch names, image tags, ENV names and versions as code', async () => {
+    const { markIdentifiers } = await import('./RunLog.js');
+    expect(markIdentifiers('workspace → vibem/run-01M8XW8W7MH5FBYYN5Z18GE8H5')).toBe(
+      'workspace → `vibem/run-01M8XW8W7MH5FBYYN5Z18GE8H5`',
+    );
+    expect(markIdentifiers('image vibem-project-shop:3f9a1c0d2b7e4a51 (built)')).toBe(
+      'image `vibem-project-shop:3f9a1c0d2b7e4a51` (built)',
+    );
+    expect(markIdentifiers('names: CLAUDE_CODE_OAUTH_TOKEN, VIBEM_TOKEN')).toBe(
+      'names: `CLAUDE_CODE_OAUTH_TOKEN`, `VIBEM_TOKEN`',
+    );
+    expect(markIdentifiers('claude CLI 2.1.332.')).toBe('claude CLI `2.1.332`.');
+    expect(markIdentifiers('node 1.2.3')).toBe('node `1.2.3`');
+    // Plain words, amounts and parts already in backticks stay as they are.
+    expect(markIdentifiers('limits 1 CPU, 256 MB; requests 0.1 CPUs')).toBe('limits 1 CPU, 256 MB; requests 0.1 CPUs');
+    expect(markIdentifiers('run `git push origin main` again')).toBe('run `git push origin main` again');
+  });
+
+  it('chat and controller runs are sessions in the empty text whatever their status', async () => {
+    const { emptyLogText } = await import('./RunLog.js');
+    expect(emptyLogText({ status: 'stopped', mode: 'chat' })).toBe('No system log for this session.');
+    expect(emptyLogText({ status: 'failed', mode: 'controller' })).toBe('No system log for this session.');
+    expect(emptyLogText({ status: 'stopped', mode: 'dev' })).toBe('No system log was recorded for this run.');
+  });
+});

@@ -11251,3 +11251,393 @@ test('dashboard shows node problems: live runs on an unreachable node warn, a no
   await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
   expect(w.problems).toEqual([]);
 });
+
+test('run page cosmetics round 2: phone tabs span the cards, Log one column and 1 CPU, Skills mono (VM-623)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  type R = Item & { mode: string; status: string };
+  const phone = info.project.name === 'phone';
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+  };
+  const long = 'kvartyrna-bukhhalteriia';
+  const failed = (await runsOf(long)).find((r) => r.mode === 'dev' && r.status === 'failed')!;
+  // No seeded run has skills: the run gets the audit's ones (long names with a hyphen and a hash).
+  await page.route(`**/api/v1/runs/${failed.id}`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const body = (await res.json()) as { stamps?: Record<string, unknown> | null };
+    const skills = ['ui-testing@dec49f2a81c0', 'vibem-protocol@3f9a1c0d2b7e', 'design-review-checklist@a1b2c3d4e5f6'];
+    const mcp = [{ name: 'playwright-browser', version: '0.0.41' }];
+    await route.fulfill({ response: res, json: { ...body, stamps: { ...(body.stamps ?? {}), skills, mcp } } });
+  });
+  await page.goto(`${base()}/projects/${long}/runs/${failed.id}?tab=details`);
+  await settle(page);
+  const tabs = page.getByRole('radiogroup', { name: 'Run view' });
+  const box = async () => (await tabs.boundingBox())!;
+  const card = (await page.locator('main section.rounded-lg').first().boundingBox())!;
+  const segs = await tabs.getByRole('radio').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
+  if (phone) {
+    // Full width under full-width cards, equal segments (DESIGN §4 Segmented).
+    const b = await box();
+    expect(Math.abs(b.x - card.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.x + b.width - (card.x + card.width))).toBeLessThanOrEqual(1);
+    expect(Math.max(...segs) - Math.min(...segs)).toBeLessThanOrEqual(1);
+  }
+  // Switching tabs never changes the strip's width (the active segment is not bolder).
+  const before = (await box()).width;
+  await tabs.getByRole('radio', { name: /Artifacts/ }).click();
+  await settle(page);
+  expect(Math.abs((await box()).width - before)).toBeLessThanOrEqual(0.5);
+  await tabs.getByRole('radio', { name: 'Details' }).click();
+  await settle(page);
+  // Skills and MCP names in mono, never broken inside a name.
+  for (const label of ['Skills', 'MCP']) {
+    const dd = page.locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]');
+    await expect(dd).toBeVisible();
+    expect(
+      await dd
+        .locator('span')
+        .first()
+        .evaluate((e) => getComputedStyle(e).fontFamily),
+    ).toMatch(/Mono/);
+    for (const name of await dd.locator('span[title]').all()) {
+      const lh = parseFloat(await name.evaluate((e) => getComputedStyle(e).lineHeight)) || 20;
+      expect((await name.boundingBox())!.height).toBeLessThan(lh * 1.5);
+    }
+  }
+  await check(page, w, info, 'vm623-run-details');
+
+  // Log: every step's detail starts at the same x (desktop), '1 CPU' never '1 CPUs', identifiers in mono.
+  await page.goto(`${base()}/projects/${long}/runs/${failed.id}?tab=log`);
+  await settle(page);
+  const steps = page.locator('ol[aria-label="Run steps"] > li');
+  await expect(steps.first()).toBeVisible();
+  expect(await steps.allInnerTexts()).not.toContainEqual(expect.stringMatching(/\b1 CPUs\b/));
+  if (!phone) {
+    const xs = await steps.evaluateAll((lis) =>
+      lis
+        .map((li) => li.querySelector(':scope > div > span:nth-child(3)'))
+        .filter((s): s is Element => Boolean(s?.textContent))
+        .map((s) => Math.round(s.getBoundingClientRect().x)),
+    );
+    expect(new Set(xs).size, `detail columns ${xs.join(',')}`).toBe(1);
+  }
+  const ws = page.locator('[data-step="workspace"][data-state="failed"]');
+  // The step output is a log viewer: the dark terminal surface in both themes.
+  expect(
+    await ws
+      .locator('pre')
+      .first()
+      .evaluate((e) => getComputedStyle(e).backgroundColor),
+  ).toBe('rgb(11, 13, 16)');
+  await check(page, w, info, 'vm623-run-log');
+
+  // Runs list: the failed row's chevron beside its pill (desktop); the phone disclosure inside its card.
+  await page.goto(`${base()}/projects/${long}/runs`);
+  await settle(page);
+  if (phone) {
+    const summary = page.getByText('Why it failed').first();
+    const li = summary.locator('xpath=ancestor::li[1]');
+    const cardBox = (await li.boundingBox())!;
+    const s = (await summary.boundingBox())!;
+    expect(s.y).toBeGreaterThan(cardBox.y);
+    expect(s.y + s.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 0.5);
+    const filter = (await page.getByRole('radiogroup', { name: 'Status' }).boundingBox())!;
+    expect(Math.abs(filter.x + filter.width - (cardBox.x + cardBox.width))).toBeLessThanOrEqual(1);
+  } else {
+    const chevron = page.getByRole('button', { name: 'Why the run failed' }).first();
+    const pill = chevron.locator('xpath=preceding-sibling::*[1]');
+    const c = (await chevron.boundingBox())!;
+    const p = (await pill.boundingBox())!;
+    expect(Math.abs(c.y + c.height / 2 - (p.y + p.height / 2))).toBeLessThanOrEqual(2);
+  }
+  await check(page, w, info, 'vm623-runs-list');
+
+  // Live on a running run: empty monitor cards left out on phones, the Now card's times in one format.
+  const running = (await runsOf('shop')).find((r) => r.status === 'running')!;
+  expect(running, LIVE_SHOP_RUN).toBeTruthy();
+  await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=live`);
+  await settle(page);
+  const now = page.locator('section', { has: page.getByRole('heading', { name: 'Now' }) });
+  await expect(now).toBeVisible();
+  if (phone) await expect(page.getByText('No browser open.')).toBeHidden();
+  await check(page, w, info, 'vm623-run-live');
+  await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=details`);
+  await settle(page);
+  await check(page, w, info, 'vm623-run-details-running');
+  await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=transcript`);
+  await settle(page);
+  await check(page, w, info, 'vm623-run-transcript');
+});
+
+test('chats cosmetics: New chat controls in one style, empty and not-found states without a double frame, back link (VM-709)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const style = (l: ReturnType<Page['locator']>) =>
+    l.evaluate((e) => {
+      const s = getComputedStyle(e);
+      return { bg: s.backgroundColor, font: s.fontFamily, h: Math.round(e.getBoundingClientRect().height) };
+    });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/chats`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    if (!phone) {
+      // No chat picked: one dashed frame, not inside another card.
+      const empty = page.getByRole('heading', { name: 'Pick a chat or start a new one' }).locator('xpath=..');
+      await expect(empty).toBeVisible();
+      expect(await empty.locator('xpath=ancestor::section').count()).toBe(0);
+    }
+    await check(page, w, info, `vm709-chats-${theme}`);
+
+    // New chat: Model, Effort and Node share one surface, height and font.
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const model = await style(dialog.getByRole('combobox', { name: 'Model' }));
+    const effort = await style(dialog.locator('label', { hasText: 'Effort' }).locator('select'));
+    const node = await style(dialog.locator('label', { hasText: 'Node' }).locator('select'));
+    expect(effort).toEqual(model);
+    expect(node).toEqual(model);
+    await check(page, w, info, `vm709-new-chat-${theme}`);
+    await page.keyboard.press('Escape');
+
+    // A stale chat id: one frame and the way back.
+    await page.goto(`${base()}/projects/shop/chats/01JNOSUCHCHAT0000000000000`);
+    await settle(page);
+    const missing = page.getByRole('heading', { name: 'Chat not found' }).locator('xpath=..');
+    await expect(missing).toBeVisible();
+    expect(await missing.locator('xpath=ancestor::section').count()).toBe(0);
+    if (phone) {
+      // The same back link as Memory: chevron 16 px, 40 px tall.
+      const back = page.locator('a', { hasText: /^Chats$/, has: page.locator('svg') }).filter({ visible: true });
+      await expect(back).toBeVisible();
+      expect(Math.round((await back.boundingBox())!.height)).toBe(40);
+      expect(Math.round((await back.locator('svg').boundingBox())!.width)).toBe(16);
+      await expect(back.locator('svg')).toHaveClass(/lucide-chevron-left/);
+    }
+    await check(page, w, info, `vm709-chat-not-found-${theme}`);
+  }
+});
+
+test('workbench cosmetics: file header language · lines · size, modified pill, file name kept, repo select ellipsis, plain Root shell switch (VM-710)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const longRepo = 'shop-frontend-storefront-web-application-monorepo';
+  const path = 'src/a/very/deeply/nested/directory/structure/for/components/CheckoutSummary.tsx';
+  const content = Array.from({ length: 182 }, (_, i) => `export const line${i} = ${i};`).join('\n') + '\n';
+  // A ready node, a workspace repo with a long name and a live tree with one modified file (file APIs mocked).
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) } });
+  });
+  await page.route('**/api/v1/projects/*/repos?*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: longRepo,
+            role: 'workspace',
+            remote: null,
+            path: '.',
+            default_branch: 'main',
+            readonly: false,
+            push_allow: [],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            merge_to: 'main',
+            credential: null,
+            mirrors: [],
+            provider_access: false,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.route('**/api/v1/projects/*/files/tree*', (r) =>
+    r.fulfill({
+      json: {
+        commit: 'abcdef0123456789abcdef0123456789abcdef01',
+        truncated: false,
+        entries: [
+          { path: 'src', type: 'dir', size: null },
+          { path, type: 'file', size: content.length, status: 'M' },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/projects/*/files/read*', (r) =>
+    r.fulfill({
+      json: {
+        path,
+        size: content.length,
+        mime: 'text/x-typescript',
+        encoding: 'utf8',
+        content,
+        too_large: false,
+        hint: null,
+      },
+    }),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/workbench/files?path=${encodeURIComponent(path)}`);
+    await settle(page);
+    const header = page.locator('h2', { hasText: 'CheckoutSummary.tsx' }).locator('xpath=..');
+    await expect(header).toContainText(`TypeScript · 182 lines · ${(content.length / 1024).toFixed(1)} KB`);
+    await expect(header).not.toContainText('text/x-typescript');
+    await expect(header.getByText('modified', { exact: true })).toBeVisible();
+    // The file name is visible in full; the directories are what is cut.
+    const name = header.locator('h2 > span').last();
+    expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    // The repo select ends in an ellipsis and leaves room beside it on phones.
+    const repo = page.getByLabel('Repository');
+    expect(await repo.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis');
+    if (phone) {
+      const main = (await page.locator('#main').boundingBox())!;
+      expect((await repo.boundingBox())!.width).toBeLessThanOrEqual(main.width / 2);
+    }
+    await check(page, w, info, `vm710-file-${theme}`);
+
+    // New terminal: Root shell is a normal switch, not the Danger zone's red one.
+    await page.goto(`${base()}/projects/shop/workbench/terminal`);
+    await settle(page);
+    const target = page.getByLabel('Terminal target').filter({ visible: true });
+    const ws = await target
+      .locator('option')
+      .evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).find((v) => /workspace/i.test(v)));
+    if (ws) await target.selectOption(ws);
+    const root = page.getByRole('switch', { name: 'Root shell' }).filter({ visible: true });
+    if (await root.count()) {
+      await root.click();
+      const bg = await root.locator('.vm-switch-track').evaluate((e) => getComputedStyle(e).backgroundColor);
+      const red = await page.evaluate(() => {
+        const p = document.createElement('span');
+        p.style.color = 'var(--red)';
+        document.body.append(p);
+        const c = getComputedStyle(p).color;
+        p.remove();
+        return c;
+      });
+      expect(bg).not.toBe(red);
+      await check(page, w, info, `vm710-new-terminal-${theme}`);
+      await root.click();
+    }
+  }
+});
+
+test('repos cosmetics: long name wraps beside its pills, remote breaks at slashes, Add repository uses the screen height (VM-711)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const longName = 'very-long-repository-name-for-the-storefront-upstream-documentation';
+  const remote = `https://gitea.example.com/organisation-with-a-long-name/${longName}-upstream-docs.git`;
+  const repo = (id: string, name: string, role: 'workspace' | 'code', path: string) => ({
+    id,
+    version: 1,
+    project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+    name,
+    role,
+    remote: role === 'workspace' ? 'https://gitea.example.com/agent/workspace.git' : remote,
+    path,
+    default_branch: 'main',
+    readonly: role === 'code',
+    push_allow: ['origin'],
+    push_deny: [],
+    agent_branch_pattern: 'vibem/run-{run}',
+    merge_to: 'main',
+    credential: null,
+    mirrors: [],
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/repos(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const json = (await res.json()) as { items: unknown[] } | unknown[];
+    const items = [
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZW', 'workspace', 'workspace', '.'),
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZX', longName, 'code', 'repos/docs'),
+    ];
+    await r.fulfill({ response: res, json: Array.isArray(json) ? items : { ...json, items } });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/repos`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    // The whole name is shown (wrapped), with a title.
+    const name = page.getByTitle(longName, { exact: true });
+    await expect(name).toBeVisible();
+    expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    // The remote's lines end at a slash (or the whole host/name segment), never mid-word like '…docs.gi' / 't'.
+    const url = page.getByTitle(remote, { exact: true });
+    const lines = await url.evaluate((e) => {
+      const range = document.createRange();
+      const out: string[] = [];
+      let top = -1;
+      let cur = '';
+      const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const t = n.textContent ?? '';
+        for (let i = 0; i < t.length; i++) {
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const y = Math.round(range.getBoundingClientRect().top);
+          if (top !== -1 && y > top + 2) {
+            out.push(cur);
+            cur = '';
+          }
+          top = y;
+          cur += t[i];
+        }
+      }
+      out.push(cur);
+      return out;
+    });
+    for (const l of lines.slice(0, -1)) {
+      // A line may end mid-segment only when that segment alone is wider than the line.
+      if (!l.endsWith('/')) expect(l.includes('/'), `line '${l}' of ${lines.join(' | ')}`).toBe(false);
+    }
+    await check(page, w, info, `vm711-repos-${theme}`);
+
+    // Add repository: no inner 65vh cap; the dialog scrolls within the screen.
+    await page
+      .getByRole('button', { name: /Add repo/ })
+      .first()
+      .click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const inner = await dialog.evaluate((d) =>
+      [...d.querySelectorAll<HTMLElement>('*')].some(
+        (e) => getComputedStyle(e).maxHeight.endsWith('px') && e.closest('form, div') && /65vh/.test(e.className),
+      ),
+    );
+    expect(inner).toBe(false);
+    const box = (await dialog.boundingBox())!;
+    const vh = page.viewportSize()!.height;
+    const body = dialog.locator('div.overflow-y-auto').first();
+    const scrolls = await body.evaluate((e) => e.scrollHeight > e.clientHeight + 1);
+    // Either it all fits, or the dialog already uses the screen height (16 px margins) before scrolling.
+    if (scrolls) expect(box.height).toBeGreaterThanOrEqual(vh - 40);
+    await check(page, w, info, `vm711-add-repo-${theme}`);
+    await page.keyboard.press('Escape');
+  }
+});

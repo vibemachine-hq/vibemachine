@@ -5,7 +5,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { FilesDiff, FilesSearch, FilesTree, Node, Project, Repo, Run } from '@vibem/shared';
-import { ArrowLeft, ChevronRight, File, FileDiff, Folder, FolderOpen, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, File, FileDiff, Folder, FolderOpen, Search } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -146,9 +146,11 @@ export function FilesPane({ project }: { project: Project }) {
             <button
               type="button"
               onClick={() => update({ path: null, diff: false, compare: null }, true)}
-              className="inline-flex h-10 items-center gap-1.5 self-start text-[13px] text-blue lg:hidden"
+              className="inline-flex h-10 items-center gap-1 self-start text-[13px] text-tx2 lg:hidden"
             >
-              <ArrowLeft size={14} aria-hidden="true" /> Files
+              {/* The project tabs' back link (VM-709): as on Memory and Chats. */}
+              <ChevronLeft size={16} aria-hidden="true" />
+              Files
             </button>
           ) : null}
           {state.diff && !noNode ? (
@@ -233,7 +235,9 @@ function SourceBar({
         aria-label="Repository"
         value={repo?.name ?? ''}
         onChange={(e) => onChange({ repo: e.target.value || null, path: null, compare: null, base: null })}
-        className={`${field} max-w-[220px]`}
+        title={repo ? repoOptionLabel(repo) : undefined}
+        // A long repo name ends in an ellipsis; on phones the two selects share the row (VM-710).
+        className={`${field} max-w-[220px] truncate pr-7 max-md:max-w-[calc(50%-4px)]`}
       >
         {repos.length === 0 ? <option value="">workspace</option> : null}
         {repos.map((r) => (
@@ -251,7 +255,7 @@ function SourceBar({
           else if (v === 'other') onChange({ run: null, ref: otherRef.trim() || state.ref || null });
           else onChange({ run: null, ref: v || null, path: null, compare: null });
         }}
-        className={`${field} max-w-[280px]`}
+        className={`${field} max-w-[280px] truncate pr-7 max-md:max-w-[calc(50%-4px)]`}
       >
         <option value="">{repo ? `${repo.default_branch} (default)` : 'Default branch'}</option>
         {branches

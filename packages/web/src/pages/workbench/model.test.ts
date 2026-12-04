@@ -108,3 +108,15 @@ describe('workbench files model (task 168)', () => {
     expect(nextZoom(4, 1)).toBe(4);
   });
 });
+
+describe('viewer header helpers (VM-710)', () => {
+  it('names the language, counts lines and splits the path', async () => {
+    const { languageName, lineCount, splitPath } = await import('./model.js');
+    expect(languageName('src/a.ts', 'text/x-typescript')).toBe('TypeScript');
+    expect(languageName('Dockerfile', 'text/plain')).toBe('Dockerfile');
+    expect(languageName('data.weird', 'text/x-weird; charset=utf-8')).toBe('weird');
+    expect([lineCount(''), lineCount('a'), lineCount('a\nb\n'), lineCount('a\nb')]).toEqual([0, 1, 2, 2]);
+    expect(splitPath('src/a/very/long/file.ts')).toEqual({ dir: 'src/a/very/long/', name: 'file.ts' });
+    expect(splitPath('README.md')).toEqual({ dir: '', name: 'README.md' });
+  });
+});
