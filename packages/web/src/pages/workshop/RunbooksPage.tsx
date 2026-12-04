@@ -38,6 +38,13 @@ export function useRunbookList(projectId: string) {
 const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
 const AREA = 'w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3';
 
+/** The empty state's text by project kind (VM-429): a workshop saves runbooks from chats, a product via its controller. */
+export function runbooksEmptyText(kind: Project['kind']): string {
+  return kind === 'workshop'
+    ? 'A runbook is a procedure you want to repeat — “debloat the TV again after an update”. Ask the agent in a chat to save what it did as a runbook, or add one here.'
+    : 'A runbook is a procedure you want to repeat on demand or on a schedule — “rotate the staging certificates”. Ask the controller to save one, or add one here.';
+}
+
 export function RunbooksPage({ project }: { project: Project }) {
   const qc = useQueryClient();
   const list = useRunbookList(project.id);
@@ -71,12 +78,10 @@ export function RunbooksPage({ project }: { project: Project }) {
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? (
-        <EmptyState title="No runbooks yet">
-          A runbook is a procedure you want to repeat — “debloat the TV again after an update”. Ask the agent in a chat
-          to save what it did as a runbook, or add one here.
-        </EmptyState>
+        <EmptyState title="No runbooks yet">{runbooksEmptyText(project.kind)}</EmptyState>
       ) : (
-        <div className="grid min-w-0 grid-cols-2 gap-3 max-lg:grid-cols-1">
+        // Cards size to their content (VM-429): a short on-demand runbook is not stretched to its neighbour's height.
+        <div className="grid min-w-0 grid-cols-2 items-start gap-3 max-lg:grid-cols-1">
           {items.map((rb) => (
             <RunbookCard
               key={rb.id}
@@ -212,17 +217,20 @@ function RunbookCard({
           <Button onClick={() => setScheduling(true)}>
             <CalendarClock size={13} aria-hidden="true" /> Schedule…
           </Button>
-          <span className="ml-auto flex items-center gap-2 text-[12px] text-tx3 max-md:ml-0">
-            When scheduled
-            <Segmented
-              label={`${rb.name}: when scheduled`}
-              value={rb.policy}
-              options={['ask', 'auto'] as const}
-              labels={{ ask: 'ask first', auto: 'auto' }}
-              disabled={policy.isPending}
-              onChange={(p) => policy.mutate(p)}
-            />
-          </span>
+          {/* The policy only matters for scheduled runs (VM-429): an on-demand runbook has no switch. */}
+          {schedules.length ? (
+            <span className="ml-auto flex items-center gap-2 text-[12px] text-tx3 max-md:ml-0">
+              When scheduled
+              <Segmented
+                label={`${rb.name}: when scheduled`}
+                value={rb.policy}
+                options={['ask', 'auto'] as const}
+                labels={{ ask: 'ask first', auto: 'auto' }}
+                disabled={policy.isPending}
+                onChange={(p) => policy.mutate(p)}
+              />
+            </span>
+          ) : null}
         </div>
         {run.error && !running ? <p className="text-[12px] text-red">{errorMessage(run.error)}</p> : null}
         {policy.error ? <p className="text-[12px] text-red">{errorMessage(policy.error)}</p> : null}

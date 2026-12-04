@@ -5853,6 +5853,37 @@ test('workshop Runs empty state names chat sessions and runbook runs, no schedul
   expect(w.problems, 'workshop-runs-empty: errors').toEqual([]);
 });
 
+test('workshop runbooks: cards size to content, the policy switch only with a schedule (VM-429)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/tcl-tv-cleanup/runbooks`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const debloat = page.getByRole('article', { name: 'Runbook Re-apply debloat' });
+    const firmware = page.getByRole('article', { name: 'Runbook Firmware check' });
+    await expect(firmware).toContainText('on demand only');
+    await expect(firmware.getByRole('radiogroup')).toHaveCount(0);
+    await expect(firmware).not.toContainText('When scheduled');
+    await expect(debloat).toContainText('When scheduled');
+    // Side by side on desktop: the short card keeps its own height.
+    const [a, b] = [await debloat.boundingBox(), await firmware.boundingBox()];
+    if (info.project.name === 'desktop') expect(b!.height).toBeLessThan(a!.height - 20);
+    await check(page, w, info, `workshop-runbooks-${theme}`);
+  }
+  // A product's empty Runbooks tab uses product copy (the example of the TV workshop belongs there only).
+  await page.goto(`${base()}/projects/shop/runbooks`);
+  await settle(page);
+  const empty = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'No runbooks yet' }) })
+    .last();
+  await expect(empty).toContainText('Ask the controller');
+  await expect(empty).not.toContainText(/TV|in a chat/);
+});
+
 test('interaction: command palette (desktop)', async ({ page }, info) => {
   test.skip(info.project.name === 'phone', 'keyboard shortcut is desktop only');
   const w = watch(page);

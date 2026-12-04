@@ -2640,3 +2640,6 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   any kind for the 60 s unreachable limit, checked by the existing sweep) instead of `ws` ping/pong: heartbeats are
   already every 10 s, it needs no new timer per socket and works the same with fake sockets in tests. A new close
   code 4410 tells a live node to simply reconnect; the in-process node and build-only connections are exempt.
+- 2026-12-04 (task VM-429): products keep the **Runbooks** project tab (runbooks are per project in SPEC §17 and a
+  product's controller saves them too); DESIGN §4 `ProjectTabs` and CONFORMANCE now list it as the 12th tab instead of
+  hiding it on products. The runbook policy switch (ask|auto) shows only on a runbook with a schedule.

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { projectTabs } from '../ProjectPage.js';
 import { repoNameOf, workshopName } from './NewWorkshop.js';
 import type { Schedule } from '@vibem/shared';
-import { inputsText, runbookFormProblem, scheduleSummary } from './RunbooksPage.js';
+import { inputsText, runbookFormProblem, runbooksEmptyText, scheduleSummary } from './RunbooksPage.js';
 
 describe('workshop UI (task 331)', () => {
   it('derives a short name from the sentence', () => {
@@ -51,5 +51,14 @@ describe('runbook card schedule line (task 465)', () => {
     expect(scheduleSummary(c, [a, c])).not.toContain('nightly');
     expect(scheduleSummary(a, [a, b, c])).toMatch(/^monthly: /);
     expect(scheduleSummary(b, [a, b, c])).toMatch(/^backup: .*\(off\)$/);
+  });
+});
+
+describe('runbooks empty state (VM-429)', () => {
+  it('uses workshop copy only for workshops; products point at the controller', () => {
+    expect(runbooksEmptyText('workshop')).toContain('Ask the agent in a chat');
+    const product = runbooksEmptyText('product');
+    expect(product).not.toMatch(/TV|in a chat/);
+    expect(product).toContain('Ask the controller');
   });
 });

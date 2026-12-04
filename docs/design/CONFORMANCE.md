@@ -10,7 +10,7 @@ Status: **ok** — matches (sample data aside); **deviates** — exists, differs
 though in M4 scope (task named); **later (Mx)** — belongs to a later milestone, the UI shows a placeholder naming it.
 
 Global findings: design tokens in `styles.css` match DESIGN §2; one orange accent, no purple anywhere (light and dark);
-the 9 nav items and the 11 project tabs (incl. Workbench, Containers, Automations) match. Fonts: Inter / JetBrains
+the 9 nav items and the 12 project tabs (incl. Workbench, Containers, Automations, Runbooks — VM-429) match. Fonts: Inter / JetBrains
 Mono are not bundled (OFL-1.1 licence question → task 388).
 
 ## Fixed in task 372
