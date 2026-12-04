@@ -15,7 +15,7 @@
  * (`--heapsnapshot-near-heap-limit`) was measured instead and dropped: it needs about ten times the used heap, so in a
  * 512 MB node container it turned the V8 abort into a cgroup OOM kill with an empty snapshot.
  */
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NodePreviousExit } from '@vibem/shared';
 
@@ -153,6 +153,9 @@ export function fatalReport(dir: string, since: number): { at: string | null; de
       delete r.environmentVariables;
       try {
         writeFileSync(f.path, JSON.stringify(r));
+        // Keep the dump time (VM-681): rewritten now, the report would look newer than this start, and the next
+        // unclean stop without a report of its own would be blamed on this old fatal error.
+        utimesSync(f.path, new Date(f.mtime), new Date(f.mtime));
       } catch {
         // Unwritable: left as it is, the dir is private anyway.
       }
