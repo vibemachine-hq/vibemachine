@@ -633,7 +633,7 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     ]);
     expect(streams[0]!.reason).toMatch(/^cannot start: .*small: at its run limit \(capacity\.max_runs 1\)/);
     expect(streams[1]!.reason).toMatch(/^no ready dev task in this lane/);
-    expect(streams[2]!.reason).toMatch(/^dev run [0-9A-Z]{6} running$/);
+    expect(streams[2]!.reason).toMatch(/^dev run [0-9A-Z]{6}$/);
     // Owner-fixable while the lane waits: one inbox item after the stuck delay.
     expect(raised).toHaveLength(0);
     now += 11 * 60_000;
@@ -712,7 +712,7 @@ describe('Scheduler status (task 530)', () => {
     expect(state('idle')).toMatchObject({ state: 'idle', reason: 'no work in any mode' });
     expect(state('paused')).toMatchObject({ state: 'waiting', reason: 'the project is paused' });
     await s.tick();
-    expect(state('a')).toMatchObject({ state: 'running', reason: 'dev run running' });
+    expect(state('a')).toMatchObject({ state: 'running', reason: 'dev run' });
     expect(a.id).toBe(state('a')!.project_id);
     // The Settings switch off: every waiting project says so, and a pass starts nothing.
     endRun('a');
@@ -727,6 +727,30 @@ describe('Scheduler status (task 530)', () => {
     // Back on at runtime: the next pass starts again (no restart).
     setGlobal({ cluster: { scheduler: 'on' } });
     expect((await s.tick()).started.map((x) => x.project)).toContain('a');
+  });
+
+  it('a running project names what runs once, grouped per mode, without repeating "running" (VM-423)', () => {
+    node('pi', 5);
+    const a = project('a');
+    const run = (mode: string) =>
+      mdb.repos.runs.create({
+        project_id: a.id,
+        mode,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+      } as never);
+    run('dev');
+    run('dev');
+    const state = () =>
+      scheduler()
+        .status()
+        .projects.find((p) => p.slug === 'a');
+    expect(state()).toMatchObject({ state: 'running', reason: '2 dev runs' });
+    run('merge');
+    expect(state()!.reason.split(', ').sort()).toEqual(['2 dev runs', 'merge run']);
+    expect(state()!.reason).not.toMatch(/running/);
   });
 
   it('an env lock wins over the switch; without nodes the reason says so', async () => {
@@ -1081,9 +1105,7 @@ describe('side modes (VM-112)', () => {
       { mode: 'research', state: 'ready', reason: 'research run starts on the next pass', runs: 0 },
     ]);
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
-    expect(side()).toEqual([
-      { mode: 'research', state: 'running', reason: '1 research run running (at most 1)', runs: 1 },
-    ]);
+    expect(side()).toEqual([{ mode: 'research', state: 'running', reason: '1 research run (at most 1)', runs: 1 }]);
     for (const r of mdb.repos.runs.list({ project_id: d.id })) runs.end(r, 'succeeded', 'done', 'research');
     research(d, 'Another question');
     mdb.repos.projects.update(d.id, { status: 'paused' } as never);
@@ -1128,7 +1150,7 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
     // Dev work is ready but the test session runs alone.
     expect((await s.tick()).started).toHaveLength(0);
     expect(modes()).toEqual(['test']);
-    expect(s.status().projects[0]!.reason).toBe('test run running');
+    expect(s.status().projects[0]!.reason).toBe('test run');
   });
 
   it('on: a dev run starts beside a running test session; the status says why both run', async () => {
@@ -1295,7 +1317,7 @@ describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
     const s = sched();
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
     expect((await s.tick()).started).toHaveLength(0);
-    expect(s.status().projects[0]).toMatchObject({ reason: 'test run running', test_sessions: 1 });
+    expect(s.status().projects[0]).toMatchObject({ reason: 'test run', test_sessions: 1 });
   });
 
   it('max 2 with >= 4 eligible review tasks starts 2 sessions in one pass; never a third', async () => {
@@ -1307,7 +1329,7 @@ describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
     expect(tests()).toHaveLength(2);
     expect(s.status().projects[0]).toMatchObject({
       state: 'running',
-      reason: '2 test sessions running',
+      reason: '2 test sessions',
       test_sessions: 2,
     });
   });
@@ -1376,9 +1398,7 @@ describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
     expect((await s.tick()).started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
     review('r3');
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
-    expect(s.status().projects[0]!.reason).toBe(
-      '2 test sessions, dev run running — test running beside dev (concurrent_test)',
-    );
+    expect(s.status().projects[0]!.reason).toBe('2 test sessions, dev run — test running beside dev (concurrent_test)');
   });
 });
 

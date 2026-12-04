@@ -12434,6 +12434,64 @@ test('project header names the first real blocker and disables Run now: no task,
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('project header: scheduler line says it once, icons follow a wrapped name, one state pill, full name on phones (VM-423)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const LONG = 'Квартирна бухгалтерія — облік комунальних платежів і лічильників';
+  const head = page.getByTestId('project-head');
+  for (const theme of ['light', 'dark'] as const) {
+    // Shop: the scheduler line names the run once ("Running: dev run"), never the banner's words again.
+    await page.goto(`${base()}/projects/shop/board`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const line = page.getByTestId('project-scheduler-line').filter({ visible: true });
+    for (const text of await line.allInnerTexts()) {
+      expect(text, `${theme}: scheduler line repeats running`).not.toMatch(/running\b.*\brunning/i);
+      expect(text, `${theme}: scheduler line repeats the banner`).not.toMatch(/scheduler is off/);
+    }
+    await expect(page.getByTestId('project-full-name')).toHaveCount(0);
+    await check(page, w, info, `vm423-shop-${theme}`);
+
+    // The long name: icons right after the text's last line (desktop); the full name under the cut one (phone).
+    await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/board`);
+    await settle(page);
+    if (phone) {
+      await expect(page.getByTestId('project-full-name')).toHaveText(LONG);
+      await expect(page.getByTestId('project-full-name')).toBeVisible();
+    } else {
+      const h1 = head.getByRole('heading', { level: 1 });
+      await expect(h1).toHaveText(LONG);
+      const gap = await h1.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const rects = [...range.getClientRects()];
+        const last = rects[rects.length - 1]!;
+        const btn = el.parentElement!.querySelector('button[aria-label="Rename project"]')!.getBoundingClientRect();
+        return {
+          dx: btn.left - last.right,
+          lines: new Set(rects.map((r) => Math.round(r.top))).size,
+          dy: Math.abs(btn.top + btn.height / 2 - (last.top + last.height / 2)),
+        };
+      });
+      expect(gap.dx, `${theme}: rename icon distance from the name`).toBeLessThan(24);
+      expect(gap.dx).toBeGreaterThanOrEqual(0);
+      expect(gap.dy, `${theme}: rename icon not on the name's last line`).toBeLessThan(12);
+    }
+    await check(page, w, info, `vm423-long-name-${theme}`);
+
+    // Workshop asleep: one state pill, "dormant", not "active" beside it.
+    await page.goto(`${base()}/projects/tcl-tv-cleanup`);
+    await settle(page);
+    const pills = head.locator('span', { hasText: /^(active|dormant)$/ }).filter({ visible: true });
+    await expect(pills).toHaveCount(1);
+    await expect(pills).toHaveText('dormant');
+    await check(page, w, info, `vm423-workshop-${theme}`);
+  }
+});
+
 test('automations execution log: the whole failure reason is shown, wrapped, and in a title (VM-417)', async ({
   page,
 }, info) => {

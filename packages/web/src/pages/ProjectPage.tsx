@@ -272,6 +272,8 @@ function ProjectHeader({
   const navigate = useNavigate();
   const phone = useMediaQuery(PHONE_QUERY);
   const head = useStickyHead<HTMLDivElement>();
+  const phoneName = useRef<HTMLHeadingElement>(null);
+  const nameCut = useTruncated(phoneName, phone, project.name);
   const [editing, setEditing] = useState(false);
   const workshop = project.kind === 'workshop';
   const refresh = (p: Project) => {
@@ -304,17 +306,28 @@ function ProjectHeader({
   const title = editing ? (
     <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
   ) : (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <h1 title={project.name} className="line-clamp-2 min-w-0 text-[20px] leading-7 font-[650] break-words">
+    // The name is inline text and the icons follow its last line (VM-423): a wrapped block heading took the whole
+    // row's width and left the icons far right of a two-line name.
+    // nowrap on the wrapper, normal inside the name: no line break between the last word and the icons.
+    <div className="min-w-0 text-[20px] leading-7 whitespace-nowrap">
+      <h1 title={project.name} className="inline font-[650] whitespace-normal break-words">
         {project.name}
       </h1>
-      <RenameAndPin project={project} onRename={() => setEditing(true)} />
+      <span className="ml-1.5 inline-flex gap-1.5 align-middle">
+        <RenameAndPin project={project} onRename={() => setEditing(true)} />
+      </span>
     </div>
   );
+  // One state pill (VM-423): a dormant workshop is "dormant", not "active" next to "dormant".
+  const state =
+    project.dormant_since && project.status === 'active' ? (
+      <DormantPill project={project} />
+    ) : (
+      <StatusPill status={project.status} />
+    );
   const pills = (
     <>
       <KindPill kind={project.kind} />
-      <DormantPill project={project} />
       <ProjectFullAccess projectId={project.id} />
       <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
         {[
@@ -380,10 +393,14 @@ function ProjectHeader({
         {phone ? (
           // One row on phones: the name, its status and the actions.
           <header className="flex min-w-0 items-center gap-2">
-            <h1 title={project.name} className="min-w-0 flex-1 truncate text-[17px] leading-6 font-[650]">
+            <h1
+              ref={phoneName}
+              title={project.name}
+              className="min-w-0 flex-1 truncate text-[17px] leading-6 font-[650]"
+            >
               {project.name}
             </h1>
-            <StatusPill status={project.status} />
+            {state}
             {actions}
           </header>
         ) : (
@@ -391,7 +408,7 @@ function ProjectHeader({
             <div className="flex items-start gap-x-4 gap-y-2">
               <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
                 {title}
-                <StatusPill status={project.status} />
+                {state}
                 {pills}
               </div>
               {actions}
@@ -414,10 +431,18 @@ function ProjectHeader({
           {editing ? (
             title
           ) : (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <RenameAndPin project={project} onRename={() => setEditing(true)} />
-              {pills}
-            </div>
+            <>
+              {/* The sticky name is cut: the part that scrolls away carries it in full (VM-423; no hover on touch). */}
+              {nameCut ? (
+                <p className="text-[15px] leading-5 font-[650] break-words" data-testid="project-full-name">
+                  {project.name}
+                </p>
+              ) : null}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <RenameAndPin project={project} onRename={() => setEditing(true)} />
+                {pills}
+              </div>
+            </>
           )}
           {scheduler}
         </div>
@@ -440,6 +465,24 @@ function RenameAndPin({ project, onRename }: { project: Project; onRename: () =>
       <PinButton project={project} />
     </>
   );
+}
+
+/** Whether a single-line, ellipsised element is cut (re-measured when it resizes or `deps` change). */
+function useTruncated(ref: { current: HTMLElement | null }, ...deps: unknown[]): boolean {
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) {
+      setCut(false);
+      return;
+    }
+    const measure = () => setCut(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, deps);
+  return cut;
 }
 
 /**

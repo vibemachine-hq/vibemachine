@@ -76,7 +76,7 @@ describe('scheduler UI (task 530)', () => {
 describe('side slot line (VM-224)', () => {
   it('one line per side mode under the work line, also under a cannot-start banner; none without side modes', () => {
     const side = [
-      { mode: 'research' as const, state: 'running' as const, reason: '1 research run running (at most 1)', runs: 1 },
+      { mode: 'research' as const, state: 'running' as const, reason: '1 research run (at most 1)', runs: 1 },
     ];
     const html = render(
       <ProjectSchedulerLine projectId="P1" />,
@@ -85,7 +85,7 @@ describe('side slot line (VM-224)', () => {
     expect(html).toContain('data-testid="project-scheduler-line"');
     expect(html).toContain('data-testid="project-side-line"');
     expect(html).toContain('Research · running:');
-    expect(html).toContain('1 research run running (at most 1)');
+    expect(html).toContain('1 research run (at most 1)');
     const blocked = render(
       <ProjectSchedulerLine projectId="P1" />,
       status({
@@ -124,5 +124,32 @@ describe('side slot line (VM-224)', () => {
     );
     expect(idle).toContain('Research · next:');
     expect(idle).not.toContain('Design ·');
+  });
+});
+
+describe('scheduler line under the off banner (VM-423)', () => {
+  it('leaves out "Waiting: the scheduler is off" (the banner says it) but keeps other reasons', () => {
+    const off = 'the scheduler is off — runs start only manually';
+    const html = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      status({
+        enabled: false,
+        setting: 'off',
+        reason: off,
+        projects: [{ project_id: 'P1', slug: 'demo', state: 'waiting', reason: off }],
+      }),
+    );
+    expect(html).not.toContain('project-scheduler-line');
+    const running = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      status({
+        enabled: false,
+        setting: 'off',
+        reason: off,
+        projects: [{ project_id: 'P1', slug: 'demo', state: 'running', reason: 'dev run' }],
+      }),
+    );
+    expect(running).toContain('project-scheduler-line');
+    expect(running).toMatch(/Running(<!-- -->)?:<\/span> (<!-- -->)?dev run<\/span>/);
   });
 });

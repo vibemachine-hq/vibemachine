@@ -3627,7 +3627,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   run is active (queued, starting, running, idle); a task it leaves in `review` is free for the next session. The
   as-of-start rule of "Test sessions beside dev" applies to every parallel session. Each test run's prompt gets a
   block saying other test runs share the queue and to take tasks only through `vibem next`. Every session's branch
-  goes through the serialized merge queue as usual. The scheduler status groups them — "2 test sessions running",
+  goes through the serialized merge queue as usual. The scheduler status groups them — "2 test sessions" (state `running`; the reason names what runs without repeating the state, VM-423),
   `projects[].test_sessions` = the number of active test sessions — and the Runs page lists them like other runs
   of the project.
   **One full gate per pass** (task VM-657, owner 2026-12-03): a pass is the stretch in which test sessions of the

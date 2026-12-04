@@ -439,13 +439,17 @@ export class Scheduler {
         const tests = running.filter((r) => r.mode === 'test').length;
         const beside =
           tests > 0 && running.some((r) => r.mode !== 'test') && this.projectConfig(project).parallel.concurrent_test;
-        // Parallel test sessions (task VM-333) read as one group: "2 test sessions, dev run running".
-        const parts = running.filter((r) => r.mode !== 'test' || tests === 1).map((r) => `${r.mode} run`);
-        if (tests > 1) parts.unshift(`${tests} test sessions`);
-        entry(
-          'running',
-          `${parts.join(', ')} running` + (beside ? ' — test running beside dev (concurrent_test)' : ''),
+        // What runs, grouped per mode (VM-423): the state already says "running", so the reason does not repeat
+        // it, and two runs of one mode read "2 dev runs", not "dev run, dev run". Parallel test sessions (task
+        // VM-333) read as one group: "2 test sessions, dev run".
+        const perMode = new Map<string, number>();
+        for (const r of running) perMode.set(r.mode, (perMode.get(r.mode) ?? 0) + 1);
+        const parts = [...perMode].map(([mode, n]) =>
+          n === 1 ? `${mode} run` : mode === 'test' ? `${n} test sessions` : `${n} ${mode} runs`,
         );
+        const testAt = parts.findIndex((p) => p.endsWith('test sessions'));
+        if (testAt > 0) parts.unshift(...parts.splice(testAt, 1));
+        entry('running', parts.join(', ') + (beside ? ' — test running beside dev (concurrent_test)' : ''));
         if (tests > 0) projects[projects.length - 1]!.test_sessions = tests;
         this.addWaits(projects[projects.length - 1]!, project, running, { off, hasNodes, full });
         continue;
@@ -579,7 +583,7 @@ export class Scheduler {
         streams.push({ stream: lane?.key ?? 'main', lane_id: id, state, reason });
       const own = running.find((r) => r.lane_id === id && (r.mode === 'dev' || (id === null && r.mode === 'merge')));
       if (own) {
-        push('running', `${runRef(own)} running`);
+        push('running', runRef(own));
         continue;
       }
       if (lane?.paused) {
@@ -631,7 +635,7 @@ export class Scheduler {
       // Nothing to do is idle before any reason to wait (VM-521): a side mode without work never "waits".
       const why = this.sideWaits(project, config, ctx);
       if (runs > 0) {
-        slot('running', `${runs} ${mode} run${runs === 1 ? '' : 's'} running (at most ${max})`);
+        slot('running', `${runs} ${mode} run${runs === 1 ? '' : 's'} (at most ${max})`);
       } else if (!this.opts.sideWork?.(project, mode)) slot('idle', `no ready ${mode} task`);
       else if (why) slot('waiting', why);
       else {

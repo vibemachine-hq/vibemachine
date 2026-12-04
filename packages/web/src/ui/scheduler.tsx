@@ -145,15 +145,19 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
       </>
     );
   }
+  // Waiting only because the scheduler is off: the banner above already says so in the same words (VM-423).
+  const banner = schedulerOff(q.data) && entry.state === 'waiting' && entry.reason === q.data!.reason;
   return (
     <>
-      <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
-        <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
-        <span className="min-w-0 break-words">
-          <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
-          {entry.reason}
-        </span>
-      </p>
+      {banner ? null : (
+        <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
+          <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
+            {entry.reason}
+          </span>
+        </p>
+      )}
       {streams}
       {side}
     </>
