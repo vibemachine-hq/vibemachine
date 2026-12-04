@@ -115,6 +115,8 @@ describe('RunLive (task 185)', () => {
     );
     expect(html).toContain('aria-label="Run control"');
     expect(html).toContain('aria-label="Pause run"');
+    // Its visible label says "run", never a bare "Pause" next to the project header's Pause (VM-618).
+    expect(html).toMatch(/aria-label="Pause run"[^>]*>.*?<\/svg> Pause run<\/button>/);
     expect(html).toContain('120 min');
     expect(html).toContain('2 CPU · 4096 MB');
     expect(html).toContain('1024 / 4096 MB');

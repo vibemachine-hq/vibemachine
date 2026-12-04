@@ -272,6 +272,24 @@ test('run live: a disconnected node shows unknown CPU and a framed notice in the
   expect(w.problems, 'run-live-disconnected: errors').toEqual([]);
 });
 
+test("run live: the run's Pause and the project's Pause have different visible labels (VM-618)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const live = runs.find((r) => r.status === 'running')!;
+  await page.goto(`${base()}/projects/shop/runs/${live.id}?tab=live`);
+  await settle(page);
+  const bar = page.getByRole('toolbar', { name: 'Run control' });
+  await expect(bar.getByRole('button', { name: 'Pause run' })).toHaveText('Pause run');
+  const head = page.getByTestId('project-head');
+  const headPause = head.getByRole('button', { name: /^Pause/ }).first();
+  const headText = ((await headPause.textContent()) ?? '').trim();
+  expect(headText).not.toBe('Pause run');
+  await check(page, w, info, 'run-live-pause-labels');
+});
+
 test('run page Take over: banner names it only when offered, blue tint, kept in the header on Live (VM-372, VM-389)', async ({
   page,
 }, info) => {

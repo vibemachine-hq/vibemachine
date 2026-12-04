@@ -346,7 +346,7 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
             disabled={!running || control.isPending}
             onClick={() => control.mutate({ action: 'resume' })}
           >
-            <Play size={14} aria-hidden="true" /> Resume
+            <Play size={14} aria-hidden="true" /> Resume run
           </Button>
         ) : (
           <Button
@@ -354,7 +354,7 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
             disabled={!running || control.isPending}
             onClick={() => control.mutate({ action: 'pause' })}
           >
-            <Pause size={14} aria-hidden="true" /> Pause
+            <Pause size={14} aria-hidden="true" /> Pause run
           </Button>
         )}
         {paused ? (
