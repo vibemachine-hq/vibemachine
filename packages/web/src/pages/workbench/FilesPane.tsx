@@ -13,6 +13,7 @@ import { DiffBlocks } from '../../transcript/Transcript.js';
 import { parseUnified } from '../../transcript/diff.js';
 import { Card, CardHeader, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { NoReadyNode } from '../NoReadyNode.js';
 import { reposKey } from '../repos/ReposPage.js';
 import { FileViewer } from './FileViewer.js';
 import {
@@ -94,6 +95,7 @@ export function FilesPane({ project }: { project: Project }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <SourceBar
+        noNode={noNode}
         state={state}
         repos={repos.data ?? []}
         repo={repo}
@@ -110,9 +112,10 @@ export function FilesPane({ project }: { project: Project }) {
       <div className="grid min-w-0 grid-cols-[minmax(240px,320px)_minmax(0,1fr)] items-start gap-3 max-lg:grid-cols-1">
         <Card className={detailOpen ? 'max-lg:hidden' : ''}>
           {noNode ? (
-            <p className="px-4 py-3 text-[13px] text-tx3">
-              No node is connected: files come from a node&apos;s copy of the repo and show again once a node is online.
-            </p>
+            // VM-619: the one next action — Add node without any node, else the node that is down.
+            <div className="p-3">
+              <NoReadyNode>No node is ready: files come from a node&apos;s copy of the repo.</NoReadyNode>
+            </div>
           ) : tree.error ? (
             <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
               <p className="text-red">{errorMessage(tree.error)}</p>
@@ -148,7 +151,7 @@ export function FilesPane({ project }: { project: Project }) {
               <ArrowLeft size={14} aria-hidden="true" /> Files
             </button>
           ) : null}
-          {state.diff ? (
+          {state.diff && !noNode ? (
             <DiffPane
               projectId={project.id}
               source={source}
@@ -169,7 +172,9 @@ export function FilesPane({ project }: { project: Project }) {
           ) : (
             <div className="max-lg:hidden">
               <EmptyState title="No file open">
-                Pick a file in the tree, search the contents, or show the diff against the merge target.
+                {noNode
+                  ? 'Files and the diff open here once a node is ready.'
+                  : 'Pick a file in the tree, search the contents, or show the diff against the merge target.'}
               </EmptyState>
             </div>
           )}
@@ -179,9 +184,18 @@ export function FilesPane({ project }: { project: Project }) {
   );
 }
 
+/** Why Diff is disabled without a node (VM-619). */
+export const NO_NODE_DIFF = 'Needs a ready node: the diff comes from a node’s copy of the repo.';
+
+/** A repo in the select: its name, plus its role unless the name already says it ("workspace", VM-619). */
+export function repoOptionLabel(r: Pick<Repo, 'name' | 'role'>): string {
+  return r.name === r.role ? r.name : `${r.name} (${r.role})`;
+}
+
 // ── source bar ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 function SourceBar({
+  noNode,
   state,
   repos,
   repo,
@@ -190,6 +204,8 @@ function SourceBar({
   base,
   onChange,
 }: {
+  /** No node can serve files (VM-619): the diff is disabled with the reason. */
+  noNode: boolean;
   state: FilesState;
   repos: readonly Repo[];
   repo: Repo | null;
@@ -222,7 +238,7 @@ function SourceBar({
         {repos.length === 0 ? <option value="">workspace</option> : null}
         {repos.map((r) => (
           <option key={r.id} value={r.name}>
-            {`${r.name} (${r.role})`}
+            {repoOptionLabel(r)}
           </option>
         ))}
       </select>
@@ -273,6 +289,8 @@ function SourceBar({
       <span className="flex-1" />
       <Button
         kind={state.diff ? 'primary' : 'secondary'}
+        disabled={noNode}
+        title={noNode ? NO_NODE_DIFF : undefined}
         onClick={() => onChange({ diff: !state.diff, compare: null }, true)}
       >
         <FileDiff size={14} aria-hidden="true" />

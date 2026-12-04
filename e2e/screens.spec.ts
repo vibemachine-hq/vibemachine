@@ -2441,6 +2441,74 @@ test('node actions say "no ready node" up front and stay disabled without one (V
   }
 });
 
+test('workbench files without a ready node: Add node on an empty master, the down node named otherwise; Diff disabled (VM-619)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  let empty = true;
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({
+      response: res,
+      json: { ...body, items: empty ? [] : body.items.map((n) => ({ ...n, status: 'unreachable' })) },
+    });
+  });
+  // The seeded shop has no repo: a workspace repo is mocked so Files shows its source bar.
+  await page.route('**/api/v1/projects/*/repos?*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: 'workspace',
+            role: 'workspace',
+            remote: null,
+            path: '.',
+            default_branch: 'main',
+            readonly: false,
+            push_allow: [],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            merge_to: 'main',
+            credential: null,
+            mirrors: [],
+            provider_access: false,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  const notice = page.getByTestId('no-ready-node').filter({ visible: true });
+  for (const theme of ['light', 'dark'] as const) {
+    for (const e of [true, false]) {
+      empty = e;
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.goto(`${base()}/projects/shop/workbench/files`);
+      await settle(page);
+      await expect(notice).toContainText("No node is ready: files come from a node's copy of the repo.");
+      if (e) {
+        await expect(notice.getByRole('link', { name: 'Add node' })).toHaveAttribute('href', '/nodes');
+      } else {
+        await expect(notice).toContainText(/is unreachable/);
+        await expect(notice.getByRole('link', { name: 'Open node' }).first()).toHaveAttribute('href', /^\/nodes\/\w+/);
+        await expect(notice.getByRole('link', { name: 'Add node' })).toHaveCount(0);
+      }
+      const diff = page.getByRole('button', { name: /^Diff vs / });
+      await expect(diff).toBeDisabled();
+      await expect(diff).toHaveAttribute('title', /Needs a ready node/);
+      await expect(page.locator('#main')).not.toContainText('Pick a file in the tree');
+      await expect(page.getByLabel('Repository')).not.toContainText('workspace (workspace)');
+      await check(page, w, info, `vm619-files-${e ? 'no-node' : 'node-down'}-${theme}`);
+    }
+  }
+});
+
 test('chats: an unknown chat id shows a not-found card with the way back, no composer (VM-402)', async ({
   page,
 }, info) => {

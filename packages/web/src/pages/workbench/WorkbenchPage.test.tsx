@@ -58,13 +58,40 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
   );
 }
 
+describe('workbench files without a ready node (VM-619)', () => {
+  const withNodes = (nodes: unknown[]) => (c: QueryClient) => {
+    c.setQueryData(['nodes', 'list'], nodes);
+  };
+  it('no node at all: Add node, Diff disabled with the reason, no file prompt', () => {
+    const html = render('/projects/shop/workbench', withNodes([]));
+    expect(html).toContain('data-testid="no-ready-node"');
+    expect(html).toContain('No node is ready: files come from a node');
+    expect(html).toMatch(/href="\/nodes"[^>]*>Add node</);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Needs a ready node[^"]*"[^>]*>.*?Diff vs main/);
+    expect(html).toContain('Files and the diff open here once a node is ready.');
+    expect(html).not.toContain('Pick a file in the tree');
+  });
+  it('a joined node that is down: named with a link to it, no Add node', () => {
+    const html = render(
+      '/projects/shop/workbench',
+      withNodes([{ id: 'N1', name: 'pi5-master', status: 'unreachable', last_heartbeat: null }]),
+    );
+    expect(html).toContain('pi5-master is unreachable — ');
+    expect(html).toMatch(/href="\/nodes\/N1"[^>]*>Open node</);
+    expect(html).not.toContain('Add node');
+  });
+});
+
 describe('workbench files (task 168)', () => {
   it('shows sub tabs, the source bar with live runs and the file tree', () => {
     const html = render('/projects/shop/workbench');
     expect(html).toContain('aria-label="Workbench sections"');
     expect(html).toContain('>Files</a>');
     expect(html).toContain('aria-label="Repository"');
-    expect(html).toContain('workspace (workspace)');
+    // The repeated role is dropped (VM-619): "workspace", but "api (code)".
+    expect(html).toContain('>workspace</option>');
+    expect(html).not.toContain('workspace (workspace)');
+    expect(html).toContain('api (code)');
     expect(html).toContain('live run 0000live · dev');
     expect(html).toContain('main (default)');
     expect(html).toContain('Diff vs main');
