@@ -14,7 +14,7 @@ import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
 import { TaskService } from '../tasks/service.js';
-import { NodeRunDispatcher, runGitTokenNames, warnBefore } from './dispatch.js';
+import { NodeRunDispatcher, runGitTokenNames, SECRET_RETIRE_MS, warnBefore } from './dispatch.js';
 import { RunLogService } from './run-log.js';
 import { RunService } from './service.js';
 
@@ -1036,6 +1036,68 @@ describe('NodeRunDispatcher git (task 269)', () => {
         detail: expect.stringMatching(/gitea left out: .*regular mode/),
       }),
     );
+  });
+
+  it("retires an ended run's tokens from the redactor after a grace; a failed start revokes its git tokens (VM-688)", async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    mdb.repos.repos.update(mdb.repos.repos.list(project.id)[0]!.id, {
+      remote: git.repos.get('alpha-workspace')!.cloneUrl,
+    });
+    let t = Date.parse('2026-12-04T10:00:00Z');
+    const own = new Redactor();
+    let refuse = false;
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: () => (refuse ? Promise.reject(new Error('node refused')) : Promise.resolve()),
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      redactor: own,
+      git,
+      now: () => t,
+    });
+    const exit = (runId: string) =>
+      d.onExit(nodeId, {
+        type: 'run.exit',
+        run_id: runId,
+        outcome: 'succeeded',
+        reason: 'done',
+        exit_code: 0,
+        oom: false,
+        killed: false,
+        at: new Date(t).toISOString(),
+      });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    const secrets = [env.VIBEM_TOKEN!, env.VIBEM_GIT_TOKEN!, env.VIBEM_GIT_PUSH_TOKEN!];
+    // Registered values (redactValues: exact values only; run tokens also match a pattern in redactString).
+    for (const s of secrets) expect(own.redactValues(s)).not.toContain(s);
+    expect(d.ownSecretCount).toBe(3);
+    exit(run.id);
+    // Still redacted right after the end: late log and transcript lines.
+    for (const s of secrets) expect(own.redactValues(s)).not.toContain(s);
+    // The next run's end after the grace takes them out; the redactor no longer grows per run.
+    t += SECRET_RETIRE_MS;
+    const run2 = mkRun();
+    await d.start(run2);
+    d.sessionEnv({ id: run2.id, project_id: project.id, node_id: nodeId });
+    exit(run2.id);
+    for (const s of secrets) expect(own.redactValues(s)).toBe(s);
+    expect(d.ownSecretCount).toBe(3); // run2's, until its own grace is over
+    // A start the node refuses: the run's git credentials go and its provider tokens are revoked.
+    refuse = true;
+    const run3 = mkRun();
+    await expect(d.start(run3)).rejects.toThrow('node refused');
+    await d.gitSettled();
+    const principal = [...git.principals.values()][0]!;
+    expect(principal.tokens.has(runGitTokenNames(run3.id).read)).toBe(false);
+    expect(principal.tokens.has(runGitTokenNames(run3.id).push)).toBe(false);
+    expect(d.sessionEnv({ id: run3.id, project_id: project.id, node_id: nodeId }).VIBEM_GIT_TOKEN).toBeUndefined();
   });
 
   it('issues a project-scoped git token for the session env, records pushed branches and commits at exit', async () => {

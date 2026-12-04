@@ -50,6 +50,8 @@ interface RunCounters {
 interface Bucket {
   tokens: number;
   at: number;
+  /** When it is full again with no more requests (a full bucket is dropped, VM-688). */
+  full_at: number;
 }
 
 export interface GuardServiceOptions {
@@ -59,9 +61,13 @@ export interface GuardServiceOptions {
   now?: () => number;
 }
 
+/** How often idle buckets are swept (VM-688). */
+const BUCKET_SWEEP_MS = 60_000;
+
 export class GuardService {
   private readonly runs = new Map<string, RunCounters>();
   private readonly buckets = new Map<string, Bucket>();
+  private swept = 0;
   private readonly now: () => number;
 
   constructor(private readonly opts: GuardServiceOptions) {
@@ -131,7 +137,8 @@ export class GuardService {
 
   private rate(key: string, { per_minute, burst }: { per_minute: number; burst: number }): void {
     const now = this.now();
-    const b = this.buckets.get(key) ?? { tokens: burst, at: now };
+    this.sweepBuckets(now);
+    const b = this.buckets.get(key) ?? { tokens: burst, at: now, full_at: now };
     b.tokens = Math.min(burst, b.tokens + ((now - b.at) / 60_000) * per_minute);
     b.at = now;
     this.buckets.set(key, b);
@@ -142,6 +149,7 @@ export class GuardService {
       });
     }
     b.tokens -= 1;
+    b.full_at = now + ((burst - b.tokens) / per_minute) * 60_000;
   }
 
   private runGuard(
@@ -303,5 +311,34 @@ export class GuardService {
   /** Drops a finished run's counters. */
   forget(runId: string): void {
     this.runs.delete(runId);
+  }
+
+  /** Bus listener: an ended run's counters go (VM-688: `forget` had no caller, one entry per run stayed). */
+  onEvent(event: { type: string; data?: unknown }): void {
+    if (event.type !== 'run.ended') return;
+    // A typed envelope carries the run in its payload, an activity envelope the event row (with run_id).
+    const data = (event.data ?? {}) as { run?: { id?: string }; run_id?: string | null };
+    const runId = data.run?.id ?? data.run_id;
+    if (runId) this.forget(runId);
+  }
+
+  /** Runs with counters (tests). */
+  get trackedRuns(): number {
+    return this.runs.size;
+  }
+
+  /** Token buckets held (tests). */
+  get bucketCount(): number {
+    return this.buckets.size;
+  }
+
+  /**
+   * Drops buckets that have refilled (VM-688): keyed by token, and every run gets a fresh token, so they piled up one
+   * per run. A full bucket is the same as a new one. At most one sweep a minute.
+   */
+  private sweepBuckets(now: number): void {
+    if (now - this.swept < BUCKET_SWEEP_MS) return;
+    this.swept = now;
+    for (const [key, b] of this.buckets) if (now >= b.full_at) this.buckets.delete(key);
   }
 }

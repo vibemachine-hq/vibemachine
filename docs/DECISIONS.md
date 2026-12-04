@@ -2643,3 +2643,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - 2026-12-04 (task VM-429): products keep the **Runbooks** project tab (runbooks are per project in SPEC §17 and a
   product's controller saves them too); DESIGN §4 `ProjectTabs` and CONFORMANCE now list it as the 12th tab instead of
   hiding it on products. The runbook policy switch (ask|auto) shows only on a runbook with a schedule.
+- 2026-12-04 (task VM-688): soak of master + node agent (in-process, many big runs, node reconnects, on-disk
+  transcripts): heap after GC flat (+1.3 MB over 10 runs, JIT code only); 4 concurrent runs cost ~7 MB of heap each
+  (in-flight transcript lines, bounded by VM-592) and return to the baseline. The steamdeck "heap 320 of 387 MB" is
+  heap in use including uncollected garbage (it dropped at the next GC); no prod heap snapshot was taken. Unbounded per-run holders found by audit were fixed by
+  capping or dropping them at the run's end; per-run tokens leave the redactor 1 h after revocation instead of never
+  (vault values and provider credentials stay).

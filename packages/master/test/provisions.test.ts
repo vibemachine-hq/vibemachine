@@ -1034,7 +1034,10 @@ describe('provisioning sessions (task 509)', () => {
     expect((await api('POST', `/provisions/${a.id}/exec`, { command: { argv: ['uname'] } })).body).toMatchObject({
       ok: true,
     });
+    expect(app.provisions!.evidenceCount).toBe(1);
     expect((await api('POST', `/provisions/${a.id}/cancel`)).body).toMatchObject({ status: 'cancelled' });
+    // The cancelled session's command output is not kept (VM-688).
+    expect(app.provisions!.evidenceCount).toBe(0);
     await until(async () => (await probes())[0]!.sessions.length === 0);
     expect((await api('POST', `/provisions/${a.id}/cancel`)).status).toBe(409);
     // The probe is free for a new session.

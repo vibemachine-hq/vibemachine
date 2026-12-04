@@ -92,9 +92,12 @@ describe('run guards', () => {
     mdb.repos.projects.update(project.id, { config_overrides: { guards: { run: { dev: { api_calls: 5 } } } } });
     const { run, secret } = devRun();
     for (let i = 0; i < 5; i++) expect((await call('GET', '/projects/sync-music/tasks', secret)).status).toBe(200);
+    expect(app.guards?.counts(run.id)?.api_calls).toBe(5);
     const r = await call('GET', '/projects/sync-music/tasks', secret);
     expect(r.body.error).toMatchObject({ code: 'guard_exceeded', details: { guard: 'api_calls', limit: 5 } });
-    expect(app.guards?.counts(run.id)?.api_calls).toBe(5);
+    // The trip ended the run; its counters went with it (VM-688).
+    expect(mdb.repos.runs.get(run.id)?.ended_at).toBeTruthy();
+    expect(app.guards?.counts(run.id)).toBeUndefined();
   });
 
   it('the owner and controllers are not run-guarded', async () => {

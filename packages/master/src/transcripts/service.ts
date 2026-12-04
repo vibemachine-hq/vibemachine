@@ -5,6 +5,7 @@
  * its spool. Entries are redacted before they are stored. The first `session` event sets the run's `session_ref`
  * (provider session id for resume); every stored batch is published as an ephemeral `run.event` for live views.
  */
+import { boundedSet } from '../bounded-map.js';
 import type {
   AgentEvent,
   Run,
@@ -76,6 +77,8 @@ interface Tracked {
   turnEnded: boolean;
 }
 
+/** Runs whose activity is kept between calls (VM-688). */
+export const ACTIVITIES_KEPT = 200;
 const OPEN_TASK = new Set(['started', 'running']);
 
 /** Tool names that start a subagent (Claude `Task`/`Agent`). */
@@ -103,8 +106,9 @@ export class TranscriptService {
         wake: null,
         turnEnded: false,
       };
-      this.activities.set(runId, a);
     }
+    // The most recently asked-for runs only (VM-688: every run ever viewed stayed); a dropped one is rebuilt from the store.
+    boundedSet(this.activities, runId, a, ACTIVITIES_KEPT);
     // Catch up from the store (first call after a master start, or entries this process did not see).
     while (a.seq < last) {
       const batch = this.opts.store.read(runId, a.seq, 1000);
@@ -272,6 +276,11 @@ export class TranscriptService {
   /** The highest stored seq of a run (0 = none). */
   lastSeq(runId: string): number {
     return this.opts.store.lastSeq(runId);
+  }
+
+  /** Runs whose activity is kept (tests). */
+  get trackedActivities(): number {
+    return this.activities.size;
   }
 
   /** Compresses the transcript of a finished run. */
