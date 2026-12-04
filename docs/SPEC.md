@@ -3237,7 +3237,8 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   chromium` into `tools/playwright/<v>/browsers` and a `bin/chromium` link; sessions get
   `PLAYWRIGHT_BROWSERS_PATH=/vibem/tools/playwright/<v>/browsers`) and (task 257 moved chrome-devtools-mcp to the MCP installs). The image keeps only
   Chromium's system libraries/fonts and a `/usr/local/bin/chromium` wrapper that execs the `chromium` of the session
-  PATH (the browser MCP configs keep pointing at it). `run.start.needs` lists the tools a run needs besides its
+  PATH (the browser MCP configs keep pointing at it) without the entrypoint's nss_wrapper preload (the full Chromium's
+  crashpad handler deadlocked with it and the browser hung at launch, task VM-478) and with core dumps off. `run.start.needs` lists the tools a run needs besides its
   provider: config `tools.require` plus the tools of the enabled stdio MCP servers of its mode (`playwright-mcp` →
   playwright; `chrome-devtools-mcp` → playwright; `MCP_COMMAND_TOOLS`); the node installs a
   missing one (latest, made current) before the session starts, failing like a provider install. A project's own

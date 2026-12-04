@@ -94,6 +94,22 @@ EOF
 check "playwright chromium" node pw.mjs
 echo "all checks passed"
 '
+# A session uid without a passwd entry (nodes run sessions as their own uid): the entrypoint preloads nss_wrapper, and
+# the wrapper must keep it away from Chromium — the full build hung at launch with it (VM-478). Its crashpad handler
+# is the part that hung, so this uses the real `chromium` (not Playwright's headless shell) like the browser MCPs.
+docker run --rm --name "$name" --memory 2g --memory-swap 2g --pids-limit 512 --network none --shm-size 256m \
+  --user 4242:4242 -v "$tools:/vibem/tools:ro" \
+  -e "PATH=$session_path:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+  "$image" bash -euo pipefail -c '
+fail() { echo "FAIL: $*" >&2; exit 1; }
+[ -n "${NSS_WRAPPER_PASSWD:-}" ] || fail "no nss_wrapper for uid $(id -u): the check would not cover VM-478"
+getent passwd "$(id -u)" >/dev/null || fail "no passwd entry for uid $(id -u)"
+cd "$(mktemp -d)"
+out=$(timeout 60 chromium --headless --no-sandbox --dump-dom "data:text/html,<p>ok</p>" 2>/dev/null) ||
+  fail "chromium as uid $(id -u) (nss_wrapper): exit $? (124 = hung)"
+case $out in *"<p>ok</p>"*) ;; *) fail "chromium as uid $(id -u): unexpected output ${out:0:80}" ;; esac
+! ls core core.* >/dev/null 2>&1 || fail "core dump in the working directory"
+printf "%-22s %s\n" "chromium, other uid" "renders with nss_wrapper in the session"'
 size=$(docker image inspect "$image" --format '{{.Size}}')
 arch=$(docker image inspect "$image" --format '{{.Architecture}}')
 echo "image: ${image} arch=${arch} size=$((size / 1024 / 1024)) MiB"
