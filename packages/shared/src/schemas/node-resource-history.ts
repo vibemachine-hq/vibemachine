@@ -56,6 +56,8 @@ export const NodeHistorySample = named(
     agent_heap_used_mb: z.number().nullable(),
     agent_heap_max_mb: z.number().nullable(),
     agent_heap_limit_mb: z.number().nullable(),
+    /** Average live V8 heap after the last major GC (task VM-726): garbage excluded, the leak signal. */
+    agent_heap_live_mb: z.number().nullable(),
     agent_used_mb: z.number().nullable(),
     agent_used_max_mb: z.number().nullable(),
     agent_file_mb: z.number().nullable(),

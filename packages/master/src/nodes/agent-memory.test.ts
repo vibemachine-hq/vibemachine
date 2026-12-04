@@ -117,6 +117,45 @@ describe('node agent memory (VM-551)', () => {
     ).toEqual([]);
   });
 
+  it('the live heap after the last major GC decides, not garbage waiting for the next GC (VM-726)', () => {
+    const heap = (used: number, live?: number) => ({
+      agent_memory: {
+        rss_mb: 400,
+        used_mb: 120,
+        peak_mb: 450,
+        limit_mb: 512,
+        heap_used_mb: used,
+        heap_limit_mb: 387,
+        ...(live !== undefined ? { heap_live_mb: live } : {}),
+      },
+    });
+    // 320 of 387 MB in use (83 %), but only 90 MB left after the last major GC: the container's share counts.
+    expect(agentMemoryShare(heap(320, 90).agent_memory)).toMatchObject({ kind: 'container', used: 120 });
+    for (let i = 0; i < 20; i++) {
+      monitor.onHeartbeat(node, heap(320, 90));
+      t += 30_000;
+    }
+    expect(mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === agentMemoryKey(node.id))).toEqual([]);
+    // A live heap near the limit: the warning names it.
+    expect(agentMemoryShare(heap(360, 340).agent_memory)).toMatchObject({ kind: 'heap', used: 340, live: true });
+    const n = {
+      ...node,
+      status: 'ready',
+      cordon_reason: null,
+      capacity: { max_temp_c: 80 },
+      effective_resources: { disk: null },
+      last_heartbeat: { at: new Date().toISOString(), ...heap(360, 340) },
+    } as unknown as Node;
+    const [p] = nodeProblems(n, { now: Date.now() });
+    expect(p).toMatchObject({ code: 'agent_memory_high', title: 'Node agent heap high — 88 %' });
+    expect(p!.message).toContain(
+      'holds 340 MB after garbage collection of its 387 MB heap limit (RSS 400 MB · heap 360 of 387 MB, 340 MB live)',
+    );
+    // Without it (older nodes, before the first major GC): the heap in use, as before.
+    expect(agentMemoryShare(heap(360).agent_memory)).toMatchObject({ kind: 'heap', used: 360 });
+    expect(agentMemoryShare(heap(360).agent_memory)).not.toHaveProperty('live');
+  });
+
   it('the V8 heap near its own limit warns too, though the container is far from its limit (VM-592)', () => {
     const heap = (used: number) => ({
       agent_memory: { rss_mb: 200, used_mb: 120, peak_mb: 200, limit_mb: 512, heap_used_mb: used, heap_limit_mb: 259 },

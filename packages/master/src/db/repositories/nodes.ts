@@ -345,6 +345,8 @@ export interface NodeSampleInput {
   agent_rss_mb?: number | undefined;
   agent_heap_used_mb?: number | undefined;
   agent_heap_limit_mb?: number | undefined;
+  /** The V8 heap left after the last major GC (task VM-726), MB. */
+  agent_heap_live_mb?: number | undefined;
   agent_used_mb?: number | undefined;
   agent_file_mb?: number | undefined;
   agent_limit_mb?: number | undefined;
@@ -368,6 +370,7 @@ export function nodeSampleRepository({ db }: RepoContext) {
       const rss = num(input.agent_rss_mb);
       const heap = num(input.agent_heap_used_mb);
       const heapLimit = num(input.agent_heap_limit_mb);
+      const heapLive = num(input.agent_heap_live_mb);
       const used = num(input.agent_used_mb);
       const file = num(input.agent_file_mb);
       const limit = num(input.agent_limit_mb);
@@ -401,6 +404,8 @@ export function nodeSampleRepository({ db }: RepoContext) {
           agent_heap_n: heap === undefined ? 0 : 1,
           agent_heap_max: heap ?? null,
           agent_heap_limit_mb: heapLimit ?? null,
+          agent_heap_live_sum: heapLive ?? 0,
+          agent_heap_live_n: heapLive === undefined ? 0 : 1,
           agent_used_sum: used ?? 0,
           agent_used_n: used === undefined ? 0 : 1,
           agent_used_max: used ?? null,
@@ -433,6 +438,8 @@ export function nodeSampleRepository({ db }: RepoContext) {
             agent_heap_n: sql`${t.agent_heap_n} + excluded.agent_heap_n`,
             agent_heap_max: max(t.agent_heap_max, 'agent_heap_max'),
             agent_heap_limit_mb: sql`coalesce(excluded.agent_heap_limit_mb, ${t.agent_heap_limit_mb})`,
+            agent_heap_live_sum: sql`${t.agent_heap_live_sum} + excluded.agent_heap_live_sum`,
+            agent_heap_live_n: sql`${t.agent_heap_live_n} + excluded.agent_heap_live_n`,
             agent_used_sum: sql`${t.agent_used_sum} + excluded.agent_used_sum`,
             agent_used_n: sql`${t.agent_used_n} + excluded.agent_used_n`,
             agent_used_max: max(t.agent_used_max, 'agent_used_max'),
@@ -471,6 +478,7 @@ export function nodeSampleRepository({ db }: RepoContext) {
         agent_heap_used_mb: avg(r.agent_heap_sum, r.agent_heap_n),
         agent_heap_max_mb: r.agent_heap_max,
         agent_heap_limit_mb: r.agent_heap_limit_mb,
+        agent_heap_live_mb: avg(r.agent_heap_live_sum, r.agent_heap_live_n),
         agent_used_mb: avg(r.agent_used_sum, r.agent_used_n),
         agent_used_max_mb: r.agent_used_max,
         agent_file_mb: avg(r.agent_file_sum, r.agent_file_n),

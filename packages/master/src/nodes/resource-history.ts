@@ -47,6 +47,7 @@ function agentSample(m: NodeHeartbeat['agent_memory']): Partial<NodeSampleInput>
     agent_rss_mb: m.rss_mb,
     agent_heap_used_mb: v(m.heap_used_mb),
     agent_heap_limit_mb: v(m.heap_limit_mb),
+    agent_heap_live_mb: v(m.heap_live_mb),
     agent_used_mb: v(m.used_mb),
     agent_file_mb: v(m.file_mb),
     agent_limit_mb: v(m.limit_mb),

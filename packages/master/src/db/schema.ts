@@ -958,6 +958,9 @@ export const nodeSamples = sqliteTable(
     agent_heap_n: integer('agent_heap_n').notNull().default(0),
     agent_heap_max: real('agent_heap_max'),
     agent_heap_limit_mb: real('agent_heap_limit_mb'),
+    // The live heap after the last major GC (task VM-726).
+    agent_heap_live_sum: real('agent_heap_live_sum').notNull().default(0),
+    agent_heap_live_n: integer('agent_heap_live_n').notNull().default(0),
     agent_used_sum: real('agent_used_sum').notNull().default(0),
     agent_used_n: integer('agent_used_n').notNull().default(0),
     agent_used_max: real('agent_used_max'),

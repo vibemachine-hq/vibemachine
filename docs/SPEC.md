@@ -364,6 +364,12 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `agent_memory.heap_sized_for_mb`. When the live `limit_mb` differs from it by more than max(32 MB, 10 %), or the heap
   limit is above the container limit, the node shows the problem `agent_heap_mismatch` (warning) and the owner gets one
   `health` item (key `node-agent-heap-limit:<node>`) saying to restart the container; it resolves once a heartbeat fits.
+  **Live heap (VM-726):** `heap_used_mb` includes garbage the next GC drops; the agent also reports
+  `agent_memory.heap_live_mb`, the heap in use right after its last major GC (a `perf_hooks` `gc` observer, no pause;
+  absent before the first major GC and from older nodes; for the in-process node it is the master's process). The
+  heap share of the problem and the health item uses it when present ("… holds N MB after garbage collection …"), the
+  System card shows `· N MB live`, the resource history stores its average (`agent_heap_live_mb`) and the node page's
+  heap chart draws it as a second, dashed line: a leak is that line rising over hours.
   **master+node (VM-600):** the in-process node reports
   `agent_memory.with_master: true` — its process, heap and cgroup are the master's (master + node agent + children);
   the problem ("Master + node memory/heap high") and the health item then name the master container and its knob
