@@ -1358,7 +1358,13 @@ export function SettingField({
   dangerHref = '/settings/security',
   inheritHref,
   explain,
+  saving = false,
 }: {
+  /**
+   * A save of this layer is running (until the refetched document lands, VM-650): the control and Reset/Undo are
+   * disabled — an edit against the old document's value would be compared with a stale value and dropped.
+   */
+  saving?: boolean;
   /** Shown under the row while it is selected: the explain panel, where the label opens it in place (VM-405). */
   explain?: ReactNode;
   /** Where the Danger-zone keys are switched (platform Security or the project's Danger zone). */
@@ -1469,9 +1475,11 @@ export function SettingField({
           {row.env_override ? <Pill tone="yellow">env</Pill> : null}
           <ProvenanceBadge source={source} />
           {edit ? (
-            <Button onClick={onUndo}>Undo</Button>
+            <Button onClick={onUndo} disabled={saving}>
+              Undo
+            </Button>
           ) : own && !readOnly ? (
-            <Button onClick={() => onEdit({ kind: 'reset' })} title={resetLabel}>
+            <Button onClick={() => onEdit({ kind: 'reset' })} title={resetLabel} disabled={saving}>
               Reset
             </Button>
           ) : null}
@@ -1492,7 +1500,7 @@ export function SettingField({
                 value={value}
                 onChange={change}
                 ctx={ctx}
-                disabled={!!row.env_override}
+                disabled={!!row.env_override || saving}
               />
               {own && !edit && lower && showValue(lower.value) !== showValue(row.value) ? (
                 <span

@@ -6560,6 +6560,11 @@ test('settings: the Daily budget switch turns on with a USD amount, saves, and o
       .toBe(v);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await saved(10);
+  // The form's post-save state (VM-650): the controls stay disabled until the refetched document lands and the switch
+  // never flips back to the old value in between, so the next click turns it off.
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('button', { name: /^Sav(e|ing)/ })).toHaveCount(0);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
