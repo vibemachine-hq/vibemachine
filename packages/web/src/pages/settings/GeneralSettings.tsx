@@ -120,11 +120,11 @@ export function GeneralSettings({
       </Card>
       <p className="px-1 text-[12px] text-tx3">
         Every change is versioned — see{' '}
-        <Link className="text-ac hover:underline" to="/activity">
+        <Link className="text-blue hover:underline" to="/activity">
           Activity
         </Link>{' '}
         and{' '}
-        <Link className="text-ac hover:underline" to="/history">
+        <Link className="text-blue hover:underline" to="/history">
           History &amp; undo
         </Link>
         .
@@ -150,7 +150,7 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
         <CardHeader
           title="Account order"
           right={
-            <Link className="text-[12px] text-ac hover:underline" to="/accounts">
+            <Link className="text-[12px] text-blue hover:underline" to="/accounts">
               manage accounts →
             </Link>
           }

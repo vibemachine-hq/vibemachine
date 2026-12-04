@@ -87,7 +87,7 @@ export function FullAccessCard({ project, doc }: { project: Project; doc: Config
           <>
             <span className="text-red">No node allows it yet</span>
             {': runs of this project are refused until you turn on Allow full machine access in a node’s '}
-            <Link to="/nodes" className="text-ac hover:underline">
+            <Link to="/nodes" className="text-blue hover:underline">
               Settings
             </Link>
             .

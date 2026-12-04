@@ -10,13 +10,14 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import type { Memory, MemoryExportResult, Project, ProjectState } from '@vibem/shared';
 import { ChevronLeft, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
+import { shortRun } from '../runs/model.js';
 import {
   formOf,
   KIND_CHIPS,
@@ -55,7 +56,8 @@ function useProjectState(projectId: string) {
   });
 }
 
-const KIND_TONE = { decision: 'ac', fact: 'blue', run_summary: 'teal', state: 'yellow', note: 'tx2' } as const;
+// Orange is reserved for the primary action, the active tab and owner counters (DESIGN §1, VM-428): a decision is green.
+const KIND_TONE = { decision: 'green', fact: 'blue', run_summary: 'teal', state: 'yellow', note: 'tx2' } as const;
 
 export function MemoryPage({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
@@ -97,7 +99,8 @@ export function MemoryPage({ project }: { project: Project }) {
             className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
           />
         </label>
-        <div className={`flex flex-wrap gap-1.5 pb-0.5 max-md:flex-nowrap max-md:overflow-x-auto ${SCROLL_FADE}`}>
+        {/* The kind chips wrap on phones too (VM-428): a sideways row hid 'Notes' off-screen with no cue. */}
+        <div className="flex flex-wrap gap-1.5 pb-0.5">
           {KIND_CHIPS.map((c) => (
             <Chip key={c.label} active={filter.kind === c.kind} onClick={() => set('kind', c.kind)}>
               {c.label}
@@ -231,12 +234,16 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
         <span className="shrink-0" title={fullTime(m.created_at)}>
           {ago(m.created_at)}
         </span>
-        {m.tags.length ? (
-          <span className="min-w-0 truncate font-mono">{m.tags.map((t) => `#${t}`).join(' ')}</span>
-        ) : null}
+        {m.tags.length ? <span className="min-w-0 truncate font-mono">{m.tags.map(tagText).join(' ')}</span> : null}
       </span>
     </button>
   );
+}
+
+/** `#tag`; a `run:<ulid>` tag in the short run id format of the runs list (`#run 1a2b3c4d`, VM-428). */
+export function tagText(tag: string): string {
+  const run = /^run:([0-9a-z]{26})$/i.exec(tag);
+  return run ? `#${shortRun(run[1]!)}` : `#${tag}`;
 }
 
 /** An entry outside the loaded list (deep link, a superseded one while hidden): found among the newest 200. */
@@ -346,11 +353,21 @@ function EntryView({
         )}
         {m.tags.length ? (
           <Meta label="Tags">
-            {m.tags.map((t) => (
-              <Pill key={t} tone="tx2" mono>
-                {t}
-              </Pill>
-            ))}
+            {m.tags.map((t) => {
+              // A run tag links to its run, in the short id format (VM-428).
+              const run = /^run:([0-9a-z]{26})$/i.exec(t)?.[1];
+              return run ? (
+                <Link key={t} to={`/runs/${run.toUpperCase()}`} className="hover:underline">
+                  <Pill tone="blue" mono>
+                    {shortRun(run)}
+                  </Pill>
+                </Link>
+              ) : (
+                <Pill key={t} tone="tx2" mono>
+                  {t}
+                </Pill>
+              );
+            })}
           </Meta>
         ) : null}
         {m.task_ids.length ? (

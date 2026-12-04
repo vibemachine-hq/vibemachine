@@ -25,6 +25,8 @@ export function dbSummary(db: DeletionPlan['db']): string {
     .filter(([, n]) => n > 0)
     .map(([k, n]) => {
       const noun = k.replace(/_/g, ' ');
+      // Mass nouns read wrong as a bare count ('9 memory'): name what is counted (VM-427).
+      if (noun === 'memory') return `${n} memory ${n === 1 ? 'entry' : 'entries'}`;
       return `${n} ${n === 1 ? noun.replace(/s$/, '') : noun}`;
     });
   return parts.length ? parts.join(', ') : 'no rows besides the project';
@@ -143,7 +145,10 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
               </ul>
             </section>
             {p.live_runs ? (
-              <Note tone="red">{`${plural(p.live_runs, 'run')} still live — stop them before deleting.`}</Note>
+              // A plain red line, aligned with the rest of the dialog (VM-427: the Note's card padding indented it).
+              <p role="alert" className="text-[13px] text-red">
+                {`${plural(p.live_runs, 'run')} still live — stop ${p.live_runs === 1 ? 'it' : 'them'} before deleting.`}
+              </p>
             ) : null}
             <label className="flex flex-col gap-1">
               <span>

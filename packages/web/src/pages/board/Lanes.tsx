@@ -15,18 +15,32 @@ import { ago } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
+import { shortRun } from '../runs/model.js';
 import { boardKey, priorityTone, taskFlags, type Flag } from './model.js';
 
-/** Lane colours from the status-neutral set; the main stream is gray (DESIGN §5). */
-const LANE_COLORS = ['var(--blue)', 'var(--teal)', 'var(--tx2)'] as const;
+/**
+ * Lane colours from the status-neutral set (DESIGN §5): blue and teal; gray stays the main stream's (VM-424). A third
+ * and fourth lane take a deeper tone of the same hues (mixed toward the text colour: darker in light, paler in dark)
+ * and an outlined badge, so lane C never looks like the main stream and lane D not like lane A.
+ */
+const LANE_TONES = [
+  { color: 'var(--blue)', outline: false },
+  { color: 'var(--teal)', outline: false },
+  { color: 'color-mix(in srgb, var(--blue) 55%, var(--tx))', outline: true },
+  { color: 'color-mix(in srgb, var(--teal) 55%, var(--tx))', outline: true },
+] as const;
 export const MAIN_STREAM_COLOR = 'var(--gray)';
 
 export const lanesKey = (projectId: string) => ['lanes', projectId] as const;
 
-export function laneColor(lane: Pick<LaneView, 'key'>): string {
+function laneTone(lane: Pick<LaneView, 'key'>): (typeof LANE_TONES)[number] {
   let n = 0;
   for (const ch of lane.key) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return LANE_COLORS[(n - 1) % LANE_COLORS.length]!;
+  return LANE_TONES[(((n - 1) % LANE_TONES.length) + LANE_TONES.length) % LANE_TONES.length]!;
+}
+
+export function laneColor(lane: Pick<LaneView, 'key'>): string {
+  return laneTone(lane).color;
 }
 
 /** Open lanes of a project (open first, by key). */
@@ -130,11 +144,17 @@ export const LiveRuns = createContext<ReadonlyMap<string, LiveRun>>(new Map());
 export const LaneContext = createContext<ReadonlyMap<string, LaneView>>(new Map());
 
 export function LaneBadge({ lane }: { lane: Pick<LaneView, 'key'> | null }) {
-  const color = lane ? laneColor(lane) : MAIN_STREAM_COLOR;
+  const tone = lane ? laneTone(lane) : { color: MAIN_STREAM_COLOR, outline: false };
+  const color = tone.color;
   return (
     <span
+      data-lane-tone={lane ? (tone.outline ? 'outline' : 'fill') : 'main'}
       className="inline-flex shrink-0 items-center rounded px-1.5 text-[10px] leading-[18px] font-semibold tracking-wide whitespace-nowrap uppercase"
-      style={{ color, background: `color-mix(in srgb, ${color} 15%, transparent)` }}
+      style={{
+        color,
+        background: `color-mix(in srgb, ${color} 15%, transparent)`,
+        ...(tone.outline ? { boxShadow: `inset 0 0 0 1px ${color}` } : {}),
+      }}
     >
       {lane ? `lane ${lane.key}` : 'main stream'}
     </span>
@@ -254,7 +274,7 @@ export function LanesPanel({
         </span>
         {/* Collapsed: the lanes as badges in the header line; a click opens the panel on that lane. */}
         {!open && lanes.length > 0 ? (
-          <span className="flex flex-wrap items-center gap-1" data-testid="lanes-collapsed">
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="lanes-collapsed">
             {lanes.map((l) => (
               <button
                 key={l.id}
@@ -262,7 +282,7 @@ export function LanesPanel({
                 onClick={() => pick(l.key)}
                 aria-label={`Show lane ${l.key}: ${l.name}`}
                 title={`${l.name}${l.paused ? ` · ${pausedText(l)}` : ''}`}
-                className="inline-flex items-center gap-1 rounded hover:opacity-80 max-md:min-h-11"
+                className="inline-flex items-center gap-0.5 rounded hover:opacity-80 max-md:min-h-11"
               >
                 <LaneBadge lane={l} />
                 {l.paused ? (
@@ -923,7 +943,7 @@ export function RunsByLane({
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   {g.label === 'all' ? <AllBadge /> : <LaneBadge lane={g.label} />}
                   <Link className="font-mono text-[12px] text-blue hover:underline" to={`/runs/${r.id}`}>
-                    {r.id.slice(-6)}
+                    {shortRun(r.id)}
                   </Link>
                   <ModePill mode={r.mode} />
                 </div>
@@ -945,7 +965,7 @@ export function RunsByLane({
                   </td>
                   <td className="px-2 py-1.5">
                     <Link className="font-mono text-[12px] text-blue hover:underline" to={`/runs/${r.id}`}>
-                      {r.id.slice(-6)}
+                      {shortRun(r.id)}
                     </Link>
                   </td>
                   <td className="px-2 py-1.5">

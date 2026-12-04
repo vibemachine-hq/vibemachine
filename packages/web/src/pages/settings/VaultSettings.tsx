@@ -391,6 +391,8 @@ export function SecretDialog({
   });
   const reserved = name.toUpperCase().startsWith(DEPLOY_KEY_PREFIX);
   const validName = SECRET_NAME.test(name) && !reserved;
+  // A typed name that breaks the rule turns the field and the hint red (VM-427), like the other dialogs.
+  const badName = name !== '' && !reserved && !SECRET_NAME.test(name);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (validName && value && !put.isPending) put.mutate();
@@ -419,10 +421,13 @@ export function SecretDialog({
             autoFocus={!replacing}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. GH_TOKEN"
-            className={`${field} font-mono read-only:bg-s2`}
+            aria-invalid={badName || reserved}
+            className={`${badName || reserved ? field.replace('border-bd', 'border-red') : field} font-mono read-only:bg-s2`}
             autoComplete="off"
           />
-          <span className="text-[12px] text-tx3">Letters, digits and _ ; not starting with a digit.</span>
+          <span className={`text-[12px] ${badName ? 'text-red' : 'text-tx3'}`} role={badName ? 'alert' : undefined}>
+            {badName ? 'Not a valid name: ' : ''}Letters, digits and _ ; not starting with a digit.
+          </span>
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Value</span>

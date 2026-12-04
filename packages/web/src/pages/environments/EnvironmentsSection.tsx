@@ -23,7 +23,7 @@ import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, StatusPill, type Tone } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { Button, Dialog } from '../controls.js';
+import { AREA, Button, Dialog, INPUT } from '../controls.js';
 import { reposKey } from '../repos/ReposPage.js';
 
 export const envKey = (projectId: string) => ['projects', projectId, 'environments'] as const;
@@ -49,6 +49,14 @@ export function envState(last: Pick<Deployment, 'status'> | undefined): { label:
     default:
       return { label: 'deploying', tone: 'blue' };
   }
+}
+
+/**
+ * A deployment's status pill: a pending approval reads like the card header ('waits for approval', yellow: it waits
+ * for the owner) instead of the generic gray status pill (VM-426).
+ */
+function DeployStatus({ status }: { status: Deployment['status'] }) {
+  return status === 'pending_approval' ? <Pill tone="yellow">waits for approval</Pill> : <StatusPill status={status} />;
 }
 
 /** `workspace@1a2b3c4` per repo. */
@@ -258,8 +266,9 @@ export function EnvironmentsSection({ project }: { project: Project }) {
         <Card>
           <p className="px-4 py-5 text-[13px] text-tx2">
             No environments yet. An environment is a deploy target — a command that deploys a fresh checkout of the
-            project (for example <span className="font-mono text-tx">docker compose up -d --build</span>), its URL and
-            an optional health check.
+            project (for example{' '}
+            <span className="font-mono whitespace-nowrap text-tx">docker compose up -d --build</span>), its URL and an
+            optional health check.
           </p>
         </Card>
       ) : (
@@ -359,7 +368,8 @@ function EnvironmentCard({
     {
       k: 'Command',
       v: (
-        <span className="block truncate font-mono text-tx" title={env.deploy.command}>
+        // Wrapped, never cut (VM-426): the owner reads the command before approving a deploy, also on phones.
+        <span className="block font-mono break-words whitespace-pre-wrap text-tx [overflow-wrap:anywhere]">
           {env.deploy.command}
         </span>
       ),
@@ -384,14 +394,14 @@ function EnvironmentCard({
       v: env.health ? (
         <span className="flex min-w-0 flex-col">
           {env.health.url ? (
-            <span className="truncate text-tx" title={`The master GETs ${env.health.url}`}>
+            <span className="break-words text-tx [overflow-wrap:anywhere]" title={`The master GETs ${env.health.url}`}>
               {`${env.health.url} → ${env.health.expect_status ?? 200}`}
             </span>
           ) : null}
           {(env.health.checks ?? []).map((c, i) => (
             <span
               key={i}
-              className="truncate font-mono text-tx2"
+              className="font-mono break-words whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]"
               title={c.kind === 'http' ? `The node GETs ${c.url}` : `The node runs: ${c.command}`}
             >
               {c.kind === 'http' ? `node GET ${c.url}` : `node $ ${c.command}`}
@@ -406,7 +416,7 @@ function EnvironmentCard({
       k: 'Last deploy',
       v: last ? (
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <StatusPill status={last.status} />
+          <DeployStatus status={last.status} />
           <SourceText d={last} />
           <span className="truncate font-mono text-tx2">{commitsLine(last.commits) || '—'}</span>
           <span className="text-tx3" title={fullTime(last.created_at)}>
@@ -432,8 +442,8 @@ function EnvironmentCard({
           </span>
         ) : null}
         <span className="ml-auto flex shrink-0 gap-1.5">
+          {/* Secondary like the add actions (VM-426, DESIGN §4 Button: one primary per view, none on a list). */}
           <Button
-            kind="primary"
             disabled={busy}
             onClick={onDeploy}
             title={busy ? 'A deployment of this environment is in progress' : undefined}
@@ -532,7 +542,7 @@ function DeploymentsTable({
             >
               <span className="font-mono font-semibold">{d.environment}</span>
               <span>
-                <StatusPill status={d.status} />
+                <DeployStatus status={d.status} />
               </span>
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-tx2 max-md:col-span-2">
                 {d.health?.length ? (
@@ -793,8 +803,6 @@ export function targetSuggestions(nodes: readonly Pick<Node, 'deploy_targets'>[]
   return [...new Set(nodes.flatMap((n) => n.deploy_targets?.names ?? []))].sort();
 }
 
-const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
-
 function EnvironmentDialog({
   project,
   env,
@@ -914,7 +922,7 @@ function EnvironmentDialog({
             maxLength={4000}
             onChange={(e) => setCommand(e.target.value)}
             placeholder="docker compose up -d --build"
-            className="min-h-[56px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 font-mono text-[13px] text-tx placeholder:text-tx3"
+            className={`${AREA} font-mono`}
           />
           <span className="text-tx3">Runs in a fresh checkout of the project&apos;s repos on a node.</span>
         </label>
@@ -976,7 +984,7 @@ function EnvironmentDialog({
             rows={2}
             onChange={(e) => setChecks(e.target.value)}
             placeholder={'optional, one per line: http://127.0.0.1:8080/health or a command'}
-            className={`${INPUT} h-auto py-2 font-mono`}
+            className={`${AREA} font-mono`}
             spellCheck={false}
             autoCapitalize="off"
           />
@@ -997,7 +1005,12 @@ function EnvironmentDialog({
             />
           </label>
           <label className="flex h-10 items-center gap-2 text-[13px] text-tx">
-            <input type="checkbox" checked={gated} onChange={(e) => setGated(e.target.checked)} className="size-4" />
+            <input
+              type="checkbox"
+              checked={gated}
+              onChange={(e) => setGated(e.target.checked)}
+              className="size-4 accent-[var(--ac)]"
+            />
             Ask for approval before each deploy
           </label>
         </div>
@@ -1008,7 +1021,7 @@ function EnvironmentDialog({
             rows={3}
             onChange={(e) => setVars(e.target.value)}
             placeholder={'NAME=value, one per line (not secret)'}
-            className={`${INPUT} h-auto py-2 font-mono`}
+            className={`${AREA} font-mono`}
             spellCheck={false}
           />
           <span className="text-[12px] text-tx3">

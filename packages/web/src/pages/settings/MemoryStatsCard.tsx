@@ -5,6 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, PeakMemoryStats, Project, ProjectMemoryStats } from '@vibem/shared';
+import { MEMORY_SUGGESTION_MIN_RUNS } from '@vibem/shared';
 import { api, errorMessage } from '../../lib/api.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
@@ -66,7 +67,7 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
     <Card>
       <CardHeader
         title="Memory from data"
-        right={q.data ? <span className="text-[12px] text-tx3">{`last ${q.data.last} runs`}</span> : null}
+        right={q.data?.overall ? <span className="text-[12px] text-tx3">{`last ${q.data.last} runs`}</span> : null}
       />
       <div className="px-4 py-3 text-[13px]">
         {q.error ? (
@@ -74,7 +75,10 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
         ) : !q.data ? (
           <Note>Loading…</Note>
         ) : !q.data.overall ? (
-          <p className="text-tx2">No run of this project has measured its peak memory yet.</p>
+          // One sentence for the empty case (VM-427): not the same fact again as '0 of the last 0 ended runs'.
+          <p className="text-tx2" data-testid="memory-stats-empty">
+            {`No run of this project has measured its peak memory yet; a suggestion needs ${MEMORY_SUGGESTION_MIN_RUNS} such runs.`}
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table aria-label="Peak memory per mode" className="w-full text-left">
@@ -109,9 +113,9 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
                   Suggested: request <b className="text-tx">{mbText(s.request_mb)}</b> (p50 × 1.25), limit{' '}
                   <b className="text-tx">{mbText(s.limit_mb)}</b> (p95 × 1.25)
                 </div>
-              ) : (
+              ) : q.data.overall ? (
                 <div className="text-tx3">{q.data.reason}</div>
-              )}
+              ) : null}
             </div>
             {s ? (
               <Button kind="primary" disabled={apply.isPending || applied || !doc} onClick={() => apply.mutate(s)}>

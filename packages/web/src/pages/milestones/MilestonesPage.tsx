@@ -53,6 +53,7 @@ export function MilestonesPage({ project }: { project: Project }) {
   const client = useQueryClient();
 
   const ms = sortMilestones(milestones.data ?? []);
+  const empty = Boolean(milestones.data) && ms.length === 0;
   const breakdown = tasks.data ? breakdownByMilestone(tasks.data) : undefined;
   const current = currentOf(ms);
   const open = findMilestone(ms, openRef);
@@ -81,13 +82,16 @@ export function MilestonesPage({ project }: { project: Project }) {
             <span className="text-[12px] text-tx3">{`${ms.length} milestone${ms.length === 1 ? '' : 's'}`}</span>
           </>
         ) : null}
-        <button
-          type="button"
-          onClick={() => setForm({ milestone: null })}
-          className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] font-semibold text-tx hover:bg-s3"
-        >
-          <Plus size={14} aria-hidden="true" /> Milestone
-        </button>
+        {/* Empty: the button sits in the empty state instead (VM-424, DESIGN §6 "offer the one next action"). */}
+        {empty ? null : (
+          <button
+            type="button"
+            onClick={() => setForm({ milestone: null })}
+            className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] font-semibold text-tx hover:bg-s3"
+          >
+            <Plus size={14} aria-hidden="true" /> Milestone
+          </button>
+        )}
       </div>
       {reorder.error ? (
         <p role="alert" className="text-[13px] text-red">
@@ -102,6 +106,11 @@ export function MilestonesPage({ project }: { project: Project }) {
         <EmptyState title="No milestones yet">
           Milestones group tasks into steps with acceptance criteria a test run checks. Add one with{' '}
           <span className="font-semibold">+ Milestone</span>, or ask the project controller to plan them.
+          <div className="mt-4 flex justify-center">
+            <Button kind="primary" onClick={() => setForm({ milestone: null })}>
+              <Plus size={14} aria-hidden="true" /> Milestone
+            </Button>
+          </div>
         </EmptyState>
       ) : (
         <ol className="flex flex-col gap-3" aria-label="Milestones">
@@ -289,9 +298,13 @@ function MilestoneCard({
           <div className="min-w-0 flex-1">
             <SegmentedProgress m={m} breakdown={b} />
           </div>
-          <span className="shrink-0 font-mono text-[12px] text-tx2">
+          {/* Fixed width, right-aligned, tabular (VM-424): every card's bar ends at the same x. */}
+          <span
+            data-testid="milestone-progress-label"
+            className="w-[12ch] shrink-0 text-right font-mono text-[12px] whitespace-nowrap text-tx2 tabular-nums"
+          >
             {`${done}/${total}`}
-            <span className="ml-1.5 text-tx3">{`${pct}%`}</span>
+            <span className="ml-1.5 inline-block w-[4ch] text-tx3">{`${pct}%`}</span>
           </span>
         </div>
         {rest ? <p className="mt-1 text-[12px] text-tx3">{rest}</p> : null}

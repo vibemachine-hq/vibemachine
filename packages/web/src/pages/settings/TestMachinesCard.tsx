@@ -100,7 +100,7 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
           <>
             <span className="text-red">No node allows test machines yet</span>
             {': turn on Allow test machines in a node’s '}
-            <Link to="/nodes" className="text-ac hover:underline">
+            <Link to="/nodes" className="text-blue hover:underline">
               Settings
             </Link>
             {' too.'}

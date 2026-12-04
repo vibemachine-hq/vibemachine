@@ -157,6 +157,15 @@ export function Toggle({
   );
 }
 
+/**
+ * The one dialog/form input look (VM-426, DESIGN §2: inputs on `--s1`): 36 px (44 on phones), muted placeholder,
+ * hover border. `AREA` is the same for textareas.
+ */
+export const INPUT =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
+export const AREA =
+  'min-h-[56px] w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60';
+
 const BTN = {
   primary: 'bg-ac text-ac-tx font-semibold hover:opacity-90',
   secondary: 'border border-bd bg-s2 text-tx hover:bg-s3',

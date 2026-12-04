@@ -91,7 +91,19 @@ function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}.`);
 }
 
+/**
+ * `controllers.*` keys that are workspace settings of danger mode, not danger switches (VM-561): the owner edits them
+ * in Settings like any owner-only key; the switches themselves stay in the Danger zone.
+ */
+export const EDITABLE_CONTROLLER_KEYS = [
+  'controllers.danger_repos',
+  'controllers.danger_companion_remote',
+  'controllers.danger_companion_credential',
+  'controllers.danger_companion_branch',
+] as const;
+
 export function isReadOnly(path: string): boolean {
+  if ((EDITABLE_CONTROLLER_KEYS as readonly string[]).includes(path)) return false;
   return READ_ONLY_PREFIXES.some((p) => under(path, p));
 }
 

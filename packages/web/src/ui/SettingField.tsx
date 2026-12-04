@@ -914,9 +914,23 @@ function ProjectPicker(props: {
   onChange: (v: unknown) => void;
   label: string;
   disabled?: boolean | undefined;
+  multiple?: boolean | undefined;
 }) {
   const projects = useProjects();
   const slugs = (projects.data ?? []).map((p) => p.slug);
+  if (props.multiple) {
+    // Toggle chips of the projects (VM-561); a slug no project has any more stays as an 'unknown' chip.
+    if (!projects.data) return <span className="text-[12px] text-tx3">Loading projects…</span>;
+    return (
+      <ChipsInput
+        value={Array.isArray(props.value) ? (props.value as string[]) : []}
+        options={slugs}
+        onChange={props.onChange}
+        label={props.label}
+        disabled={props.disabled}
+      />
+    );
+  }
   return (
     <SelectBox
       value={typeof props.value === 'string' ? props.value : ''}
@@ -1252,7 +1266,9 @@ export function SettingInput({
       widget = <NodePicker value={value} onChange={onChange} label={label} disabled={disabled} />;
       break;
     case 'project':
-      widget = <ProjectPicker value={value} onChange={onChange} label={label} disabled={disabled} />;
+      widget = (
+        <ProjectPicker value={value} onChange={onChange} label={label} disabled={disabled} multiple={c.multiple} />
+      );
       break;
     case 'timezone':
       widget = (

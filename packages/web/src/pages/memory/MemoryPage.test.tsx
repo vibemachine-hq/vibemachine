@@ -6,6 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './model.js';
+import { tagText } from './MemoryPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -88,5 +89,13 @@ describe('memory tab (task 69)', () => {
     const html = render('/projects/shop/memory?entry=state');
     expect(html).toContain('font-semibold">done</strong>');
     expect(html).toContain('goes into every run prompt');
+  });
+});
+
+describe('memory tags (VM-428)', () => {
+  it('a run tag uses the short run id of the runs list; other tags stay as they are', () => {
+    expect(tagText('run:01m8xw8wgpwthcb1vy413x1spf')).toBe('#run 413x1spf');
+    expect(tagText('controller')).toBe('#controller');
+    expect(tagText('run:short')).toBe('#run:short');
   });
 });

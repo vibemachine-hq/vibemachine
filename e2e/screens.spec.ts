@@ -2341,6 +2341,177 @@ test('board cards and list rows show the run working on a task (VM-397)', async 
   }
 });
 
+test('board and milestones cosmetics: toolbar, filters, lanes, drawer, hints, milestone bars, dialogs (VM-424)', async ({
+  page,
+}, info) => {
+  // Two themes × board views, drawer, popover and Milestones with screenshots: well beyond the default budget.
+  test.setTimeout(180_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const shop = await api<Item>(page, '/projects/shop');
+  // Shop's tasks without labels (the label select has nothing to offer) — in the board's list only.
+  await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { labels: string[] }[] };
+    await route.fulfill({ response: res, json: { ...body, items: body.items.map((t) => ({ ...t, labels: [] })) } });
+  });
+  // Three milestones whose labels differ in width ('0/0 0%' vs '12/14 86%'), for Shop's Milestones page only.
+  const ms = (key: string, order: number, total: number, done: number) => ({
+    id: `01JVM424MS${String(order).padStart(16, '0')}`,
+    version: 1,
+    project_id: shop.id,
+    key,
+    title: `Milestone ${key}`,
+    acceptance: [],
+    order,
+    status: total && done === total ? 'done' : 'open',
+    checked: null,
+    progress: { total, done, cancelled: 0, open: total - done },
+  });
+  await page.route(`**/api/v1/projects/${shop.id}/milestones?*`, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          json: { items: [ms('M0', 0, 0, 0), ms('M1', 1, 14, 12), ms('M2', 2, 1, 0)], next_cursor: null },
+        })
+      : route.fallback(),
+  );
+  const visible = (sel: ReturnType<Page['locator']>) => sel.filter({ visible: true });
+  const filtersOpen = async () => {
+    if (phone) await page.getByRole('button', { name: /^Filters/ }).click();
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => {
+      localStorage.setItem('vm-theme', t);
+      localStorage.removeItem('vm-board');
+      localStorage.removeItem('vm-lanes-panel');
+    }, theme);
+
+    // Kanban on a project with three views: "+ Task" stays on the first row with the view switch.
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await settle(page);
+    const view = page.getByRole('radiogroup', { name: 'View' });
+    const add = page.getByRole('button', { name: 'Task', exact: true });
+    const vb = (await view.boundingBox())!;
+    const ab = (await add.boundingBox())!;
+    expect(Math.abs(ab.y + ab.height / 2 - (vb.y + vb.height / 2)), '+ Task on the view row').toBeLessThan(4);
+    // A card with a lane badge keeps its source tag whole, in the meta line (desktop cards; phones show one column).
+    if (!phone) {
+      const laneCard = visible(page.locator('article', { hasText: /lane A/i })).first();
+      await expect(laneCard.getByTestId('card-source')).toBeVisible();
+    }
+    // Board settings: keyboard hints on desktop, touch moves on phones.
+    await filtersOpen();
+    await page.getByRole('button', { name: 'Board', exact: true }).click();
+    const hint = page.getByTestId('board-move-hint');
+    await expect(hint).toBeVisible();
+    if (phone) {
+      await expect(hint).toContainText('holding it');
+      await expect(hint).not.toContainText('Alt+');
+    } else await expect(hint).toContainText('Alt+');
+    await check(page, w, info, `board424-kanban-settings-${theme}`);
+    await page.keyboard.press('Escape');
+
+    // Phone: the collapsed Lanes row keeps each dot with its badge (a wider gap between lanes than badge → dot).
+    if (phone) {
+      const lanes = page.getByTestId('lanes-collapsed').getByRole('button');
+      expect(await lanes.count()).toBeGreaterThanOrEqual(3);
+      const a = (await lanes.nth(0).boundingBox())!;
+      const b = (await lanes.nth(1).boundingBox())!;
+      if (Math.abs(a.y - b.y) < 4) expect(b.x - (a.x + a.width), 'gap between lanes').toBeGreaterThanOrEqual(10);
+    }
+
+    // Lanes view: lane C is neither gray like the main stream nor lane A's look; runs use the one short-id format.
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+    await settle(page);
+    const table = page.getByRole('table', { name: 'Lanes board' });
+    const laneC = table.locator('[data-lane-tone]', { hasText: /^lane C$/i }).first();
+    const main = table.locator('[data-lane-tone="main"]').first();
+    await expect(laneC).toHaveAttribute('data-lane-tone', 'outline');
+    const colorOf = (l: ReturnType<Page['locator']>) => l.evaluate((el) => getComputedStyle(el).color);
+    expect(await colorOf(laneC)).not.toBe(await colorOf(main));
+    expect(await colorOf(laneC)).not.toBe(
+      await colorOf(table.locator('[data-lane-tone]', { hasText: /^lane A$/i }).first()),
+    );
+    expect(await visible(page.getByRole('link', { name: /^run [0-9a-z]{8}$/ })).count()).toBeGreaterThan(0);
+    expect(await visible(page.getByRole('link', { name: /^[0-9A-Z]{6}$/ })).count()).toBe(0);
+    await check(page, w, info, `board424-lanes-${theme}`);
+    // No task matches: the same empty state as the List view.
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes&q=zzqx-no-such-task`);
+    await settle(page);
+    await expect(page.getByText('No task matches')).toBeVisible();
+    await check(page, w, info, `board424-lanes-empty-${theme}`);
+
+    // List: no "MS" column of dashes; the row menu centred with the row.
+    await page.goto(`${base()}/projects/sync-music/board?view=list`);
+    await settle(page);
+    await expect(page.getByText('MS', { exact: true })).toHaveCount(0);
+    const menu = visible(page.getByRole('button', { name: /^Actions for / })).first();
+    if (await menu.count()) {
+      const row = page.locator('li').filter({ has: menu });
+      const mb = (await menu.boundingBox())!;
+      const rb = (await row.locator('> div').first().boundingBox())!;
+      expect(Math.abs(mb.y + mb.height / 2 - (rb.y + rb.height / 2)), '⋮ centred in its row').toBeLessThan(3);
+    }
+    await check(page, w, info, `board424-list-${theme}`);
+    // Drawer of a lane task: the lane is a field; label and value side by side at both widths.
+    await visible(page.getByText('Playlist sync: conflict dialog')).first().click();
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByTestId('task-lane')).toContainText(/lane A/i);
+    const typeLabel = drawer.getByText('Type', { exact: true });
+    const lb = (await typeLabel.boundingBox())!;
+    const vb2 = (await typeLabel.locator('xpath=following-sibling::div').boundingBox())!;
+    expect(Math.abs(lb.y - vb2.y), 'Type label and value on one line').toBeLessThan(4);
+    expect(vb2.x).toBeGreaterThan(lb.x + lb.width);
+    await check(page, w, info, `board424-drawer-${theme}`);
+
+    // Shop: no task has a label, so no label select; the New task dialog's Cancel is the shared secondary button.
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await filtersOpen();
+    await expect(page.getByRole('combobox', { name: 'Label' })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Milestone' })).toBeVisible();
+    await page.getByRole('button', { name: 'Task', exact: true }).click();
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancel).toBeVisible();
+    const look = (l: ReturnType<Page['locator']>) =>
+      l.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return [s.backgroundColor, s.borderTopColor, s.color, s.fontSize, s.borderRadius].join(' ');
+      });
+    const taskCancel = await look(cancel);
+    await check(page, w, info, `board424-new-task-${theme}`);
+    await cancel.click();
+
+    // Milestones: the bars end at the same x whatever the width of their label.
+    await page.goto(`${base()}/projects/shop/milestones`);
+    await settle(page);
+    const ends = await Promise.all(
+      ['M0', 'M1', 'M2'].map(async (k) => {
+        const b = (await page.getByLabel(`${k} progress`).first().boundingBox())!;
+        return b.x + b.width;
+      }),
+    );
+    expect(Math.max(...ends) - Math.min(...ends), `bars end at ${ends.join(', ')}`).toBeLessThan(1.5);
+    await check(page, w, info, `milestones424-cards-${theme}`);
+    await page.getByRole('button', { name: 'Milestone', exact: true }).click();
+    const msCancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(msCancel).toBeVisible();
+    expect(await look(msCancel), 'one Cancel look in New milestone and New task').toBe(taskCancel);
+    await check(page, w, info, `milestones424-new-${theme}`);
+    await msCancel.click();
+
+    // Empty: the one action sits in the empty state.
+    await page.goto(`${base()}/projects/sync-music/milestones`);
+    await settle(page);
+    const empty = page.locator('section', { hasText: 'No milestones yet' });
+    await expect(empty.getByRole('button', { name: 'Milestone', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Milestone', exact: true })).toHaveCount(1);
+    await check(page, w, info, `milestones424-empty-${theme}`);
+  }
+});
+
 test('opening a live run or a long chat keeps its header in view; the transcript follows in its box (VM-399)', async ({
   page,
 }, info) => {
@@ -7181,6 +7352,162 @@ test('settings search: test cadence on the platform and in a project, jump with 
   await expect(row).toHaveClass(/vm-flash/);
 });
 
+test('project settings cosmetics: links blue, delete dialog copy, secret name error, empty memory card (VM-427)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const colorOf = (css: string) =>
+    page.evaluate((v) => {
+      const probe = document.createElement('span');
+      probe.style.color = v;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, css);
+  // The deletion plan with one live run and memory entries; memory stats of a project without measured runs.
+  await page.route(`**/api/v1/projects/${shop.id}/deletion-plan*`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { db: Record<string, number> };
+    await route.fulfill({ response: res, json: { ...body, live_runs: 1, db: { ...body.db, memory: 9 } } });
+  });
+  await page.route(`**/api/v1/projects/${shop.id}/memory-stats*`, (route) =>
+    route.fulfill({
+      json: { last: 50, modes: [], overall: null, suggestion: null, reason: '0 of the last 0 ended runs measured' },
+    }),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/settings`);
+    await settle(page);
+    const blue = await colorOf('var(--blue)');
+    // Memory from data without runs: one sentence, no 'last 50 runs', no '0 of the last 0'.
+    await expect(page.getByTestId('memory-stats-empty')).toHaveText(
+      'No run of this project has measured its peak memory yet; a suggestion needs 5 such runs.',
+    );
+    await expect(page.getByText('last 50 runs')).toHaveCount(0);
+    await expect(page.getByText(/0 of the last 0/)).toHaveCount(0);
+    await check(page, w, info, `settings427-general-${theme}`);
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    // Full machine access: the Settings link is a blue link (shown while no node allows it).
+    const link = page.getByRole('link', { name: 'Settings', exact: true }).filter({ visible: true });
+    for (const l of await link.all()) {
+      if ((await l.getAttribute('href')) === '/nodes')
+        expect(await l.evaluate((e) => getComputedStyle(e).color)).toBe(blue);
+    }
+    // Delete dialog: 'memory entries', 'stop it' for one run, the note aligned with the dialog text.
+    await page.getByRole('button', { name: /^Delete project/ }).click();
+    const dialog = page.getByRole('dialog', { name: /^Delete Shop/ });
+    await expect(dialog).toContainText('9 memory entries');
+    const live = dialog.getByText('1 run still live — stop it before deleting.');
+    await expect(live).toBeVisible();
+    const data = dialog.getByRole('heading', { name: 'Data' });
+    expect(Math.abs((await live.boundingBox())!.x - (await data.boundingBox())!.x), 'note aligned').toBeLessThan(2);
+    await check(page, w, info, `settings427-delete-${theme}`);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    // Add secret: an invalid name turns the field and the rule red and says why.
+    await page.goto(`${base()}/projects/shop/settings?section=secrets`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Add secret' }).first().click();
+    const add = page.getByRole('dialog', { name: 'Add secret' });
+    await add.getByLabel('Secret name').fill('my secret with spaces!');
+    await add.getByLabel('Secret value').fill('x');
+    await expect(add.getByText(/^Not a valid name: Letters, digits/)).toBeVisible();
+    await expect(add.getByLabel('Secret name')).toHaveAttribute('aria-invalid', 'true');
+    await expect(add.getByRole('button', { name: 'Save secret' })).toBeDisabled();
+    await check(page, w, info, `settings427-secret-${theme}`);
+    await add.getByLabel('Secret name').fill('GOOD_NAME');
+    await expect(add.getByText(/^Not a valid name/)).toHaveCount(0);
+    await add.getByRole('button', { name: 'Cancel' }).click();
+  }
+});
+
+test('memory cosmetics: decision tag not orange, kind chips wrap on phones, short run ids in tags (VM-428)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const colorOf = (css: string) =>
+    page.evaluate((v) => {
+      const probe = document.createElement('span');
+      probe.style.color = v;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, css);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/memory`);
+    await settle(page);
+    const accent = await colorOf('var(--ac)');
+    const decision = page.getByText('decision', { exact: true }).filter({ visible: true }).first();
+    await expect(decision).toBeVisible();
+    expect(await decision.evaluate((e) => getComputedStyle(e).color)).not.toBe(accent);
+    // Every kind chip is inside the viewport (they wrap instead of scrolling sideways).
+    for (const name of ['All', 'State', 'Decisions', 'Facts', 'Summaries', 'Notes']) {
+      await expect(page.getByRole('button', { name: new RegExp(`^${name}`) }).first()).toBeInViewport({ ratio: 1 });
+    }
+    // Run tags: the short id of the runs list, never the raw lowercase ULID.
+    await expect(page.getByText(/#run:[0-9a-z]{26}/)).toHaveCount(0);
+    await expect(page.getByText(/#run [0-9a-z]{8}/).first()).toBeVisible();
+    await check(page, w, info, `memory428-${theme}`);
+  }
+});
+
+test('danger mode workspace keys are editable in Settings; the switches stay read-only (VM-561)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const save = async () => {
+    await expect(page.getByText('1 unsaved change')).toBeVisible();
+    await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+    await expect(page.getByText('1 unsaved change')).toHaveCount(0);
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/settings?setting=controllers.danger_repos`);
+    await settle(page);
+    const repos = page.locator('[data-setting="controllers.danger_repos"]');
+    await expect(repos).toBeInViewport();
+    await expect(repos.getByRole('link', { name: 'Danger zone' })).toHaveCount(0);
+    const chip = repos.getByRole('button', { name: 'shop', exact: true });
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+    for (const path of ['danger_companion_remote', 'danger_companion_credential', 'danger_companion_branch']) {
+      await expect(
+        page.locator(`[data-setting="controllers.${path}"]`).getByRole('link', { name: 'Danger zone' }),
+      ).toHaveCount(0);
+    }
+    // A danger switch stays read-only with its way to the Danger zone.
+    await expect(
+      page.locator('[data-setting="controllers.danger_mode"]').getByRole('link', { name: 'Danger zone' }),
+    ).toBeVisible();
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await save();
+    await check(page, w, info, `settings561-danger-repos-${theme}`);
+    mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+    await page
+      .locator('[data-setting^="controllers."]')
+      .first()
+      .locator('xpath=..')
+      .screenshot({ path: join(SHOTS, info.project.name, `settings561-controllers-${theme}.png`) });
+    const saved = await page.evaluate(
+      async () => (await (await fetch('/api/v1/config')).json()) as { controllers?: { danger_repos?: string[] } },
+    );
+    expect(JSON.stringify(saved)).toContain('"danger_repos":["shop"]');
+    // Back to the default (other screens use the seeded config).
+    await repos.getByRole('button', { name: 'Reset', exact: true }).click();
+    await save();
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  }
+});
+
 test('run page: the owner’s messages (run.input) show in the transcript (task 552)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop`);
@@ -9668,6 +9995,111 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   await drawer.getByText('Assumptions').scrollIntoViewIfNeeded();
   await check(page, w, info, 'board-drawer-assumptions');
   expect(w.problems).toEqual([]);
+});
+
+test('automations tab cosmetics: one button style, shared inputs, clause chips, whole names and commands (VM-426)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const colorOf = (css: string) =>
+    page.evaluate((v) => {
+      const probe = document.createElement('span');
+      probe.style.color = v;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, css);
+  const bg = (l: ReturnType<Page['locator']>) => l.evaluate((el) => getComputedStyle(el).backgroundColor);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/automations`);
+    await settle(page);
+    const accent = await colorOf('var(--ac)');
+    const s1 = await colorOf('var(--s1)');
+    const rules = page.getByRole('region', { name: 'Automations' });
+    const schedules = page.getByRole('region', { name: 'Schedules' });
+    const envs = page.getByRole('region', { name: 'Environments' });
+    // The add actions share one (secondary) style; no orange button on the tab.
+    const adds = [
+      rules.getByRole('button', { name: 'Add rule' }),
+      schedules.getByRole('button', { name: 'Add schedule' }),
+      envs.getByRole('button', { name: 'Add environment' }),
+    ];
+    const looks = await Promise.all(adds.map(bg));
+    expect(new Set(looks).size, `add buttons ${looks.join(' | ')}`).toBe(1);
+    const orange = await page
+      .locator(
+        '#main section[aria-label="Automations"] button, #main section[aria-label="Schedules"] button, #main section[aria-label="Environments"] button',
+      )
+      .evaluateAll((els, ac) => els.filter((e) => getComputedStyle(e).backgroundColor === ac).length, accent);
+    expect(orange, 'orange buttons on the Automations tab').toBe(0);
+    await expect(schedules.getByText(/^\d+ schedules? · times in /)).toBeVisible();
+    // Rule clauses: chips with the keyword in the accent colour.
+    const when = rules.locator('[data-clause="WHEN"]').first();
+    await expect(when).toBeVisible();
+    expect(
+      await when
+        .locator('span')
+        .first()
+        .evaluate((el) => getComputedStyle(el).color),
+    ).toBe(accent);
+    await expect(rules.locator('[data-clause="THEN"]').first()).toBeVisible();
+    // Names are never cut (phones: the buttons move to a row of their own).
+    for (const region of [rules, schedules]) {
+      const names = await region
+        .getByRole('button', { name: /^Edit / })
+        .evaluateAll((els) => els.map((e) => (e.getAttribute('aria-label') ?? '').slice(5)));
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        const el = region.locator(`[title="${name.replace(/"/g, '\\"')}"]`).first();
+        const cut = await el.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+        expect(cut, `${name} cut`).toBe(false);
+      }
+    }
+    // Environment cards: one pending-approval label and tone; commands and checks wrap instead of being cut.
+    await expect(envs.getByText('pending approval', { exact: true })).toHaveCount(0);
+    expect(await envs.getByText('waits for approval', { exact: true }).count()).toBeGreaterThanOrEqual(2);
+    const check1 = envs.getByText('node $ docker compose -p shop-dev ps --status running');
+    await expect(check1).toBeVisible();
+    expect(await check1.evaluate((e) => e.scrollWidth > e.clientWidth + 1)).toBe(false);
+    await check(page, w, info, `automations426-${theme}`);
+
+    // Dialogs: the shared input (on s1) and the accent checkbox.
+    await envs.getByRole('button', { name: 'Edit prod' }).first().click();
+    const edit = page.getByRole('dialog', { name: 'Edit prod' });
+    const name = edit.getByLabel('Name', { exact: true });
+    expect(await bg(name)).toBe(s1);
+    expect((await name.boundingBox())!.height).toBe(phone ? 44 : 36);
+    const gate = edit.getByRole('checkbox', { name: /Ask for approval/ });
+    expect(await gate.evaluate((e) => getComputedStyle(e).accentColor)).toBe(accent);
+    await check(page, w, info, `automations426-env-dialog-${theme}`);
+    await edit.getByRole('button', { name: 'Cancel' }).click();
+    await rules.getByRole('button', { name: 'Add rule' }).click();
+    const rule = page.getByRole('dialog').last();
+    expect(await bg(rule.locator('input:not([type=checkbox])').first())).toBe(s1);
+    await check(page, w, info, `automations426-rule-dialog-${theme}`);
+    await rule.getByRole('button', { name: 'Cancel' }).click();
+    await schedules.getByRole('button', { name: 'Add schedule' }).click();
+    const sched = page.getByRole('dialog').last();
+    expect(await bg(sched.locator('input:not([type=checkbox])').first())).toBe(s1);
+    await check(page, w, info, `automations426-schedule-dialog-${theme}`);
+    await sched.getByRole('button', { name: 'Cancel' }).click();
+  }
+  // No environments: the example command stays on one line.
+  const shop = await api<Item>(page, '/projects/shop');
+  await page.route(`**/api/v1/projects/${shop.id}/environments?*`, (route) =>
+    route.fulfill({ json: { items: [], next_cursor: null } }),
+  );
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  const cmd = page.getByRole('region', { name: 'Environments' }).getByText('docker compose up -d --build');
+  await expect(cmd).toBeVisible();
+  expect((await cmd.boundingBox())!.height).toBeLessThan(24);
+  await check(page, w, info, 'automations426-env-empty');
 });
 
 test('rename an environment from its edit dialog; deploy rules follow (VM-103)', async ({ page }, info) => {
