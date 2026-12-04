@@ -159,7 +159,13 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : accounts.length === 0 ? (
           unknown.length === 0 && (
-            <p className="px-4 py-3 text-[13px] text-tx3">No accounts yet — add one on the Accounts page.</p>
+            <p className="px-4 py-3 text-[13px] text-tx3">
+              No accounts yet.{' '}
+              <Link className="text-blue hover:underline" to="/accounts">
+                Add an account
+              </Link>{' '}
+              to let runs start.
+            </p>
           )
         ) : (
           <ol className="divide-y divide-bd" aria-label="Account order">
@@ -234,5 +240,6 @@ function SchedulerHint() {
   const s = useSchedulerStatus().data;
   if (!s) return <>off = manual starts only</>;
   if (s.enabled) return <>on — the loop starts runs by itself; off = manual starts only</>;
-  return <>{`now off${s.reason ? ` — ${s.reason}` : ''}`}</>;
+  // The label says what off means; the scheduler's reason would repeat it (VM-732). A lock is news, so it is named.
+  return <>{s.locked_by ? `now off — locked by the environment (${s.locked_by})` : 'now off'}</>;
 }

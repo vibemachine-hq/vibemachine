@@ -160,7 +160,7 @@ export function GlobalSettings() {
         <Plus size={14} aria-hidden="true" /> Create token
       </Button>
     ) : section === 'security' || section === 'updates' ? (
-      <Pill tone="tx3">owner only</Pill>
+      <Pill tone="tx3">owner-only</Pill>
     ) : null;
   return (
     <DanglingProvider projectId={null}>

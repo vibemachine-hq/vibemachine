@@ -86,6 +86,11 @@ function useThisEndpoint(): [string | null, (e: string | null) => void] {
   return [endpoint, setEndpoint];
 }
 
+/** Notifications blocked for this site: enabling cannot work until the owner allows them (VM-732). */
+function pushDenied(): boolean {
+  return pushSupport() === 'ok' && Notification.permission === 'denied';
+}
+
 async function enableHere(): Promise<string> {
   if (Notification.permission === 'denied') {
     throw new Error('Notifications are blocked for this site — allow them in the browser’s site settings.');
@@ -95,7 +100,16 @@ async function enableHere(): Promise<string> {
   const { public_key } = await api.ops.getPushKey({});
   // A subscription made with another key (the master's keys were rotated) cannot be reused.
   await (await reg.pushManager.getSubscription())?.unsubscribe();
-  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) });
+  let sub: globalThis.PushSubscription;
+  try {
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) });
+  } catch {
+    // The raw DOMException ("Registration failed - permission denied.") says nothing useful (VM-732).
+    throw new Error(
+      'The browser’s push service refused the subscription. Check that notifications are allowed for this site and ' +
+        'that the browser can reach its push service (some browsers and private windows have none), then try again.',
+    );
+  }
   const json = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
   await api.ops.subscribePush({ body: { endpoint: json.endpoint, keys: json.keys } });
   return json.endpoint;
@@ -104,6 +118,7 @@ async function enableHere(): Promise<string> {
 function WebPushCard() {
   const qc = useQueryClient();
   const support = pushSupport();
+  const denied = pushDenied();
   const [here, setHere] = useThisEndpoint();
   const [result, setResult] = useState<string | null>(null);
   const list = useQuery({
@@ -157,7 +172,7 @@ function WebPushCard() {
                 <Send size={14} aria-hidden="true" /> Test all
               </Button>
             ) : null}
-            {support === 'ok' && !enabledHere ? (
+            {support === 'ok' && !enabledHere && !denied ? (
               <Button kind="primary" onClick={() => enable.mutate()} disabled={enable.isPending}>
                 <BellRing size={14} aria-hidden="true" /> {enable.isPending ? 'Enabling…' : 'Enable on this device'}
               </Button>
@@ -174,6 +189,11 @@ function WebPushCard() {
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
           This page is served over plain HTTP, so this browser cannot receive push notifications. Open VibeMachine over
           HTTPS (or on localhost) to enable them here; devices enabled elsewhere keep working.
+        </p>
+      ) : denied && !enabledHere ? (
+        <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
+          Notifications are blocked for this site, so this browser cannot be enabled. Allow them in the browser’s site
+          settings, then reload this page; devices enabled elsewhere keep working.
         </p>
       ) : support === 'unsupported' ? (
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
@@ -419,8 +439,9 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
             label="Bot token"
             placeholder="Paste the token from @BotFather"
           />
-          <label className="flex min-w-0 flex-col gap-1">
-            Chat id
+          {/* The label row as tall as Bot token's (label + 32 px source switch), so both inputs line up (VM-732). */}
+          <label className="flex min-w-0 flex-col gap-1.5 text-[12px] text-tx2">
+            <span className="flex min-h-8 items-center">Chat id</span>
             <TextKey
               rows={rows}
               editing={editing}
