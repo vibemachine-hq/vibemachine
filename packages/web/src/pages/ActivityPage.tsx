@@ -94,21 +94,44 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
 }
 
 /**
- * Contextual link of a row: inbox items → `/inbox?item=<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
- * `/projects/<slug>/board?task=<task_id>`. Run and task links need the project slug.
+ * Contextual link of a row (DESIGN §5 Activity): inbox items → `/inbox?item=<id>`; config changes → History with
+ * "undo" (`/history` for the global config, `?entity=project&project=<slug>` for a project's); jobs →
+ * `/jobs?job=<id>`; node events → `/nodes/<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
+ * `/projects/<slug>/board?task=<task_id>`; milestones → `/projects/<slug>/milestones?m=<id>`; project events →
+ * `/projects/<slug>`. Project-scoped links need the project slug.
  */
 export function activityLink(
-  ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'>,
+  ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'> & { node_id?: string | null | undefined },
   slug?: string,
   /** The project is the master's internal one: its runs are the global controller's (task 419). */
   internal = false,
 ): { href: string; label: string } | null {
   const domain = activityDomain(ev.type);
+  const prefix = ev.type.split('.')[0];
   if (domain === 'inbox') {
     const id = str(ev.data['id']) ?? str(ev.data['item_id']);
     return id ? { href: `/inbox?item=${encodeURIComponent(id)}`, label: 'open' } : null;
   }
+  if (ev.type === 'config.changed') {
+    // A project config change names its layer; the global layer (or a reverted global config) has no project.
+    const projectLayer = str(ev.data['layer']) === 'project' || (!!slug && !internal);
+    if (!projectLayer) return { href: '/history', label: 'undo' };
+    return slug && !internal
+      ? { href: `/history?entity=project&project=${encodeURIComponent(slug)}`, label: 'undo' }
+      : null;
+  }
+  if (domain === 'job') {
+    const job = ev.data['job'];
+    const id =
+      (job && typeof job === 'object' ? str((job as Record<string, unknown>)['id']) : undefined) ??
+      str(ev.data['job_id']);
+    return id ? { href: `/jobs?job=${encodeURIComponent(id)}`, label: 'job' } : null;
+  }
   if (internal && ev.run_id) return { href: '/controller', label: 'controller' };
+  if (prefix === 'node' && !ev.run_id) {
+    const id = ev.node_id ?? str(ev.data['node_id']);
+    if (id && ev.type !== 'node.removed') return { href: `/nodes/${encodeURIComponent(id)}`, label: 'node' };
+  }
   if (!slug || internal) return null;
   const base = `/projects/${encodeURIComponent(slug)}`;
   if (ev.run_id) {
@@ -120,6 +143,15 @@ export function activityLink(
   }
   const taskId = ev.task_id ?? (domain === 'task' ? str(ev.data['task_id']) : undefined);
   if (taskId) return { href: `${base}/board?task=${encodeURIComponent(taskId)}`, label: 'task' };
+  if (prefix === 'milestone' && ev.type !== 'milestone.deleted') {
+    const m = ev.data['milestone'];
+    const id =
+      str(ev.data['id']) ?? (m && typeof m === 'object' ? str((m as Record<string, unknown>)['id']) : undefined);
+    return { href: id ? `${base}/milestones?m=${encodeURIComponent(id)}` : `${base}/milestones`, label: 'milestone' };
+  }
+  if (prefix === 'project' && !/^project\.(deleted|purge|purged)$/.test(ev.type)) {
+    return { href: base, label: 'project' };
+  }
   return null;
 }
 

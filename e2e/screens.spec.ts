@@ -6214,6 +6214,90 @@ test('activity: actor and time filters (task 385)', async ({ page }, info) => {
   await check(page, w, info, 'activity-filtered');
 });
 
+test('activity: config rows link to History with "undo"; job, node, milestone and project rows link too (VM-381)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const node = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!;
+  // The seeded feed has a real global config change; the other rows are added to the real first page.
+  await page.route('**/api/v1/activity?**', async (r) => {
+    const url = new URL(r.request().url());
+    const res = await r.fetch();
+    if (url.searchParams.get('cursor') || url.searchParams.get('type') || url.searchParams.get('project')) {
+      return r.fulfill({ response: res });
+    }
+    const body = (await res.json()) as { items: object[]; next_cursor: string | null };
+    const ts = new Date().toISOString();
+    const ev = (n: number, type: string, summary: string, extra: object) => ({
+      id: `01JDVM381EV0000000000000${n}`,
+      seq: 1_000_000 + n,
+      ts,
+      type,
+      actor: 'owner',
+      project_id: null,
+      summary,
+      data: {},
+      run_id: null,
+      task_id: null,
+      node_id: null,
+      schema_version: 1,
+      request_id: null,
+      trace_id: null,
+      ...extra,
+    });
+    const added = [
+      ev(10, 'config.changed', 'config of Shop changed: limits.max_parallel_runs', {
+        project_id: shop.id,
+        data: { layer: 'project', paths: ['limits.max_parallel_runs'] },
+      }),
+      ev(11, 'job.finished', 'job backup succeeded', { data: { job: { id: 'JOBVM381' } } }),
+      ev(12, 'node.status', 'node is unreachable (no heartbeat)', { node_id: node.id, actor: 'system' }),
+      ev(13, 'milestone.done', 'milestone M1 done: Checkout', { project_id: shop.id, data: { id: 'MSVM381' } }),
+      ev(14, 'project.created', 'project Shop created (shop)', { project_id: shop.id }),
+    ];
+    return r.fulfill({ json: { ...body, items: [...added, ...body.items] } });
+  });
+  await page.goto(`${base()}/activity`);
+  await settle(page);
+  const row = (text: string) => page.getByRole('listitem').filter({ hasText: text });
+  const global = row('global config changed: schedule.timezone');
+  await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/history');
+  await expect(row('config of Shop changed').getByRole('link', { name: 'undo →' })).toHaveAttribute(
+    'href',
+    '/history?entity=project&project=shop',
+  );
+  await expect(row('job backup succeeded').getByRole('link', { name: 'job →' })).toHaveAttribute(
+    'href',
+    '/jobs?job=JOBVM381',
+  );
+  await expect(row('node is unreachable (no heartbeat)').getByRole('link', { name: 'node →' })).toHaveAttribute(
+    'href',
+    `/nodes/${node.id}`,
+  );
+  await expect(row('milestone M1 done: Checkout').getByRole('link', { name: 'milestone →' })).toHaveAttribute(
+    'href',
+    '/projects/shop/milestones?m=MSVM381',
+  );
+  await expect(row('project Shop created (shop)').getByRole('link', { name: 'project →' })).toHaveAttribute(
+    'href',
+    '/projects/shop',
+  );
+  await check(page, w, info, 'activity-contextual-links');
+  // The links open History on the right entity.
+  await global.getByRole('link', { name: 'undo →' }).click();
+  await expect(page).toHaveURL(/\/history$/);
+  await expect(page.getByLabel('Entity type')).toHaveValue('config');
+  await page.goBack();
+  await settle(page);
+  await row('config of Shop changed').getByRole('link', { name: 'undo →' }).click();
+  await expect(page).toHaveURL(/\/history\?entity=project&project=shop$/);
+  await expect(page.getByLabel('Entity type')).toHaveValue('project');
+  await expect(page.getByLabel('Project', { exact: true })).toHaveValue('shop');
+  await check(page, w, info, 'activity-undo-project-history');
+  expect(w.problems).toEqual([]);
+});
+
 test('interaction: more menu (phone)', async ({ page }, info) => {
   test.skip(info.project.name !== 'phone', 'the More tab is the phone navigation');
   const w = watch(page);

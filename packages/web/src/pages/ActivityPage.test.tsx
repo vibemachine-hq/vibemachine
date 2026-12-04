@@ -156,7 +156,45 @@ describe('activity screen (task 68)', () => {
     expect(activityLink({ type: 'task.updated', data: {}, task_id: 'T1' }, 'shop')?.href).toBe(
       '/projects/shop/board?task=T1',
     );
-    expect(activityLink({ type: 'config.changed', data: {} }, 'shop')).toBeNull();
+    // Config rows link to History with "undo" on the right entity (VM-381).
+    expect(activityLink({ type: 'config.changed', data: { layer: 'global', paths: ['a'] } })).toEqual({
+      href: '/history',
+      label: 'undo',
+    });
+    expect(activityLink({ type: 'config.changed', data: { reverted: true } })).toEqual({
+      href: '/history',
+      label: 'undo',
+    });
+    expect(activityLink({ type: 'config.changed', data: { layer: 'project' } }, 'my shop')).toEqual({
+      href: '/history?entity=project&project=my%20shop',
+      label: 'undo',
+    });
+    expect(activityLink({ type: 'config.changed', data: { layer: 'project' } })).toBeNull();
+    // Jobs, nodes, milestones and projects (VM-381 round 2).
+    expect(activityLink({ type: 'job.finished', data: { job: { id: 'J1' } } }, 'shop')).toEqual({
+      href: '/jobs?job=J1',
+      label: 'job',
+    });
+    expect(activityLink({ type: 'job.updated', data: {} })).toBeNull();
+    expect(activityLink({ type: 'node.status', data: {}, node_id: 'N1' })).toEqual({
+      href: '/nodes/N1',
+      label: 'node',
+    });
+    expect(activityLink({ type: 'node.status', data: { node_id: 'N2' } })?.href).toBe('/nodes/N2');
+    expect(activityLink({ type: 'node.removed', data: {}, node_id: 'N1' })).toBeNull();
+    expect(activityLink({ type: 'milestone.done', data: { id: 'M1', key: 'M1' } }, 'shop')).toEqual({
+      href: '/projects/shop/milestones?m=M1',
+      label: 'milestone',
+    });
+    expect(activityLink({ type: 'milestone.created', data: { milestone: { id: 'M2' } } }, 'shop')?.href).toBe(
+      '/projects/shop/milestones?m=M2',
+    );
+    expect(activityLink({ type: 'milestone.deleted', data: { id: 'M1' } }, 'shop')).toBeNull();
+    expect(activityLink({ type: 'project.created', data: {} }, 'shop')).toEqual({
+      href: '/projects/shop',
+      label: 'project',
+    });
+    expect(activityLink({ type: 'project.purged', data: {} }, 'shop')).toBeNull();
     // The global controller's runs live in the internal project and open on /controller (task 419).
     expect(activityLink({ type: 'run.ended', data: {}, run_id: 'R1' }, 'global-controller', true)).toEqual({
       href: '/controller',
