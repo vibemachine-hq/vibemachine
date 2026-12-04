@@ -13,6 +13,7 @@ class FakeSocket implements NodeSocket {
   sent: Record<string, unknown>[] = [];
   closed: number[] = [];
   private msg: ((d: unknown) => void)[] = [];
+  private gone: ((d: unknown) => void)[] = [];
   send(data: string): void {
     this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
@@ -21,7 +22,12 @@ class FakeSocket implements NodeSocket {
   }
   on(event: 'message' | 'close', listener: (d: unknown) => void): unknown {
     if (event === 'message') this.msg.push(listener);
+    else this.gone.push(listener);
     return this;
+  }
+  /** The connection drops (the node reconnects later). */
+  drop(): void {
+    for (const l of this.gone) l(undefined);
   }
   emit(m: object): void {
     for (const l of this.msg) l(JSON.stringify(m));
@@ -205,6 +211,29 @@ describe('cordon of an offline node (task VM-557)', () => {
     expect(resolvedSummaries()).toEqual([]);
     beat(node.id);
     expect(offline.repos.nodes.get(node.id)).toMatchObject({ status: 'ready' });
+  });
+
+  it('a node that greeted but has no heartbeat yet is not offline while reconnecting (VM-715)', async () => {
+    const node = offline.repos.nodes.create({ name: 'fresh', arch: 'arm64' });
+    offline.repos.nodes.update(node.id, { status: 'ready' });
+    const sock = new FakeSocket();
+    nodes.attach(node.id, sock);
+    sock.emit({ type: 'hello', proto: PROTOCOL_VERSION, vibem_version: '0.4.0', arch: 'arm64' });
+    await flush();
+    expect(nodes.connected(node.id)).toBe(true);
+    nodes.cordon('fresh', 'owner');
+    // Its connection drops a few seconds after the hello, before the first heartbeat landed.
+    sock.drop();
+    expect(nodes.connected(node.id)).toBe(false);
+    clock += 4_000;
+    expect(offline.repos.nodes.get(node.id)?.last_heartbeat ?? null).toBeNull();
+    expect(nodes.uncordon('fresh', 'owner')).toMatchObject({ status: 'ready' });
+    expect(nodes.sweep()).toEqual([]);
+    // Gone for longer than the limit with no heartbeat: offline, as with a stale heartbeat.
+    clock += 60_000;
+    expect(nodes.sweep().map((n) => n.name)).toEqual(['fresh']);
+    nodes.cordon('fresh', 'owner');
+    expect(nodes.uncordon('fresh', 'owner')).toMatchObject({ status: 'unreachable' });
   });
 
   it('uncordoning a node cordoned while online whose heartbeat went stale marks it offline, not ready', () => {
