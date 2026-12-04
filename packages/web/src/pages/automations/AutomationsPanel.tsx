@@ -25,7 +25,7 @@ import { Card, CardHeader, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SECRETS_KEY } from '../settings/VaultSettings.js';
-import { Button, Dialog, Toggle } from '../controls.js';
+import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { envKey } from '../environments/EnvironmentsSection.js';
 import {
   ACTION_LABELS,
@@ -78,7 +78,8 @@ export function AutomationsPanel({ project }: { project: Project | null }) {
         </span>
         <span className="ml-auto flex gap-2">
           <Button onClick={() => setTemplates(true)}>From template</Button>
-          <Button kind="primary" onClick={() => setEditing({ rule: null, draft: blank })} label="Add rule">
+          {/* The add actions share the secondary style (VM-426, DESIGN §4 Button: one primary per view). */}
+          <Button onClick={() => setEditing({ rule: null, draft: blank })} label="Add rule">
             <Plus size={14} aria-hidden="true" />
             <span>Rule</span>
           </Button>
@@ -164,16 +165,24 @@ function RuleCard({
     },
   });
   const cond = formatConditions(rule.when.if);
+  // DESIGN RuleCard (VM-426): each clause a bordered chip on s2, its keyword in orange micro caps.
   const row = (k: string, v: React.ReactNode) => (
-    <div className="grid grid-cols-[44px_minmax(0,1fr)] items-baseline gap-2">
-      <span className="font-mono text-[11px] font-semibold text-tx3">{k}</span>
-      <span className="min-w-0 break-words">{v}</span>
+    <div
+      data-clause={k}
+      className="flex min-w-0 max-w-full items-start gap-2 self-start rounded-md border border-bd bg-s2 px-2 py-1"
+    >
+      <span className="w-9 shrink-0 text-[10px] leading-[22px] font-bold tracking-[.06em] text-ac uppercase">{k}</span>
+      <span className="min-w-0 py-0.5 break-words">{v}</span>
     </div>
   );
   return (
     <Card className={`flex min-w-0 flex-col ${rule.enabled ? '' : 'opacity-70'}`}>
       <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2.5">
-        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold" title={rule.name}>
+        {/* Phones: the whole name on its own row, the switch and buttons below it (VM-426). */}
+        <span
+          className="min-w-0 flex-1 text-[14px] font-semibold break-words max-md:basis-full md:truncate"
+          title={rule.name}
+        >
           {rule.name}
         </span>
         {/* DESIGN RuleCard: the 34×20 switch (task 436). */}
@@ -220,7 +229,7 @@ function RuleCard({
               </span>,
             )
           : null}
-        {row('THEN', <span>{actionSummary(rule.then)}</span>)}
+        {row('THEN', <span className="text-tx">{actionSummary(rule.then)}</span>)}
       </div>
       <p className="mt-auto border-t border-bd px-4 py-2 text-[12px] text-tx3">
         {last ? (
@@ -364,10 +373,6 @@ export function withSecretInput(action: AutomationAction, pasted: SecretInput | 
   if (action.kind !== 'webhook' || pasted === null) return action;
   return { ...action, secret: pasted };
 }
-
-const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
-const AREA =
-  'min-h-[56px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3';
 
 /** Field values of every action kind, so switching kinds keeps what was typed. */
 interface ActionFields {

@@ -13,7 +13,7 @@ import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
-import { Button, Dialog, Segmented } from '../controls.js';
+import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
@@ -352,9 +352,8 @@ function RepoCard({
   );
 }
 
-// Same enabled look as the other dialog inputs (task 349/355): surface colour, muted placeholder, hover border.
-const input =
-  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
+// Same enabled look as the other dialog inputs (task 349/355, VM-426: the shared INPUT).
+const input = INPUT;
 
 /**
  * A field with its label and hint. `group` renders a plain block for controls that carry their own accessible name

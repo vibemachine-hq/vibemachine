@@ -20,7 +20,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Note, StatusPill } from '../../ui/kit.js';
-import { Button, Dialog, Toggle } from '../controls.js';
+import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { envKey } from '../environments/EnvironmentsSection.js';
 
 export const schedulesKey = (projectId: string | null) => ['schedules', projectId ?? 'global'] as const;
@@ -136,9 +136,11 @@ export function SchedulesSection({ project }: { project: Project | null }) {
     <section className="flex min-w-0 flex-col gap-3" aria-label="Schedules">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[15px] font-semibold">Schedules</h2>
-        <span className="text-[12px] text-tx3">{`${items.length} · times in ${tz}`}</span>
+        <span className="text-[12px] text-tx3">
+          {`${items.length} schedule${items.length === 1 ? '' : 's'} · times in ${tz}`}
+        </span>
         <span className="ml-auto">
-          <Button kind="primary" onClick={() => setEditing('new')} label="Add schedule">
+          <Button onClick={() => setEditing('new')} label="Add schedule">
             <Plus size={14} aria-hidden="true" />
             <span>Schedule</span>
           </Button>
@@ -224,10 +226,11 @@ function ScheduleRow({
           onChange={() => toggle.mutate()}
           label={`${s.name} enabled`}
         />
-        <span className="min-w-0 flex-1 truncate font-[600]" title={s.name}>
+        <span className="min-w-0 flex-1 font-[600] break-words md:truncate" title={s.name}>
           {s.name}
         </span>
-        <span className="flex shrink-0 gap-1">
+        {/* Phones: the buttons get a row of their own, the name is never cut (VM-426). */}
+        <span className="flex shrink-0 gap-1 max-md:basis-full max-md:justify-end">
           <Button onClick={() => run.mutate()} disabled={run.isPending} label={`Run ${s.name} now`} square>
             <Play size={13} aria-hidden="true" />
           </Button>
@@ -283,8 +286,6 @@ function ScheduleRow({
     </li>
   );
 }
-
-const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
 
 /** A new schedule that runs a given runbook (the Runbooks tab's Schedule button, task 331). */
 export function RunbookScheduleDialog({
@@ -449,12 +450,7 @@ function ScheduleDialog({
             </label>
             <label className="flex flex-col gap-1">
               {kind === 'inbox' ? 'Context (optional)' : 'Description (optional)'}
-              <textarea
-                value={text}
-                rows={2}
-                onChange={(e) => setText(e.target.value)}
-                className="min-h-[56px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx"
-              />
+              <textarea value={text} rows={2} onChange={(e) => setText(e.target.value)} className={AREA} />
             </label>
           </>
         ) : kind === 'start_run' ? (
