@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { freeTestPort } from '../../test/ports.js';
+import { listenOnTestPort } from '../../test/ports.js';
 import { fakeClock, memoryDb } from '../../test/db.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
@@ -98,12 +98,13 @@ describe('WebSocket /events', () => {
     tokens = new TokenService({ repos: mdb.repos });
     const env = loadEnv({ VIBEM_ROLE: 'master' });
     app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, events: bus, tokens });
-    const port = await freeTestPort();
-    await app.listen({ port, host: '127.0.0.1' });
+    // Another worker may take the probed port before the bind: retry with the next one (VM-648).
+    const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
     base = `ws://127.0.0.1:${port}/api/v1/events`;
   });
   afterEach(async () => {
-    for (const ws of open.splice(0)) ws.terminate();
+    // A socket still connecting (a test that timed out in connect()) errors on terminate(): swallow it (VM-648).
+    for (const ws of open.splice(0)) ws.on('error', () => undefined).terminate();
     await app.close();
   });
 
