@@ -677,7 +677,7 @@ function BlockRow({
       return (
         <article className="px-1 text-[13px] leading-[1.45] max-md:text-[14px]">
           <MessageTime at={block.at} />
-          <Markdown text={block.text} className="max-w-[72ch]" />
+          <Markdown text={block.text} className="max-w-[72ch]" breaks />
         </article>
       );
     case 'tool':

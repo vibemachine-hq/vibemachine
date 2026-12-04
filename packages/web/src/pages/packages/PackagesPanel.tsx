@@ -404,7 +404,7 @@ function Approvals({ project }: { project: Project | null }) {
                 Reject
               </Button>
             </div>
-            <Markdown text={approvalText(i.context)} className="text-[12px] [overflow-wrap:anywhere] text-tx2" />
+            <Markdown text={approvalText(i.context)} className="text-[12px] [overflow-wrap:anywhere] text-tx2" breaks />
           </li>
         ))}
       </ul>

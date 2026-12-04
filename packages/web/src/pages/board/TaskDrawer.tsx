@@ -307,7 +307,7 @@ function DrawerBody({
       </Section>
       <Section title="Description">
         {task.description.trim() ? (
-          <Markdown text={task.description} className="text-[13px] text-tx2" />
+          <Markdown text={task.description} className="text-[13px] text-tx2" breaks />
         ) : (
           <p className="text-[13px] text-tx3">No description.</p>
         )}

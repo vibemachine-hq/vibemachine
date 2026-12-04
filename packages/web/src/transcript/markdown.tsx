@@ -1,7 +1,7 @@
 /**
  * A small, safe markdown renderer for agent messages (task 65; no markdown library in the bundle). Text is parsed
  * into blocks and inline tokens and rendered as React elements only — never as HTML — so nothing in a message can
- * inject markup. Supported: paragraphs, headings, lists (flat, `-`/`*`/`+`/`1.`, task boxes), block quotes, rules,
+ * inject markup. Supported: paragraphs, headings, lists (nested, `-`/`*`/`+`/`1.`, task boxes), block quotes, rules,
  * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols or to a page of this
  * app (`/inbox?item=…`, opened in place, task VM-200), bare URLs, and task keys as links with a preview (task VM-159;
  * not in fenced code or links).
@@ -96,21 +96,10 @@ export function parseMarkdown(src: string): MdBlock[] {
     if (bullet || ordered) {
       flush();
       const isOrdered = !bullet;
-      const items: string[] = [];
       const start = ordered ? Number(ordered[1]) : 1;
-      while (i < lines.length) {
-        const l = lines[i]!;
-        const m = isOrdered ? ORDERED.exec(l) : BULLET.exec(l);
-        if (m) {
-          items.push(isOrdered ? m[2]! : m[1]!);
-          i++;
-        } else if (l.trim() && /^\s{2,}/.test(l) && items.length) {
-          // continuation or nested item: kept as text of the current item
-          items[items.length - 1] += `\n${l.trim()}`;
-          i++;
-        } else break;
-      }
+      const [items, next] = listItems(lines, i, isOrdered);
       out.push({ t: 'list', ordered: isOrdered, start, items });
+      i = next;
       continue;
     }
     para.push(line);
@@ -118,6 +107,58 @@ export function parseMarkdown(src: string): MdBlock[] {
   }
   flush();
   return out;
+}
+
+const indentOf = (line: string) => /^ */.exec(line.replace(/\t/g, '    '))![0].length;
+
+/** A line that starts a block of its own (ends a lazy continuation of a list item). */
+const startsBlock = (line: string) =>
+  FENCE.test(line) ||
+  HEADING.test(line) ||
+  RULE.test(line) ||
+  /^\s{0,3}>/.test(line) ||
+  BULLET.test(line) ||
+  ORDERED.test(line);
+
+/**
+ * The items of a list starting at `lines[i]` (task VM-370), each as the markdown source of its content: lines indented
+ * at least two columns past the list's markers (nested lists, paragraphs, code after a blank line) and lazy
+ * continuation lines belong to the item, dedented by the item's content indent, and are parsed as blocks when rendered.
+ * Returns the items and the index after the list.
+ */
+function listItems(lines: string[], i: number, ordered: boolean): [string[], number] {
+  const marker = ordered ? ORDERED : BULLET;
+  const base = indentOf(lines[i]!);
+  const items: string[][] = [];
+  let content = 0;
+  let blank = false;
+  while (i < lines.length) {
+    const l = lines[i]!.replace(/\t/g, '    ');
+    const indent = indentOf(l);
+    const m = indent < base + 2 ? marker.exec(l) : null;
+    if (m) {
+      const text = ordered ? m[2]! : m[1]!;
+      content = l.length - text.length;
+      items.push([text]);
+      blank = false;
+      i++;
+    } else if (!l.trim()) {
+      const n = lines[i + 1];
+      const goesOn =
+        n !== undefined && n.trim() !== '' && (indentOf(n) >= base + 2 || (indentOf(n) < base + 2 && marker.test(n)));
+      if (!goesOn) break;
+      items[items.length - 1]!.push('');
+      blank = true;
+      i++;
+    } else if (indent >= base + 2) {
+      items[items.length - 1]!.push(l.slice(Math.min(indent, content)));
+      i++;
+    } else if (!blank && !startsBlock(l)) {
+      items[items.length - 1]!.push(l.trim()); // lazy continuation of the item's paragraph
+      i++;
+    } else break;
+  }
+  return [items.map((it) => it.join('\n')), i];
 }
 
 function cells(line: string): string[] {
@@ -266,12 +307,55 @@ export function Inline({ text }: { text: string }) {
 
 const HEAD_CLASS = ['', 'text-[16px] font-[650]', 'text-[15px] font-[650]', 'text-[14px] font-semibold'];
 
-function Block({ block }: { block: MdBlock }) {
+/**
+ * A paragraph's text for display (task VM-370): soft line breaks join with a space as in markdown, hard ones (two
+ * trailing spaces or a backslash) stay; with `breaks` (chat messages, typed by people) every line break stays.
+ */
+export function paragraphText(text: string, breaks = false): string {
+  if (breaks) return text;
+  return text
+    .split('\n')
+    .map((l, k, all) => {
+      if (k === all.length - 1) return l.trim();
+      const hard = / {2,}$|\\$/.test(l);
+      return hard ? `${l.replace(/(?: {2,}|\\)$/, '').trim()}\n` : `${l.trim()} `;
+    })
+    .join('');
+}
+
+/** A paragraph: line breaks it keeps (hard ones, all with `breaks`) show; spaces collapse unless `breaks`. */
+function Paragraph({ text, breaks }: { text: string; breaks: boolean }) {
+  return <Inline text={paragraphText(text, breaks)} />;
+}
+
+function ListItem({ item, breaks }: { item: string; breaks: boolean }) {
+  const box = /^\[([ xX])\]\s+/.exec(item);
+  const blocks = parseMarkdown(box ? item.slice(box[0].length) : item);
+  const first = blocks[0]?.t === 'p' ? blocks[0] : null;
+  const rest = first ? blocks.slice(1) : blocks;
+  return (
+    <li className={breaks ? 'whitespace-pre-wrap' : 'whitespace-pre-line'}>
+      {box ? (
+        <span className="mr-1 font-mono text-tx3" aria-label={box[1] === ' ' ? 'open' : 'done'}>
+          {box[1] === ' ' ? '[ ]' : '[x]'}
+        </span>
+      ) : null}
+      {first ? <Paragraph text={first.text} breaks={breaks} /> : null}
+      {rest.length ? (
+        <div className="mt-1 flex flex-col gap-1 whitespace-normal">
+          <MarkdownBlocks blocks={rest} breaks={breaks} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function Block({ block, breaks }: { block: MdBlock; breaks: boolean }) {
   switch (block.t) {
     case 'p':
       return (
-        <p className="whitespace-pre-wrap">
-          <Inline text={block.text} />
+        <p className={breaks ? 'whitespace-pre-wrap' : 'whitespace-pre-line'}>
+          <Paragraph text={block.text} breaks={breaks} />
         </p>
       );
     case 'h': {
@@ -285,19 +369,7 @@ function Block({ block }: { block: MdBlock }) {
     case 'code':
       return <CodeBlock lang={block.lang} text={block.text} />;
     case 'list': {
-      const items = block.items.map((item, k) => {
-        const box = /^\[([ xX])\]\s+/.exec(item);
-        return (
-          <li key={k} className="whitespace-pre-wrap">
-            {box ? (
-              <span className="mr-1 font-mono text-tx3" aria-label={box[1] === ' ' ? 'open' : 'done'}>
-                {box[1] === ' ' ? '[ ]' : '[x]'}
-              </span>
-            ) : null}
-            <Inline text={box ? item.slice(box[0].length) : item} />
-          </li>
-        );
-      });
+      const items = block.items.map((item, k) => <ListItem key={k} item={item} breaks={breaks} />);
       return block.ordered ? (
         <ol start={block.start} className="list-decimal space-y-0.5 pl-5">
           {items}
@@ -309,7 +381,7 @@ function Block({ block }: { block: MdBlock }) {
     case 'quote':
       return (
         <blockquote className="border-l-2 border-bd pl-3 text-tx2">
-          <MarkdownBlocks blocks={block.blocks} />
+          <MarkdownBlocks blocks={block.blocks} breaks={breaks} />
         </blockquote>
       );
     case 'hr':
@@ -344,11 +416,11 @@ function Block({ block }: { block: MdBlock }) {
   }
 }
 
-function MarkdownBlocks({ blocks }: { blocks: MdBlock[] }) {
+function MarkdownBlocks({ blocks, breaks }: { blocks: MdBlock[]; breaks: boolean }) {
   return (
     <>
       {blocks.map((b, k) => (
-        <Block key={k} block={b} />
+        <Block key={k} block={b} breaks={breaks} />
       ))}
     </>
   );
@@ -366,11 +438,23 @@ export function CodeBlock({ lang, text }: { lang: string; text: string }) {
   );
 }
 
-/** Rendered markdown (DESIGN `TranscriptMessage`: 13 px, max 72ch on desktop). */
-export function Markdown({ text, className = '' }: { text: string; className?: string }) {
+/**
+ * Rendered markdown (DESIGN `TranscriptMessage`: 13 px, max 72ch on desktop). Soft line breaks join with a space;
+ * `breaks` keeps every line break: text people type line by line (chat messages, task descriptions, inbox items;
+ * task VM-370).
+ */
+export function Markdown({
+  text,
+  className = '',
+  breaks = false,
+}: {
+  text: string;
+  className?: string;
+  breaks?: boolean;
+}) {
   return (
     <div className={`flex min-w-0 flex-col gap-2 break-words ${className}`}>
-      <MarkdownBlocks blocks={parseMarkdown(text)} />
+      <MarkdownBlocks blocks={parseMarkdown(text)} breaks={breaks} />
     </div>
   );
 }

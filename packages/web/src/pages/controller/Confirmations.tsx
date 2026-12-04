@@ -64,7 +64,7 @@ export function Confirmations({ actor }: { actor: string }) {
             </div>
             <details className="text-[12px] text-tx2">
               <summary className="cursor-pointer text-tx3">What it will do</summary>
-              <Markdown text={i.context} className="mt-1 [overflow-wrap:anywhere]" />
+              <Markdown text={i.context} className="mt-1 [overflow-wrap:anywhere]" breaks />
             </details>
           </li>
         ))}

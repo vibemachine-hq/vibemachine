@@ -1270,14 +1270,14 @@ function DetailCard({
         // A variants review (VM-504): markdown built by the master (a section per variant).
         <Section label="Context">
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
-            <Markdown text={item.context} />
+            <Markdown text={item.context} breaks />
           </div>
         </Section>
       ) : item.type === 'digest' ? (
         // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.
         <Section label="Summary">
           <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] max-md:text-[14px]" data-testid="digest-body">
-            <Markdown text={item.context} />
+            <Markdown text={item.context} breaks />
           </div>
         </Section>
       ) : item.context.trim() ? (
@@ -1285,7 +1285,7 @@ function DetailCard({
           {/* Contexts are Markdown (bold, code, links, lists; VM-572); a design review's screenshot links are left
               out, the gallery below shows them. */}
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
-            <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(item.context) : item.context} />
+            <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(item.context) : item.context} breaks />
           </div>
         </Section>
       ) : null}
