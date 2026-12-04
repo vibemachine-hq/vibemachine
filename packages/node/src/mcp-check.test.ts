@@ -13,8 +13,14 @@ const rpc = (id: number, result: unknown) => JSON.stringify({ jsonrpc: '2.0', id
 
 let server: Server | undefined;
 afterEach(async () => {
-  await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+  // close() alone waits for every open connection to end; fetch's keep-alive sockets that were not idle at that
+  // instant kept it waiting past the 10 s hook timeout on a loaded gate (VM-559). Drop them all: the test is over.
+  const s = server;
   server = undefined;
+  if (!s) return;
+  const closed = new Promise<void>((r) => s.close(() => r()));
+  s.closeAllConnections();
+  await closed;
 });
 
 describe('checkMcpServer (stdio via the runtime)', () => {

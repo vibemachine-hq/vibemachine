@@ -210,15 +210,18 @@ describe('WebSocket /events', () => {
 
   it('asks a client that is too far behind to resync', async () => {
     const secret = owner();
-    const many = Array.from({ length: 10_001 }, () => ({ type: 'task.updated', actor: 'owner' }));
+    // One prepared statement instead of 10 001 repository appends: the query builder cost ~0.4 ms per row (4 s here,
+    // past the 15 s timeout under a parallel full suite, VM-627); the replay itself takes ~0.3 s.
+    const insert = mdb.sqlite.prepare(
+      `INSERT INTO events (id, ts, type, actor, data) VALUES (?, '2026-11-24T10:00:00.000Z', 'task.updated', 'owner', '{}')`,
+    );
     mdb.transaction(() => {
-      for (const e of many) mdb.repos.events.append(e);
+      for (let i = 0; i <= 10_000; i++) insert.run(`bulk-${i}`);
     });
     const ws = new WebSocket(`${base}?since_seq=0`, { headers: { authorization: `Bearer ${secret}` } });
     open.push(ws);
     const code = await new Promise<number>((resolve) => ws.on('close', (c) => resolve(c)));
     expect(code).toBe(WS_CLOSE.resyncRequired);
-    // 10 001 inserts + a 10 000-event replay take ~4 s on the Pi; more under a parallel full suite.
   }, 15_000);
 
   it('unsubscribes when the socket closes', async () => {

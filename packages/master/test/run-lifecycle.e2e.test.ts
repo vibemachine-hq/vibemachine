@@ -57,6 +57,11 @@ async function setup(
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
   const dataDir = new NodeDataDir(join(tmp, 'node'), { homes: [join(tmp, 'home')] });
   await dataDir.init();
+  // The codex-pi login below must exist on disk before the node starts: the node caches its account list for 5 min
+  // from the first heartbeat, and a later heartbeat without it (12 s+ into a long test, sooner under load) drops the
+  // node from the account's nodes[], so runs find no usable account (VM-567).
+  await mkdir(join(dataDir.path('accounts'), 'codex-pi', 'codex'), { recursive: true });
+  await writeFile(join(dataDir.path('accounts'), 'codex-pi', 'codex', 'auth.json'), '{}');
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
@@ -148,7 +153,8 @@ async function setup(
   db.repos.projects.update(project.id, {
     config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } } },
   } as never);
-  // A Codex node login on this node (task 41): the heartbeat reports it, the master lists the node.
+  // A Codex node login on this node (task 41): the heartbeat reports it (its credential file is written before the
+  // node starts), the master lists the node.
   const acc = db.repos.accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' });
   db.repos.accounts.update(acc.id, { nodes: [local.node.id] });
   const call = async <T = Run>(
