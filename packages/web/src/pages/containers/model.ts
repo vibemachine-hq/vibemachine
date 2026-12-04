@@ -4,7 +4,7 @@
  * volumes — plus the prune-preview result shape. The data comes from `GET /projects/:id/containers` (project) or
  * `GET /nodes/:id/inventory` (node, managed + unmanaged).
  */
-import type { InventoryContainer, InventoryImage, InventoryVolume, NodeInventoryView } from '@vibem/shared';
+import type { InventoryContainer, InventoryImage, InventoryVolume, Node, NodeInventoryView } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
 /** A container/image/volume with the node it lives on. */
@@ -185,6 +185,39 @@ export function nodesOf(d: ContainersData): { id: string; name: string }[] {
   const m = new Map<string, string>();
   for (const x of [...d.containers, ...d.images, ...d.volumes]) m.set(x.node_id, x.node_name);
   return [...m.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A node whose containers are unknown right now (VM-412): it cannot report its Docker objects. */
+export interface SilentNode {
+  id: string;
+  name: string;
+  /** What keeps it from reporting, for "<name> <reason> — its containers are unknown". */
+  reason: string;
+  /** The last heartbeat of an unreachable node, if it ever sent one. */
+  lastSeen: string | null;
+}
+
+/** Heartbeats older than this mean the node stopped reporting (the Nodes page's rule). */
+const NODE_STALE_MS = 120_000;
+
+/**
+ * Nodes that cannot report their containers (VM-412): unreachable (status or a stale heartbeat) or Docker unreadable
+ * (`docker_unavailable`). The project view then says those objects are unknown instead of "no containers".
+ */
+export function silentNodes(
+  nodes: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat' | 'problems'>[],
+  now = Date.now(),
+): SilentNode[] {
+  const out: SilentNode[] = [];
+  for (const n of nodes) {
+    const at = n.last_heartbeat?.at;
+    if (n.status === 'unreachable' || !at || now - Date.parse(at) > NODE_STALE_MS) {
+      out.push({ id: n.id, name: n.name, reason: 'is unreachable', lastSeen: at ?? null });
+    } else if (n.problems?.some((p) => p.code === 'docker_unavailable')) {
+      out.push({ id: n.id, name: n.name, reason: 'cannot read Docker', lastSeen: null });
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 const ORPHAN_REASON: Record<string, string> = {

@@ -439,13 +439,13 @@ function WindowBar({
     <div className="min-w-0">
       {/* The reset time wraps under the share instead of being cut off in a narrow column (task 410). */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
-        <span className={`font-mono ${p ? level : 'text-tx3'}`}>{p ? `${pct} %` : 'unknown'}</span>
+        <span className={`font-mono ${p ? level : 'text-tx3'}`}>{p ? `${pct}%` : 'unknown'}</span>
         <span className="whitespace-nowrap text-tx3">{reset}</span>
       </div>
       <span
         className="mt-1 block h-1.5 overflow-hidden rounded-full bg-s3"
         role="meter"
-        aria-label={p ? `${label}: ${pct} % used` : `${label}: unknown`}
+        aria-label={p ? `${label}: ${pct}% used` : `${label}: unknown`}
         aria-valuenow={p ? pct : undefined}
         aria-valuemin={0}
         aria-valuemax={100}

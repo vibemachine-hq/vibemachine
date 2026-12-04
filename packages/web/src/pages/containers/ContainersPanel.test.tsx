@@ -80,9 +80,21 @@ const data = {
   ],
 } as unknown as ProjectContainers;
 
-function render(el: React.ReactElement, key: readonly unknown[], value: unknown) {
+const node = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  status: 'ready',
+  last_heartbeat: { at: new Date().toISOString() },
+  problems: [],
+  ...extra,
+});
+const READY = [node('N1', 'pi')];
+
+function render(el: React.ReactElement, key: readonly unknown[], value: unknown, nodes: unknown[] = READY) {
   const c = new QueryClient();
   c.setQueryData(key, value);
+  // The project view asks the node list too (VM-412).
+  c.setQueryData(['nodes', 'list'], nodes);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location="/">{el}</StaticRouter>
@@ -203,6 +215,32 @@ describe('containers panel (task 182)', () => {
       volumes: [],
     });
     expect(html).toContain('No containers, images or volumes');
+    // The body says what will appear, not the title again (VM-412).
+    expect(html).toContain('Runs, test stacks and environments of this project create them on its nodes');
+  });
+
+  it('project with no node / only silent nodes / some silent nodes (VM-412)', () => {
+    const empty = { containers: [], images: [], volumes: [] };
+    const key = containersKey({ project });
+    const none = render(<ContainersPanel project={project} />, key, empty, []);
+    expect(none).toContain('No node yet');
+    expect(none).toContain('Add node');
+    expect(none).not.toContain('0 running');
+
+    const old = new Date(Date.now() - 7 * 60_000).toISOString();
+    const pi5 = node('N2', 'pi5-master', { status: 'unreachable', last_heartbeat: { at: old } });
+    const docker = { code: 'docker_unavailable', severity: 'error', title: '', message: '', since: null, fix: null };
+    const live = node('N3', 'audit-live', { problems: [docker] });
+    const unknown = render(<ContainersPanel project={project} />, key, empty, [pi5, live]);
+    expect(unknown).toContain('Containers unknown');
+    expect(unknown).toContain('is unreachable (last seen 7 min ago) — its containers are unknown.');
+    expect(unknown).toContain('cannot read Docker — its containers are unknown.');
+    expect(unknown).not.toContain('No containers, images or volumes');
+    expect(unknown).not.toContain('0 running');
+
+    const some = render(<ContainersPanel project={project} />, key, data, [...READY, pi5]);
+    expect(some).toContain('2 running · 2 containers');
+    expect(some).toContain('pi5-master</a> is unreachable');
   });
 });
 

@@ -5,15 +5,16 @@
  * delete) and volumes (kind, driver, delete). The node variant adds an "Unmanaged" read-only group (no actions).
  * Terminals into containers come with task 169.
  */
-import type { Job, JobAccepted, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
+import type { Job, JobAccepted, Node, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, MoreHorizontal, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
+import { FileText, MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
+import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
 import {
   bytes,
   currentImageIds,
@@ -29,7 +30,9 @@ import {
   portsLabel,
   pruneFrees,
   shortId,
+  silentNodes,
   stateTone,
+  type SilentNode,
   summary,
   type CContainer,
   type CImage,
@@ -67,6 +70,22 @@ function useContainers(scope: Scope) {
   });
 }
 
+/** The nodes (project view only, VM-412): which of them cannot report, and whether there is a node at all. */
+function useProjectNodes(enabled: boolean) {
+  return useQuery({
+    // The Nodes page's list key: one cache for both.
+    queryKey: ['nodes', 'list'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
+    refetchInterval: 30_000,
+    enabled,
+  });
+}
+
+/** "pi5-master is unreachable (last seen 7 min ago) — its containers are unknown." (VM-412) */
+function silentText(n: SilentNode): string {
+  return `${n.name} ${n.reason}${n.lastSeen ? ` (last seen ${ago(n.lastSeen)})` : ''} — its containers are unknown.`;
+}
+
 export function ContainersPanel(
   props: ({ project: Project } | { nodeId: string }) & {
     /**
@@ -79,11 +98,13 @@ export function ContainersPanel(
   const scope: Scope = 'project' in props ? { project: props.project } : { nodeId: props.nodeId };
   const card = props.card;
   const q = useContainers(scope);
+  const nodeList = useProjectNodes(!!scope.project);
+  const [addingNode, setAddingNode] = useState(false);
   const [node, setNode] = useState<string | null>(null);
   const [pruning, setPruning] = useState(false);
   const [logs, setLogs] = useState<CContainer | null>(null);
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
-  if (!q.data) return <Note>Loading…</Note>;
+  if (!q.data || (scope.project && nodeList.isPending)) return <Note>Loading…</Note>;
   const all = q.data;
   const nodes = nodesOf(all);
   const d = onNode(all, scope.project ? node : null);
@@ -121,8 +142,12 @@ export function ContainersPanel(
       failed
     );
   }
+  // Project view (VM-412): nodes that cannot report make "no containers" a guess; no node at all means none can exist.
+  const known = scope.project ? nodeList.data : undefined;
+  const silent = known ? silentNodes(known) : [];
   const emptyText = scope.project
-    ? 'No containers, images or volumes of this project on any node right now.'
+    ? // The body says what will appear, not the title again (VM-412).
+      `Runs, test stacks and environments of this project create them on ${silent.length ? 'the reachable nodes' : 'its nodes'}; they show here while they exist.`
     : 'This node reported no containers, images or volumes.';
   const head = (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -188,8 +213,51 @@ export function ContainersPanel(
       </div>
     );
   }
+  if (scope.project && empty && known && (known.length === 0 || silent.length === known.length)) {
+    return known.length === 0 ? (
+      <EmptyState title="No node yet">
+        <p>Runs, test stacks and environments of this project start their containers on a node; add one to run them.</p>
+        <div className="mt-3 flex justify-center">
+          <Button kind="primary" onClick={() => setAddingNode(true)}>
+            <Plus size={14} aria-hidden /> Add node
+          </Button>
+        </div>
+        {addingNode ? <AddNodeDialog onClose={() => setAddingNode(false)} /> : null}
+      </EmptyState>
+    ) : (
+      <EmptyState title="Containers unknown">
+        <ul className="flex flex-col gap-1" aria-label="Nodes that cannot report">
+          {silent.map((n) => (
+            <li key={n.id}>
+              <Link to={`/nodes/${encodeURIComponent(n.id)}`} className="text-blue hover:underline">
+                {n.name}
+              </Link>
+              {silentText(n).slice(n.name.length)}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-tx3">They show here once the node reports again.</p>
+      </EmptyState>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      {silent.length ? (
+        <ul
+          role="status"
+          aria-label="Nodes that cannot report"
+          className="flex flex-col gap-0.5 text-[13px] text-yellow"
+        >
+          {silent.map((n) => (
+            <li key={n.id} className="break-words">
+              <Link to={`/nodes/${encodeURIComponent(n.id)}`} className="font-semibold hover:underline">
+                {n.name}
+              </Link>
+              {silentText(n).slice(n.name.length)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {head}
       {scope.project && nodes.length > 1 ? (
         <div className={`flex gap-1.5 overflow-x-auto pb-0.5 ${SCROLL_FADE}`} aria-label="Node filter">

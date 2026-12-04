@@ -39,6 +39,8 @@ export function registerActivityRoutes(
       ...(query.run ? { run_id: query.run } : {}),
       ...(beforeSeq !== undefined ? { before_seq: beforeSeq } : {}),
       limit: limit + 1,
+      // Job progress ticks are live state (the Jobs page), not history: one backup must not fill the feed (VM-383).
+      without_progress: true,
     });
     const page = items.slice(0, limit);
     const last = page.at(-1);

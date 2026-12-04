@@ -2733,7 +2733,7 @@ test('screen accounts: Refresh limits asks once and shows the provider windows (
   await dialog.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('Refreshed on pi5-master').filter({ visible: true })).toBeVisible();
   await expect(
-    page.getByRole('meter', { name: `${acc.name} 5 h window: 42 % used` }).filter({ visible: true }),
+    page.getByRole('meter', { name: `${acc.name} 5 h window: 42% used` }).filter({ visible: true }),
   ).toBeVisible();
   expect(calls).toBe(1);
   await check(page, w, info, 'accounts-refreshed');
@@ -5411,6 +5411,78 @@ test('dashboard empty states: Add node / Add account in the empty cards, Live ru
   expect(w.problems).toEqual([]);
 });
 
+test('dashboard cosmetics: one-line meter labels, one % format, run meta wraps whole, inbox labels, no job ticks (VM-383)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const card = (name: string) => page.getByRole('heading', { name }).locator('xpath=ancestor::section[1]');
+    // Every meter label (nodes: CPU/RAM/Temp, accounts: 5 h) stays on one line.
+    const meters = page.locator('main [role="meter"]');
+    expect(await meters.count()).toBeGreaterThan(0);
+    const labels = await meters.evaluateAll((els) =>
+      els
+        .filter((m) => (m as HTMLElement).offsetParent !== null)
+        .map((m) => {
+          // Line boxes of the label's text: one rect per line.
+          const range = document.createRange();
+          range.selectNodeContents(m.previousElementSibling!);
+          const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+          return { text: (m.previousElementSibling as HTMLElement).innerText, lines: tops.size };
+        }),
+    );
+    expect(labels.length).toBeGreaterThan(0);
+    for (const l of labels) expect(l.lines, `meter label "${l.text}"`).toBe(1);
+    // One percent format: "43%", never "16 %".
+    for (const name of ['Accounts · 5 h window', 'Nodes']) {
+      await expect(card(name)).toContainText(/\d%/);
+      expect(await card(name).innerText()).not.toMatch(/\d %/);
+    }
+    // Live run cards: tokens and the commit count stay on one line.
+    const runs = card('Live runs').getByTitle('commits');
+    expect(await runs.count()).toBeGreaterThan(0);
+    for (const c of await runs.all()) {
+      const tok = c.locator('xpath=preceding-sibling::span[1]');
+      await expect(tok).toContainText(/tok$/);
+      const [a, b] = [await tok.boundingBox(), await c.boundingBox()];
+      expect(Math.abs(a!.y + a!.height / 2 - (b!.y + b!.height / 2))).toBeLessThan(4);
+    }
+    // Needs you: the inbox's labels ("system health", red), not raw type names.
+    const needs = card('Needs you');
+    await expect(needs.getByText('urgent system health').first()).toBeVisible();
+    expect(await needs.innerText()).not.toMatch(/urgent health\b/);
+    // One job is one or a few rows, never its progress ticks.
+    await expect(card('Recent activity')).not.toContainText(/job \S+ progress/);
+    await check(page, w, info, `dashboard-cosmetics-${theme}`);
+  }
+  // A wider screen must not make the activity rows taller (VM-434 item): at 1440 the feed still stacks.
+  if (info.project.name === 'desktop') {
+    const feedHeights = () =>
+      page
+        .getByRole('heading', { name: 'Recent activity' })
+        .locator('xpath=ancestor::section[1]')
+        .locator('li[data-type]')
+        .evaluateAll((els) =>
+          els.map((e) => [e.getAttribute('data-type'), Math.round(e.getBoundingClientRect().height)]),
+        );
+    const at1280 = await feedHeights();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle(page);
+    const at1440 = await feedHeights();
+    expect(at1440.length).toBe(at1280.length);
+    at1440.forEach(([type, h], n) =>
+      expect(h as number, `${type} row at 1440`).toBeLessThanOrEqual((at1280[n]![1] as number) + 1),
+    );
+    await check(page, w, info, 'dashboard-cosmetics-1440');
+    await page.setViewportSize({ width: 1280, height: 860 });
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
 test('limited accounts are red on the Dashboard accounts card and the Accounts page (VM-377)', async ({
   page,
 }, info) => {
@@ -5998,6 +6070,42 @@ test('automations: a webhook signing secret is pasted into the vault, never echo
     url: 'https://hooks.example.test/in',
     secret: { value: 'pasted-hmac-0123456789' },
   });
+});
+
+test('projects table: names are never cut by their pills, workshop/dormant pills visible, task not cramped (VM-384)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const rows = page.locator('main li[data-row], main ul.divide-y > li');
+    expect(await rows.count()).toBeGreaterThan(1);
+    // Every name link shows its whole text (the seed's longest, the Cyrillic one, wraps onto two lines at most).
+    const names = await page.locator('main ul.divide-y > li a[title]').evaluateAll((els) =>
+      els
+        .filter((e) => (e as HTMLElement).offsetParent !== null && e.getAttribute('href')?.startsWith('/projects/'))
+        .map((e) => {
+          // Cut = a line box of the text lies outside the link's box (line-clamp / truncate hide it).
+          const el = e as HTMLElement;
+          const box = el.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const cut = [...range.getClientRects()].some((r) => r.bottom > box.bottom + 1 || r.right > box.right + 1);
+          return { name: el.title, cut };
+        }),
+    );
+    expect(names.length).toBeGreaterThan(1);
+    for (const n of names) if (n.name.length < 60) expect(n.cut, `name "${n.name}" cut`).toBe(false);
+    const tcl = page.locator('main ul.divide-y > li', { hasText: 'TCL TV cleanup' });
+    await expect(tcl.getByText('TCL TV cleanup', { exact: true })).toBeVisible();
+    await expect(tcl.getByText('workshop', { exact: true })).toBeVisible();
+    await expect(tcl.getByText('dormant', { exact: true })).toBeVisible();
+    await check(page, w, info, `projects-names-${theme}`);
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
 test('interaction: clicking empty space in a Projects row opens the project (task 534)', async ({ page }) => {
@@ -9711,7 +9819,7 @@ test('usage: Runs and Average run tiles agree with the runs list; sessions are n
   expect(list.some((r) => ['chat', 'controller'].includes(r.mode) && r.status !== 'running')).toBe(true);
   await page.goto(`${base()}/usage`);
   const tile = (label: string) => page.locator(`section:has(> div:text-is("${label}"))`);
-  await expect(tile('Runs')).toContainText(`${Math.round((ok / work.length) * 100)} % of ${work.length} succeeded`);
+  await expect(tile('Runs')).toContainText(`${Math.round((ok / work.length) * 100)}% of ${work.length} succeeded`);
   await expect(tile('Average run')).toContainText(`${timed} timed run`);
   await check(page, w, info, 'usage-kpis-sessions');
   await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
@@ -12022,4 +12130,150 @@ test('repos cosmetics: long name wraps beside its pills, remote breaks at slashe
     await check(page, w, info, `vm711-add-repo-${theme}`);
     await page.keyboard.press('Escape');
   }
+});
+
+test('containers tab (docker): an unreachable node means unknown containers, no node means Add node (VM-412)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  let mode: 'unreachable' | 'docker' | 'none' = 'unreachable';
+  const docker = {
+    code: 'docker_unavailable',
+    severity: 'error',
+    title: 'Docker unavailable',
+    message: 'The node cannot reach Docker.',
+    since: null,
+    fix: null,
+  };
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const items =
+      mode === 'none'
+        ? []
+        : body.items.map((n) => {
+            const fresh = freshNode(n);
+            const hb = fresh.last_heartbeat as Record<string, unknown> | null;
+            return mode === 'docker'
+              ? { ...fresh, problems: [docker] }
+              : {
+                  ...fresh,
+                  status: 'unreachable',
+                  last_heartbeat: hb ? { ...hb, at: new Date(Date.now() - 7 * 60_000).toISOString() } : hb,
+                };
+          });
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/containers$/, (r) =>
+    r.fulfill({ json: { containers: [], images: [], volumes: [] } }),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    mode = 'unreachable';
+    await page.goto(`${base()}/projects/shop/containers`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const main = page.locator('main');
+    await expect(main.getByRole('heading', { name: 'Containers unknown' })).toBeVisible();
+    await expect(main).toContainText(
+      /pi5-master is unreachable \(last seen \d+ min ago\) — its containers are unknown\./,
+    );
+    await expect(main).not.toContainText('No containers, images or volumes');
+    await expect(main).not.toContainText('0 running');
+    await check(page, w, info, `containers-unknown-${theme}`);
+  }
+  mode = 'docker';
+  await page.reload();
+  await settle(page);
+  await expect(page.locator('main')).toContainText('pi5-master cannot read Docker — its containers are unknown.');
+  mode = 'none';
+  await page.reload();
+  await settle(page);
+  await expect(page.locator('main').getByRole('heading', { name: 'No node yet' })).toBeVisible();
+  await check(page, w, info, 'containers-no-node');
+  await page.locator('main').getByRole('button', { name: 'Add node' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
+test('project header names the first real blocker and disables Run now: no task, no node, no account (VM-416)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const empty = (pattern: RegExp) =>
+    page.route(pattern, async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const res = await r.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await r.fulfill({ response: res, json: { ...body, items: [], next_cursor: null } });
+    });
+  const TASKS = /\/api\/v1\/projects\/[^/]+\/tasks(\?.*)?$/;
+  const NODES = /\/api\/v1\/nodes(\?.*)?$/;
+  const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
+  const line = page.getByTestId('project-blocker-line').filter({ visible: true });
+  const runNow = page.getByRole('button', { name: 'Run now' }).filter({ visible: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await empty(TASKS);
+    await page.goto(`${base()}/projects/shop/milestones`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await expect(line).toHaveAttribute('data-kind', 'no_task');
+    await expect(line).toContainText('Waiting: no task yet — a run needs one to work on.');
+    await expect(page.getByTestId('project-scheduler-line').filter({ visible: true })).toHaveCount(0);
+    await expect(runNow).toBeDisabled();
+    await expect(runNow).toHaveAttribute('title', /^Nothing can start: no task yet/);
+    await check(page, w, info, `project-blocker-task-${theme}`);
+    await page.unroute(TASKS);
+  }
+  await empty(NODES);
+  await page.goto(`${base()}/projects/shop/milestones`);
+  await settle(page);
+  await expect(line).toHaveAttribute('data-kind', 'no_node');
+  await expect(runNow).toBeDisabled();
+  await line.getByRole('button', { name: 'Add node' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check(page, w, info, 'project-blocker-node');
+  await page.unroute(NODES);
+  await empty(ACCOUNTS);
+  await page.goto(`${base()}/projects/shop/milestones`);
+  await settle(page);
+  await expect(line).toHaveAttribute('data-kind', 'no_account');
+  await expect(line.getByRole('button', { name: 'Add account' })).toBeVisible();
+  await page.unroute(ACCOUNTS);
+  // Seeded projects are unchanged: the scheduler line and an enabled Run now.
+  await page.goto(`${base()}/projects/shop/milestones`);
+  await settle(page);
+  await expect(line).toHaveCount(0);
+  await expect(page.getByTestId('project-scheduler-line').filter({ visible: true })).toBeVisible();
+  await expect(runNow).toBeEnabled();
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
+test('automations execution log: the whole failure reason is shown, wrapped, and in a title (VM-417)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/automations`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const log = page.getByRole('heading', { name: 'Execution log' }).locator('xpath=ancestor::section[1]');
+    const reason = log.getByText(/answered 502/).first();
+    await reason.scrollIntoViewIfNeeded();
+    await expect(reason).toBeVisible();
+    await expect(reason).toHaveAttribute('title', /answered 502/);
+    // Nothing cut: the text's line boxes stay inside its box.
+    const cut = await reason.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return [...range.getClientRects()].some((r) => r.right > box.right + 1 || r.bottom > box.bottom + 1);
+    });
+    expect(cut).toBe(false);
+    await check(page, w, info, `automations-log-reason-${theme}`);
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });

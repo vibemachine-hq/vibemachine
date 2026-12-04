@@ -1,6 +1,7 @@
 // Containers tab model (task 182): grouping, current images, ports, orphan labels, prune sizes.
 import { describe, expect, it } from 'vitest';
 import {
+  silentNodes,
   bytes,
   currentImageIds,
   groupContainers,
@@ -112,5 +113,32 @@ describe('containers model (task 182)', () => {
         d,
       ),
     ).toBe(500);
+  });
+
+  it('silent nodes: unreachable or stale ones and nodes that cannot read Docker, by name (VM-412)', () => {
+    const now = Date.parse('2026-12-04T10:00:00Z');
+    const hb = (agoMs: number) => ({ at: new Date(now - agoMs).toISOString() }) as never;
+    const docker = {
+      code: 'docker_unavailable',
+      severity: 'error',
+      title: '',
+      message: '',
+      since: null,
+      fix: null,
+    } as const;
+    const nodes = [
+      { id: 'a', name: 'zeta', status: 'ready' as const, last_heartbeat: hb(10_000), problems: [] },
+      { id: 'b', name: 'pi5', status: 'unreachable' as const, last_heartbeat: hb(420_000) },
+      { id: 'c', name: 'live', status: 'ready' as const, last_heartbeat: hb(5_000), problems: [docker] },
+      { id: 'd', name: 'stale', status: 'ready' as const, last_heartbeat: hb(300_000) },
+      { id: 'e', name: 'never', status: 'ready' as const, last_heartbeat: null },
+    ];
+    expect(silentNodes(nodes, now).map((n) => `${n.name} ${n.reason}`)).toEqual([
+      'live cannot read Docker',
+      'never is unreachable',
+      'pi5 is unreachable',
+      'stale is unreachable',
+    ]);
+    expect(silentNodes(nodes, now).find((n) => n.name === 'pi5')?.lastSeen).toBe(new Date(now - 420_000).toISOString());
   });
 });

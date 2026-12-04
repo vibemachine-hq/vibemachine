@@ -88,7 +88,7 @@ describe('usage helpers', () => {
     expect(shortDuration(14 * 60_000)).toBe('14m');
     expect(shortDuration(125 * 60_000)).toBe('2h 5m');
     expect(successRate({ succeeded: 0, failed: 0, other: 0 })).toBe('—');
-    expect(successRate({ succeeded: 3, failed: 1, other: 0 })).toBe('75 %');
+    expect(successRate({ succeeded: 3, failed: 1, other: 0 })).toBe('75%');
     const s = sumGroups([group({}), group({ succeeded: 0, failed: 1, cost_usd: 0.25, cache_read: 1000 })]);
     expect(s).toMatchObject({ runs: 2, succeeded: 1, failed: 1, cost_usd: 0.75, duration_ms: 120_000, timed: 2 });
     expect(totalTokens(s)).toBe(1300);
@@ -98,7 +98,7 @@ describe('usage helpers', () => {
       group({ succeeded: 0, sessions: 3 }),
     ]);
     expect(withSessions).toMatchObject({ succeeded: 4, failed: 1, other: 1, sessions: 3 });
-    expect(runsSub(withSessions)).toBe('67 % of 6 succeeded');
+    expect(runsSub(withSessions)).toBe('67% of 6 succeeded');
     expect(runsSub(group({ succeeded: 0, sessions: 2 }))).toBe('none ended');
     expect(successRate(group({ succeeded: 0, sessions: 2 }))).toBe('—');
     // The Tokens tile's sub line accounts for the whole total, cache included (VM-366).
@@ -170,7 +170,7 @@ describe('UsagePage', () => {
     expect(html).toContain('$12.50');
     expect(html).toContain('title="100 in · 50 out"');
     expect(html).toContain('excl. 2 unpriced');
-    expect(html).toContain('75 % of 4 succeeded');
+    expect(html).toContain('75% of 4 succeeded');
     expect(html).toContain('4 timed runs');
     expect(html).toContain('10m'); // average run
     expect(html).toContain('Cost per day · 7 days');
