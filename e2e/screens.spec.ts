@@ -11289,7 +11289,7 @@ test('usage and accounts cosmetics: aligned columns, N buckets, names, mono ids,
     await page.getByRole('radio', { name: 'Logins per node' }).click();
     if (!phone) {
       const name = page.locator('table').getByText('CLAUDE_SETUP_TOKEN', { exact: true }).first();
-      expect(await name.evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/mono/i);
+      await expect(name).toHaveCSS('font-family', /mono/i);
     }
     // Add account › Log in here: Start in the footer, like the other methods' primary action.
     await page.getByRole('button', { name: 'Account', exact: true }).click();
