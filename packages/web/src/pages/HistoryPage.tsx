@@ -271,6 +271,8 @@ function Versions({
       void qc.invalidateQueries({ queryKey: ['projects'] });
       void qc.invalidateQueries({ queryKey: ['tasks'] });
     },
+    // A refused revert closes the dialog too: the reason shows inline under the diff (VM-656: the modal hid it).
+    onError: () => setConfirm(false),
   });
   if (history.error) return <Note tone="red">{`Could not load the history: ${errorMessage(history.error)}`}</Note>;
   if (!history.data) return <Note>Loading the history…</Note>;

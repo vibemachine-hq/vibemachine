@@ -7490,7 +7490,7 @@ test('history: revert a global config change and preview an undo (task 381)', as
   }
 });
 
-test('history: a revert that would turn a danger switch back on is refused with the reason inline (VM-603)', async ({
+test('history: a revert that would turn a danger switch back on is refused with the reason inline (VM-603, VM-656)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -7511,6 +7511,9 @@ test('history: a revert that would turn a danger switch back on is refused with 
     await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
     await expect(page.getByText(/danger switches are turned on only with the owner password/)).toBeVisible();
     await expect(page.getByText(/a revert may only turn them off/)).toBeVisible();
+    // The dialog closes so the reason is readable, and the raw key keeps its case (VM-656).
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText(/Controllers\.allow_approvals/)).toHaveCount(0);
     const state = (await (await page.request.get(`${base()}/api/v1/config/danger`)).json()) as {
       active: { switch: string }[];
     };
