@@ -182,6 +182,44 @@ describe('Run Live transcript facts (task 394)', () => {
   });
 });
 
+describe('a disconnected node (VM-373)', () => {
+  it("shows '–' for CPU and RAM without samples and a framed notice in the monitor column", () => {
+    const c = new QueryClient();
+    const text = 'The node is not connected; live resources appear when it reconnects.';
+    c.setQueryData(monitorKey(R), {
+      ...monitor,
+      container: null,
+      processes: [],
+      ports: [],
+      children: [],
+      previews: [],
+      error: text,
+    });
+    // No per-run limits: the meters scale against the node, which still reports its size.
+    c.setQueryData(['nodes', 'detail', monitor.node_id], {
+      id: monitor.node_id,
+      name: 'pi',
+      last_heartbeat: { cpus: 4, ram: { total_mb: 8064 } },
+    });
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/">
+          <RunLive run={{ ...run, resources: null } as unknown as Run} project={project} steer={null} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('– / 4 CPU (node)');
+    expect(html).toContain('– / 8064 MB (node)');
+    expect(html).not.toMatch(/\b0% \/ /);
+    // The notice is a framed card inside the monitor column, before the Resources card.
+    const column = html.slice(html.indexOf('aria-label="Run monitor"'));
+    expect(column).toMatch(new RegExp(`role="status" class="[^"]*border[^"]*"><div[^>]*><p[^>]*>${text}</p>`));
+    expect(column.indexOf(text)).toBeLessThan(column.indexOf('>Resources</h2>'));
+    expect(html).not.toContain('role="alert"');
+    expect(html).toContain('Not available: no live data from the node.');
+  });
+});
+
 describe('a failed monitor request (VM-617)', () => {
   const failed = (err: Error) => {
     // An errored query stays errored on mount (in the page the failed request already happened there).

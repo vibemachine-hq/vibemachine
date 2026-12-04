@@ -254,19 +254,16 @@ function MonitorFailed({
   };
   return (
     <>
-      <div role="alert" className="flex min-w-0 items-start gap-3 rounded-lg border border-red/40 bg-s1 px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-semibold text-red">{problem.text}</p>
-          {problem.detail ? (
-            <p className="mt-0.5 truncate font-mono text-[11px] text-tx3" title={problem.detail}>
-              {problem.detail}
-            </p>
-          ) : null}
-        </div>
-        <Button label="Retry the monitor" disabled={retrying} onClick={retry}>
-          {retrying ? 'Retrying…' : 'Retry'}
-        </Button>
-      </div>
+      <MonitorNotice
+        role="alert"
+        text={problem.text}
+        detail={problem.detail}
+        action={
+          <Button label="Retry the monitor" disabled={retrying} onClick={retry}>
+            {retrying ? 'Retrying…' : 'Retry'}
+          </Button>
+        }
+      />
       <MonitorColumn
         run={run}
         project={project}
@@ -274,6 +271,37 @@ function MonitorFailed({
         notice={false}
       />
     </>
+  );
+}
+
+/**
+ * A framed notice at the top of the monitor column (VM-617, VM-373): red-bordered card in line with the cards below,
+ * the plain-words text, an optional mono detail and an optional action. `role` is `alert` for a failed request and
+ * `status` for a known state the monitor reports itself (the node is not connected).
+ */
+function MonitorNotice({
+  role,
+  text,
+  detail = null,
+  action = null,
+}: {
+  role: 'alert' | 'status';
+  text: string;
+  detail?: string | null;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div role={role} className="flex min-w-0 items-start gap-3 rounded-lg border border-red/40 bg-s1 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-semibold text-red">{text}</p>
+        {detail ? (
+          <p className="mt-0.5 truncate font-mono text-[11px] text-tx3" title={detail}>
+            {detail}
+          </p>
+        ) : null}
+      </div>
+      {action}
+    </div>
   );
 }
 
@@ -452,7 +480,7 @@ function MonitorColumn({
   run: Run;
   project: Project;
   m: RunMonitor;
-  /** Show `m.error` as a note above the cards (off when the caller frames it itself, VM-617). */
+  /** Show `m.error` as a framed notice above the cards (off when the caller frames it itself, VM-617). */
   notice?: boolean;
 }) {
   const lim = runLimits(run);
@@ -478,7 +506,8 @@ function MonitorColumn({
   const memTick = req && memMax && req.memory_mb < memMax ? (req.memory_mb / memMax) * 100 : null;
   return (
     <>
-      {m.error && notice ? <Note tone="red">{m.error}</Note> : null}
+      {/* VM-373: a framed notice in the column, not bare red text above the cards. */}
+      {m.error && notice ? <MonitorNotice role="status" text={m.error} /> : null}
       <Card>
         <CardHeader
           title="Resources"
