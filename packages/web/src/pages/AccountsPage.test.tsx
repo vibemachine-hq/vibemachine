@@ -144,7 +144,7 @@ describe('AccountsPage (task 71)', () => {
     // Task 528: without a provider report the windows are unknown, not 0 %; tokens are VibeMachine's share only.
     expect(html).toContain('unknown');
     expect(html).toContain('updates after the first use');
-    expect(html).toContain('50k tok via VibeMachine');
+    expect(html).toMatch(/>50k<\/span> tok via VibeMachine/);
     expect(html).toContain('pi5');
     expect(html).toContain('refresh token used');
     expect(html).toContain('Shop');

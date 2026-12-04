@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   shortDuration,
+  rangeStart,
   sinceFor,
   successRate,
   runsSub,
@@ -124,6 +125,17 @@ describe('usage helpers', () => {
     );
     expect(tokenParts(group({}))).toEqual(['100 in', '50 out']);
     expect(sinceFor('24h', Date.parse('2026-12-01T10:20:30Z'))).toBe('2026-11-30T10:20:00.000Z');
+  });
+
+  it('the chart window has N buckets for an N-day range and 24 for 24 hours (VM-433)', () => {
+    const now = Date.parse('2026-12-03T12:33:00Z');
+    const count = (range: '24h' | '7d' | '30d', by: 'hour' | 'day') =>
+      usageBuckets({ since: rangeStart(range, now), until: new Date(now).toISOString(), by, series: [] }).length;
+    expect(rangeStart('7d', now)).toBe('2026-11-27T00:00:00.000Z');
+    expect(rangeStart('24h', now)).toBe('2026-12-02T13:00:00.000Z');
+    expect(count('7d', 'day')).toBe(7);
+    expect(count('30d', 'day')).toBe(30);
+    expect(count('24h', 'hour')).toBe(24);
   });
 });
 

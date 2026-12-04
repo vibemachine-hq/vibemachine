@@ -11024,6 +11024,89 @@ test('jobs cosmetics: dark log with cursor, sentence-case headers, progress read
   }
 });
 
+test('usage and accounts cosmetics: aligned columns, N buckets, names, mono ids, limit cells, footer Start (VM-433)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // Usage: N bars for an N-day range, distinct 24 h labels, a fixed-width project select.
+    await page.goto(`${base()}/usage?range=24h`);
+    await settle(page);
+    const axis = page.locator('div.justify-between.font-mono.text-tx3').first();
+    const labels = await axis.locator('span').allInnerTexts();
+    expect(labels[0], `${theme}: 24 h start and end differ`).not.toBe(labels[2]);
+    await page.goto(`${base()}/usage`);
+    await settle(page);
+    const select = page.getByRole('combobox', { name: 'Project' });
+    if (!phone) expect((await select.boundingBox())!.width).toBeLessThanOrEqual(241);
+    // Most expensive runs: project names, costs in one column, a status cue on phones.
+    const top = page.locator('section, div').filter({ has: page.getByText('Most expensive runs', { exact: true }) });
+    const rows = top.last().locator('ul > li');
+    expect(await rows.count()).toBeGreaterThan(1);
+    const text = await rows.allInnerTexts();
+    expect(text.join('\n')).not.toMatch(/\bsync-music\b|\bkvartyrna-bukhhalteriia\b/);
+    const costs = rows.locator('span.w-\\[64px\\]');
+    const xs = await costs.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().right)));
+    expect(new Set(xs).size, `${theme}: costs in one column`).toBe(1);
+    if (phone) expect(await rows.locator('[role="img"]').count()).toBe(await rows.count());
+    // Breakdown › Models: model names in mono.
+    await page.goto(`${base()}/usage?by=model`);
+    await settle(page);
+    const model = page.locator('table td').first().locator('span, a').first();
+    expect(await model.evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/mono/i);
+    await check(page, w, info, `vm433-usage-${theme}`);
+
+    // Accounts: the vault secret whole; two limit lines without a dangling separator; the rank on the name's line.
+    await page.goto(`${base()}/accounts`);
+    await settle(page);
+    const secret = page.getByTitle('CLAUDE_SETUP_TOKEN').filter({ visible: true }).first();
+    await expect(secret).toBeVisible();
+    expect(await secret.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    const via = page
+      .getByText(/tok via VibeMachine$/)
+      .filter({ visible: true })
+      .first();
+    expect((await via.innerText()).trim()).toMatch(/^\S+ tok via VibeMachine$/);
+    await check(page, w, info, `vm433-accounts-${theme}`);
+    // Logins per node: the secret name in mono.
+    await page.getByRole('radio', { name: 'Logins per node' }).click();
+    if (!phone) {
+      const name = page.locator('table').getByText('CLAUDE_SETUP_TOKEN', { exact: true }).first();
+      expect(await name.evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/mono/i);
+    }
+    // Add account › Log in here: Start in the footer, like the other methods' primary action.
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button').filter({ hasText: 'Log in here' }).click();
+    await expect(dialog.locator('footer').getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+    await check(page, w, info, `vm433-add-login-${theme}`);
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    await page.keyboard.press('Escape');
+  }
+  if (!phone) {
+    // 1920: the board's tab divider ends at the content edges; Breakdown and Most expensive runs side by side.
+    await page.setViewportSize({ width: 1920, height: 1000 });
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    const nav = page.getByRole('navigation', { name: 'Project sections' });
+    const head = page.getByTestId('project-head').locator('h1').first();
+    const [navBox, headBox] = await Promise.all([nav.boundingBox(), head.boundingBox()]);
+    expect(Math.abs(navBox!.x - headBox!.x)).toBeLessThanOrEqual(1);
+    await check(page, w, info, 'vm433-board-1920');
+    await page.goto(`${base()}/usage`);
+    await settle(page);
+    const [b, t] = await Promise.all([
+      page.getByText('Breakdown', { exact: true }).boundingBox(),
+      page.getByText('Most expensive runs', { exact: true }).boundingBox(),
+    ]);
+    expect(Math.abs(b!.y - t!.y)).toBeLessThanOrEqual(2);
+    await check(page, w, info, 'vm433-usage-1920');
+  }
+});
+
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
   const w = watch(page);
   const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });

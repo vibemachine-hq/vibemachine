@@ -124,7 +124,17 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
                       <AccountLabel name={a.name} color={a.color} className="max-w-full font-[650]" />
                       <div className="font-mono text-[11px] text-tx3">{a.provider}</div>
                     </td>
-                    <td className="px-2 py-2.5 text-[12px] break-words text-tx2">{authLabel(a)}</td>
+                    <td className="px-2 py-2.5 text-[12px] text-tx2">
+                      {/* The vault secret's name in mono like every id (VM-433). */}
+                      {a.secret ? (
+                        <>
+                          {a.kind === 'api_key' ? 'API key · vault ' : 'setup-token · vault '}
+                          <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{a.secret}</span>
+                        </>
+                      ) : (
+                        authLabel(a)
+                      )}
+                    </td>
                     {a.secret ? (
                       <td colSpan={nodes.length} className="px-2 py-2.5">
                         <div className="flex flex-wrap items-center gap-2">

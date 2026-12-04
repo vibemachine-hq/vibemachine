@@ -201,7 +201,9 @@ function ProjectView({
           <nav
             ref={navRef}
             aria-label="Project sections"
-            className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}
+            // The divider spans the main area while the content fills it; once the 1240 px column is centred (wide
+            // screens) it ends at the content edges instead of 24 px past them (VM-433).
+            className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
           >
             {projectTabs(project.kind).map(({ tab: t, label }) => (
               <NavLink

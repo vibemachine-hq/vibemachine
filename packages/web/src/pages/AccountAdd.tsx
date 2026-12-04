@@ -151,6 +151,7 @@ type Step = 'method' | 'details' | 'test';
 export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (a: Account) => void }) {
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>('method');
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const [method, setMethod] = useState<Method>(DEFAULT_METHOD);
   const accounts = useQuery({
     queryKey: ['accounts', 'list'],
@@ -254,6 +255,8 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
       actions={
         <>
           <Button onClick={() => setStep('method')}>Back</Button>
+          {/* The login's Start goes here (a portal from SetupTokenLogin). */}
+          {login ? <span ref={setActionSlot} className="contents" /> : null}
           {login ? null : (
             <Button kind="primary" disabled={!valid || create.isPending} onClick={() => submit()}>
               {create.isPending ? 'Adding…' : method === 'codex-device' ? 'Add and log in' : 'Add account'}
@@ -376,6 +379,7 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
               target={loginTarget(name, priority, projects)}
               onDone={added}
               onFallback={() => setMethod('claude-token')}
+              actionSlot={actionSlot}
             />
           </>
         ) : null}
