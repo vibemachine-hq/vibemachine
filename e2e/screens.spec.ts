@@ -331,6 +331,12 @@ test('settings cosmetics: MCP, Skills, Packages, Diagnostics (VM-735)', async ({
     // Diagnostics: no raw ISO timestamps; an account with a vault credential reads as fine.
     await page.goto(`${base()}/settings?section=diagnostics`);
     await settle(page);
+    // The seed has no self-test yet: run one, so the check details (TLS, accounts) are on the page.
+    const runNow = page.getByRole('button', { name: 'Run now' });
+    if (await runNow.isVisible()) await runNow.click();
+    await expect(page.getByText(/valid until \d{1,2} [A-Z][a-z]{2} \d{4}/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/claude-max.*vault credential, usable on every node/).first()).toBeVisible();
+    await settle(page);
     const body = await page.locator('main, #main').first().innerText();
     expect(body).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
     expect(body).not.toMatch(/logged in on 0 nodes/);
