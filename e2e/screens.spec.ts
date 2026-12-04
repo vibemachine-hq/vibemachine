@@ -4529,6 +4529,41 @@ test('settings security: Danger zone — allow_all with its own warning, on with
   expect(w.problems).toEqual([]);
 });
 
+test('project settings danger zone: a globally-on switch shows as inherited, its project toggle disabled (VM-621)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const on = await page.request.post(`${base()}/api/v1/config/danger`, {
+    data: { switch: 'allow_approvals', on: true, password: 'e2e-owner-password', revert_after_minutes: 60 },
+  });
+  expect(on.ok(), 'turn allow_approvals on globally').toBe(true);
+  try {
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    const card = page.locator('section').filter({ hasText: 'Danger zone (this project)' });
+    await expect(card).toContainText('1 on globally');
+    await expect(card).not.toContainText('1 switch on');
+    const row = card.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+    await expect(row).toContainText(/on globally · (1 h 0|59) min left/);
+    await expect(row.getByTestId('danger-inherited')).toContainText('On for all projects');
+    await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeDisabled();
+    await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeChecked();
+    // The other switches stay usable in the project.
+    await expect(card.getByRole('switch', { name: 'Controllers may do everything' })).toBeEnabled();
+    await check(page, w, info, 'project-danger-inherited');
+    // The link leads to where it can be turned off: the global card shows it as its own.
+    await row.getByRole('link', { name: 'Settings › Security' }).click();
+    await expect(page).toHaveURL(/\/settings\?section=security/);
+    await settle(page);
+    const global = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+    await expect(global).toContainText(/on · (1 h 0|59) min left/);
+    await expect(global.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeEnabled();
+  } finally {
+    await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'allow_approvals', on: false } });
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('settings security: danger mode — its own warning, duration and host, the banner and chat strip with Stop now (VM-471)', async ({
   page,
 }, info) => {
