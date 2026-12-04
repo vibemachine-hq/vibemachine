@@ -11151,6 +11151,21 @@ test('inbox context renders Markdown: code, bold, no backticks (VM-572)', async 
   }
 });
 
+test('environments: a deploy waiting for approval gives its own disabled reason (VM-620)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/automations`);
+    await settle(page);
+    const request = page.getByRole('button', { name: 'Request deploy' }).first();
+    await request.scrollIntoViewIfNeeded();
+    await expect(request).toBeDisabled();
+    await expect(request).toHaveAttribute('title', /^A deploy of \S+ waits for your approval in the inbox\.$/);
+    await check(page, w, info, `vm620-environments-${theme}`);
+  }
+});
+
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
   const w = watch(page);
   const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });
