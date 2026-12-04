@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../test/ports.js';
+import { listenOnTestPort } from '../../test/ports.js';
 import { BuiltinGitProvider } from './builtin.js';
 import { registerGitHttp } from './http.js';
 import { GitReadProxy, registerGitReadProxy } from './read-proxy.js';
@@ -26,37 +26,68 @@ const git = async (cwd: string, ...args: string[]) => {
 const UPSTREAM_SECRET = 'vbm_upstream-owner-secret';
 
 let tmp: string;
-let upstream: FastifyInstance;
-let front: FastifyInstance;
+let upstream: FastifyInstance | undefined;
+let front: FastifyInstance | undefined;
 let proxy: GitReadProxy;
 let base: string;
 
+/**
+ * Another vitest worker can take a test port between the free-port check and the bind (VM-552: EADDRINUSE 3106):
+ * `listenOnTestPort` retries on the next free port, and every attempt gets a fresh Fastify instance (a failed
+ * `listen` leaves the old one unusable). A failed attempt's instance is closed before the next one.
+ */
+async function listenFresh(build: (port: number) => FastifyInstance): Promise<{ app: FastifyInstance; port: number }> {
+  let app: FastifyInstance | undefined;
+  const port = await listenOnTestPort(async (p) => {
+    const next = build(p);
+    try {
+      await next.listen({ port: p, host: '127.0.0.1' });
+    } catch (err) {
+      await next.close().catch(() => undefined);
+      throw err;
+    }
+    app = next;
+  });
+  if (!app) throw new Error('server did not start');
+  return { app, port };
+}
+
 beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-read-proxy-'));
-  const upPort = await freeTestPort();
-  const provider = new BuiltinGitProvider({ root: join(tmp, 'git'), baseUrl: `http://127.0.0.1:${upPort}/` });
+  const root = join(tmp, 'git');
+  const seeder = new BuiltinGitProvider({ root, baseUrl: 'http://127.0.0.1/' });
   for (const name of ['shop-code', 'other-code']) {
-    await provider.createRepo({ name });
-    await provider.seedFiles({ repo: name, files: [{ path: 'README.md', content: `# ${name}\n` }], message: 'seed' });
+    await seeder.createRepo({ name });
+    await seeder.seedFiles({ repo: name, files: [{ path: 'README.md', content: `# ${name}\n` }], message: 'seed' });
   }
-  upstream = Fastify();
-  registerGitHttp(upstream, provider, (s) => (s === UPSTREAM_SECRET ? { kind: 'owner' } : undefined));
-  await upstream.listen({ port: upPort, host: '127.0.0.1' });
-  proxy = new GitReadProxy();
-  front = Fastify();
-  registerGitReadProxy(front, proxy, {
-    cloneUrl: async (repo) => `http://127.0.0.1:${upPort}/git/${repo}.git`,
-    authorization: async () => `Basic ${Buffer.from(`owner:${UPSTREAM_SECRET}`).toString('base64')}`,
+  const up = await listenFresh((p) => {
+    const app = Fastify();
+    const provider = new BuiltinGitProvider({ root, baseUrl: `http://127.0.0.1:${p}/` });
+    registerGitHttp(app, provider, (s) => (s === UPSTREAM_SECRET ? { kind: 'owner' } : undefined));
+    return app;
   });
-  const port = await freeTestPort();
-  await front.listen({ port, host: '127.0.0.1' });
-  base = `127.0.0.1:${port}/git-proxy`;
+  upstream = up.app;
+  const upPort = up.port;
+  proxy = new GitReadProxy();
+  const fr = await listenFresh(() => {
+    const app = Fastify();
+    registerGitReadProxy(app, proxy, {
+      cloneUrl: async (repo) => `http://127.0.0.1:${upPort}/git/${repo}.git`,
+      authorization: async () => `Basic ${Buffer.from(`owner:${UPSTREAM_SECRET}`).toString('base64')}`,
+    });
+    return app;
+  });
+  front = fr.app;
+  base = `127.0.0.1:${fr.port}/git-proxy`;
 });
 
 afterEach(async () => {
-  await front.close();
-  await upstream.close();
-  await rm(tmp, { recursive: true, force: true });
+  // A failed setup leaves some of these unset: close what started, never throw over the real error.
+  await front?.close();
+  await upstream?.close();
+  front = undefined;
+  upstream = undefined;
+  if (tmp) await rm(tmp, { recursive: true, force: true });
 });
 
 describe('git read proxy (task VM-236)', () => {
@@ -91,17 +122,17 @@ describe('git read proxy (task VM-236)', () => {
     expect(proxy.access(first.token)).toBeUndefined();
     expect(proxy.access(second.token)?.repos.has('shop-code')).toBe(true);
     const auth = { authorization: `Basic ${Buffer.from(`x:${second.token}`).toString('base64')}` };
-    const dumb = await front.inject({ method: 'GET', url: '/git-proxy/shop-code.git/info/refs', headers: auth });
+    const dumb = await front!.inject({ method: 'GET', url: '/git-proxy/shop-code.git/info/refs', headers: auth });
     expect(dumb.statusCode).toBe(403);
-    const head = await front.inject({ method: 'GET', url: '/git-proxy/shop-code.git/HEAD', headers: auth });
+    const head = await front!.inject({ method: 'GET', url: '/git-proxy/shop-code.git/HEAD', headers: auth });
     expect(head.statusCode).toBe(404);
-    const recv = await front.inject({
+    const recv = await front!.inject({
       method: 'GET',
       url: '/git-proxy/shop-code.git/info/refs?service=git-receive-pack',
       headers: auth,
     });
     expect(recv.statusCode).toBe(403);
-    const noAuth = await front.inject({
+    const noAuth = await front!.inject({
       method: 'GET',
       url: '/git-proxy/shop-code.git/info/refs?service=git-upload-pack',
     });
