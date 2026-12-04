@@ -2678,3 +2678,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   state, an unconditional branch delete in every git provider and a deferred merge path. The pick therefore decides
   which folder is the design (dev runs get it); not-chosen variants stay in the repo and on their cancelled
   subtasks. With `modes.design.approval: none` the pick still goes to the owner: there is nothing to choose by.
+- 2026-12-04 (task VM-558, owner's live check of VM-537): **headless Claude sessions get artifacts with a full
+  claude.ai login.** `scripts/design-tools-check.mjs`, run by the owner on the Pi with an existing claude.ai login
+  (Claude CLI 2.1.325, haiku, 3 sessions, about $0.01): with `CLAUDE_CODE_ARTIFACT=1` the session lists `Artifact`,
+  `ArtifactData`, `ArtifactComments` and `DesignSync`; reading the project's Design mockups artifact worked; publishing
+  worked once the session could write the file first (the script's prompt forbade every other tool, which made the
+  first publish fail with "File not found"; the prompt now allows Write). Not run: the injected-token session
+  (`CLAUDE_CODE_OAUTH_TOKEN`, the vault's setup token) and the Codex `image_gen` call (it would rotate a Codex refresh
+  token). So local HTML mockups stay the design path of every run (option A); artifacts for design runs need a Claude
+  node-login account (option B, filed as VM-750 in backlog; the owner is asked, default: stay with A) and Codex concept
+  images need one owner-run smoke first (option D, VM-751 in backlog). DesignSync (option C) stays out: its target
+  closes 2026-12-14.

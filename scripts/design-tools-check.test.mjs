@@ -106,6 +106,8 @@ describe('design tools live check (VM-537)', () => {
       expect.arrayContaining(['-p', '--model', 'haiku', '--effort', 'low', '--max-turns', '4']),
     );
     expect(JSON.parse(seen[1].input).message.content).toContain('https://claude.ai/artifact/XYZ');
+    // Artifact publishes a file, so the publish session may write one (VM-558).
+    expect(JSON.parse(seen[0].input).message.content).toContain('with the Write tool');
     expect(report.spent).toEqual({ claude: 3, codex: 1 });
     expect(report.claude.login_publish.artifact_tools).toEqual([
       'Artifact',

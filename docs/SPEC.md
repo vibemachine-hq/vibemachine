@@ -1459,9 +1459,13 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   `CLAUDE_CODE_OAUTH_TOKEN`, carries only `user:inference` and cannot publish) and no working `DesignSync` (it needs
   the design scopes of an interactive `/design-login`; its target, standalone claude.ai/design, closes 2026-12-14). So
   local HTML mockups in the repo are the default design path for every provider; the reference is the repo export
-  `docs/design/mockups/` (plus an artifact export the owner attaches to a task), and the harness says so. A per-node
-  claude.ai login for artifacts and Codex image generation wait for the owner's decision
-  (`docs/proposals/VM-524-design-tools-headless.md`, steps 2–5). The owner chose to verify first (VM-537):
+  `docs/design/mockups/` (plus an artifact export the owner attaches to a task), and the harness says so. The owner's
+  live check (VM-558, DECISIONS 2026-12-04) confirmed the way to artifacts: a headless `claude -p` with a **full
+  claude.ai login** and `CLAUDE_CODE_ARTIFACT=1` lists `Artifact`, `ArtifactData`, `ArtifactComments` (and
+  `DesignSync`), reads an existing artifact and publishes one (Artifact publishes a local file, so the session needs
+  Write). Runs do not get it yet: it needs a Claude node-login account (option B, VM-750, waiting for the owner's
+  choice). Not verified: whether an injected setup token is refused, and Codex `image_gen` (option D, VM-751, after an
+  owner-run smoke). The owner chose to verify first (VM-537):
   `node scripts/design-tools-check.mjs [--artifact <url>] [--codex-home <account dir>]`, run by the owner by hand on a
   node (never in the gate or a run), signs in once in a fresh private `CLAUDE_CONFIG_DIR` and spends at most 3 small
   Claude sessions (haiku, low effort, ≤ 4 turns: login + `CLAUDE_CODE_ARTIFACT=1` tool list and a tiny publish, a read

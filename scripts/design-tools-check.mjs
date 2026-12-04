@@ -34,9 +34,11 @@ const TIMEOUT_MS = 5 * 60_000;
 
 export const PROMPTS = {
   publish:
-    'This is a tool availability check. If you have an Artifact tool, publish one artifact titled ' +
-    '"vibem design tools check" whose whole content is the word hello, then reply with its URL only. ' +
-    'If you have no Artifact tool, reply NO_ARTIFACT_TOOL and nothing else. Use no other tool.',
+    // Artifact publishes a local file (VM-558: forbidding every other tool made the publish fail with "File not found").
+    'This is a tool availability check. If you have an Artifact tool: write a file check.html whose whole content ' +
+    'is the word hello with the Write tool, publish it with the Artifact tool titled "vibem design tools check", ' +
+    'then reply with its URL only. If you have no Artifact tool, reply NO_ARTIFACT_TOOL and nothing else. ' +
+    'Use no tool other than Write and Artifact.',
   read: (ref) =>
     `This is a tool availability check. With the Artifact tool's read action, read the artifact ${ref} and reply ` +
     'with its title and its first 200 characters. If you have no Artifact tool, reply NO_ARTIFACT_TOOL. Use no other tool.',
