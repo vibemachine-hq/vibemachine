@@ -11167,3 +11167,125 @@ test('dashboard shows node problems: live runs on an unreachable node warn, a no
   await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
   expect(w.problems).toEqual([]);
 });
+
+test('run page cosmetics round 2: phone tabs span the cards, Log one column and 1 CPU, Skills mono (VM-623)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  type R = Item & { mode: string; status: string };
+  const phone = info.project.name === 'phone';
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+  };
+  const long = 'kvartyrna-bukhhalteriia';
+  const failed = (await runsOf(long)).find((r) => r.mode === 'dev' && r.status === 'failed')!;
+  // No seeded run has skills: the run gets the audit's ones (long names with a hyphen and a hash).
+  await page.route(`**/api/v1/runs/${failed.id}`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const body = (await res.json()) as { stamps?: Record<string, unknown> | null };
+    const skills = ['ui-testing@dec49f2a81c0', 'vibem-protocol@3f9a1c0d2b7e', 'design-review-checklist@a1b2c3d4e5f6'];
+    const mcp = [{ name: 'playwright-browser', version: '0.0.41' }];
+    await route.fulfill({ response: res, json: { ...body, stamps: { ...(body.stamps ?? {}), skills, mcp } } });
+  });
+  await page.goto(`${base()}/projects/${long}/runs/${failed.id}?tab=details`);
+  await settle(page);
+  const tabs = page.getByRole('radiogroup', { name: 'Run view' });
+  const box = async () => (await tabs.boundingBox())!;
+  const card = (await page.locator('main section.rounded-lg').first().boundingBox())!;
+  const segs = await tabs.getByRole('radio').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width));
+  if (phone) {
+    // Full width under full-width cards, equal segments (DESIGN §4 Segmented).
+    const b = await box();
+    expect(Math.abs(b.x - card.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.x + b.width - (card.x + card.width))).toBeLessThanOrEqual(1);
+    expect(Math.max(...segs) - Math.min(...segs)).toBeLessThanOrEqual(1);
+  }
+  // Switching tabs never changes the strip's width (the active segment is not bolder).
+  const before = (await box()).width;
+  await tabs.getByRole('radio', { name: /Artifacts/ }).click();
+  await settle(page);
+  expect(Math.abs((await box()).width - before)).toBeLessThanOrEqual(0.5);
+  await tabs.getByRole('radio', { name: 'Details' }).click();
+  await settle(page);
+  // Skills and MCP names in mono, never broken inside a name.
+  for (const label of ['Skills', 'MCP']) {
+    const dd = page.locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]');
+    await expect(dd).toBeVisible();
+    expect(
+      await dd
+        .locator('span')
+        .first()
+        .evaluate((e) => getComputedStyle(e).fontFamily),
+    ).toMatch(/Mono/);
+    for (const name of await dd.locator('span[title]').all()) {
+      const lh = parseFloat(await name.evaluate((e) => getComputedStyle(e).lineHeight)) || 20;
+      expect((await name.boundingBox())!.height).toBeLessThan(lh * 1.5);
+    }
+  }
+  await check(page, w, info, 'vm623-run-details');
+
+  // Log: every step's detail starts at the same x (desktop), '1 CPU' never '1 CPUs', identifiers in mono.
+  await page.goto(`${base()}/projects/${long}/runs/${failed.id}?tab=log`);
+  await settle(page);
+  const steps = page.locator('ol[aria-label="Run steps"] > li');
+  await expect(steps.first()).toBeVisible();
+  expect(await steps.allInnerTexts()).not.toContainEqual(expect.stringMatching(/\b1 CPUs\b/));
+  if (!phone) {
+    const xs = await steps.evaluateAll((lis) =>
+      lis
+        .map((li) => li.querySelector(':scope > div > span:nth-child(3)'))
+        .filter((s): s is Element => Boolean(s?.textContent))
+        .map((s) => Math.round(s.getBoundingClientRect().x)),
+    );
+    expect(new Set(xs).size, `detail columns ${xs.join(',')}`).toBe(1);
+  }
+  const ws = page.locator('[data-step="workspace"][data-state="failed"]');
+  // The step output is a log viewer: the dark terminal surface in both themes.
+  expect(
+    await ws
+      .locator('pre')
+      .first()
+      .evaluate((e) => getComputedStyle(e).backgroundColor),
+  ).toBe('rgb(11, 13, 16)');
+  await check(page, w, info, 'vm623-run-log');
+
+  // Runs list: the failed row's chevron beside its pill (desktop); the phone disclosure inside its card.
+  await page.goto(`${base()}/projects/${long}/runs`);
+  await settle(page);
+  if (phone) {
+    const summary = page.getByText('Why it failed').first();
+    const li = summary.locator('xpath=ancestor::li[1]');
+    const cardBox = (await li.boundingBox())!;
+    const s = (await summary.boundingBox())!;
+    expect(s.y).toBeGreaterThan(cardBox.y);
+    expect(s.y + s.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 0.5);
+    const filter = (await page.getByRole('radiogroup', { name: 'Status' }).boundingBox())!;
+    expect(Math.abs(filter.x + filter.width - (cardBox.x + cardBox.width))).toBeLessThanOrEqual(1);
+  } else {
+    const chevron = page.getByRole('button', { name: 'Why the run failed' }).first();
+    const pill = chevron.locator('xpath=preceding-sibling::*[1]');
+    const c = (await chevron.boundingBox())!;
+    const p = (await pill.boundingBox())!;
+    expect(Math.abs(c.y + c.height / 2 - (p.y + p.height / 2))).toBeLessThanOrEqual(2);
+  }
+  await check(page, w, info, 'vm623-runs-list');
+
+  // Live on a running run: empty monitor cards left out on phones, the Now card's times in one format.
+  const running = (await runsOf('shop')).find((r) => r.status === 'running')!;
+  expect(running, LIVE_SHOP_RUN).toBeTruthy();
+  await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=live`);
+  await settle(page);
+  const now = page.locator('section', { has: page.getByRole('heading', { name: 'Now' }) });
+  await expect(now).toBeVisible();
+  if (phone) await expect(page.getByText('No browser open.')).toBeHidden();
+  await check(page, w, info, 'vm623-run-live');
+  await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=details`);
+  await settle(page);
+  await check(page, w, info, 'vm623-run-details-running');
+  await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=transcript`);
+  await settle(page);
+  await check(page, w, info, 'vm623-run-transcript');
+});

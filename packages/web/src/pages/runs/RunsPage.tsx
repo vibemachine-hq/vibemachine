@@ -5,7 +5,7 @@
  */
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -395,8 +395,9 @@ function RunCard({
       </Link>
       {isFailedLike(run.status) ? (
         // Inside the card, its last line (VM-623): a full-width 44 px row, not loose between two cards.
-        <details className="border-t border-bd">
-          <summary className="flex min-h-11 cursor-pointer items-center px-3 text-[12px] text-tx2 select-none">
+        <details className="group border-t border-bd">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 px-3 text-[12px] text-tx2 select-none [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={14} className="shrink-0 text-tx3 group-open:rotate-90" aria-hidden="true" />
             Why it failed
           </summary>
           <div className="flex flex-col gap-1.5 px-3 pb-2.5">

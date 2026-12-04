@@ -585,16 +585,13 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 const mono = 'font-mono text-[12px]';
 
-/** Names like `ui-testing@dec49f…` in mono, each kept on one line; lines break only between names (VM-623). */
+/** Names like `ui-testing@dec49f…` in mono, one per line and never broken inside a name (VM-623); cut with a tooltip. */
 function NameList({ names }: { names: string[] }) {
   return (
-    <span className={mono}>
+    <span className={`flex min-w-0 flex-col ${mono}`}>
       {names.map((n, i) => (
-        <span key={`${n}-${i}`}>
-          {i > 0 ? ', ' : null}
-          <span className="inline-block max-w-full truncate align-bottom" title={n}>
-            {n}
-          </span>
+        <span key={`${n}-${i}`} className="truncate" title={n}>
+          {n}
         </span>
       ))}
     </span>
