@@ -19,7 +19,7 @@ import { FakeGitProvider } from '../src/git/index.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
-import { freeTestPort } from './ports.js';
+import { listenOnTestPort } from './ports.js';
 
 let root: string;
 let app: FastifyInstance;
@@ -67,8 +67,8 @@ beforeAll(async () => {
     tokens,
     git: new FakeGitProvider(),
   });
-  const port = await freeTestPort();
-  await app.listen({ port, host: '127.0.0.1' });
+  // Another worker may take the port between the check and the bind (VM-663: EADDRINUSE failed the whole file).
+  const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
   url = `http://127.0.0.1:${port}`;
 
   const data = new NodeDataDir(join(root, 'node'), { homes: [join(root, 'home')] });
@@ -93,9 +93,11 @@ beforeAll(async () => {
       ),
   });
   agent.start();
-  const end = Date.now() + 8000;
+  const end = Date.now() + 30_000;
   while (agent.state !== 'connected' && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
-});
+  if (agent.state !== 'connected') throw new Error(`node agent did not connect within 30 s (state ${agent.state})`);
+  // Master start, node join and connect under a fully loaded host (VM-663) outgrow the default 10 s hook timeout.
+}, 60_000);
 afterAll(async () => {
   agent?.stop();
   await app?.close();
