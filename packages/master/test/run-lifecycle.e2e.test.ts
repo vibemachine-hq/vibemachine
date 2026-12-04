@@ -250,6 +250,36 @@ describe('run lifecycle over the node channel (task 268)', () => {
     await until(() => t.db.repos.runs.get(id)?.status === 'stopped');
     expect(t.db.repos.runs.get(id)?.reason).toBe('stopped by owner');
   });
+
+  it('a switched-off account (VM-739): the running run goes on, no new run is placed (forced or not), on again works', async () => {
+    const t = await setup();
+    t.runtime.script({ hang: true });
+    const first = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(first.status).toBe(201);
+    await until(() => t.db.repos.runs.get(first.body.id)?.status === 'running');
+    const off = await t.call<{ enabled: boolean }>('PATCH', `/accounts/${t.account.id}`, { enabled: false });
+    expect(off.status).toBe(200);
+    expect(off.body.enabled).toBe(false);
+    // Another run: refused, the reason names the switched-off account; force does not get past it.
+    for (const body of [{ mode: 'dev' }, { mode: 'dev', force: true }]) {
+      const refused = await t.call<{ details?: unknown; message?: string }>('POST', '/projects/demo/runs', body);
+      expect(refused.status, JSON.stringify(body)).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain('codex-pi disabled');
+    }
+    // The running session is not stopped.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(t.db.repos.runs.get(first.body.id)?.status).toBe('running');
+    expect((await t.call('POST', `/runs/${first.body.id}/stop`)).status).toBe(200);
+    await until(() => t.db.repos.runs.get(first.body.id)?.status === 'stopped');
+    // On again: a run is placed on it.
+    expect((await t.call('PATCH', `/accounts/${t.account.id}`, { enabled: true })).status).toBe(200);
+    t.runtime.script({ hang: true });
+    const again = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(again.body.account_id).toBe(t.account.id);
+    await t.call('POST', `/runs/${again.body.id}/stop`);
+    await until(() => t.db.repos.runs.get(again.body.id)?.status === 'stopped');
+  });
 });
 
 describe("host runtime on the master's own node (task 472)", () => {

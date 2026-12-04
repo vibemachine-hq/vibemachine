@@ -20,7 +20,7 @@ import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '..
 import { useProjectMap } from '../ui/projects.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
-import { Button, Dialog, Segmented } from './controls.js';
+import { Button, Dialog, Segmented, Toggle } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { useNodeList } from './NodesPage.js';
@@ -460,15 +460,52 @@ function WindowBar({
   );
 }
 
+/** Dims a switched-off account's cells (VM-739); the State cell with the switch stays clear. */
+const offCls = (a: Account) => (a.enabled === false ? 'opacity-55' : '');
+
+/**
+ * The owner's on/off switch of an account (VM-739): off = placement skips it, sessions already using it finish. The
+ * answer carries the stored account, so the list updates without a refetch.
+ */
+function EnabledSwitch({ a }: { a: Account }) {
+  const qc = useQueryClient();
+  const set = useMutation({
+    mutationFn: (enabled: boolean) =>
+      api.ops.updateAccount({ params: { id: a.id }, body: { enabled } }, { ifVersion: a.version }) as Promise<Account>,
+    onSuccess: (updated) =>
+      qc.setQueryData<Account[]>(ACCOUNTS_KEYS.list, (list) => list?.map((x) => (x.id === updated.id ? updated : x))),
+    onError: () => void qc.invalidateQueries({ queryKey: ACCOUNTS_KEYS.list }),
+  });
+  const on = a.enabled !== false;
+  return (
+    <span title={on ? 'On: runs may use it' : 'Off: no new run uses it'} className="inline-flex">
+      <Toggle
+        on={on}
+        label={`${a.name} ${on ? 'on' : 'off'}`}
+        disabled={set.isPending}
+        onChange={(on) => set.mutate(on)}
+      />
+    </span>
+  );
+}
+
 function AccountState({ a, now }: { a: Account; now: number }) {
   const state = shownState(a, now);
   // The stored reset or the provider's full window, whichever is later (VM-738).
   const until = limitedUntil(a, now);
   return (
     <div className="min-w-0">
-      <Pill tone={stateTone(state)} title={a.state_reason ?? undefined}>
-        {state}
-      </Pill>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <EnabledSwitch a={a} />
+        {a.enabled !== false ? null : (
+          <Pill tone="tx3" title="Switched off: no new run uses this account">
+            disabled
+          </Pill>
+        )}
+        <Pill tone={stateTone(state)} title={a.state_reason ?? undefined}>
+          {state}
+        </Pill>
+      </div>
       {state === 'limited' && until && (
         <div className="mt-0.5 truncate text-[11px] text-tx3">until {resetLabel(until, now)}</div>
       )}
@@ -663,14 +700,14 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
       <td className="py-2.5 pr-2 pl-4">
         <OrderButtons a={a} index={index} ctx={ctx} />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${offCls(a)}`}>
         <AccountName a={a} ctx={ctx} />
         <RefreshLimits a={a} now={ctx.now} />
       </td>
       <td className="px-2 py-2.5">
         <AccountState a={a} now={ctx.now} />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${offCls(a)}`}>
         <WindowBar
           w={five}
           p={providerWindow(a, 'five', ctx.now)}
@@ -679,7 +716,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
           color={a.color}
         />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${offCls(a)}`}>
         <WindowBar
           w={week}
           p={providerWindow(a, 'week', ctx.now)}
@@ -688,13 +725,13 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
           color={a.color}
         />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${offCls(a)}`}>
         <NodeList a={a} ctx={ctx} />
       </td>
-      <td className="px-2 py-2.5">
+      <td className={`px-2 py-2.5 ${offCls(a)}`}>
         <ProjectList a={a} ctx={ctx} />
       </td>
-      <td className="px-4 py-2.5 text-right font-mono text-[12px]" title="Tokens used today">
+      <td className={`px-4 py-2.5 text-right font-mono text-[12px] ${offCls(a)}`} title="Tokens used today">
         {tokens(ctx.today.get(a.id))}
       </td>
     </tr>
@@ -716,37 +753,41 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
           <Rank index={index} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <AccountName a={a} ctx={ctx} />
+          <div className={offCls(a)}>
+            <AccountName a={a} ctx={ctx} />
+          </div>
           <AccountState a={a} now={ctx.now} />
         </div>
         <OrderButtons a={a} index={index} ctx={ctx} rank={false} />
       </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <div className="text-[11px] text-tx3">5 h</div>
-          <WindowBar
-            w={five}
-            p={providerWindow(a, 'five', ctx.now)}
-            label={`${a.name} 5 h window`}
-            now={ctx.now}
-            color={a.color}
-          />
+      <div className={`flex flex-col gap-2 ${offCls(a)}`}>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <div className="text-[11px] text-tx3">5 h</div>
+            <WindowBar
+              w={five}
+              p={providerWindow(a, 'five', ctx.now)}
+              label={`${a.name} 5 h window`}
+              now={ctx.now}
+              color={a.color}
+            />
+          </div>
+          <div>
+            <div className="text-[11px] text-tx3">Weekly</div>
+            <WindowBar
+              w={week}
+              p={providerWindow(a, 'week', ctx.now)}
+              label={`${a.name} weekly window`}
+              now={ctx.now}
+              color={a.color}
+            />
+          </div>
         </div>
-        <div>
-          <div className="text-[11px] text-tx3">Weekly</div>
-          <WindowBar
-            w={week}
-            p={providerWindow(a, 'week', ctx.now)}
-            label={`${a.name} weekly window`}
-            now={ctx.now}
-            color={a.color}
-          />
-        </div>
+        <RefreshLimits a={a} now={ctx.now} />
+        {line('Nodes', <NodeList a={a} ctx={ctx} />)}
+        {line('Projects', <ProjectList a={a} ctx={ctx} />)}
+        {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}
       </div>
-      <RefreshLimits a={a} now={ctx.now} />
-      {line('Nodes', <NodeList a={a} ctx={ctx} />)}
-      {line('Projects', <ProjectList a={a} ctx={ctx} />)}
-      {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}
     </li>
   );
 }

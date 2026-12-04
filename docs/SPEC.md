@@ -1764,6 +1764,10 @@ event's `data.placement`.
   full (VM-738) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
+- On/off switch (VM-739): the owner switches an account off (`enabled: false`, Accounts page switch, `vibem account
+  set <a> --disable`) without deleting it or narrowing its projects — selection skips it for every mode (controller and
+  forced runs too; the scheduler's explanation says `<name> disabled`), sessions already using it finish; `--enable`
+  switches it on again. Separate from `state`, which only provider answers set.
 - Switching: when a run hits a limit, the account becomes `limited_until`; the next run picks the next account
   (same provider first, then fallback provider if policy allows). UI shows each account's state and reset time.
 

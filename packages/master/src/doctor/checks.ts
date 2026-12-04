@@ -400,7 +400,11 @@ const accounts: DoctorCheckDef = {
           'Wait for the reset, or add another account for this provider.',
         );
       }
-      return ok(id, title, `${a.state}, logged in on ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}`);
+      return ok(
+        id,
+        title,
+        `${a.enabled === false ? 'switched off, ' : ''}${a.state}, logged in on ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}`,
+      );
     });
   },
 };

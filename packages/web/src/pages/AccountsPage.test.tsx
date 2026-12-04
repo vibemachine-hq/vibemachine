@@ -44,6 +44,7 @@ const account = (over: Partial<Account>): Account =>
     nodes: ['01N1'],
     priority: 0,
     state: 'ok',
+    enabled: true,
     limited_until: null,
     usage_windows: { five_hour: win(iso(3_600_000)), weekly: win(iso(2 * 86_400_000), { input: 900_000 }) },
     allowed_projects: [],
@@ -181,6 +182,19 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toContain('>reserved<');
     expect(html).toContain('>global controller<');
     expect(html).toContain('title="Reserved: only design, controller, global controller runs use it"');
+  });
+
+  it('a switched-off account: its switch is off, a disabled chip, the row dimmed; others on (VM-739)', () => {
+    const html = render((c) =>
+      c.setQueryData(ACCOUNTS_KEYS.list, [
+        account({ enabled: false }),
+        account({ id: '01A2', name: 'codex-main', provider: 'codex' }),
+      ]),
+    );
+    expect(html).toMatch(/role="switch" aria-checked="false" aria-label="claude-main off"/);
+    expect(html).toMatch(/role="switch" aria-checked="true" aria-label="codex-main on"/);
+    expect(html.match(/>disabled</g)).toHaveLength(2); // desktop row + phone card
+    expect(html).toContain('opacity-55');
   });
 
   it('a limited account whose reset passed shows ok without an until line (VM-452)', () => {

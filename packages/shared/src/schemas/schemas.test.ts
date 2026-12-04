@@ -237,6 +237,7 @@ const account = {
   priority: 1,
   color: 5,
   state: 'limited',
+  enabled: true,
   limited_until: TS,
   usage_windows: { five_hour: window, weekly: window },
   provider_limits: {

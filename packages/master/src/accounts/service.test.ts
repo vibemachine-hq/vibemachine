@@ -573,6 +573,28 @@ describe('AccountService provider limits (task 528)', () => {
   });
 });
 
+describe('AccountService on/off switch (VM-739)', () => {
+  it('a switched-off account is not usable for any mode, explain names it; on again restores it', () => {
+    const a = vaultAccount('claude-a');
+    const b = vaultAccount('claude-b');
+    svc.update(a, { enabled: false }, 'owner');
+    const modes = [undefined, 'dev', 'test', 'merge', 'controller', 'global_controller', 'chat'] as const;
+    for (const mode of modes) {
+      const q = { provider: 'claude' as const, projectId: project.id, nodeId: 'n1', ...(mode ? { mode } : {}) };
+      expect(svc.select(q)?.id, mode).toBe(b.id);
+    }
+    svc.update(svc.load(b.id), { enabled: false }, 'owner');
+    const q = { provider: 'claude' as const, projectId: project.id, nodeId: 'n1' };
+    expect(svc.select(q)).toBeUndefined();
+    expect(svc.explain(q)).toBe('claude-a disabled, claude-b disabled');
+    // Limit events still update the state of a switched-off account; it stays off.
+    svc.observe(runOf(a.id), { kind: 'limit', message: 'x', reason: 'usage', resetAt: '2026-11-25T15:00:00.000Z' });
+    expect(svc.load(a.id)).toMatchObject({ enabled: false, state: 'limited' });
+    svc.update(svc.load(b.id), { enabled: true }, 'owner');
+    expect(svc.select(q)?.id).toBe(b.id);
+  });
+});
+
 describe('AccountService provider-reported full windows (VM-738)', () => {
   const weekly = '2026-11-29T09:00:00.000Z';
   const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1' });

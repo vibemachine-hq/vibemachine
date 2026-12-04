@@ -1,0 +1,1 @@
+ALTER TABLE `accounts` ADD `enabled` integer DEFAULT true NOT NULL;

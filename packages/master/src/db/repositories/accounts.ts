@@ -68,6 +68,7 @@ export function accountRepository({ db, newId }: RepoContext) {
                 .map((r) => r.color),
             ),
           state: input.state ?? 'ok',
+          enabled: true,
           limited_until: null,
           usage_windows: { five_hour: EMPTY_USAGE_WINDOW, weekly: EMPTY_USAGE_WINDOW },
           allowed_projects: input.allowed_projects ?? [],

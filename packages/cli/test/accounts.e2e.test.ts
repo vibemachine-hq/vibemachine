@@ -51,6 +51,11 @@ describe('vibem account', () => {
     expect((await run(['account', 'set', 'claude-main', '--color', '17'])).out).toMatch(/v4, ok/);
     expect((await run(['account', 'show', 'claude-main'])).out).toMatch(/colour: 17/);
     expect((await run(['account', 'set', 'claude-main', '--color', '64'])).code).toBe(2);
+    // On/off switch (VM-739).
+    expect((await run(['account', 'set', 'claude-main', '--disable'])).out).toMatch(/v5, disabled, ok/);
+    expect((await run(['account', 'ls'])).out).toMatch(/claude-main .* disabled, ok/);
+    expect((await run(['account', 'set', 'claude-main', '--disable', '--enable'])).code).toBe(2);
+    expect((await run(['account', 'set', 'claude-main', '--enable'])).out).toMatch(/v6, ok\)$/);
 
     expect((await run(['account', 'rm', 'codex-pi'])).out).toBe('deleted account codex-pi');
     expect((await run(['account', 'ls', '--json'])).out).toContain('"claude-main"');

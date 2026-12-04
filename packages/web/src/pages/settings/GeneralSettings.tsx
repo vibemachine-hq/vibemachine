@@ -172,6 +172,7 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
                     {`${a.provider} · ${a.kind}`}
                   </Pill>
                 </span>
+                {a.enabled === false ? <Pill tone="tx3">disabled</Pill> : null}
                 <Pill tone={stateTone(a.state)}>{a.state}</Pill>
                 <Button
                   label={`Move ${a.name} up`}

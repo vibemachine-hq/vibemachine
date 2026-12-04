@@ -71,8 +71,9 @@ export function registerAccountRoutes(
   registerRoute(api, routes.createAccount, deps, ({ body, principal }) => service.create(body, actorOf(principal)));
   registerRoute(api, routes.getAccount, deps, ({ params }) => service.load(params.id));
   registerRoute(api, routes.updateAccount, deps, ({ params, body, principal, expectVersion }) => {
-    // The global controller edits an account's metadata (task VM-346); its credential stays the owner's.
-    if (principal?.grant.kind !== 'owner') ownerOnlyFields(body, ['secret', 'credential']);
+    // The global controller edits an account's metadata (task VM-346); its credential and the on/off switch (VM-739)
+    // stay the owner's.
+    if (principal?.grant.kind !== 'owner') ownerOnlyFields(body, ['secret', 'credential', 'enabled']);
     return service.update(expectVersion(service.load(params.id)), body, actorOf(principal));
   });
   registerRoute(api, routes.deleteAccount, deps, ({ params, principal, expectVersion }) => {

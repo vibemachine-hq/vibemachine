@@ -177,6 +177,32 @@ describe('/accounts', () => {
     expect((await call('PATCH', `/accounts/${acc.id}`, { priority: 1 }, ctl)).status).toBe(403);
     expect((await call('PATCH', `/accounts/${acc.id}`, { priority: 1 }, runToken)).status).toBe(403);
   });
+
+  it('enabled (VM-739): new accounts are on; the owner switches off and on; controllers are refused', async () => {
+    const acc = mdb.repos.accounts.create({ provider: 'claude', name: 'main', kind: 'subscription' });
+    expect((await call('GET', `/accounts/${acc.id}`)).body.enabled).toBe(true);
+    const global = tokens.create({ scope: 'controller:global' }).secret;
+    const refused = await call<{ error: { message: string } }>(
+      'PATCH',
+      `/accounts/${acc.id}`,
+      { enabled: false },
+      global,
+    );
+    expect(refused.status).toBe(403);
+    expect(JSON.stringify(refused.body)).toContain('only the owner can change enabled');
+    const off = await call('PATCH', '/accounts/main', { enabled: false });
+    expect(off.status).toBe(200);
+    expect(off.body).toMatchObject({ enabled: false, state: 'ok' });
+    const last = () => mdb.repos.events.list({ type: 'account.updated', order: 'asc' }).at(-1)?.summary;
+    expect(last()).toBe('account main switched off');
+    // The same value again changes nothing.
+    const version = off.body.version;
+    expect((await call('PATCH', '/accounts/main', { enabled: false })).body.version).toBe(version);
+    const on = await call('PATCH', '/accounts/main', { enabled: true, priority: 3 });
+    expect(on.body).toMatchObject({ enabled: true, priority: 3 });
+    expect(last()).toBe('account main switched on, updated (priority)');
+    expect((await call('PATCH', '/accounts/main', { enabled: 'no' })).status).toBe(400);
+  });
 });
 
 describe('limits.account_order names existing accounts only (task VM-120)', () => {

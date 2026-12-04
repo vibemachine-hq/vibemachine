@@ -143,6 +143,11 @@ export const Account = named(
      */
     color: AccountColor,
     state: AccountState,
+    /**
+     * Switched on by the owner (VM-739): false = no new run (any mode) is placed on the account; runs already using it
+     * keep going. Separate from `state`, which only the provider's answers set.
+     */
+    enabled: z.boolean(),
     limited_until: Timestamp.nullable(),
     usage_windows: z.object({ five_hour: UsageWindow, weekly: UsageWindow }),
     /** Provider-reported windows (task 528); null = unknown until the first session reports them. */
@@ -205,6 +210,8 @@ export const AccountPatch = named(
        * node state — or, with `node`, only that node's login state (task 215).
        */
       state: z.literal('ok'),
+      /** Switch the account off (false: placement skips it, running sessions finish) or on again (VM-739). */
+      enabled: z.boolean(),
       /** Node name or ULID: `state: ok` applies to this node's login only. */
       node: NonEmptyString,
     })

@@ -13,8 +13,9 @@ function credential(a: Account): string {
 }
 
 function stateLabel(a: Account): string {
-  if (a.state === 'limited' && a.limited_until) return `limited until ${a.limited_until}`;
-  return a.state;
+  const off = a.enabled === false ? 'disabled, ' : '';
+  if (a.state === 'limited' && a.limited_until) return `${off}limited until ${a.limited_until}`;
+  return `${off}${a.state}`;
 }
 
 function projectList(ctx: Context): string[] | undefined {
@@ -305,7 +306,7 @@ export const accountCommands: Command[] = [
   {
     path: ['account', 'set'],
     summary:
-      'change an account: --name, --priority, --color, --projects (all = no restriction), --secret / --no-secret, --state ok',
+      'change an account: --name, --priority, --color, --projects (all = no restriction), --secret / --no-secret, --state ok, --disable / --enable',
     args: [{ name: 'account', required: true }],
     write: true,
     options: {
@@ -317,11 +318,16 @@ export const accountCommands: Command[] = [
       'no-secret': { type: 'boolean', description: 'switch to a node-local login' },
       state: { type: 'string', value: 'ok', description: 'back to ok after a re-login (clears limits)' },
       node: { type: 'string', value: '<node>', description: 'with --state ok: only the login on this node' },
+      disable: { type: 'boolean', description: 'switch the account off: no new run uses it, running ones finish' },
+      enable: { type: 'boolean', description: 'switch the account on again' },
     },
     async run(ctx) {
       const state = ctx.str('state');
       if (state !== undefined && state !== 'ok') throw new UsageError('--state only accepts ok', ctx.command);
       if (ctx.str('node') && state !== 'ok') throw new UsageError('--node goes with --state ok', ctx.command);
+      if (ctx.flag('disable') && ctx.flag('enable')) {
+        throw new UsageError('--disable and --enable exclude each other', ctx.command);
+      }
       if (ctx.str('secret') && ctx.flag('no-secret')) {
         throw new UsageError('--secret and --no-secret exclude each other', ctx.command);
       }
@@ -337,6 +343,7 @@ export const accountCommands: Command[] = [
         ...(ctx.flag('no-secret') ? { secret: null } : {}),
         ...(state ? { state: 'ok' as const } : {}),
         ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+        ...(ctx.flag('disable') ? { enabled: false } : ctx.flag('enable') ? { enabled: true } : {}),
       };
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const ref = ctx.arg('account') as string;

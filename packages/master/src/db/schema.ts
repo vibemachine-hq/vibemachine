@@ -320,6 +320,8 @@ export const accounts = sqliteTable(
     /** Palette index of the account's colour (task VM-348). */
     color: integer('color').notNull().default(0),
     state: text('state').$type<AccountState>().notNull().default('ok'),
+    /** Switched on by the owner (VM-739); false = placement skips the account. */
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
     limited_until: text('limited_until'),
     usage_windows: json<{ five_hour: UsageWindow; weekly: UsageWindow }>('usage_windows').notNull(),
     /** Provider-reported limit windows (task 528); null = unknown. */

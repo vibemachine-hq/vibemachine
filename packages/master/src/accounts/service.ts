@@ -311,6 +311,7 @@ export class AccountService {
       ...(patch.color !== undefined ? { color: patch.color } : {}),
       ...(patch.allowed_projects !== undefined ? { allowed_projects: this.projectIds(patch.allowed_projects) } : {}),
       ...(patch.secret !== undefined ? { secret: patch.secret } : {}),
+      ...(patch.enabled !== undefined && patch.enabled !== account.enabled ? { enabled: patch.enabled } : {}),
       ...(patch.state === 'ok'
         ? { state: 'ok' as const, limited_until: null, state_reason: null, node_states: {} }
         : {}),
@@ -330,10 +331,14 @@ export class AccountService {
           data: { account_id: account.id, from: account.name, name: updated.name, config },
         });
       }
+      const switched = values.enabled === undefined ? '' : values.enabled ? 'switched on' : 'switched off';
+      const rest = fields.filter((f) => f !== 'enabled');
       this.opts.events?.publish({
         type: 'account.updated',
         actor,
-        summary: `account ${updated.name} updated (${fields.join(', ')})`,
+        summary:
+          `account ${updated.name} ` +
+          [switched, rest.length ? `updated (${rest.join(', ')})` : ''].filter(Boolean).join(', '),
         data: { account: updated, fields } as unknown as JsonObject,
       });
       // Back to ok (all node logins too): its open re-login items have nothing left to ask.
@@ -621,6 +626,7 @@ export class AccountService {
     const limits = this.limitsFor(q.projectId);
     const { accounts, listed } = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode);
     const state = (a: Account) => {
+      if (a.enabled === false) return `${a.name} disabled`;
       const until = accountLimitedUntil(a, this.now());
       if (until) {
         const fromProvider = providerLimitUntil(a.provider_limits, this.now()) === until;
@@ -675,6 +681,7 @@ export class AccountService {
   usable(account: Account, q: AccountQuery): boolean {
     if (account.provider !== q.provider) return false;
     if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(q.projectId)) return false;
+    if (account.enabled === false) return false; // switched off by the owner (VM-739)
     if (account.state !== 'ok' && account.state !== 'limited') return false;
     if (accountLimitedUntil(account, this.now())) return false;
     if (account.secret !== null) return true;
