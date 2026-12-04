@@ -64,6 +64,17 @@ describe('NodeResourceHistory', () => {
       disk_total_mb: 100_000,
       // 41, 43 and one heartbeat without a temperature
       temperature_max: 43,
+      // No agent_memory in these heartbeats (older nodes).
+      agent_rss_mb: null,
+      agent_rss_max_mb: null,
+      agent_heap_used_mb: null,
+      agent_heap_max_mb: null,
+      agent_heap_limit_mb: null,
+      agent_used_mb: null,
+      agent_used_max_mb: null,
+      agent_file_mb: null,
+      agent_limit_mb: null,
+      agent_with_master: false,
     });
 
     const quarter = history.list(node.id, { since: new Date(T0).toISOString(), by: '15m' });
@@ -72,6 +83,55 @@ describe('NodeResourceHistory', () => {
       ['2026-12-02T10:00:00.000Z', 4, 27.5, 50],
       ['2026-12-02T10:15:00.000Z', 1, 80, 80],
     ]);
+  });
+
+  it("folds the agent's own memory: RSS, heap, working set and file cache, limits as last reported (VM-687)", () => {
+    const node = mdb.repos.nodes.create({ name: 'master', arch: 'arm64' });
+    const mem = (rss: number, heap: number, used: number | null, file: number | null, limit: number | null) => ({
+      agent_memory: {
+        rss_mb: rss,
+        heap_used_mb: heap,
+        heap_limit_mb: 384 + heap / 10,
+        used_mb: used,
+        file_mb: file,
+        peak_mb: 700,
+        limit_mb: limit,
+        with_master: true,
+      },
+    });
+    history.record(node.id, hb(T0 + 5_000, 10, mem(300, 200, 280, 380, 768)));
+    history.record(node.id, hb(T0 + 15_000, 10, mem(320, 240, 300, 400, 768)));
+    // An older node (no agent_memory) does not count, nor dilute the averages.
+    history.record(node.id, hb(T0 + 25_000, 10));
+    // Without cgroup v2: no working set, file cache or limit; the last limit reported in the bucket wins.
+    history.record(node.id, hb(T0 + 35_000, 10, mem(340, 280, null, null, null)));
+    const [s] = history.list(node.id, { since: new Date(T0).toISOString(), by: '1m' }).samples;
+    expect(s).toMatchObject({
+      heartbeats: 4,
+      agent_rss_mb: 320,
+      agent_rss_max_mb: 340,
+      agent_heap_used_mb: 240,
+      agent_heap_max_mb: 280,
+      agent_heap_limit_mb: 412,
+      agent_used_mb: 290,
+      agent_used_max_mb: 300,
+      agent_file_mb: 390,
+      agent_limit_mb: null,
+      agent_with_master: true,
+    });
+    // A node of its own (no with_master) with an older heartbeat format (no heap, no file cache).
+    const deck = mdb.repos.nodes.create({ name: 'deck', arch: 'amd64' });
+    history.record(deck.id, hb(T0, 5, { agent_memory: { rss_mb: 90, used_mb: 120, peak_mb: 200, limit_mb: 1024 } }));
+    const [d] = history.list(deck.id, { since: new Date(T0).toISOString(), by: '15m' }).samples;
+    expect(d).toMatchObject({
+      agent_rss_mb: 90,
+      agent_heap_used_mb: null,
+      agent_heap_limit_mb: null,
+      agent_used_mb: 120,
+      agent_file_mb: null,
+      agent_limit_mb: 1024,
+      agent_with_master: false,
+    });
   });
 
   it('a heartbeat without values counts as a heartbeat only', () => {

@@ -1,7 +1,7 @@
 /**
  * Node resource history (task VM-310, SPEC §15 Metrics "per node: resource history"): the master folds every node
- * heartbeat's CPU, load, memory, disk and temperature into downsampled buckets — `1m` (one per minute, kept 24 h)
- * and `15m` (one per 15 minutes, kept 30 days; {@link NODE_HISTORY_KEEP_MS}) — older buckets are pruned by the `gc` job.
+ * heartbeat's CPU, load, memory, disk, temperature and the agent's own memory (VM-687) into downsampled buckets —
+ * `1m` (one per minute, kept 24 h) and `15m` (one per 15 minutes, kept 30 days; {@link NODE_HISTORY_KEEP_MS}) — older buckets are pruned by the `gc` job.
  */
 import { z } from 'zod';
 import { Timestamp, Ulid } from './common.js';
@@ -44,6 +44,24 @@ export const NodeHistorySample = named(
     disk_total_mb: z.number().nullable(),
     /** Highest temperature, °C. */
     temperature_max: z.number().nullable(),
+    /**
+     * The node agent's own memory (task VM-687, from the heartbeat's `agent_memory`; the master's process and
+     * container too when `agent_with_master`): average / highest RSS, average / highest V8 heap in use and the heap
+     * limit as last reported, average / highest cgroup working set (`used_mb`: anon, shmem, unreclaimable kernel
+     * memory — what the kernel cannot reclaim), average file cache and the cgroup limit as last reported. All MB; null
+     * when no heartbeat of the bucket reported it (older nodes, no cgroup v2, no limit).
+     */
+    agent_rss_mb: z.number().nullable(),
+    agent_rss_max_mb: z.number().nullable(),
+    agent_heap_used_mb: z.number().nullable(),
+    agent_heap_max_mb: z.number().nullable(),
+    agent_heap_limit_mb: z.number().nullable(),
+    agent_used_mb: z.number().nullable(),
+    agent_used_max_mb: z.number().nullable(),
+    agent_file_mb: z.number().nullable(),
+    agent_limit_mb: z.number().nullable(),
+    /** The agent shares the master's process and container (`VIBEM_ROLE=master+node`), as last reported. */
+    agent_with_master: z.boolean(),
   }),
 );
 export type NodeHistorySample = z.infer<typeof NodeHistorySample>;

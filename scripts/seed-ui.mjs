@@ -152,6 +152,14 @@ db.transaction(() => {
     disk_used_mb: 180_000 - (ago / 86_400_000) * 1500,
     disk_total_mb: 480_000,
     temperature: 48 + 18 * wave(ms),
+    // The agent's own memory (task VM-687): heap creeping up in an hourly sawtooth (GC), working set and file cache
+    // beside it in a 768 MB container.
+    agent_rss_mb: 300 + 40 * wave(ms),
+    agent_heap_used_mb: 180 + 60 * ((ms / 3_600_000) % 1) + 20 * jitter(ms),
+    agent_heap_limit_mb: 576,
+    agent_used_mb: 280 + 50 * wave(ms),
+    agent_file_mb: 360 + 30 * jitter(ms),
+    agent_limit_mb: 768,
   });
   for (const [by, step, keep] of [
     ['15m', 15 * 60_000, 30 * 86_400_000],

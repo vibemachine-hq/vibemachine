@@ -253,6 +253,7 @@ export class MetricsCollector {
       heap_limit_mb: Math.round(heap.limit / MB),
       ...(sizedFor !== undefined ? { heap_sized_for_mb: sizedFor } : {}),
       used_mb: mb(unreclaimableBytes(current, stat)),
+      file_mb: mb(fileCacheBytes(stat)),
       peak_mb: mb(peak),
       limit_mb: mb(max),
       ...(this.opts.withMaster ? { with_master: true } : {}),
@@ -522,6 +523,18 @@ export function unreclaimableBytes(current: number | null, stat: string): number
         n('slab_unreclaimable');
   const used = n('anon') + n('shmem') + kernel + n('sock');
   return current === null ? used : Math.min(used, current);
+}
+
+/**
+ * A cgroup v2's file cache (task VM-687): `memory.stat` `file`, else active + inactive file LRUs; null when the stat
+ * has neither (no cgroup v2).
+ */
+export function fileCacheBytes(stat: string): number | null {
+  const v: Record<string, number> = {};
+  for (const m of stat.matchAll(/^(\w+) (\d+)$/gm)) v[m[1]!] = Number(m[2]);
+  if (v.file !== undefined) return v.file;
+  if (v.active_file === undefined && v.inactive_file === undefined) return null;
+  return (v.active_file ?? 0) + (v.inactive_file ?? 0);
 }
 
 /** Used heap and the heap limit of this process (task VM-592). */

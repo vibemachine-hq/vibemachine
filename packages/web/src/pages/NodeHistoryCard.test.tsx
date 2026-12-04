@@ -1,7 +1,16 @@
 // Node resource history chart (task VM-310): range queries, % per metric, line paths with gaps, hover lookup.
 import type { NodeHistorySample } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { historyPaths, historyQuery, historyTime, metricPct, metricText, nearestSample } from './NodeHistoryCard.js';
+import {
+  agentMetrics,
+  agentText,
+  historyPaths,
+  historyQuery,
+  historyTime,
+  metricPct,
+  metricText,
+  nearestSample,
+} from './NodeHistoryCard.js';
 
 const T0 = Date.parse('2026-12-02T10:00:00.000Z');
 const MIN = 60_000;
@@ -17,6 +26,16 @@ const sample = (at: number, over: Partial<NodeHistorySample> = {}): NodeHistoryS
   disk_used_mb: 60_000,
   disk_total_mb: 100_000,
   temperature_max: 45,
+  agent_rss_mb: 320,
+  agent_rss_max_mb: 340,
+  agent_heap_used_mb: 240,
+  agent_heap_max_mb: 260,
+  agent_heap_limit_mb: 384,
+  agent_used_mb: 300,
+  agent_used_max_mb: 310,
+  agent_file_mb: 390,
+  agent_limit_mb: 768,
+  agent_with_master: false,
   ...over,
 });
 
@@ -39,6 +58,27 @@ describe('NodeHistoryCard helpers', () => {
     expect(metricText(s, 'memory')).toBe('25% · 2.0 GB of 8.0 GB');
     expect(metricText(s, 'disk')).toBe('60% · 59 GB of 98 GB');
     expect(metricText(sample(T0, { disk_used_mb: null }), 'disk')).toBe('–');
+  });
+
+  it("the agent's memory: heap of its limit with RSS, working set of the container limit with the cache (VM-687)", () => {
+    const s = sample(T0);
+    expect(metricPct(s, 'heap')).toBe(62.5);
+    expect(agentText(s, 'heap')).toBe('63% · 240 MB of 384 MB · RSS 320 MB');
+    expect(agentText(s, 'agent')).toBe('39% · 300 MB + 390 MB cache of 768 MB');
+    // No cgroup limit: MB only, no line.
+    const unlimited = sample(T0, { agent_limit_mb: null, agent_file_mb: null });
+    expect(metricPct(unlimited, 'agent')).toBeNull();
+    expect(agentText(unlimited, 'agent')).toBe('300 MB · no limit');
+    const none = sample(T0, { agent_rss_mb: null, agent_heap_used_mb: null, agent_used_mb: null });
+    expect(agentText(none, 'heap')).toBe('–');
+    // Sections: only with data; worded for the master when the agent runs inside it.
+    expect(agentMetrics([none])).toEqual([]);
+    expect(agentMetrics([s]).map((m) => m.label)).toEqual(['Agent heap', 'Agent memory']);
+    expect(agentMetrics([s, sample(T0 + MIN, { agent_with_master: true, agent_used_mb: null })])).toEqual([
+      { key: 'heap', label: 'Master + agent heap' },
+      { key: 'agent', label: 'Master + agent memory' },
+    ]);
+    expect(agentMetrics([sample(T0, { agent_used_mb: null })]).map((m) => m.key)).toEqual(['heap']);
   });
 
   it('paths break at missing buckets; a lone bucket is a short dash', () => {

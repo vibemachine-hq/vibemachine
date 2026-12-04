@@ -2895,6 +2895,35 @@ test('node detail: resource history charts CPU, memory and disk over a range (VM
   expect(w.problems).toEqual([]);
 });
 
+test("node history: the agent's heap and working set over 24 h (VM-687)", async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/resources`);
+  const heap = page.getByRole('img', { name: /^Agent heap use, 24h: latest \d+% · \d+ MB of 576 MB · RSS \d+ MB$/ });
+  const mem = page.getByRole('img', {
+    name: /^Agent memory use, 24h: latest \d+% · \d+ MB \+ \d+ MB cache of 768 MB$/,
+  });
+  await expect(heap).toBeVisible();
+  await expect(mem).toBeVisible();
+  // The 20-minute offline gap breaks these lines too.
+  expect(await heap.locator('path').count()).toBeGreaterThan(1);
+  await expect(page.getByTestId('history-heap')).toHaveText(/^\d+% · \d+ MB of 576 MB · RSS \d+ MB$/);
+  await expect(page.getByTestId('history-agent')).toBeVisible();
+  // Hover shows the bucket's values; the value line stays inside the card on a phone.
+  await mem.scrollIntoViewIfNeeded();
+  const box = (await mem.boundingBox())!;
+  await mem.hover({ position: { x: box.width * 0.3, y: box.height / 2 } });
+  await expect(page.getByTestId('history-at')).toHaveText(/^\d{1,2}:\d{2}/);
+  await expect(page.getByTestId('history-agent')).toHaveText(/^\d+% · \d+ MB \+ \d+ MB cache of 768 MB$/);
+  const value = (await page.getByTestId('history-agent').boundingBox())!;
+  expect(value.x + value.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  await page.getByRole('region', { name: 'Agent memory history' }).screenshot({
+    path: join(SHOTS, info.project.name, 'node-history-agent.png'),
+  });
+  await check(page, w, info, 'node-history-agent');
+  expect(w.problems).toEqual([]);
+});
+
 test('node resources: allocatable edits round-trip; the GPU expose switch changes schedulability (VM-19)', async ({
   page,
 }, info) => {
