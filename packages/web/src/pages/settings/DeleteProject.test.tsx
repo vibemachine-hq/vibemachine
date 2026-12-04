@@ -29,6 +29,8 @@ describe('delete project UI (task 453)', () => {
       '12 tasks, 2 inbox items, 1 automation',
     );
     expect(dbSummary({ tasks: 0 })).toBe('no rows besides the project');
+    expect(dbSummary({ memory: 9 })).toBe('9 memory entries');
+    expect(dbSummary({ memory: 1 })).toBe('1 memory entry');
   });
 
   it('renders the Danger zone card and the trash with Restore / Delete now', () => {

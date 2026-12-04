@@ -7345,6 +7345,80 @@ test('settings search: test cadence on the platform and in a project, jump with 
   await expect(row).toHaveClass(/vm-flash/);
 });
 
+test('project settings cosmetics: links blue, delete dialog copy, secret name error, empty memory card (VM-427)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const colorOf = (css: string) =>
+    page.evaluate((v) => {
+      const probe = document.createElement('span');
+      probe.style.color = v;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, css);
+  // The deletion plan with one live run and memory entries; memory stats of a project without measured runs.
+  await page.route(`**/api/v1/projects/${shop.id}/deletion-plan*`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { db: Record<string, number> };
+    await route.fulfill({ response: res, json: { ...body, live_runs: 1, db: { ...body.db, memory: 9 } } });
+  });
+  await page.route(`**/api/v1/projects/${shop.id}/memory-stats*`, (route) =>
+    route.fulfill({
+      json: { last: 50, modes: [], overall: null, suggestion: null, reason: '0 of the last 0 ended runs measured' },
+    }),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/settings`);
+    await settle(page);
+    const blue = await colorOf('var(--blue)');
+    // Memory from data without runs: one sentence, no 'last 50 runs', no '0 of the last 0'.
+    await expect(page.getByTestId('memory-stats-empty')).toHaveText(
+      'No run of this project has measured its peak memory yet; a suggestion needs 5 such runs.',
+    );
+    await expect(page.getByText('last 50 runs')).toHaveCount(0);
+    await expect(page.getByText(/0 of the last 0/)).toHaveCount(0);
+    await check(page, w, info, `settings427-general-${theme}`);
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    // Full machine access: the Settings link is a blue link (shown while no node allows it).
+    const link = page.getByRole('link', { name: 'Settings', exact: true }).filter({ visible: true });
+    for (const l of await link.all()) {
+      if ((await l.getAttribute('href')) === '/nodes')
+        expect(await l.evaluate((e) => getComputedStyle(e).color)).toBe(blue);
+    }
+    // Delete dialog: 'memory entries', 'stop it' for one run, the note aligned with the dialog text.
+    await page.getByRole('button', { name: /^Delete project/ }).click();
+    const dialog = page.getByRole('dialog', { name: /^Delete Shop/ });
+    await expect(dialog).toContainText('9 memory entries');
+    const live = dialog.getByText('1 run still live — stop it before deleting.');
+    await expect(live).toBeVisible();
+    const data = dialog.getByRole('heading', { name: 'Data' });
+    expect(Math.abs((await live.boundingBox())!.x - (await data.boundingBox())!.x), 'note aligned').toBeLessThan(2);
+    await check(page, w, info, `settings427-delete-${theme}`);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    // Add secret: an invalid name turns the field and the rule red and says why.
+    await page.goto(`${base()}/projects/shop/settings?section=secrets`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Add secret' }).first().click();
+    const add = page.getByRole('dialog', { name: 'Add secret' });
+    await add.getByLabel('Secret name').fill('my secret with spaces!');
+    await add.getByLabel('Secret value').fill('x');
+    await expect(add.getByText(/^Not a valid name: Letters, digits/)).toBeVisible();
+    await expect(add.getByLabel('Secret name')).toHaveAttribute('aria-invalid', 'true');
+    await expect(add.getByRole('button', { name: 'Save secret' })).toBeDisabled();
+    await check(page, w, info, `settings427-secret-${theme}`);
+    await add.getByLabel('Secret name').fill('GOOD_NAME');
+    await expect(add.getByText(/^Not a valid name/)).toHaveCount(0);
+    await add.getByRole('button', { name: 'Cancel' }).click();
+  }
+});
+
 test('run page: the owner’s messages (run.input) show in the transcript (task 552)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop`);

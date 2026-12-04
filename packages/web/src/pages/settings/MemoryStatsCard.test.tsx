@@ -45,9 +45,11 @@ describe('MemoryStatsCard (task VM-442)', () => {
   });
 
   it('without measurements or with too few runs it says why', () => {
-    expect(render({ ...STATS, modes: [], overall: null, suggestion: null, reason: 'x' }, doc(2048, null))).toContain(
-      'No run of this project has measured its peak memory yet.',
-    );
+    // One sentence for the empty case, no 'last 50 runs' header and no '0 of the last 0' reason (VM-427).
+    const none = render({ ...STATS, modes: [], overall: null, suggestion: null, reason: 'x' }, doc(2048, null));
+    expect(none).toContain('No run of this project has measured its peak memory yet; a suggestion needs 5 such runs.');
+    expect(none).not.toContain('last 50 runs');
+    expect(none).not.toContain('>x<');
     const few = render(
       { ...STATS, suggestion: null, reason: '2 of the last 2 ended runs measured …' },
       doc(2048, null),
