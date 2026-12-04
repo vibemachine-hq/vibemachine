@@ -1739,8 +1739,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `X-Registry-Auth` to pushes and pulls of the project's prefix and refuses pushes anywhere else. A `docker login`
   inside the deploy container was rejected: the token would sit in a file a deploy script can read and push anywhere.
   The project run image cache key keeps the base image id, so nodes share images only when their base image is the
-  same (pulled from the registry, pinned to the master version); `ProjectImages` is not wired into run start yet
-  (VM-302), so runs get no registry access until then.
+  same (pulled from the registry, pinned to the master version); `ProjectImages` was wired into run start later
+  (VM-302, entry below).
 - **2026-12-01 — Transcript retention deletes, it does not compress (task VM-7).** SPEC §15 said "keep N per mode per
   project + runs linked to open tasks; compress older". Every finished transcript is already gzip-compressed when its
   run ends (task 39), so "compress older" alone would change nothing; retention therefore deletes the transcripts past
@@ -2649,3 +2649,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   heap in use including uncollected garbage (it dropped at the next GC); no prod heap snapshot was taken. Unbounded per-run holders found by audit were fixed by
   capping or dropping them at the run's end; per-run tokens leave the redactor 1 h after revocation instead of never
   (vault values and provider credentials stay).
+- **2026-12-04 — Project run images at run start (task VM-302).** `.vibemachine/Dockerfile` is built on the run's
+  effective image, not on whatever `vibemachine-run:latest` is on the node: `FROM vibemachine-run[:tag]` is rewritten
+  for the build (a `--build-arg` would need every project's Dockerfile to declare it; BuildKit named contexts depend on
+  the builder). The template's bare `FROM` line builds nothing, so every new project's first run does not pay for a
+  build of an identical image. A failed build warns and runs the base image with a note to the agent instead of
+  failing the run: a failing run could never fix its own Dockerfile. Runs get the registry access node-only whenever a
+  registry is configured. Recorded as assumptions on VM-302 for the owner.

@@ -1404,12 +1404,13 @@ export async function buildApp({
                             : {},
                       sshSource,
                       remoteSource,
-                      // The master's run image from the registry (task VM-298): Docker runs on protocol-31 nodes get
-                      // the project's registry access node-only, so a node without the image pulls it.
+                      // The master's run image (task VM-298) and the project's run image (VM-302) through the
+                      // registry: Docker runs on protocol-31 nodes get the project's registry access node-only, so a
+                      // node pulls what it lacks and shares the project images it builds.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> => {
                         const r = db.repos.runs.get(run.id);
                         const project = r && r.runtime !== 'host' ? db.repos.projects.get(r.project_id) : undefined;
-                        if (!env.runImage || !project || !registryServiceRef) return {};
+                        if (!project || !registryServiceRef) return {};
                         if ((nodeService?.protocolOf(run.node_id) ?? 0) < REGISTRY_IMAGES_PROTOCOL) return {};
                         const { access } = registryServiceRef.imageAccess(project);
                         return access ? { [REGISTRY_AUTH_ENV]: JSON.stringify(access) } : {};

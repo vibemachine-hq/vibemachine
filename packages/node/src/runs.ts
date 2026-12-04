@@ -48,6 +48,7 @@ import {
 } from '@vibem/shared';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { dockerArch } from './image-build.js';
+import { ImageBuildError, type ProjectImages } from './images.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -201,6 +202,8 @@ export interface RunExecutorOptions {
   image: string;
   /** The node's Docker images, to run the master's run image (task VM-298); absent = always {@link image}. */
   runImages?: RunImageSource;
+  /** Project run images from `.vibemachine/Dockerfile` (task VM-302); absent = Docker runs use the run image as is. */
+  projectImages?: Pick<ProjectImages, 'ensure'>;
   /** A run resolved its image without a warning (task VM-314): helper containers use it from then on. */
   onImageResolved?: (image: string) => void;
   /** Master URL as the run reaches it (`VIBEM_API`). */
@@ -946,6 +949,72 @@ export class RunExecutor {
     if (r.state === 'warn') this.opts.log?.(`run ${run.id}: ${r.detail}`);
     else this.opts.onImageResolved?.(r.image);
     return r.image;
+  }
+
+  /**
+   * The project run image on `base` (task VM-302) as the `image` step of the run log: built, cached, pulled from the
+   * registry or — without anything to add — the base itself (no step). A failed build is a warning with the log tail;
+   * the run starts on `base` and the returned note tells the agent.
+   */
+  private async projectImage(
+    run: RunStart,
+    workspaceDir: string,
+    base: string,
+    secrets: Readonly<Record<string, string>>,
+    signal: AbortSignal,
+    begin: (step: RunLogStep, detail?: string) => void,
+    done: (state?: RunLogState, extra?: { detail?: string; output?: string }) => void,
+  ): Promise<{ image: string; note: string | null }> {
+    const lines: string[] = [];
+    const registry = registryAccessOf(secrets);
+    let begun = false;
+    const start = () => {
+      if (!begun) begin('image', `.vibemachine/Dockerfile on ${base}`);
+      begun = true;
+    };
+    try {
+      const r = await this.opts.projectImages!.ensure({
+        projectId: run.project_id,
+        projectSlug: run.project_slug,
+        workspaceDir,
+        baseImage: base,
+        skipTemplate: true,
+        ...(registry ? { registry } : {}),
+        signal,
+        onLine: (line) => {
+          start();
+          lines.push(line);
+          if (lines.length > 40) lines.shift();
+        },
+      });
+      if (r.cacheKey === null) {
+        if (begun)
+          done('ok', { detail: `nothing to add to ${base}`, ...(lines.length ? { output: lines.join('\n') } : {}) });
+        return { image: base, note: null };
+      }
+      start();
+      const how = r.pulled ? 'pulled from the registry' : r.built ? 'built' : 'cached';
+      done(r.built && r.pushed === false ? 'warn' : 'ok', {
+        detail: `${r.image} (${how}${r.built && r.pushed ? ', pushed to the registry' : ''})`,
+        ...(lines.length ? { output: lines.join('\n') } : {}),
+      });
+      return { image: r.image, note: null };
+    } catch (err) {
+      const why = (err instanceof Error ? err.message : String(err)).slice(0, 400);
+      const tail = err instanceof ImageBuildError && err.logTail.length ? err.logTail : lines;
+      start();
+      done('warn', {
+        detail: `${why}; running on ${base}`,
+        ...(tail.length ? { output: tail.slice(-40).join('\n') } : {}),
+      });
+      this.opts.log?.(`run ${run.id}: project image: ${why}; running on ${base}`);
+      return {
+        image: base,
+        note:
+          `The project run image (.vibemachine/Dockerfile) did not build (${why}); this session runs on the base ` +
+          'image without it. Fix the Dockerfile if the task needs its tools.',
+      };
+    }
   }
 
   /**
@@ -2152,7 +2221,15 @@ export class RunExecutor {
       // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
       // else the node's own with a warning. Resolved before the tool installs: they start helper containers on the
       // image runs resolved (VM-314), and a fresh node has no `vibemachine-run:latest` of its own.
-      const image = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
+      const baseImage = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
+      // The project's run image (task VM-302): `.vibemachine/Dockerfile` on top of the run image, cached by key,
+      // pulled from or pushed to the registry. A failed build warns and runs the base image; the agent hears why.
+      let image = baseImage;
+      if (!entry.host && this.opts.projectImages) {
+        const project = await this.projectImage(run, ws.dir, baseImage, secrets, entry.abort.signal, begin, done);
+        image = project.image;
+        if (project.note) prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n- ${project.note}\n`;
+      }
       // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
       // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
       begin('tools');

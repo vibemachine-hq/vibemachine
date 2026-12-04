@@ -33,6 +33,7 @@ import {
   resolveRunImage,
   type RunStart,
 } from './runs.js';
+import { ImageBuildError, type EnsuredImage, type EnsureImageInput } from './images.js';
 import type { RunControl } from './docker/run-control.js';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { WorkspaceManager, type PrepareInput, type PreparedWorkspace } from './workspace.js';
@@ -919,6 +920,57 @@ describe('RunExecutor', () => {
     expect(calls).toHaveLength(2);
     spec = await startOnce({ master_image: 'vibemachine-run:prod-abc', image: 'my-run:1' });
     expect(spec.image).toBe('my-run:1');
+  });
+
+  it("builds the project's run image on the run image; a failed build warns and runs the base (VM-302)", async () => {
+    const inputs: EnsureImageInput[] = [];
+    let next: () => Promise<EnsuredImage> = () => Promise.resolve({ image: 'x', cacheKey: null, built: false });
+    const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
+    const ex = new RunExecutor({
+      ...opts,
+      projectImages: {
+        ensure: (input) => {
+          inputs.push(input);
+          return next().then((r) => {
+            if (r.cacheKey) input.onLine?.('#1 [internal] load build definition from Dockerfile');
+            return r;
+          });
+        },
+      },
+    });
+    ex.attach(channel);
+    const startOnce = async (extra: Record<string, unknown> = {}) => {
+      reports = [];
+      steps = [];
+      runtime.script({ output: [], exitCode: 0 });
+      await ex.start(run({ ...extra }));
+      await until(() => exitReport() !== undefined);
+      return runtime.started.at(-1)!;
+    };
+    // Only the template: the base image, no image step.
+    next = () => Promise.resolve({ image: 'vibemachine-run:dev', cacheKey: null, built: false });
+    let spec = await startOnce();
+    expect(spec.image).toBe('vibemachine-run:dev');
+    expect(steps.filter((x) => x.step === 'image')).toEqual([]);
+    expect(inputs[0]).toMatchObject({ baseImage: 'vibemachine-run:dev', skipTemplate: true, projectSlug: 'alpha' });
+    // Built (and pushed): the project image runs; the step carries the build log.
+    next = () =>
+      Promise.resolve({ image: 'vibem-project-alpha:0123456789abcdef', cacheKey: '0123456789abcdef', built: true });
+    spec = await startOnce({ image: 'my-run:1' });
+    expect(spec.image).toBe('vibem-project-alpha:0123456789abcdef');
+    expect(inputs[1]!.baseImage).toBe('my-run:1');
+    const ok = steps.find((x) => x.step === 'image' && x.state === 'ok')!;
+    expect(ok.detail).toBe('vibem-project-alpha:0123456789abcdef (built)');
+    expect(ok.output).toContain('load build definition');
+    // A failed build: a warning with the tail, the base image runs and the agent hears why.
+    next = () => Promise.reject(new ImageBuildError('building vibem-project-alpha:1 failed: exit 1', ['E: no sox']));
+    spec = await startOnce();
+    expect(spec.image).toBe('vibemachine-run:dev');
+    const warn = steps.find((x) => x.step === 'image' && x.state === 'warn')!;
+    expect(warn.detail).toBe('building vibem-project-alpha:1 failed: exit 1; running on vibemachine-run:dev');
+    expect(warn.output).toBe('E: no sox');
+    expect(spec.stdin).toContain('## Workspace notes\n- The project run image (.vibemachine/Dockerfile) did not build');
+    expect(exitReport()?.outcome).toBe('succeeded');
   });
 
   it('an idle run the master ended (task 493): a stop without keep drops its kept worktree and session shells', async () => {

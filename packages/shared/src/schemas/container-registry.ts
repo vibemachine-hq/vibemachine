@@ -257,9 +257,10 @@ export const REGISTRY_IMAGES_PROTOCOL = 31;
 
 /**
  * Node-only session env variable (task VM-208): the project's registry access as JSON {@link RegistryAccess}. The
- * master adds it to the session env of deployments (and nothing else); the node strips it before any container starts
- * and uses it itself: project run images are pulled before a build and pushed after it, and the deploy-target Docker
- * socket logs pushes and pulls of the project's images in. The credential never enters a container.
+ * master adds it to the session env of deployments and Docker runs (VM-298/VM-302); the node strips it before any
+ * container starts and uses it itself: project run images are pulled before a build and pushed after it, and the
+ * deploy-target Docker socket logs pushes and pulls of the project's images in. The credential never enters a
+ * container.
  */
 export const REGISTRY_AUTH_ENV = 'VIBEM_REGISTRY_AUTH';
 

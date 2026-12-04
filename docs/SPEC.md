@@ -1304,7 +1304,15 @@ of all settings plus the settings sections, and jump to the platform or project 
    of rebuilding; a missing base image is pulled as `<registry>/<namespace>/vibemachine-run:<master version>` (a local
    build stays the offline fallback). Registry failures never fail the image: the node builds. The key covers the base
    image id, so nodes share a project image only on the same base (one pulled from the registry has the same id
-   everywhere). *Not wired into run start yet (runs use the run image as is): VM-302.*
+   everywhere). *At run start (task VM-302)* every Docker run (not host runs) builds on its effective run image (the
+   node's settings' `run.image`, else the master's run image below, else the node's own): `FROM vibemachine-run[:tag]`
+   lines are rewritten to that image for the build (a temp copy of the Dockerfile; other `FROM`s stay), so the image
+   matches the base the key was computed for. A context that is only the template's Dockerfile (one `FROM
+   vibemachine-run…` line, comments aside, no other file) builds nothing: the run starts on the run image. Built,
+   cached or pulled, the `image` step of the run log names the image and carries the build lines. A failed build does
+   not fail the run: the step warns with the log tail, the session runs on the base image and its prompt gets a
+   workspace note so the agent can fix the Dockerfile. Docker runs on protocol-31 nodes get the project's node-only
+   `VIBEM_REGISTRY_AUTH` whenever a registry is configured (before VM-302 only with a master run image).
    *The run image itself (task VM-298):* the master sends its own `VIBEM_RUN_IMAGE` (e.g. `vibemachine-run:prod-<sha>`)
    as `run.start.master_image` with every Docker run. A node runs it when its Docker has it; else, with a registry, it
    pulls `<registry>/<namespace>/<name>:<tag>` (Engine API, the node-only `VIBEM_REGISTRY_AUTH` of the run's session

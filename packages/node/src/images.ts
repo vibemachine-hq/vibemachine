@@ -10,10 +10,13 @@
  * missing base image is pulled pinned to the master's version (`<registry>/<namespace>/vibemachine-run:<version>`).
  * The cache key covers the base image id, so nodes share a project image only when they run the same base image
  * (one pulled from the registry has the same id everywhere). Registry failures never fail a run: the node builds.
+ *
+ * Run start (task VM-302) builds on the run's effective image: `FROM vibemachine-run[:tag]` lines are rewritten to it
+ * for the build ({@link rebaseDockerfile}), and a Dockerfile that is only the template's FROM line builds nothing.
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { managedLabels, type RegistryAccess } from '@vibem/shared';
@@ -77,6 +80,11 @@ export interface EnsureImageInput {
   baseImage?: string;
   /** The project's registry access (task VM-208): pull before a build, push after it; absent = local only. */
   registry?: RegistryAccess;
+  /**
+   * A Dockerfile that adds nothing to the base ({@link templateOnly}: only `FROM vibemachine-run…`, no other context
+   * file) runs the base image without a build (run start, task VM-302).
+   */
+  skipTemplate?: boolean;
   onLine?: (line: string) => void;
   signal?: AbortSignal;
 }
@@ -128,6 +136,10 @@ export class ProjectImages {
     const files = await contextFiles(contextDir);
     const registry = input.registry && this.docker.pull && this.docker.push && this.docker.tag ? input.registry : null;
     const say = (line: string) => input.onLine?.(line);
+    // Run start (VM-302): nothing to add to the base = nothing to ask Docker (a node without the docker CLI included).
+    if (input.skipTemplate && (!files.some((f) => f.path === 'Dockerfile') || templateOnly(files))) {
+      return { image: base, cacheKey: null, built: false };
+    }
     const baseInfo =
       (await this.docker.inspect(base)) ?? (registry ? await this.pullBase(base, registry, input) : undefined);
     if (!files.some((f) => f.path === 'Dockerfile')) {
@@ -163,10 +175,16 @@ export class ProjectImages {
         }
       }
       const tail: string[] = [];
+      // The build's FROM is the base this key was computed for (task VM-302), not whatever `vibemachine-run:latest`
+      // happens to be on this node: a rewritten copy of the Dockerfile outside the context.
+      const original = files.find((f) => f.path === 'Dockerfile')!.content.toString('utf8');
+      const rebased = rebaseDockerfile(original, base);
+      const tmp = rebased !== original ? await mkdtemp(join(tmpdir(), 'vibem-dockerfile-')) : null;
+      if (tmp) await writeFile(join(tmp, 'Dockerfile'), rebased);
       try {
         await this.docker.build({
           contextDir,
-          dockerfile,
+          dockerfile: tmp ? join(tmp, 'Dockerfile') : dockerfile,
           tags: [image, `${name}:latest`],
           labels: {
             ...managedLabels({ kind: 'image_build', createdBy: 'system', project: input.projectId }),
@@ -183,6 +201,8 @@ export class ProjectImages {
         });
       } catch (err) {
         throw new ImageBuildError(`building ${image} failed: ${(err as Error).message}`, tail);
+      } finally {
+        if (tmp) await rm(tmp, { recursive: true, force: true });
       }
       if (!registry || !remote) return { image, cacheKey, built: true };
       // Share the build with the other nodes; a failed push only costs them a build of their own.
@@ -223,6 +243,28 @@ export class ProjectImages {
       return undefined;
     }
   }
+}
+
+/** `FROM [--platform=…] vibemachine-run[:tag]` (the template's base, any tag), capturing what surrounds the name. */
+const RUN_BASE_FROM = /^(\s*FROM\s+(?:--platform=\S+\s+)?)vibemachine-run(?::[\w.-]+)?(?=\s|$)/gim;
+
+/** The Dockerfile with every `FROM vibemachine-run[:tag]` on `base` (task VM-302); other FROM lines are kept. */
+export function rebaseDockerfile(content: string, base: string): string {
+  return content.replace(RUN_BASE_FROM, (_m, head: string) => `${head}${base}`);
+}
+
+/**
+ * The context is only a Dockerfile whose instructions are one `FROM vibemachine-run[:tag]` (comments, blank lines and
+ * parser directives aside): the project image would be the base image itself (task VM-302).
+ */
+export function templateOnly(files: readonly { path: string; content: Buffer }[]): boolean {
+  if (files.length !== 1 || files[0]!.path !== 'Dockerfile') return false;
+  const lines = files[0]!.content
+    .toString('utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('#'));
+  return lines.length === 1 && new RegExp(RUN_BASE_FROM.source, 'i').test(lines[0]!) && !/\sAS\s/i.test(lines[0]!);
 }
 
 interface ContextFile {

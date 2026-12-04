@@ -49,7 +49,7 @@ import { DockerRuntime } from './docker/runtime.js';
 import { hostRuntimeMode } from './host/detect.js';
 import { HostRuntime, hostCommands } from './host/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
-import { RUN_BASE_IMAGE } from './images.js';
+import { DockerCli, ProjectImages, RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
 import { SMOKE_RUN_TIMEOUT_MS, smokeRun } from './smoke-run.js';
 import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.js';
@@ -286,6 +286,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     image: runImageState.own,
     // The master's run image when this node has it or can pull it (task VM-298); real Docker only.
     ...(input.runtime === undefined ? { runImages: engine(60_000) } : {}),
+    // Project run images from `.vibemachine/Dockerfile` (task VM-302); real Docker only (the docker CLI, BuildKit).
+    ...(input.runtime === undefined ? { projectImages: new ProjectImages(new DockerCli()) } : {}),
     onImageResolved: (image) => runImageState.resolved(image),
     // Test knob (task 360 e2e): interactive sessions go idle after this many ms instead of their idle_minutes.
     ...(Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) > 0

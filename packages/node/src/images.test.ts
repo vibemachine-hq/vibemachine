@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { access as exists, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,8 @@ import {
   IMAGE_LABELS,
   ImageBuildError,
   ProjectImages,
+  rebaseDockerfile,
+  templateOnly,
   type DockerImages,
   type ImageBuildSpec,
   type ImageInfo,
@@ -17,6 +19,8 @@ import type { RegistryAccess } from '@vibem/shared';
 class FakeDocker implements DockerImages {
   images = new Map<string, ImageInfo>([['vibemachine-run:latest', { id: 'sha256:base1', labels: {} }]]);
   builds: ImageBuildSpec[] = [];
+  /** The Dockerfile each build read (a rebased one is a temp copy, removed afterwards). */
+  dockerfiles: string[] = [];
   fail = false;
   gate: Promise<void> | undefined;
   inspect(ref: string) {
@@ -24,6 +28,7 @@ class FakeDocker implements DockerImages {
   }
   async build(spec: ImageBuildSpec) {
     this.builds.push(spec);
+    this.dockerfiles.push(await readFile(spec.dockerfile, 'utf8'));
     spec.onLine('#1 FROM vibemachine-run:latest');
     await this.gate;
     if (this.fail) {
@@ -187,6 +192,48 @@ class RegistryDocker extends FakeDocker {
     return Promise.resolve();
   }
 }
+
+describe('project images at run start (task VM-302)', () => {
+  const base = 'vibemachine-run:prod-abc123';
+  beforeEach(() => docker.images.set(base, { id: 'sha256:prod', labels: {} }));
+  const start = () =>
+    images.ensure({ projectId: '01PROJ', projectSlug: 'shop', workspaceDir: ws, baseImage: base, skipTemplate: true });
+
+  it("the template's Dockerfile alone builds nothing: the run starts on its base image", async () => {
+    await write('.vibemachine/Dockerfile', '# Project run image\nFROM vibemachine-run:latest\n');
+    await write('.vibemachine/README.md', 'docs\n');
+    expect(await start()).toEqual({ image: base, cacheKey: null, built: false });
+    expect(docker.builds).toHaveLength(0);
+  });
+
+  it('a Dockerfile that adds something builds on the run image, not on vibemachine-run:latest', async () => {
+    await write(
+      '.vibemachine/Dockerfile',
+      '# syntax=docker/dockerfile:1\nFROM vibemachine-run:latest\nRUN apt-get install -y sox\n',
+    );
+    const r = await start();
+    expect(r.built).toBe(true);
+    expect(r.image).toMatch(/^vibem-project-shop:[0-9a-f]{16}$/);
+    expect(docker.dockerfiles[0]).toBe(`# syntax=docker/dockerfile:1\nFROM ${base}\nRUN apt-get install -y sox\n`);
+    expect(docker.builds[0]!.labels[IMAGE_LABELS.baseId]).toBe('sha256:prod');
+    // The rebased copy lives outside the context and is gone after the build.
+    expect(docker.builds[0]!.dockerfile.startsWith(join(ws, '.vibemachine'))).toBe(false);
+    await expect(exists(docker.builds[0]!.dockerfile)).rejects.toThrow();
+  });
+
+  it('only the template line is skipped: another context file or another base builds', () => {
+    const f = (path: string, text: string) => ({ path, content: Buffer.from(text) });
+    expect(templateOnly([f('Dockerfile', 'FROM vibemachine-run:latest\n')])).toBe(true);
+    expect(templateOnly([f('Dockerfile', '# x\n\nfrom vibemachine-run\n')])).toBe(true);
+    expect(templateOnly([f('Dockerfile', 'FROM vibemachine-run:latest\n'), f('apt.txt', 'sox\n')])).toBe(false);
+    expect(templateOnly([f('Dockerfile', 'FROM debian:bookworm\n')])).toBe(false);
+    expect(templateOnly([f('Dockerfile', 'FROM vibemachine-run:latest\nENV A=1\n')])).toBe(false);
+    expect(rebaseDockerfile('FROM --platform=$BUILDPLATFORM vibemachine-run:0.4 AS b\nFROM debian\n', 'x:1')).toBe(
+      'FROM --platform=$BUILDPLATFORM x:1 AS b\nFROM debian\n',
+    );
+    expect(rebaseDockerfile('FROM vibemachine-runner:1\n', 'x:1')).toBe('FROM vibemachine-runner:1\n');
+  });
+});
 
 describe('ProjectImages through a registry (task VM-208)', () => {
   const access: RegistryAccess = {
