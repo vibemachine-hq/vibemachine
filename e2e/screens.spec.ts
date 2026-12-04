@@ -11478,3 +11478,30 @@ test('project header names the first real blocker and disables Run now: no task,
   await expect(runNow).toBeEnabled();
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
+
+test('automations execution log: the whole failure reason is shown, wrapped, and in a title (VM-417)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/automations`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const log = page.getByRole('heading', { name: 'Execution log' }).locator('xpath=ancestor::section[1]');
+    const reason = log.getByText(/answered 502/).first();
+    await reason.scrollIntoViewIfNeeded();
+    await expect(reason).toBeVisible();
+    await expect(reason).toHaveAttribute('title', /answered 502/);
+    // Nothing cut: the text's line boxes stay inside its box.
+    const cut = await reason.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return [...range.getClientRects()].some((r) => r.right > box.right + 1 || r.bottom > box.bottom + 1);
+    });
+    expect(cut).toBe(false);
+    await check(page, w, info, `automations-log-reason-${theme}`);
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});

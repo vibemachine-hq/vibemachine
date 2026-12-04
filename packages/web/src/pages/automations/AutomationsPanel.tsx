@@ -296,11 +296,21 @@ function ExecutionLog({ entries }: { entries: { e: AutomationExecution; rule: Au
                 <span className="text-[12px] text-tx3" title={fullTime(e.started_at)}>
                   {ago(e.started_at)}
                 </span>
-                <span className="truncate font-[550] max-md:col-start-1 max-md:row-start-2">{rule.name}</span>
-                <span className="truncate font-mono text-[12px] text-tx2 max-md:hidden">{e.event_type}</span>
-                <span className="flex min-w-0 items-center gap-2 max-md:col-span-2">
-                  <StatusPill status={e.status} />
-                  <span className={`min-w-0 truncate text-[12px] ${e.status === 'failed' ? 'text-red' : 'text-tx2'}`}>
+                <span className="truncate font-[550] max-md:col-start-1 max-md:row-start-2" title={rule.name}>
+                  {rule.name}
+                </span>
+                <span className="truncate font-mono text-[12px] text-tx2 max-md:hidden" title={e.event_type}>
+                  {e.event_type}
+                </span>
+                <span className="flex min-w-0 items-start gap-2 max-md:col-span-2">
+                  <span className="shrink-0">
+                    <StatusPill status={e.status} />
+                  </span>
+                  {/* The whole reason, wrapped (VM-417): "… answered 502" is the point of a failure line. */}
+                  <span
+                    className={`min-w-0 text-[12px] leading-5 [overflow-wrap:anywhere] ${e.status === 'failed' ? 'text-red' : 'text-tx2'}`}
+                    title={res.text}
+                  >
                     {res.text}
                   </span>
                   {res.link ? (
