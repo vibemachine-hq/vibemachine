@@ -34,7 +34,14 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
-import { DESIGN_APPROVE, isDesignReview } from '../tasks/design-review.js';
+import {
+  DESIGN_APPROVE,
+  isDesignReview,
+  isVariantsReview,
+  reviewedVariants,
+  VARIANT_CHANGES,
+  VARIANT_PICK,
+} from '../tasks/design-review.js';
 import { durationText } from './health.js';
 
 export interface InboxServiceOptions {
@@ -586,13 +593,38 @@ export class InboxService {
       // option → back to a design run with the feedback. Only the design itself (the first linked task) moves.
       const approve = answer.option === DESIGN_APPROVE;
       const design = linked.find((t) => t.id === item.task_ids[0]);
-      if (design) this.opts.tasks.designReviewed(design, approve, text, system);
+      const option = answer.option ?? '';
+      if (isVariantsReview(item)) {
+        // Variants (VM-504): Pick <name> → that variant is the design; Request changes → every variant shown goes
+        // back (a text without an option too); Request changes to <name> → only that one, the others wait in review.
+        const variants = reviewedVariants(item)
+          .map((id) => this.repos.tasks.get(id))
+          .filter((t): t is Task => t !== undefined);
+        if (design && option.startsWith(VARIANT_PICK)) {
+          this.opts.tasks.variantPicked(design, option.slice(VARIANT_PICK.length), text, system);
+        } else {
+          const one = option.startsWith(VARIANT_CHANGES) ? option.slice(VARIANT_CHANGES.length) : null;
+          for (const v of variants) {
+            if (one === null || v.labels.includes(`design-variant:${one}`)) {
+              this.opts.tasks.designReviewed(v, false, text, system);
+            }
+          }
+        }
+      } else if (design) this.opts.tasks.designReviewed(design, approve, text, system);
       // Leaving review already resolved the item (the task service); otherwise (the design moved on) resolve it here.
       const current = this.repos.inbox.get(item.id) ?? updated;
       updated =
         current.status === 'resolved'
           ? current
-          : this.resolveSilently(current, who.actor, approve ? 'design approved' : 'design changes requested');
+          : this.resolveSilently(
+              current,
+              who.actor,
+              option.startsWith(VARIANT_PICK)
+                ? `design variant ${option.slice(VARIANT_PICK.length)} picked`
+                : approve
+                  ? 'design approved'
+                  : 'design changes requested',
+            );
     } else if (item.type === 'approval' && item.gate === null) {
       // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready.
       for (const t of linked.filter((x) => x.status === 'verified')) {

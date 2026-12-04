@@ -7,7 +7,14 @@
 import type { InboxItem, Project } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { projectConfigOf } from '../runs/side-modes.js';
-import { DESIGN_APPROVE, DESIGN_CHANGES, isDesignReview } from '../tasks/design-review.js';
+import {
+  DESIGN_APPROVE,
+  DESIGN_CHANGES,
+  isDesignReview,
+  isVariantsReview,
+  VARIANT_CHANGES,
+  VARIANT_PICK,
+} from '../tasks/design-review.js';
 
 export interface DesignReviewRouterOptions {
   repos: Pick<Repositories, 'config' | 'projects' | 'tasks'>;
@@ -30,6 +37,21 @@ export class DesignReviewRouter {
     if (config.modes.design.approval !== 'controller') return null;
     const design = item.task_ids[0] ? this.opts.repos.tasks.get(item.task_ids[0]) : undefined;
     const name = design ? `${design.key} ${design.title}` : item.title;
+    if (isVariantsReview(item)) {
+      // Variants (VM-504): the controller picks one or sends variants back.
+      const picks = item.options.filter((o) => o.key.startsWith(VARIANT_PICK)).map((o) => o.key);
+      return (
+        `Design variants review (inbox item ${item.id}): ${name} was drawn ${picks.length} times. This project's ` +
+        'designs are approved by you (modes.design.approval: controller).\n\n' +
+        `Compare the variants against docs/DESIGN.md and the task's acceptance: \`vibem inbox show ${item.id}\` ` +
+        "(each variant's folder, screenshots and summary). Then answer it:\n" +
+        picks.map((k) => `- \`vibem inbox answer ${item.id} ${k}\` — that variant becomes the design.\n`).join('') +
+        `- \`vibem inbox answer ${item.id} ${DESIGN_CHANGES} -m "<what to change>"\` — every variant goes back ` +
+        `(\`${VARIANT_CHANGES}<name>\`: only that one).\n` +
+        'A close call or a product decision you should not take alone: leave it open for the owner and say why ' +
+        `(\`vibem inbox say ${item.id} "<why>"\`).`
+      );
+    }
     return (
       `Design review (inbox item ${item.id}): ${name}. This project's designs are approved by you ` +
       '(modes.design.approval: controller).\n\n' +

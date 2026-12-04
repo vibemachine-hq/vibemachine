@@ -291,3 +291,134 @@ describe('controller design review routing (VM-218)', () => {
     ]);
   });
 });
+
+describe('design variants review (VM-504)', () => {
+  let inbox: InboxService;
+  beforeEach(() => {
+    inbox = new InboxService({ db: mdb, tasks });
+    mdb.repos.projects.update(projectId, {
+      config_overrides: { modes: { design: { variants: [{ provider: 'claude' }, { provider: 'codex' }] } } },
+    } as never);
+  });
+
+  /** A design filed for `asking`, split into variants claude and codex; `finish` sends one to review by its run. */
+  function variants() {
+    const asking = tasks.create(projectId, { title: 'Registry usage page' }, owner);
+    const design = tasks.create(
+      projectId,
+      { title: 'Design the registry usage page', type: 'design', for_task_id: asking.key, acceptance: ['1280/390'] },
+      owner,
+    );
+    const work = tasks.variantWork(projectId);
+    const [claude, codex] = work.map((w) => w.task);
+    const finish = (variant: Task, provider: string) => {
+      const run = runOf('design') as Extract<TaskActor, { kind: 'run' }>;
+      mdb.repos.runs.update(run.runId, { provider, task_ids: [variant.id] } as never);
+      tasks.act(tasks.load(variant.id), 'start', run);
+      shot(tasks.load(variant.id), run.runId, `${provider}-1280.png`);
+      tasks.handoff(tasks.load(variant.id), `The ${provider} take.`, run);
+      tasks.act(tasks.load(variant.id), 'review', run);
+      mdb.repos.runs.update(run.runId, { status: 'succeeded' } as never); // the run ended
+      return run;
+    };
+    return { asking, design, claude: claude!, codex: codex!, finish };
+  }
+  const variantItems = () => items().filter((i) => i.gate === 'design');
+
+  it('no item per variant; the last one in review makes one item with each variant and Pick / Request changes', () => {
+    const { asking, design, claude, codex, finish } = variants();
+    finish(claude, 'claude');
+    expect(variantItems()).toEqual([]);
+    // A variant in review waits for the reviewer, never for a test run.
+    expect(tasks.next(projectId, 'test').task).toBeNull();
+    finish(codex, 'codex');
+    const [item] = variantItems();
+    expect(variantItems()).toHaveLength(1);
+    expect(item).toMatchObject({
+      type: 'approval',
+      status: 'open',
+      title: `Pick a design for ${design.key}: Design the registry usage page`,
+      task_ids: [design.id, claude.id, codex.id, asking.id],
+    });
+    expect(item!.options.map((o) => o.key)).toEqual([
+      'pick:claude',
+      'pick:codex',
+      'changes',
+      'changes:claude',
+      'changes:codex',
+    ]);
+    expect(item!.context).toContain('## Variant claude');
+    expect(item!.context).toContain(`docs/design/proposals/${design.key}/codex/`);
+    expect(item!.context).toContain('codex-1280.png');
+    expect(item!.context).toContain('The codex take.');
+    expect(reviewCount(mdb.repos, projectId)).toBe(0);
+    expect(tasks.next(projectId, 'test').task).toBeNull();
+  });
+
+  it('Pick: the variant is the design, the other is not chosen, the design done and the implementation workable', () => {
+    const { asking, design, claude, codex, finish } = variants();
+    finish(claude, 'claude');
+    finish(codex, 'codex');
+    const [item] = variantItems();
+    inbox.answer(item!, { option: 'pick:codex', text: 'Cleaner table.' }, owner);
+    expect(tasks.load(codex.id).status).toBe('done');
+    expect(tasks.load(claude.id)).toMatchObject({
+      status: 'cancelled',
+      labels: ['design-variant:claude', 'not-chosen'],
+    });
+    const done = tasks.load(design.id);
+    expect(done.status).toBe('done');
+    expect(done.handoff).toContain(`variant codex (${codex.key})`);
+    expect(mdb.repos.inbox.get(item!.id)).toMatchObject({ status: 'resolved', answer: { option: 'pick:codex' } });
+    expect(tasks.next(projectId, 'dev').task?.id).toBe(asking.id);
+    const [approved] = approvedDesigns(mdb.repos, tasks.load(asking.id));
+    expect(approved).toMatchObject({ key: design.key, folder: `docs/design/proposals/${design.key}/codex/` });
+    expect(approved!.screenshots.map((s) => s.name)).toEqual(['codex-1280.png']);
+    // The not-chosen screenshots stay on their variant.
+    expect(
+      mdb.repos.artifacts.list({ project_id: projectId }).filter((a) => a.task_ids.includes(claude.id)),
+    ).toHaveLength(1);
+  });
+
+  it('Request changes to one variant: only it goes back; once it is in review again a new item shows both', () => {
+    const { claude, codex, finish } = variants();
+    finish(claude, 'claude');
+    finish(codex, 'codex');
+    const [item] = variantItems();
+    inbox.answer(item!, { option: 'changes:claude', text: 'Larger type.' }, owner);
+    const back = tasks.load(claude.id);
+    expect(back.status).toBe('ready');
+    expect(back.handoff).toContain('Larger type.');
+    expect(back.handoff).toContain(`docs/design/proposals/${tasks.load(claude.parent_id!).key}/claude/`);
+    expect(tasks.load(codex.id).status).toBe('review');
+    expect(mdb.repos.inbox.get(item!.id)!.status).toBe('resolved');
+    expect(tasks.variantWork(projectId).map((w) => w.task.id)).toEqual([claude.id]);
+    finish(tasks.load(claude.id), 'claude');
+    expect(variantItems().filter((i) => i.status === 'open')).toHaveLength(1);
+  });
+
+  it('Request changes (all) and a text without an option send every variant back', () => {
+    const { claude, codex, finish } = variants();
+    finish(claude, 'claude');
+    finish(codex, 'codex');
+    inbox.answer(variantItems()[0]!, { text: 'Both miss the empty state.' }, owner);
+    expect([tasks.load(claude.id).status, tasks.load(codex.id).status]).toEqual(['ready', 'ready']);
+  });
+
+  it('with approval controller the controller gets the pick commands', () => {
+    mdb.repos.projects.update(projectId, {
+      config_overrides: {
+        modes: { design: { approval: 'controller', variants: [{ provider: 'claude' }, { provider: 'codex' }] } },
+      },
+    } as never);
+    const { claude, codex, finish } = variants();
+    finish(claude, 'claude');
+    finish(codex, 'codex');
+    const item = variantItems()[0]!;
+    const router = new DesignReviewRouter({ repos: mdb.repos, send: async () => undefined, note: () => undefined });
+    const text = router.message(item)!;
+    expect(text).toContain(`vibem inbox answer ${item.id} pick:claude`);
+    expect(text).toContain(`vibem inbox answer ${item.id} pick:codex`);
+    expect(text).toContain('changes:<name>');
+  });
+});

@@ -2668,3 +2668,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   tasks) dev runs take them: it keeps VM-467's rule that a test run only verifies, needs no new run actions and no data
   migration. `tasks/next?mode=dev` offers ready tasks of every task mode, a run started for one ready `mode=test`
   task is a dev run; the task `mode` no longer routes ready work (a label only — every task in review goes to test runs).
+- 2026-12-04 (task VM-504, subtasks VM-747/748/749): **design variants are subtasks that merge like any design run.**
+  `modes.design.variants` draws a design once per profile as design subtasks of the design task (label
+  `design-variant:<name>`), each given only to a run the scheduler starts for it with the variant's
+  provider/model/effort/accounts, so existing machinery carries them: per-task runs, artifacts, the container
+  semantics of parents, changes rounds. Each variant writes its own folder `docs/design/proposals/<KEY>/<name>/`, so
+  variant branches merge into the merge branch as soon as their run ends (no conflicts; the merge deletes the branch
+  as for every run) instead of being held unmerged until the pick: holding branches would need a per-run "no merge"
+  state, an unconditional branch delete in every git provider and a deferred merge path. The pick therefore decides
+  which folder is the design (dev runs get it); not-chosen variants stay in the repo and on their cancelled
+  subtasks. With `modes.design.approval: none` the pick still goes to the owner: there is nothing to choose by.

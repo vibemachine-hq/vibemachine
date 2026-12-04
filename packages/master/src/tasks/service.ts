@@ -39,11 +39,18 @@ import {
   DESIGN_GATE,
   dependencySatisfied,
   designFolder,
+  isVariantsReview,
+  reviewedVariants,
+  VARIANT_CHANGES,
+  VARIANT_PICK,
 } from './design-review.js';
 import {
   designVariants,
   isVariant,
+  NOT_CHOSEN_LABEL,
   variantDescription,
+  variantFolder,
+  variantName,
   variantProfile,
   type DesignVariant,
 } from './design-variants.js';
@@ -858,6 +865,129 @@ export class TaskService {
   }
 
   /**
+   * The review item of a design drawn in variants (VM-504), once every live variant is in review: one section per
+   * variant (provider/model/effort and cost of its runs, screenshots, handoff) and the options Pick <name> per variant,
+   * Request changes (all) and Request changes to <name>. Linked: the design, its variants in option order, the asking
+   * task. Null while a variant is still drawn or an item is open already. Whatever `modes.design.approval` says, a
+   * pick needs the reviewer: with `none` it is the owner's.
+   */
+  private variantsReviewItem(child: Task, who: Extract<TaskActor, { kind: 'run' }>): InboxItem | null {
+    const parent = child.parent_id ? this.repos.tasks.get(child.parent_id) : undefined;
+    if (!parent) return null;
+    const variants = this.repos.tasks
+      .children(parent.id)
+      .filter((c) => c.status !== 'cancelled' && variantName(c) !== null);
+    if (variants.some((v) => (v.id === child.id ? child : v).status !== 'review')) return null;
+    const open = this.repos.inbox
+      .list({ project_id: parent.project_id, status: 'open', type: 'approval' })
+      .some((i) => isVariantsReview(i) && i.task_ids[0] === parent.id);
+    if (open) return null;
+    const approval = this.designApproval(parent.project_id);
+    const runs = this.repos.runs.list({ project_id: parent.project_id });
+    const artifacts = this.repos.artifacts?.list({ project_id: parent.project_id }) ?? [];
+    const sections = variants.map((v) => {
+      const name = variantName(v)!;
+      const own = runs.filter((r) => r.task_ids.includes(v.id));
+      const run = own[0];
+      const cost = own.reduce((sum, r) => sum + (r.usage?.cost_usd ?? 0), 0);
+      const shots = artifacts.filter((a) => a.kind === 'screenshot' && a.task_ids.includes(v.id)).slice(0, 12);
+      const handoff = v.handoff?.trim() ?? '';
+      return [
+        `## Variant ${name} — ${v.key}`,
+        [
+          run ? `${run.provider} ${run.model} (${run.effort})` : 'no run recorded',
+          `cost $${cost.toFixed(2)}`,
+          `folder \`${variantFolder(parent, name)}\``,
+        ].join(' · '),
+        shots.length
+          ? shots.map((a) => `- [${a.name}](/api/v1/artifacts/${a.id}/content)`).join('\n')
+          : 'No screenshots were attached to this variant.',
+        handoff ? `### Summary\n${handoff.length > 3_000 ? `${handoff.slice(0, 3_000).trimEnd()}…` : handoff}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    });
+    const names = variants.map((v) => variantName(v)!);
+    const context = [
+      `${variants.length} variants of the design **${parent.key} ${parent.title}** are ready: pick the one to build.`,
+      '**Pick** one: it becomes the design (its folder and screenshots go to the implementation runs), the others are ' +
+        'kept as not chosen (their subtasks cancelled, files and screenshots stay). **Request changes** with what to ' +
+        'change: to all variants, or to one — it goes back to its design run with your text.' +
+        (approval === 'controller'
+          ? ' The project controller reviews them against DESIGN.md (`modes.design.approval: controller`) and may leave ' +
+            'the pick to you.'
+          : approval === 'none'
+            ? ' Design approval is off for this project, but a pick between variants is still yours.'
+            : ''),
+      ...sections,
+    ]
+      .join('\n\n')
+      .slice(0, TEXT_MAX);
+    return this.repos.inbox.create({
+      project_id: parent.project_id,
+      type: 'approval',
+      gate: DESIGN_GATE,
+      title: `Pick a design for ${parent.key}: ${parent.title}`.slice(0, 200),
+      context,
+      options: [
+        ...names.map((n) => ({
+          key: `${VARIANT_PICK}${n}`,
+          label: `Pick ${n}`,
+          description: `Variant ${n} becomes the design; the others are kept as not chosen.`,
+        })),
+        {
+          key: DESIGN_CHANGES,
+          label: 'Request changes',
+          description: 'Say what to change: every variant goes back to its design run with your text.',
+        },
+        ...names.map((n) => ({
+          key: `${VARIANT_CHANGES}${n}`,
+          label: `Request changes to ${n}`,
+          description: `Only variant ${n} goes back to its design run with your text; the others wait.`,
+        })),
+      ],
+      task_ids: [parent.id, ...variants.map((v) => v.id), ...(parent.for_task_id ? [parent.for_task_id] : [])],
+      run_id: who.runId,
+      created_by: who.actor,
+    });
+  }
+
+  /**
+   * The reviewer picked variant `name` of design `parent` (VM-504): the other live variants are cancelled with the
+   * label `not-chosen` (their files and screenshots stay), the picked one is done (approved) and the design itself is
+   * done with a handoff naming the variant — its dependants may start, their dev runs get the variant's folder.
+   */
+  variantPicked(parent: Task, name: string, feedback: string | null, who: TaskActor): Task {
+    const variants = this.repos.tasks
+      .children(parent.id)
+      .filter((c) => c.status !== 'cancelled' && variantName(c) !== null);
+    const chosen = variants.find((v) => variantName(v) === name);
+    if (!chosen) throw HttpError.conflict(`${parent.key} has no live variant ${name}`);
+    for (const other of variants.filter((v) => v.id !== chosen.id)) {
+      const current = this.repos.tasks.get(other.id) ?? other;
+      const cancelled = this.act(
+        current,
+        'cancel',
+        who,
+        `Not chosen: the reviewer picked variant ${name} (${chosen.key}).`,
+      );
+      this.repos.tasks.update(cancelled.id, { labels: normLabels([...cancelled.labels, NOT_CHOSEN_LABEL]) });
+    }
+    const current = this.repos.tasks.get(chosen.id) ?? chosen;
+    const note = `Variant ${name} picked${feedback?.trim() ? `: ${feedback.trim()}` : ''}`;
+    if (current.status === 'review') this.designReviewed(current, true, note, who);
+    else if (current.status !== 'done') this.act(current, 'done', who, note);
+    // The design settles with its subtasks; one with acceptance of its own would wait in review for a test run.
+    let design = this.repos.tasks.get(parent.id) ?? parent;
+    const handoff = `Design: variant ${name} (${chosen.key}), \`${variantFolder(design, name)}\`.${
+      design.handoff?.trim() ? `\n\n${design.handoff.trim()}` : ''
+    }`.slice(0, TEXT_MAX);
+    design = this.repos.tasks.update(design.id, { handoff }) ?? design;
+    if (design.status !== 'done' && design.status !== 'cancelled') design = this.act(design, 'done', who, note);
+    return design;
+  }
+
+  /**
    * The answer to a design's review item (VM-218): approve → the design is done and the tasks depending on it may
    * start; request changes → it goes back to ready for the next design run, the feedback (and how to continue from
    * the previous proposal) heading its handoff. The owner's rounds count as attempts but never block the design.
@@ -870,7 +1000,9 @@ export class TaskService {
     }
     const updated = this.atomic(() => {
       const round = task.attempts + 1;
-      const handoff = changesHandoff(task, feedback, who.actor, round).slice(0, TEXT_MAX);
+      const parent = isVariant(task) && task.parent_id ? this.repos.tasks.get(task.parent_id) : undefined;
+      const folder = parent ? variantFolder(parent, variantName(task)!) : undefined;
+      const handoff = changesHandoff(task, feedback, who.actor, round, folder).slice(0, TEXT_MAX);
       return this.repos.tasks.update(task.id, { status: 'ready', attempts: round, handoff }) ?? task;
     });
     this.publish('task.updated', updated, who, `${task.key}: review → ready (design changes requested)`, {
@@ -1388,7 +1520,9 @@ export class TaskService {
         ((i.type === 'blocked' && (status !== 'blocked' || reblock)) ||
           (i.type === 'approval' && i.gate === null && status !== 'verified') ||
           // A design's review item lives while the design is in review (VM-218).
-          (i.type === 'approval' && i.gate === DESIGN_GATE && i.task_ids[0] === task.id && status !== 'review')),
+          (i.type === 'approval' && i.gate === DESIGN_GATE && i.task_ids[0] === task.id && status !== 'review') ||
+          // A variants review (VM-504) lives while every variant it shows is in review.
+          (isVariantsReview(i) && reviewedVariants(i).includes(task.id) && status !== 'review')),
     );
     const resolved: InboxItem[] = [];
     for (const i of stale) {
@@ -1439,6 +1573,13 @@ export class TaskService {
       case 'review':
         // A design run's finished design goes to its reviewer (VM-523, VM-218: `modes.design.approval`), not to tests.
         if (task.type === 'design' && who.kind === 'run' && who.mode === 'design') {
+          // A design variant (VM-504) waits in review for its siblings; the last one makes the one item for all.
+          if (isVariant(task)) {
+            const updated = repos.tasks.update(task.id, { status: 'review' });
+            const item = updated ? this.variantsReviewItem(updated, who) : null;
+            if (item) created.push(item);
+            return updated;
+          }
           const approval = this.designApproval(task.project_id);
           created.push(this.designReviewItem(task, who, note, approval));
           if (approval === 'none')
