@@ -8,6 +8,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import type { Node, NodeTools, ToolCatalog } from '@vibem/shared';
 import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -26,11 +27,40 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'recommended', label: '★ Recommended' },
   { key: 'preinstalled', label: 'Preinstalled' },
-  { key: 'tool', label: 'tool' },
-  { key: 'nix', label: 'nix' },
-  { key: 'mcp', label: 'mcp' },
-  { key: 'image', label: 'image' },
+  // One case style for every chip (VM-732: raw lowercase source kinds beside title-case chips).
+  { key: 'tool', label: 'Tools' },
+  { key: 'nix', label: 'Nix' },
+  { key: 'mcp', label: 'MCP' },
+  { key: 'image', label: 'Image' },
 ];
+
+/** Group headers of the catalog, in this order (VM-732, as the setup wizard groups it); others after them. */
+const CATEGORIES: [string, string][] = [
+  ['agent', 'Coding agents'],
+  ['browser', 'Browser testing'],
+  ['search', 'Search'],
+  ['data', 'Data'],
+  ['quality', 'Code quality'],
+  ['performance', 'Performance'],
+  ['git', 'Git'],
+  ['media', 'Media'],
+  ['toolchain', 'Language toolchains'],
+  ['mcp', 'MCP servers'],
+  ['custom', 'Custom'],
+];
+
+/** The tools grouped by category, known categories first in their order, then the rest by name. */
+export function byCategory<T extends { category: string }>(tools: readonly T[]): [string, T[]][] {
+  const groups = new Map<string, T[]>();
+  for (const t of tools) groups.set(t.category, [...(groups.get(t.category) ?? []), t]);
+  const rank = (c: string) => {
+    const i = CATEGORIES.findIndex(([k]) => k === c);
+    return i < 0 ? CATEGORIES.length : i;
+  };
+  return [...groups.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([c, items]) => [CATEGORIES.find(([k]) => k === c)?.[1] ?? c.charAt(0).toUpperCase() + c.slice(1), items]);
+}
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -103,11 +133,12 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
           }
         />
         <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2">
-          {/* Phones scroll the chips; wider screens wrap them, never under the buttons (VM-356). */}
+          {/* Phones scroll the chips; wider screens wrap them, never under the buttons (VM-356). The chips take
+              their own row when the buttons leave too little room, so no chip wraps alone (VM-732). */}
           <div
             role="group"
             aria-label="Tool filters"
-            className={`flex min-w-0 flex-1 gap-1.5 max-md:basis-full max-md:overflow-x-auto md:flex-wrap ${SCROLL_FADE}`}
+            className={`flex min-w-0 flex-[1_1_auto] gap-1.5 max-md:basis-full max-md:overflow-x-auto md:flex-wrap ${SCROLL_FADE}`}
           >
             {FILTERS.map((f) => (
               <Chip key={f.key} active={filter === f.key} onClick={() => setFilter(f.key)}>
@@ -115,17 +146,19 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
               </Chip>
             ))}
           </div>
-          <Button
-            disabled={ready.length === 0 || check.isPending}
-            title={noNode ? 'No node is ready: updates are checked on a node.' : undefined}
-            onClick={() => check.mutate()}
-          >
-            Check for updates
-          </Button>
-          <Button onClick={() => setAdding(true)}>
-            <Plus size={14} aria-hidden="true" />
-            Custom (nix)
-          </Button>
+          <span className="flex shrink-0 flex-wrap gap-2 md:ml-auto">
+            <Button
+              disabled={ready.length === 0 || check.isPending}
+              title={noNode ? 'No node is ready: updates are checked on a node.' : undefined}
+              onClick={() => check.mutate()}
+            >
+              Check for updates
+            </Button>
+            <Button onClick={() => setAdding(true)}>
+              <Plus size={14} aria-hidden="true" />
+              Custom (nix)
+            </Button>
+          </span>
         </div>
         {noNode ? (
           <div className="border-b border-bd px-4 py-2">
@@ -141,51 +174,57 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
           <p className="px-4 py-3 text-[13px] text-tx3">No tools match this filter.</p>
         ) : (
           <ul className="divide-y divide-bd" aria-label="Tool catalog">
-            {shown.map((t) => (
-              <li key={t.name} className="flex min-w-0 items-center gap-3 px-4 py-2">
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate font-mono text-[13px] font-semibold">{t.name}</span>
-                    {t.recommended ? (
-                      <span className="text-[12px] text-ac" title="Recommended">
-                        ★
+            {byCategory(shown).flatMap(([category, items]) => [
+              <li key={`category:${category}`} className="vm-label bg-s2 px-4 py-1.5" data-testid="tool-category">
+                {category}
+              </li>,
+              ...items.map((t) => (
+                <li key={t.name} className="flex min-w-0 items-center gap-3 px-4 py-2">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-mono text-[13px] font-semibold">{t.name}</span>
+                      {t.recommended ? (
+                        <span className="text-[12px] text-ac" title="Recommended">
+                          ★
+                        </span>
+                      ) : null}
+                      {t.custom ? <Pill tone="blue">custom</Pill> : null}
+                      {t.login ? <Pill tone="tx3">login</Pill> : null}
+                    </span>
+                    {/* Phones wrap it (no hover to read a cut text, VM-732). */}
+                    <span className="text-[12px] text-tx3 max-md:line-clamp-3 md:truncate" title={t.description}>
+                      {t.description}
+                    </span>
+                    {t.cache_env.length ? (
+                      <span
+                        className="truncate font-mono text-[11px] text-tx3"
+                        title="Its downloads persist per project under /vibem/cache"
+                      >
+                        {`cache: ${t.cache_env.join(', ')}`}
                       </span>
                     ) : null}
-                    {t.custom ? <Pill tone="blue">custom</Pill> : null}
-                    {t.login ? <Pill tone="tx3">login</Pill> : null}
+                  </div>
+                  <Pill tone="tx3" mono>
+                    {t.source}
+                  </Pill>
+                  <span className="w-16 shrink-0 text-right font-mono text-[12px] text-tx2 max-md:hidden">
+                    {sizeLabel(t.size_mb)}
                   </span>
-                  <span className="truncate text-[12px] text-tx3" title={t.description}>
-                    {t.description}
-                  </span>
-                  {t.cache_env.length ? (
-                    <span
-                      className="truncate font-mono text-[11px] text-tx3"
-                      title="Its downloads persist per project under /vibem/cache"
-                    >
-                      {`cache: ${t.cache_env.join(', ')}`}
-                    </span>
+                  {t.custom ? (
+                    <Button kind="danger" label={`Remove ${t.name}`} onClick={() => remove.mutate(t.name)}>
+                      <Trash2 size={14} aria-hidden="true" />
+                    </Button>
                   ) : null}
-                </div>
-                <Pill tone="tx3" mono>
-                  {t.source}
-                </Pill>
-                <span className="w-16 shrink-0 text-right font-mono text-[12px] text-tx2 max-md:hidden">
-                  {sizeLabel(t.size_mb)}
-                </span>
-                {t.custom ? (
-                  <Button kind="danger" label={`Remove ${t.name}`} onClick={() => remove.mutate(t.name)}>
-                    <Trash2 size={14} aria-hidden="true" />
-                  </Button>
-                ) : null}
-                {t.source === 'image' ? (
-                  <span className="shrink-0 text-[11px] whitespace-nowrap text-tx3" title="Part of the run image">
-                    built in
-                  </span>
-                ) : (
-                  <Toggle label={`Preinstall ${t.name}`} on={on(t.name)} onChange={(next) => toggle(t.name, next)} />
-                )}
-              </li>
-            ))}
+                  {t.source === 'image' ? (
+                    <span className="shrink-0 text-[11px] whitespace-nowrap text-tx3" title="Part of the run image">
+                      built in
+                    </span>
+                  ) : (
+                    <Toggle label={`Preinstall ${t.name}`} on={on(t.name)} onChange={(next) => toggle(t.name, next)} />
+                  )}
+                </li>
+              )),
+            ])}
           </ul>
         )}
         {remove.error ? <p className="px-4 py-2 text-[12px] text-red">{errorMessage(remove.error)}</p> : null}
@@ -274,7 +313,11 @@ function InstalledOnNodes({
       )}
       <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
         Running sessions keep the version they started with · current + 2 older versions kept for rollback · exclusions
-        per node: <span className="font-mono">tools.exclude</span> (All keys).
+        per node:{' '}
+        <Link className="text-blue hover:underline" to="/settings?setting=tools.exclude">
+          <span className="font-mono">tools.exclude</span> (General › Advanced)
+        </Link>
+        .
       </p>
     </Card>
   );

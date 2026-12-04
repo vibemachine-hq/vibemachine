@@ -445,7 +445,9 @@ describe('global settings (task 326)', () => {
     expect(html).toMatch(/aria-checked="true"[^>]*>Public wildcard IP DNS/);
     expect(html).toContain('example: 713-8080.10-0-1-185.sslip.io');
     expect(html).toContain('Check DNS');
-    expect(html).toContain('now: 10-0-1-185.sslip.io (default)');
+    expect(html).toMatch(
+      /now: (<!-- -->)?<span class="font-mono text-tx2">10-0-1-185.sslip.io<\/span>(<!-- -->)? \(default\)/,
+    );
     expect(previewMode(null)).toBe('public');
     expect(previewMode('10-0-1-185.nip.io')).toBe('public');
     expect(previewMode('preview.home.lan')).toBe('own');

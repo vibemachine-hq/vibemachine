@@ -161,12 +161,12 @@ test('tools: run-image entries and package managers with their cache env (VM-90)
   await page.goto(`${base()}/settings?section=tools`);
   await settle(page);
   const catalog = page.getByRole('list', { name: 'Tool catalog' });
-  await page.getByRole('button', { name: 'image', exact: true }).click();
+  await page.getByRole('button', { name: 'Image', exact: true }).click();
   await expect(catalog.getByText('pnpm', { exact: true })).toBeVisible();
   await expect(catalog.getByText('built in').first()).toBeVisible();
   await expect(catalog.getByRole('switch', { name: 'Preinstall pnpm' })).toHaveCount(0);
   await check(page, w, info, 'tools-image');
-  await page.getByRole('button', { name: 'nix', exact: true }).click();
+  await page.getByRole('button', { name: 'Nix', exact: true }).click();
   const gradle = catalog.locator('li', { hasText: 'Gradle build tool' });
   await gradle.scrollIntoViewIfNeeded();
   await expect(gradle.getByText('cache: GRADLE_USER_HOME')).toBeVisible();
