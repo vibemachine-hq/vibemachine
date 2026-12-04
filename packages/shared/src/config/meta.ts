@@ -142,6 +142,8 @@ export type SettingControl =
   | { kind: 'provider'; allowNone?: boolean }
   | { kind: 'effort' }
   | { kind: 'node' }
+  /** A configured git provider by name (VM-732: `registry.provider`); `gitea` = Gitea providers only. */
+  | { kind: 'git_provider'; gitea?: boolean }
   | { kind: 'project'; /** A list of project slugs (VM-561: controllers.danger_repos). */ multiple?: boolean }
   /** An account name; `multiple` = an ordered list. */
   | { kind: 'account'; multiple?: boolean; /** What an empty list means (VM-503). */ empty?: string }
@@ -1009,7 +1011,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Registry: Gitea provider',
       description:
         'The git provider (a Gitea) whose Packages registry is used with kind gitea. Empty = the default provider.',
-      control: text,
+      control: { kind: 'git_provider', gitea: true },
       effect: 'next_run',
       nullLabel: 'default provider',
     },

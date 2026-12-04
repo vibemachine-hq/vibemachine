@@ -15,7 +15,6 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { NODE_IMAGES_KEY } from './NodeImagesCard.js';
-import { SecretSetting } from './NotificationsSettings.js';
 
 const KIND_HINT: Record<string, string> = {
   builtin:
@@ -29,8 +28,23 @@ const KIND_HINT: Record<string, string> = {
 const KEYS: Record<string, readonly string[]> = {
   builtin: ['registry.kind', 'registry.url', 'registry.namespace'],
   none: ['registry.kind'],
-  gitea: ['registry.kind', 'registry.provider', 'registry.namespace', 'registry.username'],
-  external: ['registry.kind', 'registry.url', 'registry.namespace', 'registry.username'],
+  // The tokens are setting rows like the others (VM-732), the same for both kinds; the pull token is global only.
+  gitea: [
+    'registry.kind',
+    'registry.provider',
+    'registry.namespace',
+    'registry.username',
+    'registry.secret',
+    'registry.pull_secret',
+  ],
+  external: [
+    'registry.kind',
+    'registry.url',
+    'registry.namespace',
+    'registry.username',
+    'registry.secret',
+    'registry.pull_secret',
+  ],
 };
 
 export const VERDICT: Record<RegistryTestResult['verdict'], { label: string; tone: Tone; note: string }> = {
@@ -95,10 +109,10 @@ export function RegistrySettings({
     staged?.kind === 'set' ? staged.value : staged?.kind === 'reset' ? stored?.overridden.at(-1)?.value : stored?.value,
   );
   const shown = (KEYS[kind] ?? KEYS.none!)
+    .filter((p) => layer === 'global' || p !== 'registry.pull_secret')
     .map((p) => rows.find((r) => r.path === p))
     .filter((r): r is ConfigRow => !!r);
   const dirty = [...editing.pending.keys()].some((p) => p.startsWith('registry.'));
-  const secretRow = rows.find((r) => r.path === 'registry.secret');
   const urlRow = rows.find((r) => r.path === 'registry.url');
   const stagedUrl = editing.pending.get('registry.url');
   const httpHost = httpRegistryHost(stagedUrl?.kind === 'set' ? stagedUrl.value : urlRow?.value);
@@ -122,7 +136,13 @@ export function RegistrySettings({
         onUndo={editing.undo}
         errors={editing.fieldErrors}
         saving={editing.saving}
-        hints={{ 'registry.kind': KIND_HINT[kind] }}
+        hints={{
+          'registry.kind': KIND_HINT[kind],
+          'registry.secret':
+            kind === 'gitea'
+              ? "Empty: the git provider's own token. A token with read:package and write:package is enough."
+              : 'For GHCR a token with write:packages; for Docker Hub an access token.',
+        }}
         inheritHref={inheritHref}
       />
       {kind === 'external' && httpHost ? (
@@ -143,51 +163,6 @@ export function RegistrySettings({
         </>
       ) : (
         <>
-          <div className="border-t border-bd px-4 py-2.5 text-[13px]">
-            <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2">
-              <span className="text-tx">Registry token</span>
-              <span className="font-mono text-[11px] text-tx3">registry.secret</span>
-              {secretRow && layer === 'project' && secretRow.source === 'project' ? (
-                <span className="text-[11px] text-blue">overridden here</span>
-              ) : null}
-            </div>
-            <div className="max-w-[370px] text-[12px] text-tx2">
-              <SecretSetting
-                rows={rows}
-                editing={editing}
-                path="registry.secret"
-                label={kind === 'gitea' ? 'Token with package read/write' : 'Password or token'}
-                placeholder="Paste the token (packages read/write)"
-              />
-            </div>
-            <p className="mt-1.5 max-w-[62ch] text-[12px] text-tx3">
-              {kind === 'gitea'
-                ? "Empty: the git provider's own token. A token with the scopes read:package and write:package is enough. "
-                : 'For GHCR a token with write:packages; for Docker Hub an access token. '}
-              Nodes get it only for a login, never inside a run.
-            </p>
-          </div>
-          {layer === 'global' ? (
-            <div className="border-t border-bd px-4 py-2.5 text-[13px]">
-              <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2">
-                <span className="text-tx">Pull token for joining machines</span>
-                <span className="font-mono text-[11px] text-tx3">registry.pull_secret</span>
-              </div>
-              <div className="max-w-[370px] text-[12px] text-tx2">
-                <SecretSetting
-                  rows={rows}
-                  editing={editing}
-                  path="registry.pull_secret"
-                  label="Read-only token"
-                  placeholder="Paste a read-only token (optional)"
-                />
-              </div>
-              <p className="mt-1.5 max-w-[62ch] text-[12px] text-tx3">
-                Machines that join pull the node image of their architecture with it; empty = an anonymous pull (public
-                packages). The token above never leaves the master for a join.
-              </p>
-            </div>
-          ) : null}
           <RegistryTest project={project} dirty={dirty} />
         </>
       )}

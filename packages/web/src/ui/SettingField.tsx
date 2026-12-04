@@ -36,6 +36,7 @@ import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLay
 import { DanglingRefs, useDangling } from './dangling.js';
 import { Pill } from './kit.js';
 import { useProjects } from './projects.js';
+import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 
 const FIELD =
@@ -182,6 +183,7 @@ const EMPTY_IS_NULL: ReadonlySet<SettingControl['kind']> = new Set([
   'chips',
   'cron',
   'node',
+  'git_provider',
   'project',
   'account',
 ]);
@@ -909,6 +911,34 @@ function NodePicker(props: {
   );
 }
 
+/** A configured git provider by name (VM-732); a name no provider has any more stays selectable as it is. */
+function GitProviderPicker(props: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+  gitea: boolean;
+  nullLabel: string;
+}) {
+  const providers = useGitProviders();
+  const current = typeof props.value === 'string' ? props.value : '';
+  const names = (providers.data ?? []).filter((g) => !props.gitea || g.kind === 'gitea').map((g) => g.name);
+  const options = ['', ...names, ...(current && !names.includes(current) ? [current] : [])];
+  return (
+    <SelectBox
+      value={current}
+      options={options}
+      labels={{
+        '': props.nullLabel,
+        ...(current && !names.includes(current) ? { [current]: `${current} (unknown)` } : {}),
+      }}
+      onChange={(v) => props.onChange(v || null)}
+      label={props.label}
+      disabled={props.disabled}
+    />
+  );
+}
+
 function ProjectPicker(props: {
   value: unknown;
   onChange: (v: unknown) => void;
@@ -1264,6 +1294,18 @@ export function SettingInput({
       break;
     case 'node':
       widget = <NodePicker value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'git_provider':
+      widget = (
+        <GitProviderPicker
+          value={value}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+          gitea={c.gitea === true}
+          nullLabel={nullLabel}
+        />
+      );
       break;
     case 'project':
       widget = (

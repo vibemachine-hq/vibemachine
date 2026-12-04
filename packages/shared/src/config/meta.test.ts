@@ -46,6 +46,7 @@ function allowed(schema: z.ZodType): SettingControlKind[] {
       'cron',
       'timezone',
       'node',
+      'git_provider',
       'project',
       'account',
     ];

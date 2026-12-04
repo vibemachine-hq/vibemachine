@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { GitProviderEntry } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
+import { GIT_PROVIDERS_KEY } from '../../ui/git.js';
 import { httpRegistryHost, RegistrySettings, VERDICT } from './RegistrySettings.js';
 
 const row = (path: string, value: unknown, source = 'default', overridden: ConfigRow['overridden'] = []): ConfigRow =>
@@ -37,9 +39,9 @@ function editing(pending: [string, PendingEdit][] = []): ConfigEditing {
   };
 }
 
-function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'global') {
+function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'global', client = new QueryClient()) {
   return renderToString(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <RegistrySettings rows={r} editing={e} layer={layer} />
       </MemoryRouter>
@@ -105,5 +107,27 @@ describe('Settings › Registry (task VM-206)', () => {
       render(rows('external'), editing([['registry.url', { kind: 'set', value: 'http://reg.example.com' }]])),
     ).toContain('registry-http-note');
     expect(VERDICT.insecure_registry.label).toBe('plain HTTP refused');
+  });
+
+  it('tokens are setting rows for gitea and external alike; the pull token is global only; provider is a pick list (VM-732)', () => {
+    for (const kind of ['gitea', 'external']) {
+      const html = render(rows(kind));
+      expect(html, kind).toContain('data-setting="registry.secret"');
+      expect(html, kind).toContain('data-setting="registry.pull_secret"');
+      expect(html, kind).not.toContain('Token with package read/write');
+      expect(html, kind).not.toContain('Password or token');
+    }
+    expect(render(rows('gitea'))).toContain('read:package and write:package');
+    expect(render(rows('external'))).toContain('For GHCR a token with write:packages');
+    expect(render(rows('gitea'), editing(), 'project')).not.toContain('data-setting="registry.pull_secret"');
+    const client = new QueryClient();
+    client.setQueryData(GIT_PROVIDERS_KEY, [
+      { name: 'home', kind: 'gitea' },
+      { name: 'gh', kind: 'none' },
+    ] as GitProviderEntry[]);
+    const html = render(rows('gitea'), editing(), 'global', client);
+    expect(html).toContain('<option value="home">home</option>');
+    expect(html).not.toContain('<option value="gh">');
+    expect(html).toContain('>default provider</option>');
   });
 });
