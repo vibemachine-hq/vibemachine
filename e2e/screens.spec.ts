@@ -7452,6 +7452,55 @@ test('memory cosmetics: decision tag not orange, kind chips wrap on phones, shor
   }
 });
 
+test('danger mode workspace keys are editable in Settings; the switches stay read-only (VM-561)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const save = async () => {
+    await expect(page.getByText('1 unsaved change')).toBeVisible();
+    await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+    await expect(page.getByText('1 unsaved change')).toHaveCount(0);
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/settings?setting=controllers.danger_repos`);
+    await settle(page);
+    const repos = page.locator('[data-setting="controllers.danger_repos"]');
+    await expect(repos).toBeInViewport();
+    await expect(repos.getByRole('link', { name: 'Danger zone' })).toHaveCount(0);
+    const chip = repos.getByRole('button', { name: 'shop', exact: true });
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+    for (const path of ['danger_companion_remote', 'danger_companion_credential', 'danger_companion_branch']) {
+      await expect(
+        page.locator(`[data-setting="controllers.${path}"]`).getByRole('link', { name: 'Danger zone' }),
+      ).toHaveCount(0);
+    }
+    // A danger switch stays read-only with its way to the Danger zone.
+    await expect(
+      page.locator('[data-setting="controllers.danger_mode"]').getByRole('link', { name: 'Danger zone' }),
+    ).toBeVisible();
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await save();
+    await check(page, w, info, `settings561-danger-repos-${theme}`);
+    mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+    await page
+      .locator('[data-setting^="controllers."]')
+      .first()
+      .locator('xpath=..')
+      .screenshot({ path: join(SHOTS, info.project.name, `settings561-controllers-${theme}.png`) });
+    const saved = await page.evaluate(
+      async () => (await (await fetch('/api/v1/config')).json()) as { controllers?: { danger_repos?: string[] } },
+    );
+    expect(JSON.stringify(saved)).toContain('"danger_repos":["shop"]');
+    // Back to the default (other screens use the seeded config).
+    await repos.getByRole('button', { name: 'Reset', exact: true }).click();
+    await save();
+    await expect(chip).toHaveAttribute('aria-pressed', 'false');
+  }
+});
+
 test('run page: the owner’s messages (run.input) show in the transcript (task 552)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop`);

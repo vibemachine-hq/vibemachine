@@ -142,7 +142,7 @@ export type SettingControl =
   | { kind: 'provider'; allowNone?: boolean }
   | { kind: 'effort' }
   | { kind: 'node' }
-  | { kind: 'project' }
+  | { kind: 'project'; /** A list of project slugs (VM-561: controllers.danger_repos). */ multiple?: boolean }
   /** An account name; `multiple` = an ordered list. */
   | { kind: 'account'; multiple?: boolean; /** What an empty list means (VM-503). */ empty?: string }
   | { kind: 'timezone' }
@@ -918,7 +918,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Projects whose repos the danger-mode session gets as read-write checkouts (under danger/<project>/ in its ' +
         'workspace). Their run branch is pushed like any run branch, never merged by itself.',
-      control: { kind: 'chips' },
+      control: { kind: 'project', multiple: true },
       risk: 'careful',
       effect: 'next_run',
     },

@@ -6,7 +6,8 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import type { ConfigRow } from './config.js';
+import { EDITABLE_CONTROLLER_KEYS, isReadOnly, type ConfigRow } from './config.js';
+import { PROJECTS_KEY } from './projects.js';
 import {
   describeCron,
   firstValue,
@@ -157,6 +158,41 @@ describe('SettingField', () => {
     const ro = field(row({ path: 'controllers.allow_approvals', value: false }));
     expect(ro).toContain('Danger zone');
     expect(ro).not.toContain('role="switch"');
+  });
+});
+
+describe('danger mode workspace keys (VM-561)', () => {
+  const rowOf = (path: string, value: unknown): ConfigRow => ({ path, value, source: 'default', overridden: [] });
+  const render = (r: ConfigRow) => {
+    const client = new QueryClient();
+    client.setQueryData(PROJECTS_KEY, [
+      { id: 'P1', slug: 'shop' },
+      { id: 'P2', slug: 'vibe-machine' },
+    ]);
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <StaticRouter location="/settings">
+          <ul>
+            <SettingField row={r} layer="global" edit={undefined} onEdit={() => undefined} onUndo={() => undefined} />
+          </ul>
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('the four workspace keys are editable; the danger switches stay read-only', () => {
+    for (const path of EDITABLE_CONTROLLER_KEYS) expect(isReadOnly(path), path).toBe(false);
+    expect(isReadOnly('controllers.danger_mode')).toBe(true);
+    expect(isReadOnly('controllers.allow_all')).toBe(true);
+    const repos = render(rowOf('controllers.danger_repos', ['vibe-machine']));
+    expect(repos).not.toContain('Danger zone');
+    // A project picker: one toggle chip per project, the chosen one pressed.
+    expect(repos).toMatch(/aria-pressed="false"[^>]*>shop</);
+    expect(repos).toMatch(/aria-pressed="true"[^>]*>vibe-machine</);
+    expect(render(rowOf('controllers.danger_companion_credential', null))).not.toContain('Danger zone');
+    expect(render(rowOf('controllers.danger_companion_remote', null))).not.toContain('Danger zone');
+    expect(render(rowOf('controllers.danger_companion_branch', 'main'))).not.toContain('Danger zone');
+    expect(render(rowOf('controllers.danger_mode', false))).toContain('Danger zone');
   });
 });
 

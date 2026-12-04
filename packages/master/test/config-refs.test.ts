@@ -80,6 +80,17 @@ describe('config references (task VM-124)', () => {
     ]);
   });
 
+  it('danger repos name projects: a known slug saves cleanly, an unknown one with a warning (VM-561)', async () => {
+    const ok = await call('PATCH', '/config', { controllers: { danger_repos: ['alpha'] } });
+    expect(ok.status).toBe(200);
+    expect(ok.body.warnings ?? []).toEqual([]);
+    const gone = await call('PATCH', '/config', { controllers: { danger_repos: ['alpha', 'ghost'] } });
+    expect(gone.status).toBe(200);
+    expect(gone.body.warnings).toEqual([
+      'controllers.danger_repos: unknown project ghost (saved; it works once that project exists)',
+    ]);
+  });
+
   it('GET /config/check lists dangling names of every layer', async () => {
     expect((await call('GET', '/config/check')).body).toEqual({ dangling: [] });
     // Stored before VM-124 (or by a history revert).

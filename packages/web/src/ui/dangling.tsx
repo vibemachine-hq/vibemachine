@@ -52,12 +52,26 @@ export function useDangling(path: string): readonly DanglingRef[] {
   return useContext(DanglingContext).get(path) ?? [];
 }
 
-const KIND_LABEL: Record<string, string> = { account: 'account', secret: 'secret', mcp: 'MCP server', skill: 'skill' };
+const KIND_LABEL: Record<string, string> = {
+  account: 'account',
+  secret: 'secret',
+  mcp: 'MCP server',
+  skill: 'skill',
+  project: 'project',
+};
 
 /** Where the missing thing is created (null = nowhere to send the owner). */
 export function fixHref(kind: string): string | null {
   return (
-    { account: '/accounts', secret: '/settings/secrets', mcp: '/settings/mcp', skill: '/settings/skills' }[kind] ?? null
+    (
+      {
+        account: '/accounts',
+        secret: '/settings/secrets',
+        mcp: '/settings/mcp',
+        skill: '/settings/skills',
+        project: '/projects',
+      } as Record<string, string>
+    )[kind] ?? null
   );
 }
 

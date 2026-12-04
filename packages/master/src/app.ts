@@ -1192,6 +1192,7 @@ export async function buildApp({
       mcp: () => new Set(db.repos.mcpCatalog.list().map((m) => m.name)),
       skill: (projectId) =>
         new Set((skillService?.list(projectId ? { project: projectId } : {}, null) ?? []).map((k) => k.name)),
+      project: () => new Set(db.repos.projects.list().map((p) => p.slug)),
     };
     configRefs = () => CONFIG_REFS.map((r) => ({ ...r, known: known[r.kind] }));
   }
