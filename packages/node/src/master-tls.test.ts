@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cachedCertNames, readProxyBase, sanNames, type ReadProxyBaseInput } from './master-tls.js';
+import { cachedCertNames, gitAtLeast, readProxyBase, sanNames, type ReadProxyBaseInput } from './master-tls.js';
 
 const CA = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
 
@@ -36,6 +36,38 @@ describe('git to the read proxy over TLS (task VM-580)', () => {
 
   it('restricted runs: vibem-master is the egress sidecar, on its master forward port', async () => {
     expect(await readProxyBase(input({ restricted: true }))).toEqual({ base: 'https://vibem-master:3100', tls: {} });
+  });
+
+  it('host-runtime runs: vibem-master pinned to the master address with curloptResolve when git >= 2.37 (VM-660)', async () => {
+    const host = (o: Partial<ReadProxyBaseInput> = {}) =>
+      readProxyBase(input({ host: true, gitVersion: () => Promise.resolve('2.47.3'), ...o }));
+    expect(await host()).toEqual({
+      base: 'https://vibem-master:3200',
+      tls: { resolve: 'vibem-master:3200:10.0.1.5' },
+    });
+    // The run shares the host's network: a loopback master works; the egress sidecar does not exist for host runs.
+    expect(await host({ masterUrl: 'https://127.0.0.1:3100/vibem/', restricted: true })).toEqual({
+      base: 'https://vibem-master:3100/vibem',
+      tls: { resolve: 'vibem-master:3100:127.0.0.1' },
+    });
+    expect((await host({ masterUrl: 'https://[::1]' })).tls).toEqual({ resolve: 'vibem-master:443:[::1]' });
+    // Too old or unknown git, an unresolvable master, a certificate without the name: plain, saying why.
+    const cases: [Partial<ReadProxyBaseInput>, RegExp][] = [
+      [{ gitVersion: () => Promise.resolve('2.36.9') }, /git on the host \(2\.36\.9\) is older than 2\.37/],
+      [{ gitVersion: () => Promise.resolve(null) }, /version unknown/],
+      [{ gitVersion: () => Promise.reject(new Error('ENOENT')) }, /version unknown/],
+      [{ resolve: () => Promise.resolve(null) }, /does not resolve/],
+      [{ certNames: () => Promise.resolve(['localhost']) }, /lacks vibem-master/],
+    ];
+    for (const [o, why] of cases) {
+      const res = await host(o);
+      expect(res).toMatchObject({ base: 'http://master.lan:3200' });
+      expect(res.plainBecause).toMatch(why);
+    }
+    expect(gitAtLeast('git version 2.37.0', [2, 37])).toBe(true);
+    expect(gitAtLeast('3.0', [2, 37])).toBe(true);
+    expect(gitAtLeast('2.9.5', [2, 37])).toBe(false);
+    expect(gitAtLeast(null, [2, 37])).toBe(false);
   });
 
   it('stays on the plain port of the same master where TLS cannot work, saying why', async () => {

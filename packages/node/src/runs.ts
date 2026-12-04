@@ -61,7 +61,7 @@ import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
 import { skillDelivery } from './skills.js';
-import { cachedCertNames, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
+import { cachedCertNames, localGitVersion, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, SshCredentials, WorkspaceRepo } from './workspace.js';
 
@@ -217,6 +217,8 @@ export interface RunExecutorOptions {
   masterCertNames?: () => Promise<string[]>;
   /** The node's address of a host name (the master's, for a `full` run's `/etc/hosts`); default: DNS. */
   resolveHost?: (host: string) => Promise<string | null>;
+  /** The host's git version for host-runtime runs (task VM-660: `http.curloptResolve` needs 2.37); default: `git --version`. */
+  hostGitVersion?: () => Promise<string | null>;
   /**
    * This node's ULID: run containers are labelled `vibem.node=<id>` and orphan reaping only touches those (several
    * nodes or masters may share one Docker daemon; task 232). Without it reaping touches every managed run container.
@@ -2089,6 +2091,7 @@ export class RunExecutor {
               host: entry.host === true,
               certNames: () => this.masterCertNames(),
               resolve: this.opts.resolveHost ?? resolveHost,
+              ...(entry.host ? { gitVersion: this.opts.hostGitVersion ?? localGitVersion } : {}),
             })
           : undefined;
       if (proxyBase?.plainBecause) this.opts.log?.(`run ${run.id}: ${proxyBase.plainBecause}`);
@@ -2103,6 +2106,7 @@ export class RunExecutor {
         asRoot: run.as_root,
         ...(readProxy ? { readProxy } : {}),
         ...(readProxy && proxyBase?.tls ? { readProxyCaFile: RUN_MASTER_CA_PATH } : {}),
+        ...(readProxy && proxyBase?.tls?.resolve ? { readProxyResolve: proxyBase.tls.resolve } : {}),
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),

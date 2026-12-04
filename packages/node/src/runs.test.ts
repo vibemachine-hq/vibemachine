@@ -376,6 +376,39 @@ describe('RunExecutor', () => {
     expect(old.input.readProxyCaFile).toBeUndefined();
     expect(old.spec.extraHosts).toBeUndefined();
     expect(logs.join('\n')).toMatch(/plain HTTP: the master's certificate lacks vibem-master/);
+    // Host-runtime runs (VM-660): no /etc/hosts of their own; git pins the name with curloptResolve (git >= 2.37).
+    names = ['localhost', 'vibem-master'];
+    let gitVersion: string | null = '2.47.3';
+    const host = new FakeRuntime();
+    const hx = new RunExecutor(
+      executorOptions({
+        masterUrl: 'https://master.lan:3100',
+        masterCa: ca,
+        masterCertNames: () => Promise.resolve(names),
+        resolveHost: (h) => Promise.resolve(h === 'master.lan' ? '10.0.1.5' : null),
+        hostGitVersion: () => Promise.resolve(gitVersion),
+        hostRuntime: host,
+        log: (m) => logs.push(m),
+      }),
+    );
+    hx.attach(proxySecrets);
+    const goHost = async (id: string) => {
+      const n = host.started.length;
+      host.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+      await hx.start(run({ id, runtime: 'host', account: { id: 'codex-pi', node_login: true } }));
+      await until(() => host.started.length === n + 1);
+      return { input: prepared.at(-1)!, spec: host.started.at(-1)! };
+    };
+    const onHost = await goHost('01M8A0000000000000000RUNH1');
+    expect(onHost.input.readProxy).toBe('https://vibem-master:3100/git-proxy');
+    expect(onHost.input.readProxyCaFile).toBe(RUN_MASTER_CA_PATH);
+    expect(onHost.input.readProxyResolve).toBe('vibem-master:3100:10.0.1.5');
+    expect(onHost.spec.files?.[RUN_MASTER_CA_PATH]).toBe(ca);
+    gitVersion = '2.30.2';
+    const oldGit = await goHost('01M8A0000000000000000RUNH2');
+    expect(oldGit.input.readProxy).toBe('http://master.lan:3100/git-proxy');
+    expect(oldGit.input.readProxyResolve).toBeUndefined();
+    expect(logs.join('\n')).toMatch(/plain HTTP: git on the host \(2\.30\.2\) is older than 2\.37/);
   });
 
   it('MCP servers (task 292): claude gets --mcp-config with a reference-only file, resolved env in secrets', async () => {
