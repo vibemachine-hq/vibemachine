@@ -3097,7 +3097,9 @@ test("node history: the agent's heap and working set over 24 h (VM-687)", async 
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/resources`);
-  const heap = page.getByRole('img', { name: /^Agent heap use, 24h: latest \d+% · \d+ MB of 576 MB · RSS \d+ MB$/ });
+  const heap = page.getByRole('img', {
+    name: /^Agent heap use, 24h: latest \d+% · \d+ MB of 576 MB · \d+ MB live · RSS \d+ MB$/,
+  });
   const mem = page.getByRole('img', {
     name: /^Agent memory use, 24h: latest \d+% · \d+ MB \+ \d+ MB cache of 768 MB$/,
   });
@@ -3105,7 +3107,10 @@ test("node history: the agent's heap and working set over 24 h (VM-687)", async 
   await expect(mem).toBeVisible();
   // The 20-minute offline gap breaks these lines too.
   expect(await heap.locator('path').count()).toBeGreaterThan(1);
-  await expect(page.getByTestId('history-heap')).toHaveText(/^\d+% · \d+ MB of 576 MB · RSS \d+ MB$/);
+  // The live heap after the last major GC is a second, dashed line with a legend (VM-726), broken by the gap as well.
+  await expect(page.getByTestId('history-heap-legend')).toHaveText(/in use.*live/);
+  expect(await heap.getByTestId('history-heap-live').count()).toBeGreaterThan(1);
+  await expect(page.getByTestId('history-heap')).toHaveText(/^\d+% · \d+ MB of 576 MB · \d+ MB live · RSS \d+ MB$/);
   await expect(page.getByTestId('history-agent')).toBeVisible();
   // Hover shows the bucket's values; the value line stays inside the card on a phone.
   await mem.scrollIntoViewIfNeeded();

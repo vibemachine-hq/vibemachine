@@ -70,6 +70,7 @@ describe('NodeResourceHistory', () => {
       agent_heap_used_mb: null,
       agent_heap_max_mb: null,
       agent_heap_limit_mb: null,
+      agent_heap_live_mb: null,
       agent_used_mb: null,
       agent_used_max_mb: null,
       agent_file_mb: null,
@@ -83,6 +84,27 @@ describe('NodeResourceHistory', () => {
       ['2026-12-02T10:00:00.000Z', 4, 27.5, 50],
       ['2026-12-02T10:15:00.000Z', 1, 80, 80],
     ]);
+  });
+
+  it('stores the live heap after the last major GC beside the heap in use (VM-726)', () => {
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const mem = (heap: number, live?: number) => ({
+      agent_memory: {
+        rss_mb: 200,
+        heap_used_mb: heap,
+        heap_limit_mb: 387,
+        ...(live !== undefined ? { heap_live_mb: live } : {}),
+        used_mb: 250,
+        peak_mb: 300,
+        limit_mb: 512,
+      },
+    });
+    history.record(node.id, hb(T0 + 5_000, 10, mem(320, 90)));
+    history.record(node.id, hb(T0 + 15_000, 10, mem(150, 110)));
+    // Before the agent's first major GC: no live heap, the average is not diluted.
+    history.record(node.id, hb(T0 + 25_000, 10, mem(200)));
+    const [s] = history.list(node.id, { since: new Date(T0).toISOString(), by: '1m' }).samples;
+    expect(s).toMatchObject({ agent_heap_used_mb: 670 / 3, agent_heap_live_mb: 100 });
   });
 
   it("folds the agent's own memory: RSS, heap, working set and file cache, limits as last reported (VM-687)", () => {
@@ -113,6 +135,7 @@ describe('NodeResourceHistory', () => {
       agent_heap_used_mb: 240,
       agent_heap_max_mb: 280,
       agent_heap_limit_mb: 412,
+      agent_heap_live_mb: null,
       agent_used_mb: 290,
       agent_used_max_mb: 300,
       agent_file_mb: 390,
@@ -126,6 +149,7 @@ describe('NodeResourceHistory', () => {
     expect(d).toMatchObject({
       agent_rss_mb: 90,
       agent_heap_used_mb: null,
+      agent_heap_live_mb: null,
       agent_heap_limit_mb: null,
       agent_used_mb: 120,
       agent_file_mb: null,

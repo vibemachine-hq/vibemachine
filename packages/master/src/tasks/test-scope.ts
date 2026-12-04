@@ -80,6 +80,24 @@ function mergeNamesRun(task: Pick<Task, 'title' | 'description'>, run: Pick<Run,
 }
 
 /**
+ * A cancelled merge task replaced by another (VM-661): every run whose branch it names has another merge task naming
+ * that branch in review/verified/done (e.g. it was cancelled as a duplicate of one that merged the branch). As a
+ * dependency it then counts as satisfied — the branch is merged — instead of blocking the run's review tasks forever.
+ */
+export function supersededMerge(repos: Pick<Repositories, 'runs' | 'tasks'>, dep: Task | undefined): boolean {
+  if (!dep || dep.type !== 'merge' || !MERGE_DROPPED.has(dep.status)) return false;
+  const runIds = runsNamedByMerge(dep);
+  if (runIds.length === 0) return false;
+  const merges = repos.tasks
+    .list(dep.project_id)
+    .filter((t) => t.type === 'merge' && t.id !== dep.id && MERGE_DONE.has(t.status));
+  return runIds.every((id) => {
+    const run = repos.runs.get(id);
+    return merges.some((m) => (run ? mergeNamesRun(m, run) : runsNamedByMerge(m).includes(id)));
+  });
+}
+
+/**
  * Review tasks whose work is not on the merge branch yet (VM-529), with why — no test run is offered them (`next`,
  * the run's own tasks, the review queue in its prompt). By the newest non-test run that worked on the task:
  * - still active (queued … idle): its branch is merged when it ends;

@@ -157,6 +157,8 @@ db.transaction(() => {
     agent_rss_mb: 300 + 40 * wave(ms),
     agent_heap_used_mb: 180 + 60 * ((ms / 3_600_000) % 1) + 20 * jitter(ms),
     agent_heap_limit_mb: 576,
+    // What the last major GC left (task VM-726): flat with a slow creep, under the sawtooth.
+    agent_heap_live_mb: 140 + 10 * jitter(ms) - ago / 8_640_000,
     agent_used_mb: 280 + 50 * wave(ms),
     agent_file_mb: 360 + 30 * jitter(ms),
     agent_limit_mb: 768,

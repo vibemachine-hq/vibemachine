@@ -11,6 +11,8 @@ import {
   HOST_HOME,
   HostRuntime,
   envFileLine,
+  literalCommand,
+  parseSystemdVersion,
   hostUnitArgs,
   hostUnitName,
   sudoersDropIn,
@@ -129,7 +131,11 @@ describe('hostUnitArgs', () => {
 });
 
 /** A fake systemd: runs `/bin/sh -c WRAPPER vibem-run argv…` locally with the -E env; systemctl from `show`. */
-function fakeSystemd(show: (unit: string) => Record<string, string> = () => ({ LoadState: 'loaded' })) {
+function fakeSystemd(
+  show: (unit: string) => Record<string, string> = () => ({ LoadState: 'loaded' }),
+  /** `systemctl --version` output; below 254 the command line is unescaped (`$$` -> `$`) as systemd does (VM-714). */
+  version = '',
+) {
   const calls: string[][] = [];
   const spawned: string[][] = [];
   const commands: HostCommands = {
@@ -147,10 +153,13 @@ function fakeSystemd(show: (unit: string) => Record<string, string> = () => ({ L
           env[kv.slice(0, kv.indexOf('='))] = kv.slice(kv.indexOf('=') + 1);
         }
       }
-      return spawn(argv[at + 1]!, argv.slice(at + 2), { stdio: 'pipe', env, cwd: tmpdir() });
+      const old = (parseSystemdVersion(version) ?? 999) < 254;
+      const cmd = argv.slice(at + 1).map((a) => (old ? a.replaceAll('$$', '$') : a));
+      return spawn(cmd[0]!, cmd.slice(1), { stdio: 'pipe', env, cwd: tmpdir() });
     },
     async run(argv) {
       calls.push([...argv]);
+      if (argv[1] === '--version') return { code: 0, stdout: version, stderr: '' };
       if (argv[1] === 'show') {
         const unit = argv[2]!.replace(/\.service$/, '');
         const s = { MainPID: '4242', ActiveState: 'active', ...show(unit) };
@@ -219,6 +228,41 @@ describe('HostRuntime', () => {
     expect(existsSync(envFile)).toBe(false);
     expect(await readdir(join(dir, 'units'))).toEqual([]);
     expect(fake.calls).toContainEqual(['systemctl', 'reset-failed', `${h.id}.service`]);
+  });
+
+  it('systemd < 254 (VM-714): no --expand-environment, every $ of the command line escaped as $$', async () => {
+    const fake = fakeSystemd(() => ({ LoadState: 'loaded' }), 'systemd 252 (252.39-1~deb12u2)\n+PAM +AUDIT');
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, startTimeoutMs: 100 });
+    const h = await rt.start({
+      ...base,
+      argv: ['sh', '-c', 'echo "hi $GREETING ${GREETING} 100%"'],
+      env: { GREETING: 'x' },
+    });
+    const argv = fake.spawned[0]!;
+    expect(argv).not.toContain('--expand-environment=no');
+    const cmd = argv.slice(argv.indexOf('--') + 1);
+    expect(cmd.at(-1)).toBe('echo "hi $$GREETING $${GREETING} 100%"');
+    // No single `$` is left anywhere in the command line (the wrapper included).
+    expect(cmd.join(' ').replaceAll('$$', '')).not.toContain('$');
+    expect(await collect(h)).toContain('hi x x 100%');
+    // The version is read once per runtime.
+    const second = await rt.start({ ...base, runId: '01run0000000000000000000ac', argv: ['true'] });
+    await collect(second);
+    expect(fake.calls.filter((c) => c[1] === '--version')).toHaveLength(1);
+  });
+
+  it('literalCommand and parseSystemdVersion (VM-714)', () => {
+    expect(parseSystemdVersion('systemd 257 (257.9-1~deb13u1)\n+PAM')).toBe(257);
+    expect(parseSystemdVersion('')).toBeNull();
+    expect(literalCommand(['sh', '-c', 'a $X ${Y} $$'], 254)).toEqual({
+      flags: ['--expand-environment=no'],
+      argv: ['sh', '-c', 'a $X ${Y} $$'],
+    });
+    expect(literalCommand(['sh', '-c', 'a $X'], null).flags).toEqual(['--expand-environment=no']);
+    expect(literalCommand(['sh', '-c', 'a $X ${Y} $$ 5%'], 249)).toEqual({
+      flags: [],
+      argv: ['sh', '-c', 'a $$X $${Y} $$$$ 5%'],
+    });
   });
 
   it('the secrets file outlives a loaded-but-inactive unit and goes once the unit is active (task 466)', async () => {

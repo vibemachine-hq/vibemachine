@@ -117,6 +117,29 @@ export function sudoersDropIn(runId: string, user: string): string {
   );
 }
 
+/** The first systemd with `systemd-run --expand-environment=` (VM-714). */
+export const EXPAND_ENVIRONMENT_SINCE = 254;
+
+/** The version in `systemctl --version` output (`systemd 252 (252.39-1~deb12u2)`), or null. */
+export function parseSystemdVersion(out: string): number | null {
+  const m = /^systemd (\d+)/m.exec(out);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * The command line systemd runs literally (VM-714): systemd expands `${VAR}` and whole-word `$VAR` in it — the
+ * wrapper's shell variables and any `$` in a prompt (task 466). From systemd 254 `--expand-environment=no` turns that
+ * off; older ones (Debian 12: 252, Ubuntu 22.04: 249) reject the option, so every `$` is escaped as `$$` instead.
+ * `%` needs nothing: transient units get no specifier expansion in their command line (checked on systemd 252).
+ * Unknown version: the option (a current systemd).
+ */
+export function literalCommand(argv: string[], systemd: number | null): { flags: string[]; argv: string[] } {
+  if (systemd !== null && systemd < EXPAND_ENVIRONMENT_SINCE) {
+    return { flags: [], argv: argv.map((a) => a.replaceAll('$', '$$$$')) };
+  }
+  return { flags: ['--expand-environment=no'], argv };
+}
+
 /** Wrapper that runs the command as a foreground child and reports OOM kills of the unit's cgroup (see the header). */
 export const HOST_WRAPPER = [
   'cg=$(sed -n "s/^0:://p" /proc/self/cgroup 2>/dev/null)',
@@ -284,6 +307,17 @@ export class HostRuntime implements Runtime {
     return join(this.opts.stateDir, 'volumes', name.replace(/[^A-Za-z0-9_.-]/g, '_'));
   }
 
+  private systemd?: Promise<number | null>;
+
+  /** The host's systemd version (once; null when `systemctl --version` says nothing usable). */
+  private systemdVersion(): Promise<number | null> {
+    this.systemd ??= this.systemctl('--version').then(
+      (r) => parseSystemdVersion(r.stdout),
+      () => null,
+    );
+    return this.systemd;
+  }
+
   private async systemctl(...args: string[]): Promise<HostCommandResult> {
     return this.cmd.run(['systemctl', ...args]);
   }
@@ -383,6 +417,10 @@ export class HostRuntime implements Runtime {
       labels: { [VIBEM_LABELS.managed]: 'true', [VIBEM_LABELS.kind]: 'run', ...spec.labels },
     };
     await writeFile(join(this.unitsDir(), `${unit}.json`), JSON.stringify(state));
+    const command = literalCommand(
+      ['/bin/sh', '-c', HOST_WRAPPER, 'vibem-run', ...spec.argv],
+      await this.systemdVersion(),
+    );
     const argv = [
       'systemd-run',
       '--unit',
@@ -391,16 +429,11 @@ export class HostRuntime implements Runtime {
       '--wait',
       '--pipe',
       '--quiet',
-      // The command line is passed literally: systemd would otherwise expand `${VAR}`/`$VAR` (and `%` specifiers)
-      // in it — the wrapper's shell variables and any `$` in a prompt (found on the Pi, task 466).
-      '--expand-environment=no',
+      // The command line is passed literally (task 466, VM-714): see literalCommand.
+      ...command.flags,
       ...props,
       '--',
-      '/bin/sh',
-      '-c',
-      HOST_WRAPPER,
-      'vibem-run',
-      ...spec.argv,
+      ...command.argv,
     ];
     const child = this.cmd.spawn(argv);
     const lines = new PassThrough();

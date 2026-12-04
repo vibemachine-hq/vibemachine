@@ -13,6 +13,7 @@ import { getHeapStatistics } from 'node:v8';
 import type { DiscoveredDevice, NodeHeartbeat, NodeSystemInfo } from '@vibem/shared';
 import type { DiskReport } from './disk.js';
 import type { GpuUsageReport } from './gpu-usage.js';
+import { heapLiveBytes } from './heap-live.js';
 
 const MB = 1024 * 1024;
 
@@ -42,6 +43,11 @@ export interface MetricsProbe {
   rss?(): number;
   /** The agent's V8 heap in bytes (default `v8.getHeapStatistics()`; task VM-592). */
   heap?(): { used: number; limit: number };
+  /**
+   * The V8 heap in use after the last major GC, bytes (task VM-726; default the process-wide `gc` observer of
+   * `heap-live.ts`, none when `heap` is faked); undefined before the first major GC.
+   */
+  heapLive?(): number | undefined;
   /**
    * The container size in MB the entrypoint sized the heap for (task VM-686; default `VIBEM_HEAP_SIZED_FOR_MB`),
    * undefined when the heap was not sized from the container limit.
@@ -231,6 +237,8 @@ export class MetricsCollector {
     const rss = this.probe.rss ? this.probe.rss() : process.memoryUsage().rss;
     // The V8 heap has a limit of its own (VM-592: the agent died of a heap OOM far below its container limit).
     const heap = this.probe.heap ? this.probe.heap() : v8Heap();
+    // Garbage excluded (VM-726): what is left after the last major GC.
+    const live = this.probe.heapLive ? this.probe.heapLive() : this.probe.heap ? undefined : heapLiveBytes();
     const num = async (file: string): Promise<number | null> => {
       try {
         const raw = (await this.probe.readFile(`${CGROUP}/${file}`)).trim();
@@ -251,6 +259,7 @@ export class MetricsCollector {
       rss_mb: Math.round(rss / MB),
       heap_used_mb: Math.round(heap.used / MB),
       heap_limit_mb: Math.round(heap.limit / MB),
+      ...(live !== undefined ? { heap_live_mb: Math.round(live / MB) } : {}),
       ...(sizedFor !== undefined ? { heap_sized_for_mb: sizedFor } : {}),
       used_mb: mb(unreclaimableBytes(current, stat)),
       file_mb: mb(fileCacheBytes(stat)),

@@ -5,6 +5,8 @@
  * Task VM-687: two more charts on the same scale for the node agent's own memory (the master's process and container
  * too for the in-process node) — the V8 heap of its limit (with RSS) and the cgroup working set of the container limit
  * (with the file cache the kernel may drop); shown once a bucket carries them (absent from older nodes).
+ * Task VM-726: the heap chart has a second line, the live heap after the last major GC (garbage excluded): a leak
+ * shows as that line rising, while the heap in use swings with every GC.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Node, NodeHistory, NodeHistorySample } from '@vibem/shared';
@@ -40,7 +42,7 @@ function mb(v: number | null): string {
   return v >= 10 * 1024 ? `${Math.round(v / 1024)} GB` : `${(v / 1024).toFixed(1)} GB`;
 }
 
-export type HistoryMetric = 'cpu' | 'memory' | 'disk' | 'heap' | 'agent';
+export type HistoryMetric = 'cpu' | 'memory' | 'disk' | 'heap' | 'heapLive' | 'agent';
 
 /**
  * A bucket's value of `metric` in % (memory and disk: used of total; heap: V8 heap used of its limit; agent: cgroup
@@ -52,6 +54,7 @@ export function metricPct(s: NodeHistorySample, metric: HistoryMetric): number |
   if (metric === 'cpu') return s.cpu_pct === null ? null : Math.max(0, Math.min(100, s.cpu_pct));
   if (metric === 'memory') return share(s.memory_used_mb, s.memory_total_mb);
   if (metric === 'heap') return share(s.agent_heap_used_mb, s.agent_heap_limit_mb);
+  if (metric === 'heapLive') return share(s.agent_heap_live_mb, s.agent_heap_limit_mb);
   if (metric === 'agent') return share(s.agent_used_mb, s.agent_limit_mb);
   return share(s.disk_used_mb, s.disk_total_mb);
 }
@@ -79,7 +82,8 @@ export function agentText(s: NodeHistorySample, metric: 'heap' | 'agent'): strin
   if (metric === 'heap') {
     const rss = s.agent_rss_mb != null ? ` · RSS ${mb(s.agent_rss_mb)}` : '';
     const of = s.agent_heap_limit_mb != null ? ` of ${mb(s.agent_heap_limit_mb)}` : '';
-    return `${share}${mb(s.agent_heap_used_mb ?? null)}${of}${rss}`;
+    const live = s.agent_heap_live_mb != null ? ` · ${mb(s.agent_heap_live_mb)} live` : '';
+    return `${share}${mb(s.agent_heap_used_mb ?? null)}${of}${live}${rss}`;
   }
   const cache = s.agent_file_mb != null ? ` + ${mb(s.agent_file_mb)} cache` : '';
   const of = s.agent_limit_mb != null ? ` of ${mb(s.agent_limit_mb)}` : ' · no limit';
@@ -245,13 +249,34 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
               .reverse()
               .find((s) => (agent ? hasAgentValue(s, agent) : metricPct(s, m.key) !== null));
             const paths = historyPaths(h.samples, m.key, from, to, step, W, H);
+            // The heap chart's second line (VM-726): the live heap after the last major GC.
+            const livePaths = m.key === 'heap' ? historyPaths(h.samples, 'heapLive', from, to, step, W, H) : [];
             const value = shown ?? latest;
             return (
               <section key={m.key} aria-label={`${m.label} history`} className="flex min-w-0 flex-col gap-1">
                 {/* The value moves under the label when both do not fit (the agent's lines on a phone). */}
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
-                  <span className="shrink-0 font-medium text-tx">{m.label}</span>
-                  <span className="min-w-0 truncate font-mono text-tx2" data-testid={`history-${m.key}`}>
+                  <span className="flex shrink-0 items-baseline gap-2">
+                    <span className="font-medium text-tx">{m.label}</span>
+                    {livePaths.length > 0 && (
+                      // Which line is which (VM-726): solid = in use, dashed = live after the last major GC.
+                      <span className="text-[11px] text-tx3" data-testid="history-heap-legend">
+                        <span aria-hidden="true" style={{ color: 'var(--blue)' }}>
+                          ━
+                        </span>{' '}
+                        in use{' '}
+                        <span aria-hidden="true" style={{ color: 'var(--teal)' }}>
+                          ┅
+                        </span>{' '}
+                        live
+                      </span>
+                    )}
+                  </span>
+                  {/* The agent's values wrap rather than lose their end on a phone (VM-726: `… MB live · RSS …`). */}
+                  <span
+                    className={`min-w-0 font-mono text-tx2 ${agent ? 'break-words' : 'truncate'}`}
+                    data-testid={`history-${m.key}`}
+                  >
                     {value ? text(value) : '–'}
                   </span>
                 </div>
@@ -281,6 +306,20 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
                         fill="none"
                         stroke="var(--blue)"
                         strokeWidth={2}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
+                    {livePaths.map((d, i) => (
+                      <path
+                        key={`live-${i}`}
+                        d={d}
+                        data-testid="history-heap-live"
+                        fill="none"
+                        stroke="var(--teal)"
+                        strokeWidth={2}
+                        strokeDasharray="4 3"
                         strokeLinejoin="round"
                         strokeLinecap="round"
                         vectorEffect="non-scaling-stroke"

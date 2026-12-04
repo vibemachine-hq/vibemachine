@@ -36,19 +36,36 @@ export const AGENT_MEMORY_WARN = 0.8;
 /**
  * The node agent's memory against its limit; null without a limit (unlimited, old node, no cgroup v2). The worse of
  * its container (`used_mb` of `limit_mb`: the kernel kills it at the limit) and its V8 heap (`heap_used_mb` of
- * `heap_limit_mb`, task VM-592: the agent aborts with "JavaScript heap out of memory" at the heap limit).
+ * `heap_limit_mb`, task VM-592: the agent aborts with "JavaScript heap out of memory" at the heap limit). The heap is
+ * the live heap after the last major GC when the node reports it (`heap_live_mb`, task VM-726, `live`): garbage the
+ * next GC drops is no warning.
  */
 export function agentMemoryShare(
-  m: { used_mb: number | null; limit_mb: number | null; heap_used_mb?: number; heap_limit_mb?: number } | undefined,
-): { used: number; limit: number; share: number; kind: 'container' | 'heap' } | null {
+  m:
+    | {
+        used_mb: number | null;
+        limit_mb: number | null;
+        heap_used_mb?: number;
+        heap_limit_mb?: number;
+        heap_live_mb?: number;
+      }
+    | undefined,
+): { used: number; limit: number; share: number; kind: 'container' | 'heap'; live?: true } | null {
   if (!m) return null;
   const container =
     m.used_mb !== null && m.limit_mb !== null && m.limit_mb > 0
       ? { used: m.used_mb, limit: m.limit_mb, share: m.used_mb / m.limit_mb, kind: 'container' as const }
       : null;
+  const heapUsed = m.heap_live_mb ?? m.heap_used_mb;
   const heap =
-    m.heap_used_mb !== undefined && m.heap_limit_mb !== undefined && m.heap_limit_mb > 0
-      ? { used: m.heap_used_mb, limit: m.heap_limit_mb, share: m.heap_used_mb / m.heap_limit_mb, kind: 'heap' as const }
+    heapUsed !== undefined && m.heap_limit_mb !== undefined && m.heap_limit_mb > 0
+      ? {
+          used: heapUsed,
+          limit: m.heap_limit_mb,
+          share: heapUsed / m.heap_limit_mb,
+          kind: 'heap' as const,
+          ...(m.heap_live_mb !== undefined ? { live: true as const } : {}),
+        }
       : null;
   if (!container || !heap) return container ?? heap;
   return heap.share > container.share ? heap : container;
@@ -57,12 +74,16 @@ export function agentMemoryShare(
 type AgentMemory = NonNullable<NodeHeartbeat['agent_memory']>;
 
 /**
- * The process's own memory, shown next to the container's (task VM-600): `RSS 210 MB · heap 120 of 384 MB`.
+ * The process's own memory, shown next to the container's (task VM-600): `RSS 210 MB · heap 120 of 384 MB`, with the
+ * live heap after the last major GC when known (task VM-726): `… · heap 120 of 384 MB, 80 MB live`.
  */
-export function agentProcessText(m: Pick<AgentMemory, 'rss_mb' | 'heap_used_mb' | 'heap_limit_mb'>): string {
+export function agentProcessText(
+  m: Pick<AgentMemory, 'rss_mb' | 'heap_used_mb' | 'heap_limit_mb' | 'heap_live_mb'>,
+): string {
+  const live = m.heap_live_mb !== undefined ? `, ${m.heap_live_mb} MB live` : '';
   const heap =
     m.heap_used_mb !== undefined && m.heap_limit_mb !== undefined
-      ? ` · heap ${m.heap_used_mb} of ${m.heap_limit_mb} MB`
+      ? ` · heap ${m.heap_used_mb} of ${m.heap_limit_mb} MB${live}`
       : '';
   return `RSS ${m.rss_mb} MB${heap}`;
 }
@@ -73,15 +94,17 @@ export function agentProcessText(m: Pick<AgentMemory, 'rss_mb' | 'heap_used_mb' 
  * node agent, their children — and the knob is the master container's `VIBEM_MEM_LIMIT`, not `VIBEM_NODE_MEM_LIMIT`.
  */
 export function agentMemoryMessage(
-  mem: { used: number; limit: number; kind: 'container' | 'heap' },
-  m?: Pick<AgentMemory, 'rss_mb' | 'heap_used_mb' | 'heap_limit_mb' | 'with_master'>,
+  mem: { used: number; limit: number; kind: 'container' | 'heap'; live?: true },
+  m?: Pick<AgentMemory, 'rss_mb' | 'heap_used_mb' | 'heap_limit_mb' | 'heap_live_mb' | 'with_master'>,
 ): string {
   const own = m ? agentProcessText(m) : null;
+  // The live heap (VM-726): what is left after garbage collection, not garbage waiting for it.
+  const held = `${mem.used} MB${mem.live ? ' after garbage collection' : ''}`;
   if (m?.with_master) {
     const proc = own ? ` (VibeMachine process: ${own})` : '';
     return mem.kind === 'heap'
       ? `The VibeMachine process — the master and its in-process node agent (VIBEM_ROLE=master+node) — holds ` +
-          `${mem.used} MB of its ${mem.limit} MB JavaScript heap limit${own ? ` (${own})` : ''}: at the limit it ` +
+          `${held} of its ${mem.limit} MB JavaScript heap limit${own ? ` (${own})` : ''}: at the limit it ` +
           'aborts ("JavaScript heap out of memory"), the master restarts and every run on this node is lost. The heap ' +
           "limit follows the master container's memory limit: raise that (VIBEM_MEM_LIMIT in the master's compose " +
           'file) and recreate the master when no runs are active. A heap that keeps growing over hours is a leak: ' +
@@ -93,7 +116,7 @@ export function agentMemoryMessage(
   }
   const proc = own ? ` (its process: ${own})` : '';
   return mem.kind === 'heap'
-    ? `The node agent's JavaScript heap holds ${mem.used} MB of its ${mem.limit} MB heap limit${own ? ` (${own})` : ''}: ` +
+    ? `The node agent's JavaScript heap holds ${held} of its ${mem.limit} MB heap limit${own ? ` (${own})` : ''}: ` +
         'at the limit the agent aborts ("JavaScript heap out of memory") and every run on the node is lost. The heap ' +
         "limit follows the node container's memory limit: raise that (VIBEM_NODE_MEM_LIMIT, the install script and " +
         'compose file; see INSTALL-NODE.md) and restart the node when no runs are active. A heap that keeps growing ' +

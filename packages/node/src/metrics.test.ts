@@ -93,6 +93,7 @@ describe('MetricsCollector (task 31)', () => {
         ...probe,
         rss: () => 90 * 1024 * 1024,
         heap: () => ({ used: 60 * 1024 * 1024, limit: 163 * 1024 * 1024 }),
+        heapLive: () => 41 * 1024 * 1024,
       },
       home: '/home/n',
       dataAccountsDir: '/data/accounts',
@@ -123,6 +124,8 @@ describe('MetricsCollector (task 31)', () => {
         // The V8 heap against its own limit (VM-592).
         heap_used_mb: 60,
         heap_limit_mb: 163,
+        // Left after the last major GC (VM-726).
+        heap_live_mb: 41,
       },
     });
   });

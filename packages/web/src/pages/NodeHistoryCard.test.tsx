@@ -31,6 +31,7 @@ const sample = (at: number, over: Partial<NodeHistorySample> = {}): NodeHistoryS
   agent_heap_used_mb: 240,
   agent_heap_max_mb: 260,
   agent_heap_limit_mb: 384,
+  agent_heap_live_mb: null,
   agent_used_mb: 300,
   agent_used_max_mb: 310,
   agent_file_mb: 390,
@@ -58,6 +59,16 @@ describe('NodeHistoryCard helpers', () => {
     expect(metricText(s, 'memory')).toBe('25% · 2.0 GB of 8.0 GB');
     expect(metricText(s, 'disk')).toBe('60% · 59 GB of 98 GB');
     expect(metricText(sample(T0, { disk_used_mb: null }), 'disk')).toBe('–');
+  });
+
+  it('the live heap after the last major GC: a second heap line and its MB in the text (VM-726)', () => {
+    const s = sample(T0, { agent_heap_live_mb: 96 });
+    expect(metricPct(s, 'heapLive')).toBe(25);
+    expect(agentText(s, 'heap')).toBe('63% · 240 MB of 384 MB · 96 MB live · RSS 320 MB');
+    expect(metricPct(sample(T0), 'heapLive')).toBeNull();
+    const paths = historyPaths([s, sample(T0 + MIN)], 'heapLive', T0, T0 + 2 * MIN, MIN, 600, 96);
+    expect(paths).toHaveLength(1);
+    expect(paths[0]).toMatch(/^M\d/);
   });
 
   it("the agent's memory: heap of its limit with RSS, working set of the container limit with the cache (VM-687)", () => {

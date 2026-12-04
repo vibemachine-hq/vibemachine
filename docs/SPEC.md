@@ -169,7 +169,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   adapter; a real container-root smoke is documented there.
   Implemented (task 466, the `host` runtime itself; selection/placement in task 467, `run_user`/`setup.sh` in 468):
   `HostRuntime` (`packages/node/src/host/runtime.ts`) starts `systemd-run --unit vibem-run-<id> --service-type=exec
-  --wait --pipe --expand-environment=no` (systemd would expand `$`/`%` in a prompt otherwise). The container path
+  --wait --pipe --expand-environment=no` (systemd would expand `$`/`%` in a prompt otherwise); systemd < 254 (Debian 12,
+  Ubuntu 22.04) has no such option, so there every `$` of the command line is escaped as `$$` instead (`%` is not
+  expanded in a transient unit's command line; `systemctl --version` read once, VM-714). The container path
   layout is kept: mounts are `BindPaths=`/`BindReadOnlyPaths=` in the unit's mount namespace, top-level targets
   missing on the host (`/vibem`, `/nix`) get a `TemporaryFileSystem=` first (only the empty top directory appears on
   the host), `files` are staged in the node state dir and bound read-only, `/tmp` is private, `HOME` is a tmpfs
@@ -362,6 +364,12 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `agent_memory.heap_sized_for_mb`. When the live `limit_mb` differs from it by more than max(32 MB, 10 %), or the heap
   limit is above the container limit, the node shows the problem `agent_heap_mismatch` (warning) and the owner gets one
   `health` item (key `node-agent-heap-limit:<node>`) saying to restart the container; it resolves once a heartbeat fits.
+  **Live heap (VM-726):** `heap_used_mb` includes garbage the next GC drops; the agent also reports
+  `agent_memory.heap_live_mb`, the heap in use right after its last major GC (a `perf_hooks` `gc` observer, no pause;
+  absent before the first major GC and from older nodes; for the in-process node it is the master's process). The
+  heap share of the problem and the health item uses it when present ("… holds N MB after garbage collection …"), the
+  System card shows `· N MB live`, the resource history stores its average (`agent_heap_live_mb`) and the node page's
+  heap chart draws it as a second, dashed line: a leak is that line rising over hours.
   **master+node (VM-600):** the in-process node reports
   `agent_memory.with_master: true` — its process, heap and cgroup are the master's (master + node agent + children);
   the problem ("Master + node memory/heap high") and the health item then name the master container and its knob
@@ -714,8 +722,9 @@ like an owner's cordon (VM-557), and a draining node that goes offline keeps it:
 *Offline nodes (task VM-557):* cordoning an `unreachable` node keeps it `unreachable` with `cordon_reason: owner` (the
 cordon is held), so its "Node is offline" item stays open and no "recovered" is logged; when it is back (hello or
 heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;
-uncordoning a cordoned node whose heartbeat is stale (older than the sweep's limit, or none and not connected) makes it
-`unreachable`, not `ready`.
+uncordoning a cordoned node whose heartbeat is stale (older than the sweep's limit, or none, not connected and not
+joined or greeted within that limit either — a fresh node between its join and its first heartbeat is not offline,
+VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
 disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix
@@ -1625,7 +1634,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   of the run, or its id) in its title or description counts as well, linked or not (VM-654: a merge filed by hand);
   the reason names an open one ("merge task <KEY> merges its branch … first") or says how to get it merged ("file a
   merge task for vibem/run-<id>"). A merge task created for a run's branch (`vibem/run-<id>` in its title or
-  description, whoever files it) becomes a dependency of that run's tasks in `review`, as after a salvage. The conflicting
+  description, whoever files it) becomes a dependency of that run's tasks in `review`, as after a salvage. Cancelling
+  such a merge task (e.g. a duplicate of another merge of the branch) drops it from those tasks' `depends_on` again,
+  and a cancelled merge dependency counts as satisfied once another merge task naming each of its branches is in
+  `review`/`verified`/`done` (VM-661). The conflicting
   branch is already in the merge run's session repo as `origin/<branch>`; once a later merge moves `merge_to` past
   it (the merge run merged it), the master deletes it on the provider (`GitProvider.deleteMergedBranch`, only when
   `merge_to` contains its head; merge tasks of the last 14 days; task 300). A merge task of a branch deleted that way

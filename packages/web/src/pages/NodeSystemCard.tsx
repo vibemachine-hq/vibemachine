@@ -73,7 +73,8 @@ const or = (v: string | null | undefined, fallback = '—') => (v ? v : fallback
 
 /**
  * The node agent's own memory (task VM-551): `85 MB RSS · 160 of 256 MB limit (63 %) · peak 230 MB`; no limit known →
- * `85 MB RSS · no limit`; newer nodes add their V8 heap: `· heap 60 of 163 MB (37 %)` (VM-592).
+ * `85 MB RSS · no limit`; newer nodes add their V8 heap: `· heap 60 of 163 MB (37 %)` (VM-592), and what was left
+ * after the last major GC once there was one: `· 41 MB live` (VM-726).
  */
 export function agentMemoryText(m: NonNullable<NonNullable<Node['last_heartbeat']>['agent_memory']>): string {
   const parts = [`${m.rss_mb} MB RSS`];
@@ -88,6 +89,7 @@ export function agentMemoryText(m: NonNullable<NonNullable<Node['last_heartbeat'
     parts.push(
       `heap ${m.heap_used_mb} of ${m.heap_limit_mb} MB (${Math.round((m.heap_used_mb / m.heap_limit_mb) * 100)} %)`,
     );
+    if (m.heap_live_mb !== undefined) parts.push(`${m.heap_live_mb} MB live`);
   }
   return parts.join(' · ');
 }

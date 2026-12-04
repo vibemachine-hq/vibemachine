@@ -373,6 +373,33 @@ describe('test runs get only merged review work (VM-529)', () => {
     expect(mdb.repos.tasks.get(lostTask.id)?.depends_on).toEqual([merge.id]);
   });
 
+  it('a cancelled merge task stops blocking the run’s review tasks when another merge of the branch is done (VM-661)', async () => {
+    const lostTask = await review('reviewed by a lost run, merged twice');
+    const lost = workRun('lost', [lostTask.id], 60_000);
+    const { token } = testRun();
+    const first = await create({ title: `Merge vibem/run-${lost.id}`, type: 'merge' });
+    expect(mdb.repos.tasks.get(lostTask.id)?.depends_on).toEqual([first.id]);
+    const again = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: `Merge vibem/run-${lost.id} again`,
+      type: 'merge',
+      status: 'done',
+    } as never);
+    expect(await nextKey('', token)).toBeNull();
+    const cancelled = await call<Task>('POST', `/tasks/${first.key}/cancel`, { note: 'duplicate' }, ctl);
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    expect(mdb.repos.tasks.get(lostTask.id)?.depends_on).toEqual([]);
+    expect(await nextKey('', token)).toBe(lostTask.key);
+    // Data from before the fix: the cancelled merge task is still a dependency — it counts once the branch is merged.
+    mdb.repos.tasks.update(lostTask.id, { depends_on: [first.id] });
+    expect(await nextKey('', token)).toBe(lostTask.key);
+    // Not when no other merge of the branch is done: the cancelled task does not count as a merge.
+    mdb.repos.tasks.update(again.id, { status: 'ready' });
+    expect(await nextKey('', token)).toBeNull();
+    mdb.repos.tasks.update(lostTask.id, { depends_on: [] });
+    expect(await nextKey('', token)).toBeNull();
+  });
+
   it('a task the test run rejected is not its own any more: next gives the next review task (VM-655)', async () => {
     const first = await review('rejected by the test run');
     const second = await review('next in the review queue');

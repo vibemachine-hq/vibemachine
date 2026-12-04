@@ -369,6 +369,11 @@ export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 export class NodeService {
   private readonly now: () => number;
   private readonly connections = new Map<string, Connection>();
+  /**
+   * When each node last joined or greeted (VM-715, this master process only): a node without a heartbeat yet counts as
+   * offline only when it is not connected and was not seen within the unreachable limit — the same rule as heartbeats.
+   */
+  private readonly seenAt = new Map<string, number>();
   private readonly mismatches = new Map<string, ProtocolMismatch>();
   private readonly offers = new Map<string, PendingOffer>();
   /** Build-only holds (task VM-531): the node's next refused hello keeps its connection open for image builds. */
@@ -812,11 +817,18 @@ export class NodeService {
     return updated;
   }
 
-  /** Whether a node's heartbeat is too old (or it never sent one and is not connected) — the sweep's rule. */
+  /**
+   * Whether a node's heartbeat is too old — the sweep's rule. Without any heartbeat (just joined: the first beat takes a
+   * few seconds) it is stale when it is not connected and did not join or greet within the limit either (VM-715): a
+   * node between its join and its hello, or reconnecting, is not offline yet.
+   */
   private stale(node: Node): boolean {
     const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;
     const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : undefined;
-    return at === undefined ? !this.connected(node.id) : this.now() - at > limit;
+    if (at !== undefined) return this.now() - at > limit;
+    if (this.connected(node.id)) return false;
+    const seen = this.seenAt.get(node.id);
+    return seen === undefined || this.now() - seen > limit;
   }
 
   /** The status an `unreachable` node comes back to: `cordoned` when the owner cordoned it while offline (VM-557). */
@@ -2228,6 +2240,7 @@ export class NodeService {
       const token = this.opts.tokens.create({ name: `node ${name}`, scope: `node:${node.id}` });
       return { node, token: token.secret, rejoined: existing !== undefined };
     });
+    this.seenAt.set(result.node.id, this.now());
     // A re-registered node may still be connected with its old token: drop that socket.
     this.connections.get(result.node.id)?.socket.close(NODE_WS_CLOSE.replaced, 'node re-registered');
     this.publish('node.status', result.node, `node ${result.node.name} ${result.rejoined ? 're-joined' : 'joined'}`);
@@ -2662,6 +2675,7 @@ export class NodeService {
       return;
     }
     conn.greeted = true;
+    this.seenAt.set(nodeId, this.now());
     conn.proto = hello.proto;
     conn.deployTargets = hello.capabilities?.deploy_targets ?? [];
     conn.deployTargetsRefused = hello.capabilities?.deploy_targets_refused ?? [];
@@ -2788,7 +2802,7 @@ export class NodeService {
 
   /**
    * Marks `ready`/`draining` nodes `unreachable` when their last heartbeat is older than 60 s (or they never sent
-   * one and are not connected). Connections silent for as long are closed first (VM-642). Returns the nodes that
+   * one, are not connected and were not seen within 60 s: {@link stale}). Connections silent for as long are closed first (VM-642). Returns the nodes that
    * changed.
    */
   sweep(): Node[] {
@@ -2797,9 +2811,7 @@ export class NodeService {
     const changed: Node[] = [];
     for (const node of this.repos.nodes.list()) {
       if (node.status !== 'ready' && node.status !== 'draining') continue;
-      const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : undefined;
-      const stale = at === undefined ? !this.connected(node.id) : this.now() - at > limit;
-      if (!stale) continue;
+      if (!this.stale(node)) continue;
       // A draining node holds its drain while offline (VM-5): it comes back cordoned, not ready.
       const updated = this.repos.nodes.update(node.id, {
         status: 'unreachable',
