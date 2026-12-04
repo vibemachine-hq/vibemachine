@@ -1,10 +1,11 @@
-import { access as exists, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access as exists, chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   IMAGE_LABELS,
   ImageBuildError,
+  DockerCli,
   ProjectImages,
   rebaseDockerfile,
   templateOnly,
@@ -363,5 +364,25 @@ describe('ProjectImages through a registry (task VM-208)', () => {
     expect(a).toEqual({ image: a.image, cacheKey: a.cacheKey, built: true });
     expect(registry.pushes).toEqual([]);
     expect(registry.pulls).toEqual([]);
+  });
+});
+
+describe('DockerCli build flags (task VM-302)', () => {
+  it('asks BuildKit for plain progress, the legacy builder (DOCKER_BUILDKIT=0) not', async () => {
+    const bin = join(ws, 'docker');
+    const out = join(ws, 'args');
+    await writeFile(bin, `#!/bin/sh\necho "$@" > ${out}\n`);
+    await chmod(bin, 0o755);
+    const spec = {
+      contextDir: ws,
+      dockerfile: '/tmp/x/Dockerfile',
+      tags: ['t:1'],
+      labels: {},
+      onLine: () => undefined,
+    };
+    await new DockerCli({ bin, env: {} }).build(spec);
+    expect(await readFile(out, 'utf8')).toBe(`build --progress plain -f /tmp/x/Dockerfile -t t:1 ${ws}\n`);
+    await new DockerCli({ bin, env: { DOCKER_BUILDKIT: '0' } }).build(spec);
+    expect(await readFile(out, 'utf8')).toBe(`build -f /tmp/x/Dockerfile -t t:1 ${ws}\n`);
   });
 });

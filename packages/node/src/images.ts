@@ -311,6 +311,8 @@ export interface DockerCliOptions {
   buildTimeoutMs?: number;
   /** Timeout of a registry pull or push (default 15 min). */
   registryTimeoutMs?: number;
+  /** Environment the docker CLI sees (default `process.env`; decides BuildKit flags). */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 /**
@@ -329,7 +331,10 @@ export class DockerCli implements DockerImages {
   }
 
   async build(spec: ImageBuildSpec): Promise<void> {
-    const args = ['-n', '10', this.opts.bin ?? 'docker', 'build', '--progress', 'plain', '-f', spec.dockerfile];
+    // `--progress` is BuildKit's; the legacy builder (`DOCKER_BUILDKIT=0`, e.g. behind a run's Docker proxy) rejects it.
+    const legacy = (this.opts.env ?? process.env).DOCKER_BUILDKIT === '0';
+    const args = ['-n', '10', this.opts.bin ?? 'docker', 'build', ...(legacy ? [] : ['--progress', 'plain'])];
+    args.push('-f', spec.dockerfile);
     for (const t of spec.tags) args.push('-t', t);
     for (const [k, v] of Object.entries(spec.labels)) args.push('--label', `${k}=${v}`);
     args.push(spec.contextDir);
