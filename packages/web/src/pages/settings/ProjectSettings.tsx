@@ -28,6 +28,7 @@ import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
+import { PromptOverrides } from '../prompts/PromptOverrides.js';
 import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
@@ -122,7 +123,10 @@ export function ProjectSettings({ project }: { project: Project }) {
           ) : section === 'packages' ? (
             <PackagesPanel project={project} />
           ) : section === 'prompts' ? (
-            <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+            <>
+              <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+              <PromptOverrides project={project} />
+            </>
           ) : section === 'registry' ? (
             doc.error ? (
               <Note tone="red">{errorMessage(doc.error)}</Note>

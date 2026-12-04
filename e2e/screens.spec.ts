@@ -11257,6 +11257,46 @@ test('prompt builder: Reset to global deletes the project prompt, the preview fo
   await expect(page.getByRole('button', { name: 'Reset to global' })).toBeHidden();
 });
 
+test('prompt builder: project prompt overrides beyond builder modes — controller reset, merge-rules deleted (VM-563)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const [name, body] of [
+    ['controller', '# Shop controller\nКонтролер магазину: плануй спершу оплату.\n'],
+    ['merge-rules', '# Merge rules\nKeep the lockfile of main.\n'],
+  ]) {
+    const put = await page.request.put(`${base()}/api/v1/projects/shop/prompts/${name}`, { data: { body } });
+    expect(put.ok(), `create the project ${name} prompt`).toBe(true);
+  }
+  await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+  await settle(page);
+  const list = page.getByRole('list', { name: 'Prompt overrides' });
+  await list.scrollIntoViewIfNeeded();
+  await expect(list).toContainText('controller');
+  await expect(list).toContainText('merge-rules');
+  await expect(list).toContainText('project only');
+  await check(page, w, info, 'prompt-overrides');
+  // controller: a global one exists, so the project follows it again.
+  await list.getByRole('button', { name: 'Reset controller to global' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Reset the controller prompt to global?');
+  await check(page, w, info, 'prompt-overrides-reset-dialog');
+  await dialog.getByRole('button', { name: 'Reset to global' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(list.getByRole('button', { name: 'Reset controller to global' })).toBeHidden();
+  expect((await api<{ scope: string }>(page, '/projects/shop/prompts/controller')).scope).toBe('global');
+  // merge-rules: no global prompt of that name, so it is deleted.
+  await list.getByRole('button', { name: 'Delete merge-rules' }).click();
+  await expect(dialog).toContainText('Delete the merge-rules prompt?');
+  await expect(dialog).toContainText('nothing replaces it');
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('this project runs with the global prompts')).toBeVisible();
+  const r = await page.request.get(`${base()}/api/v1/projects/shop/prompts/merge-rules`);
+  expect(r.status()).toBe(404);
+  await check(page, w, info, 'prompt-overrides-empty');
+});
+
 test('run details: a research run that raised its task limit shows "Task limit raised 10 → 36" (VM-445)', async ({
   page,
 }, info) => {
