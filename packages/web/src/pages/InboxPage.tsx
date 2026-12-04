@@ -403,7 +403,8 @@ function GotIt({ item, similar, mutations }: { item: InboxItem; similar: InboxIt
           type="button"
           disabled={pending}
           onClick={() => ack.mutate([item.id])}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
+          // Secondary, as on the Dashboard (VM-624): orange is for the one primary action, not every health row.
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s1 px-3 text-[13px] font-semibold text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
         >
           <Check size={14} aria-hidden /> {pending ? 'Acknowledging…' : 'Got it'}
         </button>
@@ -853,8 +854,12 @@ function InboxCard({
       >
         <Pills item={item} project={project} />
         <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
-        {item.options.length > 0 && !quick && !infoActions ? (
-          <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
+        {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
+        {item.options.length > 0 && !infoActions ? (
+          <span
+            data-testid="option-line"
+            className={`flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2 ${quick ? 'max-md:hidden' : ''}`}
+          >
             {item.options.map((o, i) => (
               <span key={o.key} className="min-w-0 break-words">
                 {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}

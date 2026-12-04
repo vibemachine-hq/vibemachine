@@ -5947,6 +5947,87 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
   expect(w.problems).toEqual([]);
 });
 
+test('inbox cosmetics: urgent rows keep their option line on desktop, Got it is secondary, stall time is human (VM-624)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  // A stall item as the master writes it (stubbed: a real one needs three empty runs).
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&type=health&limit=1');
+  const at = new Date().toISOString();
+  const stall = {
+    ...seeded.items[0],
+    id: '01KSTALLITEM0000000000000A',
+    type: 'blocked',
+    status: 'open',
+    urgency: 'urgent',
+    blocking: false,
+    project_id: null,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    options: [
+      { key: 'resume', label: 'Resume now' },
+      { key: 'wait', label: 'Keep the cooldown' },
+    ],
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    dedup_key: null,
+    title: 'Shop: 3 runs without progress',
+    context:
+      'The last 3 runs made no commits and changed no tasks or memory. The scheduler pauses this project for 60 min ' +
+      '(until 13:07 UTC; config stall.cooldown_minutes); answering resumes it now.\n\n- run 01KRUN (dev, failed)',
+    thread: [],
+    created_at: at,
+    updated_at: at,
+  };
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const type = url.searchParams.get('type');
+    const extra = url.searchParams.get('status') === 'open' && (!type || type === 'blocked') ? [stall] : [];
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  await page.route(`**/api/v1/inbox/${stall.id}`, (r) => r.fulfill({ json: stall }));
+
+  await page.goto(`${base()}/inbox`);
+  await settle(page);
+  const row = page.locator('article').filter({ hasText: 'Shop: 3 runs without progress' });
+  await expect(row).toBeVisible();
+  // Desktop: the option line in the row; phone: the quick buttons instead.
+  const line = row.getByTestId('option-line');
+  if (phone) {
+    await expect(line).toBeHidden();
+    await expect(row.getByRole('group', { name: 'Options' }).getByRole('button', { name: 'Resume now' })).toBeVisible();
+  } else {
+    await expect(line).toBeVisible();
+    await expect(line).toContainText('Resume now');
+    await expect(line).toContainText('Keep the cooldown');
+  }
+  // Got it on health rows is a secondary button: no accent fill.
+  const got = page.getByTestId('got-it').first().getByRole('button', { name: 'Got it', exact: true });
+  await expect(got).toBeVisible();
+  const [bg, accent] = await got.evaluate((el) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--ac)';
+    document.body.append(probe);
+    const ac = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(el).backgroundColor, ac];
+  });
+  expect(bg).not.toBe(accent);
+  await check(page, w, info, 'vm624-inbox-list');
+  // The item: a human time, no ISO stamp.
+  await page.goto(`${base()}/inbox?item=${stall.id}`);
+  await settle(page);
+  await expect(page.getByText(/pauses this project for 60 min \(until 13:07 UTC/).first()).toBeVisible();
+  expect(await page.locator('main, #main').first().innerText()).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+  await check(page, w, info, 'vm624-inbox-stall');
+});
+
 test('inbox: Got it for all like this only groups items of the same self-test check (VM-604)', async ({
   page,
 }, info) => {

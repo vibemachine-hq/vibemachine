@@ -24,6 +24,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { runTag } from './summary.js';
+import { utcTime } from './limit-drift.js';
 
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
 /** Ended statuses that say something about the agent's progress. */
@@ -124,10 +125,9 @@ export class StallMonitor {
           title: `${project.name}: ${limit} runs without progress`,
           context:
             `The last ${limit} runs made no commits and changed no tasks or memory. The scheduler pauses this project ` +
-            `until ${until} (config stall.cooldown_minutes); answering resumes it now.\n\n${diagnosis}`.slice(
-              0,
-              20_000,
-            ),
+            // A human time, not ISO (VM-624): `for 60 min (until 13:07 UTC)`.
+            `for ${config.stall.cooldown_minutes} min (until ${utcTime(Date.parse(until), this.now)}; config ` +
+            `stall.cooldown_minutes); answering resumes it now.\n\n${diagnosis}`.slice(0, 20_000),
           options: [
             { key: 'resume', label: 'Resume now' },
             { key: 'wait', label: 'Keep the cooldown' },
