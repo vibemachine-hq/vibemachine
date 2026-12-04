@@ -16,8 +16,9 @@ import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
+import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
 import { Button, Dialog, Segmented, Toggle } from './controls.js';
@@ -128,6 +129,8 @@ export interface DayStack {
   /** `YYYY-MM-DD` (UTC, like the API's day buckets). */
   day: string;
   byProvider: Record<string, number>;
+  /** Tokens per account id (`''` = no account) from a `group=account` series (VM-740). */
+  byAccount: Record<string, number>;
   total: number;
 }
 
@@ -139,7 +142,7 @@ export function dailyStacks(series: UsageReport['series'], days = 14, now = Date
   const index = new Map<string, DayStack>();
   for (let i = days - 1; i >= 0; i--) {
     const day = new Date(today.getTime() - i * 86_400_000).toISOString().slice(0, 10);
-    const d: DayStack = { day, byProvider: {}, total: 0 };
+    const d: DayStack = { day, byProvider: {}, byAccount: {}, total: 0 };
     out.push(d);
     index.set(day, d);
   }
@@ -148,6 +151,8 @@ export function dailyStacks(series: UsageReport['series'], days = 14, now = Date
     if (!d) continue;
     const n = counterTokens(s);
     d.byProvider[s.provider] = (d.byProvider[s.provider] ?? 0) + n;
+    const key = accountKey(s);
+    d.byAccount[key] = (d.byAccount[key] ?? 0) + n;
     d.total += n;
   }
   return out;
@@ -184,8 +189,9 @@ function useTodayTokens(accounts: Account[] | undefined): Map<string, number | u
 
 function useDailyUsage() {
   return useQuery({
-    queryKey: ['usage', 'daily-14'],
-    queryFn: async () => (await api.ops.getUsage({ query: { since: '14d', by: 'day' } as never })) as UsageReport,
+    queryKey: ['usage', 'daily-14', 'account'],
+    queryFn: async () =>
+      (await api.ops.getUsage({ query: { since: '14d', by: 'day', group: 'account' } as never })) as UsageReport,
     refetchInterval: 300_000,
   });
 }
@@ -360,7 +366,7 @@ export function AccountsPage() {
             <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
           </div>
           <div className="min-w-0 flex-[2_1_520px]">
-            <DailyTokens />
+            <DailyTokens accounts={accounts.data ?? []} />
           </div>
         </div>
       </>
@@ -792,32 +798,21 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
   );
 }
 
-const PROVIDER_TONE: Record<string, Tone> = { claude: 'blue', codex: 'ac' };
-
-/** "Tokens per day · 14 days", stacked by provider (artboard Accounts). */
-function DailyTokens() {
+/** "Tokens per day · 14 days", stacked per account in the accounts' own colours (VM-740; artboard Accounts). */
+function DailyTokens({ accounts }: { accounts: Account[] }) {
   const usage = useDailyUsage();
   const stacks = usage.data ? dailyStacks(usage.data.series) : [];
-  const providers = [...new Set(stacks.flatMap((d) => Object.keys(d.byProvider)))].sort();
+  const series = accountSeries(
+    stacks.flatMap((d) => Object.keys(d.byAccount)),
+    accounts,
+  );
   const max = Math.max(1, ...stacks.map((d) => d.total));
   const total = stacks.reduce((s, d) => s + d.total, 0);
   const label = (day: string) =>
     new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
   return (
     <Card>
-      <CardHeader
-        title="Tokens per day · 14 days"
-        right={
-          <span className="flex items-center gap-3">
-            {providers.map((p) => (
-              <span key={p} className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-[2px]" style={{ background: toneVar(PROVIDER_TONE[p] ?? 'gray') }} />
-                {p}
-              </span>
-            ))}
-          </span>
-        }
-      />
+      <CardHeader title="Tokens per day · 14 days" />
       {usage.error ? (
         <Note tone="red">{errorMessage(usage.error)}</Note>
       ) : !usage.data ? (
@@ -829,23 +824,27 @@ function DailyTokens() {
           <div
             className="flex h-[150px] items-end gap-1.5 max-md:gap-1"
             role="img"
-            aria-label={`Daily tokens for ${providers.join(' and ')}, last 14 days: ${tokens(total)} in total`}
+            aria-label={`Daily tokens per account (${series.map((s) => s.label).join(', ')}), last 14 days: ${tokens(total)} in total`}
           >
             {stacks.map((d) => (
               <div
                 key={d.day}
                 className="flex h-full min-w-0 flex-1 flex-col justify-end gap-px"
-                title={`${label(d.day)}: ${tokens(d.total)}${providers.map((p) => ` · ${p} ${tokens(d.byProvider[p] ?? 0)}`).join('')}`}
+                title={`${label(d.day)}: ${tokens(d.total)}${series
+                  .filter((s) => d.byAccount[s.key])
+                  .map((s) => ` · ${s.label} ${tokens(d.byAccount[s.key]!)}`)
+                  .join('')}`}
               >
-                {[...providers].reverse().map((p) =>
-                  d.byProvider[p] ? (
+                {[...series].reverse().map((s) =>
+                  d.byAccount[s.key] ? (
                     <span
-                      key={p}
+                      key={s.key || 'none'}
+                      data-account={s.key}
                       className="block first:rounded-t-[2px]"
                       style={{
-                        height: `${(d.byProvider[p]! / max) * 100}%`,
+                        height: `${(d.byAccount[s.key]! / max) * 100}%`,
                         minHeight: 2,
-                        background: toneVar(PROVIDER_TONE[p] ?? 'gray'),
+                        background: s.color,
                       }}
                     />
                   ) : null,
@@ -857,6 +856,9 @@ function DailyTokens() {
             <span>{label(stacks[0]!.day)}</span>
             <span>{label(stacks[Math.floor(stacks.length / 2)]!.day)}</span>
             <span>{label(stacks.at(-1)!.day)}</span>
+          </div>
+          <div className="pt-1 text-[12px] text-tx2">
+            <AccountLegend series={series} />
           </div>
         </div>
       )}

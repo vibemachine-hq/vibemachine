@@ -30,6 +30,8 @@ export interface UsageSeriesFilter {
   account_id?: string;
   provider?: Provider;
   model?: string;
+  /** Split the sums per account too (VM-740): each row carries `account_id` (null without one). */
+  byAccount?: boolean;
 }
 
 const COUNTERS = [
@@ -102,6 +104,32 @@ export function usageRepository({ db }: RepoContext) {
       if (f.provider) conds.push(eq(usageBuckets.provider, f.provider));
       if (f.model) conds.push(eq(usageBuckets.model, f.model));
       const sum = (c: (typeof COUNTERS)[number]) => sql<number>`sum(${usageBuckets[c]})`.mapWith(Number);
+      const counters = {
+        input: sum('input'),
+        output: sum('output'),
+        cache_read: sum('cache_read'),
+        cache_write: sum('cache_write'),
+        reasoning: sum('reasoning'),
+        requests: sum('requests'),
+        cost_usd: sum('cost_usd'),
+        unpriced: sum('unpriced'),
+      };
+      if (f.byAccount) {
+        return db
+          .select({
+            bucket,
+            provider: usageBuckets.provider,
+            model: usageBuckets.model,
+            account: usageBuckets.account_id,
+            ...counters,
+          })
+          .from(usageBuckets)
+          .where(and(...conds))
+          .groupBy(bucket, usageBuckets.provider, usageBuckets.model, usageBuckets.account_id)
+          .orderBy(bucket, usageBuckets.provider, usageBuckets.model, usageBuckets.account_id)
+          .all()
+          .map(({ account, ...row }) => ({ ...row, account_id: account || null }));
+      }
       return db
         .select({
           bucket,

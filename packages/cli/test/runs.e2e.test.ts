@@ -90,6 +90,19 @@ describe('vibem run log', () => {
     );
     expect(usage.out[1]).toMatch(/^total {2}in 4 {2}out 9/);
     expect((await vibem(['usage', '--by', 'week'])).code).toBe(2);
+    // Per account (VM-740): the run has no account here.
+    const perAccount = await vibem([
+      'usage',
+      '--since',
+      '2026-11-25T00:00:00Z',
+      '--until',
+      '2026-11-26T00:00:00Z',
+      '--by',
+      'day',
+      '--by-account',
+    ]);
+    expect(perAccount.code, perAccount.err.join('\n')).toBe(0);
+    expect(perAccount.out[0]).toMatch(/^2026-11-25 {2}no account {2}claude {2}haiku {2}in 4/);
     // `-p` like every other project-scoped command (task 318).
     const short = await vibem([
       'usage',

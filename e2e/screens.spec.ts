@@ -13177,3 +13177,50 @@ test('project header: lane and side-slot lines fold into one summary, expand on 
     await expect(page.getByTestId('project-stream-line')).toHaveCount(0);
   }
 });
+
+test('usage per account: Accounts daily chart and the Usage chart split by account, with a legend (VM-740)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const accounts = (await api<{ items: { id: string; name: string }[] }>(page, '/accounts')).items;
+  const codex = accounts.find((a) => a.name === 'codex-pi')!;
+  // The seed books everything on claude-max: add a share of each point on codex-pi, on a deleted account and on
+  // no account, so the charts show every kind of series.
+  await page.route('**/api/v1/usage?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { series: { account_id?: string | null; input: number }[] };
+    if (r.request().url().includes('group=account')) {
+      const share = (id: string | null, f: number) =>
+        body.series.map((p) => ({ ...p, input: Math.round(p.input * f), account_id: id }));
+      const extra = [...share(codex.id, 0.6), ...share('01DELETEDACCOUNT0000000000', 0.3), ...share(null, 0.15)];
+      body.series = [...body.series, ...extra];
+    }
+    await r.fulfill({ response: res, json: body });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/accounts`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const legend = page.getByTestId('account-legend').filter({ visible: true });
+    await expect(legend).toContainText('claude-max');
+    await expect(legend).toContainText('codex-pi');
+    await expect(page.locator(`[data-account="${codex.id}"]`).first()).toBeAttached();
+    await legend.scrollIntoViewIfNeeded();
+    await check(page, w, info, `accounts-usage-by-account-${theme}`);
+
+    await page.goto(`${base()}/usage?metric=tokens`);
+    await settle(page);
+    await expect(page.getByTestId('account-legend')).toHaveCount(0);
+    await page.getByRole('button', { name: 'By account', exact: true }).click();
+    await settle(page);
+    await expect(page).toHaveURL(/split=account/);
+    const split = page.getByTestId('account-legend').filter({ visible: true });
+    await expect(split).toContainText('claude-max');
+    await expect(split).toContainText('codex-pi');
+    await expect(split).toContainText('deleted account');
+    await expect(split).toContainText('no account');
+    await expect(page.locator(`[data-account="${codex.id}"]`).first()).toBeAttached();
+    await check(page, w, info, `usage-by-account-${theme}`);
+  }
+});

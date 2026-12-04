@@ -156,4 +156,50 @@ describe('normalised usage (task 157)', () => {
     expect((await get('/usage?project=nope')).status).toBe(404);
     expect((await get('/usage?since=1h&until=2026-11-25T10:00:00Z')).status).toBe(400);
   });
+
+  it('group=account splits the series per account with account_id; null without one (VM-740)', async () => {
+    const { node, project } = setup();
+    const a = db.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
+    const b = db.repos.accounts.create({ provider: 'claude', name: 'claude-b', kind: 'subscription' });
+    const mk = (account_id: string | null) =>
+      db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        node_id: node.id,
+        provider: 'claude',
+        model: 'haiku',
+        effort: 'low',
+        ...(account_id ? { account_id } : {}),
+      } as never);
+    const use = (run: Run, n: number, seq: number) =>
+      app.transcripts!.ingest(node.id, run.id, [
+        {
+          seq,
+          at: '2026-11-25T10:05:00.000Z',
+          line: '{}',
+          events: [
+            { kind: 'usage', model: 'claude-haiku-5-5', usage: { input: n, output: 0, cache_read: 0, cache_write: 0 } },
+          ] as never,
+        },
+      ]);
+    use(mk(a.id), 100, 1);
+    use(mk(b.id), 200, 1);
+    use(mk(b.id), 50, 1);
+    use(mk(null), 7, 1);
+    // Without group: one point per bucket × provider × model, no account field.
+    const plain = await get('/usage?by=day&since=1d');
+    expect(plain.body.series).toHaveLength(1);
+    expect(plain.body.series[0]).not.toHaveProperty('account_id');
+    const split = await get('/usage?by=day&since=1d&group=account');
+    expect(split.status).toBe(200);
+    expect(split.body.series.map((p) => [p.account_id, p.input]).sort()).toEqual(
+      [
+        [a.id, 100],
+        [b.id, 250],
+        [null, 7],
+      ].sort(),
+    );
+    expect(split.body.totals.input).toBe(357);
+    expect((await get('/usage?group=model')).status).toBe(400);
+  });
 });

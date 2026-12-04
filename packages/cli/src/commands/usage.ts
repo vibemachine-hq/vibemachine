@@ -25,6 +25,7 @@ export const usageCommands: Command[] = [
       since: { type: 'string', value: '<time>', description: 'ISO time or 90m/24h/7d back (default 24h)' },
       until: { type: 'string', value: '<time>', description: 'ISO time (default now)' },
       by: { type: 'string', value: '<size>', description: 'minute|hour|day (default hour)' },
+      'by-account': { type: 'boolean', description: 'one line per account too (VM-740)' },
     },
     async run(ctx) {
       const by = ctx.str('by');
@@ -40,11 +41,23 @@ export const usageCommands: Command[] = [
         const v = ctx.str(key);
         if (v !== undefined) query[key] = v;
       }
+      const byAccount = ctx.flag('by-account');
+      if (byAccount) query.group = 'account';
       const r: UsageReport = await ctx.call('getUsage', { query: query as never });
+      // Account names for the per-account lines; a deleted account shows as such.
+      const names = new Map<string, string>();
+      if (byAccount) {
+        const accounts = (await ctx.call('listAccounts', { query: { limit: 500 } as never })) as {
+          items: { id: string; name: string }[];
+        };
+        for (const a of accounts.items) names.set(a.id, a.name);
+      }
+      const who = (id: string | null | undefined) => (id ? (names.get(id) ?? 'deleted account') : 'no account');
       ctx.print(r, () => [
         ...r.series.map((p) =>
           line(
             p.bucket.slice(0, r.by === 'day' ? 10 : 16).replace('T', ' '),
+            ...(byAccount ? [who(p.account_id)] : []),
             p.provider,
             p.model,
             `in ${k(p.input)}`,

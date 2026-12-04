@@ -82,6 +82,22 @@ describe('usage helpers', () => {
     ]);
   });
 
+  it('sums each bucket per account for the by-account split (VM-740)', () => {
+    const b = usageBuckets({
+      since: '2026-12-01T11:00:00.000Z',
+      until: '2026-12-01T11:30:00.000Z',
+      by: 'hour',
+      series: [
+        { ...usagePoint('2026-12-01T11:00:00.000Z', 1, 10), account_id: 'A' },
+        { ...usagePoint('2026-12-01T11:00:00.000Z', 0.5, 5), account_id: 'A', model: 'sonnet' },
+        { ...usagePoint('2026-12-01T11:00:00.000Z', 0.25, 3), account_id: null },
+      ],
+    });
+    expect(b).toHaveLength(1);
+    expect(b[0]!.byAccount).toEqual({ A: { cost: 1.5, tokens: 15 }, '': { cost: 0.25, tokens: 3 } });
+    expect(b[0]!.cost).toBe(1.75);
+  });
+
   it('formats durations and success, sums groups and tokens', () => {
     expect(shortDuration(null)).toBe('—');
     expect(shortDuration(42_000)).toBe('42s');
@@ -140,7 +156,7 @@ describe('UsagePage', () => {
       series: [usagePoint(new Date(now - 86_400_000).toISOString(), 12.5, 2_000_000)],
       totals: { ...usagePoint('', 12.5, 2_000_000), unpriced: 2 } as never,
     };
-    c.setQueryData(['usage', 'page', '7d', null], report);
+    c.setQueryData(['usage', 'page', '7d', null, false], report);
     c.setQueryData(
       ['runs', 'usage-page', since, null],
       [

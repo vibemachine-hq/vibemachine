@@ -278,9 +278,10 @@ describe('AccountsPage (task 71)', () => {
 });
 
 describe('accounts usage and add dialog (task 393)', () => {
-  const row = (bucket: string, provider: 'claude' | 'codex', input: number) => ({
+  const row = (bucket: string, provider: 'claude' | 'codex', input: number, account_id: string | null = null) => ({
     bucket,
     provider,
+    account_id,
     model: 'm',
     input,
     output: 0,
@@ -292,11 +293,11 @@ describe('accounts usage and add dialog (task 393)', () => {
     unpriced: 0,
   });
 
-  it('stacks daily tokens per provider over the last 14 UTC days, empty days included', () => {
+  it('stacks daily tokens per provider and per account over the last 14 UTC days, empty days included', () => {
     const now = Date.parse('2026-11-27T10:00:00Z');
     const days = dailyStacks(
       [
-        row('2026-11-27T00:00:00.000Z', 'claude', 100),
+        row('2026-11-27T00:00:00.000Z', 'claude', 100, 'acc_a'),
         row('2026-11-27T00:00:00.000Z', 'codex', 50),
         row('2026-11-20T00:00:00.000Z', 'claude', 7),
         row('2026-11-01T00:00:00.000Z', 'claude', 999),
@@ -306,7 +307,12 @@ describe('accounts usage and add dialog (task 393)', () => {
     );
     expect(days).toHaveLength(14);
     expect(days[0]!.day).toBe('2026-11-14');
-    expect(days.at(-1)).toEqual({ day: '2026-11-27', byProvider: { claude: 100, codex: 50 }, total: 150 });
+    expect(days.at(-1)).toEqual({
+      day: '2026-11-27',
+      byProvider: { claude: 100, codex: 50 },
+      byAccount: { acc_a: 100, '': 50 },
+      total: 150,
+    });
     expect(days.find((d) => d.day === '2026-11-20')!.total).toBe(7);
     expect(days.reduce((s, d) => s + d.total, 0)).toBe(157);
   });

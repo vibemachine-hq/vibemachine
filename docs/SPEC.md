@@ -2535,8 +2535,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
-  tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`), a
-  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. **Node resource
+  tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`; the
+  "By account" chip, `?split=account`, stacks it per account from `GET /usage?group=account`, task VM-740), a
+  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. The Accounts page's
+  daily token chart (14 days) is stacked per account the same way: account colours (VM-348), a legend with the name
+  and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split. **Node resource
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes

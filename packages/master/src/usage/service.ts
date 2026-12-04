@@ -106,6 +106,7 @@ export class UsageService {
       ...(accountId ? { account_id: accountId } : {}),
       ...(q.provider ? { provider: q.provider } : {}),
       ...(q.model ? { model: q.model } : {}),
+      ...(q.group === 'account' ? { byAccount: true } : {}),
     });
     const totals = {
       input: 0,

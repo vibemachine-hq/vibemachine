@@ -1,8 +1,8 @@
 /**
  * Usage (SPEC §15 Metrics, task VM-309 of VM-8): tokens, cost, duration and success over a range (24 h, 7 d, 30 d),
  * optionally for one project — KPI tiles, cost or tokens over time (`GET /usage`), breakdowns by project, model,
- * account and task (`GET /runs/stats`) and the most expensive runs (`GET /runs`). Range, project, metric and breakdown
- * live in the URL.
+ * account and task (`GET /runs/stats`) and the most expensive runs (`GET /runs`). Range, project, metric, breakdown
+ * and the chart's split by account (VM-740, `GET /usage?group=account`) live in the URL.
  */
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Account, Run, RunGroup, RunStats, Task, UsageReport } from '@vibem/shared';
@@ -13,6 +13,7 @@ import { tokens, usd } from '../ui/format.js';
 import { Card, CardHeader, Chip, Kpi, ModePill, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountDot } from '../ui/accountColors.js';
+import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
 export type UsageRange = (typeof USAGE_RANGES)[number];
@@ -117,6 +118,8 @@ export interface UsageBucket {
   cost: number;
   tokens: number;
   unpriced: number;
+  /** Cost and tokens per account (key: account id, `''` = no account; VM-740) — filled from a `group=account` report. */
+  byAccount: Record<string, { cost: number; tokens: number }>;
 }
 
 /** The report's series summed per bucket, with empty buckets filled in, oldest first. */
@@ -125,14 +128,17 @@ export function usageBuckets(report: Pick<UsageReport, 'since' | 'until' | 'by' 
   const floor = (t: number) => Math.floor(t / step) * step;
   const byAt = new Map<number, UsageBucket>();
   for (let t = floor(Date.parse(report.since)); t <= Date.parse(report.until); t += step) {
-    byAt.set(t, { at: t, cost: 0, tokens: 0, unpriced: 0 });
+    byAt.set(t, { at: t, cost: 0, tokens: 0, unpriced: 0, byAccount: {} });
   }
   for (const p of report.series) {
     const at = floor(Date.parse(p.bucket));
-    const b = byAt.get(at) ?? { at, cost: 0, tokens: 0, unpriced: 0 };
+    const b = byAt.get(at) ?? { at, cost: 0, tokens: 0, unpriced: 0, byAccount: {} };
     b.cost += p.cost_usd;
     b.tokens += totalTokens(p);
     b.unpriced += p.unpriced;
+    const acc = (b.byAccount[accountKey(p)] ??= { cost: 0, tokens: 0 });
+    acc.cost += p.cost_usd;
+    acc.tokens += totalTokens(p);
     byAt.set(at, b);
   }
   return [...byAt.values()].sort((a, b) => a.at - b.at);
@@ -146,12 +152,17 @@ function bucketLabel(at: number, by: UsageReport['by']): string {
 
 // ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function useUsageReport(range: UsageRange, project: string | null) {
+function useUsageReport(range: UsageRange, project: string | null, byAccount: boolean) {
   return useQuery({
-    queryKey: ['usage', 'page', range, project],
+    queryKey: ['usage', 'page', range, project, byAccount],
     queryFn: async () =>
       (await api.ops.getUsage({
-        query: { since: range, by: range === '24h' ? 'hour' : 'day', ...(project ? { project } : {}) } as never,
+        query: {
+          since: range,
+          by: range === '24h' ? 'hour' : 'day',
+          ...(project ? { project } : {}),
+          ...(byAccount ? { group: 'account' } : {}),
+        } as never,
       })) as UsageReport,
     refetchInterval: 60_000,
   });
@@ -214,6 +225,7 @@ export function UsagePage() {
     : 'project';
   const metric: Metric = params.get('metric') === 'tokens' ? 'tokens' : 'cost';
   const project = params.get('project');
+  const split = params.get('split') === 'account';
   const set = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
     if (v === null) next.delete(k);
@@ -225,7 +237,7 @@ export function UsagePage() {
   const projects = useProjects().data ?? [];
   const totals = useStats('project', since, project);
   const sum = totals.data ? sumGroups(totals.data.groups) : null;
-  const report = useUsageReport(range, project);
+  const report = useUsageReport(range, project, split);
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -312,6 +324,8 @@ export function UsagePage() {
         error={report.error}
         metric={metric}
         onMetric={(m) => set('metric', m === 'cost' ? null : m)}
+        split={split}
+        onSplit={(on) => set('split', on ? 'account' : null)}
         range={range}
       />
       <Breakdown
@@ -336,17 +350,33 @@ function UsageChart({
   error,
   metric,
   onMetric,
+  split,
+  onSplit,
   range,
 }: {
   report: UsageReport | undefined;
   error: unknown;
   metric: Metric;
   onMetric: (m: Metric) => void;
+  split: boolean;
+  onSplit: (on: boolean) => void;
   range: UsageRange;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const accounts = useAccounts().data ?? [];
   const buckets = report ? usageBuckets(report) : [];
   const value = (b: UsageBucket) => (metric === 'cost' ? b.cost : b.tokens);
+  const part = (b: UsageBucket, key: string) => {
+    const a = b.byAccount[key];
+    return a ? (metric === 'cost' ? a.cost : a.tokens) : 0;
+  };
+  // Accounts with a non-zero share of the shown metric (a cost chart leaves out accounts without priced usage).
+  const series = split
+    ? accountSeries(
+        buckets.flatMap((b) => Object.keys(b.byAccount).filter((k) => part(b, k) > 0)),
+        accounts,
+      )
+    : [];
   const fmt = (n: number) => (metric === 'cost' ? usd(n) : tokens(n));
   const max = Math.max(0, ...buckets.map(value));
   const total = buckets.reduce((s, b) => s + value(b), 0);
@@ -364,6 +394,10 @@ function UsageChart({
             </Chip>
             <Chip active={metric === 'tokens'} onClick={() => onMetric('tokens')}>
               Tokens
+            </Chip>
+            <span className="mx-0.5 h-4 w-px bg-bd" aria-hidden="true" />
+            <Chip active={split} onClick={() => onSplit(!split)}>
+              By account
             </Chip>
           </span>
         }
@@ -385,6 +419,12 @@ function UsageChart({
                 {bucketLabel(shown.at, by)} · <span className="text-tx">{fmt(value(shown))}</span>
                 {metric === 'cost' ? ` · ${tokens(shown.tokens)} tok` : ` · ${usd(shown.cost)}`}
                 {shown.unpriced ? ` · ${shown.unpriced} unpriced` : ''}
+                {split
+                  ? series
+                      .filter((s) => part(shown, s.key) > 0)
+                      .map((s) => ` · ${s.label} ${fmt(part(shown, s.key))}`)
+                      .join('')
+                  : ''}
               </span>
             ) : (
               <span className="truncate">
@@ -406,7 +446,28 @@ function UsageChart({
                 onMouseEnter={() => setHover(b.at)}
                 title={`${bucketLabel(b.at, by)}: ${fmt(value(b))}`}
               >
-                {value(b) > 0 ? (
+                {value(b) > 0 && split ? (
+                  // Stacked per account, the first series at the bottom (VM-740).
+                  <span
+                    className="flex w-full flex-col-reverse overflow-hidden rounded-t-[4px]"
+                    style={{
+                      height: `${(value(b) / max) * 100}%`,
+                      minHeight: 2,
+                      opacity: hover === null || hover === b.at ? 1 : 0.55,
+                    }}
+                  >
+                    {series.map((s) =>
+                      part(b, s.key) > 0 ? (
+                        <span
+                          key={s.key || 'none'}
+                          data-account={s.key}
+                          className="block w-full shrink-0"
+                          style={{ height: `${(part(b, s.key) / value(b)) * 100}%`, background: s.color }}
+                        />
+                      ) : null,
+                    )}
+                  </span>
+                ) : value(b) > 0 ? (
                   <span
                     className="block w-full rounded-t-[4px]"
                     style={{
@@ -425,6 +486,11 @@ function UsageChart({
             <span>{bucketLabel(buckets[Math.floor(buckets.length / 2)]!.at, by)}</span>
             <span>{bucketLabel(buckets.at(-1)!.at, by)}</span>
           </div>
+          {split ? (
+            <div className="pt-1 text-[12px] text-tx2">
+              <AccountLegend series={series} />
+            </div>
+          ) : null}
         </div>
       )}
     </Card>

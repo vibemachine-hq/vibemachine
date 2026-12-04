@@ -896,6 +896,8 @@ export const UsageQuery = named(
     until: z.string().optional(),
     /** Bucket size of the series (default hour). */
     by: z.enum(['minute', 'hour', 'day']).optional(),
+    /** `account`: the series also split per account, each point with `account_id` (VM-740). */
+    group: z.enum(['account']).optional(),
   }),
 );
 export type UsageQuery = z.input<typeof UsageQuery>;
@@ -919,8 +921,18 @@ export const UsageReport = named(
     since: Timestamp,
     until: Timestamp,
     by: z.enum(['minute', 'hour', 'day']),
-    /** One point per bucket × provider × model (oldest first). */
-    series: z.array(UsageCounters.extend({ bucket: Timestamp, provider: Provider, model: z.string() })),
+    /**
+     * One point per bucket × provider × model (oldest first); with `group=account` per bucket × provider × model ×
+     * account, each with `account_id` (null = usage without an account; an id may name a deleted account; VM-740).
+     */
+    series: z.array(
+      UsageCounters.extend({
+        bucket: Timestamp,
+        provider: Provider,
+        model: z.string(),
+        account_id: z.string().nullable().optional(),
+      }),
+    ),
     totals: UsageCounters,
   }),
 );

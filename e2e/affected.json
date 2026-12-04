@@ -36,7 +36,8 @@
         "packages/web/src/pages/AccountsPage.tsx",
         "packages/web/src/pages/AccountAdd.tsx",
         "packages/web/src/pages/AccountAddLogin.tsx",
-        "packages/web/src/pages/AccountLogins.tsx"
+        "packages/web/src/pages/AccountLogins.tsx",
+        "packages/web/src/ui/usageAccounts.tsx"
       ],
       "grep": "account"
     },
