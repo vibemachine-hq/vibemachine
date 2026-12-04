@@ -2347,7 +2347,10 @@ export class RunService {
   }
 }
 
-/** The mode a run for one given task gets: merge tasks merge, tasks in review are verified, else by the task's mode. */
+/**
+ * The mode a run for one given task gets: merge tasks merge, tasks in review are verified, side-mode types run in their
+ * side mode, other ready work is dev — whatever the task's mode (VM-495: a test run cannot start a ready task, VM-467).
+ */
 export function taskMode(
   task: Pick<Task, 'type' | 'status' | 'mode'>,
   config?: Pick<Config, 'modes'>,
@@ -2357,7 +2360,6 @@ export function taskMode(
   // A task of an enabled side mode's type runs in that mode (VM-112).
   const side = config ? sideRoutes(config).find((r) => r.types.includes(task.type)) : undefined;
   if (side) return { mode: side.mode, reason: `${task.type} task` };
-  if (task.mode === 'test') return { mode: 'test', reason: 'test task' };
   return { mode: 'dev', reason: 'task' };
 }
 

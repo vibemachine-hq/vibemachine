@@ -258,7 +258,7 @@ export class TaskService {
   }
 
   /**
-   * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks with mode dev|any;
+   * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks of any mode (VM-495);
    * test: `review` tasks to verify only (any mode and type, merge tasks too; never `ready` work, VM-467); merge:
    * `ready` merge tasks — with every dependency `done` (dev/test: `done` or `review`, task 532; missing dependencies
    * block) and requirements satisfiable.
@@ -481,8 +481,6 @@ export class TaskService {
           if (sideReady.length) {
             reason += `; ${sideReady.length} ready task(s) of type ${[...new Set(sideReady.map((t) => t.type))].join(', ')} go to side-mode runs`;
           }
-          const testOnly = all.filter((t) => t.status === 'ready' && t.mode === 'test' && t.type !== 'merge');
-          if (testOnly.length) reason += `; ${testOnly.length} ready test-mode task(s) go to test runs`;
         }
       }
       // No merge work while lanes wait on a merge task (VM-632): say so — "no merge requests" hid a stuck lane.

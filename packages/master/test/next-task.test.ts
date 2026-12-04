@@ -117,18 +117,23 @@ describe('ordering', () => {
 });
 
 describe('modes', () => {
-  it('dev takes ready dev|any work; test takes review tasks only (VM-467); merge takes merge tasks', async () => {
+  it('dev takes ready work of any mode (VM-495); test takes review tasks only (VM-467); merge takes merge tasks', async () => {
     const devOnly = await create({ title: 'dev', mode: 'dev', priority: 1 });
-    const testOnly = await create({ title: 'test', mode: 'test', priority: 2 });
+    const testOnly = await create({ title: 'test', type: 'test', mode: 'test', priority: 2 });
     const merge = await create({ title: 'merge', type: 'merge', priority: 0 });
     expect(await nextKey('?mode=dev')).toBe(devOnly.key);
     expect(await nextKey('?mode=test')).toBeNull(); // ready work is never offered to a test run, even mode=test
-    expect(testOnly.status).toBe('ready');
     expect(await nextKey('?mode=merge')).toBe(merge.key);
     await call('POST', `/tasks/${devOnly.key}/start`);
     await call('POST', `/tasks/${devOnly.key}/review`);
     expect(await nextKey('?mode=test')).toBe(devOnly.key);
+    // The ready mode=test task is not stranded (VM-495): a dev run does it, a test run verifies it in review.
+    expect(await nextKey('?mode=dev')).toBe(testOnly.key);
+    await call('POST', `/tasks/${testOnly.key}/start`);
+    await call('POST', `/tasks/${testOnly.key}/review`);
     expect(await nextKey('?mode=dev')).toBeNull();
+    await call('POST', `/tasks/${devOnly.key}/done`);
+    expect(await nextKey('?mode=test')).toBe(testOnly.key);
   });
 
   it('a ready P1 mode=any feature and a P2 review task: a test run gets the review task; only the feature → nothing (VM-467)', async () => {

@@ -227,7 +227,9 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
           : mode === 'research' || mode === 'design'
             ? and(eq(tasks.status, 'ready'), inArray(tasks.type, (routing.types ?? [mode]) as Task['type'][]))
             : mode === 'dev'
-              ? and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['dev', 'any']), notSide)
+              ? // Every ready task whatever its mode (VM-495): test runs take no ready work (VM-467), so a ready
+                // `mode=test` task is a dev run's too; a test run verifies it in review.
+                and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), notSide)
               : // Test runs verify every task in review — merge tasks too (a merge run hands its task to review, task 56).
                 // Never ready work (VM-467): a test run may not start or complete a ready task, whatever its mode.
                 eq(tasks.status, 'review');

@@ -2662,3 +2662,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (was 409; the build route keeps its 409), and the web asks lists with `filter[id]` / `filter[slug]` (new `id`
   filters on `GET /runs` and `GET /projects`) before the single-item routes for a chat id, a project slug and the
   global controller's session (as task 526 did for the project controller). The single-item routes keep their 404s.
+- 2026-12-04 (task VM-495): **a ready `mode=test` task is dev work.** Since VM-467 test runs take no ready work, so a
+  ready task with task `mode=test` (e.g. a type=test task) was offered to no run and never counted as work by the mode
+  choice. Of the three options (test runs may start ready test tasks; dev runs take them; refuse `mode=test` on ready
+  tasks) dev runs take them: it keeps VM-467's rule that a test run only verifies, needs no new run actions and no data
+  migration. `tasks/next?mode=dev` offers ready tasks of every task mode, a run started for one ready `mode=test`
+  task is a dev run; the task `mode` no longer routes ready work (a label only — every task in review goes to test runs).

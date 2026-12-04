@@ -56,7 +56,9 @@ describe('chooseMode (SPEC §6.2)', () => {
   it('a run for one task takes the task’s mode', () => {
     expect(taskMode({ type: 'merge', status: 'ready', mode: 'any' }).mode).toBe('merge');
     expect(taskMode({ type: 'feature', status: 'review', mode: 'dev' }).mode).toBe('test');
-    expect(taskMode({ type: 'test', status: 'ready', mode: 'test' }).mode).toBe('test');
+    // A ready mode=test task is dev work (VM-495): a test run cannot start it (VM-467).
+    expect(taskMode({ type: 'test', status: 'ready', mode: 'test' }).mode).toBe('dev');
+    expect(taskMode({ type: 'test', status: 'review', mode: 'test' }).mode).toBe('test');
     expect(taskMode({ type: 'feature', status: 'ready', mode: 'any' }).mode).toBe('dev');
   });
 });
@@ -90,6 +92,16 @@ describe('selectMode over tasks and runs', () => {
     const alternation = { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 2, review_gate: true };
     const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW);
     expect(pick()).toMatchObject({ mode: null, reason: /no work/ });
+    // A lone ready mode=test task is dev work, not "no work" (VM-495).
+    const check = db.repos.tasks.create({
+      project_id: project.id,
+      title: 'Check',
+      type: 'test',
+      mode: 'test',
+      status: 'ready',
+    } as never);
+    expect(pick()).toMatchObject({ mode: 'dev', inputs: { dev_work: true, test_work: false } });
+    db.repos.tasks.update(check.id, { status: 'cancelled' });
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
     expect(pick()).toMatchObject({
       mode: 'dev',
