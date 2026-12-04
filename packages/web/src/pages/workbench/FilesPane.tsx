@@ -235,7 +235,9 @@ function SourceBar({
         aria-label="Repository"
         value={repo?.name ?? ''}
         onChange={(e) => onChange({ repo: e.target.value || null, path: null, compare: null, base: null })}
-        className={`${field} max-w-[220px]`}
+        title={repo ? repoOptionLabel(repo) : undefined}
+        // A long repo name ends in an ellipsis; on phones the two selects share the row (VM-710).
+        className={`${field} max-w-[220px] truncate pr-7 max-md:max-w-[calc(50%-4px)]`}
       >
         {repos.length === 0 ? <option value="">workspace</option> : null}
         {repos.map((r) => (
@@ -253,7 +255,7 @@ function SourceBar({
           else if (v === 'other') onChange({ run: null, ref: otherRef.trim() || state.ref || null });
           else onChange({ run: null, ref: v || null, path: null, compare: null });
         }}
-        className={`${field} max-w-[280px]`}
+        className={`${field} max-w-[280px] truncate pr-7 max-md:max-w-[calc(50%-4px)]`}
       >
         <option value="">{repo ? `${repo.default_branch} (default)` : 'Default branch'}</option>
         {branches

@@ -11343,3 +11343,119 @@ test('chats cosmetics: New chat controls in one style, empty and not-found state
     await check(page, w, info, `vm709-chat-not-found-${theme}`);
   }
 });
+
+test('workbench cosmetics: file header language · lines · size, modified pill, file name kept, repo select ellipsis, plain Root shell switch (VM-710)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const longRepo = 'shop-frontend-storefront-web-application-monorepo';
+  const path = 'src/a/very/deeply/nested/directory/structure/for/components/CheckoutSummary.tsx';
+  const content = Array.from({ length: 182 }, (_, i) => `export const line${i} = ${i};`).join('\n') + '\n';
+  // A ready node, a workspace repo with a long name and a live tree with one modified file (file APIs mocked).
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) } });
+  });
+  await page.route('**/api/v1/projects/*/repos?*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: longRepo,
+            role: 'workspace',
+            remote: null,
+            path: '.',
+            default_branch: 'main',
+            readonly: false,
+            push_allow: [],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            merge_to: 'main',
+            credential: null,
+            mirrors: [],
+            provider_access: false,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.route('**/api/v1/projects/*/files/tree*', (r) =>
+    r.fulfill({
+      json: {
+        commit: 'abcdef0123456789abcdef0123456789abcdef01',
+        truncated: false,
+        entries: [
+          { path: 'src', type: 'dir', size: null },
+          { path, type: 'file', size: content.length, status: 'M' },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/projects/*/files/read*', (r) =>
+    r.fulfill({
+      json: {
+        path,
+        size: content.length,
+        mime: 'text/x-typescript',
+        encoding: 'utf8',
+        content,
+        too_large: false,
+        hint: null,
+      },
+    }),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/workbench/files?path=${encodeURIComponent(path)}`);
+    await settle(page);
+    const header = page.locator('h2', { hasText: 'CheckoutSummary.tsx' }).locator('xpath=..');
+    await expect(header).toContainText(`TypeScript · 182 lines · ${(content.length / 1024).toFixed(1)} KB`);
+    await expect(header).not.toContainText('text/x-typescript');
+    await expect(header.getByText('modified', { exact: true })).toBeVisible();
+    // The file name is visible in full; the directories are what is cut.
+    const name = header.locator('h2 > span').last();
+    expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    // The repo select ends in an ellipsis and leaves room beside it on phones.
+    const repo = page.getByLabel('Repository');
+    expect(await repo.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis');
+    if (phone) {
+      const main = (await page.locator('#main').boundingBox())!;
+      expect((await repo.boundingBox())!.width).toBeLessThanOrEqual(main.width / 2);
+    }
+    await check(page, w, info, `vm710-file-${theme}`);
+
+    // New terminal: Root shell is a normal switch, not the Danger zone's red one.
+    await page.goto(`${base()}/projects/shop/workbench/terminal`);
+    await settle(page);
+    const target = page.getByLabel('Terminal target').filter({ visible: true });
+    const ws = await target
+      .locator('option')
+      .evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).find((v) => /workspace/i.test(v)));
+    if (ws) await target.selectOption(ws);
+    const root = page.getByRole('switch', { name: 'Root shell' }).filter({ visible: true });
+    if (await root.count()) {
+      await root.click();
+      const bg = await root.locator('.vm-switch-track').evaluate((e) => getComputedStyle(e).backgroundColor);
+      const red = await page.evaluate(() => {
+        const p = document.createElement('span');
+        p.style.color = 'var(--red)';
+        document.body.append(p);
+        const c = getComputedStyle(p).color;
+        p.remove();
+        return c;
+      });
+      expect(bg).not.toBe(red);
+      await check(page, w, info, `vm710-new-terminal-${theme}`);
+      await root.click();
+    }
+  }
+});

@@ -12,7 +12,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { CodeLine, langOf } from '../../transcript/highlight.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { copyText } from '../../ui/clipboard.js';
-import { Card, Note } from '../../ui/kit.js';
+import { Card, Note, Pill } from '../../ui/kit.js';
+import { plural } from '../../ui/format.js';
 import { Button, Segmented } from '../controls.js';
 import {
   baseName,
@@ -21,7 +22,11 @@ import {
   fileSize,
   imageSrc,
   isImagePath,
+  languageName,
+  lineCount,
   nextZoom,
+  splitPath,
+  STATUS_WORD,
   viewerKind,
   type TreeEntry,
   type Zoom,
@@ -82,10 +87,12 @@ export function FileViewer({
     );
   }
   const kind = viewerKind(file.data);
+  const status = images.find((e) => e.path === path)?.status ?? null;
   const candidates = images.filter((e) => e.type === 'file' && e.path !== path && isImagePath(e.path));
   return (
     <FileView
       file={file.data}
+      status={status}
       line={line}
       compare={
         kind === 'image' || kind === 'svg'
@@ -113,10 +120,13 @@ interface CompareProps {
 /** A read file with its header and the body for its kind. */
 export function FileView({
   file,
+  status = null,
   line = null,
   compare,
 }: {
   file: FilesRead;
+  /** The file's git status letter in the tree (`M`, `A`, …): a pill in the header (VM-710). */
+  status?: string | null;
   line?: number | null;
   compare?: CompareProps | undefined;
 }) {
@@ -130,7 +140,8 @@ export function FileView({
     <Card>
       <ViewerHeader
         path={file.path}
-        meta={`${fileSize(file.size)} · ${file.mime}`}
+        status={status}
+        meta={fileMeta(file, kind)}
         download={kind === 'too_large' || kind === 'binary' ? null : file}
         extra={
           kind === 'markdown' ? (
@@ -166,13 +177,27 @@ export function FileView({
   );
 }
 
+/**
+ * `TypeScript · 182 lines · 6.3 KB` (VM-710, DESIGN §4 CodeViewer): language and lines for text files, the mime type
+ * only for files without text (images, PDFs, binaries).
+ */
+export function fileMeta(file: FilesRead, kind = viewerKind(file)): string {
+  const text = kind === 'code' || kind === 'markdown';
+  const parts = text
+    ? [languageName(file.path, file.mime), plural(lineCount(file.content ?? ''), 'line')]
+    : [file.mime];
+  return [...parts, fileSize(file.size)].filter(Boolean).join(' · ');
+}
+
 function ViewerHeader({
   path,
+  status = null,
   meta,
   download,
   extra,
 }: {
   path: string;
+  status?: string | null;
   meta?: string;
   download?: FilesRead | null;
   extra?: ReactNode;
@@ -180,10 +205,15 @@ function ViewerHeader({
   const [copied, setCopied] = useState(false);
   return (
     <header className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-bd px-4 py-2">
-      <h2 className="min-w-0 flex-[1_1_8rem] truncate font-mono text-[12px] font-semibold" title={path}>
-        {path}
+      {/* Long paths cut their directories, never the file name (VM-710). */}
+      <h2 className="flex min-w-0 flex-[1_1_8rem] font-mono text-[12px] font-semibold" title={path}>
+        {splitPath(path).dir ? <span className="min-w-0 truncate text-tx3">{splitPath(path).dir}</span> : null}
+        <span className="max-w-full shrink-0 truncate">{splitPath(path).name}</span>
       </h2>
-      {meta ? <span className="shrink-0 text-[11px] text-tx3">{meta}</span> : null}
+      {status && STATUS_WORD[status] ? (
+        <Pill tone={status === 'D' ? 'red' : status === 'A' ? 'green' : 'yellow'}>{STATUS_WORD[status]}</Pill>
+      ) : null}
+      {meta ? <span className="shrink-0 font-mono text-[11px] text-tx3">{meta}</span> : null}
       <span className="flex shrink-0 items-center gap-1.5">
         {extra}
         <Button label="Copy path" title="Copy path" onClick={() => void copyText(path).then(setCopied)}>

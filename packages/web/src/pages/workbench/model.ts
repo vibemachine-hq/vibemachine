@@ -208,3 +208,78 @@ export function nextZoom(z: Zoom, dir: 1 | -1): Zoom {
   const i = ZOOMS.indexOf(z);
   return ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, i + dir))]!;
 }
+
+/** Display names of languages by extension (VM-710, DESIGN §4 CodeViewer header: language · lines · size). */
+const LANGUAGES: Record<string, string> = {
+  ts: 'TypeScript',
+  tsx: 'TypeScript',
+  mts: 'TypeScript',
+  cts: 'TypeScript',
+  js: 'JavaScript',
+  jsx: 'JavaScript',
+  mjs: 'JavaScript',
+  cjs: 'JavaScript',
+  json: 'JSON',
+  md: 'Markdown',
+  markdown: 'Markdown',
+  py: 'Python',
+  sh: 'Shell',
+  bash: 'Shell',
+  css: 'CSS',
+  scss: 'SCSS',
+  html: 'HTML',
+  yml: 'YAML',
+  yaml: 'YAML',
+  toml: 'TOML',
+  go: 'Go',
+  rs: 'Rust',
+  java: 'Java',
+  kt: 'Kotlin',
+  c: 'C',
+  h: 'C',
+  cpp: 'C++',
+  cs: 'C#',
+  rb: 'Ruby',
+  php: 'PHP',
+  sql: 'SQL',
+  xml: 'XML',
+  svg: 'SVG',
+  txt: 'Text',
+  dockerfile: 'Dockerfile',
+  lock: 'Lockfile',
+};
+
+/** The language of a file for people: `TypeScript`, else the mime's subtype (`x-typescript` → `typescript`). */
+export function languageName(path: string, mime: string): string {
+  const name = baseName(path);
+  const ext = /^dockerfile$/i.test(name)
+    ? 'dockerfile'
+    : name.includes('.')
+      ? name.slice(name.lastIndexOf('.') + 1)
+      : '';
+  const known = LANGUAGES[ext.toLowerCase()];
+  if (known) return known;
+  const sub = mime.split(';')[0]!.split('/')[1] ?? '';
+  return sub.replace(/^x-/, '') || mime;
+}
+
+/** Lines of a text file (a trailing newline ends the last line, it does not start another). */
+export function lineCount(content: string): number {
+  if (!content) return 0;
+  return content.split('\n').length - (content.endsWith('\n') ? 1 : 0);
+}
+
+/** A path split for a header that keeps the file name visible: `src/a/` and `file.ts`. */
+export function splitPath(path: string): { dir: string; name: string } {
+  const i = path.lastIndexOf('/');
+  return { dir: i >= 0 ? path.slice(0, i + 1) : '', name: path.slice(i + 1) };
+}
+
+/** Git status letters of a tree entry as a word for the viewer header (`M` → modified). */
+export const STATUS_WORD: Record<string, string> = {
+  M: 'modified',
+  A: 'added',
+  D: 'deleted',
+  R: 'renamed',
+  '?': 'untracked',
+};
