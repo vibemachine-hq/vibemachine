@@ -7387,15 +7387,22 @@ test('node detail: a cordoned node says why and Uncordon brings it back; Drain d
   // The seeded node gets no heartbeats: late in the full suite it is offline, whose banner and problem would hide
   // the cordon. Its answers are kept fresh for the whole test (as the other node tests do).
   let stubCordon = true;
+  let stubDraining = true;
   await page.route(new RegExp(`/api/v1/nodes/${node.id}$`), async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const res = await r.fetch();
     const body = (await res.json()) as Record<string, unknown>;
     const fresh = freshNode(body);
+    // The drain (VM-5, VM-676): whether the master answers it with `draining` depends on what earlier tests in this
+    // worker left — the seeded runs may have ended (drained at once: cordoned with `drain`), or the node is offline
+    // (the drain is held: unreachable with `drain`). Until the test's Uncordon the node is answered as one that still
+    // has an active run, so it is draining whatever ran before.
+    const drainingNow =
+      stubDraining && body.cordon_reason === 'drain' ? { ...fresh, status: 'draining', cordon_reason: null } : fresh;
     // The master's own protocol cordon (its longest reason text): the node's answer is stubbed with that reason.
     await r.fulfill({
       response: res,
-      json: stubCordon ? { ...fresh, status: 'cordoned', cordon_reason: 'protocol_mismatch' } : fresh,
+      json: stubCordon ? { ...fresh, status: 'cordoned', cordon_reason: 'protocol_mismatch' } : drainingNow,
     });
   });
   await page.goto(`${base()}/nodes/${node.id}`);
@@ -7418,8 +7425,9 @@ test('node detail: a cordoned node says why and Uncordon brings it back; Drain d
   await expect(page.getByRole('button', { name: 'Cordon', exact: true })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toHaveCount(0);
   expect((await api<{ status: string }>(page, `/nodes/${node.id}`)).status).not.toBe('cordoned');
-  // Drain (VM-5): a confirmation naming the node; the seeded node has active runs, so it is draining (no new runs,
-  // they finish, then it stays cordoned) — Drain is disabled meanwhile and Uncordon ends the drain.
+  // Drain (VM-5): a confirmation naming the node; with active runs it is draining (no new runs, they finish, then it
+  // stays cordoned) — Drain is disabled meanwhile and Uncordon ends the drain. The real drain is sent; the page sees
+  // the node with an active run (stubDraining above), so the test does not depend on the seeded runs still running.
   await page.getByRole('button', { name: 'Drain', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: `Drain ${node.name}?` });
   await expect(dialog).toContainText('Then it stays cordoned until you uncordon it.');
@@ -7431,6 +7439,10 @@ test('node detail: a cordoned node says why and Uncordon brings it back; Drain d
   );
   await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeDisabled();
   await check(page, w, info, 'node-draining');
+  // The real node has the drain (draining, drained or held while offline).
+  const drained = await api<{ status: string; cordon_reason: string | null }>(page, `/nodes/${node.id}`);
+  expect(drained.status === 'draining' || drained.cordon_reason === 'drain').toBe(true);
+  stubDraining = false;
   await page.getByRole('button', { name: 'Uncordon' }).first().click();
   await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeEnabled();
   await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toHaveCount(0);
