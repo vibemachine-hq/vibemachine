@@ -124,7 +124,8 @@ export function TaskAttachments({
           onRemove={(a) => remove.mutate(a.id)}
           removing={remove.isPending ? remove.variables : undefined}
         />
-      ) : list.isPending ? null : (
+      ) : list.isPending || total > 0 ? null : (
+        // Only when nothing is attached at all: run screenshots below are attachments too (VM-549).
         <p className="text-[12px] text-tx3">No files attached to this task yet.</p>
       )}
       {remove.error ? <p className="text-[12px] text-red">{errorMessage(remove.error)}</p> : null}
@@ -152,7 +153,8 @@ export function TaskAttachments({
       {groups.runs.map((g) => (
         <div key={g.runId} className="flex min-w-0 flex-col gap-1.5">
           <p className="text-[11px] text-tx3">
-            from run <span className="font-mono text-tx2">{shortRun(g.runId)}</span>
+            {/* shortRun() already says 'run' (VM-549: 'from run run 2cacwkzm'). */}
+            from <span className="font-mono text-tx2">{shortRun(g.runId)}</span>
           </p>
           <ArtifactGrid items={g.items} onOpen={(a) => open(g.items, a)} />
         </div>

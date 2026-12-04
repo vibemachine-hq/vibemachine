@@ -11107,6 +11107,28 @@ test('usage and accounts cosmetics: aligned columns, N buckets, names, mono ids,
   }
 });
 
+test('task attachments: no empty line above run screenshots, the run named once (VM-549)', async ({ page }, info) => {
+  const w = watch(page);
+  // The seeded design task with its run's screenshots (its key depends on the seed order).
+  const music = await api<Item>(page, '/projects/sync-music');
+  const tasks = (await api<{ items: { key: string; title: string }[] }>(page, `/projects/${music.id}/tasks?limit=200`))
+    .items;
+  const design = tasks.find((t) => t.title === 'Design the playlist export page')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/sync-music/board?task=${design.key}`);
+    await settle(page);
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    const group = drawer.getByText(/^from run [0-9a-z]{8}$/).first();
+    await group.scrollIntoViewIfNeeded();
+    await expect(group).toBeVisible();
+    await expect(drawer.getByText(/run run/)).toHaveCount(0);
+    await expect(drawer.getByText('No files attached to this task yet.')).toHaveCount(0);
+    await check(page, w, info, `vm549-attachments-${theme}`);
+  }
+});
+
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
   const w = watch(page);
   const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });
