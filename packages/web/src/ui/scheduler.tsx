@@ -8,6 +8,8 @@ import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
 import { AlertTriangle, CalendarClock, FlaskConical, GitBranch, Palette, PauseCircle } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { nodeDownText, runsOnDownNodes, useNodesQuery } from './nodeDown.js';
+import { useRunsOverview } from './slots.js';
 
 export const SCHEDULER_KEY = ['config', 'scheduler'] as const;
 
@@ -77,8 +79,17 @@ export function SchedulerBanner() {
 /** "Next: dev run starts on the next pass" / "Waiting: the project is paused" under the project header. */
 export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const q = useSchedulerStatus();
+  const runs = useRunsOverview();
+  const nodes = useNodesQuery();
   const entry = q.data?.projects.find((p) => p.project_id === projectId);
   if (!entry) return null;
+  // A running project whose run's node stopped reporting (VM-683): said in red after the reason.
+  const down = runsOnDownNodes(runs.data ?? [], nodes.data ?? [], projectId);
+  const downNote = down.length ? (
+    <span data-testid="project-node-down" className="text-red">
+      {` · ${down.length > 1 ? `${down.length} runs: ` : ''}${[...new Set(down.map((d) => nodeDownText(d.node)))].join(', ')}`}
+    </span>
+  ) : null;
   const label = STATE_LABEL[entry.state];
   // The side slots (VM-112, task VM-224): research and design runs beside the work run, one line each. An idle slot
   // ("no ready design task") says nothing to act on and is left out (VM-521: two side modes on every project).
@@ -152,6 +163,7 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
         <span className="min-w-0 break-words">
           <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
           {entry.reason}
+          {downNote}
         </span>
       </p>
       {streams}

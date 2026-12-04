@@ -11,7 +11,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { Card, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
+import { Card, EmptyState, ModePill, Note, Pill, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
@@ -35,6 +35,7 @@ import {
   noUsage,
   startFact,
 } from './model.js';
+import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { AccountDot, AccountLabel } from '../../ui/accountColors.js';
 
@@ -65,6 +66,8 @@ export interface RunNames {
   account: (id: string | null) => string;
   /** The account's palette index (task VM-348); null while unknown (no account, loading, deleted). */
   accountColor: (id: string | null) => number | null;
+  /** The node of an active run when it stopped reporting (VM-683), else null (ended, unplaced, healthy, loading). */
+  nodeDown: (run: Pick<Run, 'status' | 'node_id'>) => Node | null;
 }
 
 export function useRunNames(): RunNames {
@@ -75,6 +78,7 @@ export function useRunNames(): RunNames {
   const n = byId<Node>(nodes.data);
   const a = byId<Account>(accounts.data);
   const colors = new Map((accounts.data ?? []).map((x) => [x.id, x.color]));
+  const nodeById = new Map((nodes.data ?? []).map((x) => [x.id, x]));
   // While a list loads the name is "…"; an id missing from a loaded list (deleted) shows its tail.
   const name = (map: Map<string, string>, loading: boolean, id: string | null) =>
     id ? (map.get(id) ?? (loading ? '…' : id.slice(-6).toLowerCase())) : '–';
@@ -82,6 +86,10 @@ export function useRunNames(): RunNames {
     node: (id) => name(n, nodes.isPending, id),
     account: (id) => name(a, accounts.isPending, id),
     accountColor: (id) => (id ? (colors.get(id) ?? null) : null),
+    nodeDown: (run) => {
+      const node = run.node_id ? nodeById.get(run.node_id) : undefined;
+      return node && runNodeDown(run, node) ? node : null;
+    },
   };
 }
 
@@ -284,6 +292,7 @@ function RunRow({
               ) : null}
             </span>
             {run.takeover ? <StatusPill status="takeover" /> : null}
+            <NodeDownPill node={names.nodeDown(run)} />
             <RunPlacePills run={run} />
             <OomRetryPills run={run} retry={retry} />
             <RunWaiting run={run} />
@@ -335,6 +344,18 @@ function RunRow({
   );
 }
 
+/** "node offline" beside the status of a live run whose node stopped reporting (VM-683); the tooltip says since when. */
+export function NodeDownPill({ node }: { node: Node | null }) {
+  if (!node) return null;
+  return (
+    <span data-testid="run-node-down" className="inline-flex">
+      <Pill tone="red" title={nodeDownText(node)}>
+        node offline
+      </Pill>
+    </span>
+  );
+}
+
 /** The Started cell: "2 h ago", "queued 3 min ago", or "created 4 min ago" for a run that ended before it started (VM-391). */
 function startText(run: Run): string {
   const f = startFact(run);
@@ -375,6 +396,7 @@ function RunCard({
           {lane ? <LaneBadge lane={lane} /> : null}
           <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
           <StatusPill status={run.status} />
+          <NodeDownPill node={names.nodeDown(run)} />
           <RunPlacePills run={run} />
           <OomRetryPills run={run} retry={retry} />
           <RunWaiting run={run} />

@@ -6,7 +6,7 @@
  * with test sessions on their own "all" row.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { LaneView, MilestoneView, Project, Run, Task, TaskStatus } from '@vibem/shared';
+import type { LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { createContext, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
@@ -103,14 +103,22 @@ export function laneIndex(lanes: readonly LaneView[]): Map<string, LaneView> {
 export interface LiveRun {
   run: Run;
   node: string;
+  /** Its node stopped reporting (VM-683): the live mark turns red, the card loses the accent border. */
+  down: Node | null;
 }
 
 /** Task id → the active run working on it (newest first wins), for the live marker on cards and list rows (VM-397). */
-export function liveRunIndex(runs: readonly Run[], nodeName: (id: string | null) => string): Map<string, LiveRun> {
+export function liveRunIndex(
+  runs: readonly Run[],
+  nodeName: (id: string | null) => string,
+  nodeDown: (run: Run) => Node | null = () => null,
+): Map<string, LiveRun> {
   const out = new Map<string, LiveRun>();
   for (const r of runs) {
     if (!ACTIVE.has(r.status)) continue;
-    for (const id of r.task_ids) if (!out.has(id)) out.set(id, { run: r, node: nodeName(r.node_id) });
+    for (const id of r.task_ids) {
+      if (!out.has(id)) out.set(id, { run: r, node: nodeName(r.node_id), down: nodeDown(r) });
+    }
   }
   return out;
 }

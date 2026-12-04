@@ -13,11 +13,10 @@ import {
   inboxTone,
   liveWindow,
   runKpi,
-  nodeReports,
-  runNodeDown,
   runProgress,
   topItems,
 } from './DashboardPage.js';
+import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
 
 const NOW = Date.now();
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
