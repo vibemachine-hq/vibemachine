@@ -30,7 +30,7 @@ import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nod
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
-import { claimedByOtherTests, runsNamedByMerge, testRunScope, unmergedReview } from './test-scope.js';
+import { claimedByOtherTests, runsNamedByMerge, supersededMerge, testRunScope, unmergedReview } from './test-scope.js';
 import {
   awaitingDesignReview,
   changesHandoff,
@@ -328,7 +328,9 @@ export class TaskService {
     // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
     const satisfied = new Set(mode === 'merge' ? ['done'] : ['done', 'review']);
     // A design dependency counts only once approved (VM-218).
-    const depsDone = (t: Task) => t.depends_on.every((id) => dependencySatisfied(repos.tasks.get(id), satisfied));
+    // A cancelled merge task another merge of the same branch replaced counts as merged (VM-661).
+    const depOk = (dep: Task | undefined) => dependencySatisfied(dep, satisfied) || supersededMerge(repos, dep);
+    const depsDone = (t: Task) => t.depends_on.every((id) => depOk(repos.tasks.get(id)));
     const placeable = this.opts.requirementsSatisfiable ?? (() => true);
     // Device tasks (VM-2) wait for their device: a run gets devices only for the tasks it was started for (dispatch
     // passes them into its container), so a run never picks one up later; anyone else (mode choice, the scheduler, the
@@ -438,9 +440,7 @@ export class TaskService {
         if (designReview?.has(t.id)) return `${t.key} is a design waiting for its review item`;
         const why = unmerged?.get(t.id);
         if (why) return `${t.key} is not merged yet: ${why}`;
-        const deps = t.depends_on
-          .map((id) => ({ id, t: repos.tasks.get(id) }))
-          .filter((d) => !dependencySatisfied(d.t, satisfied));
+        const deps = t.depends_on.map((id) => ({ id, t: repos.tasks.get(id) })).filter((d) => !depOk(d.t));
         if (deps.length) {
           return `${t.key} waits for ${deps.map((d) => (d.t ? `${d.t.key} (${d.t.status})` : 'a missing task')).join(', ')}`;
         }
@@ -630,6 +630,28 @@ export class TaskService {
     // A merge task for a run's branch (VM-654): the run's tasks in review wait for it, as after a salvage (VM-528).
     if (task.type === 'merge') this.waitForMerge(task, who);
     return task;
+  }
+
+  /**
+   * A cancelled merge task (VM-661) leaves the tasks {@link waitForMerge} linked it to: the tasks of the runs whose
+   * branch it names drop it from `depends_on`. Whether their work is merged is then up to the other merge tasks of
+   * the branch (a dependency or {@link unmergedReview}), not a cancelled task that never gets done.
+   */
+  private releaseCancelledMerge(merge: Task, who: TaskActor): void {
+    for (const runId of runsNamedByMerge(merge)) {
+      const run = this.repos.runs.get(runId);
+      if (!run || run.project_id !== merge.project_id) continue;
+      for (const id of run.task_ids) {
+        const t = this.repos.tasks.get(id);
+        if (!t || !t.depends_on.includes(merge.id)) continue;
+        const updated = this.repos.tasks.update(t.id, { depends_on: t.depends_on.filter((d) => d !== merge.id) }) ?? t;
+        this.publish('task.updated', updated, who, `${t.key} no longer waits for cancelled merge task ${merge.key}`, {
+          fields: ['depends_on'],
+          action: 'merge_cancelled',
+          from_task: merge.key,
+        });
+      }
+    }
   }
 
   /**
@@ -1258,6 +1280,9 @@ export class TaskService {
       this.releaseWaiters(updated, updated.status, note, who);
     }
     this.announceItems(task, updated, who, created, resolved);
+    if (updated.type === 'merge' && updated.status === 'cancelled' && from !== 'cancelled') {
+      this.releaseCancelledMerge(updated, who);
+    }
     if (action === 'review' && from !== updated.status && updated.for_task_id) this.reportFindings(updated, who);
     // The subtask's events come first, then its parent's completion (same transaction).
     if (settledParent) this.settleParent(settledParent, updated);

@@ -68,7 +68,7 @@ import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
 import { READ_PROXY_PREFIX, readProxyName, type GitReadProxy } from '../git/read-proxy.js';
-import { claimedByOtherTests, testRunScope, unmergedReview } from '../tasks/test-scope.js';
+import { claimedByOtherTests, supersededMerge, testRunScope, unmergedReview } from '../tasks/test-scope.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -1461,7 +1461,10 @@ export class NodeRunDispatcher implements RunDispatcher {
                 !others?.has(t.id) &&
                 !unmerged?.has(t.id) &&
                 !designReview?.has(t.id) &&
-                t.depends_on.every((id) => dependencySatisfied(repos.tasks.get(id), REVIEW_OR_DONE)),
+                t.depends_on.every((id) => {
+                  const dep = repos.tasks.get(id);
+                  return dependencySatisfied(dep, REVIEW_OR_DONE) || supersededMerge(repos, dep);
+                }),
             )
             .sort(
               (a, b) => a.created_at.localeCompare(b.created_at) || a.key.localeCompare(b.key, 'en', { numeric: true }),

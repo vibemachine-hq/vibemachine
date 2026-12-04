@@ -1624,7 +1624,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   of the run, or its id) in its title or description counts as well, linked or not (VM-654: a merge filed by hand);
   the reason names an open one ("merge task <KEY> merges its branch … first") or says how to get it merged ("file a
   merge task for vibem/run-<id>"). A merge task created for a run's branch (`vibem/run-<id>` in its title or
-  description, whoever files it) becomes a dependency of that run's tasks in `review`, as after a salvage. The conflicting
+  description, whoever files it) becomes a dependency of that run's tasks in `review`, as after a salvage. Cancelling
+  such a merge task (e.g. a duplicate of another merge of the branch) drops it from those tasks' `depends_on` again,
+  and a cancelled merge dependency counts as satisfied once another merge task naming each of its branches is in
+  `review`/`verified`/`done` (VM-661). The conflicting
   branch is already in the merge run's session repo as `origin/<branch>`; once a later merge moves `merge_to` past
   it (the merge run merged it), the master deletes it on the provider (`GitProvider.deleteMergedBranch`, only when
   `merge_to` contains its head; merge tasks of the last 14 days; task 300). A merge task of a branch deleted that way
