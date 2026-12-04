@@ -14215,3 +14215,33 @@ test('usage per account: Accounts daily chart and the Usage chart split by accou
     await check(page, w, info, `usage-by-account-${theme}`);
   }
 });
+
+test('skill preview: nested lists render nested, wrapped lines join (VM-370)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/settings?section=skills`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const editor = page.locator('section[aria-label="Skill inbox-triage"]').filter({ visible: true });
+    if (!(await editor.count())) {
+      await page
+        .getByRole('button', { name: /inbox-triage/ })
+        .filter({ visible: true })
+        .first()
+        .click();
+      await settle(page);
+    }
+    const preview = page.locator('article').filter({ hasText: 'Inbox triage' }).filter({ visible: true }).first();
+    const nested = preview.locator('ol > li ul > li').filter({ hasText: 'Answerable from what exists' });
+    await expect(nested).toBeVisible();
+    await expect(nested.locator('strong')).toHaveText('Answerable from what exists');
+    const texts = await preview.locator('li').allTextContents();
+    expect(
+      texts.filter((t) => /^\s*- /.test(t)),
+      `${theme}: literal "- " items`,
+    ).toEqual([]);
+    await expect(preview.locator('ol > li').first()).toContainText('for options, linked tasks and the thread.');
+    await check(page, w, info, `vm370-skill-preview-${theme}`);
+  }
+});
