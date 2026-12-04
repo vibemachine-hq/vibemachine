@@ -10,7 +10,7 @@ import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Sh
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
-import { ControllerChat, controllerModel, refreshAfter } from './controller/ControllerChat.js';
+import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
 import { GlobalSettings } from './settings/GlobalSettings.js';
 import { useAllProjects } from '../ui/projects.js';
 
@@ -37,7 +37,15 @@ export function ControllerPage() {
       <ControllerChat
         draftKey="controller:global"
         queryKey={['controller', 'global']}
-        load={async () => (await api.ops.getGlobalController({})) as Run}
+        load={async () => {
+          // No session yet is the normal empty state: ask the internal project's runs first (VM-616), so the browser
+          // logs no failed 404 for it. No internal project = the global controller never started.
+          const pid =
+            internal ??
+            (await api.ops.listProjects({ query: { limit: 200, internal: 'true' } })).items.find((p) => p.internal)?.id;
+          if (!pid || !(await hasControllerSession(pid))) return null;
+          return (await api.ops.getGlobalController({})) as Run;
+        }}
         send={async (text, attachments) =>
           (await api.ops.sayGlobalController({ body: { text, ...(attachments.length ? { attachments } : {}) } })) as Run
         }

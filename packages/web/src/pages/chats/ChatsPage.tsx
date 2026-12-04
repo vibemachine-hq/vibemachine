@@ -50,6 +50,14 @@ export function chatRows(
 /** `GET /runs` query of the Chats tab: this project's chats (task 433 — `project`, not `project_id`). */
 export const chatListQuery = (projectId: string): RunListQuery => ({ project: projectId, mode: 'chat', limit: 100 });
 
+/** `GET /runs` query telling whether `chatId` is a chat of this project (VM-616): one item or none, never a 404. */
+export const chatProbeQuery = (projectId: string, chatId: string): RunListQuery => ({
+  project: projectId,
+  mode: 'chat',
+  limit: 1,
+  filter: { id: chatId },
+});
+
 /** `GET /runs` query of the New chat dialog's "A run is active" note: this project's running runs. */
 export const liveRunsQuery = (projectId: string): RunListQuery => ({ project: projectId, status: 'running', limit: 5 });
 
@@ -159,12 +167,24 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
   const qc = useQueryClient();
   // The same query ControllerChat loads the session with: a stale or wrong id is a not-found state, never a live
   // chat with a composer (VM-402).
+  // Asked as a list first (VM-616): an unknown id is an empty page, not a 404 the browser logs as a console error.
+  const exists = useQuery({
+    queryKey: ['runs', chatId, 'exists', project.id],
+    queryFn: async () => (await api.ops.listRuns({ query: chatProbeQuery(project.id, chatId) })).items.length > 0,
+    retry: false,
+  });
   const run = useQuery({
     queryKey: ['runs', chatId],
     queryFn: async () => (await api.ops.getRun({ params: { id: chatId } })) as Run,
     retry: false,
+    enabled: exists.data === true,
   });
-  if (run.error || (run.data && (run.data.mode !== 'chat' || run.data.project_id !== project.id))) {
+  if (
+    exists.data === false ||
+    exists.error ||
+    run.error ||
+    (run.data && (run.data.mode !== 'chat' || run.data.project_id !== project.id))
+  ) {
     return <ChatNotFound project={project} />;
   }
   if (!run.data) return <Note>Loading…</Note>;

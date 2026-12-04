@@ -177,6 +177,27 @@ describe('NodeImagesCard (task VM-279)', () => {
     expect(html).toContain('No riscv64 node has joined.');
   });
 
+  it('target run without a run image (VM-616): a note from the 200 answer, no tag, no table', () => {
+    const html = render(
+      {
+        configured: false,
+        reason: 'no_run_image',
+        message: 'this master has no run image (VIBEM_RUN_IMAGE is not set)',
+        version: '',
+        repository: null,
+        manifest: { image: null, state: 'unknown', error: null },
+        arches: [],
+      },
+      [],
+      'run',
+    );
+    expect(html).toContain(
+      'This master has no run image (VIBEM_RUN_IMAGE is not set). Nodes then run their own run image.',
+    );
+    expect(html).not.toContain('vibemachine-run:');
+    expect(html).not.toContain('No usable registry');
+  });
+
   it('buildCandidate: the first node that can build, else why none can', () => {
     const a = { ...base, arch: 'amd64', image: null, state: 'missing' as const };
     expect(buildCandidate({ ...a, nodes: [] }, [])).toEqual({ node: null, reason: 'No amd64 node has joined.' });

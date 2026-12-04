@@ -2649,3 +2649,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   heap in use including uncollected garbage (it dropped at the next GC); no prod heap snapshot was taken. Unbounded per-run holders found by audit were fixed by
   capping or dropping them at the run's end; per-run tokens leave the redactor 1 h after revocation instead of never
   (vault values and provider credentials stay).
+- 2026-12-04 (task VM-616): **an expected empty state is not an HTTP error.** The browser logs every 4xx a page
+  fetches as a console error, so screens whose normal state is "nothing there" ask in a way that answers 200:
+  `GET /registry/node-images?target=run` without `VIBEM_RUN_IMAGE` answers `configured: false, reason: no_run_image`
+  (was 409; the build route keeps its 409), and the web asks lists with `filter[id]` / `filter[slug]` (new `id`
+  filters on `GET /runs` and `GET /projects`) before the single-item routes for a chat id, a project slug and the
+  global controller's session (as task 526 did for the project controller). The single-item routes keep their 404s.

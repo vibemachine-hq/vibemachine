@@ -85,9 +85,16 @@ export class NodeImageStatus {
     const run = target === 'run';
     const runTag = run ? (this.deps.runTag?.() ?? null) : null;
     if (run && !runTag) {
-      throw HttpError.conflict('this master has no run image (VIBEM_RUN_IMAGE is not set)', {
+      // An expected state, not an error (VM-616): 200 with the reason, so the Settings page logs no failed request.
+      return {
+        configured: false,
         reason: 'no_run_image',
-      });
+        message: 'this master has no run image (VIBEM_RUN_IMAGE is not set)',
+        version: '',
+        repository: null,
+        manifest: { image: null, state: 'unknown', error: null },
+        arches: [],
+      };
     }
     const build = this.deps.build();
     // The tag stem of the master's own build (VM-533); null = no commit: only the moving aliases can be found.

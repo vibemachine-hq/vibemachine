@@ -60,6 +60,12 @@ describe('/runs', () => {
       (await call<{ items: Run[] }>('GET', '/runs?project=alpha&status=queued')).body.items.map((r) => r.id),
     ).toEqual([a2.id]);
     expect((await call('GET', `/runs/${a1.id}`)).body.id).toBe(a1.id);
+    // filter[id] (VM-616): whether a run exists without a 404.
+    const byId = (id: string) => call<{ items: Run[] }>('GET', `/runs?project=alpha&filter[id]=${id}&limit=1`);
+    expect((await byId(a1.id)).body.items.map((r) => r.id)).toEqual([a1.id]);
+    expect((await byId(b1.id)).body.items).toEqual([]);
+    expect((await byId('01NOSUCHRUN0000000000000000')).status).toBe(200);
+    expect((await byId('01NOSUCHRUN0000000000000000')).body.items).toEqual([]);
 
     const runTok = tokens.create({ scope: `run:${a1.id}` }).secret;
     expect((await call('GET', `/runs/${a1.id}`, runTok)).status).toBe(200);

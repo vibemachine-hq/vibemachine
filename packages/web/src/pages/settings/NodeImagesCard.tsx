@@ -61,7 +61,7 @@ function useNodeImages(target: ImageTarget) {
   return useQuery({
     queryKey: [...NODE_IMAGES_KEY, target],
     queryFn: () => api.ops.getNodeImages(target === 'run' ? { query: { target } } : {}) as Promise<NodeImagesStatus>,
-    // A master without a run image answers 409 no_run_image: shown as a note, not retried.
+    // A master without a run image answers `configured: false, reason: no_run_image` (VM-616; 409 before).
     retry: (n, err) => !(err instanceof ApiError && err.status === 409) && n < 2,
     refetchInterval: (q) => (q.state.data?.arches.some((a) => a.state === 'building') ? 5000 : false),
   });
@@ -199,12 +199,13 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
   const d = q.data;
   const run = target === 'run';
   const repo = run ? 'vibemachine-run' : 'vibemachine';
-  const noRunImage = q.error instanceof ApiError && q.error.status === 409;
+  // A 409 from an older master (before VM-616) means the same.
+  const noRunImage = d?.reason === 'no_run_image' || (q.error instanceof ApiError && q.error.status === 409);
   return (
     <Card>
       <CardHeader
         title={run ? 'Run images' : 'Node images'}
-        right={d ? <span className="truncate font-mono">{`${repo}:${d.version}`}</span> : null}
+        right={d && !noRunImage ? <span className="truncate font-mono">{`${repo}:${d.version}`}</span> : null}
       />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
         {run ? (
@@ -221,7 +222,7 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
         )}
       </p>
       {noRunImage ? (
-        <Note>{errorMessage(q.error)} Nodes then run their own run image.</Note>
+        <Note>{`${capital(d?.message ?? errorMessage(q.error))}. Nodes then run their own run image.`}</Note>
       ) : q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !d ? (
@@ -314,3 +315,5 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
     </Card>
   );
 }
+
+const capital = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s).replace(/\.$/, '');

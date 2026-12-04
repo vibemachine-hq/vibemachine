@@ -556,6 +556,8 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: listQuery(
       {
+        /** `filter[id]=` (VM-616): the project of an id without a 404. */
+        id: 'string',
         slug: 'string',
         name: 'string',
         status: PROJECT_STATUSES,

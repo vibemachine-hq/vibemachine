@@ -2681,6 +2681,61 @@ test('workbench files without a ready node: Add node on an empty master, the dow
   }
 });
 
+test('expected states log no failed request: no run image, unknown chat, unknown project, global controller (VM-616)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Stricter than watch(): every console error counts, "Failed to load resource" (a 4xx the UI handles) too.
+  const strict: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') strict.push(`console: ${m.text()}`);
+  });
+  page.on('response', (r) => {
+    if (r.status() >= 400 && r.url().includes('/api/'))
+      strict.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`);
+  });
+  const screens: [string, string, () => Promise<void>][] = [
+    // The seeded master has no VIBEM_RUN_IMAGE.
+    [
+      '/settings/registry',
+      'vm616-registry-no-run-image',
+      async () => {
+        const card = page.locator('section', { hasText: 'Run images' });
+        await expect(card.getByText(/no run image \(VIBEM_RUN_IMAGE is not set\)/).first()).toBeVisible();
+      },
+    ],
+    [
+      '/projects/shop/chats/01JNOSUCHCHAT0000000000000',
+      'vm616-unknown-chat',
+      async () => {
+        await expect(page.getByRole('heading', { name: 'Chat not found' })).toBeVisible();
+      },
+    ],
+    [
+      '/projects/no-such-project/board',
+      'vm616-unknown-project',
+      async () => {
+        await expect(page.getByText('There is no project “no-such-project”.')).toBeVisible();
+      },
+    ],
+    [
+      '/controller',
+      'vm616-global-controller',
+      async () => {
+        await expect(page.getByText('Global controller').first()).toBeVisible();
+      },
+    ],
+  ];
+  for (const [path, name, ready] of screens) {
+    strict.length = 0;
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    await ready();
+    await check(page, w, info, name);
+    expect(strict, `${name}: failed requests / console errors`).toEqual([]);
+  }
+});
+
 test('chats: an unknown chat id shows a not-found card with the way back, no composer (VM-402)', async ({
   page,
 }, info) => {

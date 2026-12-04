@@ -526,6 +526,8 @@ export type Run = z.infer<typeof Run>;
 /** `GET /runs` */
 export const RunListQuery = listQuery(
   {
+    /** `filter[id]=` (VM-616): whether a run exists without a 404 (an unknown chat id is an expected state). */
+    id: 'string',
     project_id: 'string',
     node_id: 'string',
     mode: 'enum',
