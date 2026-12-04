@@ -2,6 +2,9 @@
  * The node page's resource history (task VM-310, SPEC §15 Metrics): CPU, memory and disk use over 1 h / 24 h / 7 d /
  * 30 d from `GET /nodes/:id/history` — three small line charts on one 0–100 % scale (memory and disk as a share of
  * their totals), a crosshair with the bucket's values on hover or touch, gaps where the node sent no heartbeat.
+ * Task VM-687: two more charts on the same scale for the node agent's own memory (the master's process and container
+ * too for the in-process node) — the V8 heap of its limit (with RSS) and the cgroup working set of the container limit
+ * (with the file cache the kernel may drop); shown once a bucket carries them (absent from older nodes).
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Node, NodeHistory, NodeHistorySample } from '@vibem/shared';
@@ -37,15 +40,25 @@ function mb(v: number | null): string {
   return v >= 10 * 1024 ? `${Math.round(v / 1024)} GB` : `${(v / 1024).toFixed(1)} GB`;
 }
 
-export type HistoryMetric = 'cpu' | 'memory' | 'disk';
+export type HistoryMetric = 'cpu' | 'memory' | 'disk' | 'heap' | 'agent';
 
-/** A bucket's value of `metric` in % (memory and disk: used of total), null when unknown. */
+/**
+ * A bucket's value of `metric` in % (memory and disk: used of total; heap: V8 heap used of its limit; agent: cgroup
+ * working set of the container limit), null when unknown or unlimited.
+ */
 export function metricPct(s: NodeHistorySample, metric: HistoryMetric): number | null {
-  const share = (used: number | null, total: number | null) =>
-    used !== null && total !== null && total > 0 ? Math.min(100, (used / total) * 100) : null;
+  const share = (used: number | null | undefined, total: number | null | undefined) =>
+    used != null && total != null && total > 0 ? Math.min(100, (used / total) * 100) : null;
   if (metric === 'cpu') return s.cpu_pct === null ? null : Math.max(0, Math.min(100, s.cpu_pct));
   if (metric === 'memory') return share(s.memory_used_mb, s.memory_total_mb);
+  if (metric === 'heap') return share(s.agent_heap_used_mb, s.agent_heap_limit_mb);
+  if (metric === 'agent') return share(s.agent_used_mb, s.agent_limit_mb);
   return share(s.disk_used_mb, s.disk_total_mb);
+}
+
+/** Whether a bucket carries the agent's memory for `metric` (the section is shown once any bucket does). */
+export function hasAgentValue(s: NodeHistorySample, metric: 'heap' | 'agent'): boolean {
+  return metric === 'heap' ? s.agent_heap_used_mb != null : s.agent_used_mb != null;
 }
 
 /** The value text of a bucket for the hover line. */
@@ -56,6 +69,21 @@ export function metricText(s: NodeHistorySample, metric: HistoryMetric): string 
   if (metric === 'cpu') return s.cpu_max_pct !== null ? `${p} · peak ${Math.round(s.cpu_max_pct)}%` : p;
   if (metric === 'memory') return `${p} · ${mb(s.memory_used_mb)} of ${mb(s.memory_total_mb)}`;
   return `${p} · ${mb(s.disk_used_mb)} of ${mb(s.disk_total_mb)}`;
+}
+
+/** The value text of the agent's memory: MB first (also without a limit), the share when there is one. */
+export function agentText(s: NodeHistorySample, metric: 'heap' | 'agent'): string {
+  if (!hasAgentValue(s, metric)) return '–';
+  const pct = metricPct(s, metric);
+  const share = pct === null ? '' : `${Math.round(pct)}% · `;
+  if (metric === 'heap') {
+    const rss = s.agent_rss_mb != null ? ` · RSS ${mb(s.agent_rss_mb)}` : '';
+    const of = s.agent_heap_limit_mb != null ? ` of ${mb(s.agent_heap_limit_mb)}` : '';
+    return `${share}${mb(s.agent_heap_used_mb ?? null)}${of}${rss}`;
+  }
+  const cache = s.agent_file_mb != null ? ` + ${mb(s.agent_file_mb)} cache` : '';
+  const of = s.agent_limit_mb != null ? ` of ${mb(s.agent_limit_mb)}` : ' · no limit';
+  return `${share}${mb(s.agent_used_mb ?? null)}${cache}${of}`;
 }
 
 /**
@@ -131,6 +159,20 @@ const METRICS: { key: HistoryMetric; label: string }[] = [
   { key: 'disk', label: 'Disk' },
 ];
 
+/**
+ * The agent's memory sections, shown when a bucket of the range carries them; worded for the master's process and
+ * container when the last bucket says the agent runs inside the master.
+ */
+export function agentMetrics(samples: readonly NodeHistorySample[]): { key: 'heap' | 'agent'; label: string }[] {
+  const last = [...samples].reverse().find((s) => s.agent_rss_mb != null);
+  if (!last) return [];
+  const who = last.agent_with_master ? 'Master + agent' : 'Agent';
+  const out: { key: 'heap' | 'agent'; label: string }[] = [];
+  if (samples.some((s) => hasAgentValue(s, 'heap'))) out.push({ key: 'heap', label: `${who} heap` });
+  if (samples.some((s) => hasAgentValue(s, 'agent'))) out.push({ key: 'agent', label: `${who} memory` });
+  return out;
+}
+
 export function NodeHistoryCard({ node: n }: { node: Node }) {
   const [range, setRange] = useState<HistoryRange>('24h');
   const [hover, setHover] = useState<number | null>(null);
@@ -187,22 +229,27 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
             </span>
             <span className="shrink-0 text-tx3">{historyTime(h.since, range)} – now</span>
           </div>
-          {METRICS.map((m) => {
-            const latest = [...h.samples].reverse().find((s) => metricPct(s, m.key) !== null);
+          {[...METRICS, ...agentMetrics(h.samples)].map((m) => {
+            const agent = m.key === 'heap' || m.key === 'agent' ? m.key : null;
+            const text = (s: NodeHistorySample) => (agent ? agentText(s, agent) : metricText(s, m.key));
+            const latest = [...h.samples]
+              .reverse()
+              .find((s) => (agent ? hasAgentValue(s, agent) : metricPct(s, m.key) !== null));
             const paths = historyPaths(h.samples, m.key, from, to, step, W, H);
             const value = shown ?? latest;
             return (
               <section key={m.key} aria-label={`${m.label} history`} className="flex min-w-0 flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-3 text-[12px]">
-                  <span className="font-medium text-tx">{m.label}</span>
+                {/* The value moves under the label when both do not fit (the agent's lines on a phone). */}
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
+                  <span className="shrink-0 font-medium text-tx">{m.label}</span>
                   <span className="min-w-0 truncate font-mono text-tx2" data-testid={`history-${m.key}`}>
-                    {value ? metricText(value, m.key) : '–'}
+                    {value ? text(value) : '–'}
                   </span>
                 </div>
                 <div
                   className="relative h-[72px] touch-none border-b border-bd"
                   role="img"
-                  aria-label={`${m.label} use, ${range}: ${latest ? `latest ${metricText(latest, m.key)}` : 'no data'}`}
+                  aria-label={`${m.label} use, ${range}: ${latest ? `latest ${text(latest)}` : 'no data'}`}
                   onPointerMove={onMove}
                   onPointerDown={onMove}
                 >

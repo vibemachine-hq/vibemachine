@@ -15,6 +15,7 @@ import type {
 } from '@vibem/shared';
 import { effectiveNodeResources, effectiveNodeSettings } from '@vibem/shared';
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { devices, nodeLogLines, nodePurges, nodeSamples, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -340,6 +341,14 @@ export interface NodeSampleInput {
   disk_used_mb?: number | undefined;
   disk_total_mb?: number | undefined;
   temperature?: number | undefined;
+  /** The agent's own memory (task VM-687), MB. */
+  agent_rss_mb?: number | undefined;
+  agent_heap_used_mb?: number | undefined;
+  agent_heap_limit_mb?: number | undefined;
+  agent_used_mb?: number | undefined;
+  agent_file_mb?: number | undefined;
+  agent_limit_mb?: number | undefined;
+  agent_with_master?: boolean | undefined;
 }
 
 /** Node resource history (task VM-310): one row per node, resolution and bucket; heartbeats are folded in. */
@@ -356,7 +365,16 @@ export function nodeSampleRepository({ db }: RepoContext) {
       const temp = num(input.temperature);
       const memTotal = num(input.mem_total_mb);
       const diskTotal = num(input.disk_total_mb);
+      const rss = num(input.agent_rss_mb);
+      const heap = num(input.agent_heap_used_mb);
+      const heapLimit = num(input.agent_heap_limit_mb);
+      const used = num(input.agent_used_mb);
+      const file = num(input.agent_file_mb);
+      const limit = num(input.agent_limit_mb);
       const t = nodeSamples;
+      // Highest of the stored and the new value; either may be null.
+      const max = (col: SQLiteColumn, name: string) =>
+        sql`max(coalesce(${col}, excluded.${sql.raw(name)}), coalesce(excluded.${sql.raw(name)}, ${col}))`;
       db.insert(t)
         .values({
           node_id: nodeId,
@@ -376,6 +394,20 @@ export function nodeSampleRepository({ db }: RepoContext) {
           disk_n: disk === undefined ? 0 : 1,
           disk_total_mb: diskTotal ?? null,
           temp_max: temp ?? null,
+          agent_rss_sum: rss ?? 0,
+          agent_rss_n: rss === undefined ? 0 : 1,
+          agent_rss_max: rss ?? null,
+          agent_heap_sum: heap ?? 0,
+          agent_heap_n: heap === undefined ? 0 : 1,
+          agent_heap_max: heap ?? null,
+          agent_heap_limit_mb: heapLimit ?? null,
+          agent_used_sum: used ?? 0,
+          agent_used_n: used === undefined ? 0 : 1,
+          agent_used_max: used ?? null,
+          agent_file_sum: file ?? 0,
+          agent_file_n: file === undefined ? 0 : 1,
+          agent_limit_mb: limit ?? null,
+          agent_with_master: input.agent_with_master === true,
         })
         .onConflictDoUpdate({
           target: [t.node_id, t.by, t.at],
@@ -394,6 +426,21 @@ export function nodeSampleRepository({ db }: RepoContext) {
             disk_n: sql`${t.disk_n} + excluded.disk_n`,
             disk_total_mb: sql`coalesce(excluded.disk_total_mb, ${t.disk_total_mb})`,
             temp_max: sql`max(coalesce(${t.temp_max}, excluded.temp_max), coalesce(excluded.temp_max, ${t.temp_max}))`,
+            agent_rss_sum: sql`${t.agent_rss_sum} + excluded.agent_rss_sum`,
+            agent_rss_n: sql`${t.agent_rss_n} + excluded.agent_rss_n`,
+            agent_rss_max: max(t.agent_rss_max, 'agent_rss_max'),
+            agent_heap_sum: sql`${t.agent_heap_sum} + excluded.agent_heap_sum`,
+            agent_heap_n: sql`${t.agent_heap_n} + excluded.agent_heap_n`,
+            agent_heap_max: max(t.agent_heap_max, 'agent_heap_max'),
+            agent_heap_limit_mb: sql`coalesce(excluded.agent_heap_limit_mb, ${t.agent_heap_limit_mb})`,
+            agent_used_sum: sql`${t.agent_used_sum} + excluded.agent_used_sum`,
+            agent_used_n: sql`${t.agent_used_n} + excluded.agent_used_n`,
+            agent_used_max: max(t.agent_used_max, 'agent_used_max'),
+            agent_file_sum: sql`${t.agent_file_sum} + excluded.agent_file_sum`,
+            agent_file_n: sql`${t.agent_file_n} + excluded.agent_file_n`,
+            // As last reported by a heartbeat with agent memory (RSS is always in it): no limit there = unlimited now.
+            agent_limit_mb: sql`case when excluded.agent_rss_n > 0 then excluded.agent_limit_mb else ${t.agent_limit_mb} end`,
+            agent_with_master: sql`case when excluded.agent_rss_n > 0 then excluded.agent_with_master else ${t.agent_with_master} end`,
           },
         })
         .run();
@@ -419,6 +466,16 @@ export function nodeSampleRepository({ db }: RepoContext) {
         disk_used_mb: avg(r.disk_used_sum, r.disk_n),
         disk_total_mb: r.disk_total_mb,
         temperature_max: r.temp_max,
+        agent_rss_mb: avg(r.agent_rss_sum, r.agent_rss_n),
+        agent_rss_max_mb: r.agent_rss_max,
+        agent_heap_used_mb: avg(r.agent_heap_sum, r.agent_heap_n),
+        agent_heap_max_mb: r.agent_heap_max,
+        agent_heap_limit_mb: r.agent_heap_limit_mb,
+        agent_used_mb: avg(r.agent_used_sum, r.agent_used_n),
+        agent_used_max_mb: r.agent_used_max,
+        agent_file_mb: avg(r.agent_file_sum, r.agent_file_n),
+        agent_limit_mb: r.agent_limit_mb,
+        agent_with_master: r.agent_with_master,
       }));
     },
 

@@ -1,7 +1,7 @@
 /**
- * Node resource history (task VM-310, SPEC §15 Metrics): every heartbeat's CPU, load, memory, disk and temperature is
- * folded into a `1m` and a `15m` bucket (`node_samples`); `GET /nodes/:id/history` reads them, the `gc` job removes
- * buckets past {@link NODE_HISTORY_KEEP_MS}.
+ * Node resource history (task VM-310, SPEC §15 Metrics): every heartbeat's CPU, load, memory, disk, temperature and the
+ * agent's own memory (VM-687) is folded into a `1m` and a `15m` bucket (`node_samples`); `GET /nodes/:id/history`
+ * reads them, the `gc` job removes buckets past {@link NODE_HISTORY_KEEP_MS}.
  */
 import {
   NODE_HISTORY_KEEP_MS,
@@ -32,6 +32,25 @@ export function sampleOf(hb: NodeHeartbeat): NodeSampleInput {
     disk_used_mb: used(hb.disk),
     disk_total_mb: hb.disk?.total_mb,
     temperature: typeof hb.temperature === 'number' ? hb.temperature : undefined,
+    ...agentSample(hb.agent_memory),
+  };
+}
+
+/**
+ * The agent's own memory of one heartbeat (task VM-687): RSS, V8 heap, cgroup working set and file cache, limits.
+ * Absent (older nodes): nothing is counted. With `with_master` it is the master's process and container.
+ */
+function agentSample(m: NodeHeartbeat['agent_memory']): Partial<NodeSampleInput> {
+  if (!m || typeof m.rss_mb !== 'number') return {};
+  const v = (n: number | null | undefined) => (typeof n === 'number' ? n : undefined);
+  return {
+    agent_rss_mb: m.rss_mb,
+    agent_heap_used_mb: v(m.heap_used_mb),
+    agent_heap_limit_mb: v(m.heap_limit_mb),
+    agent_used_mb: v(m.used_mb),
+    agent_file_mb: v(m.file_mb),
+    agent_limit_mb: v(m.limit_mb),
+    agent_with_master: m.with_master === true,
   };
 }
 

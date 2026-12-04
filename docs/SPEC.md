@@ -338,11 +338,11 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running — plus the runs
   whose `run.exit` is still queued from while the channel was down (VM-630), so the master ends them with their real
   outcome when the queued report follows the `welcome` instead of as lost.
-  **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, peak_mb, limit_mb}` — the agent's
+  **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, file_mb, peak_mb, limit_mb}` — the agent's
   RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
   inactive file cache, which counted a master's SQLite pages and logs) —, `memory.peak`, `memory.max`; null where
-  unknown or unlimited). At ≥ 80 % of the limit the node shows the problem `agent_memory_high` (warning) and the owner
+  unknown or unlimited; `file_mb` = the cgroup's file cache, VM-687). At ≥ 80 % of the limit the node shows the problem `agent_memory_high` (warning) and the owner
   gets one `health` item per episode (key `node-agent-memory:<node>`) once the share stayed at or above 80 % for 3 min
   without a break, resolved after it stayed below 70 % for 15 min (VM-686: the heap share swings with every GC, and
   raising/resolving on single heartbeats made the items flap). The node page's System card
@@ -2510,7 +2510,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes
   buckets past their retention; a deleted node drops its history. `GET /nodes/:id/history` serves them; the node's
-  Resources tab charts CPU, memory and disk for 1 h / 24 h / 7 d / 30 d.
+  Resources tab charts CPU, memory and disk for 1 h / 24 h / 7 d / 30 d. Task VM-687: the buckets also keep the node
+  agent's own memory from the heartbeat's `agent_memory` — average/highest RSS, V8 heap in use (average/highest) and
+  the heap limit, cgroup working set (`used_mb`, average/highest), file cache (`file_mb`) and the cgroup limit, plus
+  whether the agent shares the master's process and container (`with_master`: then these are the master's) — and the
+  Resources tab adds "Agent heap" (heap of its limit, with RSS) and "Agent memory" (working set of the container
+  limit, with the file cache) charts ("Master + agent …" for the in-process node), shown once the range has such
+  buckets. A master running without an in-process node is not in any node's history.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

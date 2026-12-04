@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MetricsCollector, unreclaimableBytes, type CpuTimes, type MetricsProbe } from './metrics.js';
+import { MetricsCollector, fileCacheBytes, unreclaimableBytes, type CpuTimes, type MetricsProbe } from './metrics.js';
 
 const MiB = 1024 * 1024;
 
@@ -116,6 +116,8 @@ describe('MetricsCollector (task 31)', () => {
       agent_memory: {
         rss_mb: 90,
         used_mb: 160,
+        // The file cache beside it (VM-687): `file` of memory.stat.
+        file_mb: 70,
         peak_mb: 230,
         limit_mb: 256,
         // The V8 heap against its own limit (VM-592).
@@ -153,6 +155,12 @@ describe('MetricsCollector (task 31)', () => {
     expect(unreclaimableBytes(100 * MiB, stat)).toBe(100 * MiB);
   });
 
+  it('file cache: memory.stat file, else both file LRUs, null without either (VM-687)', () => {
+    expect(fileCacheBytes(`anon ${120 * MiB}\nfile ${450 * MiB}\nactive_file ${380 * MiB}\n`)).toBe(450 * MiB);
+    expect(fileCacheBytes(`active_file ${380 * MiB}\ninactive_file ${70 * MiB}\n`)).toBe(450 * MiB);
+    expect(fileCacheBytes('')).toBeNull();
+  });
+
   it('reports the container size the entrypoint sized the heap for, when it did (VM-686)', async () => {
     const sized = await new MetricsCollector({ probe: { ...fakeProbe({}), heapSizedForMb: () => 512 } }).collect();
     expect(sized.agent_memory?.heap_sized_for_mb).toBe(512);
@@ -171,7 +179,13 @@ describe('MetricsCollector (task 31)', () => {
 
   it("the agent's memory without cgroup v2 files, or unlimited: only RSS is known (VM-551)", async () => {
     const none = await new MetricsCollector({ probe: { ...fakeProbe({}), rss: () => 50 * 1024 * 1024 } }).collect();
-    expect(none.agent_memory).toMatchObject({ rss_mb: 50, used_mb: null, peak_mb: null, limit_mb: null });
+    expect(none.agent_memory).toMatchObject({
+      rss_mb: 50,
+      used_mb: null,
+      file_mb: null,
+      peak_mb: null,
+      limit_mb: null,
+    });
     // The heap is this process's own (VM-592).
     expect(none.agent_memory!.heap_limit_mb).toBeGreaterThan(none.agent_memory!.heap_used_mb!);
     const unlimited = await new MetricsCollector({
