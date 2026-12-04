@@ -11459,3 +11459,101 @@ test('workbench cosmetics: file header language · lines · size, modified pill,
     }
   }
 });
+
+test('repos cosmetics: long name wraps beside its pills, remote breaks at slashes, Add repository uses the screen height (VM-711)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const longName = 'very-long-repository-name-for-the-storefront-upstream-documentation';
+  const remote = `https://gitea.example.com/organisation-with-a-long-name/${longName}-upstream-docs.git`;
+  const repo = (id: string, name: string, role: 'workspace' | 'code', path: string) => ({
+    id,
+    version: 1,
+    project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+    name,
+    role,
+    remote: role === 'workspace' ? 'https://gitea.example.com/agent/workspace.git' : remote,
+    path,
+    default_branch: 'main',
+    readonly: role === 'code',
+    push_allow: ['origin'],
+    push_deny: [],
+    agent_branch_pattern: 'vibem/run-{run}',
+    merge_to: 'main',
+    credential: null,
+    mirrors: [],
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/repos(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const json = (await res.json()) as { items: unknown[] } | unknown[];
+    const items = [
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZW', 'workspace', 'workspace', '.'),
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZX', longName, 'code', 'repos/docs'),
+    ];
+    await r.fulfill({ response: res, json: Array.isArray(json) ? items : { ...json, items } });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/repos`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    // The whole name is shown (wrapped), with a title.
+    const name = page.getByTitle(longName, { exact: true });
+    await expect(name).toBeVisible();
+    expect(await name.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    // The remote's lines end at a slash (or the whole host/name segment), never mid-word like '…docs.gi' / 't'.
+    const url = page.getByTitle(remote, { exact: true });
+    const lines = await url.evaluate((e) => {
+      const range = document.createRange();
+      const out: string[] = [];
+      let top = -1;
+      let cur = '';
+      const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const t = n.textContent ?? '';
+        for (let i = 0; i < t.length; i++) {
+          range.setStart(n, i);
+          range.setEnd(n, i + 1);
+          const y = Math.round(range.getBoundingClientRect().top);
+          if (top !== -1 && y > top + 2) {
+            out.push(cur);
+            cur = '';
+          }
+          top = y;
+          cur += t[i];
+        }
+      }
+      out.push(cur);
+      return out;
+    });
+    for (const l of lines.slice(0, -1)) {
+      // A line may end mid-segment only when that segment alone is wider than the line.
+      if (!l.endsWith('/')) expect(l.includes('/'), `line '${l}' of ${lines.join(' | ')}`).toBe(false);
+    }
+    await check(page, w, info, `vm711-repos-${theme}`);
+
+    // Add repository: no inner 65vh cap; the dialog scrolls within the screen.
+    await page
+      .getByRole('button', { name: /Add repo/ })
+      .first()
+      .click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const inner = await dialog.evaluate((d) =>
+      [...d.querySelectorAll<HTMLElement>('*')].some(
+        (e) => getComputedStyle(e).maxHeight.endsWith('px') && e.closest('form, div') && /65vh/.test(e.className),
+      ),
+    );
+    expect(inner).toBe(false);
+    const box = (await dialog.boundingBox())!;
+    const vh = page.viewportSize()!.height;
+    const body = dialog.locator('div.overflow-y-auto').first();
+    const scrolls = await body.evaluate((e) => e.scrollHeight > e.clientHeight + 1);
+    // Either it all fits, or the dialog already uses the screen height (16 px margins) before scrolling.
+    if (scrolls) expect(box.height).toBeGreaterThanOrEqual(vh - 40);
+    await check(page, w, info, `vm711-add-repo-${theme}`);
+    await page.keyboard.press('Escape');
+  }
+});

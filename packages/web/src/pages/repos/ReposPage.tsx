@@ -258,8 +258,11 @@ function RepoCard({
     <Card className="flex h-full flex-col">
       <CardHeader
         title={
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate">{r.name}</span>
+          // A long name wraps and the pills follow it, never cutting it (VM-711).
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
+            <span className="min-w-0 [overflow-wrap:anywhere]" title={r.name}>
+              {r.name}
+            </span>
             <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
             {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
             <Pill tone={hosting.generic ? 'tx2' : 'teal'} title={hosting.features}>
@@ -284,7 +287,9 @@ function RepoCard({
       <dl className="flex flex-col gap-1.5 px-4 py-3">
         <Field label="Remote">
           {r.remote ? (
-            <span className={`${mono} break-all text-tx`}>{r.remote}</span>
+            <span className={`${mono} text-tx [overflow-wrap:anywhere]`} title={r.remote}>
+              <UrlText url={r.remote} />
+            </span>
           ) : (
             <span className="text-tx3">none (local only)</span>
           )}
@@ -433,8 +438,8 @@ function RepoDialog({
         </>
       }
     >
-      {/* Phone: the form uses the screen height minus header/footer (task 355), so nothing hides under the footer. */}
-      <div className="flex max-h-[65vh] flex-col gap-3 overflow-y-auto pr-1 max-md:max-h-[calc(100dvh-190px)]">
+      {/* The Dialog body scrolls within the screen height (VM-711): no cap of its own that slices the form early. */}
+      <div className="flex flex-col gap-3">
         {repo ? null : (
           <>
             <Labeled label="Name">
@@ -617,4 +622,15 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
       ) : null}
     </Card>
   );
+}
+
+/** A URL that breaks after its `/` (VM-711), not inside a host or a name; a segment longer than the line still wraps. */
+export function UrlText({ url }: { url: string }) {
+  const parts = url.split(/(?<=\/)/);
+  // Each segment moves to the next line whole when it fits there (hyphens inside a name are no break points then).
+  return parts.map((p, i) => (
+    <span key={i} className="inline-block max-w-full">
+      {p}
+    </span>
+  ));
 }
