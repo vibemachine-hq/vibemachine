@@ -34,43 +34,79 @@ export function SettingsSubNav<K extends string>({
   value,
   onChange,
   history,
+  phoneSelect = false,
 }: {
-  items: readonly { key: K; label: string; badge?: ReactNode }[];
+  /** `badgeText`: the badge in words for the phone picker ("1 override"). */
+  items: readonly { key: K; label: string; badge?: ReactNode; badgeText?: string }[];
   value: K;
   onChange: (k: K) => void;
   /** Link to this layer's versions on the History page (task 381). */
   history?: string;
+  /**
+   * Phones get a section picker listing every section instead of the swipe strip (VM-732: 18 sections in a 1500 px
+   * strip, five of them visible).
+   */
+  phoneSelect?: boolean;
 }) {
   const ref = useActiveInView<HTMLElement>(value);
-  return (
-    <nav
-      ref={ref}
-      aria-label="Settings sections"
-      className={`flex w-[180px] shrink-0 flex-col gap-0.5 max-md:w-full max-md:flex-row max-md:overflow-x-auto ${SCROLL_FADE}`}
-    >
-      {items.map((it) => (
-        <button
-          key={it.key}
-          type="button"
-          aria-current={it.key === value ? 'page' : undefined}
-          onClick={() => onChange(it.key)}
-          className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap max-md:h-11 ${
-            it.key === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx'
-          }`}
+  const picker = phoneSelect ? (
+    <div className="flex min-w-0 items-center gap-3 md:hidden">
+      <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-tx2">
+        Section
+        <select
+          aria-label="Settings section"
+          value={value}
+          onChange={(e) => onChange(e.target.value as K)}
+          className="h-11 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2.5 text-[14px] font-semibold text-tx"
         >
-          <span className="flex-1">{it.label}</span>
-          {it.badge}
-        </button>
-      ))}
+          {items.map((it) => (
+            <option key={it.key} value={it.key}>
+              {it.badgeText ? `${it.label} · ${it.badgeText}` : it.label}
+            </option>
+          ))}
+        </select>
+      </label>
       {history ? (
-        <Link
-          to={history}
-          className="flex h-8 items-center rounded-md px-2.5 text-[13px] whitespace-nowrap text-blue hover:bg-s2 max-md:h-11 md:mt-2 md:border-t md:border-bd md:pt-2"
-        >
+        <Link to={history} className="flex h-11 shrink-0 items-center text-[13px] whitespace-nowrap text-blue">
           History &amp; undo
         </Link>
       ) : null}
-    </nav>
+    </div>
+  ) : null;
+  return (
+    <>
+      {picker}
+      <nav
+        ref={ref}
+        aria-label="Settings sections"
+        className={`flex w-[180px] shrink-0 flex-col gap-0.5 max-md:w-full max-md:flex-row max-md:overflow-x-auto ${
+          phoneSelect ? 'max-md:hidden' : ''
+        } ${SCROLL_FADE}`}
+      >
+        {items.map((it) => (
+          <button
+            key={it.key}
+            type="button"
+            aria-current={it.key === value ? 'page' : undefined}
+            onClick={() => onChange(it.key)}
+            className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap max-md:h-11 ${
+              it.key === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx'
+            }`}
+          >
+            <span className="flex-1">{it.label}</span>
+            {it.badge}
+          </button>
+        ))}
+        {history ? (
+          <Link
+            to={history}
+            className="flex h-8 items-center rounded-md px-2.5 text-[13px] whitespace-nowrap text-blue hover:bg-s2 max-md:h-11 md:mt-2 md:border-t md:border-bd md:pt-2"
+          >
+            History &amp; undo
+          </Link>
+        ) : null}
+      </nav>
+    </>
   );
 }
 

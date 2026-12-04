@@ -173,6 +173,82 @@ test('tools: run-image entries and package managers with their cache env (VM-90)
   await check(page, w, info, 'tools-package-managers');
 });
 
+test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools, Preview DNS, phone sections (VM-732)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // General: the scheduler hint says only that it is off (the label says what off means).
+    await page.goto(`${base()}/settings?setting=cluster.scheduler`);
+    await settle(page);
+    const scheduler = page.locator('[data-setting="cluster.scheduler"]');
+    await expect(scheduler).toContainText('now off');
+    await expect(scheduler).not.toContainText('runs start only manually');
+    if (phone) {
+      // Every section in one picker, the count labelled.
+      const picker = page.getByRole('combobox', { name: 'Settings section' });
+      await expect(picker).toBeVisible();
+      await expect(picker.locator('option')).toHaveCount(17);
+      await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden();
+    }
+    await check(page, w, info, `vm732-general-${theme}`);
+    // Security: this device first; one 'owner-only' spelling.
+    await page.goto(`${base()}/settings?section=security`);
+    await settle(page);
+    await expect(page.getByText('owner-only').first()).toBeVisible();
+    await expect(page.getByText('owner only', { exact: true })).toHaveCount(0);
+    await check(page, w, info, `vm732-security-${theme}`);
+    // Git: '+ Provider' is the one primary button; Test connection is secondary.
+    await page.goto(`${base()}/settings?section=git`);
+    await settle(page);
+    const testConnection = page.getByRole('button', { name: 'Test connection' });
+    await expect(testConnection).not.toHaveClass(/bg-ac/);
+    await check(page, w, info, `vm732-git-${theme}`);
+    // Registry: the address error once, the cards point to it.
+    await page.goto(`${base()}/settings?section=registry`);
+    await settle(page);
+    await expect(page.getByText(/address of the built-in registry is unknown/)).toHaveCount(1);
+    await expect(page.getByText(/Needs a usable registry \(see Container registry above\)/)).toHaveCount(2);
+    await check(page, w, info, `vm732-registry-${theme}`);
+    // Tools: title-case chips, category groups, the exclusions link.
+    await page.goto(`${base()}/settings?section=tools`);
+    await settle(page);
+    const chips = page.getByRole('group', { name: 'Tool filters' });
+    for (const label of ['Tools', 'Nix', 'MCP', 'Image']) {
+      await expect(chips.getByRole('button', { name: label, exact: true })).toBeVisible();
+    }
+    if (!phone) {
+      // The chips stay on one row.
+      const tops = await chips.getByRole('button').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+      expect(new Set(tops.map(Math.round)).size).toBe(1);
+    }
+    await expect(page.getByTestId('tool-category').first()).toBeVisible();
+    await expect(page.getByRole('link', { name: /tools\.exclude \(General › Advanced\)/ })).toHaveAttribute(
+      'href',
+      '/settings?setting=tools.exclude',
+    );
+    await check(page, w, info, `vm732-tools-${theme}`);
+    // Preview DNS: no roadmap code.
+    await page.goto(`${base()}/settings?section=preview`);
+    await settle(page);
+    await expect(page.getByText('(coming later)')).toBeVisible();
+    await expect(page.getByText('(M9)')).toHaveCount(0);
+    await check(page, w, info, `vm732-preview-${theme}`);
+    // Notifications: the Telegram inputs line up (desktop: side by side).
+    await page.goto(`${base()}/settings?section=notifications`);
+    await settle(page);
+    if (!phone) {
+      const token = await page.getByLabel('Bot token value').boundingBox();
+      const chat = await page.getByLabel('Telegram chat id').boundingBox();
+      expect(Math.abs(token!.y - chat!.y)).toBeLessThanOrEqual(2);
+    }
+    await check(page, w, info, `vm732-notifications-${theme}`);
+  }
+});
+
 test('screen run page: transcript, live, details', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
@@ -1599,10 +1675,14 @@ test('project tabs: the active tab is fully in view on every tab after the count
     }
     if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
   }
-  // The Settings section strip (phone: a scrolling chip row) keeps its active section in view too.
+  // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
   for (const section of ['packages', 'notifications', 'diagnostics']) {
     await page.goto(`${base()}/settings?section=${section}`);
     await settle(page);
+    if (phone) {
+      await expect(page.getByRole('combobox', { name: 'Settings section' })).toHaveValue(section);
+      continue;
+    }
     const strip = page.getByRole('navigation', { name: 'Settings sections' }).first();
     await expect.poll(() => inView(strip), `settings ${section}: active section in view`).toBe(true);
   }
