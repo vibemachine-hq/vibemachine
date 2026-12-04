@@ -487,33 +487,31 @@ export function DangerBanner() {
   const active = q.data?.active ?? [];
   if (active.length === 0) return null;
   return (
+    // A solid red bar with white text and a white button (VM-734, DESIGN §4 DangerBanner).
     <div
       role="alert"
-      className="flex shrink-0 flex-col gap-1.5 border-b px-6 py-2 text-tx max-md:px-3"
-      style={{
-        background: 'color-mix(in srgb, var(--red) 16%, transparent)',
-        borderColor: 'color-mix(in srgb, var(--red) 45%, transparent)',
-      }}
+      className="flex shrink-0 flex-col gap-1.5 px-6 py-2 text-white max-md:px-3"
+      style={{ background: 'var(--red)' }}
     >
       {active.map((a) => (
         <div key={`${a.switch}-${a.project_id ?? 'global'}`} className="flex min-w-0 items-center gap-2">
-          <ShieldAlert size={16} className="shrink-0" style={{ color: 'var(--red)' }} aria-hidden="true" />
+          <ShieldAlert size={16} className="shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 break-words">
             <strong className="font-semibold">{a.banner}</strong>
-            <span className="text-tx2">{a.until ? ` · ${remaining(a.until)} left` : ' · until turned off'}</span>
+            <span className="opacity-90">{a.until ? ` · ${remaining(a.until)} left` : ' · until turned off'}</span>
           </span>
           <button
             type="button"
             disabled={off.isPending}
             onClick={() => off.mutate({ switch: a.switch, project_id: a.project_id })}
-            className="h-7 shrink-0 rounded-md border px-2.5 text-[12px] font-semibold disabled:opacity-50 max-md:h-9"
-            style={{ color: 'var(--red)', borderColor: 'color-mix(in srgb, var(--red) 60%, transparent)' }}
+            className="h-7 shrink-0 rounded-md bg-white px-2.5 text-[12px] font-semibold disabled:opacity-50 max-md:h-9"
+            style={{ color: 'var(--red)' }}
           >
-            {a.switch === 'danger_mode' ? 'Stop now' : 'Turn off'}
+            {a.switch === 'danger_mode' ? 'Stop now' : 'Turn off now'}
           </button>
         </div>
       ))}
-      {off.error ? <span className="text-[12px] text-red">{errorMessage(off.error)}</span> : null}
+      {off.error ? <span className="text-[12px] font-semibold">{errorMessage(off.error)}</span> : null}
     </div>
   );
 }

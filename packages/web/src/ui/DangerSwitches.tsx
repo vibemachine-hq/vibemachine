@@ -58,11 +58,13 @@ function warnOf(key: SwitchKey): string {
   return s && 'warn' in s ? s.warn : '';
 }
 
-/** "on · 52 min left" / "on · 3 h 10 min left" / "on until turned off". */
+/** "on · 52 min left" / "on · 3 h 05 min left" / "on until turned off" — the banner's time format (VM-734). */
 export function onLabel(until: string | null, now = Date.now()): string {
   if (!until) return 'on until turned off';
   const min = Math.max(0, Math.round((Date.parse(until) - now) / 60_000));
-  return min >= 60 ? `on · ${Math.floor(min / 60)} h ${min % 60} min left` : `on · ${min} min left`;
+  return min >= 60
+    ? `on · ${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min left`
+    : `on · ${min} min left`;
 }
 
 /** Whether a switch is on in a config document's effective config (an expired auto-revert counts as off). */
@@ -207,7 +209,8 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
             ))}
           </select>
         </label>
-        <span className="min-w-0 flex-1 text-[12px] text-tx3">
+        {/* Below the select on phones, not squeezed into a narrow column beside it (VM-734). */}
+        <span className="min-w-0 flex-1 basis-60 text-[12px] text-tx3 max-md:basis-full">
           Turning a switch on asks for your password · every change is audited · a red banner shows on every page while
           one is on.
         </span>
@@ -343,7 +346,7 @@ function TurnOnDialog({
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="h-9 w-full rounded-md border border-bd bg-bg px-2.5 text-[13px] text-tx max-md:h-11"
+            className="h-9 w-full rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx max-md:h-11"
           />
         </label>
         {error ? <p className="text-red">{error}</p> : null}

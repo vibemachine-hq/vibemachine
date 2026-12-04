@@ -5145,7 +5145,7 @@ test('settings security: danger mode — its own warning, duration and host, the
   await dialog.getByLabel(/password/i).fill('e2e-owner-password');
   await dialog.getByRole('button', { name: /turn on/i }).click();
   try {
-    await expect(row).toContainText(/on · (2 h 0|1 h 59) min left/);
+    await expect(row).toContainText(/on · (2 h 00|1 h 59) min left/);
     const banner = page
       .getByRole('alert')
       .filter({ hasText: 'Danger mode: the global controller acts as you on the host' });

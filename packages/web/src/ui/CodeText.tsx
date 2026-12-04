@@ -62,9 +62,28 @@ export function CodeText({ text, times = false, now }: { text: string; times?: b
     typeof p === 'string' ? (
       <Plain key={i} text={p} times={times} now={now} />
     ) : (
-      <code key={i} className="rounded-sm bg-s2 px-1 font-mono text-[0.92em] [overflow-wrap:anywhere]">
-        {p.code}
+      <code key={i} className="rounded-sm bg-s2 px-1 font-mono text-[0.92em]">
+        {codeTokens(p.code)}
       </code>
+    ),
+  );
+}
+
+/** Tokens longer than this may still break anywhere (a long path or URL must not widen the page). */
+const LONG_TOKEN = 24;
+
+/**
+ * A command wraps only at its spaces (VM-734: 'vibem rollback dev -' / 'p shop' on phones): each short token is
+ * unbreakable, long ones (paths, URLs) may break anywhere. The text is unchanged, so copying it gives the command.
+ */
+export function codeTokens(code: string): ReactNode[] {
+  return code.split(/( +)/).map((t, i) =>
+    t === '' || t.startsWith(' ') ? (
+      t
+    ) : (
+      <span key={i} className={t.length > LONG_TOKEN ? '[overflow-wrap:anywhere]' : 'whitespace-nowrap'}>
+        {t}
+      </span>
     ),
   );
 }
