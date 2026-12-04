@@ -91,7 +91,19 @@ export function toggleType(current: readonly SearchType[], t: SearchType): Searc
 }
 
 export function searchTypeTone(type: SearchType): Tone {
-  return type === 'task' ? 'blue' : type === 'inbox' ? 'ac' : type === 'run' ? 'tx2' : 'teal';
+  // Orange is for actions and counters that need the owner, not a result type (VM-379).
+  return type === 'task' ? 'blue' : type === 'inbox' ? 'yellow' : type === 'run' ? 'tx2' : 'teal';
+}
+
+/**
+ * Heading (`## `), quote (`> `) and list (`- `, `* `, `1. `) markers at a line start (after the snippet's leading `…`
+ * or a hit delimiter): dropped from snippets (VM-379).
+ */
+const LINE_MARKERS = /^([ \t]*…?[\uE000\uE001]?)[ \t]*(?:#{1,6}|>|[-*+]|\d{1,3}[.)])[ \t]+/gm;
+
+/** Snippet text without Markdown block markers, so memory snippets read as plain text. */
+export function plainMarkdown(snippet: string): string {
+  return snippet.replace(LINE_MARKERS, '$1');
 }
 
 /** A Markdown bold pair (`**text**`, no space inside the markers); hit delimiters count as text. */
@@ -116,7 +128,7 @@ export function splitHighlights(snippet: string): SnippetPart[] {
     if (last && last.mark === mark) last.text += text;
     else parts.push({ text, mark });
   };
-  let rest = snippet.replace(BOLD, '$1');
+  let rest = plainMarkdown(snippet).replace(BOLD, '$1');
   while (rest) {
     const open = rest.indexOf(SEARCH_MARK_START);
     const close = open < 0 ? -1 : rest.indexOf(SEARCH_MARK_END, open + 1);
@@ -226,11 +238,12 @@ export function SearchResultRow({ hit, href, project }: { hit: SearchHit; href: 
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <Pill tone={searchTypeTone(hit.type)}>{hit.type}</Pill>
           {hit.key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{hit.key}</span> : null}
-          <span className="min-w-0 flex-1 basis-40 truncate text-[14px] font-semibold" title={hit.title}>
+          {/* Phones wrap the full title and put the meta on its own line below (VM-379: titles were cut). */}
+          <span className="min-w-0 flex-1 basis-40 text-[14px] font-semibold break-words md:truncate" title={hit.title}>
             {hit.title}
           </span>
           {/* The title gets the space: the project name shrinks first (task 349). */}
-          <span className="flex max-w-[40%] min-w-0 shrink items-center gap-1.5 text-[12px] text-tx3 max-md:max-w-full">
+          <span className="flex max-w-[40%] min-w-0 shrink items-center gap-1.5 text-[12px] text-tx3 max-md:max-w-full max-md:basis-full">
             <span className="min-w-0 truncate" title={project}>
               {project}
             </span>
@@ -291,6 +304,14 @@ export function SearchPage() {
     enabled: q.length > 0 && !inFiles,
     staleTime: 15_000,
   });
+  // The type chips count the query over every type, so unselected chips keep their numbers (VM-379); with no type
+  // selected this is the same query as above.
+  const counts = useQuery({
+    queryKey: searchKey(q, [], project, SEARCH_PAGE_LIMIT, sinceId || null),
+    queryFn: () => fetchSearch(q, [], project, SEARCH_PAGE_LIMIT, since),
+    enabled: q.length > 0 && !inFiles,
+    staleTime: 15_000,
+  });
   const projects = useProjects();
   // With the internal project: run hits of the global controller (task VM-9).
   const projectMap = useProjectMap();
@@ -339,13 +360,17 @@ export function SearchPage() {
             key={t}
             active={!inFiles && types.includes(t)}
             onClick={() => set({ types: toggleType(types, t).join(',') || null, in: null })}
-            count={q && search.data && (types.length === 0 || types.includes(t)) ? countOf(items, t) : undefined}
+            count={q && counts.data ? countOf(counts.data.items, t) : undefined}
           >
             {SEARCH_TYPE_LABEL[t]}
           </Chip>
         ))}
-        <Chip active={inFiles} onClick={() => set({ in: inFiles ? null : 'files' })}>
+        <Chip active={inFiles} onClick={() => set({ in: inFiles ? null : 'files' })} label="Files">
           Files
+          {/* Files are searched on demand: a dash keeps the chip row consistent (VM-379). */}
+          <span className="font-mono text-tx3" title="Files are searched when you open this tab">
+            –
+          </span>
         </Chip>
         {/* File search has no date filter: hide it there rather than show a squeezed disabled select (task 410). */}
         {inFiles ? null : (

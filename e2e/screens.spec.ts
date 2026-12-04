@@ -10883,6 +10883,56 @@ test('search: only query hits are marked, never Markdown bold of a memory body (
   await check(page, w, info, 'search-bold-not-marked');
 });
 
+test('search cosmetics: full titles on phones, no orange inbox pill, plain snippets, every chip counted (VM-379)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/search?q=checkout`);
+    await settle(page);
+    const results = page.getByRole('list', { name: 'Search results' });
+    await expect(results.getByRole('listitem').first()).toBeVisible();
+    // Titles are never cut on a phone (they wrap; the meta goes below).
+    if (phone) {
+      const cut = await results
+        .locator('li a > span:first-child > span.font-semibold')
+        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+      expect(cut, `${theme}: truncated titles`).toBe(0);
+    }
+    // No orange type pill: inbox results use a neutral tone.
+    const acColour = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--ac)';
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+    const inboxPill = results.getByText('inbox', { exact: true }).first();
+    await expect(inboxPill).toBeVisible();
+    expect(await inboxPill.evaluate((e) => getComputedStyle(e).color)).not.toBe(acColour);
+    // Snippets have no leading Markdown block markers.
+    for (const text of await results.locator('li a > span.line-clamp-2').allTextContents()) {
+      expect(text, `${theme}: snippet '${text}'`).not.toMatch(/(^|\n)\s*…?\s*(#{1,6}|[-*+]|>)\s/);
+    }
+    await check(page, w, info, `vm379-search-${theme}`);
+    // Counts stay on every type chip after picking one; Files shows a dash.
+    const filters = page.getByRole('group', { name: 'Filters' });
+    await filters.getByRole('button', { name: /^Tasks/ }).click();
+    await settle(page);
+    for (const label of ['Tasks', 'Inbox', 'Memory']) {
+      await expect(filters.getByRole('button', { name: new RegExp(`^${label}`) })).toHaveText(
+        new RegExp(`^${label}\\s*\\d+$`),
+      );
+    }
+    await expect(filters.getByRole('button', { name: 'Files' })).toHaveText(/^Files\s*–$/);
+    await check(page, w, info, `vm379-search-tasks-${theme}`);
+  }
+});
+
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
   const w = watch(page);
   const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });
