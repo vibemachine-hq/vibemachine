@@ -162,6 +162,9 @@ describe('search helpers (task 72)', () => {
     expect(plainMarkdown(`${m('##')} x`)).toBe(`${m('##')} x`);
     expect(plainMarkdown(`- ${m('cart')} badge - stale`)).toBe(`${m('cart')} badge - stale`);
     expect(plainMarkdown('a - b #1 and 2. c')).toBe('a - b #1 and 2. c');
+    expect(plainMarkdown('see [the item](/inbox?item=01M8ABC) and [x](https://example.com/a)')).toBe(
+      'see the item and x',
+    );
     expect(splitHighlights(`…## Now\n- ${m('Checkout')}`)).toEqual([
       { text: '…Now\n', mark: false },
       { text: 'Checkout', mark: true },

@@ -103,7 +103,8 @@ const LINE_MARKERS = /^([ \t]*…?[\uE000\uE001]?)[ \t]*(?:#{1,6}|>|[-*+]|\d{1,3
 
 /** Snippet text without Markdown block markers, so memory snippets read as plain text. */
 export function plainMarkdown(snippet: string): string {
-  return snippet.replace(LINE_MARKERS, '$1');
+  // `[label](/inbox?item=…)` reads as its label (VM-572: phone snippets showed the raw link target).
+  return snippet.replace(LINE_MARKERS, '$1').replace(/\[([^\]\n]*)\]\([^()\s]*\)/g, '$1');
 }
 
 /** A Markdown bold pair (`**text**`, no space inside the markers); hit delimiters count as text. */

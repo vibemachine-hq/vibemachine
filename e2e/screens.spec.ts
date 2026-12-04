@@ -6466,6 +6466,11 @@ test('inbox: design review — screenshots, Approve / Request changes with the t
   await expect(screens.getByRole('button', { name: /^View usage-/ })).toHaveCount(2);
   await expect(screens.locator('img').first()).toHaveJSProperty('complete', true);
   await expect(page.getByText('Approve marks the design done and lets its implementation start')).toBeVisible();
+  // The context is rendered Markdown, without the screenshot links the gallery shows (VM-572).
+  const context = page.locator('section:has(> h3:text-is("Context"))');
+  await expect(context.locator('strong').first()).toBeVisible();
+  await expect(context.getByText("Summary (the run's handoff)")).toBeVisible();
+  for (const raw of ['**', '## ', '/api/v1/artifacts', 'usage-1280.png']) await expect(context).not.toContainText(raw);
   await check(page, w, info, 'inbox-design-review');
   await screens.getByRole('button', { name: 'View usage-390.png' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -11126,6 +11131,23 @@ test('task attachments: no empty line above run screenshots, the run named once 
     await expect(drawer.getByText(/run run/)).toHaveCount(0);
     await expect(drawer.getByText('No files attached to this task yet.')).toHaveCount(0);
     await check(page, w, info, `vm549-attachments-${theme}`);
+  }
+});
+
+test('inbox context renders Markdown: code, bold, no backticks (VM-572)', async ({ page }, info) => {
+  const w = watch(page);
+  const items = (await api<{ items: { id: string; context: string }[] }>(page, '/inbox?status=open&limit=200')).items;
+  const withCode = items.find((i) => /`[^`\n]+`/.test(i.context))!;
+  expect(withCode, 'a seeded open item with inline code in its context').toBeTruthy();
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/inbox?item=${withCode.id}`);
+    await settle(page);
+    const context = page.locator('section:has(> h3:text-is("Context"))').filter({ visible: true }).first();
+    await expect(context.locator('code').first()).toBeVisible();
+    await expect(context).not.toContainText('`');
+    await check(page, w, info, `vm572-inbox-context-${theme}`);
   }
 });
 
