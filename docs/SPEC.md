@@ -3261,9 +3261,11 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   proxy as `https://vibem-master:<port>/git-proxy/…`, trusting the CA for that URL only (`http.<url>.sslCAInfo` in the
   session git config): in restricted runs `vibem-master` is a network alias of the egress sidecar (port 3100, its TCP
   forward to the master; in `NO_PROXY`), in `full` runs an `/etc/hosts` entry for the master's address as the node
-  resolves it. The node reads the served certificate's names before a run (cached 10 min) and keeps the plain port of
-  the same master — with a line in its log — when the name is missing, the master's address is loopback or the run
-  uses the host runtime; join lines and the Add node hint never offer `vibem-master` as an address.
+  resolves it, in host-runtime runs (no `/etc/hosts` of their own; task VM-660) `http.<url>.curloptResolve` in the
+  session git config pinning `vibem-master:<port>` to that address (loopback included: host runs share the host's
+  network). The node reads the served certificate's names before a run (cached 10 min) and keeps the plain port of
+  the same master — with a line in its log — when the name is missing, a container run's master address is loopback
+  or a host run's git (`git --version` on the node) is older than 2.37; join lines and the Add node hint never offer `vibem-master` as an address.
   `VIBEM_RUN_MASTER_URL` (often plain http) still overrides the session URL, without a CA. Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
   turns the internal TLS off. The node keeps the values in memory and redacts them from the run's
   spool before anything is written. Into the container they never go as Docker `Env` (kept in the container config on

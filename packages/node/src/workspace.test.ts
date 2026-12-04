@@ -716,9 +716,9 @@ describe('the read proxy over TLS (VM-580)', () => {
     );
     const file = join(tmp, 'gitconfig');
     await writeFile(file, config);
-    const get = (url: string) => {
+    const get = (url: string, key = 'http.sslCAInfo') => {
       try {
-        return execFileSync('git', ['config', '--file', file, '--get-urlmatch', 'http.sslCAInfo', url], {
+        return execFileSync('git', ['config', '--file', file, '--get-urlmatch', key, url], {
           encoding: 'utf8',
         }).trim();
       } catch {
@@ -728,6 +728,18 @@ describe('the read proxy over TLS (VM-580)', () => {
     expect(get(`${proxy}/code.git`)).toBe('/tmp/vibem-master-ca.pem');
     expect(get('https://git.example/o/code.git')).toBeNull();
     expect(get('https://vibem-master:3100/api/v1')).toBeNull();
+    expect(get(`${proxy}/code.git`, 'http.curloptResolve')).toBeNull();
+    // Host-runtime runs (VM-660): the name pinned to the master's address, for the proxy URL only.
+    await writeFile(
+      file,
+      sessionGitConfig('/h', [], [], [{ remote: 'https://git.example/o/code.git', proxy: `${proxy}/code.git` }], {
+        url: `${proxy}/`,
+        caFile: '/tmp/vibem-master-ca.pem',
+        resolve: 'vibem-master:3100:10.0.1.5',
+      }),
+    );
+    expect(get(`${proxy}/code.git`, 'http.curloptResolve')).toBe('vibem-master:3100:10.0.1.5');
+    expect(get('https://git.example/o/code.git', 'http.curloptResolve')).toBeNull();
     // No proxied repo, or no CA: nothing about TLS.
     expect(sessionGitConfig('/h', [], [], [], { url: `${proxy}/`, caFile: '/x' })).not.toContain('sslCAInfo');
     expect(sessionGitConfig('/h', [], [], [{ remote: 'https://g/x.git', proxy: `${proxy}/x.git` }])).not.toContain(

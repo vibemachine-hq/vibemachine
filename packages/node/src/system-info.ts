@@ -5,6 +5,7 @@
  * collector and sent as heartbeat `system`. Nothing secret goes in: no environment, the master URL without userinfo.
  */
 import { existsSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { arch, cpus, hostname, networkInterfaces, release, uptime } from 'node:os';
 import { PROTOCOL_VERSION, VERSION, type NodeOsUpdates, type NodePlatforms, type NodeSystemInfo } from '@vibem/shared';
 import type { MetricsProbe } from './metrics.js';
@@ -38,6 +39,8 @@ export interface SystemInfoSources {
   platforms?: () => Promise<NodePlatforms | null>;
   /** The host runtime mode (`root`, `sudo`, `off: <why>`); the node never runs sudo just to find out. */
   hostRuntime?: string | null;
+  /** Whether a mount point is a directory (null: unknown); a file bind mount is no meaningful disk name (VM-611). */
+  isDirectory?: (path: string) => Promise<boolean | null>;
   /** OS facts (tests). */
   os?: {
     hostname(): string;
@@ -96,15 +99,49 @@ export async function collectSystemInfo(src: SystemInfoSources): Promise<NodeSys
   const swapTotal = kb('SwapTotal');
   const swapFree = kb('SwapFree');
   const mounts: NodeSystemInfo['mounts'] = [];
-  const seen = new Set<string>();
+  // Bind mounts of the same device (a containerised node sees many) are listed once, under the most telling mount
+  // point (VM-611): '/', else the one holding the data dir, else the shortest directory. File bind mounts
+  // (`/usr/sbin/docker-init`, `/etc/hostname`) never name a device; one seen only through them is no storage the
+  // node uses and is left out.
+  const byDev = new Map<string, { path: string; fs: string }[]>();
   for (const line of (mountsText ?? '').split('\n')) {
     const [dev, path, fs] = line.split(' ');
-    if (!dev || !path || !fs || !REAL_FS.has(fs) || seen.has(dev) || mounts.length >= 50) continue;
-    // Bind mounts of the same device (a containerised node sees many) are listed once.
-    seen.add(dev);
-    const space = await src.probe.disk(path.replace(/\\040/g, ' ')).catch(() => null);
+    if (!dev || !path || !fs || !REAL_FS.has(fs)) continue;
+    const list = byDev.get(dev);
+    if (list) list.push({ path, fs });
+    else if (byDev.size < 50) byDev.set(dev, [{ path, fs }]);
+  }
+  const isDirectory =
+    src.isDirectory ??
+    ((p: string) =>
+      stat(p).then(
+        (s) => s.isDirectory(),
+        () => null,
+      ));
+  const dataDir = src.dataDir ?? null;
+  const holdsDataDir = (p: string) => !!dataDir && (p === '/' || dataDir === p || dataDir.startsWith(`${p}/`));
+  for (const list of byDev.values()) {
+    const ranked = await Promise.all(
+      list.map(async (m, i) => {
+        const real = m.path.replace(/\\040/g, ' ');
+        const dir = await isDirectory(real).catch(() => null);
+        const rank = m.path === '/' ? 0 : dir === false ? 4 : holdsDataDir(real) ? 1 : dir === null ? 3 : 2;
+        // The data dir's own mount beats a parent mount of the same device (longest prefix first).
+        const len = rank === 1 ? -m.path.length : m.path.length;
+        return { ...m, real, rank, len, i };
+      }),
+    );
+    ranked.sort((a, b) => a.rank - b.rank || a.len - b.len || a.i - b.i);
+    const best = ranked[0]!;
+    if (best.rank === 4) continue;
+    const space = await src.probe.disk(best.real).catch(() => null);
     if (!space) continue;
-    mounts.push({ path, fs, total_mb: Math.round(space.total / MB), free_mb: Math.round(space.free / MB) });
+    mounts.push({
+      path: best.path,
+      fs: best.fs,
+      total_mb: Math.round(space.total / MB),
+      free_mb: Math.round(space.free / MB),
+    });
   }
   const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
   const security = Array.isArray(docker?.SecurityOptions) ? (docker.SecurityOptions as unknown[]).map(String) : [];

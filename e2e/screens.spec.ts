@@ -8,6 +8,7 @@ import { expect, quiet, test, type Page, type Route, type TestInfo, type WebSock
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
+import { collectSystemInfo } from '../packages/node/src/system-info.js';
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
@@ -4038,6 +4039,57 @@ test('node detail: Docker unavailable keeps the age of the first failing heartbe
   await expect(since).toHaveAttribute('title', /^\d{1,2} \w{3} \d{4}, \d\d:\d\d$/);
   await item.scrollIntoViewIfNeeded();
   await check(page, w, info, 'node-docker-down-since');
+  expect(w.problems).toEqual([]);
+});
+
+test('node detail: a containerised node names its disk by the data dir mount, not docker-init (VM-611)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  // The real collector over a containerised node's /proc/mounts: the root device shows up first at the docker-init
+  // file bind mount; the host root is reachable only through it.
+  const mountsText = [
+    'overlay / overlay rw 0 0',
+    '/dev/nvme0n1p2 /usr/sbin/docker-init ext4 ro 0 0',
+    '/dev/nvme0n1p6 /nix ext4 ro 0 0',
+    '/dev/nvme0n1p6 /etc/resolv.conf ext4 rw 0 0',
+    '/dev/nvme0n1p6 /var/lib/vibemachine ext4 rw 0 0',
+    '/dev/sda1 /mnt/backup btrfs rw 0 0',
+  ].join('\n');
+  const GB = 1024 ** 3;
+  const collected = await collectSystemInfo({
+    probe: {
+      readFile: async (p) => (p === '/proc/mounts' ? mountsText : Promise.reject(new Error('ENOENT'))),
+      exec: () => Promise.reject(new Error('no exec')),
+      disk: async (p) =>
+        p === '/mnt/backup' ? { total: 900 * GB, free: 400 * GB } : { total: 456 * GB, free: 250 * GB },
+    },
+    dockerInfo: async () => null,
+    dataDir: '/var/lib/vibemachine',
+    isDirectory: async (p) => !['/usr/sbin/docker-init', '/etc/resolv.conf'].includes(p),
+  });
+  expect(collected.mounts.map((m) => m.path)).toEqual(['/var/lib/vibemachine', '/mnt/backup']);
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      last_heartbeat: { system: { mounts: unknown; host: { in_container: boolean } } };
+    };
+    n.last_heartbeat.system.mounts = collected.mounts;
+    n.last_heartbeat.system.host.in_container = true;
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.goto(`${base()}/nodes/${id}/system`);
+  await settle(page);
+  const disks = page.getByRole('list', { name: 'Mounts' });
+  await disks.scrollIntoViewIfNeeded();
+  await expect(disks.getByRole('listitem')).toHaveCount(2);
+  await expect(disks.getByRole('listitem').first()).toContainText('/var/lib/vibemachine ext4');
+  await expect(disks).not.toContainText('docker-init');
+  await expect(disks).not.toContainText('/nix');
+  await check(page, w, info, 'node-system-container-disks');
   expect(w.problems).toEqual([]);
 });
 

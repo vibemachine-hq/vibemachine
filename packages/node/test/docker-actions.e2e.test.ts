@@ -18,7 +18,7 @@ import { FakeGitProvider } from '../../master/src/git/index.js';
 import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenOnTestPort } from '../../master/test/ports.js';
 import { NodeAgent, joinMaster, nodeHello, type DockerActionOutcome } from '../src/index.js';
 
 /** Each test takes the next free port: fetch keeps idle connections to a closed master's port in its pool. */
@@ -64,16 +64,8 @@ async function setup(opts: { proto?: number; gitMerge?: (m: NodeGitMergeMessage)
     tokens,
     git: new FakeGitProvider(),
   });
-  let port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
-  for (;;) {
-    try {
-      await app.listen({ port, host: '127.0.0.1' });
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || port >= 3119) throw err;
-      port = await freeTestPort(port + 1);
-    }
-  }
+  // The whole 3101–3119 range, wrapping around (VM-644/658): another worker may hold any single port, 3119 too.
+  const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }), lastPort + 1);
   lastPort = port;
   cleanups.push(async () => {
     await app.close();

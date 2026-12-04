@@ -4,9 +4,15 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:https';
 import { afterAll, describe, expect, it } from 'vitest';
+import { NodeTls } from '../../master/src/tls/node-tls.js';
+import { listenOnTestPort } from '../../master/test/ports.js';
 import { HostRuntime, hostCommands } from '../src/host/runtime.js';
 import { HostSetups } from '../src/host/setup.js';
+import { localGitVersion, readProxyBase } from '../src/master-tls.js';
+import { RUN_MASTER_CA_PATH } from '../src/runs.js';
+import { sessionGitConfig } from '../src/workspace.js';
 
 const enabled = process.env.VIBEM_IT_HOST === '1';
 const sudo = typeof process.getuid === 'function' && process.getuid() !== 0;
@@ -92,6 +98,60 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
       ]),
     );
     expect(await h.wait()).toEqual({ exitCode: 0, killed: false });
+  });
+
+  it("git reaches the master's read proxy over TLS as vibem-master via curloptResolve (VM-660)", async () => {
+    // A stand-in for the master on loopback: HTTPS with a certificate of the internal CA naming only vibem-master and
+    // localhost, 401 for every git request (the proxy without a token).
+    const m = new NodeTls({ dir: join(root, 'tls'), local: () => ({ dns: ['localhost'], ips: [] }) }).ensure();
+    const requests: string[] = [];
+    const server = createServer({ cert: m.serverCert, key: m.serverKey }, (req, res) => {
+      requests.push(req.url ?? '');
+      res.writeHead(401, { 'www-authenticate': 'Basic realm="vibem"' }).end('token needed\n');
+    });
+    const port = await listenOnTestPort(
+      (p) =>
+        new Promise<void>((resolve, reject) => {
+          server.once('error', reject);
+          server.listen(p, '127.0.0.1', () => resolve());
+        }),
+    );
+    try {
+      const base = await readProxyBase({
+        masterUrl: `https://127.0.0.1:${port}`,
+        ca: m.caCert,
+        restricted: false,
+        host: true,
+        certNames: async () => ['localhost', 'vibem-master'],
+        resolve: async () => null,
+        gitVersion: localGitVersion,
+      });
+      expect(base.tls?.resolve).toBe(`vibem-master:${port}:127.0.0.1`);
+      const config = sessionGitConfig(
+        '/bin/true',
+        [],
+        [],
+        [{ remote: 'https://git.example/o/code.git', proxy: `${base.base}/git-proxy/code.git` }],
+        { url: `${base.base}/git-proxy/`, caFile: RUN_MASTER_CA_PATH, resolve: base.tls!.resolve! },
+      );
+      const h = await rt.start({
+        runId: 'it-proxy-tls',
+        argv: ['sh', '-c', 'git ls-remote https://git.example/o/code.git 2>&1; echo "rc=$?"'],
+        env: { GIT_CONFIG_GLOBAL: '/tmp/vibem-it-gitconfig', GIT_TERMINAL_PROMPT: '0' },
+        cwd: '/',
+        files: { [RUN_MASTER_CA_PATH]: m.caCert, '/tmp/vibem-it-gitconfig': config },
+        user: `${uid}:${uid}`,
+        limits: { memoryMb: 128, pids: 64 },
+      });
+      const out = (await lines(h)).join('\n');
+      await h.wait();
+      // TLS held with the host name checked; the 401 made git want a password it may not ask for.
+      expect(out).not.toMatch(/SSL|certificate|subject name|resolve/i);
+      expect(out).toMatch(/terminal prompts disabled|could not read Username|Authentication failed/i);
+      expect(requests).toContain('/git-proxy/code.git/info/refs?service=git-upload-pack');
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
   });
 
   it('hands a read-write mount to the run user and puts the push-denied helper on PATH (task 468)', async () => {
