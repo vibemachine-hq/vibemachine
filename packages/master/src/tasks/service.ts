@@ -294,6 +294,11 @@ export class TaskService {
       lane?: string | null;
       /** Without a task, say why (`reason`, VM-505): `tasks/next`, the lane view. Costs a pass over the project's tasks. */
       explain?: boolean;
+      /**
+       * Only tasks that require devices or GPUs (VM-502): the scheduler starts a run with such a task, since a run gets
+       * hardware only for the tasks it was started for.
+       */
+      hardware?: boolean;
     } = {},
   ): { task: Task | null; answers: InboxItem[]; reason?: string } {
     // A test run takes its task atomically (task VM-333): the choice and the claim are one transaction, so two
@@ -341,7 +346,7 @@ export class TaskService {
   private select(
     projectId: string,
     mode: NextMode,
-    context: { runId?: string; lane?: string | null; explain?: boolean; count?: boolean },
+    context: { runId?: string; lane?: string | null; explain?: boolean; count?: boolean; hardware?: boolean },
   ): { task: Task | null; answers: InboxItem[]; reason?: string; count?: number } {
     const repos = this.repos;
     // A dependency in `review` already unblocks dev and test work (task 532): its run branch is merged, so the next
@@ -455,6 +460,7 @@ export class TaskService {
         !designReview?.has(t.id) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0 &&
+        (!context.hardware || requiredDevices(t).length > 0 || !!t.requirements?.gpu) &&
         devicesReady(t) &&
         gpusReady(t) &&
         placeable(t, context)

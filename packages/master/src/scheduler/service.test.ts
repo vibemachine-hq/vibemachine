@@ -364,7 +364,9 @@ describe('device tasks (VM-2)', () => {
   };
   const deviceScheduler = () =>
     scheduler({
-      deviceTask: (p, lane) => {
+      deviceTask: (p, lane, mode) => {
+        if (mode === 'test')
+          return new TaskService({ db: mdb }).next(p.id, 'test', { hardware: true }).task?.key ?? null;
         const next = new TaskService({ db: mdb }).next(p.id, 'dev', lane === undefined ? {} : { lane });
         return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
       },
@@ -405,6 +407,45 @@ describe('device tasks (VM-2)', () => {
     expect(run.task_ids).toEqual([task.id]);
     expect(run.node_id).toBe(x86.id);
     expect(run.mode).toBe('dev');
+  });
+
+  it('a review task that needs a device gets a test session started for it, on the node with the device (VM-502)', async () => {
+    node('pi', 5);
+    const x86 = node('x86', 5);
+    const devices = new DeviceService({ repos: mdb.repos, runActive: () => true });
+    devices.sync(x86.id, [ESP]);
+    const esp = mdb.repos.devices.list(x86.id)[0]!;
+    mdb.repos.devices.update(esp.id, { label: 'esp32', expose: true, exclusive: true, all_projects: true });
+    const p = project('hw', { work: false });
+    // A plain review task ranks first; the hardware one would never reach a session started without it.
+    mdb.repos.tasks.create({ project_id: p.id, title: 'docs', priority: 0, status: 'review' } as never);
+    const hw = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'flash the board',
+      priority: 5,
+      status: 'review',
+      requirements: { devices: ['esp32'] },
+    } as never);
+    const pass = await deviceScheduler().tick();
+    expect(pass.started).toMatchObject([{ project: 'hw', mode: 'test' }]);
+    const run = mdb.repos.runs.get(pass.started[0]!.run)!;
+    expect(run).toMatchObject({ mode: 'test', task_ids: [hw.id], node_id: x86.id });
+  });
+
+  it('a review task whose device is unplugged does not hold the test session (VM-502)', async () => {
+    node('pi', 5);
+    const p = project('hw', { work: false });
+    mdb.repos.tasks.create({ project_id: p.id, title: 'docs', status: 'review' } as never);
+    mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'flash the board',
+      status: 'review',
+      requirements: { devices: ['esp32'] },
+    } as never);
+    const pass = await deviceScheduler().tick();
+    expect(pass.started).toMatchObject([{ project: 'hw', mode: 'test' }]);
+    expect(mdb.repos.runs.get(pass.started[0]!.run)!.task_ids).toEqual([]);
+    expect(new TaskService({ db: mdb }).next(p.id, 'test', { hardware: true }).task).toBeNull();
   });
 
   it('runs skip device tasks; placement refuses nodes without the device or with it locked', async () => {

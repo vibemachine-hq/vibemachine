@@ -1833,7 +1833,10 @@ export async function buildApp({
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
-      deviceTask: (project, lane) => {
+      deviceTask: (project, lane, mode) => {
+        // Test sessions (VM-502): a review task that requires hardware a ready node can give now.
+        if (mode === 'test')
+          return new TaskService({ db, laneScope }).next(project.id, 'test', { hardware: true }).task?.key ?? null;
         const next = new TaskService({ db, laneScope }).next(project.id, 'dev', lane === undefined ? {} : { lane });
         return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
           ? next.task.key

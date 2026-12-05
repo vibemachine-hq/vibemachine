@@ -76,7 +76,7 @@ export interface SchedulerOptions {
    * stream, undefined = a project without lanes) takes next when it requires devices or GPUs, else null. Such a task gets a run of its own (`{task}`), placed
    * on a node with its devices; a run started without it never picks it up (it would not get the devices).
    */
-  deviceTask?: (project: Project, lane: string | null | undefined) => string | null;
+  deviceTask?: (project: Project, lane: string | null | undefined, mode?: 'dev' | 'test') => string | null;
   /** Whether any node could take a run now (connected, ready); a pass without one does nothing. */
   hasNodes?: () => boolean;
   /**
@@ -309,7 +309,17 @@ export class Scheduler {
       }
       starts = starts.filter((st) => !(closed as Partial<Record<string, unknown>>)[st.body.mode ?? mode]);
       if (starts.length === 0) continue;
-      if (this.opts.deviceTask) starts = starts.map((st) => this.withDeviceTask(project, mode, st));
+      if (this.opts.deviceTask) {
+        // One run per hardware task: parallel test sessions of a pass must not all start for the same one.
+        const taken = new Set<string>();
+        starts = starts.map((st) => {
+          const out = this.withDeviceTask(project, mode, st);
+          if (out === st || !out.body.task) return st;
+          if (taken.has(out.body.task)) return st;
+          taken.add(out.body.task);
+          return out;
+        });
+      }
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({
         project,
@@ -361,10 +371,15 @@ export class Scheduler {
     return result;
   }
 
-  /** A dev start for its stream's next task when it requires devices (VM-2) or GPUs (VM-435), else unchanged. */
+  /**
+   * A dev start for its stream's next task when it requires devices (VM-2) or GPUs (VM-435); a test start for a review
+   * task that requires them and can get them now (VM-502: a test session started without it never gets the hardware);
+   * else unchanged.
+   */
   private withDeviceTask(project: Project, mode: string, st: Candidate['starts'][number]): Candidate['starts'][number] {
-    if ((st.body.mode ?? mode) !== 'dev' || st.body.task) return st;
-    const key = this.opts.deviceTask!(project, st.lane === undefined ? undefined : (st.lane?.id ?? null));
+    const m = st.body.mode ?? mode;
+    if ((m !== 'dev' && m !== 'test') || st.body.task) return st;
+    const key = this.opts.deviceTask!(project, st.lane === undefined ? undefined : (st.lane?.id ?? null), m);
     return key ? { ...st, body: { ...st.body, task: key } } : st;
   }
 

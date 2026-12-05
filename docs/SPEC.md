@@ -1116,7 +1116,9 @@ locked by an active run; else the node's line is `device "<label>": <why>` in `n
 skips device tasks it was not started for (its container would lack the device), and for anyone else (mode choice,
 the scheduler, the owner's `vibem next`) a device task counts only while a `ready` node can give it its devices; when
 the next dev task of a stream requires devices the scheduler starts that stream's run for it (`{task}`), so it lands
-on the node with the device. `device.connected`/`device.updated` trigger a scheduler pass: plugging the device in
+on the node with the device. Test sessions likewise (task VM-502): when a review task requires devices or GPUs a ready
+node can give now, the scheduler starts the test session for it (`{task}`, one session per such task and pass), so it
+verifies on the hardware and goes on with the other review tasks. `device.connected`/`device.updated` trigger a scheduler pass: plugging the device in
 starts the waiting task. Projects request devices through their tasks (`requirements.devices`; no project-wide device
 key). The node passes them as Docker `Devices` at the same path:
 `readonly` → device cgroup read-only (writes fail with EPERM), `none`/`no-format` → read-write without mknod. The
