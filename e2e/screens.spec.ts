@@ -347,6 +347,9 @@ test('settings cosmetics: MCP, Skills, Packages, Diagnostics (VM-735)', async ({
 test('settings shared rows: help icon kept with the label, keys wrap, Related links, human option labels, danger hint, commands wrap at spaces (VM-734)', async ({
   page,
 }, info) => {
+  // Two themes x five deep links, each settling after its ~2.5 s highlight: ~30 s alone, the whole default budget
+  // (it timed out in 'pnpm e2e -g settings', VM-736 run). A budget of its own, stretched by load like the default.
+  test.setTimeout(60_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
   for (const theme of ['light', 'dark'] as const) {
