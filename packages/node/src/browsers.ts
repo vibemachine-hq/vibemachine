@@ -9,16 +9,8 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  BROWSER_CDP_PORT,
-  browserTarget,
-  projectNetworkName,
-  VIBEM_LABELS,
-  type NodeBrowserOpenMessage,
-  type NodeBrowserSession,
-  type Runtime,
-  type RuntimeHandle,
-} from '@vibem/shared';
+import type { NodeBrowserOpenMessage, NodeBrowserSession, Runtime, RuntimeHandle } from '@vibem/shared';
+import { BROWSER_CDP_PORT, browserTarget, projectNetworkName, VIBEM_LABELS } from '@vibem/shared/node';
 import { SESSION_PATHS, type NodeDataDir } from './data-dir.js';
 import { NIX_MOUNT } from './nix.js';
 import type { TunnelResolver, TunnelTarget } from './tunnel.js';

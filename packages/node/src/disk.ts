@@ -16,7 +16,7 @@
 import { execFile } from 'node:child_process';
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { VIBEM_LABELS } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
 
 const MB = 1024 * 1024;

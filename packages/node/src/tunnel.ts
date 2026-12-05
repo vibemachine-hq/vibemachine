@@ -8,20 +8,17 @@
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 import type { TerminalAttachment, TerminalSink } from './terminals.js';
-import {
-  TUNNEL_CHUNK,
-  TUNNEL_MAX_STREAMS,
-  TUNNEL_WINDOW,
-  TUNNEL_WS_MAX_MESSAGE,
-  type LogsOpenMessage,
-  type NodeToMasterMessage,
-  type TerminalAttachMessage,
-  type TunnelAckMessage,
-  type TunnelDataMessage,
-  type TunnelEndMessage,
-  type TunnelErrorMessage,
-  type TunnelOpenMessage,
+import type {
+  LogsOpenMessage,
+  NodeToMasterMessage,
+  TerminalAttachMessage,
+  TunnelAckMessage,
+  TunnelDataMessage,
+  TunnelEndMessage,
+  TunnelErrorMessage,
+  TunnelOpenMessage,
 } from '@vibem/shared';
+import { TUNNEL_CHUNK, TUNNEL_MAX_STREAMS, TUNNEL_WINDOW, TUNNEL_WS_MAX_MESSAGE } from '@vibem/shared/node';
 
 export interface TunnelTarget {
   host: string;

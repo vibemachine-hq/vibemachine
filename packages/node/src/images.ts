@@ -19,7 +19,8 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { managedLabels, type RegistryAccess } from '@vibem/shared';
+import type { RegistryAccess } from '@vibem/shared';
+import { managedLabels } from '@vibem/shared/node';
 
 /** Image labels set on project images (ownership + cache key). */
 export const IMAGE_LABELS = {

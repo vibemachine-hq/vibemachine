@@ -17,7 +17,8 @@
  */
 import { execFileSync, spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { userInfo } from 'node:os';
-import { NODE_EXEC_OUTPUT_MAX, VIBEM_LABELS, type NodeExecAs, type NodeExecResult } from '@vibem/shared';
+import type { NodeExecAs, NodeExecResult } from '@vibem/shared';
+import { NODE_EXEC_OUTPUT_MAX, VIBEM_LABELS } from '@vibem/shared/node';
 
 /** One command as the node gets it (`node.exec` without the envelope). */
 export interface NodeExecInput {

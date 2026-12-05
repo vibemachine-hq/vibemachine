@@ -7,7 +7,8 @@
  * root filesystem, 128 MB, 64 pids and a time limit. It cannot change the machine, start services or talk to Docker:
  * root commands stay with the probe (or the owner-approved node exec, task VM-347).
  */
-import { PROBE_OUTPUT_MAX, VIBEM_LABELS, type ProbeCommand, type ProbeExecResult } from '@vibem/shared';
+import type { ProbeCommand, ProbeExecResult } from '@vibem/shared';
+import { PROBE_OUTPUT_MAX, VIBEM_LABELS } from '@vibem/shared/node';
 
 /** Where the host's `/` is mounted in the inspection container. */
 export const HOST_ROOT = '/host';

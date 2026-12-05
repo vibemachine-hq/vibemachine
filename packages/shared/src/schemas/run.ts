@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { NonEmptyString, Provider, RUN_MODES, SCHEDULED_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
 import { listQuery } from '../api/list.js';
-import { EFFORTS } from '../config/schema.js';
+import { EFFORTS } from '../config/enums.js';
 import { named } from './registry.js';
 import { PauseState } from './pause-point.js';
 import { MessageAttachments } from './attachment.js';

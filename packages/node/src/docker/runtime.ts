@@ -20,7 +20,7 @@ import type {
   RuntimeGpu,
   RuntimeSpec,
 } from '@vibem/shared';
-import { egressHost, projectNetworkName, VIBEM_LABELS } from '@vibem/shared';
+import { egressHost, projectNetworkName, VIBEM_LABELS } from '@vibem/shared/node';
 import { EGRESS_PROXY_SCRIPT } from '../egress/script.js';
 import { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type ContainerSummary } from './engine.js';
 

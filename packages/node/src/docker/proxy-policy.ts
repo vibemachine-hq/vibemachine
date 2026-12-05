@@ -6,7 +6,7 @@
  * capabilities, foreign volumes/networks, driver options), memory capped, published ports bound to loopback, the
  * run's network as the default.
  */
-import { VIBEM_LABELS } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 
 export interface ProxyRun {
   runId: string;

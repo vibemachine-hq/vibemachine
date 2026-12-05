@@ -9,16 +9,8 @@
 import { spawn } from 'node:child_process';
 import { request as httpsRequest } from 'node:https';
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises';
-import {
-  MasterToProbeMessage,
-  PROBE_OUTPUT_MAX,
-  PROBE_WS_CLOSE,
-  type ProbeCommand,
-  type ProbeExecResult,
-  type ProbeHello,
-  type ProbeRegistered,
-  type ProbeToMasterMessage,
-} from '@vibem/shared';
+import type { ProbeCommand, ProbeExecResult, ProbeHello, ProbeRegistered, ProbeToMasterMessage } from '@vibem/shared';
+import { MasterToProbeMessage, PROBE_OUTPUT_MAX, PROBE_WS_CLOSE } from '@vibem/shared/node';
 import type { WebSocketFactory, WebSocketLike } from '../agent.js';
 import { collectInventory, type ProbeHost } from './inventory.js';
 

@@ -7,7 +7,8 @@
  * output kept for error messages has it removed). The container is stopped when the token arrived, on cancel, or when
  * the login expires.
  */
-import { managedLabels, VIBEM_LABELS, type Runtime, type RuntimeHandle } from '@vibem/shared';
+import type { Runtime, RuntimeHandle } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 import type { NodeDataDir } from './data-dir.js';
 
 /** Claude's authorize code is short-lived; the container is stopped after this. */

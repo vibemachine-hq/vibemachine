@@ -6,15 +6,8 @@
  */
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import {
-  NODE_LOG_KEEP_LINES,
-  Redactor,
-  clipNodeLogText,
-  nodeLogLevel,
-  splitNodeLogLine,
-  type NodeLogBatch,
-  type NodeLogLine,
-} from '@vibem/shared';
+import type { NodeLogBatch, NodeLogLine } from '@vibem/shared';
+import { NODE_LOG_KEEP_LINES, Redactor, clipNodeLogText, nodeLogLevel, splitNodeLogLine } from '@vibem/shared/node';
 
 export interface NodeLogBufferOptions {
   /** Lines kept (default {@link NODE_LOG_KEEP_LINES}). */

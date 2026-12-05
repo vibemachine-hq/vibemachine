@@ -16,7 +16,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
-import { VIBEM_LABELS, type GpuInfo, type NodeGpuUsage } from '@vibem/shared';
+import type { GpuInfo, NodeGpuUsage } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
 import { realDeviceFs, type DeviceFs } from './devices.js';
 

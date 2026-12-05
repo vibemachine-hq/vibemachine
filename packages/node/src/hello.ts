@@ -1,6 +1,7 @@
 import { arch } from 'node:os';
 import { PROVIDERS } from '@vibem/agent-adapters';
-import { PROTOCOL_VERSION, VERSION, type NodeHelloInfo } from '@vibem/shared';
+import type { NodeHelloInfo } from '@vibem/shared';
+import { PROTOCOL_VERSION, VERSION } from '@vibem/shared/node';
 import { nodeBuildCommit } from './build-info.js';
 import { dockerArch } from './image-build.js';
 

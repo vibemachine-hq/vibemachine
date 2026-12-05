@@ -9,7 +9,8 @@
  */
 import { lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
+import type { Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 import type { NodeDataDir } from './data-dir.js';
 import type { ToolConformance } from './conformance.js';
 

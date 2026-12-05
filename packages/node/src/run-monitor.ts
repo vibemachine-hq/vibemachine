@@ -7,7 +7,8 @@
  * Processes the agent left running in the background (re-parented to the container's init) are flagged.
  */
 import type { RunPeaks } from './run-peaks.js';
-import { VIBEM_LABELS, type RunMonitorSnapshot } from '@vibem/shared';
+import type { RunMonitorSnapshot } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
 import { EGRESS_ROLE_LABEL, runContainerName } from './docker/runtime.js';
 

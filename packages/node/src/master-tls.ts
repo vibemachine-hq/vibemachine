@@ -15,7 +15,7 @@ import { execFile } from 'node:child_process';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { connect as tlsConnect, type ConnectionOptions, type TLSSocket } from 'node:tls';
-import { EGRESS_MASTER_PORT, MASTER_TLS_NAME } from '@vibem/shared';
+import { EGRESS_MASTER_PORT, MASTER_TLS_NAME } from '@vibem/shared/node';
 
 /** `DNS:a, IP Address:1.2.3.4` (Node's `subjectaltname`) → `['a', '1.2.3.4']`. */
 export function sanNames(subjectaltname: string | undefined): string[] {

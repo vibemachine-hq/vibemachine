@@ -3,13 +3,8 @@
  * images and volumes, requested by the master over the node channel (`docker.action`). The master authorises the
  * caller; the node refuses objects without `vibem.managed=true` unless the request allows unmanaged ones.
  */
-import {
-  DOCKER_LOGS_MAX_BYTES,
-  VIBEM_LABELS,
-  type LogsOpenMessage,
-  type NodeDockerActionMessage,
-  type NodeDockerResultMessage,
-} from '@vibem/shared';
+import type { LogsOpenMessage, NodeDockerActionMessage, NodeDockerResultMessage } from '@vibem/shared';
+import { DOCKER_LOGS_MAX_BYTES, VIBEM_LABELS } from '@vibem/shared/node';
 import type { Readable } from 'node:stream';
 import { DockerApiError, type DockerEngine } from './engine.js';
 

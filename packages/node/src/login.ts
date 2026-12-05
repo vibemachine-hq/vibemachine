@@ -8,7 +8,8 @@
  * Only Codex has a headless device flow (`codex login --device-auth`); a Claude subscription uses `claude setup-token`
  * into the master's vault instead (no node login needed).
  */
-import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
+import type { Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 import type { AccountLocks, NodeDataDir } from './data-dir.js';
 
 /** The CLI's code expires after 15 minutes; the container is stopped a little later. */

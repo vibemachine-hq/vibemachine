@@ -11,7 +11,8 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ATTACHMENT_PATH, type AgentImage, type NodeAttachment } from '@vibem/shared';
+import type { AgentImage, NodeAttachment } from '@vibem/shared';
+import { ATTACHMENT_PATH } from '@vibem/shared/node';
 
 export interface SavedAttachments {
   /** Images for the adapter (absolute paths in the workspace, valid inside the run's runtime too). */

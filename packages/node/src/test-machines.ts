@@ -14,6 +14,7 @@
  * (re)connects; the node itself removes expired ones (`vibem.expires`) on start and every minute.
  */
 import { createHash } from 'node:crypto';
+import type { NodeExecResult, NodeTestMachine, NodeTestMachineRemoved } from '@vibem/shared';
 import {
   NODE_EXEC_OUTPUT_MAX,
   TEST_MACHINE_EXPIRES_LABEL,
@@ -22,10 +23,7 @@ import {
   TEST_MACHINE_PREFIX,
   TEST_MACHINES_PER_RUN,
   VIBEM_LABELS,
-  type NodeExecResult,
-  type NodeTestMachine,
-  type NodeTestMachineRemoved,
-} from '@vibem/shared';
+} from '@vibem/shared/node';
 import { tarFiles } from './docker/engine.js';
 import { LineSink, type NodeExecOutput, type NodeExecStream } from './node-exec.js';
 

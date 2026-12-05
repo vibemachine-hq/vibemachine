@@ -19,7 +19,8 @@
  */
 import { lstat, mkdir, readdir, readFile, readlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
+import type { Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 
 /** Pinned Nix release (official tarball from releases.nixos.org, sha256 from its `.sha256`). */
 export const NIX_VERSION = '2.31.2';

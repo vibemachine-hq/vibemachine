@@ -4,7 +4,7 @@
  * credential.
  */
 import { z } from 'zod';
-import { REGISTRY_KINDS } from '../config/schema.js';
+import { REGISTRY_KINDS } from '../config/enums.js';
 import { named } from './registry.js';
 
 export const REGISTRY_TEST_STEPS = ['login', 'push', 'pull'] as const;

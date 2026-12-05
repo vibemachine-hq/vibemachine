@@ -11,6 +11,7 @@
 import { execFile } from 'node:child_process';
 import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
+import type { FilesDiff, FilesRead, FilesRequest, FilesSearch, FilesTree } from '@vibem/shared';
 import {
   FILES_DIFF_MAX_FILES,
   FILES_DOWNLOAD_MAX_BYTES,
@@ -18,12 +19,7 @@ import {
   FILES_READ_MAX_BYTES,
   FILES_SEARCH_MAX,
   FILES_TREE_MAX,
-  type FilesDiff,
-  type FilesRead,
-  type FilesRequest,
-  type FilesSearch,
-  type FilesTree,
-} from '@vibem/shared';
+} from '@vibem/shared/node';
 
 const GIT_BASE = ['-c', 'safe.directory=*', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;

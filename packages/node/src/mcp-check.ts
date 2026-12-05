@@ -5,7 +5,8 @@
  * characters / 4). Nothing is installed or downloaded here: stdio servers are in the image or installed in the node's `tools/` (task 257;
  * the caller mounts them and puts them on PATH).
  */
-import { managedLabels, type Runtime, type RuntimeMount } from '@vibem/shared';
+import type { Runtime, RuntimeMount } from '@vibem/shared';
+import { managedLabels } from '@vibem/shared/node';
 import { SESSION_PATHS, type NodeDataDir } from './data-dir.js';
 import { mcpToolSpec } from './tools.js';
 

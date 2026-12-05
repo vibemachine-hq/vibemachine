@@ -10,12 +10,8 @@
  * Flow control: output goes to every attached client; when one has more than its window unacknowledged, the exec
  * stream is paused (the shell blocks like on a slow real terminal) until that client catches up.
  */
-import {
-  TERMINAL_SCROLLBACK_BYTES,
-  VIBEM_LABELS,
-  type NodeTerminal,
-  type NodeTerminalOpenMessage,
-} from '@vibem/shared';
+import type { NodeTerminal, NodeTerminalOpenMessage } from '@vibem/shared';
+import { TERMINAL_SCROLLBACK_BYTES, VIBEM_LABELS } from '@vibem/shared/node';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DockerApiError, type DockerEngine } from './docker/engine.js';

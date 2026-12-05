@@ -11,7 +11,8 @@
  */
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { VIBEM_LABELS, type NodeRemoveResult } from '@vibem/shared';
+import type { NodeRemoveResult } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 
 export interface SelfRemoveDocker {
   json<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T>;

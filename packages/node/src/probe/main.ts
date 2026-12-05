@@ -4,7 +4,8 @@
  * `VIBEM_CA_FILE` (the master's pinned CA). State: `VIBEM_PROBE_STATE` (default /etc/vibemachine/probe.state).
  */
 import { readFile } from 'node:fs/promises';
-import { PROBE_PROTOCOL, VERSION, type ProbeHello } from '@vibem/shared';
+import type { ProbeHello } from '@vibem/shared';
+import { PROBE_PROTOCOL, VERSION } from '@vibem/shared/node';
 import { parseOsRelease, probeArch, realProbeHost, type ProbeHost } from './inventory.js';
 import { pinnedRegister, PROBE_EXIT_UNREGISTERED, ProbeClient, runAsProbe } from './client.js';
 import { probeWebSocketFactory } from './ws.js';

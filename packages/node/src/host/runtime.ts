@@ -28,15 +28,15 @@ import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'no
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createInterface } from 'node:readline';
-import {
-  VIBEM_LABELS,
-  type Runtime,
-  type RuntimeCapabilities,
-  type RuntimeExit,
-  type RuntimeHandle,
-  type RuntimeInstance,
-  type RuntimeSpec,
+import type {
+  Runtime,
+  RuntimeCapabilities,
+  RuntimeExit,
+  RuntimeHandle,
+  RuntimeInstance,
+  RuntimeSpec,
 } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 import { OOM_MARKER, splitStderrTail } from '../docker/runtime.js';
 
 /** Unit name of a run (`vibem-` prefix, CLAUDE.md rule 2). */

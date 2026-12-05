@@ -12,7 +12,7 @@
  * image's own defaults (PATH, NODE_ENV, entrypoint) apply. A native install has nothing to swap: `unsupported`.
  */
 import type { NodeSelfUpdateMessage, NodeSelfUpdateResult, NodeUpdateFinishResult } from '@vibem/shared';
-import { NODE_UPDATE_LOG_TAIL, Redactor, VIBEM_LABELS } from '@vibem/shared';
+import { NODE_UPDATE_LOG_TAIL, Redactor, VIBEM_LABELS } from '@vibem/shared/node';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 
 export interface SelfUpdateDocker {

@@ -7,7 +7,8 @@
 import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { arch, cpus, hostname, networkInterfaces, release, uptime } from 'node:os';
-import { PROTOCOL_VERSION, VERSION, type NodeOsUpdates, type NodePlatforms, type NodeSystemInfo } from '@vibem/shared';
+import type { NodeOsUpdates, NodePlatforms, NodeSystemInfo } from '@vibem/shared';
+import { PROTOCOL_VERSION, VERSION } from '@vibem/shared/node';
 import type { MetricsProbe } from './metrics.js';
 
 const MB = 1024 * 1024;

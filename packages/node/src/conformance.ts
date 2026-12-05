@@ -14,7 +14,8 @@
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter, checkConformance, formatDrift } from '@vibem/agent-adapters';
-import { managedLabels, VIBEM_LABELS, type Runtime } from '@vibem/shared';
+import type { Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 import { AccountBusyError, type AccountLocks, type NodeDataDir } from './data-dir.js';
 import { CREDENTIAL_FILES } from './metrics.js';
 

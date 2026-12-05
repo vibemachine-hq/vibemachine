@@ -5,13 +5,9 @@ import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
+import { EFFORTS, REGISTRY_KINDS } from './enums.js';
 
-/**
- * Reasoning effort levels accepted by any provider CLI (each adapter validates its own subset and maps aliases:
- * Claude low…max; Codex none…ultra with `minimal` = `none`).
- */
-export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
-export type Effort = (typeof EFFORTS)[number];
+export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums.js';
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
@@ -73,9 +69,6 @@ export const AUTO_RESOLVE_MAX_MINUTES = 90 * 24 * 60;
 
 const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
 
-/** Where built images live (task VM-206; `builtin` = the master's own registry, the default since VM-292). */
-export const REGISTRY_KINDS = ['builtin', 'none', 'gitea', 'external'] as const;
-export type RegistryKind = (typeof REGISTRY_KINDS)[number];
 const channelList = z.array(z.enum(NOTIFICATION_CHANNELS));
 /** Free-text prompt block ("additional instructions"), null = none. */
 const extraText = z.string().max(8000).nullable();

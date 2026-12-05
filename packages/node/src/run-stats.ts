@@ -5,7 +5,7 @@
  * first measurement has none (`null`). Memory leaves out the reclaimable page cache (`inactive_file`), like
  * `docker stats`.
  */
-import { VIBEM_LABELS } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './docker/engine.js';
 import { cgroupPeakMb, containerPeakPaths, readCgroupFile, type CgroupRead, type RunPeaks } from './run-peaks.js';
 

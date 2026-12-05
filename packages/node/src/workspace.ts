@@ -28,6 +28,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmod, lchown, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { MergeBranchResult, RuntimeMount } from '@vibem/shared';
 import {
   ATTACHMENTS_DIR,
   GENERATED_RULES_FILES,
@@ -38,9 +39,7 @@ import {
   PUSH_REFUSED,
   RULES_MAX_BYTES,
   RULES_SOURCE,
-  type MergeBranchResult,
-  type RuntimeMount,
-} from '@vibem/shared';
+} from '@vibem/shared/node';
 import { openSshPrivateKey } from './ssh-key.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */

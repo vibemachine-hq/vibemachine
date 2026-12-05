@@ -2,15 +2,14 @@
  * Node inventory (SPEC §17.28, task 180): containers, images, volumes and networks of the node's Docker engine,
  * managed (`vibem.managed=true`) and unmanaged, reported to the master over the node channel.
  */
-import {
-  INVENTORY_MAX_ITEMS,
-  VIBEM_LABELS,
-  type InventoryContainer,
-  type InventoryImage,
-  type InventoryNetwork,
-  type InventoryVolume,
-  type NodeInventory,
+import type {
+  InventoryContainer,
+  InventoryImage,
+  InventoryNetwork,
+  InventoryVolume,
+  NodeInventory,
 } from '@vibem/shared';
+import { INVENTORY_MAX_ITEMS, VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './engine.js';
 
 /** The engine calls the collector needs (a fake in tests). */

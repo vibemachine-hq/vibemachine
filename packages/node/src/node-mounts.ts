@@ -6,14 +6,8 @@
  * with the reason; an optional one is skipped with a note.
  */
 import { readdir, realpath, stat } from 'node:fs/promises';
-import {
-  nodeMountSourceProblem,
-  nodeMountTargetProblem,
-  normalMountPath,
-  pathWithin,
-  type NodeRunStartMessage,
-  type RuntimeMount,
-} from '@vibem/shared';
+import type { NodeRunStartMessage, RuntimeMount } from '@vibem/shared';
+import { nodeMountSourceProblem, nodeMountTargetProblem, normalMountPath, pathWithin } from '@vibem/shared/node';
 
 type NodeMounts = NonNullable<NodeRunStartMessage['run']['node_mounts']>;
 

@@ -9,14 +9,8 @@
 import { join } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import {
-  managedLabels,
-  VIBEM_LABELS,
-  type AccountProbeResult,
-  type AgentEvent,
-  type ProviderAdapter,
-  type Runtime,
-} from '@vibem/shared';
+import type { AccountProbeResult, AgentEvent, ProviderAdapter, Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 import { codexRateWindows } from './codex-limits.js';
 import {
   CONFORMANCE_EFFORT,

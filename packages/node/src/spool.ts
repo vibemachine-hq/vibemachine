@@ -15,7 +15,8 @@ import { createReadStream } from 'node:fs';
 import { appendFile, chmod, mkdir, open, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { Redactor, TRANSCRIPT_LINE_MAX, type TranscriptEntry } from '@vibem/shared';
+import type { TranscriptEntry } from '@vibem/shared';
+import { Redactor, TRANSCRIPT_LINE_MAX } from '@vibem/shared/node';
 
 /** Unacknowledged entries kept in memory over all runs; older ones are read back from the files (task VM-592). */
 export const SPOOL_MEMORY_BYTES = 16 * 1024 * 1024;

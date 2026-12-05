@@ -4,7 +4,7 @@
  * `docker exec` of a POSIX sh loop as the container's own user: TERM, wait, then KILL), and stopping a child container
  * the run started (only containers labelled with the run, never its egress sidecar or another run's).
  */
-import { VIBEM_LABELS } from '@vibem/shared';
+import { VIBEM_LABELS } from '@vibem/shared/node';
 import type { DockerEngine } from './engine.js';
 import { EGRESS_ROLE_LABEL, runContainerName } from './runtime.js';
 

@@ -17,7 +17,7 @@ import { startHostPty } from './host-pty.js';
 import { TerminalManager } from './terminals.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
-import { Redactor } from '@vibem/shared';
+import { Redactor } from '@vibem/shared/node';
 import { DockerRunControl, type RunControl } from './docker/run-control.js';
 import { RunExecutor, type RunExecutorOptions } from './runs.js';
 import { hostGit, WorkspaceManager, type GitCredentials } from './workspace.js';

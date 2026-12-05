@@ -5,7 +5,8 @@
  * no account, no workspace: it proves that the updated node can start, watch and end a run container.
  */
 import { randomBytes } from 'node:crypto';
-import { managedLabels, VIBEM_LABELS, type NodeSmokeRunResult, type Runtime } from '@vibem/shared';
+import type { NodeSmokeRunResult, Runtime } from '@vibem/shared';
+import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 
 export const SMOKE_RUN_TIMEOUT_MS = 60_000;
 const OUTPUT_LINES = 20;
