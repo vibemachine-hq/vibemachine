@@ -2652,6 +2652,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   pruned by the `gc` job), also when no node runs in-process (native install, nodes joined separately); `with_node`
   says the in-process node shares that process. `GET /system/history` serves them; Settings › About charts "Master
   heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
+- **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
+  the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
+  cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,
+  protocol, runtimes and how long its connection has been up (`Node.protocol`/`connected_at`, computed on read; offline
+  nodes say when they were last seen), the in-process node marked. Licence notices link `LICENSE` and `THIRD_PARTY.md`
+  (copied into the web build as `about/LICENSE.txt` and `about/THIRD_PARTY.txt`) and count the bundled production
+  packages per licence (`about/licenses.json`, written by the web build from `pnpm licenses list --prod`).
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (task VM-14, §17.13): Gitea webhooks — issues/reviews trigger the provider sync at once, CI failures become tasks or notes.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

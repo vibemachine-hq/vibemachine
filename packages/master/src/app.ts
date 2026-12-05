@@ -118,6 +118,7 @@ import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
+import { StorageMeter } from './storage-meter.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
@@ -3716,6 +3717,9 @@ export async function buildApp({
         if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
         if (masterHistory)
           registerRoute(api, routes.getMasterHistory, { repos: db.repos }, ({ query }) => masterHistory.list(query));
+        // The data dir and its size for Settings › About (task VM-26), owner only.
+        const storage = new StorageMeter({ dataDir: env.dataDir });
+        registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);

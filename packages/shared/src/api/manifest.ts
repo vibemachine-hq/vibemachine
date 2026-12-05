@@ -269,6 +269,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   cancelJob: { operationId: 'cancelJob', method: 'POST', path: '/jobs/:id/cancel', body: false },
   retryJob: { operationId: 'retryJob', method: 'POST', path: '/jobs/:id/retry', body: false },
   runGc: { operationId: 'runGc', method: 'POST', path: '/system/gc', body: true },
+  getMasterStorage: { operationId: 'getMasterStorage', method: 'GET', path: '/system/storage', body: false },
   getMasterHistory: { operationId: 'getMasterHistory', method: 'GET', path: '/system/history', body: false },
   runBackup: { operationId: 'runBackup', method: 'POST', path: '/backup', body: true },
   getBackups: { operationId: 'getBackups', method: 'GET', path: '/backups', body: false },

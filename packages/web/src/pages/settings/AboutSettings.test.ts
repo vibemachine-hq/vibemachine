@@ -1,7 +1,7 @@
 // Settings › About: a node's build against the master's (task VM-533).
 import { describe, expect, it } from 'vitest';
 import type { Node, VersionInfo } from '@vibem/shared';
-import { diagnostics, nodeBuildState, nodeConnected, nodeRuntimes } from './AboutSettings.js';
+import { diagnostics, nodeBuildState, nodeConnected, nodeRuntimes, storageText } from './AboutSettings.js';
 
 const info = (build: string | undefined, version = '0.4.0') =>
   ({
@@ -69,5 +69,24 @@ describe('node connection on About (VM-26)', () => {
     const text = diagnostics(info('0.4.0+3ecb144f'), [live, offline]);
     expect(text).toContain('node deck (in-process): 0.4.0+b21eccb8 · amd64 · protocol 37 · docker, host');
     expect(text).toContain('node nuc: 0.3.9 · amd64 · protocol – · docker');
+  });
+});
+
+describe('data dir on About (VM-26)', () => {
+  const base = {
+    data_dir: '/var/lib/vibemachine',
+    bytes: 18.4 * 1024 ** 3,
+    files: 1200,
+    truncated: false,
+    measured_at: '2026-12-05T12:00:00Z',
+    disk: { total_bytes: 400 * 1024 ** 3, free_bytes: 120 * 1024 ** 3 },
+    error: null,
+  };
+  it('size, free space, a lower bound when truncated, the error when it could not measure', () => {
+    expect(storageText(base)).toBe('18.4 GB · 120.0 GB free of 400.0 GB');
+    expect(storageText({ ...base, truncated: true, disk: null })).toBe('≥ 18.4 GB');
+    expect(storageText({ ...base, bytes: null, error: 'cannot read the data dir: EACCES' })).toBe(
+      'cannot read the data dir: EACCES · 120.0 GB free of 400.0 GB',
+    );
   });
 });

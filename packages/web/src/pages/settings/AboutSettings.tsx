@@ -5,7 +5,7 @@
  * licence and third-party notices; "Copy diagnostics" puts all of it on the clipboard as plain text.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Node, VersionInfo } from '@vibem/shared';
+import type { MasterStorage, Node, VersionInfo } from '@vibem/shared';
 import { Copy, Download } from 'lucide-react';
 import { promptInstall, useInstallState, type InstallState } from '../../lib/pwa.js';
 import { api, errorMessage } from '../../lib/api.js';
@@ -15,6 +15,7 @@ import { Card, CardHeader, NodeStatePill, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { nodeState, useNodeList } from '../NodesPage.js';
 import { MasterHistoryCard } from './MasterHistoryCard.js';
+import { bytes } from '../containers/model.js';
 
 export const VERSION_KEY = ['system', 'version'] as const;
 
@@ -23,6 +24,44 @@ export function useVersion() {
     queryKey: VERSION_KEY,
     queryFn: () => api.ops.getVersion({}) as Promise<VersionInfo>,
     staleTime: 60_000,
+  });
+}
+
+export const STORAGE_KEY = ['system', 'storage'] as const;
+
+/** The data dir and its size (task VM-26): owner only; a failed request just leaves the row out. */
+export function useStorage() {
+  return useQuery({
+    queryKey: STORAGE_KEY,
+    queryFn: () => api.ops.getMasterStorage({}) as Promise<MasterStorage>,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+}
+
+/** `18.4 GB · 120.0 GB free of 400.0 GB`; `≥` when the walk stopped early; the error when it could not measure. */
+export function storageText(m: MasterStorage): string {
+  const size = m.error ? m.error : `${m.truncated ? '≥ ' : ''}${bytes(m.bytes)}`;
+  const disk = m.disk ? ` · ${bytes(m.disk.free_bytes)} free of ${bytes(m.disk.total_bytes)}` : '';
+  return `${size}${disk}`;
+}
+
+/** The licence summary the web build writes (task VM-26); null when this build has none (UI served from sources). */
+export interface LicenceSummary {
+  total: number;
+  by_license: Record<string, number>;
+}
+
+export function useLicences() {
+  return useQuery({
+    queryKey: ['system', 'licences'],
+    queryFn: async (): Promise<LicenceSummary | null> => {
+      const res = await fetch('/about/licenses.json', { cache: 'no-cache' });
+      if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return null;
+      return (await res.json()) as LicenceSummary;
+    },
+    staleTime: Infinity,
+    retry: false,
   });
 }
 
@@ -140,6 +179,7 @@ function AppCard() {
 export function AboutSettings() {
   const v = useVersion();
   const nodes = useNodeList();
+  const storage = useStorage();
   const [copied, copy] = useCopied();
   if (v.error) return <Note tone="red">{errorMessage(v.error)}</Note>;
   if (!v.data) return <Note>Loading…</Note>;
@@ -180,6 +220,16 @@ export function AboutSettings() {
           <Row label="API">{info.api}</Row>
           <Row label="Node protocol">{`${info.protocol} (accepts ${info.protocol - 1}–${info.protocol})`}</Row>
           <Row label="Master uptime">{uptime(info.uptime_s)}</Row>
+          {storage.data ? (
+            <Row label="Data dir" copy={storage.data.data_dir}>
+              {storage.data.data_dir}
+              <span className="text-tx3"> · {storageText(storage.data)}</span>
+            </Row>
+          ) : storage.isPending ? (
+            <Row label="Data dir">
+              <span className="text-tx3">measuring…</span>
+            </Row>
+          ) : null}
         </dl>
       </Card>
       <MasterHistoryCard />
@@ -262,14 +312,47 @@ export function AboutSettings() {
           </div>
         )}
       </Card>
-      <Card>
-        <CardHeader title="Licence and third-party notices" />
-        <p className="px-4 py-3 text-[13px] text-tx2">
-          VibeMachine is MIT licensed (<span className="font-mono">LICENSE</span>). Its dependencies are all under
-          permissive licences (MIT, Apache-2.0, BSD, ISC, 0BSD) — checked by the build gate; copied snippets are
-          attributed in <span className="font-mono">THIRD_PARTY.md</span> in the repository.
-        </p>
-      </Card>
+      <LicenceCard />
     </div>
+  );
+}
+
+/** Licence and third-party notices (task VM-26): links to the files and the bundled packages per licence. */
+function LicenceCard() {
+  const licences = useLicences();
+  const summary = licences.data ?? null;
+  return (
+    <Card>
+      <CardHeader title="Licence and third-party notices" />
+      <p className="px-4 pt-3 text-[13px] text-tx2">
+        VibeMachine is MIT licensed (<span className="font-mono">LICENSE</span>).{' '}
+        {summary ? `It bundles ${summary.total} open-source packages, ` : 'Its dependencies are '}
+        all under permissive licences (MIT, Apache-2.0, BSD, ISC, 0BSD; fonts OFL-1.1) — checked by the build gate;
+        copied snippets are attributed in <span className="font-mono">THIRD_PARTY.md</span>.
+      </p>
+      {summary ? (
+        <ul className="flex flex-wrap gap-1.5 px-4 pt-2 pb-3" aria-label="Bundled packages by licence">
+          {Object.entries(summary.by_license).map(([licence, n]) => (
+            <li key={licence}>
+              <Pill tone="tx3">
+                {licence} <span className="font-mono">{n}</span>
+              </Pill>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="pb-3" />
+      )}
+      {summary ? (
+        <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-bd px-4 py-2 text-[13px]">
+          <a href="/about/LICENSE.txt" target="_blank" rel="noreferrer" className="text-blue hover:underline">
+            View LICENSE (MIT)
+          </a>
+          <a href="/about/THIRD_PARTY.txt" target="_blank" rel="noreferrer" className="text-blue hover:underline">
+            View THIRD_PARTY.md
+          </a>
+        </p>
+      ) : null}
+    </Card>
   );
 }
