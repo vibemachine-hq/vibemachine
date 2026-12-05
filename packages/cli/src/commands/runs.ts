@@ -246,7 +246,8 @@ export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
 /** `vibem run mode`: a project never tested counts from its first dev run — say so instead of a fake test time. */
 function lastTest(at: string | null, everTested: boolean | undefined): string {
   if (!at) return 'never';
-  if (everTested === false) return `never (counting from the first dev run ${at.slice(11, 16)} UTC)`;
+  // The time trigger counts from the oldest untested work, shown beside it (VM-771).
+  if (everTested === false) return 'never';
   return at;
 }
 
@@ -299,7 +300,8 @@ export const runCommands: Command[] = [
                 `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
                   `  review: ${i.review}/${i.alternation.test_review_threshold}` +
                   `  dev runs since test: ${i.dev_runs_since_test}/${i.alternation.test_every_runs ?? 'off'}` +
-                  `  last test: ${lastTest(i.last_test_at, i.ever_tested)} (max ${i.alternation.test_max_hours} h)`,
+                  `  last test: ${lastTest(i.last_test_at, i.ever_tested)}` +
+                  `  oldest untested: ${i.untested_since ?? 'none'} (max ${i.alternation.test_max_hours} h)`,
               ]
             : []),
           ...pauseLines(r.pause),

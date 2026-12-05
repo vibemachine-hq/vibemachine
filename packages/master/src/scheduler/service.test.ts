@@ -691,6 +691,39 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(new TaskService({ db: mdb, laneScope }).next(p.id, 'dev', { runId: run.id }).task?.id).toBe(sub.id);
   });
 
+  it('after an idle gap the first dev run makes no test due: the other streams start (VM-771)', async () => {
+    setGlobal({
+      cluster: { max_parallel_runs: 8 },
+      alternation: { test_every_runs: null, test_max_hours: 2, test_review_threshold: 99 },
+    });
+    // The last test ran 5 h ago; nothing since. The owner starts a main-stream dev run.
+    const test = mdb.repos.runs.create({
+      project_id: p.id,
+      mode: 'test',
+      node_id: mdb.repos.nodes.list()[0]!.id,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    mdb.repos.runs.update(test.id, {
+      status: 'succeeded',
+      started_at: new Date(now - 5 * HOUR).toISOString(),
+      ended_at: new Date(now - 4.5 * HOUR).toISOString(),
+    } as never);
+    const dev = await runs.start(p, { mode: 'dev' }, 'owner', { lane: null });
+    mdb.repos.runs.update(dev.id, { status: 'running', started_at: new Date(now).toISOString() } as never);
+    const s = laneScheduler();
+    const pass = await s.tick();
+    expect(pass.started.map((x) => x.mode)).toEqual(['dev', 'dev']);
+    const st = s.status().projects.find((x) => x.slug === 'lanes')!;
+    expect(st.streams!.map((x) => [x.stream, x.state])).toEqual([
+      ['A', 'running'],
+      ['B', 'running'],
+      ['main', 'running'],
+    ]);
+    expect(JSON.stringify(st)).not.toContain('a test is due');
+  });
+
   it('status shows each stream and why it waits; a lane refused for a node run limit raises an item (VM-184)', async () => {
     // A second node would take the lanes; only `small` (max_runs 1) is connected.
     connected.clear();

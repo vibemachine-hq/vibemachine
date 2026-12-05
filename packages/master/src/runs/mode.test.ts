@@ -16,6 +16,7 @@ const base: ModeInput = {
   review: 0,
   devRunsSinceTest: 0,
   lastTestAt: null,
+  untestedSince: null,
   now: NOW,
   alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5, review_gate: true },
 };
@@ -32,9 +33,26 @@ describe('chooseMode (SPEC §6.2)', () => {
     ['review below threshold', { test: true, review: 4 }, 'dev', /dev task/],
     ['every 2 dev runs', { devRunsSinceTest: 2, lastTestAt: hoursAgo(1) }, 'test', /2 dev runs since the last test/],
     ['1 dev run, recent test', { devRunsSinceTest: 1, lastTestAt: hoursAgo(1) }, 'dev', /dev task/],
-    ['max hours since the last test', { devRunsSinceTest: 1, lastTestAt: hoursAgo(5) }, 'test', /5 h since/],
+    [
+      'max hours since the oldest untested run ended',
+      { devRunsSinceTest: 1, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(5) },
+      'test',
+      /oldest untested run ended 5 h ago \(max 4 h\)/,
+    ],
+    // VM-771: the last test long ago, but the untested work is young.
+    [
+      'last test long ago, untested work young',
+      { devRunsSinceTest: 1, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(1) },
+      'dev',
+      /dev task/,
+    ],
     ['max hours but no dev run since', { lastTestAt: hoursAgo(50) }, 'dev', /dev task/],
-    ['never tested: hours since the first dev run', { devRunsSinceTest: 1, lastTestAt: hoursAgo(4) }, 'test', /4 h/],
+    [
+      'never tested: hours since the first dev run ended',
+      { devRunsSinceTest: 1, lastTestAt: hoursAgo(6), untestedSince: hoursAgo(4) },
+      'test',
+      /4 h/,
+    ],
     ['only test work', { dev: false, test: true, review: 1 }, 'test', /no dev task, tasks to verify/],
     ['no work at all', { dev: false }, null, /no work/],
     ['dev runs since test but no dev task', { dev: false, devRunsSinceTest: 3 }, 'test', /3 dev runs/],
@@ -45,7 +63,9 @@ describe('chooseMode (SPEC §6.2)', () => {
     expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 3 })).toBe('dev');
     expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 5 })).toBe('test');
     expect(at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(1), test: true, review: 1, dev: false })).toBe('test');
-    expect(at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(5), test: true, review: 1 })).toBe('test');
+    expect(
+      at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(5), untestedSince: hoursAgo(5), test: true, review: 1 }),
+    ).toBe('test');
   });
   it.each(cases)('%s', (_name, input, mode, reason) => {
     const c = chooseMode({ ...base, ...input });
@@ -100,12 +120,82 @@ describe('chooseMode (SPEC §6.2)', () => {
   });
 });
 
-describe('selectMode over tasks and runs', () => {
-  it('counts dev runs started since the last test run and finds actionable work per mode', () => {
+// VM-771: `test_max_hours` counts from the oldest untested work, not from the last test.
+describe('test due by time after an idle gap (VM-771)', () => {
+  const T = Date.parse('2026-12-05T10:00:00.000Z');
+  const at = (h: number) => new Date(T + h * 3_600_000).toISOString();
+  const alternation = { test_every_runs: null, test_max_hours: 2, test_review_threshold: 5, review_gate: true };
+  function setup() {
     const db = memoryDb();
     const project = db.repos.projects.create({ slug: 'p', name: 'P' });
     const node = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
-    const run = (mode: WorkMode, startedHoursAgo: number | null) => {
+    db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
+    const run = (mode: WorkMode, start: number, end: number | null = null) => {
+      const r = db.repos.runs.create({
+        project_id: project.id,
+        mode,
+        node_id: node.id,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never);
+      db.repos.runs.update(r.id, { started_at: at(start), ...(end !== null ? { ended_at: at(end) } : {}) } as never);
+      return r;
+    };
+    const tasks = new TaskService({ db });
+    const pick = (h: number) =>
+      selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, T + h * 3_600_000);
+    return { db, run, pick };
+  }
+
+  it('idle for 5 h, a dev run starts: no test while it runs; due 2 h after it ended', () => {
+    const { db, run, pick } = setup();
+    run('test', 0, 0.5);
+    const dev = run('dev', 5);
+    // Running: the other streams' dev runs may start (the choice stays dev).
+    expect(pick(5.1)).toMatchObject({ mode: 'dev', reason: 'dev task ready', inputs: { dev_runs_since_test: 0 } });
+    expect(pick(5.9).mode).toBe('dev');
+    db.repos.runs.update(dev.id, { ended_at: at(6) } as never);
+    expect(pick(6)).toMatchObject({ mode: 'dev', inputs: { dev_runs_since_test: 1, untested_since: at(6) } });
+    expect(pick(7.9).mode).toBe('dev');
+    expect(pick(8)).toMatchObject({ mode: 'test', reason: 'oldest untested run ended 2 h ago (max 2 h)' });
+  });
+
+  it('dev runs ending all the time since the test: due 2 h after the first ended, as before', () => {
+    const { run, pick } = setup();
+    run('test', 0, 0.5);
+    run('dev', 0.6, 1);
+    run('dev', 1.1, 2);
+    run('dev', 2.1, 2.9);
+    run('dev', 3); // running
+    expect(pick(2.9).mode).toBe('dev');
+    expect(pick(3)).toMatchObject({ mode: 'test', inputs: { dev_runs_since_test: 3, untested_since: at(1) } });
+  });
+
+  it('no dev run since the last test: never due by time', () => {
+    const { run, pick } = setup();
+    run('test', 0, 0.5);
+    expect(pick(50)).toMatchObject({ mode: 'dev', inputs: { dev_runs_since_test: 0, untested_since: null } });
+  });
+
+  it('the review threshold still makes it due earlier', () => {
+    const { db, run, pick } = setup();
+    run('test', 0, 0.5);
+    run('dev', 5, 6);
+    const project = db.repos.projects.list()[0]!;
+    for (const title of ['A', 'B', 'C', 'D', 'E']) {
+      db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
+    }
+    expect(pick(6.1)).toMatchObject({ mode: 'test', reason: '5 tasks in review (threshold 5)' });
+  });
+});
+
+describe('selectMode over tasks and runs', () => {
+  it('counts dev runs ended since the last test run started and finds actionable work per mode', () => {
+    const db = memoryDb();
+    const project = db.repos.projects.create({ slug: 'p', name: 'P' });
+    const node = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+    const run = (mode: WorkMode, startedHoursAgo: number | null, endedHoursAgo: number | null = null) => {
       const r = db.repos.runs.create({
         project_id: project.id,
         mode,
@@ -115,15 +205,28 @@ describe('selectMode over tasks and runs', () => {
         effort: 'low',
       } as never);
       if (startedHoursAgo !== null) db.repos.runs.update(r.id, { started_at: hoursAgo(startedHoursAgo) } as never);
+      if (endedHoursAgo !== null) db.repos.runs.update(r.id, { ended_at: hoursAgo(endedHoursAgo) } as never);
     };
-    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 0, lastTestAt: null, tested: false });
-    run('dev', 10);
-    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 1, lastTestAt: hoursAgo(10), tested: false });
+    const none = { devRunsSinceTest: 0, lastTestAt: null, untestedSince: null, tested: false };
+    expect(runCounters(db.repos, project.id)).toEqual(none);
+    run('dev', 10, 9);
+    expect(runCounters(db.repos, project.id)).toEqual({
+      devRunsSinceTest: 1,
+      lastTestAt: hoursAgo(10),
+      untestedSince: hoursAgo(9),
+      tested: false,
+    });
     run('test', 3);
     run('test', null); // queued, never started: not the last test
-    run('dev', 2);
+    run('dev', 2, 1);
+    run('dev', 1); // still running: nothing to test yet (VM-771)
     run('dev', null);
-    expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 1, lastTestAt: hoursAgo(3), tested: true });
+    expect(runCounters(db.repos, project.id)).toEqual({
+      devRunsSinceTest: 1,
+      lastTestAt: hoursAgo(3),
+      untestedSince: hoursAgo(1),
+      tested: true,
+    });
 
     const tasks = new TaskService({ db });
     const alternation = { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 2, review_gate: true };

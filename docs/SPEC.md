@@ -1381,11 +1381,13 @@ scheduler's reason then reads "the project is paused — pause point reached: <l
 controller has the `projects` group).
 `merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,
 VM-506) → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
-since task 532), or `test_max_hours` since
-last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →
-otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`). Task 47: counters come from the run
-history (dev runs started since the last test run, its start time); count/time-based tests need a dev run since the
-last test; a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
+since task 532), or `test_max_hours` after the oldest untested dev run ended, or ≥ `test_review_threshold` tasks in
+`review`, or no dev task available but review tasks exist → otherwise `dev`. Owner can force a mode once (`vibem run
+start --mode test`). Task 47: counters come from the run history; count/time-based tests need a dev run since the
+last test. VM-771: only dev runs that **ended** after the last test run started count (a running one has produced
+nothing to test), and the time trigger counts from the end of the oldest of them (`inputs.untested_since`), not from
+the last test — "untested work is never older than `test_max_hours`", so after an idle gap the first dev run does not
+make a test due at once and hold the other streams (reason `oldest untested run ended 2 h ago (max 2 h)`); a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
 reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.

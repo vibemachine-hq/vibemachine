@@ -2764,3 +2764,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   installed explicitly (`vibem git webhooks install`), not on every repo change, because the URL Gitea must reach is
   installation-specific. Gitea's `status` payload names no branch, so the branch is the watched one whose head is
   the commit; Gitea 1.22 never sends status webhooks (1.23+ does; the IT checks it with `VIBEM_TEST_GITEA_IMAGE`).
+- **2026-12-05 — `test_max_hours` counts from the oldest untested work (task VM-771).** The owner's "test every 2 h"
+  means untested work is never older than 2 h, not a test every 2 h of wall clock. The time trigger now counts from
+  the end of the oldest dev run that ended after the last test run started, and only ended dev runs count as work to
+  test (`devRunsSinceTest`, also for `test_every_runs`): a running dev run has produced nothing yet. Before, after an
+  idle gap longer than `test_max_hours` the first dev run that merely started made a test due at once, and with
+  `concurrent_test` off every other stream waited for that run and then for a test with one run to verify. A dev run
+  that started before the last test and ended after it now counts too (its work was not in the tested tree).
