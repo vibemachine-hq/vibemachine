@@ -1079,6 +1079,7 @@ export async function buildApp({
               app.log.warn({ err }, 'mirror push approval could not be created');
             }
           }),
+        health: new HealthItems({ repos: db.repos, events: bus, now }),
         log: (msg) => app.log.warn(msg),
       });
       const off = bus.subscribe((event) => mirrors.onEvent(event));

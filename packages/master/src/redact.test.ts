@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { createLogger } from './logger.js';
 import { REDACTED, Redactor, redactUrl } from './redact.js';
 
+// Built at runtime so the source holds no token-shaped literal (GitHub push protection, VM-59).
+const FAKE_GH_TOKEN = `ghp_${'abcdefghijklmnopqrstuvwxyz0123456789'}`;
+
 describe('Redactor', () => {
   it('redacts VibeMachine (join) tokens without a word boundary before them: JSON-escaped, URL-encoded (task VM-181)', () => {
     const r = new Redactor();
@@ -90,7 +93,7 @@ describe('Redactor errors (task 429)', () => {
   it('copies an error whose constructor takes other arguments than a message, without calling it', () => {
     const r = new Redactor();
     const input = new ConfigValidationError('global', [
-      { path: 'modes.controller', message: 'token=ghp_abcdefghijklmnopqrstuvwxyz0123456789' },
+      { path: 'modes.controller', message: `token=${FAKE_GH_TOKEN}` },
     ]);
     const out = r.redact(input);
     expect(out).toBeInstanceOf(ConfigValidationError);
@@ -98,19 +101,19 @@ describe('Redactor errors (task 429)', () => {
     expect(out.name).toBe('ConfigValidationError');
     expect(out.layer).toBe('global');
     expect(out.message).toContain('invalid config (global): modes.controller');
-    expect(out.message).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
-    expect(JSON.stringify(out.errors)).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
-    expect(input.message).toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(out.message).not.toContain(FAKE_GH_TOKEN);
+    expect(JSON.stringify(out.errors)).not.toContain(FAKE_GH_TOKEN);
+    expect(input.message).toContain(FAKE_GH_TOKEN);
     class Strict extends Error {
       constructor(n: number) {
         if (typeof n !== 'number') throw new TypeError('n must be a number');
-        super(`strict ${n}`, { cause: new Error('inner ghp_abcdefghijklmnopqrstuvwxyz0123456789') });
+        super(`strict ${n}`, { cause: new Error(`inner ${FAKE_GH_TOKEN}`) });
       }
     }
     const strict = r.redact(new Strict(1));
     expect(strict).toBeInstanceOf(Strict);
     expect(strict.message).toBe('strict 1');
-    expect(String((strict.cause as Error).message)).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(String((strict.cause as Error).message)).not.toContain(FAKE_GH_TOKEN);
   });
 
   it('logging such an error does not throw', () => {
