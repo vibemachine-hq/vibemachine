@@ -13,6 +13,7 @@ import { actorLabel, clock, dayLabel, fullTime, readableSummary } from '../ui/fo
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
+import { HeldItems, useLiveList } from '../ui/liveList.js';
 
 // ── Pure helpers (unit tested) ───────────────────────────────────────────────
 
@@ -261,10 +262,13 @@ export function ActivityRow({
   ev,
   project,
   showProject = true,
+  fresh = false,
 }: {
   ev: ActivityEvent;
   project?: ProjectRef | undefined;
   showProject?: boolean;
+  /** Arrived live: fades in (VM-691). */
+  fresh?: boolean;
 }) {
   const tone = activityTone(ev);
   const danger = isDanger(ev);
@@ -274,7 +278,7 @@ export function ActivityRow({
   return (
     <li
       {...(link ? rowProps() : {})}
-      className={`${link ? ROW : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @5xl:flex-row @5xl:items-center @5xl:gap-3`}
+      className={`${link ? ROW : ''} ${fresh ? 'vm-fade-in' : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @5xl:flex-row @5xl:items-center @5xl:gap-3`}
       data-type={ev.type}
       data-danger={danger ? 'true' : undefined}
     >
@@ -350,10 +354,16 @@ export function ActivityFeed({
   const filter: ActivityFilter = { projectId, types, actor, since, limit: limit ?? (compact ? 8 : 100) };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
+  // An event arriving while the pointer is over the feed waits behind "n new" and fades in (VM-691).
+  const live = useLiveList(
+    q.data?.pages.flatMap((p) => p.items),
+    (ev) => ev.id,
+    JSON.stringify([projectId, types, actor, since, limit, compact]),
+  );
 
   if (q.isPending) return <Note>Loading activity…</Note>;
   if (q.isError) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
-  const events = q.data.pages.flatMap((p) => p.items);
+  const events = live.items;
   if (events.length === 0) {
     return compact ? (
       <Note>No activity yet.</Note>
@@ -374,7 +384,8 @@ export function ActivityFeed({
     );
   }
   return (
-    <div className="min-w-0">
+    <div className="relative min-w-0" {...live.hoverProps}>
+      <HeldItems count={live.held} onShow={live.release} />
       {groupByDay(events).map((g) => (
         <section key={g.day} aria-label={g.day} className="min-w-0">
           <h3 className="border-b border-bd bg-s2 px-4 py-1 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
@@ -387,6 +398,7 @@ export function ActivityFeed({
                 ev={ev}
                 project={ev.project_id ? projects.get(ev.project_id) : undefined}
                 showProject={!projectId}
+                fresh={live.fresh(ev.id)}
               />
             ))}
           </ul>

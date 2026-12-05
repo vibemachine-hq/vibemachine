@@ -34,6 +34,7 @@ import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } f
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composer.js';
+import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button } from './controls.js';
@@ -590,7 +591,13 @@ export function InboxPage() {
   const hasMore = list.data?.more ?? false;
   const urgent = loaded.filter((i) => i.urgency === 'urgent').length;
   const blocking = loaded.filter((i) => i.blocking).length;
-  const items = loaded.filter((i) => matchesFocus(i, focus));
+  // New items wait while the pointer is over the list and fade in (VM-691).
+  const live = useLiveList(
+    list.data ? loaded.filter((i) => matchesFocus(i, focus)) : undefined,
+    (i) => i.id,
+    `${listAt}|${focus ?? ''}`,
+  );
+  const items = live.items;
   const filtered = type !== null || project !== null || focus !== null;
   const advanced =
     view !== 'open' || (type !== null && type !== 'approval' && type !== 'assumption') || project !== null;
@@ -752,8 +759,10 @@ export function InboxPage() {
         <div className="grid min-w-0 grid-cols-[440px_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-[360px_minmax(0,1fr)] max-md:grid-cols-1">
           <section
             aria-label="Inbox items"
-            className={`flex min-w-0 flex-col gap-2 ${selectedId ? 'max-md:hidden' : ''}`}
+            className={`relative flex min-w-0 flex-col gap-2 ${selectedId ? 'max-md:hidden' : ''}`}
+            {...live.hoverProps}
           >
+            <HeldItems count={live.held} onShow={live.release} />
             {items.length === 0 ? (
               <Card>
                 <Note>{`Nothing here${filtered ? ' with these filters' : ''}.`}</Note>
@@ -768,6 +777,7 @@ export function InboxPage() {
                   onSelect={() => set('item', item.id)}
                   mutations={mutations}
                   similar={similarOpen(loaded, item)}
+                  fresh={live.fresh(item.id)}
                 />
               ))
             )}
@@ -862,6 +872,7 @@ function InboxCard({
   onSelect,
   mutations,
   similar = [],
+  fresh = false,
 }: {
   item: InboxItem;
   selected: boolean;
@@ -870,6 +881,8 @@ function InboxCard({
   mutations: Mutations;
   /** Open health items of the same check family (task VM-447). */
   similar?: InboxItem[];
+  /** Arrived live: fades in (VM-691). */
+  fresh?: boolean;
 }) {
   const quick = showsQuickOptions(item);
   const pending = mutations.answer.isPending && mutations.answer.variables?.id === item.id;
@@ -878,7 +891,7 @@ function InboxCard({
   return (
     <article
       {...rowProps()}
-      className={`${ROW} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
+      className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
         selected ? 'border-tx3 bg-s2' : 'border-bd'
       }`}
       style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}

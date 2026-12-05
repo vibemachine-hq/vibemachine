@@ -3132,6 +3132,52 @@ test('native checkboxes and radios use the accent colour, not the browser blue (
   }
 });
 
+test('live inbox items wait while the pointer is over the list, then fade in (VM-691)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'touch has no hover: new items come in at once');
+  const w = watch(page);
+  await page.goto(`${base()}/inbox`);
+  await settle(page);
+  const list = page.getByRole('region', { name: 'Inbox items' });
+  const cards = list.locator('article');
+  const target = cards.nth(2);
+  const title = await target.locator('button').first().innerText();
+  await target.hover();
+  const before = (await target.boundingBox())!;
+  const ids: string[] = [];
+  try {
+    for (const n of [1, 2]) {
+      const res = await page.request.post(`${base()}/api/v1/inbox`, {
+        data: { type: 'question', title: `Live item ${n} (VM-691)`, context: 'arrives over WS', options: [] },
+      });
+      expect(res.ok()).toBe(true);
+      ids.push(((await res.json()) as { id: string }).id);
+    }
+    // Held behind the button; the row under the pointer has not moved.
+    const more = list.getByRole('button', { name: '2 new' });
+    await expect(more).toBeVisible();
+    await expect(list.getByText('Live item 1 (VM-691)')).toHaveCount(0);
+    expect((await cards.nth(2).locator('button').first().innerText()) === title).toBe(true);
+    expect(Math.abs((await cards.nth(2).boundingBox())!.y - before.y)).toBeLessThan(1); // the button floats
+    await check(page, w, info, 'vm691-inbox-held');
+    // The button shows them, fading in.
+    await more.click();
+    const fresh = list.locator('article.vm-fade-in');
+    await expect(fresh).toHaveCount(2);
+    await expect(fresh.first()).toContainText('Live item');
+    await expect(more).toHaveCount(0);
+    // Not hovered: the next one comes in at once.
+    await page.mouse.move(5, 5);
+    const res = await page.request.post(`${base()}/api/v1/inbox`, {
+      data: { type: 'question', title: 'Live item 3 (VM-691)', context: 'arrives over WS', options: [] },
+    });
+    ids.push(((await res.json()) as { id: string }).id);
+    await expect(list.getByText('Live item 3 (VM-691)')).toBeVisible();
+    await expect(list.getByRole('button', { name: /\d+ new$/ })).toHaveCount(0);
+  } finally {
+    for (const id of ids) await page.request.post(`${base()}/api/v1/inbox/${id}/resolve`);
+  }
+});
+
 test('composer hint matches what Enter does on the device (VM-403)', async ({ page }, info) => {
   const w = watch(page);
   const phone = info.project.name === 'phone';

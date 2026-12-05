@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
+import { HeldItems, useLiveList } from '../../ui/liveList.js';
 import { Card, EmptyState, ModePill, Note, Pill, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
@@ -106,7 +107,13 @@ export function RunsPage({ project }: { project: Project }) {
     else next.set(key, value);
     setParams(next, { replace: true });
   };
-  const runs = q.data?.pages.flatMap((p) => p.items) ?? [];
+  // A run starting while the pointer is over the list waits behind "n new" and fades in (VM-691).
+  const live = useLiveList(
+    q.data?.pages.flatMap((p) => p.items),
+    (r) => r.id,
+    `${filter.group}|${filter.mode ?? ''}`,
+  );
+  const runs = live.items;
   const retries = oomRetries(runs);
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   const filtered = filter.group !== 'all' || filter.mode !== null;
@@ -185,7 +192,8 @@ export function RunsPage({ project }: { project: Project }) {
           )}
         </EmptyState>
       ) : (
-        <>
+        <div className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
+          <HeldItems count={live.held} onShow={live.release} noun={live.held === 1 ? 'new run' : 'new runs'} />
           <Card className="max-md:hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px]">
@@ -213,6 +221,7 @@ export function RunsPage({ project }: { project: Project }) {
                       names={names}
                       retry={retries.get(r.id)}
                       lane={laneOf(r)}
+                      fresh={live.fresh(r.id)}
                     />
                   ))}
                 </tbody>
@@ -228,6 +237,7 @@ export function RunsPage({ project }: { project: Project }) {
                 names={names}
                 retry={retries.get(r.id)}
                 lane={laneOf(r)}
+                fresh={live.fresh(r.id)}
               />
             ))}
           </ul>
@@ -238,7 +248,7 @@ export function RunsPage({ project }: { project: Project }) {
               </Button>
             </div>
           ) : null}
-        </>
+        </div>
       )}
     </div>
   );
@@ -250,17 +260,20 @@ function RunRow({
   names,
   retry,
   lane,
+  fresh = false,
 }: {
   run: Run;
   href: string;
   names: RunNames;
   retry?: Run | undefined;
   lane?: LaneView | undefined;
+  /** Arrived live: fades in (VM-691). */
+  fresh?: boolean;
 }) {
   const [why, setWhy] = useState(false);
   return (
     <>
-      <tr {...rowProps()} className={ROW}>
+      <tr {...rowProps()} className={`${ROW} ${fresh ? 'vm-fade-in' : ''}`} data-run-id={run.id}>
         <td className="px-4 py-2">
           <RowLink to={href} className="flex items-center gap-2 hover:underline" title={run.id}>
             <ModePill mode={run.mode} />
@@ -380,16 +393,19 @@ function RunCard({
   names,
   retry,
   lane,
+  fresh = false,
 }: {
   run: Run;
   href: string;
   names: RunNames;
   retry?: Run | undefined;
   lane?: LaneView | undefined;
+  /** Arrived live: fades in (VM-691). */
+  fresh?: boolean;
 }) {
   const dur = runDuration(run);
   return (
-    <li className="overflow-hidden rounded-lg border border-bd bg-s1">
+    <li className={`overflow-hidden rounded-lg border border-bd bg-s1 ${fresh ? 'vm-fade-in' : ''}`}>
       <Link to={href} className="flex flex-col gap-1.5 px-3 py-2.5 hover:bg-s2">
         <span className="flex flex-wrap items-center gap-2">
           <ModePill mode={run.mode} />

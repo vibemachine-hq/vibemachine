@@ -214,3 +214,19 @@ body {
 .vm-flash {
   animation: vm-flash 2.4s ease-out;
 }
+
+/* A row that arrived live (VM-691, ui/liveList.tsx): fades in instead of popping in. */
+@keyframes vm-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.vm-fade-in {
+  animation: vm-fade-in 0.4s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vm-fade-in {
+    animation: none;
+  }
+}
