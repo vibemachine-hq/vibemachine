@@ -1604,7 +1604,7 @@ function runLines(n: Node): string[] | undefined {
 }
 
 /** `1234 of 10240 MB (12%), host 35% free · not accepting runs (disk pressure)`. */
-function diskLine(n: Node): string | undefined {
+export function diskLine(n: Pick<Node, 'effective_resources'>): string | undefined {
   const d = n.effective_resources.disk;
   if (d.used_mb === null && d.host_free_pct === null) return undefined;
   const parts = [
