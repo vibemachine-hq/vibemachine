@@ -10,6 +10,10 @@ import {
   type DeleteMergedBranchResult,
   type MergeBranchInput,
   type MergeBranchResult,
+  type OpenPullRequestInput,
+  type ProviderComment,
+  type ProviderIssue,
+  type PullRequestInfo,
   type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,
@@ -49,6 +53,14 @@ export class FakeGitProvider implements GitProvider {
   readonly files = new Map<string, Map<string, string>>();
   /** Calls in order, for assertions (`createRepo:<name>` …). */
   readonly calls: string[] = [];
+  /** Pull requests by repo name (task VM-21); `pullRequests` capability is off by default — tests turn it on. */
+  readonly pulls = new Map<string, (PullRequestInfo & { body: string })[]>();
+  /** Comments by `repo#number` (pull requests and issues share numbers, as in Gitea). */
+  readonly comments = new Map<string, ProviderComment[]>();
+  readonly issues = new Map<string, ProviderIssue[]>();
+  /** `commentIssue` calls. */
+  readonly posted: { repo: string; number: number; body: string; close: boolean }[] = [];
+  private numbers = 0;
   /** When set, the next calls fail with this error. */
   failWith: GitProviderError | undefined;
   private seq = 0;
@@ -187,6 +199,89 @@ export class FakeGitProvider implements GitProvider {
     return outcome;
   }
 
+  async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {
+    this.guard(`openPullRequest:${input.repo}:${input.head}->${input.base}`);
+    if (!this.repos.has(input.repo)) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
+    const list = this.pulls.get(input.repo) ?? [];
+    const open = list.find((p) => p.state === 'open' && p.head === input.head && p.base === input.base);
+    if (open) {
+      Object.assign(open, { title: input.title, body: input.body });
+      return pullInfo(open);
+    }
+    const number = ++this.numbers;
+    const pr = {
+      number,
+      url: `https://git.example.com/${this.owner}/${input.repo}/pulls/${number}`,
+      title: input.title,
+      state: 'open' as const,
+      head: input.head,
+      base: input.base,
+      mergeSha: null,
+      body: input.body,
+    };
+    this.pulls.set(input.repo, [...list, pr]);
+    return pullInfo(pr);
+  }
+
+  async getPullRequest(repo: string, number: number): Promise<PullRequestInfo | null> {
+    this.guard(`getPullRequest:${repo}#${number}`);
+    const pr = this.pulls.get(repo)?.find((p) => p.number === number);
+    return pr ? pullInfo(pr) : null;
+  }
+
+  async listComments(repo: string, number: number): Promise<ProviderComment[]> {
+    this.guard(`listComments:${repo}#${number}`);
+    return [...(this.comments.get(`${repo}#${number}`) ?? [])];
+  }
+
+  async listIssues(repo: string): Promise<ProviderIssue[]> {
+    this.guard(`listIssues:${repo}`);
+    return [...(this.issues.get(repo) ?? [])];
+  }
+
+  async commentIssue(repo: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
+    this.guard(`commentIssue:${repo}#${number}`);
+    this.posted.push({ repo, number, body, close: opts.close === true });
+    if (!opts.close) return;
+    const pr = this.pulls.get(repo)?.find((p) => p.number === number);
+    if (pr && pr.state === 'open') pr.state = 'closed';
+    const issue = this.issues.get(repo)?.find((i) => i.number === number);
+    if (issue) issue.state = 'closed';
+  }
+
+  /** Test helper: a new issue (numbers shared with pull requests). */
+  addIssue(repo: string, input: Partial<ProviderIssue> & { title: string }): ProviderIssue {
+    const number = ++this.numbers;
+    const issue: ProviderIssue = {
+      number,
+      body: '',
+      state: 'open',
+      labels: [],
+      url: `https://git.example.com/${this.owner}/${repo}/issues/${number}`,
+      author: 'alice',
+      updatedAt: new Date(0).toISOString(),
+      ...input,
+    };
+    this.issues.set(repo, [...(this.issues.get(repo) ?? []), issue]);
+    return issue;
+  }
+
+  /** Test helper: a comment or review on a pull request or issue. */
+  addComment(repo: string, number: number, input: Partial<ProviderComment> & { body: string }): ProviderComment {
+    const comment: ProviderComment = {
+      id: ++this.seq,
+      kind: 'comment',
+      author: 'owner',
+      path: null,
+      state: null,
+      url: null,
+      createdAt: new Date(this.seq * 1000).toISOString(),
+      ...input,
+    };
+    this.comments.set(`${repo}#${number}`, [...(this.comments.get(`${repo}#${number}`) ?? []), comment]);
+    return comment;
+  }
+
   async revokePrincipal(principal: string): Promise<boolean> {
     this.guard(`revokePrincipal:${principal}`);
     return this.principals.delete(machineUsername(principal));
@@ -196,4 +291,16 @@ export class FakeGitProvider implements GitProvider {
     this.calls.push(call);
     if (this.failWith) throw this.failWith;
   }
+}
+
+function pullInfo(p: PullRequestInfo & { body?: string }): PullRequestInfo {
+  return {
+    number: p.number,
+    url: p.url,
+    title: p.title,
+    state: p.state,
+    head: p.head,
+    base: p.base,
+    mergeSha: p.mergeSha,
+  };
 }

@@ -1900,6 +1900,26 @@ export class TaskService {
   }
 
   /**
+   * Integration `pull_request` (SPEC §17.13, task VM-21): a task the run finished waits for the pull request carrying
+   * its work (`waiting_on` = the pull request URL) instead of a test run, which would test `merge_to` without it; the
+   * merged pull request completes it, a closed one sends it back. Only from in_progress/review/verified.
+   */
+  waitPullRequest(task: Task, url: string, who: TaskActor): Task {
+    if (!['in_progress', 'review', 'verified'].includes(task.status) || task.waiting_on === url) return task;
+    return this.atomic(() => {
+      const from = task.status;
+      const updated = this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: url }) ?? task;
+      this.publish('task.updated', updated, who, `${task.key}: ${from} → waiting (pull request ${url})`, {
+        action: 'wait_pull_request',
+        from,
+        to: 'waiting',
+        waiting_on: url,
+      });
+      return updated;
+    });
+  }
+
+  /**
    * The owner answered a task's `owner_task` item (task VM-113): Done → done (the owner checked it), Failed → back to
    * ready through `reject` with the owner's note (attempts + 1). Only a task still waiting on that item moves.
    */

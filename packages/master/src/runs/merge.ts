@@ -6,7 +6,16 @@
  * agent-editable `merge-rules` prompt. Merges of one project run one after another. Once `merge_to` contains a
  * conflicting branch (the merge run merged it), the branch is deleted on the provider too (task 300).
  */
-import type { GitProvider, JsonObject, MergeBranchInput, MergeBranchResult, Repo, Run, Task } from '@vibem/shared';
+import type {
+  GitProvider,
+  JsonObject,
+  MergeBranchInput,
+  MergeBranchResult,
+  PullRequestInfo,
+  Repo,
+  Run,
+  Task,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -32,6 +41,8 @@ const MERGE_TASK_TITLE = /^Merge (\S+) into (\S+) \(([^()]+)\)$/;
 const CLEANUP_WINDOW_MS = 14 * 24 * 3600_000;
 
 const SYSTEM = { kind: 'controller', actor: 'system' } as const;
+/** Marks comments VibeMachine writes on the git provider, so the sync never reads them back as review comments. */
+export const VIBEM_MARK = '<!-- vibemachine -->\n';
 /** Runs that still hold their tasks (a merge task they hold is theirs to finish). */
 const ACTIVE_RUN_STATUSES = ['queued', 'starting', 'running', 'idle'] as const;
 
@@ -42,19 +53,27 @@ export interface RepoMerge {
   repo: string;
   branch: string;
   base: string;
-  result: MergeBranchResult | { status: 'error'; message: string };
+  result:
+    | MergeBranchResult
+    | { status: 'error'; message: string }
+    /** Integration `pull_request` (task VM-21): the branch went to a pull request. */
+    | { status: 'pr_opened'; number: number; url: string; link: string };
   /** The merge task a conflict created (or the open one for this branch). */
   task?: string;
 }
 
 export interface MergeServiceOptions {
-  repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'>;
+  repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'> &
+    Partial<Pick<Repositories, 'gitLinks' | 'artifacts' | 'memory'>>;
   /** The run's system log (task VM-54): one `merge` entry per repo. */
   runLog?: Pick<RunLogService, 'record'>;
-  git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'>;
+  git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'> &
+    Partial<Pick<GitProvider, 'openPullRequest' | 'commentIssue'>>;
   /** Providers per project (task 411); preferred over `git`. */
   gitFor?: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'create'> & Partial<Pick<TaskService, 'act'>>;
+  tasks: Pick<TaskService, 'create'> & Partial<Pick<TaskService, 'act' | 'waitPullRequest'>>;
+  /** Base URL of the web UI (`notifications.ui_url`) for links in pull request bodies (task VM-21). */
+  uiUrl?: () => string | null;
   prompts?: Pick<PromptService, 'list' | 'put'>;
   events?: EventBus;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -138,7 +157,8 @@ export class MergeService {
     if (!MERGED_OUTCOMES.has(run.status)) return [];
     const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
     const nodeMerge = this.opts.nodeMerge;
-    if (!mergeBranch && !nodeMerge) return [];
+    const pulls = git.capabilities.pullRequests && git.openPullRequest ? true : false;
+    if (!mergeBranch && !nodeMerge && !pulls) return [];
     const fresh = (repos.runs.get(run.id) as Run | undefined) ?? run;
     const project = repos.projects.get(run.project_id);
     if (!project) return [];
@@ -152,8 +172,16 @@ export class MergeService {
       const generic = Boolean(repo.credential) || isSshRemote(repo.remote);
       // A provider merge runs with the master's admin identity: only on repos the project may reach (task 414).
       const remote = generic || !repo.provider_access ? null : remoteName(repo);
-      if (generic ? !nodeMerge : !remote || !mergeBranch) continue;
+      const pr = repo.integration === 'pull_request' && pulls && !this.terminals.has(run.id);
+      if (generic ? !nodeMerge : !remote || (!mergeBranch && !pr)) continue;
       const keys = fresh.task_ids.map((id) => repos.tasks.get(id)?.key).filter(Boolean);
+      // Integration `pull_request` (SPEC §17.13, task VM-21): a pull request for the owner instead of a merge.
+      if (pr && remote) {
+        const merge = await this.openPullRequest(git, fresh, repo, remote, branch);
+        this.publish(fresh, merge);
+        out.push(merge);
+        continue;
+      }
       const title = `Merge ${branch} into ${repo.merge_to}${keys.length ? ` (${keys.join(', ')})` : ''}`;
       let result: RepoMerge['result'];
       try {
@@ -355,6 +383,149 @@ export class MergeService {
     }
   }
 
+  /**
+   * Opens (or refreshes) the pull request of a run branch (task VM-21): body with the run's summary, its tasks with
+   * their handoffs (how it was verified, test results) and links to its artifacts; the link is recorded for the sync
+   * (comments → task notes, merged → tasks done). An open pull request of the same tasks in this repo from an earlier
+   * run is superseded (closed with a comment). The run's finished tasks wait for the pull request.
+   */
+  private async openPullRequest(
+    git: Pick<GitProvider, 'openPullRequest' | 'commentIssue'>,
+    run: Run,
+    repo: Repo,
+    remote: string,
+    branch: string,
+  ): Promise<RepoMerge> {
+    const { repos } = this.opts;
+    const tasks = run.task_ids.map((id) => repos.tasks.get(id)).filter((t): t is Task => Boolean(t));
+    const keys = tasks.map((t) => t.key);
+    const title = tasks.length
+      ? tasks.length === 1
+        ? `${tasks[0]!.key}: ${tasks[0]!.title}`
+        : `${keys.join(', ')}: ${tasks[0]!.title} (+${tasks.length - 1})`
+      : `${run.mode} run ${run.id}`;
+    const base: Pick<RepoMerge, 'repo' | 'branch' | 'base'> = { repo: repo.name, branch, base: repo.merge_to };
+    let pr: PullRequestInfo;
+    try {
+      pr = await git.openPullRequest!({
+        repo: remote,
+        head: branch,
+        base: repo.merge_to,
+        title: title.slice(0, 250),
+        body: this.pullRequestBody(run, repo, tasks),
+      });
+    } catch (err) {
+      return { ...base, result: { status: 'error', message: err instanceof Error ? err.message : String(err) } };
+    }
+    const links = repos.gitLinks;
+    let linkId = '';
+    if (links) {
+      const existing = links.find(repo.id, 'pull_request', pr.number);
+      const link = existing
+        ? (links.update(existing.id, { url: pr.url, title: pr.title, run_id: run.id, task_ids: run.task_ids }) ??
+          existing)
+        : links.create({
+            project_id: run.project_id,
+            repo_id: repo.id,
+            kind: 'pull_request',
+            number: pr.number,
+            url: pr.url,
+            title: pr.title,
+            run_id: run.id,
+            task_ids: run.task_ids,
+            head: branch,
+            base: repo.merge_to,
+          });
+      linkId = link.id;
+      await this.supersede(git, repo, remote, link.id, pr, run.task_ids);
+    }
+    for (const t of tasks) {
+      try {
+        const fresh = repos.tasks.get(t.id) ?? t;
+        this.opts.tasks.waitPullRequest?.(fresh, pr.url, SYSTEM);
+      } catch (err) {
+        this.opts.log?.('task wait for pull request failed', {
+          run_id: run.id,
+          task: t.key,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return { ...base, result: { status: 'pr_opened', number: pr.number, url: pr.url, link: linkId } };
+  }
+
+  /** Closes the open pull requests of the same tasks in this repo from earlier runs (a newer run reworked them). */
+  private async supersede(
+    git: Pick<GitProvider, 'commentIssue'>,
+    repo: Repo,
+    remote: string,
+    keep: string,
+    pr: PullRequestInfo,
+    taskIds: readonly string[],
+  ): Promise<void> {
+    const links = this.opts.repos.gitLinks;
+    if (!links || !taskIds.length) return;
+    for (const old of links.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
+      if (old.id === keep || !old.task_ids.some((id) => taskIds.includes(id))) continue;
+      try {
+        await git.commentIssue?.(remote, old.number, `${VIBEM_MARK}Superseded by #${pr.number} (${pr.url}).`, {
+          close: true,
+        });
+        links.update(old.id, { state: 'closed' });
+      } catch (err) {
+        this.opts.log?.('closing a superseded pull request failed', {
+          repo: repo.name,
+          number: old.number,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  private pullRequestBody(run: Run, repo: Repo, tasks: readonly Task[]): string {
+    const { repos } = this.opts;
+    const ui = this.opts.uiUrl?.()?.replace(/\/+$/, '') ?? null;
+    const project = repos.projects.get(run.project_id);
+    const parts: string[] = [];
+    const runRef = ui && project ? `[${run.id}](${ui}/projects/${project.slug}/runs/${run.id})` : run.id;
+    parts.push(`Opened by VibeMachine for ${run.mode} run ${runRef} (repo \`${repo.name}\`).`);
+    const summary = repos.memory
+      ?.list(run.project_id, { kind: 'run_summary', current_only: true })
+      .find((m) => m.tags.includes(`run:${run.id.toLowerCase()}`));
+    if (summary?.body.trim()) parts.push(`## Summary\n${clip(summary.body.trim(), 6000)}`);
+    if (tasks.length) {
+      parts.push(
+        '## Tasks\n' +
+          tasks
+            .map((t) => {
+              const head = `### ${t.key} — ${t.title}`;
+              const acc = t.acceptance.length
+                ? `\n**Acceptance**\n${t.acceptance.map((a) => `- ${a}`).join('\n')}`
+                : '';
+              const hand = t.handoff?.trim()
+                ? `\n**Handoff (verification, test results)**\n${clip(t.handoff.trim(), 4000)}`
+                : '';
+              return head + acc + hand;
+            })
+            .join('\n\n'),
+      );
+    }
+    const artifacts = (repos.artifacts?.list({ run_id: run.id }) ?? []).slice(0, 30);
+    if (artifacts.length) {
+      parts.push(
+        '## Artifacts\n' +
+          artifacts
+            .map((a) => `- ${ui ? `[${a.name}](${ui}/api/v1/artifacts/${a.id}/content)` : a.name} (${a.kind})`)
+            .join('\n'),
+      );
+    }
+    parts.push(
+      '---\nReview comments come back to the tasks as notes; merging this pull request completes them. ' +
+        'Request changes to send the tasks back to a dev run.',
+    );
+    return clip(parts.join('\n\n'), 60_000);
+  }
+
   /** Seeds the agent-editable `merge-rules` prompt of a project on its first conflict. */
   private ensureRules(projectId: string): void {
     const prompts = this.opts.prompts;
@@ -370,13 +541,15 @@ export class MergeService {
   private publish(run: Run, m: RepoMerge): void {
     const r = m.result;
     const what =
-      r.status === 'fast_forward' || r.status === 'merged'
-        ? `merged into ${m.base}${r.status === 'fast_forward' ? ' (fast-forward)' : ''}`
-        : r.status === 'up_to_date'
-          ? `already in ${m.base}`
-          : r.status === 'conflict'
-            ? `conflicts with ${m.base}: merge task ${m.task}`
-            : `could not be merged into ${m.base}: ${'message' in r ? r.message : r.status}`;
+      r.status === 'pr_opened'
+        ? `pull request #${r.number} opened into ${m.base}: ${r.url}`
+        : r.status === 'fast_forward' || r.status === 'merged'
+          ? `merged into ${m.base}${r.status === 'fast_forward' ? ' (fast-forward)' : ''}`
+          : r.status === 'up_to_date'
+            ? `already in ${m.base}`
+            : r.status === 'conflict'
+              ? `conflicts with ${m.base}: merge task ${m.task}`
+              : `could not be merged into ${m.base}: ${'message' in r ? r.message : r.status}`;
     if (r.status === 'error' || r.status === 'missing') this.opts.log?.('run merge failed', { run_id: run.id, ...m });
     if (!this.terminals.has(run.id)) {
       this.opts.runLog?.record(run.id, {
@@ -387,11 +560,13 @@ export class MergeService {
     }
     this.opts.events?.publish({
       type:
-        r.status === 'conflict'
-          ? 'run.merge_conflict'
-          : r.status === 'error' || r.status === 'missing'
-            ? 'run.merge_failed'
-            : 'run.merged',
+        r.status === 'pr_opened'
+          ? 'run.pr_opened'
+          : r.status === 'conflict'
+            ? 'run.merge_conflict'
+            : r.status === 'error' || r.status === 'missing'
+              ? 'run.merge_failed'
+              : 'run.merged',
       actor: 'system',
       project_id: run.project_id,
       ...(this.terminals.has(run.id) ? {} : { run_id: run.id }),
@@ -419,4 +594,8 @@ function remoteName(repo: Repo): string | null {
 /** `ssh://…`, `git+ssh://…` or scp-like `user@host:path`. */
 function isSshRemote(remote: string): boolean {
   return /^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(remote) || /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^:\s]+$/.test(remote);
+}
+
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}\n…`;
 }

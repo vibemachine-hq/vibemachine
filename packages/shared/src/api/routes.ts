@@ -234,6 +234,8 @@ import {
   GitProviderPatch,
   GitRemoteTest,
   GitRemoteTestResult,
+  GitLink,
+  GitSyncReport,
   KnownHost,
   Repo,
   RepoCreate,
@@ -760,6 +762,28 @@ export const routes = defineRoutes({
     params: RepoParams,
     query: z.object({ delete_secret: QueryFlag.optional() }),
     response: OkResponse.extend(UnusedSecrets.shape),
+  },
+
+  listGitLinks: {
+    method: 'GET',
+    path: '/projects/:id/git-links',
+    summary:
+      'Pull requests VibeMachine opened (integration pull_request) and issues it synced into tasks (SPEC §17.13, task VM-21), newest first',
+    tags: ['repos'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: listQuery({ kind: 'enum', state: 'enum', repo_id: 'string', run_id: 'string' }),
+    response: listOf(GitLink),
+  },
+  syncGitLinks: {
+    method: 'POST',
+    path: '/projects/:id/git/sync',
+    summary:
+      'Sync pull requests and issues with the git provider now (comments → task notes, merged → tasks done, new issues → tasks; task VM-21)',
+    tags: ['repos'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: GitSyncReport,
   },
 
   pushRepoMirror: {

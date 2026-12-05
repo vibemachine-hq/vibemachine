@@ -11,6 +11,10 @@ import {
   type DeleteMergedBranchResult,
   type MergeBranchInput,
   type MergeBranchResult,
+  type OpenPullRequestInput,
+  type ProviderComment,
+  type ProviderIssue,
+  type PullRequestInfo,
   type ProtectBranchesInput,
   type RemoteRepo,
   type RepoAccess,
@@ -89,7 +93,7 @@ export class GiteaProvider implements GitProvider {
   readonly capabilities = {
     repos: true,
     scopedTokens: true,
-    pullRequests: false,
+    pullRequests: true,
     branchProtection: true,
     merge: true,
   };
@@ -348,6 +352,107 @@ export class GiteaProvider implements GitProvider {
       throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
     }
     return this.mergePull(repo, created.body!.number!, input);
+  }
+
+  /** Opens a pull request (task VM-21), or updates the body of the open one for the same branches. */
+  async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {
+    const repo = await this.repoPath(input.repo);
+    const created = await this.request<GiteaPull & { message?: string }>('POST', `${repo}/pulls`, {
+      body: { head: input.head, base: input.base, title: input.title, body: input.body },
+      allow: [409, 422],
+    });
+    if (created.status < 300) return toPull(created.body!);
+    const open = await this.findOpenPull(repo, input.head, input.base);
+    if (open === undefined) {
+      throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
+    }
+    const updated = await this.request<GiteaPull>('PATCH', `${repo}/pulls/${open}`, {
+      body: { title: input.title, body: input.body },
+    });
+    return toPull(updated.body!);
+  }
+
+  async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<GiteaPull>('GET', `${repo}/pulls/${number}`, { allow: [404] });
+    return r.status === 404 || !r.body ? null : toPull(r.body);
+  }
+
+  /**
+   * Conversation comments (`/issues/{n}/comments`) and, for pull requests, submitted reviews with a body and their
+   * inline comments. Review comments share the comment id sequence; reviews have their own (`kind: review`).
+   */
+  async listComments(name: string, number: number, opts: { pullRequest?: boolean } = {}): Promise<ProviderComment[]> {
+    const repo = await this.repoPath(name);
+    const out: ProviderComment[] = [];
+    const comments = await this.pages<GiteaComment>(`${repo}/issues/${number}/comments`);
+    for (const c of comments) out.push(toComment(c, null));
+    if (opts.pullRequest) {
+      const reviews = await this.pages<GiteaReview>(`${repo}/pulls/${number}/reviews`);
+      for (const r of reviews) {
+        if (r.state === 'PENDING' || r.dismissed) continue;
+        if (r.body?.trim()) {
+          out.push({
+            id: r.id,
+            kind: 'review',
+            author: r.user?.login ?? '',
+            body: r.body,
+            path: null,
+            state: r.state ?? null,
+            url: r.html_url ?? null,
+            createdAt: r.submitted_at ?? '',
+          });
+        }
+        if (!r.comments_count) continue;
+        const inline = await this.request<GiteaComment[]>('GET', `${repo}/pulls/${number}/reviews/${r.id}/comments`, {
+          allow: [404],
+        });
+        for (const c of inline.body ?? []) out.push(toComment(c, r.state ?? null));
+      }
+    }
+    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+  }
+
+  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+    const repo = await this.repoPath(name);
+    const since = opts.since ? `&since=${enc(opts.since)}` : '';
+    const issues = await this.pages<GiteaIssue>(`${repo}/issues?state=all&type=issues${since}`);
+    return issues
+      .filter((i) => !i.pull_request)
+      .map((i) => ({
+        number: i.number,
+        title: i.title,
+        body: i.body ?? '',
+        state: i.state === 'closed' ? 'closed' : 'open',
+        labels: (i.labels ?? []).map((l) => l.name),
+        url: i.html_url,
+        author: i.user?.login ?? '',
+        updatedAt: i.updated_at,
+      }));
+  }
+
+  async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
+    const repo = await this.repoPath(name);
+    if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
+    if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  private async repoPath(name: string): Promise<string> {
+    const owner = await this.owner();
+    return `/repos/${enc(owner.login)}/${enc(name)}`;
+  }
+
+  /** A list endpoint read page by page (50 per page, at most 10 pages). */
+  private async pages<T>(path: string): Promise<T[]> {
+    const out: T[] = [];
+    const sep = path.includes('?') ? '&' : '?';
+    for (let page = 1; page <= 10; page++) {
+      const r = await this.request<T[]>('GET', `${path}${sep}limit=50&page=${page}`);
+      const items = r.body ?? [];
+      out.push(...items);
+      if (items.length < 50) break;
+    }
+    return out;
   }
 
   /** Deletes `branch` when `base` contains its head (compare `base...branch` lists no commits); task 300. */
@@ -630,6 +735,74 @@ export class GiteaProvider implements GitProvider {
     }
     throw new GitProviderError('unavailable', `Gitea error on ${where} (${res.status})${detail}`, res.status);
   }
+}
+
+interface GiteaPull {
+  number: number;
+  html_url: string;
+  title: string;
+  state: string;
+  merged?: boolean;
+  merge_commit_sha?: string | null;
+  head?: { ref?: string };
+  base?: { ref?: string };
+}
+
+interface GiteaComment {
+  id: number;
+  user?: { login?: string };
+  body?: string;
+  path?: string;
+  html_url?: string;
+  created_at?: string;
+}
+
+interface GiteaReview {
+  id: number;
+  user?: { login?: string };
+  body?: string;
+  state?: string;
+  dismissed?: boolean;
+  comments_count?: number;
+  html_url?: string;
+  submitted_at?: string;
+}
+
+interface GiteaIssue {
+  number: number;
+  title: string;
+  body?: string;
+  state: string;
+  labels?: { name: string }[];
+  html_url: string;
+  user?: { login?: string };
+  updated_at: string;
+  pull_request?: unknown;
+}
+
+function toPull(p: GiteaPull): PullRequestInfo {
+  return {
+    number: p.number,
+    url: p.html_url,
+    title: p.title,
+    state: p.merged ? 'merged' : p.state === 'closed' ? 'closed' : 'open',
+    head: p.head?.ref ?? '',
+    base: p.base?.ref ?? '',
+    mergeSha: p.merged ? (p.merge_commit_sha ?? null) : null,
+  };
+}
+
+function toComment(c: GiteaComment, reviewState: string | null): ProviderComment {
+  return {
+    id: c.id,
+    kind: 'comment',
+    author: c.user?.login ?? '',
+    body: c.body ?? '',
+    path: c.path || null,
+    state: reviewState,
+    url: c.html_url ?? null,
+    createdAt: c.created_at ?? '',
+  };
 }
 
 function toRemote(r: GiteaRepo): RemoteRepo {

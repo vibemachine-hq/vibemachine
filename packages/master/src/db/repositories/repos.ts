@@ -1,4 +1,10 @@
-import { DEFAULT_AGENT_BRANCH_PATTERN, type Repo, type RepoMirror, type RepoRole } from '@vibem/shared';
+import {
+  DEFAULT_AGENT_BRANCH_PATTERN,
+  type Repo,
+  type RepoIntegration,
+  type RepoMirror,
+  type RepoRole,
+} from '@vibem/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { repos } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -23,6 +29,9 @@ export interface RepoInput {
   mirrors?: RepoMirrorInput[];
   /** Git-provider access for the project's runs (task 414); default false. */
   provider_access?: boolean;
+  /** Default `direct` (task VM-21). */
+  integration?: RepoIntegration;
+  issue_sync?: boolean;
 }
 
 /** A mirror as given (defaults not applied yet). */
@@ -60,6 +69,8 @@ export function repoRepository({ db, newId }: RepoContext) {
           credential: input.credential ?? null,
           mirrors: normalizeMirrors(input.mirrors ?? []),
           provider_access: input.provider_access ?? false,
+          integration: input.integration ?? 'direct',
+          issue_sync: input.issue_sync ?? false,
         })
         .returning()
         .get();

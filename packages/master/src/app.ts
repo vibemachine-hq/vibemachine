@@ -111,6 +111,8 @@ import { detectMasterIp, PreviewHost, type DnsResolver } from './preview/host.js
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
 import { registerGitRoutes } from './api/git.js';
+import { registerGitLinkRoutes } from './api/git-links.js';
+import { ProviderSync } from './git/provider-sync.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
@@ -720,6 +722,21 @@ export async function buildApp({
   gitProviders?.seed();
   const gitProvider = git ?? gitProviders?.default() ?? envGit;
   const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);
+  // Pull requests and issues of the git provider (SPEC §17.13, task VM-21): every `git.poll_minutes` and on demand.
+  const providerSync = db
+    ? new ProviderSync({
+        repos: db.repos,
+        gitFor: projectGit,
+        tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+        ...(bus ? { events: bus } : {}),
+        now,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (providerSync) {
+    app.addHook('onReady', async () => providerSync.start());
+    app.addHook('onClose', async () => providerSync.stop());
+  }
   if (nodeTls && tlsMaterial) {
     // Internal TLS of the node channel (task 260): report the CA, re-issue the server certificate daily when needed.
     logger.info(
@@ -1758,6 +1775,17 @@ export async function buildApp({
             git: gitProvider,
             gitFor: projectGit,
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+            // Links in pull request bodies (integration pull_request, task VM-21).
+            uiUrl: () => {
+              try {
+                return (
+                  resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.notifications
+                    .ui_url ?? null
+                );
+              } catch {
+                return null;
+              }
+            },
             prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
             ...(laneService
@@ -2483,6 +2511,11 @@ export async function buildApp({
           jobs,
           { repos: db.repos, ...(deployKeys ? { deployKeys } : {}), ...(knownHosts ? { knownHosts } : {}) },
           inlineSecrets,
+        );
+        registerGitLinkRoutes(
+          api,
+          { repos: db.repos },
+          { repos: db.repos, ...(providerSync ? { sync: providerSync } : {}) },
         );
         registerGitRoutes(
           api,

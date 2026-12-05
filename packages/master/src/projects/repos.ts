@@ -132,6 +132,7 @@ export class RepoService {
     checkRepoCredential(input.credential, input.remote, this.opts.secrets);
     checkMirrorCredentials(input.mirrors, this.opts.secrets);
     const git = this.git(project.id);
+    checkIntegration(input, git);
     await refuseProviderRemote(input.remote, actor, git, trusted);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
     const given = input.remote;
@@ -214,6 +215,15 @@ export class RepoService {
       throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
     }
     if (values.mirrors !== undefined) checkMirrorCredentials(values.mirrors, this.opts.secrets);
+    checkIntegration(
+      {
+        integration: values.integration === undefined ? repo.integration : values.integration,
+        issue_sync: values.issue_sync === undefined ? repo.issue_sync : values.issue_sync,
+        credential: values.credential === undefined ? repo.credential : values.credential,
+      },
+      this.git(project.id),
+      values.integration !== undefined || values.issue_sync !== undefined,
+    );
     if (values.credential !== undefined || values.remote !== undefined) {
       checkRepoCredential(
         values.credential === undefined ? repo.credential : values.credential,
@@ -387,5 +397,38 @@ function parseHttpUrl(remote: string): URL | null {
     return u.protocol === 'http:' || u.protocol === 'https:' ? u : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Integration `pull_request` and issue sync (SPEC §17.13, task VM-21) need a git provider that opens pull requests
+ * and a repo on it (not a generic remote with its own credential). `changed`: only checked when the request sets them.
+ */
+function checkIntegration(
+  input: { integration?: string | undefined; issue_sync?: boolean | undefined; credential?: unknown },
+  git: Pick<GitProvider, 'name' | 'capabilities'>,
+  changed = true,
+): void {
+  if (!changed) return;
+  const wants =
+    input.integration === 'pull_request' ? 'integration pull_request' : input.issue_sync ? 'issue_sync' : null;
+  if (!wants) return;
+  if (!git.capabilities.pullRequests) {
+    throw new HttpError(
+      400,
+      'validation_failed',
+      `${wants} needs a git provider with pull requests (${git.name} has none)`,
+      {
+        field: input.integration === 'pull_request' ? 'integration' : 'issue_sync',
+      },
+    );
+  }
+  if (input.credential) {
+    throw new HttpError(
+      400,
+      'validation_failed',
+      `${wants} works with repos on the git provider, not generic remotes with their own credential`,
+      { field: input.integration === 'pull_request' ? 'integration' : 'issue_sync' },
+    );
   }
 }
