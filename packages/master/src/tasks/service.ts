@@ -1440,6 +1440,33 @@ export class TaskService {
    * Subtasks that keep `task` open (task VM-108): not cancelled and not yet at `review.complete_parent_on` (`done`;
    * with `review`, a subtask in review or verified counts as settled too).
    */
+  /**
+   * Ready dev tasks of a stream (a lane's ULID, null = the main stream, undefined = the whole project) held back only
+   * by open subtasks, with the subtasks that are `ready` and the mode each would run in (its side mode when its type
+   * routes to one, else dev; task VM-770: the scheduler says when no node can run that mode instead of "no work").
+   */
+  blockedParents(
+    projectId: string,
+    lane?: string | null,
+  ): { parent: Task; subtasks: { task: Task; mode: string }[] }[] {
+    const scope = lane !== undefined ? this.opts.laneScope?.(projectId, lane) : undefined;
+    const inScope = (id: string) => !scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id));
+    const routes = this.sideModesOf(projectId);
+    const sideTypes = routes.flatMap((r) => r.types as readonly string[]);
+    const modeOf = (t: Task) =>
+      routes.find((r) => (r.types as readonly string[]).includes(t.type))?.mode ??
+      (t.type === 'merge' ? 'merge' : 'dev');
+    const out: { parent: Task; subtasks: { task: Task; mode: string }[] }[] = [];
+    for (const t of this.repos.tasks.list(projectId)) {
+      if (t.status !== 'ready' || t.type === 'merge' || sideTypes.includes(t.type) || !inScope(t.id)) continue;
+      const open = this.openSubtasks(t);
+      if (!open.length) continue;
+      const ready = open.filter((c) => c.status === 'ready');
+      if (ready.length) out.push({ parent: t, subtasks: ready.map((c) => ({ task: c, mode: modeOf(c) })) });
+    }
+    return out;
+  }
+
   openSubtasks(task: Pick<Task, 'id' | 'project_id'>): Task[] {
     const settled: readonly string[] =
       this.completeParentOn(task.project_id) === 'review'
