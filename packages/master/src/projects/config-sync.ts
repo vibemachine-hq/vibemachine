@@ -197,14 +197,21 @@ export function configProblems(config: Record<string, unknown>): string[] {
   return errors;
 }
 
+/**
+ * A project's own automations. The repository's project filter also returns global rules (project_id null); those
+ * belong to no project file or template (VM-789).
+ */
+export function projectAutomations(repos: Pick<MasterDatabase['repos'], 'automations'>, projectId: string) {
+  return repos.automations.list({ project_id: projectId }).filter((a) => a.project_id === projectId);
+}
+
 /** A project's automations and environments in the file's shapes (sorted by name). */
 export function projectSections(
   repos: Pick<MasterDatabase['repos'], 'automations' | 'environments'>,
   projectId: string,
 ): Pick<Doc, 'automations' | 'environments'> {
   return {
-    automations: repos.automations
-      .list({ project_id: projectId })
+    automations: projectAutomations(repos, projectId)
       .sort(byName)
       .map((a) => ({ name: a.name, enabled: a.enabled, when: a.when, then: a.then, max_per_hour: a.max_per_hour })),
     environments: repos.environments
@@ -693,7 +700,8 @@ export class ConfigSync {
   private applyAutomations(project: Project, doc: Doc, actor: string): void {
     // Matched by name; duplicate names pair up in order.
     const existing = new Map<string, { id: string; rule: Doc['automations'][number] }[]>();
-    for (const a of this.repos.automations.list({ project_id: project.id }).sort(byName)) {
+    // Only the project's own rules: global ones are neither the file's nor deleted by it (VM-789).
+    for (const a of projectAutomations(this.repos, project.id).sort(byName)) {
       const list = existing.get(a.name) ?? [];
       list.push({
         id: a.id,

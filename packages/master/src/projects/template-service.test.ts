@@ -164,6 +164,16 @@ describe('project templates', () => {
         })
       ).status,
     ).toBe(201);
+    // A global rule belongs to no project: never part of a template (VM-789).
+    expect(
+      (
+        await call('POST', '/automations', {
+          name: 'tell me about failed runs',
+          when: { events: ['run.finished'] },
+          then: { kind: 'inbox', title: 'A run failed' },
+        })
+      ).status,
+    ).toBe(201);
     expect((await call('PUT', '/projects/source/prompts/rules', { body: 'Be brief.\n' })).status).toBe(200);
     // A workspace file edited in git is taken from the repo.
     workspaceFiles(src).set('.vibemachine/setup.sh', 'set -e\nmake deps\n');
@@ -194,9 +204,13 @@ describe('project templates', () => {
     expect(dstCfg).toEqual(expected);
     expect(db.repos.milestones.list(dst.body.id).map((m) => [m.title, m.acceptance])).toEqual([['Beta', ['works']]]);
     expect(db.repos.skills.list({ project_id: dst.body.id }).map((s) => s.name)).toEqual(['release-notes']);
-    expect(db.repos.automations.list({ project_id: dst.body.id }).map((a) => [a.name, a.then])).toEqual([
-      ['deploy after merge', { kind: 'deploy', environment: 'prod' }],
-    ]);
+    expect(saved.body.bundle.automations.map((a) => a.name)).toEqual(['deploy after merge']);
+    expect(
+      db.repos.automations
+        .list({ project_id: dst.body.id })
+        .filter((a) => a.project_id === dst.body.id)
+        .map((a) => [a.name, a.then]),
+    ).toEqual([['deploy after merge', { kind: 'deploy', environment: 'prod' }]]);
     expect(db.repos.environments.list(dst.body.id).map((e) => [e.name, e.url, e.deploy])).toEqual([
       ['prod', 'https://source.example', { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 }],
     ]);
@@ -212,6 +226,10 @@ describe('project templates', () => {
     for (const path of ['.vibemachine/setup.sh', '.vibemachine/Dockerfile', '.vibemachine/rules.md', '.gitignore']) {
       expect(dstFiles.get(path), path).toBe(srcFiles.get(path));
     }
+    // Saved again from the copy: the same bundle (nothing grows per round trip).
+    const again = await call<ProjectTemplate>('POST', '/projects/copy/template', { name: 'mine-again' });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(again.body.bundle).toEqual(saved.body.bundle);
   });
 
   it('custom templates: create from a bundle, validation, no secret values, delete', async () => {

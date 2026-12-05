@@ -277,6 +277,28 @@ describe('config as code', () => {
     expect((await config()).full_access).toBeUndefined();
   });
 
+  it('leaves global automations out of the file and never deletes them when applying it (VM-789)', async () => {
+    const global = await call<{ id: string }>('POST', '/automations', {
+      name: 'tell me about failed runs',
+      when: { events: ['run.finished'] },
+      then: { kind: 'inbox', title: 'A run failed' },
+    });
+    expect(global.status, JSON.stringify(global.body)).toBe(201);
+    await enable();
+    expect(fileDoc().automations.map((a) => a.name)).toEqual(['follow up']);
+    push((doc) => {
+      doc.automations[0]!.max_per_hour = 3;
+    });
+    const res = await sync();
+    expect(res.body.status).toBe('approval');
+    expect((await answer(db.repos.inbox.get(res.body.item_id!)!, 'git')).status).toBe(200);
+    await settle();
+    expect(db.repos.automations.get(global.body.id)?.project_id).toBeNull();
+    const own = db.repos.automations.list({ project_id: project.id }).filter((a) => a.project_id === project.id);
+    expect(own.map((a) => [a.name, a.max_per_hour])).toEqual([['follow up', 3]]);
+    expect(fileDoc().automations.map((a) => a.name)).toEqual(['follow up']);
+  });
+
   it('refuses an invalid file and secret values; nothing is applied or committed until it is fixed', async () => {
     await enable();
     git.files.get(repo)!.set(CONFIG_SYNC_PATH, 'config: [unclosed\n');
