@@ -1393,3 +1393,27 @@ export const runLog = sqliteTable(
   },
   (t) => [index('run_log_run_idx').on(t.run_id, t.seq)],
 );
+
+/**
+ * Config as code (SPEC §17.25, task VM-24): per project, the last document both sides agreed on (`base`, canonical
+ * JSON of `.vibemachine/project.yaml`) — the three-way base that tells a git edit from a DB edit — and the sync status.
+ */
+export const configSync = sqliteTable('config_sync', {
+  project_id: text('project_id')
+    .primaryKey()
+    .references(() => projects.id, { onDelete: 'cascade' }),
+  /** Canonical JSON of the last synced document; null = never synced (the first sync takes the DB side). */
+  base: text('base'),
+  /** Blob sha / commit of the file as last read or written. */
+  git_sha: text('git_sha'),
+  /** `ok` | `conflict` (both sides changed) | `approval` (owner-only git edit) | `invalid` (file refused) | `error`. */
+  status: text('status').$type<'ok' | 'conflict' | 'approval' | 'invalid' | 'error'>().notNull().default('ok'),
+  /** What went wrong (`invalid`/`error`), or null. */
+  error: text('error'),
+  /** The open conflict/refusal inbox item, or null. */
+  item_id: text('item_id'),
+  /** Canonical JSON of the git side the open item is about (one item per git content). */
+  item_git: text('item_git'),
+  synced_at: text('synced_at'),
+  updated_at: text('updated_at').notNull(),
+});

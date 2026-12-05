@@ -645,6 +645,13 @@
       "when": 1796479658376,
       "tag": "0091_runbook_trigger",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1796483646447,
+      "tag": "0092_config_sync",
+      "breakpoints": true
     }
   ]
 }

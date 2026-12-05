@@ -150,6 +150,23 @@ export interface CommitFilesResult {
   changed: string[];
 }
 
+/** {@link GitProvider.readFile} (task VM-24): one file of a branch. */
+export interface ReadFileInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  /** Repo-relative path with `/` separators. */
+  path: string;
+  /** Default `main`. */
+  branch?: string;
+}
+
+export interface RepoFile {
+  /** UTF-8 content. */
+  content: string;
+  /** Git blob sha of the content. */
+  sha: string;
+}
+
 export interface GitProviderStatus {
   kind: GitProviderKind;
   ok: boolean;
@@ -197,6 +214,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   seedFiles(input: SeedInput): Promise<void>;
   /** Creates or overwrites files in one commit; unchanged files are skipped (no commit when nothing changed). */
   commitFiles(input: CommitFilesInput): Promise<CommitFilesResult>;
+  /**
+   * Reads one file of a branch (task VM-24, config as code); null when the repo, the branch or the file does not
+   * exist. Providers without it cannot sync `.vibemachine/project.yaml`.
+   */
+  readFile?(input: ReadFileInput): Promise<RepoFile | null>;
   /**
    * Issues a token that reaches exactly the listed repos: a dedicated machine account per principal is created (or
    * reused), granted collaborator access to those repos and given a fresh token; access to repos no longer listed

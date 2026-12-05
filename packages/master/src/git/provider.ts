@@ -15,6 +15,8 @@ export {
   type MergeBranchInput,
   type MergeBranchResult,
   type ProtectBranchesInput,
+  type ReadFileInput,
+  type RepoFile,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,

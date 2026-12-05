@@ -32,6 +32,7 @@ import {
   ProjectImport,
   ProjectImportResult,
 } from '../schemas/project-archive.js';
+import { ConfigSyncStatus } from '../schemas/config-sync.js';
 import { ProvisionTokenCreated } from '../schemas/token.js';
 import {
   TestMachine,
@@ -697,6 +698,26 @@ export const routes = defineRoutes({
     response: ProjectImportResult,
     status: 201,
     bodyLimit: PROJECT_ARCHIVE_MAX_BYTES,
+  },
+  getConfigSync: {
+    method: 'GET',
+    path: '/projects/:id/config-sync',
+    summary:
+      'Config as code status (SPEC §17.25): whether the project syncs .vibemachine/project.yaml, where, the last sync and an open conflict/approval item',
+    tags: ['projects'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: ConfigSyncStatus,
+  },
+  runConfigSync: {
+    method: 'POST',
+    path: '/projects/:id/config-sync',
+    summary:
+      'Sync .vibemachine/project.yaml now (SPEC §17.25): a git edit is applied as a new version, a DB change is committed, edits on both sides open an inbox conflict',
+    tags: ['projects'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: ConfigSyncStatus,
   },
   promoteProject: {
     method: 'POST',

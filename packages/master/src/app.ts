@@ -170,6 +170,8 @@ import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerProjectArchiveRoutes } from './api/project-archive.js';
 import { ProjectExporter } from './projects/export.js';
+import { ConfigSync } from './projects/config-sync.js';
+import { registerConfigSyncRoutes } from './api/config-sync.js';
 import { ProjectImporter } from './projects/import.js';
 import { WorkshopSleep } from './projects/workshop.js';
 import { registerSecretRoutes } from './api/secrets.js';
@@ -3139,6 +3141,48 @@ export async function buildApp({
           }
         }
         registerAutomationRoutes(api, { repos: db.repos }, automations);
+        if (configService) {
+          // Config as code (SPEC §17.25, task VM-24): opt-in two-way sync with .vibemachine/project.yaml.
+          const configSync = new ConfigSync({
+            db,
+            ...(bus ? { events: bus } : {}),
+            config: configService,
+            automations,
+            ...(deployments ? { environments: deployments } : {}),
+            milestones,
+            gitFor: (projectId) => projectGit.forProject(projectId),
+            openItem: (item) =>
+              inbox.create(
+                {
+                  project_id: item.project_id,
+                  type: 'decision',
+                  title: item.title.slice(0, 200),
+                  context: item.context,
+                  options: item.options,
+                  urgency: 'normal',
+                  auto_resolve_after: null,
+                },
+                null,
+                { kind: 'controller', actor: 'system' },
+              ).id,
+            closeItem: (itemId, note) => {
+              const item = db.repos.inbox.get(itemId);
+              if (!item || item.status !== 'open') return;
+              inbox.message(item, note, 'system');
+              inbox.resolve(db.repos.inbox.get(itemId) ?? item, { kind: 'controller', actor: 'system' });
+            },
+            ...(secretVault ? { redactor: secretVault.redactor } : {}),
+            now: () => new Date(now()).toISOString(),
+            log: (msg) => app.log.warn(msg),
+          });
+          registerConfigSyncRoutes(api, { repos: db.repos }, configSync);
+          if (bus) {
+            const off = bus.subscribe((event) => configSync.onEvent(event));
+            app.addHook('onClose', async () => void off());
+          }
+          configSync.start();
+          app.addHook('onClose', async () => configSync.stop());
+        }
         if (skillService) registerSkillRoutes(api, { repos: db.repos }, skillService);
         outbox?.register(automations.consumer());
         const history = new HistoryService({ db, tasks: taskService, now, ...(bus ? { events: bus } : {}) });
