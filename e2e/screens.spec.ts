@@ -10969,6 +10969,138 @@ test('chat: slow upward swipe is not snapped back to the end', async ({ page, br
   await expect.poll(fromEnd, { timeout: 3000 }).toBeLessThan(2);
 });
 
+// VM-770: a side mode no node may run — the urgent health item in the Inbox and the warning on ready board cards.
+test('no node runs design tasks: health item in the Inbox, warning on the ready card (VM-770)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const at = new Date().toISOString();
+  // The scheduler is off on test masters: the item and the status are stubbed with the master's own wording.
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&type=health&limit=1');
+  const reason =
+    'design run: no node can take the run: pi5-master: design runs not allowed (node setting runtime.allowed_modes)';
+  const item = {
+    ...seeded.items[0],
+    id: '01KVM770DESIGN000000000001',
+    type: 'health',
+    status: 'open',
+    urgency: 'urgent',
+    project_id: shop.id,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    options: [],
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    dedup_key: `placement:${shop.id}:design`,
+    title: 'Design runs cannot start in Shop',
+    context: [
+      `Since ${at} no design run of Shop could start, though design tasks are ready:`,
+      '',
+      `> ${reason}`,
+      '',
+      'Waiting design tasks: SH-90.',
+      'Parents held back by them: SH-3 (waits for SH-90).',
+      '',
+      "Fix: allow design runs on a node (node page → Placement → Allowed modes), or change the task's type.",
+      '',
+      'This item resolves itself when a design run of the project starts or no ready design task is left.',
+    ].join('\n'),
+    thread: [],
+    created_at: at,
+    updated_at: at,
+  };
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const type = url.searchParams.get('type');
+    const status = url.searchParams.get('status');
+    const add = (!type || type === 'health') && (!status || status === 'open');
+    return r.fulfill({ response: res, json: { ...body, items: add ? [item, ...body.items] : body.items } });
+  });
+  await page.route(`**/api/v1/inbox/${item.id}`, (r) => r.fulfill({ json: item }));
+  await page.goto(`${base()}/inbox?type=health&item=${item.id}`);
+  await settle(page);
+  await expect(page.getByText('Design runs cannot start in Shop').filter({ visible: true }).first()).toBeVisible();
+  await expect(
+    page
+      .getByText(/allow design runs on a node/)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByText(/Parents held back by them: SH-3/)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+  await check(page, w, info, 'inbox-health-design-nowhere');
+
+  // The board: a ready design task gets the warning with a link to the nodes; the scheduler status says why.
+  const status = await api<{ projects: Record<string, unknown>[] }>(page, '/scheduler');
+  await page.route('**/api/v1/scheduler', (r) =>
+    r.fulfill({
+      json: {
+        ...status,
+        projects: [
+          {
+            project_id: shop.id,
+            slug: 'shop',
+            state: 'waiting',
+            reason: 'ready design work cannot start: no node allows design runs',
+            side: [
+              {
+                mode: 'design',
+                state: 'waiting',
+                reason,
+                runs: 0,
+                nowhere: { reason: 'no node allows design runs', types: ['design'] },
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route(`**/api/v1/projects/${shop.id}/tasks?**`, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const first = body.items[0]!;
+    const design = {
+      ...first,
+      id: '01KVM770DESIGNTASK00000001',
+      key: 'SH-90',
+      title: 'Draw the checkout page',
+      type: 'design',
+      status: 'ready',
+      mode: 'any',
+      labels: [],
+      depends_on: [],
+      parent_id: null,
+      milestone_id: null,
+      waiting_on: null,
+    };
+    return r.fulfill({ response: res, json: { ...body, items: [design, ...body.items] } });
+  });
+  await page.goto(`${base()}/projects/shop/board`);
+  await settle(page);
+  const card = page.getByRole('article', { name: 'SH-90 Draw the checkout page' });
+  const warning = card.getByTestId('mode-nowhere');
+  await expect(warning).toHaveText('no node runs design tasks');
+  await expect(warning).toHaveAttribute('href', '/nodes');
+  // Only that card: other ready tasks have other types.
+  await expect(page.getByTestId('mode-nowhere')).toHaveCount(1);
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'board-design-nowhere');
+  await warning.click();
+  await expect(page).toHaveURL(/\/nodes$/);
+  expect(w.problems, 'design-nowhere: errors').toEqual([]);
+});
+
 // VM-117: runs that cannot start for a reason the owner must fix show a banner under the project header.
 test('project: runs cannot start banner', async ({ page }, info) => {
   const w = watch(page);

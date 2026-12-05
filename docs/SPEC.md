@@ -1769,6 +1769,19 @@ the run page's message box, `vibem run say`) resume the same provider session in
   runtime, no usable account — not busy nodes or full slots), it raises one urgent
   `health` inbox item "Runs cannot start in <project>" with the reason and a fix, resolved when a run of the project
   starts; `GET /scheduler` marks the project with `cannot_start {reason, since}` and the project header shows a banner.
+  A mode or runtime every node's settings refuse (`runtime.allowed_modes` / `allowed_runtimes`) counts too, but not
+  while another node is only busy or limited (task VM-770); the item's fix then names Placement → Allowed modes.
+- **Modes no node can run** (task VM-770): a side mode (design, research) with ready tasks whose runs every node
+  refuses for such a reason for 10 minutes raises one urgent `health` item per project and mode and episode
+  (`placement:<project id>:<mode>`, "Design runs cannot start in <project>") with the reason, the waiting tasks, the
+  parents they hold back and the fix ("allow design runs on a node (node page → Placement → Allowed modes), or change
+  the task's type"); it resolves itself when a run of the mode starts or no ready task of it is left. A dev stream
+  whose only candidates are parents held back by ready subtasks of a mode that cannot run (no node allows it, or its
+  last refusal is the owner's to fix) is `waiting` with "VM-425 waits for VM-712 (design), and no node allows design
+  runs" instead of idle, and a project with no work in any mode but such parents or ready side work that cannot
+  start is `waiting` with that reason, not "no work in any mode". `GET /scheduler` side slots carry `nowhere {reason,
+  types}` when no node allows the mode at all; the board marks ready cards of those types "no node runs design tasks"
+  with a link to the nodes.
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
@@ -3951,7 +3964,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,
   stored on the item), `raise` returns the open one instead of a duplicate, `resolve` closes it with "Recovered after
   <duration>". The self-test raises one urgent item per failing check (`doctor:<check>[@<node>]`) and resolves it when
-  the check passes again; "Runs cannot start" (VM-117) uses `placement:<project id>`. Parts B–E (tick with flapping
+  the check passes again; "Runs cannot start" (VM-117) uses `placement:<project id>`, a side mode's (VM-770)
+  `placement:<project id>:<mode>`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145 (the watchdog: VM-144, below).
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at

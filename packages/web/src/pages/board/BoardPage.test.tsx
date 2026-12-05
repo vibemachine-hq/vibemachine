@@ -7,7 +7,8 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { milestonesKey } from '../ProjectsPage.js';
-import { BoardPage } from './BoardPage.js';
+import { BoardPage, modeNowhereIndex } from './BoardPage.js';
+import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { boardKey, taskKey } from './model.js';
 import { taskInboxKey, taskRunsKey } from './TaskDrawer.js';
 import { TaskFormDialog } from './TaskForm.js';
@@ -337,6 +338,57 @@ describe('task board (task 63)', () => {
     expect(html).toContain('Mark done');
     expect(html).not.toContain('>Block<');
     expect(html).toContain('No handoff yet.');
+  });
+});
+
+describe('ready tasks of a mode no node runs (VM-770)', () => {
+  const status = (types: string[] | null) => ({
+    enabled: true,
+    setting: 'on',
+    locked_by: null,
+    reason: null,
+    projects: [
+      {
+        project_id: P,
+        slug: 'shop',
+        state: 'waiting',
+        reason: 'x',
+        side: [
+          {
+            mode: 'design',
+            state: 'waiting',
+            reason: 'design run: no node can take the run',
+            runs: 0,
+            ...(types ? { nowhere: { reason: 'no node allows design runs', types } } : {}),
+          },
+        ],
+      },
+    ],
+  });
+
+  it('indexes the side modes no node allows by task type', () => {
+    expect([...modeNowhereIndex(status(['design']) as never, P)]).toEqual([['design', 'no node runs design tasks']]);
+    expect(modeNowhereIndex(status(null) as never, P).size).toBe(0);
+    expect(modeNowhereIndex(status(['design']) as never, 'other').size).toBe(0);
+    expect(modeNowhereIndex(undefined, P).size).toBe(0);
+  });
+
+  it('a ready card of such a type warns with a link to the nodes; other statuses and types do not', () => {
+    const c = client((q) => {
+      q.setQueryData(boardKey(P), [
+        task(10, { title: 'Draw the checkout', type: 'design' }),
+        task(11, { title: 'Draw the cart', type: 'design', status: 'backlog' }),
+        task(12, { title: 'Plain feature' }),
+      ]);
+      q.setQueryData(SCHEDULER_KEY, status(['design']));
+    });
+    const html = render('/projects/shop/board', c);
+    const warnings = [...html.matchAll(/data-testid="mode-nowhere"/g)];
+    expect(warnings).toHaveLength(1);
+    expect(html).toContain('href="/nodes"');
+    expect(html).toContain('no node runs design tasks');
+    const card = html.slice(html.indexOf('aria-label="SH-10 Draw the checkout"'));
+    expect(card.slice(0, card.indexOf('</article>'))).toContain('no node runs design tasks');
   });
 });
 
