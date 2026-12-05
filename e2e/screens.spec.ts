@@ -10955,6 +10955,43 @@ test('set and clear the node deploy target of an environment (VM-301)', async ({
   expect(w.problems).toEqual([]);
 });
 
+test('environment cards say whether runs may deploy; the edit dialog switches it (VM-765)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  // The card (a section) of one environment.
+  const card = (name: string) =>
+    page
+      .locator('section')
+      .filter({ has: page.getByRole('button', { name: `Edit ${name}`, exact: true }) })
+      .last();
+  // Seeded: dev is ungated (runs may by default), prod gated (runs may not by default).
+  await expect(card('dev')).toContainText('may deploy (default)');
+  await expect(card('prod')).toContainText('may not deploy (default)');
+  await page.getByRole('button', { name: 'Edit prod' }).first().click();
+  let dialog = page.getByRole('dialog', { name: 'Edit prod' });
+  const select = dialog.getByRole('combobox', { name: /^Runs may deploy it/ });
+  await expect(select).toHaveValue('default');
+  await expect(select.locator('option').first()).toHaveText('Default for the gate (no)');
+  await select.selectOption('on');
+  await expect(dialog.getByText('each deploy still waits for your approval')).toBeVisible();
+  await check(page, w, info, 'environment-runs-deploy-edit');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card('prod')).toContainText('may deploy, with your approval');
+  await expect(card('prod')).not.toContainText('(default)');
+  await check(page, w, info, 'environment-runs-deploy-card');
+  // Back to the gate's default (other screens use the seeded prod).
+  await page.getByRole('button', { name: 'Edit prod' }).first().click();
+  dialog = page.getByRole('dialog', { name: 'Edit prod' });
+  await expect(dialog.getByRole('combobox', { name: /^Runs may deploy it/ })).toHaveValue('on');
+  await dialog.getByRole('combobox', { name: /^Runs may deploy it/ }).selectOption('default');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card('prod')).toContainText('may not deploy (default)');
+  expect(w.problems).toEqual([]);
+});
+
 test('environment card shows the health checks; the edit dialog edits node checks (VM-334)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop/automations`);
