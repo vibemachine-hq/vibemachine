@@ -181,7 +181,7 @@ const disk: DoctorCheckDef = {
     if (!dataDir || !fs) return [];
     const { total_bytes, free_bytes } = fs.statfs(dataDir);
     const fraction = total_bytes > 0 ? free_bytes / total_bytes : 0;
-    const detail = `${gib(free_bytes)} free of ${gib(total_bytes)} (${Math.round(fraction * 100)} %) at ${dataDir}`;
+    const detail = `${gib(free_bytes)} free of ${gib(total_bytes)} (${Math.round(fraction * 100)}%) at ${dataDir}`;
     const fix =
       'Free space on that disk: `vibem node gc <node>` removes old images and caches, archive finished projects, ' +
       'delete old backups in <data dir>/backups — or move the data dir to a larger disk.';

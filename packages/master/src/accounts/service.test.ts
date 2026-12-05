@@ -607,7 +607,7 @@ describe('AccountService provider-reported full windows (VM-738)', () => {
     ]);
     expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: weekly });
     expect(svc.select(q())).toBeUndefined();
-    expect(svc.explain(q())).toBe(`claude-p limited until ${weekly} (provider window at 100 %)`);
+    expect(svc.explain(q())).toBe(`claude-p limited until ${weekly} (provider window at 100%)`);
     const [ev] = mdb.repos.events.list({ type: 'account.state' });
     expect(ev).toMatchObject({ summary: `account claude-p: ok → limited until ${weekly}`, run_id: null });
     // A successful result (a run that finished before the limit) does not clear it while the window is full.

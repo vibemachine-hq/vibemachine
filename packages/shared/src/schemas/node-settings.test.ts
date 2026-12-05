@@ -159,7 +159,7 @@ describe('node settings catalog (task VM-134)', () => {
     expect(images.disk).toMatchObject({ pressure: true, accepting_runs: false });
     expect(images.disk.pressure_reasons).toEqual(['images 6144 MB above their 5 GB budget']);
     const threshold = effectiveNodeResources({ allocatable: { disk_gb: 40 } }, hb, { 'disk.gc_threshold_pct': 20 });
-    expect(threshold.disk.pressure_reasons![0]).toContain('above 20 % of the 40960 MB budget');
+    expect(threshold.disk.pressure_reasons![0]).toContain('above 20% of the 40960 MB budget');
     const floor = effectiveNodeResources({ allocatable: { disk_gb: 40 } }, hb, { 'disk.host_floor_pct': 40 });
     expect(floor.disk).toMatchObject({ below_floor: true, accepting_runs: false });
   });

@@ -1603,15 +1603,15 @@ function runLines(n: Node): string[] | undefined {
   });
 }
 
-/** `1234 of 10240 MB (12 %), host 35 % free · not accepting runs (disk pressure)`. */
+/** `1234 of 10240 MB (12%), host 35% free · not accepting runs (disk pressure)`. */
 function diskLine(n: Node): string | undefined {
   const d = n.effective_resources.disk;
   if (d.used_mb === null && d.host_free_pct === null) return undefined;
   const parts = [
     d.used_mb !== null
-      ? `${d.used_mb} of ${d.budget_mb ?? '?'} MB${d.used_pct !== null ? ` (${d.used_pct} %)` : ''}`
+      ? `${d.used_mb} of ${d.budget_mb ?? '?'} MB${d.used_pct !== null ? ` (${d.used_pct}%)` : ''}`
       : 'not measured yet',
-    ...(d.host_free_pct !== null ? [`host ${d.host_free_pct} % free`] : []),
+    ...(d.host_free_pct !== null ? [`host ${d.host_free_pct}% free`] : []),
   ];
   const why = [...(d.pressure ? ['disk pressure'] : []), ...(d.below_floor ? ['host disk below floor'] : [])];
   return parts.join(', ') + (why.length ? ` · not accepting runs (${why.join(', ')})` : '');

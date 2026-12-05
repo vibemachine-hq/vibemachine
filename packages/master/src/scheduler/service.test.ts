@@ -831,7 +831,7 @@ describe('usage-limit waits are not stuck placement (VM-446)', () => {
     expect(ownerFixable(night)).toBe(false);
     expect(
       ownerFixable(
-        `no node can take the run: pi: no usable claude account (claude-a limited until 2026-12-06T09:00:00.000Z (provider window at 100 %))`,
+        `no node can take the run: pi: no usable claude account (claude-a limited until 2026-12-06T09:00:00.000Z (provider window at 100%))`,
       ),
     ).toBe(false);
     expect(

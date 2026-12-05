@@ -645,7 +645,7 @@ export class AccountService {
       const until = accountLimitedUntil(a, this.now());
       if (until) {
         const fromProvider = providerLimitUntil(a.provider_limits, this.now()) === until;
-        return `${a.name} limited until ${until}${fromProvider ? ' (provider window at 100 %)' : ''}`;
+        return `${a.name} limited until ${until}${fromProvider ? ' (provider window at 100%)' : ''}`;
       }
       return a.state !== 'ok' ? `${a.name} ${a.state}` : `${a.name} not usable on this node or project`;
     };
