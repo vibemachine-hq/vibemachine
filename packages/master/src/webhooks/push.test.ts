@@ -1,0 +1,196 @@
+// Push webhooks (task VM-784): a branch push to a provider repo publishes repo.pushed like the generic-remote poller;
+// run branches, tags, no-op pushes and VibeMachine's own merge commits do not.
+import { createHmac } from 'node:crypto';
+import type { Repo } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import {
+  branchPushOf,
+  GITEA_WEBHOOK_EVENTS,
+  GITHUB_WEBHOOK_EVENTS,
+  GITLAB_WEBHOOK_EVENTS,
+  GitWebhooks,
+  webhookSecretName,
+  type WebhookKind,
+} from './git.js';
+
+let mdb: MasterDatabase;
+let events: EventBus;
+let projectId: string;
+let repo: Repo;
+const SECRET = 's3cret';
+const sha = (c: string) => c.repeat(40);
+const ZERO = '0'.repeat(40);
+
+beforeEach(() => {
+  mdb = memoryDb();
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  projectId = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' }).id;
+  const created = mdb.repos.repos.create({
+    project_id: projectId,
+    name: 'code',
+    remote: 'http://gitea/o/shop-code.git',
+  });
+  repo = mdb.repos.repos.update(created.id, { provider_access: true } as never) ?? created;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  mdb.close();
+});
+
+function hooks(pushSettleMs = 0) {
+  return new GitWebhooks({
+    repos: mdb.repos,
+    vault: { get: (n) => (n === webhookSecretName(projectId) ? {} : undefined), reveal: () => SECRET },
+    tasks: { create: vi.fn(), handoff: vi.fn() } as never,
+    events,
+    pushSettleMs,
+    // memoryDb's clock starts 2026-11-24T10:00Z
+    now: () => (vi.isFakeTimers() ? Date.now() : Date.parse('2026-11-24T12:00:00Z')),
+  });
+}
+
+async function deliver(h: GitWebhooks, kind: WebhookKind, event: string, payload: object) {
+  const raw = JSON.stringify(payload);
+  const meta =
+    kind === 'gitlab'
+      ? { event, token: SECRET, delivery: null }
+      : { event, signature: createHmac('sha256', SECRET).update(raw).digest('hex'), delivery: null };
+  return h.receive('shop', raw, meta, kind);
+}
+
+const pushed = () =>
+  mdb.repos.events
+    .list({ type: 'repo.pushed', order: 'asc' })
+    .map((e) => ({ summary: e.summary, ...(e.data as object) }));
+
+describe('push webhooks (task VM-784)', () => {
+  it('every kind subscribes its hooks to pushes', () => {
+    expect(GITEA_WEBHOOK_EVENTS).toContain('push');
+    expect(GITHUB_WEBHOOK_EVENTS).toContain('push');
+    expect(GITLAB_WEBHOOK_EVENTS).toContain('push_events');
+    expect(GITLAB_WEBHOOK_EVENTS).not.toContain('tag_push_events');
+  });
+
+  it('Gitea: moved, created and deleted branches publish repo.pushed; run branches and tags do not', async () => {
+    const h = hooks();
+    const push = (o: object) => deliver(h, 'gitea', 'push', { repository: { name: 'shop-code' }, ...o });
+    expect(await push({ ref: 'refs/heads/main', before: sha('a'), after: sha('b') })).toMatchObject({
+      status: 202,
+      body: { accepted: true, action: 'push' },
+    });
+    await push({ ref: 'refs/heads/feature', before: ZERO, after: sha('c') });
+    await push({ ref: 'refs/heads/feature', before: sha('c'), after: ZERO });
+    expect(await push({ ref: 'refs/heads/vibem/run-01X', before: ZERO, after: sha('d') })).toMatchObject({
+      body: { accepted: false, reason: 'run branch' },
+    });
+    expect((await push({ ref: 'refs/tags/v1', before: ZERO, after: sha('e') })).body).toMatchObject({
+      accepted: false,
+    });
+    expect(pushed()).toEqual([
+      expect.objectContaining({ repo_id: repo.id, repo: 'code', branch: 'main', before: sha('a'), after: sha('b') }),
+      expect.objectContaining({ branch: 'feature', before: null, after: sha('c') }),
+      expect.objectContaining({ branch: 'feature', before: sha('c'), after: null }),
+    ]);
+    expect(pushed()[0]!.summary).toBe(`code: main moved on the git server (${sha('b').slice(0, 12)})`);
+    expect(pushed()[2]!.summary).toBe('branch feature of code was deleted on the git server');
+  });
+
+  it('a push of one of our recent merge commits is not reported (after the settle wait)', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-24T12:00:00Z'), toFake: ['setTimeout', 'Date'] });
+    const h = hooks(5_000);
+    const res = await deliver(h, 'gitea', 'push', {
+      ref: 'refs/heads/main',
+      before: sha('a'),
+      after: sha('f'),
+      repository: { name: 'shop-code' },
+    });
+    expect(res.body).toMatchObject({ accepted: true, action: 'push' });
+    // The merge's run.merged lands while the delivery waits.
+    events.publish({
+      type: 'run.merged',
+      actor: 'system',
+      project_id: projectId,
+      summary: 'merged',
+      data: { repo: 'code', branch: 'vibem/run-01X', base: 'main', result: { status: 'merged', sha: sha('f') } },
+    });
+    await deliver(h, 'gitea', 'push', {
+      ref: 'refs/heads/main',
+      before: sha('f'),
+      after: sha('9'),
+      repository: { name: 'shop-code' },
+    });
+    expect(pushed()).toEqual([]);
+    vi.advanceTimersByTime(5_000);
+    expect(pushed().map((p) => (p as { after: string }).after)).toEqual([sha('9')]);
+  });
+
+  it('commits the master made itself (config sync, memory export) are not reported', async () => {
+    const h = hooks();
+    events.publish({
+      type: 'config.synced',
+      actor: 'config-sync',
+      project_id: projectId,
+      summary: 'committed',
+      data: { direction: 'to_git', repo: 'shop-code', branch: 'main', commit: sha('7') },
+    });
+    await deliver(h, 'gitea', 'push', {
+      ref: 'refs/heads/main',
+      before: sha('6'),
+      after: sha('7'),
+      repository: { name: 'shop-code' },
+    });
+    expect(pushed()).toEqual([]);
+  });
+
+  it('GitHub (created/deleted flags) and GitLab (object_kind push, project path) deliveries', async () => {
+    const h = hooks();
+    await deliver(h, 'github', 'push', {
+      ref: 'refs/heads/topic',
+      before: sha('1'),
+      after: sha('2'),
+      created: true,
+      repository: { name: 'shop-code' },
+    });
+    await deliver(h, 'gitlab', 'Push Hook', {
+      object_kind: 'push',
+      ref: 'refs/heads/main',
+      before: sha('3'),
+      after: sha('4'),
+      project: { path_with_namespace: 'group/sub/shop-code' },
+    });
+    expect(
+      (
+        await deliver(h, 'gitlab', 'Tag Push Hook', {
+          object_kind: 'tag_push',
+          ref: 'refs/tags/v1',
+          before: ZERO,
+          after: sha('5'),
+          project: { path_with_namespace: 'group/sub/shop-code' },
+        })
+      ).body,
+    ).toMatchObject({ accepted: false });
+    expect(pushed()).toEqual([
+      expect.objectContaining({ branch: 'topic', before: null, after: sha('2') }),
+      expect.objectContaining({ branch: 'main', before: sha('3'), after: sha('4') }),
+    ]);
+  });
+
+  it('branchPushOf ignores other events, tags and no-op pushes', () => {
+    expect(branchPushOf('gitea', 'issues', { ref: 'refs/heads/main', before: sha('a'), after: sha('b') })).toBeNull();
+    expect(branchPushOf('gitea', 'push', { ref: 'refs/heads/main', before: sha('a'), after: sha('a') })).toBeNull();
+    expect(branchPushOf('gitea', 'push', { ref: 'main', before: sha('a'), after: sha('b') })).toBeNull();
+    expect(
+      branchPushOf('gitlab', 'Push Hook', { object_kind: 'push', ref: 'refs/heads/a/b', after: sha('b') }),
+    ).toEqual({
+      branch: 'a/b',
+      before: null,
+      after: sha('b'),
+    });
+    expect(
+      branchPushOf('github', 'push', { ref: 'refs/heads/x', before: sha('a'), after: sha('b'), deleted: true }),
+    ).toEqual({ branch: 'x', before: sha('a'), after: null });
+  });
+});

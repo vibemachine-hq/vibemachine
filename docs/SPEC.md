@@ -2979,14 +2979,14 @@ issue cancels a task still in backlog/ready/blocked (started work is kept); reop
 synced task that is done or cancelled closes its issue with a comment carrying the handoff (`git.issue_synced`
 `{action: task_created | issue_closed | issue_reopened | task_closed}`). Issues closed before the sync saw them are
 not imported.
-**Webhooks** (tasks VM-14, VM-781): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
+**Webhooks** (tasks VM-14, VM-781, VM-784): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
 or updates one hook per provider repo of the project to `<base>/api/v1/webhooks/<kind>/<slug>` (`kind` = `gitea`,
 `github` or `gitlab` after the project's provider; `base` = `VIBEM_GIT_BASE_URL` or `base_url`) with a per-project
 secret generated into the vault (`VIBEM_WEBHOOK_<project id>`, not scoped to the project: runs never see it). Events:
-Gitea issues, issue_comment, pull_request, the review events, status and workflow_job (event names the server refuses
-are dropped); GitHub issues, issue_comment, pull_request, pull_request_review, pull_request_review_comment, status and
-workflow_job (a `web` hook, JSON); GitLab the issue, confidential issue, note, confidential note, merge request and
-pipeline triggers (every other trigger off, pushes included). The receiver is public and authenticates each delivery:
+Gitea push, issues, issue_comment, pull_request, the review events, status and workflow_job (event names the server refuses
+are dropped); GitHub push, issues, issue_comment, pull_request, pull_request_review, pull_request_review_comment, status and
+workflow_job (a `web` hook, JSON); GitLab the push, issue, confidential issue, note, confidential note, merge request and
+pipeline triggers (every other trigger off, tag pushes included). The receiver is public and authenticates each delivery:
 Gitea and GitHub by the body's HMAC-SHA256 (`X-Gitea-Signature`, or `X-Hub-Signature-256: sha256=…`), GitLab by
 `X-Gitlab-Token` equal to the secret (constant-time compare); bad or missing signature/token → 401, unknown project or
 no secret → 404, otherwise 202 at once. GitLab deliveries are classified by `object_kind` (`issue` → issues, `note` →
@@ -3001,6 +3001,11 @@ the head branch of an open pull request
 VibeMachine opened add a `## CI failed on pull request #n` note to its tasks; on `merge_to`/the default branch they file
 one open bug task per repo, branch and check (`CI failed: <check> on <branch> (<repo>)`, priority 1, label `ci`; a
 repeat adds a note; `source` `external:<kind>`); other branches are ignored. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+Branch pushes (Gitea/GitHub `push`, GitLab `object_kind` `push`; tags ignored; an all-zero sha or GitHub's
+`created`/`deleted` = no commit on that side) publish `repo.pushed {repo_id, repo, branch, before, after}` like the
+generic-remote poller (§17.33): run branches are answered `accepted: false` at once; the rest is checked about 5 s
+later (so the `run.merged` of a merge that caused the push is recorded first) and skipped when `after` is one of
+VibeMachine's own recent commits — a merge of that repo, or a file commit of `config.synced`/`memory.exported`.
 Gitea delivers commit-status webhooks from 1.23 on; with 1.22 the hook carries the event but never fires it.
 
 ### 17.14 Project templates
@@ -3708,7 +3713,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
   and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
-  `run.merged` events are skipped). The first poll after a master start only records the heads.
+  `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
+  push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads.
 - **SSH deploy keys** (implemented, task 323): `GET /projects/:id/deploy-key` (generated on first use, ed25519, private
   part in the vault), `rotate`; host keys pinned on the first run of a project with that host (`ssh-keyscan` from the
   master); nodes get key + pinned lines in the session env (never the container) and connect strictly. A run that

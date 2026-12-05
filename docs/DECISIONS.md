@@ -2850,3 +2850,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   after the run was queued; the scheduler still starts no second merge run beside it and starts the next one for them
   once it ends. Refreshing credentials for a running session was the alternative and stays open if waiting turns out
   too slow.
+- **2026-12-05 — Provider push webhooks publish `repo.pushed` (task VM-784; revises the push part of the VM-781 entry).**
+  Automations on `repo.pushed` fired only for generic remotes (the poller), although provider repos advertise
+  `push_events`. The installed hooks now subscribe to pushes (Gitea/GitHub `push`, GitLab `push_events`; tag pushes stay
+  off) and the receivers publish the poller's event with the same skips. Two differences from polling: a delivery can
+  arrive before the master has recorded the `run.merged` of the merge that caused it, so the own-commit check runs
+  about 5 s after the delivery (answered 202 at once); and VibeMachine's own file commits through the provider API
+  (`config.synced`, `memory.exported`) count as own commits too (also for the poller), so config-as-code and memory
+  exports do not trigger push automations. Existing hooks get the push event on the next `vibem git webhooks install`.

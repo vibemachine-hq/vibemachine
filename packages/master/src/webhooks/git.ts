@@ -10,6 +10,9 @@
  *   `pipeline` that failed) → on the head
  *   branch of an open pull request VibeMachine opened: a note on its tasks; on `merge_to`/the default branch: one open
  *   bug task per repo, branch and check (`git.ci_failed`);
+ * - branch pushes (VM-784) → `repo.pushed {repo_id, repo, branch, before, after}` like the generic-remote poller
+ *   (`git/poll.ts`): run branches and `merge_to` moves to one of VibeMachine's own recent merge commits are skipped;
+ *   the check waits a few seconds, so the `run.merged` event of a merge that triggered the push is recorded first;
  * - anything else is acknowledged and ignored.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -17,6 +20,7 @@ import type { JsonObject, Project, Repo, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { ownMergeShas } from '../git/poll.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
@@ -27,6 +31,7 @@ export const webhookSecretName = (projectId: string) => `${WEBHOOK_SECRET_PREFIX
 
 /** Gitea events the installed hooks send. */
 export const GITEA_WEBHOOK_EVENTS = [
+  'push',
   'issues',
   'issue_comment',
   'pull_request',
@@ -39,6 +44,7 @@ export const GITEA_WEBHOOK_EVENTS = [
 
 /** GitHub events the installed hooks send (`ping` arrives once on creation and is ignored). */
 export const GITHUB_WEBHOOK_EVENTS = [
+  'push',
   'issues',
   'issue_comment',
   'pull_request',
@@ -50,6 +56,7 @@ export const GITHUB_WEBHOOK_EVENTS = [
 
 /** GitLab hook triggers the installed hooks turn on (the `*_events` flags of the project hook API). */
 export const GITLAB_WEBHOOK_EVENTS = [
+  'push_events',
   'issues_events',
   'confidential_issues_events',
   'note_events',
@@ -84,8 +91,14 @@ export interface WebhookVault {
   reveal(name: string): string;
 }
 
+/** How long a push delivery waits before it is checked against VibeMachine's own merges (VM-784). */
+export const PUSH_SETTLE_MS = 5_000;
+
 export interface GitWebhookOptions {
-  repos: Pick<Repositories, 'projects' | 'repos' | 'tasks' | 'gitLinks'>;
+  repos: Pick<Repositories, 'projects' | 'repos' | 'tasks' | 'gitLinks' | 'events'>;
+  /** Wait before a push is reported (default `PUSH_SETTLE_MS`; tests use 0). */
+  pushSettleMs?: number;
+  now?: () => number;
   vault: Pick<WebhookVault, 'get' | 'reveal'>;
   sync?: Pick<ProviderSync, 'soon'>;
   /** Branch heads for commit statuses without a branch (Gitea). */
@@ -181,6 +194,29 @@ export function gitlabCiFailureOf(payload: Record<string, unknown>): CiFailure |
     url: url || null,
     description: failed.length ? `failed jobs: ${failed.slice(0, 10).join(', ')}` : '',
   };
+}
+
+/** A branch push. `before`/`after` null = the branch was created/deleted. */
+export interface BranchPush {
+  branch: string;
+  before: string | null;
+  after: string | null;
+}
+
+/**
+ * The branch push a `push` delivery reports (Gitea, GitHub: event `push`; GitLab: `object_kind` `push`), or null for
+ * tags, other events and no-op pushes. An all-zero sha (or GitHub's `created`/`deleted`) means no commit on that side.
+ */
+export function branchPushOf(kind: WebhookKind, event: string, payload: Record<string, unknown>): BranchPush | null {
+  const isPush = kind === 'gitlab' ? payload.object_kind === 'push' : event === 'push';
+  if (!isPush) return null;
+  const ref = typeof payload.ref === 'string' ? payload.ref : '';
+  if (!ref.startsWith('refs/heads/')) return null;
+  const sha = (v: unknown) => (typeof v === 'string' && v && !/^0+$/.test(v) ? v : null);
+  const before = payload.created === true ? null : sha(payload.before);
+  const after = payload.deleted === true ? null : sha(payload.after);
+  if (before === after) return null;
+  return { branch: ref.slice('refs/heads/'.length), before, after };
 }
 
 /** The repo name a delivery is about: `repository.name` (Gitea, GitHub), the last part of GitLab's project path. */
@@ -299,6 +335,24 @@ export class GitWebhooks {
         );
       return { status: 202, body: { accepted: true, action: 'sync' } };
     }
+    const push = branchPushOf(kind, meta.event, payload);
+    if (push) {
+      const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
+      if (runPrefix && push.branch.startsWith(runPrefix)) {
+        return { status: 202, body: { accepted: false, reason: 'run branch' } };
+      }
+      const report = () => {
+        try {
+          this.pushed(repo, push);
+        } catch (err) {
+          this.opts.log?.('webhook push handling failed', { project_id: project.id, error: String(err) });
+        }
+      };
+      const wait = this.opts.pushSettleMs ?? PUSH_SETTLE_MS;
+      if (wait > 0) setTimeout(report, wait).unref();
+      else report();
+      return { status: 202, body: { accepted: true, action: 'push' } };
+    }
     const failure = kind === 'gitlab' ? gitlabCiFailureOf(payload) : ciFailureOf(event, payload);
     if (failure) {
       try {
@@ -386,6 +440,23 @@ export class GitWebhooks {
     );
     this.publish(project, repo, f, [task.id], `CI ${f.context} failed on ${f.branch}: ${task.key}`);
     return 'task_created';
+  }
+
+  /** Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits. */
+  private pushed(repo: Repo, push: BranchPush): boolean {
+    const now = (this.opts.now ?? Date.now)();
+    if (push.after && ownMergeShas(this.opts.repos, repo, now).has(push.after)) return false;
+    this.opts.events?.publish({
+      type: 'repo.pushed',
+      actor: 'system',
+      project_id: repo.project_id,
+      summary:
+        push.after === null
+          ? `branch ${push.branch} of ${repo.name} was deleted on the git server`
+          : `${repo.name}: ${push.branch} ${push.before === null ? 'created' : 'moved'} on the git server (${push.after.slice(0, 12)})`,
+      data: { repo_id: repo.id, repo: repo.name, branch: push.branch, before: push.before, after: push.after },
+    });
+    return true;
   }
 
   private note(task: Task, section: string): void {

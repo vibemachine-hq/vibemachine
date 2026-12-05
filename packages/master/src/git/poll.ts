@@ -32,6 +32,30 @@ export interface RemotePollerOptions {
 /** How long `run.merged` events count as "our" merge commits. */
 const OWN_MERGE_WINDOW_MS = 24 * 3600_000;
 
+/** Events whose `data.commit` is a commit the master itself made with the provider's file API (VM-784). */
+const OWN_FILE_COMMIT_EVENTS = ['config.synced', 'memory.exported'];
+
+/**
+ * Commits VibeMachine itself produced in `repo` recently: its merges (`run.merged` events of the repo) and the files it
+ * committed through the provider API (`config.synced`, `memory.exported` of the project; a sha names one commit, so no
+ * repo match is needed). The poller and the push webhooks (VM-784) do not report them as outside pushes.
+ */
+export function ownMergeShas(repos: Pick<Repositories, 'events'>, repo: Repo, now: number): Set<string> {
+  const since = new Date(now - OWN_MERGE_WINDOW_MS).toISOString();
+  const out = new Set<string>();
+  for (const e of repos.events.list({ type: 'run.merged', project_id: repo.project_id, since })) {
+    const data = e.data as { repo?: string; result?: { sha?: string } } | null;
+    if (data?.repo === repo.name && data.result?.sha) out.add(data.result.sha);
+  }
+  for (const type of OWN_FILE_COMMIT_EVENTS) {
+    for (const e of repos.events.list({ type, project_id: repo.project_id, since })) {
+      const commit = (e.data as { commit?: unknown } | null)?.commit;
+      if (typeof commit === 'string' && commit) out.add(commit);
+    }
+  }
+  return out;
+}
+
 export class RemotePoller {
   private readonly heads = new Map<string, RemoteHeads>();
   private timer: NodeJS.Timeout | undefined;
@@ -118,15 +142,8 @@ export class RemotePoller {
     return n;
   }
 
-  /** Commits VibeMachine's own merges produced in this repo recently (from `run.merged` events). */
   private ownMerges(repo: Repo): Set<string> {
-    const since = new Date((this.opts.now ?? Date.now)() - OWN_MERGE_WINDOW_MS).toISOString();
-    const out = new Set<string>();
-    for (const e of this.opts.repos.events.list({ type: 'run.merged', project_id: repo.project_id, since })) {
-      const data = e.data as { repo?: string; result?: { sha?: string } } | null;
-      if (data?.repo === repo.name && data.result?.sha) out.add(data.result.sha);
-    }
-    return out;
+    return ownMergeShas(this.opts.repos, repo, (this.opts.now ?? Date.now)());
   }
 
   private pollMinutes(): number {
