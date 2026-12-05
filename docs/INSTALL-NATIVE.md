@@ -83,7 +83,7 @@ Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs
 
 ```sh
 sudo /opt/vibemachine/current/install.sh --uninstall          # data and settings stay
-sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vibemachine and /etc/vibemachine
+sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vibemachine, /etc/vibemachine and the --user it created
 ```
 
 ## Tests

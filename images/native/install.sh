@@ -9,6 +9,7 @@
 #              [--no-start] [--prefix /opt/vibemachine] [--data /var/lib/vibemachine] [--etc /etc/vibemachine]
 #              [--bin /usr/local/bin] [--systemd-dir /etc/systemd/system]
 #   install.sh --uninstall [--purge]     remove the app, units and commands; data and config stay unless --purge
+#                                        (--purge also removes the --user system user install.sh created)
 #
 # Layout: the app in <prefix>/releases/<version> with <prefix>/current pointing at it (the previous release is kept
 # for a rollback), data in <data>/master and <data>/node, settings in <etc>/vibemachine.env (master) and
@@ -70,6 +71,11 @@ systemd_up() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system 
 units="vibemachine-master vibemachine-node"
 
 if [ "$uninstall" = 1 ]; then
+  # A service user this install created goes with --purge (VM-670); a user that existed before is never removed.
+  created_user=""
+  if [ -f "$etc/install.conf" ] && [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ]; then
+    created_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+  fi
   for u in $units; do
     if systemd_up && [ -f "$unitdir/$u.service" ]; then
       systemctl disable --now "$u.service" >/dev/null 2>&1 || true
@@ -85,6 +91,13 @@ if [ "$uninstall" = 1 ]; then
   rm -f "$etc/install.conf"
   if [ "$purge" = 1 ]; then
     rm -rf "$data" "$etc"
+    if [ -n "$created_user" ] && [ "$created_user" != root ] && id "$created_user" >/dev/null 2>&1; then
+      if command -v userdel >/dev/null 2>&1 && userdel "$created_user"; then
+        echo "removed system user $created_user"
+      else
+        echo "warning: could not remove the system user $created_user (userdel $created_user)" >&2
+      fi
+    fi
     echo "VibeMachine removed with its data and settings."
   else
     echo "VibeMachine removed; data in $data and settings in $etc were kept (--purge removes them)."
@@ -133,9 +146,13 @@ fi
 # ── Service user ────────────────────────────────────────────────────────────
 # An upgrade keeps the user of this install unless --user says otherwise: its install.conf, else the unit of its own
 # role (another role's unit in the same unit dir must not decide it: a node install flipped to root, VM-20).
-if [ -z "$user" ] && [ -f "$etc/install.conf" ]; then
-  user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+prev_user=""
+prev_created=0
+if [ -f "$etc/install.conf" ]; then
+  prev_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+  [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ] && prev_created=1
 fi
+if [ -z "$user" ]; then user="$prev_user"; fi
 if [ -z "$user" ]; then
   case "$role" in node) own=vibemachine-node ;; *) own=vibemachine-master ;; esac
   if [ -f "$unitdir/$own.service" ]; then user="$(sed -n 's/^User=//p' "$unitdir/$own.service" | head -n1)"; fi
@@ -145,7 +162,12 @@ if [ "$user" != root ] && ! id "$user" >/dev/null 2>&1; then
   command -v useradd >/dev/null 2>&1 || die "no useradd to create the user $user; create it first"
   useradd --system --home-dir "$data" --no-create-home --shell /usr/sbin/nologin "$user"
   echo "created system user $user"
+  user_created=1
 fi
+# Whether install.sh created the user (kept across upgrades of the same user): --uninstall --purge removes only such a
+# user (VM-670).
+user_created="${user_created:-0}"
+if [ "$user_created" = 0 ] && [ "$prev_created" = 1 ] && [ "$user" = "$prev_user" ]; then user_created=1; fi
 group="$(id -gn "$user")"
 
 # ── App ─────────────────────────────────────────────────────────────────────
@@ -247,6 +269,7 @@ VIBEM_INSTALL_BIN=$bin
 VIBEM_INSTALL_UNITDIR=$unitdir
 VIBEM_INSTALL_ROLE=$role
 VIBEM_INSTALL_USER=$user
+VIBEM_INSTALL_USER_CREATED=$user_created
 VIBEM_INSTALL_ARCH=$arch
 VIBEM_INSTALL_VERSION=$version
 EOF

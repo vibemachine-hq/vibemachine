@@ -11,7 +11,8 @@
 #      from a file (healthy = an agent started after the restart connected to the master); without --to (task VM-590)
 #      the master from its bundle directory, then up to date, and the node from the master's
 #      GET /api/v1/native-bundles with its node token;
-#   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them.
+#   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them and the system user
+#      install.sh created, never a user that existed before (VM-670).
 # Real systemd enable/start needs a systemd machine (`vibem test-machine` or the owner): the shim stands in for it.
 # The bundle carries this tree's build (dist/ of master, shared, node, agent-adapters and the CLI bundle: `pnpm build`
 # first) over the image's, as in backup-it.sh, and this tree's install.sh.
@@ -265,5 +266,12 @@ inside "$a" "test -f /var/lib/vibemachine/master/vibemachine.db && test -f /etc/
   fail "uninstall removed data or settings"
 inside "$b" "/opt/vibemachine/current/install.sh --uninstall --purge" | sed 's/^/  b: /' >&2
 inside "$b" "test ! -e /var/lib/vibemachine && test ! -e /etc/vibemachine" || fail "--purge kept data"
+inside "$b" "! id vibemachine >/dev/null 2>&1" || fail "--purge kept the system user install.sh created (VM-670)"
+# A user that existed before the install is never removed, not even by --purge.
+inside "$a" "useradd --system --no-create-home --shell /usr/sbin/nologin vmown && /tmp/$name/install.sh --role master --user vmown --no-start" |
+  sed 's/^/  a: /' >&2
+inside "$a" "grep -qx VIBEM_INSTALL_USER_CREATED=0 /etc/vibemachine/install.conf" || fail "a pre-existing user marked as created"
+inside "$a" "/opt/vibemachine/current/install.sh --uninstall --purge" | sed 's/^/  a: /' >&2
+inside "$a" "id vmown >/dev/null && test ! -e /etc/vibemachine" || fail "--purge removed a pre-existing user (VM-670)"
 echo "native-install-it: ok — install, master healthy, node joined, upgrade, self-update + rollback, uninstall (data kept / purged)" >&2
 echo "native-install-it: done in ${SECONDS} s" >&2
