@@ -1,6 +1,7 @@
 /**
  * Settings › Git (tasks 324, 413; SPEC §17.33, decision 59): the configured git providers (several at once, one default
- * for new projects; Gitea instances can be added, tested, made default and removed), the default's capability badges,
+ * for new projects; Gitea, GitHub and GitLab instances can be added, tested, made default and removed — VM-16), the
+ * default's capability badges,
  * a connection test for generic http(s) remotes with a vault credential picker, and the pinned SSH host keys. Per-project
  * SSH deploy keys live on each project's Repos tab.
  */
@@ -50,6 +51,8 @@ export const CAPABILITIES: { key: keyof GitProviderInfo['capabilities']; label: 
 export const PROVIDER_LABEL: Record<string, string> = {
   builtin: 'Built-in git (hosted by the master)',
   gitea: 'Gitea',
+  github: 'GitHub',
+  gitlab: 'GitLab',
   none: 'No git provider',
   plugin: 'Plugin',
 };
@@ -267,7 +270,7 @@ function ProvidersCard() {
             </>
           }
         >
-          <p>No project uses it. Its repos on the Gitea server are not touched.</p>
+          <p>{`No project uses it. Its repos on the ${PROVIDER_KIND[removing.kind] ?? 'git'} server are not touched.`}</p>
           {orphan ? (
             <label className="mt-3 flex items-start gap-2 text-[13px]">
               <input
@@ -323,7 +326,57 @@ export function providerUrlProblem(url: string): string | null {
   return null;
 }
 
-/** Add a Gitea instance, or edit an added one (URL, owner, token secret). */
+type AddedKind = 'gitea' | 'github' | 'gitlab';
+
+/** Per-kind wording and defaults of the provider dialog (task VM-16). */
+export const ADD_KINDS: Record<
+  AddedKind,
+  {
+    label: string;
+    url: string;
+    urlPlaceholder: string;
+    name: string;
+    owner: string;
+    token: string;
+    tokenPlaceholder: string;
+    hint: string;
+  }
+> = {
+  gitea: {
+    label: 'Gitea',
+    url: '',
+    urlPlaceholder: 'http://gitea.lan:3000',
+    name: 'gitea-home',
+    owner: "Owner (organisation or user; empty = the token's user)",
+    token: 'Admin token',
+    tokenPlaceholder: 'Paste the Gitea admin token',
+    hint: "A Gitea access token of an admin (Site Administration or the user's Settings › Applications).",
+  },
+  github: {
+    label: 'GitHub',
+    url: 'https://github.com',
+    urlPlaceholder: 'https://github.com',
+    name: 'github',
+    owner: "Owner (organisation or user; empty = the token's user)",
+    token: 'Personal access token',
+    tokenPlaceholder: 'Paste the GitHub token',
+    hint: 'Classic: the repo and delete_repo scopes; fine-grained: Administration, Contents, Issues and Pull requests (read and write). Runs get no per-run token: their node pushes with this one.',
+  },
+  gitlab: {
+    label: 'GitLab',
+    url: 'https://gitlab.com',
+    urlPlaceholder: 'https://gitlab.com',
+    name: 'gitlab',
+    owner: "Group or user (e.g. team/sub; empty = the token's user)",
+    token: 'Access token',
+    tokenPlaceholder: 'Paste the GitLab token',
+    hint: 'A personal or group access token with the api scope (Maintainer in the group). Runs get no per-run token: their node pushes with this one.',
+  },
+};
+
+const isAddedKind = (k: string): k is AddedKind => k === 'gitea' || k === 'github' || k === 'gitlab';
+
+/** Add a Gitea, GitHub or GitLab instance, or edit an added one (URL, owner, token secret). */
 function ProviderDialog({
   entry,
   existing,
@@ -334,8 +387,15 @@ function ProviderDialog({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
+  const [kind, setKind] = useState<AddedKind>(entry && isAddedKind(entry.kind) ? entry.kind : 'gitea');
+  const form = ADD_KINDS[kind];
   const [name, setName] = useState(entry?.name ?? '');
   const [url, setUrl] = useState(entry?.url ?? '');
+  /** Another kind picked while adding: its default URL replaces an untouched one. */
+  const pickKind = (next: AddedKind) => {
+    if (url.trim() === '' || url.trim() === form.url) setUrl(ADD_KINDS[next].url);
+    setKind(next);
+  };
   const [owner, setOwner] = useState(entry?.owner ?? '');
   // Pasted value or picked secret (task VM-66); null = unchanged (edit) / not given yet (add).
   const [token, setToken] = useState<SecretInput | null>(null);
@@ -359,7 +419,7 @@ function ProviderDialog({
       const created = await api.ops.addGitProvider({
         body: {
           name,
-          kind: 'gitea',
+          kind,
           url: url.trim(),
           token_secret: token!,
           ...(owner.trim() ? { owner: owner.trim() } : {}),
@@ -391,7 +451,7 @@ function ProviderDialog({
   };
   return (
     <Dialog
-      title={entry ? `Edit ${entry.name}` : 'Add a Gitea provider'}
+      title={entry ? `Edit ${entry.name}` : 'Add a git provider'}
       onClose={onClose}
       actions={
         <>
@@ -403,12 +463,33 @@ function ProviderDialog({
       }
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
+        {entry ? null : (
+          <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
+            <legend className="mb-1">Kind</legend>
+            <div className="flex gap-1.5" role="radiogroup" aria-label="Kind">
+              {(Object.keys(ADD_KINDS) as AddedKind[]).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={kind === k}
+                  onClick={() => pickKind(k)}
+                  className={`h-9 flex-1 rounded-md border px-3 text-[13px] max-md:h-11 ${
+                    kind === k ? 'border-ac bg-s2 font-[650] text-tx' : 'border-bd bg-s1 text-tx2 hover:border-tx3'
+                  }`}
+                >
+                  {ADD_KINDS[k].label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        )}
         <label className="flex flex-col gap-1 text-[12px] text-tx2">
           Name
           <input
             className={`${field} font-mono`}
             value={name}
-            placeholder="gitea-home"
+            placeholder={form.name}
             onChange={(e) => setName(e.target.value.toLowerCase())}
             aria-invalid={name !== '' && (!PROVIDER_NAME.test(name) || taken || reserved)}
           />
@@ -429,23 +510,23 @@ function ProviderDialog({
           <input
             className={`${field} font-mono`}
             value={url}
-            placeholder="http://gitea.lan:3000"
+            placeholder={form.urlPlaceholder}
             onChange={(e) => setUrl(e.target.value)}
             aria-invalid={url.trim() !== '' && !validUrl}
           />
           {url.trim() && urlProblem ? <span className="text-red">{urlProblem}</span> : null}
         </label>
         <label className="flex flex-col gap-1 text-[12px] text-tx2">
-          Owner (organisation or user; empty = the token&apos;s user)
+          {form.owner}
           <input className={field} value={owner} maxLength={100} onChange={(e) => setOwner(e.target.value)} />
         </label>
         <SecretField
-          label="Admin token"
+          label={form.token}
           current={entry?.token_secret}
           value={token}
           onChange={setToken}
-          placeholder="Paste the Gitea admin token"
-          hint="A Gitea access token of an admin (Site Administration or the user's Settings › Applications)."
+          placeholder={form.tokenPlaceholder}
+          hint={form.hint}
         />
         {entry ? null : (
           <label className="flex items-center gap-2 text-[13px]">
@@ -492,9 +573,13 @@ function ProviderCard() {
             ) : null}
           </div>
           {p.error ? <p className="text-red [overflow-wrap:anywhere]">{p.error}</p> : null}
-          {p.mode === 'regular' && p.degraded && p.degraded.length > 0 ? (
+          {(p.mode === 'regular' || (!p.mode && p.kind !== 'gitea')) && p.degraded && p.degraded.length > 0 ? (
             <div className="rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2" role="note">
-              <p className="font-[650] text-tx">Regular mode: the token&apos;s user is not a Gitea site admin</p>
+              <p className="font-[650] text-tx">
+                {p.mode === 'regular'
+                  ? "Regular mode: the token's user is not a Gitea site admin"
+                  : `Limits with ${PROVIDER_KIND[p.kind] ?? p.kind}`}
+              </p>
               <ul className="mt-1 list-disc pl-4 [overflow-wrap:anywhere]">
                 {p.degraded.map((d) => (
                   <li key={d}>{d}</li>
@@ -528,8 +613,9 @@ function ProviderCard() {
             })}
           </ul>
           <p className="text-[12px] text-tx3">
-            Any other git remote works too (GitHub, GitLab, Forgejo, a plain server): give the repo a remote URL with a
-            vault credential or use the project&apos;s SSH deploy key. Such remotes are{' '}
+            Any other git remote works too (Forgejo, Bitbucket, a plain server, or GitHub/GitLab without adding them as
+            providers): give the repo a remote URL with a vault credential or use the project&apos;s SSH deploy key.
+            Such remotes are{' '}
             {p.poll_minutes > 0
               ? `polled for external pushes every ${p.poll_minutes} min`
               : 'not polled (git.poll_minutes is 0)'}{' '}

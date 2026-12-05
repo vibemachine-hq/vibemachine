@@ -3574,7 +3574,24 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     the master (public key shown to the owner to add on the remote; `known_hosts` pinned on first connect, changes
     raise an inbox item). No repo creation (the owner gives URLs, or the project uses `builtin`), no scoped tokens (one
     credential per remote, delivered per session), no PR mode.
-  - `gitea` (existing), later `github` / `gitlab` with APIs (repo creation, scoped tokens, PR mode, issue sync).
+  - `gitea` (existing), `github` / `gitlab` with APIs (repo creation, PR mode, issue sync).
+    Implemented (task VM-16): owners add them like Gitea instances (`POST /git/providers {kind: github|gitlab}`,
+    Settings › Git, `vibem git provider add --kind`). GitHub: github.com or a GitHub Enterprise Server, a personal
+    access token (classic `repo` + `delete_repo`, or fine-grained Administration/Contents/Issues/Pull requests); GitLab:
+    gitlab.com or self-managed, a token with the `api` scope, repos in a group (`team/sub`) or the token user's
+    namespace. Capabilities: repos, pull requests, branch protection, server merges; **no per-run tokens** (neither
+    mints repo-scoped tokens from a personal token): like Gitea's regular mode the node clones, fetches and pushes
+    with the provider token (`gitCredential`: the GitHub login / `oauth2` + token), which never enters the container;
+    runs fetch through the master's read proxy. Seeding is one commit (GitHub: Git Data API, an empty repo's first
+    contents-API commit replaced by a root commit; GitLab: the commits API). Merges: GitHub fast-forwards by moving the
+    ref (no force) when `base` is an ancestor of `head`, else a merge commit via the merges API (409 = conflict, files
+    from the compare); GitLab merges through a merge request the master opens and merges at once (it has no API to
+    move a branch), polled until GitLab has checked it, so fast-forward vs merge commit follows the GitLab project's
+    merge method. Branch protection: GitHub one repository ruleset `VibeMachine protected branches` (no deletion, no
+    force push; private repos need a paid plan), GitLab protected branches (Maintainers push/merge, no force push).
+    PR mode and issue sync (§17.13) poll them like Gitea; GitHub inline review comments are folded into their review
+    (their own id sequence), GitLab "approved"/"requested changes" system notes are review verdicts. Webhooks
+    (`push_events`) stay Gitea-only for now.
   - **Several at once** (decision 59, task 411): the `git_providers` table lists `none`, `builtin` (with a data dir),
     the env-configured Gitea and plugin providers (seeded at start, `env`) plus Gitea instances the owner adds
     (owner-only API, `GET /git/providers`). One is the **default for new projects** (`VIBEM_GIT_PROVIDER` on a fresh

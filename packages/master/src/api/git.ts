@@ -99,7 +99,8 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
         // The built-in provider sees pushes in its own hooks, Gitea sends webhooks; generic remotes are polled.
         push_events: provider.name === 'builtin' || provider.name === 'gitea',
       },
-      ...(status.mode ? { mode: status.mode, degraded: status.degraded ?? [] } : {}),
+      ...(status.mode ? { mode: status.mode } : {}),
+      ...(status.mode || status.degraded?.length ? { degraded: status.degraded ?? [] } : {}),
       poll_minutes: poll,
     };
   });

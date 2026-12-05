@@ -10,6 +10,8 @@ export const GIT_PROVIDERS_KEY = ['git', 'providers'] as const;
 export const PROVIDER_KIND: Record<string, string> = {
   builtin: 'Built-in',
   gitea: 'Gitea',
+  github: 'GitHub',
+  gitlab: 'GitLab',
   none: 'None (remotes only)',
   plugin: 'Plugin',
 };

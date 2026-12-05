@@ -2764,3 +2764,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   installed explicitly (`vibem git webhooks install`), not on every repo change, because the URL Gitea must reach is
   installation-specific. Gitea's `status` payload names no branch, so the branch is the watched one whose head is
   the commit; Gitea 1.22 never sends status webhooks (1.23+ does; the IT checks it with `VIBEM_TEST_GITEA_IMAGE`).
+- **2026-12-05 — GitHub and GitLab API providers (task VM-16).** Both run without per-run tokens: GitHub cannot mint
+  repo-scoped tokens from a personal access token (only a GitHub App can), and GitLab project access tokens are one
+  per project and a paid feature on gitlab.com; the Gitea regular-mode path (VM-178: the node pushes with the provider
+  token, runs read through the master's read proxy) already gives runs no credential, so it is reused instead of a
+  GitHub App setup. GitHub merges move the branch ref when it fast-forwards and use the merges API otherwise, both
+  synchronous; GitLab has no "move a branch" API, so its merges go through a merge request and follow the project's
+  merge method (a merge commit by default) — the owner picks fast-forward in GitLab if they want a linear history.
+  GitHub branch protection uses one repository ruleset rather than classic protection, because rulesets apply to
+  branches that do not exist yet (the merge branch of a fresh repo). Webhook receivers for both stay out of this
+  task: PR mode and issue sync already poll.

@@ -221,3 +221,79 @@ test('a repo credential pasted in the repo dialog; removing the repo offers dele
   expect(after.items.map((s) => s.name)).not.toContain(secretName);
   expect(problems).toEqual([]);
 });
+
+test('GitHub and GitLab providers added from Settings › Git: kind picker, default URLs, token secrets (VM-16)', async ({
+  page,
+}, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  const p = info.project.name;
+  // A GitHub Enterprise host per viewport, so the auto-named secrets of the two projects never collide.
+  const ghHost = `ghe-${p}.example.test`;
+  const ghSecret = `GITHUB_TOKEN_${ghHost.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
+
+  await page.goto(`${base()}/settings?section=git`);
+  await page.getByRole('button', { name: 'Provider' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { name: 'Gitea' })).toHaveAttribute('aria-checked', 'true');
+  // Picking GitHub fills its URL; GitLab replaces the untouched default with its own.
+  await dialog.getByRole('radio', { name: 'GitHub' }).click();
+  await expect(dialog.getByPlaceholder('https://github.com')).toHaveValue('https://github.com');
+  await dialog.getByRole('radio', { name: 'GitLab' }).click();
+  await expect(dialog.getByPlaceholder('https://gitlab.com')).toHaveValue('https://gitlab.com');
+  await expect(dialog).toContainText('Group or user');
+  await shot(page, info, 'git-provider-add-gitlab');
+  await dialog.getByRole('radio', { name: 'GitHub' }).click();
+  await dialog.getByPlaceholder('github', { exact: true }).fill(`gh-${p}`);
+  await dialog.getByPlaceholder('https://github.com').fill(`https://${ghHost}`);
+  await dialog.getByLabel('Personal access token value').fill(`ghp_e2e_${p}_0123456789`);
+  await expect(dialog).toContainText('delete_repo');
+  await shot(page, info, 'git-provider-add-github');
+  await dialog.getByRole('button', { name: 'Add provider' }).click();
+  await expect(dialog).toHaveCount(0);
+  const row = page
+    .getByRole('list', { name: 'Git providers' })
+    .getByRole('listitem')
+    .filter({ hasText: `gh-${p}` });
+  await expect(row).toContainText('GitHub');
+  await expect(row).toContainText(`https://${ghHost}`);
+  await row.scrollIntoViewIfNeeded();
+  await shot(page, info, 'git-provider-github-listed');
+
+  // GitLab through the dialog too, with a group owner.
+  await page.getByRole('button', { name: 'Provider' }).click();
+  await page.getByRole('dialog').getByRole('radio', { name: 'GitLab' }).click();
+  await page.getByRole('dialog').getByPlaceholder('gitlab', { exact: true }).fill(`gl-${p}`);
+  await page.getByRole('dialog').getByPlaceholder('https://gitlab.com').fill(`https://gitlab-${p}.example.test`);
+  await page
+    .getByRole('dialog')
+    .getByLabel(/Group or user/)
+    .fill('team/sub');
+  await page.getByRole('dialog').getByLabel('Access token value').fill(`glpat-e2e-${p}-0123456789`);
+  await page.getByRole('dialog').getByRole('button', { name: 'Add provider' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const glRow = page
+    .getByRole('list', { name: 'Git providers' })
+    .getByRole('listitem')
+    .filter({ hasText: `gl-${p}` });
+  await expect(glRow).toContainText('GitLab');
+
+  const list = (await (await page.request.get(`${base()}/api/v1/git/providers`)).json()) as {
+    items: { name: string; kind: string; token_secret: string | null; owner: string | null }[];
+  };
+  expect(list.items.find((g) => g.name === `gh-${p}`)).toMatchObject({ kind: 'github', token_secret: ghSecret });
+  expect(list.items.find((g) => g.name === `gl-${p}`)).toMatchObject({ kind: 'gitlab', owner: 'team/sub' });
+
+  // Removing says which server keeps its repos.
+  await page.getByRole('button', { name: `Remove gh-${p}` }).click();
+  await expect(page.getByRole('dialog')).toContainText('Its repos on the GitHub server are not touched.');
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: `Remove gl-${p}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(problems).toEqual([]);
+});

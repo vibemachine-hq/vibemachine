@@ -8,7 +8,7 @@ implementation by name or capability; concrete implementations are registered at
 |---|---|---|---|
 | `provider` | `ProviderAdapter` — run spec → CLI command; output line → normalised `AgentEvent`s | `claude`, `codex` (M2, node) | `FakeProviderAdapter` |
 | `runtime` | `Runtime` — start/stop/list a run's process | `docker`, `host` (M2, node) | `FakeRuntime` |
-| `git` | `GitProvider` — repos, seeding, repo-scoped credentials | `none`, `gitea` (master) | `FakeGitProvider` (master `git/fake.ts`) |
+| `git` | `GitProvider` — repos, seeding, repo-scoped credentials | `none`, `builtin`, `gitea`; added at runtime: `github`, `gitlab` (master, VM-16) | `FakeGitProvider` (master `git/fake.ts`) |
 | `notification` | `NotificationChannel` — deliver a message | `webpush` (M6) | `FakeNotificationChannel` |
 | `trigger` | `TriggerSource` — fires automations | `cron`, `webhook` (later) | `FakeTriggerSource` |
 | `artifacts` | `ArtifactStore` — put/get/delete run outputs | `local` (later) | `MemoryArtifactStore` |
