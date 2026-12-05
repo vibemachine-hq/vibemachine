@@ -188,6 +188,18 @@ describe('search', () => {
     const second = await list(`?limit=2&cursor=${encodeURIComponent(first.next_cursor!)}`);
     expect(second.items.map((m) => m.title)).toEqual(['alpha 2', 'alpha 1']);
   });
+
+  it('filter[id] finds one entry however many newer entries exist, superseded too (VM-697)', async () => {
+    const old = await add({ kind: 'fact', title: 'old fact' });
+    const newer = await add({ kind: 'fact', title: 'newer fact', supersedes: old.id });
+    for (let i = 0; i < 205; i++) await add({ kind: 'note', title: `note ${i}` });
+    const byId = (id: string) => list(`?include_superseded=true&filter[id]=${id}&limit=1`);
+    expect((await byId(old.id)).items.map((m) => m.title)).toEqual(['old fact']);
+    expect((await byId(newer.id)).items.map((m) => m.title)).toEqual(['newer fact']);
+    expect((await byId('01NOSUCHMEMORY000000000000')).items).toEqual([]);
+    // The newest 200 (what the deep link read before) do not reach it.
+    expect((await list('?include_superseded=true&limit=200')).items.some((m) => m.id === old.id)).toBe(false);
+  });
 });
 
 describe('supersede', () => {

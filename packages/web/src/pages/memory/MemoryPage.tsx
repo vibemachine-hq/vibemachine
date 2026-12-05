@@ -246,14 +246,17 @@ export function tagText(tag: string): string {
   return run ? `#${shortRun(run[1]!)}` : `#${tag}`;
 }
 
-/** An entry outside the loaded list (deep link, a superseded one while hidden): found among the newest 200. */
+/**
+ * An entry outside the loaded list (deep link, a superseded one while hidden): asked by id (`filter[id]`, VM-697), so
+ * an entry of any age opens; "not found" only for an id that no longer exists.
+ */
 function EntryById({ id, project, onSupersede }: { id: string; project: Project; onSupersede: (m: Memory) => void }) {
   const q = useQuery({
     queryKey: ['memory', 'one', id],
     queryFn: async () => {
       const page = (await api.ops.listMemory({
         params: { id: project.id },
-        query: { include_superseded: true, limit: 200 } as never,
+        query: { include_superseded: true, 'filter[id]': id, limit: 1 } as never,
       })) as MemoryPageData;
       return page.items.find((m) => m.id === id) ?? null;
     },

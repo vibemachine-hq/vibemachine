@@ -12,6 +12,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { boardKey, loadBoard } from './board/model.js';
 import { Button, Dialog } from './controls.js';
 
 export type HistoryKind = 'config' | 'project' | 'task' | 'milestone';
@@ -116,6 +117,30 @@ export const UNDO_RANGES = [
   { id: '7d', label: 'Last 7 days', minutes: 10_080 },
 ] as const;
 
+/** A pickable item of the task / milestone select. */
+export type PickItem = { id: string; label: string; /** Another id the link may use (a task's ULID). */ alt?: string };
+
+/**
+ * The item the page shows (VM-698): the linked one (`?id=`, a task key or ULID), else the first. A linked id that is not among the items
+ * is `missing` — never silently the first item, whose Revert the owner did not ask for.
+ */
+export function pickItem(items: readonly PickItem[], ref: string | null): { id: string | null; missing: boolean } {
+  if (!ref) return { id: items[0]?.id ?? null, missing: false };
+  const hit = items.find((i) => i.id === ref || i.alt === ref);
+  return hit ? { id: hit.id, missing: false } : { id: null, missing: true };
+}
+
+/** Items whose label holds every word of `q` (case-insensitive); the selected one always stays in the select. */
+export function filterItems(items: readonly PickItem[], q: string, keep: string | null): PickItem[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [...items];
+  return items.filter((i) => i.id === keep || words.every((w) => i.label.toLowerCase().includes(w)));
+}
+
+/** Task keys in number order (SHO-2 before SHO-10). */
+const byKey = (a: Task, b: Task) =>
+  Number(a.key.split('-').pop()) - Number(b.key.split('-').pop()) || a.key.localeCompare(b.key);
+
 const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11';
 
 export function HistoryPage() {
@@ -139,12 +164,13 @@ export function HistoryPage() {
       { replace: true },
     );
 
+  // Every task of the project (VM-698: the first 200 left the rest unpickable); the board's query, so one cache.
   const tasks = useQuery({
-    queryKey: ['tasks', 'history-picker', project?.id],
-    queryFn: async () =>
-      (await api.ops.listTasks({ params: { id: project!.id }, query: { limit: 200 } as never })).items as Task[],
+    queryKey: boardKey(project?.id ?? ''),
+    queryFn: () => loadBoard(project!.id),
     enabled: kind === 'task' && !!project,
   });
+  const [search, setSearch] = useState('');
   const milestones = useQuery({
     queryKey: ['milestones', 'history-picker', project?.id],
     queryFn: async () =>
@@ -152,18 +178,17 @@ export function HistoryPage() {
         .items as Milestone[],
     enabled: kind === 'milestone' && !!project,
   });
-  const items: { id: string; label: string }[] =
+  const items: PickItem[] =
     kind === 'task'
-      ? (tasks.data ?? []).map((t) => ({ id: t.key, label: `${t.key} ${t.title}` }))
+      ? [...(tasks.data ?? [])].sort(byKey).map((t) => ({ id: t.key, alt: t.id, label: `${t.key} ${t.title}` }))
       : kind === 'milestone'
         ? (milestones.data ?? []).map((m) => ({ id: m.id, label: m.title }))
         : [];
-  const entityId =
-    kind === 'config'
-      ? 'global'
-      : kind === 'project'
-        ? (project?.id ?? null)
-        : (items.find((i) => i.id === itemRef)?.id ?? items[0]?.id ?? null);
+  const picked = pickItem(items, itemRef);
+  const listLoaded = kind === 'task' ? tasks.isSuccess : kind === 'milestone' ? milestones.isSuccess : true;
+  const missing = (kind === 'task' || kind === 'milestone') && listLoaded && picked.missing;
+  const entityId = kind === 'config' ? 'global' : kind === 'project' ? (project?.id ?? null) : picked.id;
+  const shown = kind === 'task' ? filterItems(items, search, entityId) : items;
 
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
@@ -175,7 +200,10 @@ export function HistoryPage() {
           aria-label="Entity type"
           className={`${field} max-md:flex-1`}
           value={kind}
-          onChange={(e) => set({ entity: e.target.value, id: null, v: null })}
+          onChange={(e) => {
+            setSearch('');
+            set({ entity: e.target.value, id: null, v: null });
+          }}
         >
           {HISTORY_KINDS.map((k) => (
             <option key={k.id} value={k.id}>
@@ -188,7 +216,10 @@ export function HistoryPage() {
             aria-label="Project"
             className={`${field} max-w-[220px] max-md:max-w-none max-md:flex-1`}
             value={project?.slug ?? ''}
-            onChange={(e) => set({ project: e.target.value, id: null, v: null })}
+            onChange={(e) => {
+              setSearch('');
+              set({ project: e.target.value, id: null, v: null });
+            }}
           >
             {(projects.data ?? []).map((p) => (
               <option key={p.id} value={p.slug}>
@@ -196,6 +227,16 @@ export function HistoryPage() {
               </option>
             ))}
           </select>
+        ) : null}
+        {kind === 'task' ? (
+          <input
+            type="search"
+            aria-label="Search tasks"
+            placeholder="Search tasks…"
+            className={`${field} w-[180px] max-md:w-full`}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         ) : null}
         {kind === 'task' || kind === 'milestone' ? (
           <select
@@ -206,7 +247,9 @@ export function HistoryPage() {
             onChange={(e) => set({ id: e.target.value, v: null })}
           >
             {items.length === 0 ? <option value="">{kind === 'task' ? 'No tasks' : 'No milestones'}</option> : null}
-            {items.map((i) => (
+            {missing ? <option value="">{`${itemRef} (not found)`}</option> : null}
+            {items.length > 0 && shown.length === 0 && !missing ? <option value="">No match</option> : null}
+            {shown.map((i) => (
               <option key={i.id} value={i.id}>
                 {i.label}
               </option>
@@ -214,7 +257,11 @@ export function HistoryPage() {
           </select>
         ) : null}
       </header>
-      {entityId ? (
+      {missing ? (
+        <EmptyState title={`${kind === 'task' ? 'Task' : 'Milestone'} ${itemRef} not found`}>
+          {`${project?.name ?? 'This project'} has no ${kind} ${itemRef}: it was deleted or the link is wrong. Pick another one above.`}
+        </EmptyState>
+      ) : entityId ? (
         <Versions
           kind={kind}
           entityId={entityId}

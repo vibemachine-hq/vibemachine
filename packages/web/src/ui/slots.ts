@@ -93,11 +93,43 @@ export const sessionsNote = (n: number) => (n ? ` · ${n} session${n === 1 ? '' 
 
 export const RUNS_OVERVIEW_KEY = ['runs', 'dashboard'] as const;
 
-/** The latest runs (Dashboard and the Nodes summary share this query, so their counts agree; VM-358). */
+type RunPage = { items: Run[]; next_cursor?: string | null };
+/** `GET /runs` as the overview calls it (injected in tests). */
+export type ListRuns = (query: Record<string, string | number>) => Promise<RunPage>;
+
+/** Page size and the most pages the overview reads: 2000 active runs is far beyond any cluster's slots. */
+const ACTIVE_PAGE = 500;
+const ACTIVE_MAX_PAGES = 4;
+
+/**
+ * Every active run (VM-695): a `filter[status]` query for queued, starting and running runs, following `next_cursor`,
+ * so an old run still running counts however many newer runs ended (the newest 50 missed it: "0 running" beside three
+ * live runs).
+ */
+export async function fetchActiveRuns(list: ListRuns): Promise<Run[]> {
+  const out: Run[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < ACTIVE_MAX_PAGES; page++) {
+    const res = await list({
+      'filter[status]': [...ACTIVE_RUN].join(','),
+      limit: ACTIVE_PAGE,
+      ...(cursor ? { cursor } : {}),
+    });
+    out.push(...res.items);
+    cursor = res.next_cursor ?? undefined;
+    if (!cursor) break;
+  }
+  return out;
+}
+
+/**
+ * The active runs (queued, starting, running): the Dashboard, the Nodes summary and the project header share this
+ * query, so their counts agree (VM-358); a status query, not the newest N runs (VM-695).
+ */
 export function useRunsOverview() {
   return useQuery({
     queryKey: RUNS_OVERVIEW_KEY,
-    queryFn: async () => (await api.ops.listRuns({ query: { limit: 50 } })).items as Run[],
+    queryFn: () => fetchActiveRuns(async (query) => (await api.ops.listRuns({ query: query as never })) as RunPage),
     refetchInterval: 30_000,
   });
 }
