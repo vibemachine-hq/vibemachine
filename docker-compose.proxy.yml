@@ -1,0 +1,44 @@
+# TLS proxy profile (task VM-13): Caddy with HTTPS, HSTS and secure cookies in front of the master.
+#   docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile master up -d
+# VIBEM_PROXY_DOMAIN = the name/IP browsers use (e.g. "vibem.example.com" or "10.0.1.140"), VIBEM_PROXY_TLS =
+# "internal" (default: Caddy's own CA for LAN/VPN) or an e-mail address for Let's Encrypt (docs/INSTALL.md).
+# The proxy has a fixed address (the top of its own /29: the master, started first, takes a low one) and the master
+# trusts X-Forwarded-* headers from it only.
+services:
+  master:
+    environment:
+      VIBEM_TRUSTED_PROXIES: ${VIBEM_TRUSTED_PROXIES:-${VIBEM_PROXY_IP:-172.30.250.6}/32}
+    networks: [default, vibem-proxy]
+
+  proxy:
+    image: caddy:2.8.4-alpine
+    profiles: [master]
+    environment:
+      VIBEM_PROXY_DOMAIN: ${VIBEM_PROXY_DOMAIN:-localhost}
+      VIBEM_PROXY_TLS: ${VIBEM_PROXY_TLS:-internal}
+      VIBEM_PROXY_UPSTREAM: master:3100
+    ports:
+      - '${VIBEM_PROXY_HTTPS_PORT:-443}:443'
+      - '${VIBEM_PROXY_HTTP_PORT:-80}:80'
+    volumes:
+      - ./images/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates (and Caddy's internal CA: its root is data/caddy/pki/authorities/local/root.crt).
+      - vibem-proxy-data:/data
+      - vibem-proxy-config:/config
+    networks:
+      vibem-proxy:
+        ipv4_address: ${VIBEM_PROXY_IP:-172.30.250.6}
+    depends_on: [master]
+    mem_limit: 64m
+    cpus: 0.5
+    restart: unless-stopped
+
+networks:
+  vibem-proxy:
+    ipam:
+      config:
+        - subnet: ${VIBEM_PROXY_SUBNET:-172.30.250.0/29}
+
+volumes:
+  vibem-proxy-data:
+  vibem-proxy-config:

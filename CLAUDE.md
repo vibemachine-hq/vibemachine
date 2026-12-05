@@ -59,6 +59,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `vibem-test-systemd:dev` (Debian + systemd), boots `vibem-test-probe` (256 MB, private cgroup namespace) and runs
   `packages/master/test/probe-systemd.it.test.ts` (bootstrap line → probe service → session-bound root commands);
   `VIBEM_IT_DOCKER=1` also enables `packages/master/test/bootstrap.it.test.ts` (the script in a plain container).
+- TLS proxy (task VM-13): `scripts/proxy-it.sh` starts a master from `vibemachine:dev` and Caddy
+  (`images/proxy/Caddyfile`, `caddy:2.8.4-alpine`, 64 MB) on a throwaway `vibem-test-proxy` network (fixed subnet, the
+  proxy trusted by `VIBEM_TRUSTED_PROXIES` like `docker-compose.proxy.yml`) and checks from a third container: http →
+  https, HSTS, login required, a `Secure` cookie, the client address and a WebSocket upgrade. Runs inside runs too.
 - ntfy channel (task 289): `scripts/ntfy-it.sh` starts a throwaway `vibem-test-ntfy` (64 MB, port 3116), runs
   `packages/master/test/ntfy.it.test.ts` against it and removes it.
 - Backups (task VM-6): `scripts/backup-it.sh` starts a master from `vibemachine:dev` with this tree's build copied in

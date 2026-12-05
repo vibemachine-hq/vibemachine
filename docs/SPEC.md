@@ -30,8 +30,9 @@ sessions) execute tasks in Docker containers on **nodes**. Everything an agent n
    must be permissive and attributed in `THIRD_PARTY.md`.
 
 ### 1.2 Out of scope for v1
-Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code and Codex CLI, TLS termination
-(added later; v1 = LAN + VPN), parallel runs within one project.
+Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code and Codex CLI, TLS termination in the
+master itself (v1 = LAN + VPN; an optional Caddy proxy in front is bundled since task VM-13, §3), parallel runs within
+one project.
 
 ## 2. Glossary
 
@@ -88,7 +89,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   downloaded, reached through the image's `/usr/local/bin/chromium` wrapper — serves Playwright and both browser MCPs
   (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
-  `proxy` (later: Caddy/TLS). Bundled Gitea (task VM-10): `--profile master --profile gitea` adds `gitea`
+  and the TLS proxy (task VM-13: the override file `docker-compose.proxy.yml` adds Caddy `caddy:2.8.4-alpine` to the
+  `master` profile — HTTPS with `tls internal` or Let's Encrypt, HSTS, HTTP → HTTPS, WebSockets and streams passed
+  through, 64 MB — at a fixed address on a network of its own that the master trusts via `VIBEM_TRUSTED_PROXIES`, so
+  the session cookie is `Secure` and the client address is the browser's; `scripts/proxy-it.sh`). Bundled Gitea (task VM-10): `--profile master --profile gitea` adds `gitea`
   (`gitea/gitea:1.22`, sqlite, install locked, registration off, SSH off, Packages on, 512 MB, port
   `VIBEM_GITEA_PORT` 3120; `VIBEM_GITEA_ROOT_URL` = the address nodes and browsers use for its UI and clone URLs) and
   the one-shot `gitea-init`: after Gitea is healthy it creates the admin `VIBEM_GITEA_ADMIN` (default `vibem-admin`)

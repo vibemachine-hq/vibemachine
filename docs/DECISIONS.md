@@ -2771,3 +2771,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   idle gap longer than `test_max_hours` the first dev run that merely started made a test due at once, and with
   `concurrent_test` off every other stream waited for that run and then for a test with one run to verify. A dev run
   that started before the last test and ended after it now counts too (its work was not in the tested tree).
+- **2026-12-05 — The TLS proxy is an override file, not a profile in `docker-compose.yml` (task VM-13).** Caddy has
+  to sit at an address the master trusts for `X-Forwarded-*`, which needs a network with a fixed subnet that the
+  master joins; a profile cannot make the master's network membership conditional, so with a profile every install
+  would create that subnet (and could collide with the host's networks) even without the proxy.
+  `docker-compose.proxy.yml` adds the network, the master's membership and `VIBEM_TRUSTED_PROXIES` only when it is
+  used, and the proxy service joins the `master` profile. TLS stays out of the master: Caddy terminates it (internal
+  CA by default, Let's Encrypt with an e-mail), the master keeps deriving the cookie's `Secure` flag from
+  `request.protocol`, and login rules are unchanged (password always, trusted networks by the real client address).
