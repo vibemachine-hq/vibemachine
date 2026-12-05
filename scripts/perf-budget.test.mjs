@@ -1,9 +1,11 @@
 // Performance budgets (task 228): regressions over 20 % warn; a CLI with an injected 300 ms start-up delay is caught.
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compare, measureCli, report, REGRESSION } from './perf-budget.mjs';
+import { freeTestPort } from '../packages/master/test/ports.js';
+import { compare, measureCli, memoryAfterGc, report, REGRESSION } from './perf-budget.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'vibem-perf-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -39,6 +41,49 @@ describe('perf budget comparison', () => {
     );
     expect(jitter.filter((r) => r.regressed)).toEqual([]);
   });
+
+  it('info-only metrics (the load peak RSS, VM-761) show their change but never warn', () => {
+    const rows = compare(
+      { master_rss_load_peak_mb: 370, master_rss_load_gc_mb: 160 },
+      { metrics: { master_rss_load_peak_mb: 215, master_rss_load_gc_mb: 160 } },
+    );
+    const peak = rows.find((r) => r.name === 'master_rss_load_peak_mb');
+    expect(peak).toMatchObject({ info: true, regressed: false });
+    expect(peak.change).toBeGreaterThan(0.7);
+    const lines = report(rows);
+    expect(lines.some((l) => l.startsWith('WARN'))).toBe(false);
+    expect(lines.find((l) => l.startsWith('master_rss_load_peak_mb'))).toContain('(info, not budgeted)');
+  });
+
+  it('memoryAfterGc drops the garbage a process holds before a major GC (VM-761)', async () => {
+    const port = await freeTestPort();
+    // ~120 MB of short-lived garbage that survives scavenges, then idle: only a full GC frees it.
+    const script = `globalThis.keep = []; for (let i = 0; i < 120; i++) globalThis.keep.push(new Array(128 * 1024).fill(i));
+      globalThis.keep = null; process.stderr.write('ready\\n'); setInterval(() => {}, 1000);`;
+    const child = spawn(process.execPath, [`--inspect=127.0.0.1:${port}`, '-e', script], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        let err = '';
+        child.stderr.on('data', (c) => {
+          err += c;
+          if (err.includes('ready')) resolve(undefined);
+        });
+        child.once('exit', (code) => reject(new Error(`child exited ${code}: ${err}`)));
+      });
+      const kept = await memoryAfterGc(port, child.pid);
+      expect(kept.heap_mb).toBeGreaterThan(0.5);
+      expect(kept.heap_mb).toBeLessThan(30);
+      if (process.platform === 'linux') expect(kept.rss_mb).toBeGreaterThan(10);
+    } finally {
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill('SIGKILL');
+      await exited;
+    }
+    // No inspector (the process is gone): an error, never a hang.
+    await expect(memoryAfterGc(port, child.pid, 2000)).rejects.toThrow();
+  }, 30_000);
 
   it('a 300 ms sleep injected into CLI start-up triggers the warning', () => {
     // Five samples and half the delay as the bound (VM-546): under gate load Node's own start-up jitters by tens of

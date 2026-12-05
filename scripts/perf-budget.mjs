@@ -3,12 +3,18 @@
 // master RSS idle and under load, the node daemon's idle RSS and the image sizes, compares them with
 // perf/baseline.json and WARNS (never fails) when a metric regressed by more than 20 %.
 //
+// The memory the master keeps after the load is read after a full GC (task VM-761): the master runs with
+// `--inspect` on a second test port and the script asks V8 for `HeapProfiler.collectGarbage` over the inspector. The
+// peak RSS during the load is reported for information only: it is bimodal (215 or 300-375 MB for the same build)
+// because the requests' promoted garbage piles up in old space until V8 decides on a mark-compact, and when that
+// happens depends on its heap growing heuristics, not on the code; the live heap stays ~60 MB either way.
+//
 //   node scripts/perf-budget.mjs [--fast] [--json] [--cli-bin <file>] [--update-baseline]
 //
 // --fast (the gate's form): fewer CLI runs and a 10 s load instead of 60 s. The master and node run from their built
 // `dist/` (`pnpm build`); without it those metrics are skipped. --update-baseline writes the measured values to
 // perf/baseline.json — commit it with the reason in the message (e.g. "perf: new baseline, sqlite upgrade").
-// Servers bind 127.0.0.1 on a free port in 3101–3119 and run in a temp dir that is removed afterwards.
+// Servers (and the master's inspector) bind 127.0.0.1 on free ports in 3101–3119 and run in a temp dir that is removed afterwards.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -32,11 +38,16 @@ export const METRICS = {
   api_tasks_list_p95_ms: 'ms',
   api_tasks_next_p95_ms: 'ms',
   master_rss_idle_mb: 'MB',
-  master_rss_load_mb: 'MB',
+  master_rss_load_gc_mb: 'MB',
+  master_heap_load_gc_mb: 'MB',
+  master_rss_load_peak_mb: 'MB',
   node_rss_idle_mb: 'MB',
   image_vibemachine_mb: 'MB',
   image_vibemachine_run_mb: 'MB',
 };
+
+/** Metrics shown with their change but never flagged: too noisy to budget (VM-761). */
+export const INFO_ONLY = new Set(['master_rss_load_peak_mb']);
 
 /**
  * Compares measured values with the baseline: one row per metric with the change and whether it regressed
@@ -53,7 +64,12 @@ export function compare(measured, baseline) {
       value,
       baseline: base,
       change,
-      regressed: change !== null && change > REGRESSION && value - base >= (MIN_DELTA[METRICS[name]] ?? 0),
+      info: INFO_ONLY.has(name),
+      regressed:
+        !INFO_ONLY.has(name) &&
+        change !== null &&
+        change > REGRESSION &&
+        value - base >= (MIN_DELTA[METRICS[name]] ?? 0),
     };
   });
 }
@@ -63,7 +79,8 @@ export function report(rows) {
   const fmt = (v, unit) => (v === null ? 'n/a' : `${Math.round(v * 10) / 10} ${unit}`);
   const lines = rows.map((r) => {
     const delta = r.change === null ? '' : ` (${r.change >= 0 ? '+' : ''}${Math.round(r.change * 100)} %)`;
-    return `${r.name.padEnd(26)} ${fmt(r.value, r.unit).padStart(10)}   baseline ${fmt(r.baseline, r.unit)}${delta}`;
+    const info = r.info ? '   (info, not budgeted)' : '';
+    return `${r.name.padEnd(26)} ${fmt(r.value, r.unit).padStart(10)}   baseline ${fmt(r.baseline, r.unit)}${delta}${info}`;
   });
   for (const r of rows.filter((x) => x.regressed)) {
     lines.push(`WARN: ${r.name} regressed ${Math.round(r.change * 100)} % (> ${REGRESSION * 100} %) vs the baseline`);
@@ -102,8 +119,61 @@ export function measureCli(bin, runs) {
   }
 }
 
-async function freePort() {
+/**
+ * A full GC of a Node process started with `--inspect=127.0.0.1:<port>` (V8 `CollectAllAvailableGarbage` through the
+ * inspector's `HeapProfiler.collectGarbage`), then its memory: `rss_mb` from /proc (the pooled pages the GC freed
+ * are given back) and `heap_mb` = `heapUsed`, the live heap. Throws when the inspector is not reachable.
+ */
+export async function memoryAfterGc(inspectPort, pid, timeoutMs = 15_000) {
+  const targets = await (await fetch(`http://127.0.0.1:${inspectPort}/json/list`)).json();
+  const url = targets[0]?.webSocketDebuggerUrl;
+  if (!url) throw new Error(`no inspector target on port ${inspectPort}`);
+  const ws = new WebSocket(url);
+  const pending = new Map();
+  let nextId = 0;
+  const failAll = (err) => {
+    for (const { reject } of pending.values()) reject(err);
+    pending.clear();
+  };
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(String(m.data));
+    const waiter = pending.get(msg.id);
+    if (!waiter) return;
+    pending.delete(msg.id);
+    if (msg.error) waiter.reject(new Error(`inspector: ${msg.error.message}`));
+    else waiter.resolve(msg.result);
+  };
+  ws.onclose = () => failAll(new Error('inspector connection closed'));
+  const timer = setTimeout(() => {
+    failAll(new Error('inspector did not answer in time'));
+    ws.close();
+  }, timeoutMs);
+  try {
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = () => reject(new Error(`cannot connect to the inspector on port ${inspectPort}`));
+    });
+    const call = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = ++nextId;
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    await call('HeapProfiler.collectGarbage');
+    const res = await call('Runtime.evaluate', { expression: 'process.memoryUsage().heapUsed', returnByValue: true });
+    const heapUsed = res?.result?.value;
+    if (typeof heapUsed !== 'number') throw new Error('inspector: no heapUsed');
+    return { rss_mb: rssMb(pid), heap_mb: heapUsed / 1024 / 1024 };
+  } finally {
+    clearTimeout(timer);
+    ws.onclose = null;
+    ws.close();
+  }
+}
+
+async function freePort(skip = []) {
   for (let port = 3101; port <= 3119; port++) {
+    if (skip.includes(port)) continue;
     const ok = await new Promise((resolve) => {
       const s = createServer();
       s.once('error', () => resolve(false));
@@ -132,7 +202,11 @@ async function measureServers({ loadMs, tasks }) {
       VIBEM_PORT: String(port),
       VIBEM_LOG_LEVEL: 'warn',
     };
-    const master = spawn(process.execPath, [masterMain], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const inspectPort = await freePort([port]);
+    const master = spawn(process.execPath, [`--inspect=127.0.0.1:${inspectPort}`, masterMain], {
+      env,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
     children.push(master);
     let stderr = '';
     master.stderr.on('data', (c) => (stderr += c));
@@ -197,7 +271,8 @@ async function measureServers({ loadMs, tasks }) {
     out.api_health_p95_ms = await timed('/health', 200);
     out.api_tasks_list_p95_ms = await timed(`/projects/${slug}/tasks?limit=50`, 100);
     out.api_tasks_next_p95_ms = await timed(`/projects/${slug}/tasks/next`, 100, controller);
-    // Load: 4 concurrent clients mixing list/next/health for `loadMs`; the peak RSS is the metric.
+    // Load: 4 concurrent clients mixing list/next/health for `loadMs`; then the memory kept after a full GC is the
+    // metric, the peak RSS during the load only information (VM-761).
     let peak = 0;
     const end = Date.now() + loadMs;
     const sampler = setInterval(() => (peak = Math.max(peak, rssMb(master.pid) ?? 0)), 250);
@@ -212,7 +287,10 @@ async function measureServers({ loadMs, tasks }) {
       }),
     );
     clearInterval(sampler);
-    out.master_rss_load_mb = peak || null;
+    out.master_rss_load_peak_mb = peak || null;
+    const kept = await memoryAfterGc(inspectPort, master.pid);
+    out.master_rss_load_gc_mb = kept.rss_mb;
+    out.master_heap_load_gc_mb = kept.heap_mb;
     // Node daemon idle: join, run, wait for its first heartbeats.
     if (existsSync(nodeBin)) {
       const join_ = await api('POST', '/nodes/tokens', { name: 'perf' });

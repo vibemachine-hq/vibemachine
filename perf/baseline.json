@@ -9,9 +9,14 @@
     "api_health_p95_ms": 1.4,
     "api_tasks_list_p95_ms": 4.2,
     "api_tasks_next_p95_ms": 10.9,
-    "master_rss_load_mb": 187,
+    "master_rss_load_gc_mb": 157.9,
+    "master_heap_load_gc_mb": 56.5,
+    "master_rss_load_peak_mb": 314.5,
     "node_rss_idle_mb": 124,
     "image_vibemachine_mb": 720.9,
     "image_vibemachine_run_mb": 1366.2
+  },
+  "notes": {
+    "master_*_load_*": "re-based 2026-12-05 on an amd64 node (steamdeck, --fast, median of 6 runs), task VM-761; the other metrics keep their earlier values"
   }
 }
