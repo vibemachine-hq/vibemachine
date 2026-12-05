@@ -1,0 +1,59 @@
+# Quality gate on GitHub (task VM-60): scripts/gate.sh in CI mode (VIBEM_GATE_CI=1) — frozen install, tree files,
+# prettier, lint, typecheck, unit tests, licence check, secret scan, public-tree deny-list, migrations, build and the
+# dependency audit (warn only). The UI e2e suite, the performance budgets (baseline: the 8 GB arm64 board) and the
+# host/Docker integration suites (scripts/*-it.sh) stay with the gate on the owner's machines.
+# Actions are pinned by commit SHA (tag in the comment); no secrets are used.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The migrations check compares with origin/main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: pnpm (corepack, version from package.json)
+        run: |
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >>"$GITHUB_ENV"
+
+      - name: pnpm store cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Gate
+        run: scripts/gate.sh
+        env:
+          VIBEM_GATE_CI: '1'

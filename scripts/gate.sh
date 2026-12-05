@@ -13,6 +13,10 @@
 # journal and warns (in the summary) when the branch's new migrations are stamped before the merge target's newest.
 # The tree files check (scripts/tree-files-check.mjs, task VM-678) fails on a core dump, Python bytecode (VM-636) or a file above 5 MiB in the
 # tree; it runs before the format check, which cannot read files above 2 GiB.
+# CI mode (VIBEM_GATE_CI=1, task VM-60; set by .github/workflows/ci.yml): the same steps off the Pi, except the UI e2e
+# suite and the performance budgets (their baseline is the 8 GB arm64 board), which are off unless VIBEM_GATE_E2E /
+# VIBEM_GATE_PERF ask for them; on GitHub Actions each step is a collapsible log group and the summary goes to the job
+# summary. Without the flag the gate is unchanged.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,6 +28,16 @@ fi
 
 fast=0
 [[ "${1:-}" == "--fast" ]] && fast=1
+ci=0
+[[ "${VIBEM_GATE_CI:-0}" == "1" ]] && ci=1
+if [[ $ci -eq 1 ]]; then
+  : "${VIBEM_GATE_E2E:=0}" "${VIBEM_GATE_PERF:=0}"
+  echo "gate: CI mode (e2e ${VIBEM_GATE_E2E}, perf ${VIBEM_GATE_PERF})"
+fi
+gha=0
+[[ $ci -eq 1 && "${GITHUB_ACTIONS:-}" == "true" ]] && gha=1
+group() { if [[ $gha -eq 1 ]]; then echo "::group::gate: $1"; else echo "━━ gate: $1"; fi; }
+endgroup() { [[ $gha -eq 1 ]] && echo "::endgroup::"; return 0; }
 
 steps=(
   "install|pnpm install --frozen-lockfile --prefer-offline"
@@ -49,12 +63,15 @@ failed=0
 for step in "${steps[@]}"; do
   name="${step%%|*}"
   cmd="${step#*|}"
-  echo "━━ gate: $name ($cmd)"
+  group "$name ($cmd)"
   start=$(date +%s)
   : >"$note_file"
   if bash -c "$cmd"; then
+    endgroup
     results+=("ok    $name ($(( $(date +%s) - start ))s)$(sed -n '1s/^/ — /p' "$note_file")")
   else
+    endgroup
+    [[ $gha -eq 1 ]] && echo "::error title=gate: $name failed::$cmd"
     results+=("FAIL  $name ($(( $(date +%s) - start ))s)$(sed -n '1s/^/ — /p' "$note_file")")
     failed=1
     # Without dependencies nothing else can run meaningfully.
@@ -64,11 +81,12 @@ done
 
 # Dependency audit of production dependencies: warnings only, never a failure; offline-tolerant (task 242).
 if [[ "${VIBEM_GATE_AUDIT:-1}" != "0" ]]; then
-  echo "━━ gate: audit (pnpm audit --prod)"
+  group "audit (pnpm audit --prod)"
   start=$(date +%s)
   audit_out=$(timeout 60 pnpm audit --prod --config.fetch-retries=0 --config.fetch-timeout=15000 2>&1)
   audit_rc=$?
   echo "$audit_out"
+  endgroup
   found=$(grep -oE '[0-9]+ vulnerabilit(y|ies) found' <<<"$audit_out" | head -n1)
   if [[ -n "$found" ]]; then
     results+=("warn  audit: $found ($(( $(date +%s) - start ))s)")
@@ -81,10 +99,11 @@ fi
 
 # Performance budgets: report + warnings, never a failure (task 228).
 if [[ "${VIBEM_GATE_PERF:-1}" != "0" ]]; then
-  echo "━━ gate: perf (node scripts/perf-budget.mjs --fast)"
+  group "perf (node scripts/perf-budget.mjs --fast)"
   start=$(date +%s)
   perf_out=$(node scripts/perf-budget.mjs --fast 2>&1)
   echo "$perf_out"
+  endgroup
   warns=$(grep -c '^WARN' <<<"$perf_out" || true)
   if grep -q '^perf-budget:' <<<"$perf_out"; then
     results+=("warn  perf: measurement failed ($(( $(date +%s) - start ))s)")
@@ -97,6 +116,14 @@ fi
 
 echo "━━ gate summary"
 printf '  %s\n' "${results[@]}"
+if [[ $gha -eq 1 && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  {
+    echo "### Gate: $([[ $failed -ne 0 ]] && echo FAILED || echo green)"
+    echo '```'
+    printf '%s\n' "${results[@]}"
+    echo '```'
+  } >>"$GITHUB_STEP_SUMMARY"
+fi
 if [[ $failed -ne 0 ]]; then
   echo "gate: FAILED"
   exit 1
