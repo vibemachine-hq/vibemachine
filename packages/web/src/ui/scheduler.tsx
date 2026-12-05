@@ -19,6 +19,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { nodeDownText, runsOnDownNodes, useNodesQuery } from './nodeDown.js';
+import { useProjectByRef } from './projects.js';
 import { useRunsOverview } from './slots.js';
 
 export const SCHEDULER_KEY = ['config', 'scheduler'] as const;
@@ -47,11 +48,17 @@ export function schedulerOff(s: SchedulerStatus | undefined): boolean {
   return !!s && (s.setting === 'off' || s.locked_by !== null);
 }
 
-export function SchedulerBanner() {
+/**
+ * `projectSlug` (VM-707): on a project's pages the banner waits for the project and stays away from workshops — they
+ * are not scheduled (chat and runbooks) and have no Run now.
+ */
+export function SchedulerBanner({ projectSlug }: { projectSlug?: string } = {}) {
   const q = useSchedulerStatus();
   const set = useSetScheduler();
+  const project = useProjectByRef(projectSlug ?? '', projectSlug !== undefined);
   const s = q.data;
   if (!schedulerOff(s)) return null;
+  if (projectSlug !== undefined && (!project.data || project.data.kind === 'workshop')) return null;
   return (
     <div
       role="status"
