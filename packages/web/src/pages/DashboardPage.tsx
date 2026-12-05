@@ -21,6 +21,7 @@ import {
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { listInboxAll } from '../lib/inbox.js';
 import { ActivityFeed } from './ActivityPage.js';
 import { edgeTone, typeLabel } from './InboxPage.js';
 import { ago, clock, tokens, usd } from '../ui/format.js';
@@ -129,12 +130,8 @@ function useDashboard() {
   const runs = useRunsOverview();
   const inbox = useQuery({
     queryKey: DASH_KEYS.inbox,
-    queryFn: async () => {
-      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200 } })) as {
-        items: InboxItem[];
-      };
-      return res.items;
-    },
+    // Every open item (task VM-690): the counts are the real totals and the card ranks all of them.
+    queryFn: async () => (await listInboxAll<InboxItem>({ status: 'open' })).items,
   });
   const nodes = useQuery({
     queryKey: DASH_KEYS.nodes,

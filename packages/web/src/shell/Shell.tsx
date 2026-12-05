@@ -34,6 +34,7 @@ import {
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
+import { listInboxAll } from '../lib/inbox.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { promptInstall, useInstallState } from '../lib/pwa.js';
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
@@ -55,12 +56,8 @@ const NAV_ICON = 18;
 export function useOpenInboxCount(enabled = true): number | undefined {
   const q = useQuery({
     queryKey: ['inbox', 'open-count'],
-    queryFn: async () => {
-      const res = (await api.ops.listInbox({ query: { status: 'open', limit: 200, fields: 'id' } })) as {
-        items: unknown[];
-      };
-      return res.items.length;
-    },
+    // Every open item, not the newest page (task VM-690).
+    queryFn: async () => (await listInboxAll({ status: 'open', fields: 'id' })).items.length,
     enabled,
     staleTime: 30_000,
   });
