@@ -2790,3 +2790,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Since the owner's machines are arm64, the CI smoke is where amd64 images get their regular check. `GITHUB_TOKEN`
   cannot change a package's visibility: the owner makes each package public once in its GitHub settings (the
   workflow warns while an anonymous pull fails). Deploying from these images is VM-62.
+- **2026-12-05 — GitHub mirror failures surface at once (task VM-59).** A public mirror that silently falls behind is
+  worse than a noisy one, so a `mirror_push` job that fails for good raises its own `health` item
+  (`mirror:<repo id>:<mirror>`) right away instead of waiting for the three-failure job crash loop; the next
+  successful push to that mirror resolves it. Job errors name the step and keep git's `remote:` lines (GitHub's push
+  protection and ruleset messages explain themselves there) plus a hint by pattern. Pushes stay non-forced: a mirror
+  that someone pushed to needs a human, not an overwrite. The push time limit is 30 min (was 10) for the first push of
+  a long history from a small host. Test fixtures no longer carry token-shaped literals (`glpat-…`, `ghp_…` built at
+  runtime or replaced by `fake-…-token-for-tests`) so GitHub push protection has nothing to match in new commits;
+  the setup is in `docs/PUBLISHING.md`.
