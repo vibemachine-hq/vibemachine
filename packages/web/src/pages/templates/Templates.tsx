@@ -5,16 +5,16 @@
  * /templates/:name`, `POST /projects/:id/template`.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project, ProjectTemplate } from '@vibem/shared';
+import { BUILTIN_TEMPLATES, DEFAULT_TEMPLATE, type Project, type ProjectTemplate } from '@vibem/shared';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 
 export const TEMPLATES_KEY = ['templates', 'list'] as const;
-export const DEFAULT_TEMPLATE_NAME = 'generic';
+export const DEFAULT_TEMPLATE_NAME: string = DEFAULT_TEMPLATE;
 /** The master's rule for template names (`TemplateName` in shared). */
 export const TEMPLATE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
@@ -27,9 +27,15 @@ export function useTemplates() {
   });
 }
 
-/** Built-ins first (the master's order), then custom ones by name. */
+/** Built-ins first in their canonical order (`generic`, the default, leads), then custom ones by name. */
 export function orderTemplates(list: readonly ProjectTemplate[]): ProjectTemplate[] {
-  const builtin = list.filter((t) => t.builtin);
+  const rank = (name: string) => {
+    const i = (BUILTIN_TEMPLATES as readonly string[]).indexOf(name);
+    return i < 0 ? BUILTIN_TEMPLATES.length : i;
+  };
+  const builtin = list
+    .filter((t) => t.builtin)
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
   const custom = list.filter((t) => !t.builtin).sort((a, b) => a.name.localeCompare(b.name));
   return [...builtin, ...custom];
 }
@@ -50,6 +56,17 @@ export function bundleSummary(t: Pick<ProjectTemplate, 'bundle'>): string {
     b.prompts.length ? plural(b.prompts.length, 'prompt') : '',
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'empty bundle';
+}
+
+/** Save errors in the dialog's words: an existing custom name points at the Replace box, not the API field. */
+export function saveErrorMessage(err: unknown, name: string): string {
+  if (
+    err instanceof ApiError &&
+    err.status === 409 &&
+    (err.details as { reason?: string } | undefined)?.reason === 'exists'
+  )
+    return `A custom template named ${name} already exists. Tick "Replace" to overwrite it, or choose another name.`;
+  return errorMessage(err);
 }
 
 /** A valid template name proposed from a project slug (`My Shop 2` → `my-shop-2`). */
@@ -89,7 +106,7 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
           <div
             role="radiogroup"
             aria-labelledby="template-picker-label"
-            className="grid max-h-[232px] grid-cols-3 gap-2 overflow-y-auto p-0.5 max-sm:grid-cols-2"
+            className="grid grid-cols-3 gap-2 p-0.5 max-sm:grid-cols-2 sm:max-h-[262px] sm:overflow-y-auto"
           >
             {list.map((t) => {
               const on = t.name === value;
@@ -455,7 +472,7 @@ export function SaveAsTemplateDialog({
           Workspace files come from the workspace repo's merge branch. Machine settings (danger switches, full access,
           test machines) and MCP server definitions are not copied.
         </p>
-        {save.error ? <p className="text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <p className="text-red">{saveErrorMessage(save.error, name)}</p> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../lib/api.js';
 import {
   SaveAsTemplateCard,
   SaveAsTemplateDialog,
@@ -13,6 +14,7 @@ import {
   TemplatePicker,
   TemplatesSettings,
   bundleSummary,
+  saveErrorMessage,
   orderTemplates,
   skillName,
   templateNameFrom,
@@ -56,8 +58,15 @@ function render(node: ReactNode, templates?: ProjectTemplate[]) {
 }
 
 describe('template helpers (VM-776)', () => {
-  it('orders built-ins first (master order), then custom ones by name', () => {
-    expect(orderTemplates(LIST).map((t) => t.name)).toEqual(['generic', 'node-ts', 'alpha', 'zeta']);
+  it('orders built-ins first (generic leads, canonical order), then custom ones by name', () => {
+    expect(orderTemplates([tpl('docs-only', true), ...LIST, tpl('android', true)]).map((t) => t.name)).toEqual([
+      'generic',
+      'node-ts',
+      'android',
+      'docs-only',
+      'alpha',
+      'zeta',
+    ]);
   });
 
   it('summarises a bundle, leaving empty parts out', () => {
@@ -153,5 +162,17 @@ describe('Save as template (VM-776)', () => {
     expect(html).toContain('A shop</textarea>');
     expect(html).toContain('Replace a custom template of this name');
     expect(html).not.toContain('role="alert"');
+  });
+
+  it('an existing custom name points at the Replace box; other errors as the master says them', () => {
+    const exists = new ApiError(409, 'conflict', 'template shop already exists (replace it with replace: true)', {
+      reason: 'exists',
+    });
+    expect(saveErrorMessage(exists, 'shop')).toContain('Tick "Replace" to overwrite it');
+    expect(saveErrorMessage(exists, 'shop')).not.toContain('replace: true');
+    const builtin = new ApiError(409, 'conflict', 'generic is a built-in template; choose another name', {
+      reason: 'builtin',
+    });
+    expect(saveErrorMessage(builtin, 'generic')).toBe('Generic is a built-in template; choose another name.');
   });
 });
