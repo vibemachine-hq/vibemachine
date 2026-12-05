@@ -216,6 +216,8 @@ self_update "$a" --to "/tmp/srv/$bad" --health-timeout 20
 [ "$rc" = 1 ] && [ "$(status_of <<<"$out")" = rolled_back ] || fail "broken release not rolled back: exit $rc $out"
 [ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "rollback did not restore current"
 inside "$a" "test ! -e /opt/vibemachine/releases/1.0.3-broken" || fail "the failed release was kept"
+[ "$(inside "$a" 'readlink /opt/vibemachine/previous')" = releases/1.0.1-it ] || fail "rollback lost previous (VM-669)"
+inside "$a" "test -f /opt/vibemachine/releases/1.0.1-it/VERSION" || fail "rollback deleted the older release (VM-669)"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after the rollback"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost in the rollback"
 echo "native-install-it: a release whose master dies is rolled back; the old one is healthy, data kept" >&2
