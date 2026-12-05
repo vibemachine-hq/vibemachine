@@ -3430,6 +3430,37 @@ test("node history: the agent's heap and working set over 24 h (VM-687)", async 
   expect(w.problems).toEqual([]);
 });
 
+test("settings about: the master's own memory history over 24 h and 30 d (VM-723)", async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=about`);
+  // The seeded buckets are a master without an in-process node in a 1 GB container; the test master's live samples
+  // join the newest bucket (its role and container decide the wording and the limit there).
+  const heap = page.getByRole('img', { name: /^Master( \+ node agent)? heap use, 24h: latest .*MB/ });
+  const mem = page.getByRole('img', { name: /^Master( \+ node agent)? memory use, 24h: latest .*MB/ });
+  await expect(heap).toBeVisible();
+  await expect(mem).toBeVisible();
+  // Restarted 20 minutes ago after 5 minutes down: the lines are broken there.
+  expect(await heap.locator('path').count()).toBeGreaterThan(1);
+  await expect(page.getByTestId('history-heap-legend')).toHaveText(/in use.*live/);
+  // Hover an older bucket: the seeded values.
+  await mem.scrollIntoViewIfNeeded();
+  const box = (await mem.boundingBox())!;
+  await mem.hover({ position: { x: box.width * 0.4, y: box.height / 2 } });
+  await expect(page.getByTestId('history-at')).toHaveText(/^(yesterday )?\d{1,2}:\d{2}/);
+  await expect(page.getByTestId('history-agent')).toHaveText(/^\d+% · \d+ MB \+ \d+ MB cache of 1\.0 GB$/);
+  await expect(page.getByTestId('history-heap')).toHaveText(/^\d+% · \d+ MB of 768 MB · \d+ MB live · RSS \d+ MB$/);
+  const value = (await page.getByTestId('history-heap').boundingBox())!;
+  expect(value.x + value.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  await page.getByRole('region', { name: /^Master( \+ node agent)? memory history$/ }).screenshot({
+    path: join(SHOTS, info.project.name, 'master-history-24h.png'),
+  });
+  await check(page, w, info, 'master-history-24h');
+  await page.getByRole('radio', { name: '30d' }).click();
+  await expect(page.getByRole('img', { name: /^Master( \+ node agent)? heap use, 30d: latest/ })).toBeVisible();
+  await check(page, w, info, 'master-history-30d');
+  expect(w.problems).toEqual([]);
+});
+
 test('node resources: allocatable edits round-trip; the GPU expose switch changes schedulability (VM-19)', async ({
   page,
 }, info) => {
