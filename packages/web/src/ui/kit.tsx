@@ -177,9 +177,20 @@ export function Card({ children, className = '' }: { children: ReactNode; classN
 }
 
 /** Card header: title, optional right side (links, counters). */
-export function CardHeader({ title, right }: { title: ReactNode; right?: ReactNode }) {
+export function CardHeader({
+  title,
+  right,
+  wrap = false,
+}: {
+  title: ReactNode;
+  right?: ReactNode;
+  /** The right part wraps below the title when both do not fit, instead of cutting the title (VM-763). */
+  wrap?: boolean;
+}) {
   return (
-    <header className="flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2">
+    <header
+      className={`flex min-h-11 items-center justify-between gap-3 border-b border-bd px-4 py-2 ${wrap ? 'flex-wrap gap-y-2' : ''}`}
+    >
       <h2 className="truncate text-[13px] font-[650]">{title}</h2>
       {right ? <div className="flex shrink-0 items-center gap-2 text-[12px] text-tx2">{right}</div> : null}
     </header>

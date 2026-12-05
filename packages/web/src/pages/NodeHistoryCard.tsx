@@ -200,7 +200,7 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
   const h = q.data;
   return (
     <Card>
-      <CardHeader title="History" right={<HistoryRangeSwitch range={range} onChange={setRange} />} />
+      <CardHeader wrap title="History" right={<HistoryRangeSwitch range={range} onChange={setRange} />} />
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !h ? (

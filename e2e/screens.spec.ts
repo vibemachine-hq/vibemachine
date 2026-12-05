@@ -3677,6 +3677,9 @@ test("settings about: the master's own memory history over 24 h and 30 d (VM-723
   // Restarted 20 minutes ago after 5 minutes down: the lines are broken there.
   expect(await heap.locator('path').count()).toBeGreaterThan(1);
   await expect(page.getByTestId('history-heap-legend')).toHaveText(/in use.*live/);
+  // The card title is never cut at 390 px: the range switch wraps below it (VM-763).
+  const title = page.getByRole('heading', { name: 'Master memory', exact: true });
+  expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   // Hover an older bucket: the seeded values.
   await mem.scrollIntoViewIfNeeded();
   const box = (await mem.boundingBox())!;
