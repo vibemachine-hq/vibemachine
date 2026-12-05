@@ -155,6 +155,39 @@ describe('GET /search', () => {
     });
     expect(await search('q=merge&types=task')).toEqual([]);
   });
+
+  it('counts hits per type over the whole match and pages past the limit (VM-699)', async () => {
+    for (let i = 0; i < 7; i++) await call('POST', '/projects/sync-music/tasks', { title: `Bulk task ${i}` });
+    for (let i = 0; i < 4; i++) await call('POST', '/projects/sync-music/memory', { kind: 'fact', title: `bulk ${i}` });
+    const first = (await call('GET', '/search?q=bulk&limit=5')).body;
+    expect(first.items).toHaveLength(5);
+    expect(first.counts).toEqual({ task: 7, inbox: 0, memory: 4, run: 0 });
+    // Pages cut one merged list: no overlap, nothing lost.
+    const second = (await call('GET', '/search?q=bulk&limit=5&offset=5')).body;
+    const third = (await call('GET', '/search?q=bulk&limit=5&offset=10')).body;
+    expect(second.counts).toEqual(first.counts);
+    const ids = [...first.items, ...second.items, ...third.items].map((i) => i.id);
+    expect(ids).toHaveLength(11);
+    expect(new Set(ids).size).toBe(11);
+    expect((await call('GET', '/search?q=bulk&limit=20')).body.items.map((i) => i.id)).toEqual(ids);
+    // Only the requested types are counted; filters apply to the counts too.
+    expect((await call('GET', '/search?q=bulk&types=task&limit=1')).body.counts).toEqual({ task: 7 });
+    expect((await call('GET', `/search?q=bulk&project=${other.slug}`)).body.counts).toEqual({
+      task: 0,
+      inbox: 0,
+      memory: 0,
+      run: 0,
+    });
+    expect((await call('GET', '/search?q=bulk&offset=901')).status).toBe(400);
+  });
+
+  it('a task found by its key counts once and stays first on page one only (VM-699)', async () => {
+    const t = await seed();
+    const byKey = (await call('GET', `/search?q=${t.key}&types=task`)).body;
+    expect(byKey.counts).toEqual({ task: 1 });
+    expect(byKey.items.map((i) => i.id)).toEqual([t.id]);
+    expect((await call('GET', `/search?q=${t.key}&types=task&offset=1`)).body.items).toEqual([]);
+  });
 });
 
 describe('transcript search (task VM-9)', () => {
@@ -206,6 +239,8 @@ describe('transcript search (task VM-9)', () => {
     // Project scoping: the other project's controller does not see it, this one's does.
     expect(await search(`q=turnstile&project=${other.slug}`)).toEqual([]);
     expect((await search('q=turnstile', ctl)).map((h) => h.id)).toEqual([run.id]);
+    // Runs count once per run, however many entries match (VM-699).
+    expect((await call('GET', '/search?q=turnstile&types=run')).body.counts).toEqual({ run: 1 });
   });
 
   it('backfills runs indexed before (gc) and drops a run from the index when retention removes its transcript', async () => {

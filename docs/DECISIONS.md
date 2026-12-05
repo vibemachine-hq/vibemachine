@@ -2694,3 +2694,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (default `512M`, the compose node limit); `--memory-max <size|infinity>` overrides it and is kept in `install.conf`
   across upgrades and self-updates. Runs are not in these cgroups (Docker containers, host-runtime transient units), so
   the cap only bounds the services; Node sizes its heap from it as in the containers.
+- 2026-12-05 (task VM-699): **search counts per type and pages.** `GET /search` returns `counts` (hits per requested
+  type over the whole match, capped at 1000 so a common word over a big transcript index stays cheap; the UI shows
+  "1000+") and takes `offset` (≤ 900) for pages of the same merged list. The search screen's type chips show these
+  counts instead of counting the merged top 50, and Load more fetches the next 50. Additive: older clients ignore
+  `counts`.

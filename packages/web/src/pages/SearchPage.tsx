@@ -6,7 +6,7 @@
  * Task 385: a date filter (`since=24h|7d|30d`) and a Files tab (`in=files`) that greps the selected project's
  * workspace through `GET /projects/:id/files/search` and links into Workbench · Files.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import {
   SEARCH_MARK_END,
   SEARCH_MARK_START,
@@ -38,8 +38,15 @@ export const SEARCH_TYPE_LABEL: Record<SearchType, string> = {
 /** Results per page of the search screen (API maximum is 100). */
 export const SEARCH_PAGE_LIMIT = 50;
 
+/** Per-type counts stop here on the master (`SEARCH_COUNT_CAP`, VM-699); kept local like the chip types. */
+export const SEARCH_COUNT_CAP = 1000;
+/** Highest `offset` the API takes (`offset + limit` stays within the count cap). */
+export const SEARCH_MAX_OFFSET = 900;
+
 export interface SearchData {
   items: SearchHit[];
+  /** Hits per requested type over the whole match (VM-699), each capped at {@link SEARCH_COUNT_CAP}. */
+  counts: Partial<Record<SearchType, number>>;
   /** Round trip of the request in ms (shown next to the count). */
   ms: number;
 }
@@ -76,6 +83,21 @@ export const searchKey = (
     limit,
     since ?? 'any',
   ] as const;
+
+/** Query key of a further page (VM-699: Load more) of the list under {@link searchKey}. */
+export const searchPageKey = (base: ReturnType<typeof searchKey>, offset: number) => [...base, offset] as const;
+
+/** A count as shown: `1000+` at the cap. */
+export function countText(n: number): string {
+  return n >= SEARCH_COUNT_CAP ? `${SEARCH_COUNT_CAP}+` : String(n);
+}
+
+/** Total hits of the selected types (all types when none is selected); null = counts not known. */
+export function totalOf(counts: SearchData['counts'] | undefined, types: readonly SearchType[]): number | null {
+  if (!counts) return null;
+  const list = types.length ? types : SEARCH_TYPE_CHIPS;
+  return list.reduce((sum, t) => sum + (counts[t] ?? 0), 0);
+}
 
 /** `types=task,memory` → known types in chip order, duplicates and unknown values dropped. */
 export function parseTypes(v: string | null): SearchType[] {
@@ -183,6 +205,7 @@ export async function fetchSearch(
   project: string | null,
   limit: number,
   since?: string,
+  offset = 0,
 ): Promise<SearchData> {
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const res = await api.ops.search({
@@ -192,10 +215,12 @@ export async function fetchSearch(
       ...(types.length ? { types: types.join(',') } : {}),
       ...(project ? { project } : {}),
       ...(since ? { since } : {}),
+      ...(offset ? { offset } : {}),
     } as never,
   });
   const ended = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  return { items: (res as { items: SearchHit[] }).items, ms: Math.round(ended - started) };
+  const body = res as { items: SearchHit[]; counts?: SearchData['counts'] };
+  return { items: body.items, counts: body.counts ?? {}, ms: Math.round(ended - started) };
 }
 
 /** `value` after it stopped changing for `ms`. */
@@ -299,11 +324,27 @@ export function SearchPage() {
     set({ q: text.trim() || null });
   };
 
+  const listKey = searchKey(q, types, project, SEARCH_PAGE_LIMIT, sinceId || null);
   const search = useQuery({
-    queryKey: searchKey(q, types, project, SEARCH_PAGE_LIMIT, sinceId || null),
+    queryKey: listKey,
     queryFn: () => fetchSearch(q, types, project, SEARCH_PAGE_LIMIT, since),
     enabled: q.length > 0 && !inFiles,
     staleTime: 15_000,
+  });
+  // Load more (VM-699): further pages of the same merged list, `offset` = 50, 100, …; a new search starts over.
+  const listId = listKey.join('\u0000');
+  const [more, setMore] = useState({ listId, pages: 0 });
+  const extraPages = more.listId === listId ? more.pages : 0;
+  const extra = useQueries({
+    queries: Array.from({ length: extraPages }, (_, i) => {
+      const offset = (i + 1) * SEARCH_PAGE_LIMIT;
+      return {
+        queryKey: searchPageKey(listKey, offset),
+        queryFn: () => fetchSearch(q, types, project, SEARCH_PAGE_LIMIT, since, offset),
+        enabled: q.length > 0 && !inFiles,
+        staleTime: 15_000,
+      };
+    }),
   });
   // The type chips count the query over every type, so unselected chips keep their numbers (VM-379); with no type
   // selected this is the same query as above.
@@ -323,7 +364,14 @@ export function SearchPage() {
   const slugOf = (id: string) => projectMap.get(id)?.slug;
   const internalOf = (id: string) => projectMap.get(id)?.internal === true;
 
-  const items = search.data?.items ?? [];
+  const items = [...(search.data?.items ?? []), ...extra.flatMap((p) => p.data?.items ?? [])];
+  const total = totalOf(search.data?.counts, types);
+  const lastPage = extraPages === 0 ? search : extra[extraPages - 1];
+  const nextOffset = (extraPages + 1) * SEARCH_PAGE_LIMIT;
+  const lastFull = (lastPage?.data?.items.length ?? 0) >= SEARCH_PAGE_LIMIT;
+  const loadingMore = extra.some((p) => p.isPending);
+  const moreFailed = extra.find((p) => p.isError);
+  const canLoadMore = lastFull && nextOffset <= SEARCH_MAX_OFFSET && (total === null || items.length < total);
   const filtered = types.length > 0 || project !== null || sinceId !== '';
   const fileProject = project ? projectMap.get(project) : undefined;
 
@@ -345,8 +393,12 @@ export function SearchPage() {
         </div>
         {q && search.data && !inFiles ? (
           <p className="text-[12px] text-tx2" aria-live="polite">
-            <span className="font-mono">{items.length}</span>
-            {` result${items.length === 1 ? '' : 's'}${items.length >= SEARCH_PAGE_LIMIT ? ' (top)' : ''} · `}
+            <span className="font-mono">{total === null ? items.length : countText(total)}</span>
+            {` result${(total ?? items.length) === 1 ? '' : 's'}`}
+            {total !== null && items.length < total ? (
+              <span className="text-tx3">{` · showing ${items.length}`}</span>
+            ) : null}
+            {' · '}
             <span className="font-mono">{`${search.data.ms} ms`}</span>
           </p>
         ) : null}
@@ -361,9 +413,12 @@ export function SearchPage() {
             key={t}
             active={!inFiles && types.includes(t)}
             onClick={() => set({ types: toggleType(types, t).join(',') || null, in: null })}
-            count={q && counts.data ? countOf(counts.data.items, t) : undefined}
           >
             {SEARCH_TYPE_LABEL[t]}
+            {/* Per-type counts over the whole match, not the merged page (VM-699); `1000+` at the cap. */}
+            {q && counts.data ? (
+              <span className="font-mono text-tx3">{countText(counts.data.counts[t] ?? 0)}</span>
+            ) : null}
           </Chip>
         ))}
         <Chip active={inFiles} onClick={() => set({ in: inFiles ? null : 'files' })} label="Files">
@@ -471,14 +526,27 @@ export function SearchPage() {
               />
             ))}
           </ul>
+          {canLoadMore || loadingMore || moreFailed ? (
+            <div className="flex flex-wrap items-center justify-center gap-2 border-t border-bd px-4 py-3 text-[12px] text-tx2">
+              {moreFailed ? <Note tone="red">{`Could not load more: ${errorMessage(moreFailed.error)}`}</Note> : null}
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => (moreFailed ? void moreFailed.refetch() : setMore({ listId, pages: extraPages + 1 }))}
+                className="h-8 rounded-md border border-bd bg-s1 px-3 font-semibold text-tx hover:bg-s2 disabled:opacity-60 max-md:h-11 max-md:w-full"
+              >
+                {loadingMore ? 'Loading…' : moreFailed ? 'Retry' : `Load ${SEARCH_PAGE_LIMIT} more`}
+              </button>
+            </div>
+          ) : lastFull && total !== null && items.length < total ? (
+            <p className="border-t border-bd px-4 py-3 text-center text-[12px] text-tx3">
+              {`Showing the best ${items.length}. Narrow the search with more words or a filter to see the rest.`}
+            </p>
+          ) : null}
         </Card>
       )}
     </div>
   );
-}
-
-function countOf(items: readonly SearchHit[], t: SearchType): number {
-  return items.filter((h) => h.type === t).length;
 }
 
 /** Workbench file search of one project (Files tab, task 385): matching names, then matching lines. */

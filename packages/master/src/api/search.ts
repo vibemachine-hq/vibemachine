@@ -1,4 +1,4 @@
-import { routes, SEARCH_TYPES, type SearchHit } from '@vibem/shared';
+import { routes, SEARCH_TYPES, type SearchHit, type SearchType } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import { ftsQuery } from '../db/repositories/memory.js';
@@ -28,16 +28,15 @@ export function registerSearchRoutes(
     }
     const types = query.types && query.types.length > 0 ? query.types : [...SEARCH_TYPES];
     const limit = query.limit ?? 20;
+    const offset = query.offset ?? 0;
+    const scope = {
+      types,
+      ...(projectId ? { project_id: projectId } : {}),
+      ...(query.since ? { since: query.since } : {}),
+    };
     const match = ftsQuery(query.q);
-    let items: SearchHit[] = match
-      ? deps.repos.search.search(match, {
-          types,
-          limit,
-          ...(projectId ? { project_id: projectId } : {}),
-          ...(query.since ? { since: query.since } : {}),
-        })
-      : [];
     // A task key finds that task first (keys are not words the tokenizer keeps together).
+    let pinned: SearchHit | undefined;
     if (types.includes('task') && TASK_KEY.test(query.q.trim())) {
       const t = deps.repos.tasks.resolve(query.q.trim().toUpperCase());
       if (
@@ -45,22 +44,28 @@ export function registerSearchRoutes(
         (projectId === undefined || t.project_id === projectId) &&
         (!query.since || t.updated_at >= query.since)
       ) {
-        const best = Math.min(0, ...items.map((i) => i.rank)) - 1;
-        items = [
-          {
-            type: 'task' as const,
-            id: t.id,
-            project_id: t.project_id,
-            key: t.key,
-            title: t.title,
-            status: t.status,
-            snippet: t.title,
-            rank: best,
-          },
-          ...items.filter((i) => i.id !== t.id),
-        ].slice(0, limit);
+        pinned = {
+          type: 'task' as const,
+          id: t.id,
+          project_id: t.project_id,
+          key: t.key,
+          title: t.title,
+          status: t.status,
+          snippet: t.title,
+          rank: 0,
+        };
       }
     }
+    // Pages (VM-699) cut the same merged list: the pinned task first, then the word hits without it.
+    let items: SearchHit[] = match ? deps.repos.search.search(match, { ...scope, limit: offset + limit }) : [];
+    if (pinned) {
+      const id = pinned.id;
+      items = [{ ...pinned, rank: Math.min(0, ...items.map((i) => i.rank)) - 1 }, ...items.filter((i) => i.id !== id)];
+    }
+    items = items.slice(offset, offset + limit);
+    const counts: Partial<Record<SearchType, number>> = match
+      ? deps.repos.search.count(match, scope, pinned?.id)
+      : Object.fromEntries(types.map((t) => [t, t === 'task' && pinned ? 1 : 0]));
     // Run hits (task VM-9): `<mode> run`, with the run's first task when it has one.
     items = items.map((i) => {
       if (i.type !== 'run') return i;
@@ -68,6 +73,6 @@ export function registerSearchRoutes(
       const task = run?.task_ids[0] ? deps.repos.tasks.get(run.task_ids[0]) : undefined;
       return { ...i, title: `${i.title} run${task ? ` · ${task.key} ${task.title}` : ''}` };
     });
-    return { items };
+    return { items, counts };
   });
 }

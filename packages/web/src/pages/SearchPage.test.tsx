@@ -8,6 +8,8 @@ import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   SEARCH_PAGE_LIMIT,
   SearchPage,
+  countText,
+  totalOf,
   hitHref,
   parseTypes,
   searchHref,
@@ -174,7 +176,11 @@ describe('search helpers (task 72)', () => {
 
 describe('search screen (task 72)', () => {
   it('renders typed hits with highlights, escaped text, meta and links', () => {
-    const html = render('/search?q=checkout', { items: [task, inbox, memory], ms: 12 });
+    const html = render('/search?q=checkout', {
+      items: [task, inbox, memory],
+      counts: { task: 1, inbox: 1, memory: 1, run: 0 },
+      ms: 12,
+    });
     expect(html).toContain('Checkout page');
     expect(html).toContain('SH-12');
     expect(html).toContain('Shop');
@@ -191,29 +197,72 @@ describe('search screen (task 72)', () => {
   });
 
   it('type chips with counts and the project select', () => {
-    const html = render('/search?q=checkout', { items: [task, inbox, memory], ms: 3 });
+    const html = render('/search?q=checkout', {
+      items: [task, inbox, memory],
+      counts: { task: 1, inbox: 1, memory: 1, run: 0 },
+      ms: 3,
+    });
     expect(html).toMatch(/aria-pressed="true"[^>]*>All</);
     for (const s of ['Tasks', 'Inbox', 'Memory', 'All projects']) expect(html).toContain(s);
     expect(html).toContain(`<option value="${P1}">Shop</option>`);
     expect(html).toMatch(/>Tasks<span class="font-mono text-tx3">1<\/span>/);
   });
 
+  it('chips show per-type counts of the whole match, the header the total; Load more past the first page (VM-699)', () => {
+    // The merged top 50 are all memory, yet tasks and inbox items match too.
+    const page = Array.from({ length: SEARCH_PAGE_LIMIT }, (_, i) =>
+      hit({ ...memory, id: `01JMEM${String(i).padStart(20, '0')}` }),
+    );
+    const html = render('/search?q=checkout', {
+      items: page,
+      counts: { task: 420, inbox: 1000, memory: 320, run: 0 },
+      ms: 4,
+    });
+    expect(html).toMatch(/>Tasks<span class="font-mono text-tx3">420<\/span>/);
+    expect(html).toMatch(/>Inbox<span class="font-mono text-tx3">1000\+<\/span>/);
+    expect(html).toMatch(/>Memory<span class="font-mono text-tx3">320<\/span>/);
+    expect(html).toMatch(/>Transcripts<span class="font-mono text-tx3">0<\/span>/);
+    expect(html).toMatch(/>1000\+<\/span> results/);
+    expect(html).toContain('showing 50');
+    expect(html).toContain('Load 50 more');
+    // A short last page or everything shown: no Load more.
+    const all = render('/search?q=checkout', {
+      items: [task],
+      counts: { task: 1, inbox: 0, memory: 0, run: 0 },
+      ms: 1,
+    });
+    expect(all).not.toContain('Load 50 more');
+    expect(all).not.toContain('showing');
+  });
+
+  it('count helpers (VM-699)', () => {
+    expect(countText(999)).toBe('999');
+    expect(countText(1000)).toBe('1000+');
+    expect(totalOf({ task: 3, inbox: 2, memory: 1 }, [])).toBe(6);
+    expect(totalOf({ task: 3, inbox: 2, memory: 1 }, ['inbox', 'run'])).toBe(2);
+    expect(totalOf(undefined, [])).toBeNull();
+  });
+
   it('filters come from the URL and select the matching query', () => {
     const key = searchKey('checkout', ['inbox'], P1, SEARCH_PAGE_LIMIT);
-    const html = render(`/search?q=checkout&types=inbox&project=${P1}`, { items: [inbox], ms: 1 }, key);
+    const html = render(
+      `/search?q=checkout&types=inbox&project=${P1}`,
+      { items: [inbox], counts: { inbox: 1 }, ms: 1 },
+      key,
+    );
     expect(html).toMatch(/aria-pressed="true"[^>]*>Inbox</);
     expect(html).toContain(`<option value="${P1}" selected="">Shop</option>`);
-    expect(html).toMatch(/>1<\/span> result /);
+    expect(html).toMatch(/>1<\/span> result(?!s)/);
   });
 
   it('empty query, loading and no-results states', () => {
     expect(render('/search', null)).toContain('Search tasks, inbox and memory');
     expect(render('/search?q=checkout', null)).toContain('Searching…');
-    const none = render('/search?q=checkout', { items: [], ms: 2 });
+    const none = render('/search?q=checkout', { items: [], counts: {}, ms: 2 });
     expect(none).toContain('No results for “checkout”.');
     const filtered = render(
       '/search?q=checkout&types=task',
-      { items: [], ms: 2 },
+      { items: [], counts: {}, ms: 2 },
       searchKey('checkout', ['task'], null, SEARCH_PAGE_LIMIT),
     );
     expect(filtered).toContain('with these filters');

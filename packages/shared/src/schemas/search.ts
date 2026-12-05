@@ -37,6 +37,8 @@ export const SearchQuery = z.object({
   /** Only items changed (tasks) or created (inbox, memory) at or after this time (task 385). */
   since: z.iso.datetime().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+  /** Merged hits to skip (VM-699: the search screen's Load more); `offset + limit` at most `SEARCH_COUNT_CAP`. */
+  offset: z.coerce.number().int().min(0).max(900).optional(),
 });
 export type SearchQuery = z.input<typeof SearchQuery>;
 
@@ -62,5 +64,18 @@ export const SearchHit = named(
 );
 export type SearchHit = z.infer<typeof SearchHit>;
 
-export const SearchResult = named('SearchResult', z.object({ items: z.array(SearchHit) }));
+/** Per-type hit counts stop here (VM-699): a count equal to it reads "1000+". */
+export const SEARCH_COUNT_CAP = 1000;
+
+export const SearchResult = named(
+  'SearchResult',
+  z.object({
+    items: z.array(SearchHit),
+    /**
+     * Hits per requested type over the whole match, regardless of `limit`/`offset` (VM-699), each capped at
+     * `SEARCH_COUNT_CAP`. Runs count once per run. A pinned task key (`SM-12`) is not counted twice.
+     */
+    counts: z.partialRecord(SearchType, z.int().min(0)),
+  }),
+);
 export type SearchResult = z.infer<typeof SearchResult>;

@@ -1,4 +1,4 @@
-import { SEARCH_MARK_END, SEARCH_MARK_START, type SearchHit, type SearchType } from '@vibem/shared';
+import { SEARCH_COUNT_CAP, SEARCH_MARK_END, SEARCH_MARK_START, type SearchHit, type SearchType } from '@vibem/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { RepoContext } from './context.js';
 
@@ -30,28 +30,43 @@ export function searchRepository({ db }: RepoContext) {
 
   const sinceCond = (column: SQL, since: string | undefined): SQL => (since ? sql`${column} >= ${since}` : sql`1`);
 
+  type Scope = Pick<SearchFilter, 'project_id' | 'since'>;
+  const from: Record<SearchType, SQL> = {
+    task: sql`tasks_fts JOIN tasks t ON t.id = tasks_fts.id`,
+    inbox: sql`inbox_fts JOIN inbox_items i ON i.id = inbox_fts.id`,
+    run: sql`transcripts_fts f JOIN runs r ON r.id = f.run_id`,
+    memory: sql`memories_fts JOIN memories m ON m.id = memories_fts.id`,
+  };
+  const where: Record<SearchType, (match: string, f: Scope) => SQL> = {
+    task: (match, f) => sql`tasks_fts MATCH ${match} AND ${projectCond(sql`t.project_id`, f.project_id)}
+      AND ${sinceCond(sql`t.updated_at`, f.since)}`,
+    inbox: (match, f) => sql`inbox_fts MATCH ${match} AND ${projectCond(sql`i.project_id`, f.project_id)}
+      AND ${sinceCond(sql`i.created_at`, f.since)}`,
+    run: (match, f) => sql`transcripts_fts MATCH ${match} AND ${projectCond(sql`r.project_id`, f.project_id)}
+      AND ${sinceCond(sql`r.created_at`, f.since)}`,
+    memory: (match, f) => sql`memories_fts MATCH ${match} AND m.superseded_by IS NULL
+      AND ${projectCond(sql`m.project_id`, f.project_id)} AND ${sinceCond(sql`m.created_at`, f.since)}`,
+  };
+
   return {
     search(match: string, filter: SearchFilter): SearchHit[] {
+      const limit = filter.limit;
       const hits: SearchHit[] = [];
       type Row = Omit<SearchHit, 'type'>;
       if (filter.types.includes('task')) {
         const rows = db.all<Row>(sql`
           SELECT t.id, t.project_id, t.key, t.title, t.status, ${SNIPPET('tasks_fts')} AS snippet,
                  bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0) AS rank
-          FROM tasks_fts JOIN tasks t ON t.id = tasks_fts.id
-          WHERE tasks_fts MATCH ${match} AND ${projectCond(sql`t.project_id`, filter.project_id)}
-            AND ${sinceCond(sql`t.updated_at`, filter.since)}
-          ORDER BY rank LIMIT ${filter.limit}`);
+          FROM ${from.task} WHERE ${where.task(match, filter)}
+          ORDER BY rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'task' as const })));
       }
       if (filter.types.includes('inbox')) {
         const rows = db.all<Row>(sql`
           SELECT i.id, i.project_id, NULL AS key, i.title, i.status, ${SNIPPET('inbox_fts')} AS snippet,
                  bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0) AS rank
-          FROM inbox_fts JOIN inbox_items i ON i.id = inbox_fts.id
-          WHERE inbox_fts MATCH ${match} AND ${projectCond(sql`i.project_id`, filter.project_id)}
-            AND ${sinceCond(sql`i.created_at`, filter.since)}
-          ORDER BY rank LIMIT ${filter.limit}`);
+          FROM ${from.inbox} WHERE ${where.inbox(match, filter)}
+          ORDER BY rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
       }
       if (filter.types.includes('run')) {
@@ -59,30 +74,50 @@ export function searchRepository({ db }: RepoContext) {
         const rows = db.all<Row & { seq: number }>(sql`
           SELECT r.id, r.project_id, NULL AS key, r.mode AS title, r.status, f.seq AS seq,
                  ${SNIPPET('transcripts_fts')} AS snippet, bm25(transcripts_fts) AS rank
-          FROM transcripts_fts f JOIN runs r ON r.id = f.run_id
-          WHERE transcripts_fts MATCH ${match} AND ${projectCond(sql`r.project_id`, filter.project_id)}
-            AND ${sinceCond(sql`r.created_at`, filter.since)}
-          ORDER BY rank LIMIT ${filter.limit * 5}`);
+          FROM ${from.run} WHERE ${where.run(match, filter)}
+          ORDER BY rank LIMIT ${limit * 5}`);
         const seen = new Set<string>();
         for (const r of rows) {
           if (seen.has(r.id)) continue;
           seen.add(r.id);
           hits.push({ ...r, seq: Number(r.seq), type: 'run' as const });
-          if (seen.size >= filter.limit) break;
+          if (seen.size >= limit) break;
         }
       }
       if (filter.types.includes('memory')) {
         const rows = db.all<Row>(sql`
           SELECT m.id, m.project_id, NULL AS key, m.title, m.kind AS status, ${SNIPPET('memories_fts')} AS snippet,
                  bm25(memories_fts, 0.0, 10.0, 1.0, 5.0) AS rank
-          FROM memories_fts JOIN memories m ON m.id = memories_fts.id
-          WHERE memories_fts MATCH ${match} AND m.superseded_by IS NULL
-            AND ${projectCond(sql`m.project_id`, filter.project_id)}
-            AND ${sinceCond(sql`m.created_at`, filter.since)}
-          ORDER BY rank LIMIT ${filter.limit}`);
+          FROM ${from.memory} WHERE ${where.memory(match, filter)}
+          ORDER BY rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'memory' as const })));
       }
-      return hits.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id)).slice(0, filter.limit);
+      return hits.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id)).slice(0, limit);
+    },
+
+    /**
+     * Hits per type over the whole match (VM-699), independent of `limit`: what the type chips show. Runs count once
+     * per run. Each count stops at {@link SEARCH_COUNT_CAP}. `pinnedTask` (a task found by its key) counts once more
+     * unless the words match it anyway.
+     */
+    count(
+      match: string,
+      filter: Omit<SearchFilter, 'limit'>,
+      pinnedTask?: string,
+    ): Partial<Record<SearchType, number>> {
+      const out: Partial<Record<SearchType, number>> = {};
+      for (const t of filter.types) {
+        const id = t === 'run' ? sql`DISTINCT r.id` : sql`1`;
+        const row = db.get<{ n: number }>(sql`
+          SELECT count(*) AS n FROM (SELECT ${id} FROM ${from[t]} WHERE ${where[t](match, filter)}
+                                     LIMIT ${SEARCH_COUNT_CAP})`);
+        out[t] = Number(row?.n ?? 0);
+      }
+      if (pinnedTask !== undefined && out.task !== undefined && out.task < SEARCH_COUNT_CAP) {
+        const hit = db.get(sql`SELECT 1 FROM ${from.task} WHERE ${where.task(match, filter)} AND t.id = ${pinnedTask}`);
+        if (!hit) out.task += 1;
+      }
+      return out;
     },
   };
 }
