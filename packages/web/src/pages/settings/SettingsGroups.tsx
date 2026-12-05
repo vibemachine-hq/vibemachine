@@ -140,7 +140,14 @@ export function SettingsGroups({
   const flag = params.get('advanced');
   // `?setting=<key>` (search results, "inherited from platform" links) jumps to the key, opening Advanced if needed.
   const target = params.get('setting');
-  const targetHidden = !!target && !settingsIndex().some((e) => e.path === target && e.meta.basic);
+  // A key no setting has (a stale link from History/Activity, a renamed key) gets a note and leaves Basic/Advanced
+  // as they were (VM-413). Judged once the rows are there: the index has every key of the schema, rows the values.
+  const unknownTarget =
+    !!target &&
+    rows.length > 0 &&
+    !settingsIndex().some((e) => e.path === target) &&
+    !rows.some((r) => r.path === target);
+  const targetHidden = !!target && !unknownTarget && !settingsIndex().some((e) => e.path === target && e.meta.basic);
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
   useEffect(() => {
     if (!target || rows.length === 0) return;
@@ -181,6 +188,28 @@ export function SettingsGroups({
             : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
         </span>
       </div>
+      {unknownTarget ? (
+        <div
+          role="status"
+          className="flex items-center gap-3 rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5"
+        >
+          <span className="min-w-0 flex-1 text-[13px] text-tx2">
+            There is no setting “<span className="font-mono text-[12px] break-all">{target}</span>” — it may have been
+            renamed or removed. Search the settings above.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.delete('setting');
+              setParams(next, { replace: true });
+            }}
+            className="shrink-0 text-[12px] text-blue hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
       {groups.map(({ group, shown: list, hidden }) => {
         const info = SETTING_GROUPS.find((g) => g.id === group)!;
         const presets = GROUP_PRESETS[group];

@@ -13,7 +13,7 @@ import { Composer } from '../../ui/Composer.js';
 import { ChevronLeft, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
@@ -97,9 +97,18 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const lane = useLanesById(project.id, !!laneId).get(laneId ?? '');
   const back = `/projects/${encodeURIComponent(project.slug)}/runs`;
   if (q.error) {
+    // A malformed id in the URL (400 on the params) is as missing as an unknown one.
+    const missing = isNotFound(q.error) || (q.error instanceof ApiError && q.error.status === 400);
     return (
-      <EmptyState title="Run not found">
-        {errorMessage(q.error)}{' '}
+      <EmptyState title={missing ? 'Run not found' : 'Run not loaded'}>
+        {/* The title already says "not found"; the body says what is there instead of repeating it (VM-413). */}
+        {missing ? (
+          <>
+            There is no run “<span className="font-mono text-[12px] break-all">{runId}</span>” in {project.name}.
+          </>
+        ) : (
+          errorMessage(q.error)
+        )}{' '}
         <Link className="text-blue hover:underline" to={back}>
           Runs of {project.name}
         </Link>

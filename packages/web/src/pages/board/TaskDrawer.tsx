@@ -19,9 +19,9 @@ import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { EmptyState, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
@@ -142,7 +142,22 @@ export function TaskDrawer({
             onClose={onClose}
           />
         ) : q.error ? (
-          <Note tone="red">{errorMessage(q.error)}</Note>
+          // A missing task is an empty state with a way back to the board, not red error text (VM-413).
+          <div className="p-4">
+            <EmptyState title={isNotFound(q.error) ? 'Task not found' : 'Task not loaded'}>
+              {isNotFound(q.error) ? (
+                <>
+                  There is no task “<span className="font-mono text-[12px] break-all">{taskRef}</span>” in{' '}
+                  {project.name}.
+                </>
+              ) : (
+                errorMessage(q.error)
+              )}{' '}
+              <button type="button" className="text-blue hover:underline" onClick={onClose}>
+                Back to the board
+              </button>
+            </EmptyState>
+          </div>
         ) : (
           <Note>Loading…</Note>
         )}

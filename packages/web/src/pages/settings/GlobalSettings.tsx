@@ -37,6 +37,7 @@ import { RegistryUsageCard } from './RegistryUsageCard.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { ToolsSettings } from './ToolsSettings.js';
+import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { SchedulesSection } from '../automations/SchedulesSection.js';
@@ -125,8 +126,15 @@ export function GlobalSettings() {
   // `/settings/<section>` (task 430); `?section=` links work too (task 416).
   const splat = useParams()['*']?.split('/')[0] || null;
   const raw = params.get('section') ?? splat;
-  const section: SectionKey =
-    raw && ALIASES[raw] ? ALIASES[raw] : SETTINGS_NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
+  const known = !!raw && (!!ALIASES[raw] || SETTINGS_NAV.some((n) => n.key === raw));
+  const section: SectionKey = raw && ALIASES[raw] ? ALIASES[raw] : known ? (raw as SectionKey) : 'general';
+  // An unknown section (a stale link) becomes `/settings` with a note, so the URL shows what is rendered (VM-413).
+  const fixed = new URLSearchParams(params);
+  fixed.delete('section');
+  useFixUnknownSection(raw && !known ? raw : null, {
+    pathname: '/settings',
+    search: fixed.size ? `?${fixed.toString()}` : '',
+  });
   const doc = useGlobalConfigExplain();
   const editing = useConfigEditing(doc.data, (body, version, force) =>
     api.ops.patchConfig(
@@ -187,6 +195,7 @@ export function GlobalSettings() {
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <SettingsSearch valueOf={(p) => configValue(rows, editing, p)} />
           <SettingsHeader section={SETTINGS_NAV.find((n) => n.key === section)!.label} action={action} />
+          <UnknownSectionNote shown={SETTINGS_NAV.find((n) => n.key === section)!.label} />
           {NEEDS_CONFIG.includes(section) && doc.error ? (
             <Note tone="red">{errorMessage(doc.error)}</Note>
           ) : NEEDS_CONFIG.includes(section) && !doc.data ? (

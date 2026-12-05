@@ -3032,6 +3032,75 @@ test('chats: an unknown chat id shows a not-found card with the way back, no com
   }
 });
 
+test('not-found states: unknown node, task, run, settings section and setting key (VM-413)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+
+    // Unknown node: the shared not-found card with a link back, no red error text.
+    await page.goto(`${base()}/nodes/nope`);
+    await settle(page);
+    await expect(page.getByRole('heading', { name: 'Node not found' })).toBeVisible();
+    await expect(page.getByText('There is no node “nope”.')).toBeVisible();
+    await check(page, w, info, `vm413-node-${theme}`);
+    await page.getByRole('link', { name: 'All nodes' }).click();
+    await expect(page).toHaveURL(/\/nodes$/);
+
+    // Unknown task in the board drawer: the card says what is missing and goes back to the board.
+    await page.goto(`${base()}/projects/shop/board?task=SHO-999`);
+    await settle(page);
+    const drawer = page.getByRole('complementary', { name: 'Task details' });
+    await expect(drawer.getByRole('heading', { name: 'Task not found' })).toBeVisible();
+    await expect(drawer.getByText(/There is no task “SHO-999” in /)).toBeVisible();
+    await check(page, w, info, `vm413-task-${theme}`);
+    await drawer.getByRole('button', { name: 'Back to the board' }).click();
+    await expect(drawer).toHaveCount(0);
+
+    // Unknown run (a well-formed and a malformed id): the body does not repeat the title.
+    for (const id of ['01JNNNNNNNNNNNNNNNNNNNNNNN', 'no-such-run']) {
+      await page.goto(`${base()}/projects/shop/runs/${id}`);
+      await settle(page);
+      await expect(page.getByRole('heading', { name: 'Run not found' })).toBeVisible();
+      await expect(page.getByText('Run not found.', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(`There is no run “${id}” in Shop.`)).toBeVisible();
+    }
+    await check(page, w, info, `vm413-run-${theme}`);
+    await page.getByRole('link', { name: 'Runs of Shop' }).click();
+    await expect(page).toHaveURL(/\/projects\/shop\/runs$/);
+
+    // Unknown settings section, path and query form: the URL becomes the section shown, with a note.
+    for (const path of ['/settings/bogus-section', '/settings?section=bogus-section']) {
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      await expect(page).toHaveURL(new RegExp(`${base()}/settings$`));
+      await expect(
+        page.getByRole('status').filter({ hasText: 'There is no settings section “bogus-section”' }),
+      ).toBeVisible();
+    }
+    await check(page, w, info, `vm413-settings-section-${theme}`);
+    await page.goto(`${base()}/projects/shop/settings?section=bogus-section`);
+    await settle(page);
+    await expect(page).toHaveURL(new RegExp(`${base()}/projects/shop/settings$`));
+    await expect(
+      page.getByRole('status').filter({ hasText: 'There is no settings section “bogus-section”' }),
+    ).toBeVisible();
+
+    // Unknown ?setting= key: a note, Basic stays Basic.
+    await page.goto(`${base()}/projects/shop/settings?setting=no.such.key`);
+    await settle(page);
+    const note = page.getByRole('status').filter({ hasText: 'There is no setting “no.such.key”' });
+    await expect(note).toBeVisible();
+    await expect(
+      page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Basic' }),
+    ).toBeChecked();
+    await check(page, w, info, `vm413-setting-key-${theme}`);
+    await note.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(note).toHaveCount(0);
+    await expect(page).not.toHaveURL(/setting=/);
+  }
+});
+
 test('composer hint matches what Enter does on the device (VM-403)', async ({ page }, info) => {
   const w = watch(page);
   const phone = info.project.name === 'phone';

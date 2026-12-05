@@ -11,7 +11,7 @@ import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
 import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
@@ -33,6 +33,7 @@ import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
 import { RegistrySettings } from './RegistrySettings.js';
+import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
 const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
@@ -69,6 +70,14 @@ export function ProjectSettings({ project }: { project: Project }) {
   const section: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   // The former config sections (Modes & models, Limits & budget, …) are General › Advanced now (task 550).
   const legacy = !!raw && PROJECT_CONFIG_SECTIONS.some((s) => s.key === raw);
+  // An unknown section (a stale link) drops `?section=` with a note, so the URL shows what is rendered (VM-413).
+  const location = useLocation();
+  const fixed = new URLSearchParams(params);
+  fixed.delete('section');
+  useFixUnknownSection(raw && !legacy && !NAV.some((n) => n.key === raw) ? raw : null, {
+    pathname: location.pathname,
+    search: fixed.size ? `?${fixed.toString()}` : '',
+  });
   const doc = useProjectConfig(project.id);
   const editing = useConfigEditing(doc.data, (body, version, force) =>
     api.ops.patchProjectConfig(
@@ -111,6 +120,7 @@ export function ProjectSettings({ project }: { project: Project }) {
         />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <SettingsSearch project={project} valueOf={(p) => configValue(rows, editing, p)} />
+          <UnknownSectionNote shown={NAV.find((n) => n.key === section)!.label} />
           {section === 'general' ? (
             <>
               <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />

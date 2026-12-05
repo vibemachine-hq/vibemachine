@@ -24,3 +24,8 @@ function sentence(msg: string): string {
   const cap = /^[a-z][\w-]*[._/][\w./-]*/.test(t) ? t : t[0]!.toUpperCase() + t.slice(1);
   return /[.!?…)]$/.test(cap) ? cap : `${cap}.`;
 }
+
+/** A 404 from the API: the thing does not exist (an empty state), not a failure (red text) — VM-413. */
+export function isNotFound(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
+}

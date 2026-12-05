@@ -23,7 +23,7 @@ import {
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ApiError, api, errorMessage } from '../lib/api.js';
+import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
@@ -649,11 +649,28 @@ function NodeDetail() {
       <ArrowLeft size={15} aria-hidden="true" /> Nodes
     </Link>
   );
+  if (q.error) {
+    // A 404 is an empty state with a way back, not red error text (VM-413).
+    return (
+      <EmptyState title={isNotFound(q.error) ? 'Node not found' : 'Node not loaded'}>
+        {isNotFound(q.error) ? (
+          <>
+            There is no node “<span className="break-all">{id}</span>”.
+          </>
+        ) : (
+          errorMessage(q.error)
+        )}{' '}
+        <Link className="text-blue hover:underline" to="/nodes">
+          All nodes
+        </Link>
+      </EmptyState>
+    );
+  }
   if (!q.data) {
     return (
       <div className="mx-auto max-w-[1240px]">
         {back}
-        {q.error ? <Note tone="red">{errorMessage(q.error)}</Note> : <Note>Loading…</Note>}
+        <Note>Loading…</Note>
       </div>
     );
   }
