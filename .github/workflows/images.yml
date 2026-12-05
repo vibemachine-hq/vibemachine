@@ -1,0 +1,291 @@
+# Multi-arch images on GHCR (task VM-61): images/vibemachine and images/vibemachine-run are built natively on GitHub's
+# amd64 (ubuntu-24.04) and arm64 (ubuntu-24.04-arm) runners — no QEMU — and pushed by digest to
+# ghcr.io/vibemachine-hq/vibemachine and ghcr.io/vibemachine-hq/vibemachine-run with the built-in GITHUB_TOKEN. Each
+# per-arch image is pulled back by its digest and smoke-tested on its own architecture (scripts/image-smoke.sh: labels,
+# /api/v1/health and /version of the master; scripts/run-image-smoke.sh for the run image); only then the merge job
+# tags the multi-arch manifest:
+#   sha-<short>       every push to main and every release tag (8 hex digits, as in the build identity)
+#   main              a push to main
+#   vX.Y.Z + latest   a git tag vX.Y.Z equal to package.json's version (latest only for a stable version)
+# scripts/image-release.mjs computes the tags and the build stamp (labels revision/version via scripts/build-info.mjs).
+# Every pushed image carries SBOM and provenance attestations (BuildKit, provenance mode=max). Pull requests that touch
+# the images build and smoke-test both arches without pushing. Forks never push.
+# Actions are pinned by commit SHA (tag in the comment). Keep the build args and labels of both build steps equal.
+name: Images
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    paths:
+      - images/vibemachine/**
+      - images/vibemachine-run/**
+      - .github/workflows/images.yml
+      - scripts/image-release.mjs
+      - scripts/image-smoke.sh
+      - scripts/run-image-smoke.sh
+      - scripts/run-image-uid-check.sh
+      - scripts/build-info.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NAMESPACE: ghcr.io/vibemachine-hq
+
+jobs:
+  meta:
+    name: Release metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      tags: ${{ steps.release.outputs.tags }}
+      release: ${{ steps.release.outputs.release }}
+      ident: ${{ steps.release.outputs.ident }}
+      built_at: ${{ steps.release.outputs.built_at }}
+      push: ${{ steps.release.outputs.push == 'true' && github.repository == 'vibemachine-hq/vibemachine' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Tags and build stamp
+        id: release
+        run: node scripts/image-release.mjs
+        env:
+          # Pull requests build the head commit, not GitHub's merge commit.
+          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+  build:
+    name: ${{ matrix.image }} (${{ matrix.platform.arch }})
+    needs: meta
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [vibemachine, vibemachine-run]
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    env:
+      IMAGE: ghcr.io/vibemachine-hq/${{ matrix.image }}
+      PUSH: ${{ needs.meta.outputs.push }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+          persist-credentials: false
+
+      - name: Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: env.PUSH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Pushed untagged, by digest; the merge job tags the multi-arch manifest once every arch passed its smoke check.
+      - name: Build and push by digest
+        id: push
+        if: env.PUSH == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/${{ matrix.image }}/Dockerfile
+          platforms: linux/${{ matrix.platform.arch }}
+          build-args: |
+            VIBEM_BUILD_COMMIT=${{ needs.meta.outputs.commit }}
+            VIBEM_BUILD_DIRTY=0
+            VIBEM_BUILD_TIME=${{ needs.meta.outputs.built_at }}
+            VIBEM_BUILD_RELEASE=${{ needs.meta.outputs.release == 'true' && '1' || '0' }}
+            VIBEM_BUILD_VERSION=${{ needs.meta.outputs.ident }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.meta.outputs.commit }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.ident }}
+            org.opencontainers.image.created=${{ needs.meta.outputs.built_at }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+
+      - name: Build (pull request, not pushed)
+        if: env.PUSH != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: images/${{ matrix.image }}/Dockerfile
+          platforms: linux/${{ matrix.platform.arch }}
+          build-args: |
+            VIBEM_BUILD_COMMIT=${{ needs.meta.outputs.commit }}
+            VIBEM_BUILD_DIRTY=0
+            VIBEM_BUILD_TIME=${{ needs.meta.outputs.built_at }}
+            VIBEM_BUILD_RELEASE=${{ needs.meta.outputs.release == 'true' && '1' || '0' }}
+            VIBEM_BUILD_VERSION=${{ needs.meta.outputs.ident }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.meta.outputs.commit }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.ident }}
+            org.opencontainers.image.created=${{ needs.meta.outputs.built_at }}
+          tags: vibem-ci/${{ matrix.image }}:smoke
+          load: true
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform.arch }}
+
+      # The smoke check runs the exact bits the merge job will tag: pulled back by digest on its own architecture.
+      - name: Smoke test (${{ matrix.platform.arch }})
+        run: |
+          if [ "$PUSH" = true ]; then
+            ref="${IMAGE}@${DIGEST}"
+            docker pull --platform "linux/${ARCH}" "$ref"
+          else
+            ref="vibem-ci/${KIND}:smoke"
+          fi
+          scripts/image-smoke.sh "$KIND" "$ref" --arch "$ARCH" --commit "$COMMIT" --version "$IDENT"
+        env:
+          KIND: ${{ matrix.image }}
+          ARCH: ${{ matrix.platform.arch }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+          IDENT: ${{ needs.meta.outputs.ident }}
+
+      - name: Record digest
+        if: env.PUSH == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+          echo "${IMAGE}@${DIGEST} (linux/${{ matrix.platform.arch }}) smoke-tested" >>"$GITHUB_STEP_SUMMARY"
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+
+      - name: Upload digest
+        if: env.PUSH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Publish ${{ matrix.image }}
+    needs: [meta, build]
+    if: needs.meta.outputs.push == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: vibemachine
+            description: 'VibeMachine master/node (VIBEM_ROLE=master|node|master+node)'
+          - image: vibemachine-run
+            description: 'VibeMachine run base image: Node 22, Python + uv, Chromium system libraries, vibem'
+    env:
+      IMAGE: ghcr.io/vibemachine-hq/${{ matrix.image }}
+      TAGS: ${{ needs.meta.outputs.tags }}
+      COMMIT: ${{ needs.meta.outputs.commit }}
+      IDENT: ${{ needs.meta.outputs.ident }}
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-${{ matrix.image }}-*
+          merge-multiple: true
+
+      - name: Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The per-arch indexes (image + attestation manifests) are merged into one index; the index annotations let
+      # GHCR link the package to the repository and show the description.
+      - name: Create the multi-arch manifest
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -euo pipefail
+          sources=()
+          for d in *; do sources+=("${IMAGE}@sha256:${d}"); done
+          [ "${#sources[@]}" -eq 2 ] || { echo "::error::expected 2 digests, got ${#sources[@]}"; exit 1; }
+          args=()
+          for t in $TAGS; do args+=(-t "${IMAGE}:${t}"); done
+          docker buildx imagetools create "${args[@]}" \
+            --annotation "index:org.opencontainers.image.source=${SOURCE}" \
+            --annotation "index:org.opencontainers.image.revision=${COMMIT}" \
+            --annotation "index:org.opencontainers.image.version=${IDENT}" \
+            --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            "${sources[@]}"
+        env:
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          DESCRIPTION: ${{ matrix.description }}
+
+      - name: Verify the published tags
+        run: |
+          set -euo pipefail
+          for t in $TAGS; do
+            ref="${IMAGE}:${t}"
+            platforms=$(docker buildx imagetools inspect --raw "$ref" |
+              jq -r '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort | unique | join(",")')
+            [ "$platforms" = "amd64,arm64" ] || { echo "::error::${ref}: platforms ${platforms}"; exit 1; }
+            for arch in amd64 arm64; do
+              labels=$(docker buildx imagetools inspect "$ref" --format "{{json (index .Image \"linux/${arch}\").Config.Labels}}")
+              [ "$(jq -r '."org.opencontainers.image.revision"' <<<"$labels")" = "$COMMIT" ] ||
+                { echo "::error::${ref} linux/${arch}: label revision is not ${COMMIT}"; exit 1; }
+              [ "$(jq -r '."org.opencontainers.image.version"' <<<"$labels")" = "$IDENT" ] ||
+                { echo "::error::${ref} linux/${arch}: label version is not ${IDENT}"; exit 1; }
+            done
+            echo "- \`${ref}\`: linux/amd64 + linux/arm64, revision ${COMMIT}, version ${IDENT}" >>"$GITHUB_STEP_SUMMARY"
+          done
+
+      # GITHUB_TOKEN cannot change a package's visibility: a new package starts private and the owner makes it public
+      # once (package settings › Change visibility). This step only reports it.
+      - name: Check anonymous pull
+        run: |
+          repo="${IMAGE#ghcr.io/}"
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r '.token // empty' || true)
+          tag="${TAGS%% *}"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${token}" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json' "https://ghcr.io/v2/${repo}/manifests/${tag}")
+          if [ "$code" = 200 ]; then
+            echo "- \`${IMAGE}\` is public (anonymous pull works)" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::${IMAGE} is not public yet (anonymous pull: HTTP ${code}); set the package's visibility to public once in its GitHub settings"
+            echo "- \`${IMAGE}\` is **not public** (anonymous pull: HTTP ${code})" >>"$GITHUB_STEP_SUMMARY"
+          fi

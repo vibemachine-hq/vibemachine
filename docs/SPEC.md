@@ -108,6 +108,16 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   containers can reach (the in-process node's own URL is loopback inside the master container); `VIBEM_RUN_IMAGE`
   picks the run image. A deploy script sets all of it (`scripts/lib/compose-host.sh`: node data dir e.g.
   `~/.local/share/vibemachine/node` of the host user) and hands the data volume to that user; `scripts/compose-smoke.sh` proves a mock run end to end.
+- **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
+  amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
+  `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,
+  `vX.Y.Z` + `latest` on a git tag `v<package.json version>` (pre-releases without `latest`; tags computed by
+  `scripts/image-release.mjs`). Labels `org.opencontainers.image.{source,revision,version,created}` (version = the
+  build identity `<version>+<short sha>`), SBOM + provenance attestations. Every arch is smoke-tested by digest before
+  a tag moves (`scripts/image-smoke.sh vibemachine|vibemachine-run <image> [--arch] [--commit] [--version]`: labels,
+  `GET /api/v1/health` and `/version` of a throwaway master container, git/docker/buildx/vibem in the image; the run
+  image via `scripts/run-image-smoke.sh`, `VIBEM_SMOKE_IMAGE=<ref> … --no-build`). Local builds (`vibemachine:dev`,
+  deploy scripts, node image builds) stay as they are; deploying from GHCR is task VM-62.
 - **Native install without Docker** (owner 2026-11-25), §3.4: the same build ships as an installable bundle
   (Node app + systemd units); master and node run as services; runs use the `host` runtime when Docker is absent.
 - VibeMachine runs **next to** whatever else the host runs: own directory, own systemd unit / compose project, own

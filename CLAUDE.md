@@ -45,6 +45,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
 - Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master
   profile as `vibem-test-compose` on port 3119, checks `/api/v1/health` and tears it down.
+- Published images (task VM-61): `.github/workflows/images.yml` builds both images natively on GitHub amd64/arm64
+  runners, smoke-tests each arch by digest (`scripts/image-smoke.sh vibemachine|vibemachine-run <image> [--arch a]
+  [--commit sha] [--version ident]`, works in runs too: no published port) and pushes multi-arch manifests to
+  `ghcr.io/vibemachine-hq/*` (tags from `scripts/image-release.mjs`).
 - Git provider integration (task 14): `scripts/gitea-it.sh` starts a throwaway `vibem-test-gitea` (512 MB, port 3118),
   runs `packages/master/test/gitea.it.test.ts` against it (an admin and a regular user; the regular user's run clones
   through the master's read proxy, VM-238) and removes it. Gitea delivers its webhooks back to the test's master (VM-14: the
