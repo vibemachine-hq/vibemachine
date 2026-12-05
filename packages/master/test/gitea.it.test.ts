@@ -841,7 +841,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
   }, 120_000);
 
   it.skipIf(!process.env.VIBEM_IT_GITEA_CALLBACK_HOST)(
-    'webhooks (task VM-14): installed on the repos; a new issue arrives as a task at once, a failed status as a bug task',
+    'webhooks (tasks VM-14, VM-784): installed on the repos; a new issue arrives as a task at once, a push as repo.pushed, a failed status as a bug task',
     async () => {
       const mdb = memoryDb();
       const tokens = new TokenService({ repos: mdb.repos });
@@ -896,11 +896,22 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
           () => expect(mdb.repos.tasks.list(projectId).some((t) => t.title === 'Hooked issue')).toBe(true),
           { timeout: 30_000, interval: 250 },
         );
+        // A push from outside (here the provider API, as a user's push would) publishes repo.pushed (VM-784).
+        expect(events).toContain('push');
+        await git.seedFiles({ repo: 'it-hooks-code', files: [{ path: 'a.txt', content: 'a' }], message: 'init' });
+        await vi.waitFor(
+          () =>
+            expect(
+              mdb.repos.events
+                .list({ type: 'repo.pushed', project_id: projectId })
+                .map((e) => (e.data as { repo: string; branch: string }).branch),
+            ).toContain('main'),
+          { timeout: 30_000, interval: 250 },
+        );
         // Gitea sends commit-status webhooks from 1.23 on (1.22 accepts the event name and never delivers it).
         const version = ((await (await fetch(`${url}/api/v1/version`)).json()) as { version: string }).version;
         const [major, minor] = version.split('.').map(Number);
         if (events.includes('status') && (major! > 1 || minor! >= 23)) {
-          await git.seedFiles({ repo: 'it-hooks-code', files: [{ path: 'a.txt', content: 'a' }], message: 'init' });
           const branch = await gitea('GET', '/branches/main');
           const sha = (branch.commit as { id: string }).id;
           await gitea('POST', `/statuses/${sha}`, {
