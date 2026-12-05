@@ -97,16 +97,17 @@ export function ExportProjectCard({ project }: { project: Project }) {
           servers, automations, environments and history — to import on another master (Projects › New › Import an
           archive). Secret values are never exported, only their names.
         </p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <label className="flex items-center gap-2">
+        {/* 44 px tall labels on phones (VM-367/VM-798): the whole row toggles its checkbox. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 max-md:gap-y-0">
+          <label className="flex items-center gap-2 max-md:min-h-11">
             <input type="checkbox" checked={artifacts} onChange={(e) => setArtifacts(e.target.checked)} />
             Artifact list (metadata only)
           </label>
-          <label className="flex items-center gap-2">
+          <label className="flex items-center gap-2 max-md:min-h-11">
             <input type="checkbox" checked={transcripts} onChange={(e) => setTranscripts(e.target.checked)} />
             Finished runs with transcripts
           </label>
-          <label className="flex items-center gap-2">
+          <label className="flex items-center gap-2 max-md:min-h-11">
             <input type="checkbox" checked={repos} onChange={(e) => setRepos(e.target.checked)} />
             Repo history (git bundles)
           </label>
