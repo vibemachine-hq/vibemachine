@@ -1447,7 +1447,7 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   side slots that are not idle. **Finish (VM-523):** when a design run sends its design task to
   review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
   task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
-  handoff. A design task filed `--for <KEY>` makes `<KEY>` depend on it, so the
+  handoff. A design task filed `--for <KEY>` (on create, or `for_task_id`/`type: design` set later — VM-544) makes `<KEY>` depend on it, so the
   implementation waits for the design (the dev harness says so). **Review (VM-218):** `modes.design.approval`
   `owner` (default) | `controller` | `none` says who approves a design run's finished design. Every finished design
   gets the item; while it is open the design is the reviewer's: no test run takes it (`tasks/next` reason

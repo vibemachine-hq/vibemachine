@@ -101,6 +101,27 @@ describe('design run finish (VM-523)', () => {
     expect(items()).toEqual([]);
   });
 
+  it('setting for_task_id on an existing design (or making a task a design) makes the asking task wait (VM-544)', () => {
+    const asking = tasks.create(projectId, { title: 'Build the page' }, owner);
+    const design = tasks.create(projectId, { title: 'Design the page', type: 'design' }, owner);
+    expect(tasks.load(asking.id).depends_on).toEqual([]);
+    tasks.update(design, { for_task_id: asking.key }, owner);
+    expect(tasks.load(asking.id).depends_on).toEqual([design.id]);
+    // Once only: another update keeps one dependency.
+    tasks.update(tasks.load(design.id), { title: 'Design the page, v2' }, owner);
+    tasks.update(tasks.load(design.id), { for_task_id: asking.key }, owner);
+    expect(tasks.load(asking.id).depends_on).toEqual([design.id]);
+    // A research task filed for it, turned into a design later.
+    const other = tasks.create(projectId, { title: 'Build the form' }, owner);
+    const idea = tasks.create(projectId, { title: 'Form layout?', type: 'research', for_task_id: other.key }, owner);
+    expect(tasks.load(other.id).depends_on).toEqual([]);
+    tasks.update(idea, { type: 'design' }, owner);
+    expect(tasks.load(other.id).depends_on).toEqual([idea.id]);
+    expect(
+      mdb.repos.events.list({ type: 'task.updated' }).some((e) => e.summary.includes('waits for its design')),
+    ).toBe(true);
+  });
+
   it('a design filed --for a task makes that task depend on it; research --for does not', () => {
     const asking = tasks.create(projectId, { title: 'Build the page' }, owner);
     const dev = runOf('dev');

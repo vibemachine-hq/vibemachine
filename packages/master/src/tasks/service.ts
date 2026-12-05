@@ -1199,6 +1199,15 @@ export class TaskService {
     }
     // Moved under a parent in review: the parent leaves review (task VM-247).
     if (updated.parent_id && updated.parent_id !== task.parent_id) this.reopenParent(updated.parent_id, updated);
+    // A design filed for a task later (or a task turned into a design for one) makes the asking task wait, as on
+    // create (VM-544).
+    if (
+      updated.type === 'design' &&
+      updated.for_task_id &&
+      (updated.for_task_id !== task.for_task_id || task.type !== 'design')
+    ) {
+      this.waitForDesign(updated, who);
+    }
     return statusSet ? this.setStatus(updated, patch.status!, patch.reason!.trim(), who) : updated;
   }
 
