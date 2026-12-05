@@ -2916,6 +2916,18 @@ creation by name optionally takes a template (controller picks one from the desc
 refs, automations, environments, artifacts manifest optional, transcripts optional; secrets never included — only
 their names) and `vibem project import <archive>` on another installation (repos re-linked to the target git
 provider). Same serialisation as the outbox payloads.
+Implemented (task VM-23): `GET /projects/:id/export` / `POST /projects/import` (owner only). The archive is one JSON
+document (`format: vibem-project-archive`, version 1; the CLI gzips it): the project row and one array of database rows
+per entity type — repos, milestones, tasks, lanes, memories, prompts + prompt versions, skills, project MCP servers,
+automations, environments, runbooks, schedules, pause points, entity history; `--artifacts` adds the artifact manifest
+(metadata only; not imported), `--transcripts` the finished runs with their transcript entries. Column names are the API
+field names, so rows serialise like entities in responses and outbox payloads. Secret values never: `secrets` lists the
+names the project uses, and the vault's redactor runs over every string. Import creates a new project with new ids
+(the same archive may come back to its own master); task keys keep their numbers under the new key prefix (the archived
+one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
+target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
+repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
+blocked, inbox items, events, deployments and usage stay on the source, and an active project arrives paused.
 
 ### 17.17 Context providers
 Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:

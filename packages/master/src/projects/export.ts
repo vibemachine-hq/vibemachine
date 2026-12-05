@@ -93,9 +93,7 @@ export class ProjectExporter {
       history: (db.select().from(t.entityHistory).where(eq(t.entityHistory.project_id, pid)).all() as Row[]).map(
         ({ seq: _seq, event_seq: _eventSeq, ...rest }) => rest,
       ),
-      artifacts: options.artifacts
-        ? byProject(t.artifacts).map(({ store_ref: _ref, ...rest }) => rest)
-        : [],
+      artifacts: options.artifacts ? byProject(t.artifacts).map(({ store_ref: _ref, ...rest }) => rest) : [],
       runs: options.transcripts ? this.runs(pid) : [],
     };
 

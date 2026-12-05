@@ -2737,3 +2737,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   many); (3) the master keeps no per-repo fetch time, so an attached repo shows "fetched <age of the newest chat's
   start>" (every chat fetches them, SPEC §17.34) or "fetched when a chat starts". The wake step as a tool row in the
   transcript is not part of this change.
+- 2026-12-05 (task VM-23): **project archives are database rows, imported under new ids; repo contents do not travel.**
+  An archive is one JSON document of rows per entity type (column names = API field names), not a tar of per-entity
+  files: one document is simpler to validate and to send through the JSON API, and the CLI gzips it. Import always
+  allocates new ids and rewrites every string equal to an archived id or task key (ULIDs and keys are unique strings),
+  so an archive can come back to its own master and links survive without per-column knowledge. The archive carries no
+  git data: a repo the source's provider hosted is provisioned empty on the target (`--remote repo=url` links one the
+  owner pushed instead) — repo history can be large and is moved with git itself. Live state (in-progress and waiting
+  tasks, inbox, events, deployments, usage, sessions) stays on the source, and the imported project arrives paused.

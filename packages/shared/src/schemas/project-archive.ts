@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { JsonObject, KeyPrefix, NameText, QueryFlag, Timestamp } from './common.js';
+import type { JsonObject } from './common.js';
+import { KeyPrefix, NameText, QueryFlag, Timestamp } from './common.js';
 import { named } from './registry.js';
 import { Project } from './project.js';
 
@@ -70,9 +71,11 @@ export const ProjectArchive = named(
     }),
     options: z.object({ artifacts: z.boolean(), transcripts: z.boolean() }),
     project: Row,
-    entities: z.object(Object.fromEntries(PROJECT_ARCHIVE_ENTITIES.map((e) => [e, Rows.default([])])) as {
-      [K in ProjectArchiveEntity]: z.ZodDefault<typeof Rows>;
-    }),
+    entities: z.object(
+      Object.fromEntries(PROJECT_ARCHIVE_ENTITIES.map((e) => [e, Rows.default([])])) as {
+        [K in ProjectArchiveEntity]: z.ZodDefault<typeof Rows>;
+      },
+    ),
     secrets: z.array(ProjectArchiveSecret),
     /** Global MCP servers and skills the project's config names (refs only; the target needs its own). */
     refs: z.object({ mcp_servers: z.array(z.string()), skills: z.array(z.string()) }),

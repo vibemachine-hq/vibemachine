@@ -74,9 +74,12 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
   const { call } = src;
   const project = (await call<Project>('POST', '/projects', { name: 'Sync Music', key_prefix: 'SM' })).body;
   expect(project.key_prefix).toBe('SM');
-  expect((await call('POST', '/secrets', { name: 'DEPLOY_TOKEN', value: SECRET_VALUE, project_ids: [project.id] })).status).toBe(201);
-  const m1 = (await call<{ id: string }>('POST', '/projects/sync-music/milestones', { title: 'M1', acceptance: ['plays'] }))
-    .body;
+  expect(
+    (await call('POST', '/secrets', { name: 'DEPLOY_TOKEN', value: SECRET_VALUE, project_ids: [project.id] })).status,
+  ).toBe(201);
+  const m1 = (
+    await call<{ id: string }>('POST', '/projects/sync-music/milestones', { title: 'M1', acceptance: ['plays'] })
+  ).body;
   const parent = (
     await call<Task>('POST', '/projects/sync-music/tasks', {
       title: 'Sync engine',
@@ -109,9 +112,9 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
   ).body;
   expect((await call('PUT', '/projects/sync-music/prompts/rules', { body: 'v1 rules\n' })).status).toBe(200);
   expect((await call('PUT', '/projects/sync-music/prompts/rules', { body: 'v2 rules\n' })).status).toBe(200);
-  expect((await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } })).status).toBeLessThan(
-    300,
-  );
+  expect(
+    (await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } })).status,
+  ).toBeLessThan(300);
   expect((await call('POST', '/skills', { project: 'sync-music', content: SKILL })).status).toBe(201);
   expect(
     (
@@ -217,10 +220,7 @@ describe('project export / import', () => {
     // Contents match: tasks with keys, links, statuses and text.
     const dstTasks = (await dst.call<{ items: Task[] }>('GET', '/projects/sync-music/tasks')).body.items;
     const byKey = new Map(dstTasks.map((t) => [t.key, t]));
-    const [srcParent, srcChild] = [
-      src.db.repos.tasks.get(tasks[0]!.id)!,
-      src.db.repos.tasks.get(tasks[1]!.id)!,
-    ];
+    const [srcParent, srcChild] = [src.db.repos.tasks.get(tasks[0]!.id)!, src.db.repos.tasks.get(tasks[1]!.id)!];
     const p2 = byKey.get(srcParent.key)!;
     const c2 = byKey.get(srcChild.key)!;
     expect(p2.id).not.toBe(srcParent.id);
@@ -247,7 +247,8 @@ describe('project export / import', () => {
     expect(grpc.task_ids).toEqual([p2.id]);
 
     // Prompts with every version.
-    const prompt = (await dst.call<{ body: string; version: number }>('GET', '/projects/sync-music/prompts/rules')).body;
+    const prompt = (await dst.call<{ body: string; version: number }>('GET', '/projects/sync-music/prompts/rules'))
+      .body;
     expect(prompt).toMatchObject({ body: 'v2 rules\n', version: 2 });
     // Skills, MCP, environments, automations.
     expect(dst.db.repos.skills.byName(target.id, 'release-notes')?.content).toBe(

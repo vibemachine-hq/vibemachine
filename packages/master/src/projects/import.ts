@@ -115,7 +115,8 @@ export class ProjectImporter {
     if (input.key_prefix && !prefixFree(input.key_prefix)) {
       throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
     }
-    const keyPrefix = input.key_prefix ?? (prefixFree(archive.source.key_prefix) ? archive.source.key_prefix : undefined);
+    const keyPrefix =
+      input.key_prefix ?? (prefixFree(archive.source.key_prefix) ? archive.source.key_prefix : undefined);
     if (!input.key_prefix && !keyPrefix) {
       notes.push(`key prefix ${archive.source.key_prefix} is taken here: task keys get the new project's prefix`);
     }

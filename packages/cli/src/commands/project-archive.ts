@@ -1,0 +1,159 @@
+// Project export / import (SPEC §17.16, API.md "Projects"; task VM-23): `vibem project export <slug>` saves the
+// archive (gzip-compressed when the file name ends in .gz, the default), `vibem project import <file>` creates a new
+// project from one on this master.
+import type { ProjectArchive, ProjectImportResult } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import { bytes } from './containers.js';
+
+const GZIP_MAGIC = [0x1f, 0x8b];
+
+/** `name=url` pairs of `--remote`. */
+export function parseRemotes(pairs: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of pairs) {
+    const i = p.indexOf('=');
+    if (i <= 0 || i === p.length - 1) throw new Error(`--remote needs <repo>=<url>, got "${p}"`);
+    out[p.slice(0, i)] = p.slice(i + 1);
+  }
+  return out;
+}
+
+/** The archive file's bytes → the archive (gzip or plain JSON). */
+export async function readArchive(data: Uint8Array): Promise<ProjectArchive> {
+  let text: string;
+  if (data[0] === GZIP_MAGIC[0] && data[1] === GZIP_MAGIC[1]) {
+    const { gunzipSync } = await import('node:zlib');
+    text = gunzipSync(data).toString('utf8');
+  } else text = Buffer.from(data).toString('utf8');
+  try {
+    return JSON.parse(text) as ProjectArchive;
+  } catch {
+    throw new Error('not a project archive (neither JSON nor gzip-compressed JSON)');
+  }
+}
+
+export function importLines(r: ProjectImportResult): string[] {
+  const counts = Object.entries(r.counts)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${k} ${n}`)
+    .join(', ');
+  return [
+    r.project
+      ? `imported ${r.project.slug} (${r.project.key_prefix}, ${r.project.status})`
+      : 'dry run: nothing created',
+    `entities: ${counts || 'none'}`,
+    ...r.repos.map((x) => `repo ${x.name} (${x.role}): ${x.action}${x.remote ? ` ${x.remote}` : ''}`),
+    ...(r.missing_secrets.length
+      ? [`missing secrets (add them with vibem secret set): ${r.missing_secrets.join(', ')}`]
+      : []),
+    ...(r.missing_refs.mcp_servers.length ? [`missing MCP servers: ${r.missing_refs.mcp_servers.join(', ')}`] : []),
+    ...(r.missing_refs.skills.length ? [`missing skills: ${r.missing_refs.skills.join(', ')}`] : []),
+    ...r.notes.map((n) => `note: ${n}`),
+  ];
+}
+
+export const projectArchiveCommands: readonly Command[] = [
+  {
+    path: ['project', 'export'],
+    summary:
+      'export a project as an archive (SPEC §17.16): tasks, milestones, memory, prompts with versions, config, skills, MCP, automations, environments, history; secret names only (owner)',
+    args: [{ name: 'project', required: true }],
+    options: {
+      output: {
+        type: 'string',
+        short: 'o',
+        value: '<file>',
+        description: 'target file (default <slug>.vibem-project.json.gz; .gz = compressed), - for stdout',
+      },
+      artifacts: { type: 'boolean', description: 'add the artifact manifest (metadata only)' },
+      transcripts: { type: 'boolean', description: 'add the finished runs with their transcripts' },
+      force: { type: 'boolean', description: 'overwrite an existing file' },
+    },
+    async run(ctx) {
+      const archive = await ctx.call('exportProject', {
+        params: { id: ctx.arg('project') as string },
+        query: {
+          ...(ctx.flag('artifacts') ? { artifacts: true } : {}),
+          ...(ctx.flag('transcripts') ? { transcripts: true } : {}),
+        },
+      });
+      const target = ctx.str('output') ?? `${archive.source.slug}.vibem-project.json.gz`;
+      const json = JSON.stringify(archive);
+      if (target === '-') {
+        ctx.io.out(json);
+        return;
+      }
+      let data: Uint8Array = Buffer.from(json, 'utf8');
+      if (target.endsWith('.gz')) {
+        const { gzipSync } = await import('node:zlib');
+        data = gzipSync(data);
+      }
+      if (!ctx.io.writeBytes) throw new UsageError('this CLI build cannot write binary files', ctx.command);
+      try {
+        await ctx.io.writeBytes(target, data, { overwrite: ctx.flag('force') });
+      } catch (err) {
+        if (/EEXIST/.test((err as Error).message)) {
+          throw new UsageError(`${target} exists: pass --force or -o <file>`, ctx.command);
+        }
+        throw err;
+      }
+      const counts = Object.entries(archive.counts)
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `${k} ${n}`)
+        .join(', ');
+      ctx.print({ file: target, size: data.byteLength, counts: archive.counts, secrets: archive.secrets }, () => [
+        `saved ${target} (${bytes(data.byteLength)})`,
+        `entities: ${counts || 'none'}`,
+        ...(archive.secrets.length
+          ? [`secrets used (names only, values not exported): ${archive.secrets.map((s) => s.name).join(', ')}`]
+          : []),
+      ]);
+    },
+  },
+  {
+    path: ['project', 'import'],
+    summary:
+      "import a project archive as a new project (SPEC §17.16): new ids, repos re-linked to this master's git provider; --dry-run shows the plan (owner)",
+    args: [{ name: 'file', required: true }],
+    options: {
+      name: { type: 'string', value: '<name>', description: 'project name (default: the archived one)' },
+      'key-prefix': {
+        type: 'string',
+        value: '<PREFIX>',
+        description: 'task key prefix (default: the archived one when free)',
+      },
+      'git-provider': { type: 'string', value: '<name>', description: 'git provider hosting its repos' },
+      remote: {
+        type: 'string',
+        value: '<repo>=<url>',
+        multiple: true,
+        description: 'link a repo to this remote instead of provisioning it (repeatable)',
+      },
+      'dry-run': { type: 'boolean', description: 'only check the archive and show the plan' },
+    },
+    async run(ctx) {
+      const file = ctx.arg('file') as string;
+      if (!ctx.io.readBytes) throw new UsageError('this CLI build cannot read binary files', ctx.command);
+      const data = file === '-' ? Buffer.from(await ctx.io.readStdin(), 'utf8') : await ctx.io.readBytes(file);
+      let archive: ProjectArchive;
+      let remotes: Record<string, string>;
+      try {
+        archive = await readArchive(data);
+        remotes = parseRemotes(ctx.strs('remote'));
+      } catch (err) {
+        throw new UsageError((err as Error).message, ctx.command);
+      }
+      const result = await ctx.call('importProject', {
+        body: {
+          archive,
+          ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
+          ...(ctx.str('key-prefix') ? { key_prefix: ctx.str('key-prefix') } : {}),
+          ...(ctx.str('git-provider') ? { git_provider: ctx.str('git-provider') } : {}),
+          ...(Object.keys(remotes).length ? { remotes } : {}),
+          ...(ctx.flag('dry-run') ? { dry_run: true } : {}),
+        },
+      });
+      ctx.print(result, () => importLines(result));
+    },
+  },
+];
