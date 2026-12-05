@@ -211,19 +211,27 @@ export const LOAD = Math.max(1, Number(process.env.VIBEM_E2E_LOAD) || 1);
  */
 const TRACKER = `(() => {
   if (window.__vmNet) return;
-  const net = { inflight: 0, calm: 0 };
+  // pending: what is in flight and since when, named when quiet() gives up (VM-756).
+  const net = { inflight: 0, calm: 0, pending: new Map(), seq: 0 };
   window.__vmNet = net;
-  const track = (p) => {
+  const track = (p, what) => {
     net.inflight++;
-    const done = () => { net.inflight--; };
+    const id = ++net.seq;
+    net.pending.set(id, { what, at: Date.now() });
+    const done = () => { net.inflight--; net.pending.delete(id); };
     p.then(done, done);
     return p;
   };
+  const urlOf = (a) => {
+    const r = a[0];
+    const url = typeof r === 'string' ? r : r instanceof URL ? r.href : (r && r.url) || '?';
+    return ((a[1] && a[1].method) || (r && r.method) || 'GET') + ' ' + url;
+  };
   const f = window.fetch;
-  window.fetch = function (...a) { return track(f.apply(this, a)); };
+  window.fetch = function (...a) { return track(f.apply(this, a), 'fetch ' + urlOf(a)); };
   for (const m of ['json', 'text', 'arrayBuffer', 'blob', 'formData']) {
     const o = Response.prototype[m];
-    if (o) Response.prototype[m] = function () { return track(o.call(this)); };
+    if (o) Response.prototype[m] = function () { return track(o.call(this), m + '() ' + this.url); };
   }
 })();`;
 
@@ -253,10 +261,24 @@ export async function quiet(page: Page, timeout = 8_000 * LOAD): Promise<void> {
     );
   } catch (err) {
     const busy = await page
-      .evaluate(() => ({
-        fetches: (window as unknown as { __vmNet?: { inflight: number } }).__vmNet?.inflight ?? 0,
-        animations: document.getAnimations().filter((a) => a.playState === 'running').length,
-      }))
+      .evaluate(() => {
+        type Pending = Map<number, { what: string; at: number }>;
+        const net = (window as unknown as { __vmNet?: { inflight: number; pending?: Pending } }).__vmNet;
+        const running = document.getAnimations().filter((a) => a.playState === 'running');
+        return {
+          fetches: net?.inflight ?? 0,
+          // Which requests and since when (VM-756), and which animations, so a flake names its cause.
+          pending: [...(net?.pending?.values() ?? [])].map((p) => `${p.what} (${Date.now() - p.at} ms)`).slice(0, 10),
+          animations: running.length,
+          running: running
+            .map((a) => {
+              const t = (a.effect as KeyframeEffect | null)?.target;
+              const name = (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty ?? 'animation';
+              return `${name} on ${t ? `${t.tagName.toLowerCase()}.${String(t.className).slice(0, 60)}` : '?'}`;
+            })
+            .slice(0, 10),
+        };
+      })
       .catch(() => null);
     throw new Error(`page never got quiet: ${JSON.stringify(busy)}`, { cause: err });
   }

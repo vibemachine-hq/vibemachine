@@ -1,10 +1,10 @@
 /**
  * The e2e fixtures themselves (VM-626): a route handler's `route.fetch()` and `page.request` reads survive a reset
- * connection.
+ * connection; quiet() names what keeps a page busy (VM-756).
  */
 import { createServer, type Server } from 'node:http';
 import { freeTestPort } from '../packages/master/test/ports.js';
-import { expect, test } from './fixtures.js';
+import { expect, quiet, test } from './fixtures.js';
 
 test('fixtures: route.fetch in a page.route handler and page.request reads retry a reset connection (VM-626)', async ({
   page,
@@ -48,6 +48,31 @@ test('fixtures: route.fetch in a page.route handler and page.request reads retry
     const read = await page.request.get(`${origin}/c`);
     expect(await read.text()).toBe('real /c');
   } finally {
+    await new Promise((done) => server.close(done));
+  }
+});
+
+test('fixtures: quiet() that gives up names the request still in flight (VM-756)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+  // A server that never answers /hang.
+  const server: Server = createServer((req, res) => {
+    if (req.url === '/hang') return;
+    res.writeHead(200, { 'content-type': 'text/html' }).end('<p>page</p>');
+  });
+  const port = await freeTestPort();
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  try {
+    const origin = `http://127.0.0.1:${port}`;
+    await page.goto(`${origin}/`);
+    await page.evaluate(() => void fetch('/hang', { method: 'POST' }));
+    const err = await quiet(page, 1_000).then(
+      () => null,
+      (e: unknown) => String(e),
+    );
+    expect(err).toMatch(/page never got quiet/);
+    expect(err).toMatch(new RegExp(`fetch POST ${origin}/hang|fetch POST /hang`));
+  } finally {
+    server.closeAllConnections();
     await new Promise((done) => server.close(done));
   }
 });
