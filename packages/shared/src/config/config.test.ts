@@ -94,8 +94,9 @@ describe('defaults', () => {
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({
-      limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }, // null = node per-run max (VM-130)
-      requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
+      // null = node per-run max (VM-130); pids 4096 with a 1024 request (VM-758: a full gate peaked at 940)
+      limits: { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null },
+      requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: null },
       oom_retry: 'on',
     });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
@@ -239,7 +240,7 @@ describe('resolveConfig layering and provenance', () => {
       warn_before_minutes: 15,
     });
     expect(config.resources).toEqual({
-      limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20, gpu: null },
+      limits: { memory_mb: 4096, cpus: 3, pids: 4096, disk_gb: 20, gpu: null },
       requests: DEFAULT_CONFIG.resources.requests,
       oom_retry: 'on',
     });
@@ -263,7 +264,7 @@ describe('resolveConfig layering and provenance', () => {
     expect(byPath.get('modes.dev.model')?.source).toBe('project');
     expect(byPath.get('resources.limits.cpus')?.source).toBe('global');
     expect(byPath.get('resources.limits.memory_mb')?.source).toBe('mode');
-    expect(byPath.get('resources.limits.pids')).toMatchObject({ source: 'default', value: 1024, overridden: [] });
+    expect(byPath.get('resources.limits.pids')).toMatchObject({ source: 'default', value: 4096, overridden: [] });
     expect(byPath.get('gates')).toMatchObject({ source: 'project', value: ['deploy'] });
     expect(byPath.get('placement.dev.require')).toMatchObject({ source: 'default', value: {} });
     // Every leaf of the effective config is explained exactly once.

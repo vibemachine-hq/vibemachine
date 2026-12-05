@@ -227,6 +227,31 @@ describe('effectiveHarness (task 142)', () => {
     expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Other test runs share the review queue');
   });
 
+  it('environments runs may deploy (VM-260) get a block in dev and test runs; none without them', () => {
+    const project = mdb.repos.projects.create({ slug: 'deploys', name: 'Deploys' });
+    const deploy = { kind: 'script' as const, command: 'x' };
+    mdb.repos.environments.create({ project_id: project.id, name: 'prod', gate: 'approval', deploy });
+    expect(effectiveHarness(mdb.repos, project, 'dev').text).not.toContain('## Deploying from this run');
+    mdb.repos.environments.create({ project_id: project.id, name: 'dev', url: 'http://dev.example', deploy });
+    mdb.repos.environments.create({
+      project_id: project.id,
+      name: 'staging',
+      gate: 'approval',
+      runs_may_deploy: true,
+      deploy,
+    });
+    mdb.repos.environments.create({ project_id: project.id, name: 'qa', runs_may_deploy: false, deploy });
+    const dev = effectiveHarness(mdb.repos, project, 'dev');
+    expect(dev.text).toContain('## Deploying from this run');
+    expect(dev.text).toContain('- `dev` (http://dev.example): automatic, no approval');
+    expect(dev.text).toContain('- `staging`: gated — the owner approves each deploy; the command waits for it');
+    expect(dev.text).not.toMatch(/`prod`|`qa`/);
+    expect(dev.text).toContain('vibem deploy <env> --wait');
+    expect(dev.blocks.find((b) => b.id === 'deploy')).toBeTruthy();
+    expect(effectiveHarness(mdb.repos, project, 'test').text).toContain('## Deploying from this run');
+    expect(effectiveHarness(mdb.repos, project, 'merge').text).not.toContain('## Deploying from this run');
+  });
+
   it('a draft replaces the edited layer only; block texts make up the harness (task 143)', () => {
     const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
     mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.' } } as never);

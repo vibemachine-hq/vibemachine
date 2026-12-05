@@ -222,7 +222,8 @@ describe('HostRuntime', () => {
     ]);
     const lines = await collect(h);
     expect(lines).toEqual(expect.arrayContaining(['hi there', 'got line', 'oops']));
-    expect(await h.wait()).toEqual({ exitCode: 3, killed: false });
+    // The command's stderr comes back for a crash's reason (VM-758).
+    expect(await h.wait()).toEqual({ exitCode: 3, killed: false, stderrTail: 'oops' });
     // Cleaned up: staged files, secrets, the unit's labels; the failed unit is reset.
     expect(existsSync(staged)).toBe(false);
     expect(existsSync(envFile)).toBe(false);

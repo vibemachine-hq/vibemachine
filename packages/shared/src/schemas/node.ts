@@ -560,7 +560,7 @@ function diskState(
   const floor = nodeSetting(nodeSettings, 'disk.host_floor_pct');
   const reasons: string[] = [];
   if (used !== null && budget !== null && budget > 0 && used > budget * threshold) {
-    reasons.push(`usage ${Math.round(used)} MB above ${Math.round(threshold * 100)} % of the ${budget} MB budget`);
+    reasons.push(`usage ${Math.round(used)} MB above ${Math.round(threshold * 100)}% of the ${budget} MB budget`);
   }
   for (const [k, label] of [
     ['images', 'images'],

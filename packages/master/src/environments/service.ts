@@ -21,6 +21,7 @@ import type {
   NodeHealthCheck,
   ScriptCheckout,
 } from '@vibem/shared';
+import { runsMayDeploy } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -105,6 +106,9 @@ export function describeSource(source: DeploymentSource | null | undefined): str
   return `exactly the commits of deployment ${source.deployment}`;
 }
 
+/** A deploy asked for by a run token (`run:<id>`, VM-260). */
+export const isRunActor = (actor: string): boolean => actor.startsWith('run:');
+
 /** Key of an environment's "deployment failed" health item (task VM-166). */
 export const deployFailureKey = (environmentId: string) => `deploy:${environmentId}`;
 
@@ -150,6 +154,7 @@ export class DeploymentService {
       ...(body.gate !== undefined ? { gate: body.gate } : {}),
       ...(body.health !== undefined ? { health: body.health } : {}),
       ...(body.vars !== undefined ? { vars: body.vars } : {}),
+      ...(body.runs_may_deploy !== undefined ? { runs_may_deploy: body.runs_may_deploy } : {}),
     });
     this.publish('environment.created', env, actor, `environment ${env.name} added`);
     return env;
@@ -267,6 +272,18 @@ export class DeploymentService {
    */
   deploy(environmentId: string, actor: string, source?: DeploySource): Deployment {
     const env = this.get(environmentId);
+    // A run (VM-260) only where the environment lets runs deploy; a gated one still waits for the approval below.
+    if (isRunActor(actor) && !runsMayDeploy(env)) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `runs may not deploy ${env.name}` +
+          (env.runs_may_deploy === false
+            ? ' (runs_may_deploy is off)'
+            : ` (gate ${env.gate}: the owner turns runs_may_deploy on to allow it)`),
+        { reason: 'runs_may_not_deploy' },
+      );
+    }
     if (source) this.checkoutOf(env.project_id, source);
     return this.start(env, actor, { source: source ?? null });
   }
@@ -542,8 +559,13 @@ export class DeploymentService {
             ...(run.deploy.target ? { deploy_target: run.deploy.target } : {}),
             ...(checkout ? { checkout } : {}),
             ...(run.health?.checks?.length ? { health_checks: run.health.checks } : {}),
-            // Its vault scope and variables (VM-259): a gated environment's container gets only its own secrets.
-            environment: { id: env.id, gated: env.gate === 'approval', vars: run.vars ?? {} },
+            // Its vault scope and variables (VM-259): a gated environment's container gets only its own secrets; so
+            // does one a run asked for (VM-260: it may deploy its own branch, whose code must not see project secrets).
+            environment: {
+              id: env.id,
+              gated: env.gate === 'approval' || isRunActor(d.triggered_by),
+              vars: run.vars ?? {},
+            },
           },
           'deployments',
           { registry: true },

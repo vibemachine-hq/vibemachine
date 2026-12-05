@@ -22,6 +22,7 @@ import {
   imageCliVersion,
   OutputTail,
   outcomeOf,
+  stderrForReason,
   plainMasterUrl,
   readProxyUrl,
   RUN_MASTER_CA_PATH,
@@ -788,6 +789,35 @@ describe('RunExecutor', () => {
     expect(spec.argv).toContain('--strict-mcp-config');
     expect(spec.argv).not.toContain('--mcp-config');
     expect(spec.files).toBeUndefined();
+  });
+
+  it('a crash after the pids limit refused threads names the limit and its config key; the last stderr lines (VM-758)', () => {
+    const crash = {
+      exitCode: 134,
+      killed: false,
+      pids: { peak: 1024, limit: 1024, refused: 3 },
+      stderrTail:
+        'line 1\nline 2\n  #  node[57]: WorkerThreadsTaskRunner::DelayedTaskScheduler::Start()\n' +
+        '  #  Assertion failed: (0) == (uv_thread_create(t.get(), start_thread, this))\n\nAborted\n',
+    };
+    const out = outcomeOf(crash, {}, undefined);
+    expect(out.outcome).toBe('failed');
+    expect(out.reason).toBe(
+      'pids limit hit: the run reached its limit of 1024 processes/threads (3 refused) — raise resources.limits.pids; ' +
+        'exit code 134 (SIGABRT); last stderr: line 1 ⏎ line 2 ⏎ #  node[57]: WorkerThreadsTaskRunner::DelayedTaskScheduler::Start() ⏎ ' +
+        '#  Assertion failed: (0) == (uv_thread_create(t.get(), start_thread, this)) ⏎ Aborted',
+    );
+    // A crash without a refused thread: the signal and stderr only; the adapter's error wins over the exit code.
+    expect(outcomeOf({ ...crash, pids: { peak: 300, limit: 4096, refused: 0 } }, {}, undefined).reason).toMatch(
+      /^exit code 134 \(SIGABRT\); last stderr: line 1/,
+    );
+    expect(outcomeOf({ ...crash, pids: undefined, stderrTail: undefined }, { error: 'boom' }, undefined).reason).toBe(
+      'boom',
+    );
+    // Killed by the node's stop: no signal text; a succeeded run stays succeeded even after a refused thread.
+    expect(outcomeOf({ exitCode: 137, killed: true }, {}, undefined).reason).toBe('exit code 137');
+    expect(outcomeOf({ ...crash, exitCode: 0 }, { result: true }, undefined).outcome).toBe('succeeded');
+    expect(stderrForReason('x'.repeat(1000))).toHaveLength(600);
   });
 
   it('reports limits, auth failures, non-zero exits and OOM as outcomes', () => {

@@ -41,6 +41,11 @@ const ENV_OPTIONS: Record<string, OptionSpec> = {
   },
   'unset-var': { type: 'string', multiple: true, value: '<NAME>', description: 'remove a variable (set)' },
   gate: { type: 'string', value: '<gate>', description: 'none | approval (each deploy waits for your approval)' },
+  'runs-may-deploy': {
+    type: 'string',
+    value: '<on|off|default>',
+    description: 'runs may deploy it themselves (vibem deploy --wait); default: on for gate none, off for approval',
+  },
   timeout: { type: 'string', value: '<min>', description: 'deploy command timeout in minutes (default 15)' },
   memory: { type: 'string', value: '<MB>', description: 'deploy container memory limit (default 1024)' },
   target: {
@@ -49,6 +54,10 @@ const ENV_OPTIONS: Record<string, OptionSpec> = {
     description: 'node deploy target: runs on a node that declares it, with its scoped Docker ("" clears it)',
   },
 };
+
+/** `runsMayDeploy` of @vibem/shared (VM-260), kept here: the CLI bundle imports no zod-bearing module. */
+const runsMayDeploy = (e: Pick<Environment, 'gate' | 'runs_may_deploy'>): boolean =>
+  e.runs_may_deploy ?? e.gate !== 'approval';
 
 const envLine = (e: Environment): string =>
   line(
@@ -91,6 +100,65 @@ const deploymentLine = (d: Deployment): string =>
       .join(' ') ||
       (d.error ?? ''),
   );
+
+const DEPLOY_POLL_MS = 3000;
+const DONE: Deployment['status'][] = ['succeeded', 'failed', 'rejected'];
+
+/** The result of a finished (or still running) deployment for `vibem deploy --wait` (VM-260). */
+export function deploymentReport(d: Deployment, env: Pick<Environment, 'url'>): string[] {
+  const out = [`deployment ${d.id} ${d.status} (${d.environment}, ${sourceLabel(d.source ?? null, d.rollback_of)})`];
+  if (env.url) out.push(`url: ${env.url}`);
+  const commits = Object.entries(d.commits).map(([repo, sha]) => `${repo}@${sha.slice(0, 12)}`);
+  if (commits.length) out.push(`commits: ${commits.join(' ')}`);
+  if (d.health.length) {
+    out.push(`health ${d.health.filter((h) => h.ok).length}/${d.health.length}:`);
+    for (const h of d.health) {
+      out.push(`  ${h.ok ? '✓' : '✗'} ${h.by} ${h.kind} ${h.target} — ${h.detail} (${h.duration_ms} ms)`);
+    }
+  } else if (d.status === 'succeeded') {
+    out.push('health: no checks configured');
+  }
+  if (d.error) out.push(`error: ${d.error}`);
+  if (d.job_id && d.status !== 'succeeded') out.push(`logs: vibem job logs ${d.job_id}`);
+  return out;
+}
+
+/**
+ * Polls a deployment until it ends (VM-260): progress on stderr (approval, running), the result on stdout (`--json`:
+ * the deployment). 0 when it succeeded; 1 when it failed, was rejected or is still going at the timeout.
+ */
+async function waitForDeployment(ctx: Context, env: Environment, first: Deployment): Promise<number> {
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const health = env.health;
+  const budgetS =
+    (env.deploy.timeout_minutes ?? 15) * 60 +
+    (health?.url ? (health.timeout_seconds ?? 60) : 0) +
+    300 +
+    (first.status === 'pending_approval' ? 3600 : 0);
+  const deadline = now() + (ctx.int('wait-timeout', { min: 1, max: 86_400 }) ?? budgetS) * 1000;
+  let d = first;
+  let said = '';
+  for (;;) {
+    if (d.status !== said) {
+      said = d.status;
+      if (d.status === 'pending_approval') {
+        ctx.io.err(`waiting for the owner to approve deployment ${d.id} (inbox item ${d.inbox_item_id ?? '?'})…`);
+      } else if (d.status === 'queued' || d.status === 'running') {
+        ctx.io.err(`deployment ${d.id} ${d.status}${d.job_id ? ` (job ${d.job_id})` : ''}…`);
+      }
+    }
+    if (DONE.includes(d.status)) break;
+    if (now() >= deadline) {
+      ctx.io.err(`vibem: deployment ${d.id} is still ${d.status.replace('_', ' ')} after the wait; check back later`);
+      break;
+    }
+    await sleep(DEPLOY_POLL_MS);
+    d = await ctx.call('getDeployment', { params: { id: d.id } });
+  }
+  ctx.print(d, () => deploymentReport(d, env));
+  return d.status === 'succeeded' ? 0 : 1;
+}
 
 async function envByName(ctx: Context, name: string): Promise<Environment> {
   const page = (await ctx.call('listEnvironments', {
@@ -154,6 +222,13 @@ function fields(
   if (gate !== undefined) {
     if (gate !== 'none' && gate !== 'approval') throw new UsageError('--gate must be none or approval', ctx.command);
     out.gate = gate;
+  }
+  const runs = ctx.str('runs-may-deploy');
+  if (runs !== undefined) {
+    if (runs !== 'on' && runs !== 'off' && runs !== 'default') {
+      throw new UsageError('--runs-may-deploy must be on, off or default', ctx.command);
+    }
+    out.runs_may_deploy = runs === 'default' ? null : runs === 'on';
   }
   const health = ctx.str('health');
   // Node checks (VM-258): `--check-http <url>` / `--check-command <cmd>` replace the node checks; `--no-checks` drops them.
@@ -258,6 +333,10 @@ export const environmentCommands: Command[] = [
           ['name', e.name],
           ['url', e.url ?? '—'],
           ['gate', e.gate],
+          [
+            'runs may deploy',
+            `${runsMayDeploy(e) ? 'yes' : 'no'}${e.runs_may_deploy === null || e.runs_may_deploy === undefined ? ' (default of the gate)' : ''}`,
+          ],
           ['deploy', `${e.deploy.command} (timeout ${e.deploy.timeout_minutes ?? 15} min)`],
           ['target', e.deploy.target ?? '— (any node, no Docker)'],
           ['vars', Object.entries(e.vars ?? {}).map(([k, v]) => `${k}=${v}`)],
@@ -346,9 +425,19 @@ export const environmentCommands: Command[] = [
         value: '<id>',
         description: 'deploy exactly the commits a previous deployment recorded (rollback, promotion)',
       },
+      wait: {
+        type: 'boolean',
+        description: 'wait for the result: status, URL and health checks; exit 1 unless it succeeded (VM-260)',
+      },
+      'wait-timeout': {
+        type: 'string',
+        value: '<s>',
+        description:
+          "--wait: give up after this many seconds (default: the deploy's timeout + 5 min, +1 h for an approval)",
+      },
     },
     summary:
-      'deploy the project to an environment: merge branch heads, or --branch/--tag/--commit/--deployment (a gated one waits for your approval in the inbox)',
+      'deploy the project to an environment: merge branch heads, or --branch/--tag/--commit/--deployment (a gated one waits for your approval in the inbox); --wait prints the result',
     args: [{ name: 'env', required: true }],
     write: true,
     async run(ctx) {
@@ -358,6 +447,7 @@ export const environmentCommands: Command[] = [
         params: { id: env.id },
         body: source ? { source } : {},
       });
+      if (ctx.flag('wait')) return waitForDeployment(ctx, env, d);
       ctx.print(d, () => [
         d.status === 'pending_approval'
           ? `deployment ${d.id} waits for approval (inbox item ${d.inbox_item_id ?? '?'})`

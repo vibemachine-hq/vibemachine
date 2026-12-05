@@ -983,7 +983,8 @@ export function limitWaitOnly(part: string): boolean {
   // The mode's account list may lead the why (`dev runs use only a, b (limits.accounts.dev): …`, VM-503).
   const why = m[1]!.replace(/^.*?\(limits\.accounts\.\w+\):\s*/, '');
   const accounts = why.split(', ');
+  // Both spellings of the provider window: `100%` since VM-757; reasons stored before say `100 %`.
   return (
-    accounts.length > 0 && accounts.every((a) => /^\S+ limited until \S+( \(provider window at 100 %\))?$/.test(a))
+    accounts.length > 0 && accounts.every((a) => /^\S+ limited until \S+( \(provider window at 100 ?%\))?$/.test(a))
   );
 }

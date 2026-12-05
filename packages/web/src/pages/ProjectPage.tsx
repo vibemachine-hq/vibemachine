@@ -5,7 +5,6 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
-import { PROJECT_STATUSES } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
@@ -14,7 +13,7 @@ import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
-import { PROJECTS_KEY } from '../ui/projects.js';
+import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage, useBoardTasks, useMilestones } from './board/BoardPage.js';
@@ -91,19 +90,8 @@ export const RUN_MODES = [
   { mode: 'merge', label: 'Merge', hint: 'resolve a merge task' },
 ] as const;
 
-export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
-
-const ULID_REF = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-/**
- * `GET /projects` query of the project behind a route's `:slug` (VM-616): by slug, or by id for a ULID; the internal
- * project and every status (a trashed project shows its page too), at most one item.
- */
-export const projectRefQuery = (ref: string) =>
-  ({
-    internal: 'true',
-    limit: 1,
-    filter: { ...(ULID_REF.test(ref) ? { id: ref } : { slug: ref }), status: PROJECT_STATUSES.join(',') },
-  }) as const;
+// Moved to ui/projects (VM-707: the shell reads the same query); re-exported for the pages and tests that import it.
+export { projectKey, projectRefQuery };
 
 const CLOSED_TASK = new Set(['done', 'cancelled']);
 
@@ -141,11 +129,7 @@ export function useProjectStats(project: Project) {
 export function ProjectPage() {
   const { slug = '', '*': rest = '' } = useParams();
   // Loaded from the list (VM-616): an unknown slug is an empty page (null), not a 404 logged as a console error.
-  const q = useQuery({
-    queryKey: projectKey(slug),
-    queryFn: async () =>
-      ((await api.ops.listProjects({ query: projectRefQuery(slug) })).items[0] ?? null) as Project | null,
-  });
+  const q = useProjectByRef(slug);
   const tabs = projectTabs(q.data?.kind ?? 'product');
   const current = tabs.find((t) => rest.split('/')[0] === t.tab.path) ?? tabs[0]!;
   const tab = current.tab;

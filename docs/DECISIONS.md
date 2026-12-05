@@ -2699,3 +2699,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   "1000+") and takes `offset` (≤ 900) for pages of the same merged list. The search screen's type chips show these
   counts instead of counting the merged top 50, and Load more fetches the next 50. Additive: older clients ignore
   `counts`.
+- 2026-12-05 (task VM-260): **a run's deployment gets only the environment's own secrets.** Runs may deploy
+  environments with `runs_may_deploy` (default on for ungated ones, per the accepted deployment model), and the source
+  may be the run's own branch, so the deployed code is the run's. An ungated deployment normally also gets the
+  project's vault secrets (VM-259); for a deployment a run triggered (`triggered_by: run:<id>`) the master asks the
+  node for the gated scope instead, keeping project secrets out of run-written code ("never runs", §17.12). The owner
+  scopes a secret to the environment when a run's deploy needs it. Run tokens may list environments and read
+  deployments (to wait); create/patch/rollback/record stay with the owner (and controllers where they had them).
+- 2026-12-05 (task VM-758): **default pids limit 4096 per run, request 1024.** The two gate test runs that died with
+  exit 134 hit the 1024 pids limit: the cgroup pids controller counts threads, and a Node process that cannot create
+  its platform threads aborts (`Assertion failed: (0) == (uv_thread_create(...))`, exit 134 — reproduced in a
+  `vibemachine:dev` container with `--pids-limit 48`). Measured in a dev run on the 8-CPU steamdeck node: a full gate
+  (`VIBEM_GATE_E2E=all VIBEM_TEST_WORKERS=8`, 708 e2e tests, 8 vitest workers, one seeded master per e2e worker)
+  peaked at 940 pids in the run's cgroup (`pids.peak`, the agent included; unit tests alone 380). So 1024 left nothing
+  for the agent's own extra test runs or a browser. `resources.limits.pids` is now 4096 (4× the gate; a fork bomb
+  still stops), and `resources.requests.pids` 1024 (it used to fall back to the limit), so placement still fits 8 runs
+  on a default node (allocatable 8192) instead of 2. Runs now report their pids peak and limit hits, so the value can be
+  re-based on data like memory. The project-layer 4096 the controller set on 2026-12-05 matches the new default.

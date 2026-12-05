@@ -114,6 +114,23 @@ export interface HarnessInput {
   gateRunId?: string | null;
   /** The review-queue gate (`alternation.review_gate`, VM-305; default on): off = no "end the run" line for dev runs. */
   reviewGate?: boolean;
+  /** The project's environments runs may deploy (`runs_may_deploy`, VM-260): dev and test runs get a block on them. */
+  deployEnvironments?: readonly { name: string; url: string | null; gated: boolean }[];
+}
+
+/** The block on environments a run may deploy itself (VM-260). */
+export function deployBlock(envs: readonly { name: string; url: string | null; gated: boolean }[]): string {
+  const lines = envs.map(
+    (e) =>
+      `- \`${e.name}\`${e.url ? ` (${e.url})` : ''}: ${e.gated ? 'gated — the owner approves each deploy; the command waits for it' : 'automatic, no approval'}`,
+  );
+  return `## Deploying from this run
+This run may deploy these environments of the project itself:
+${lines.join('\n')}
+\`vibem deploy <env> --wait\` deploys the merge branch heads (\`--branch <this run's branch>\` your work: \`vibem run push\`
+first) and prints the status, the URL and every health check; it exits 0 only when the deployment succeeded. Then
+check the deployed app yourself (curl the URL, a browser check) and put the deployment id and what you saw in the
+handoff. Deploy only what your task needs to verify; never deploy an environment that is not listed here.`;
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -348,6 +365,9 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
         options: ['parallel.max_test_sessions'],
       });
     }
+  }
+  if ((mode === 'dev' || mode === 'test') && input.deployEnvironments?.length) {
+    out.push({ id: 'deploy', text: deployBlock(input.deployEnvironments), options: [] });
   }
   if (forbid.length > 0) {
     out.push({

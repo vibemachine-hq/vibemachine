@@ -882,7 +882,7 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
   from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
   Implemented (task 212): config `resources {limits {cpus, memory_mb, pids, disk_gb}, requests {… | null}}` (defaults
-  1024 PIDs / 20 GB, requests 1 CPU / 2048 MB); a request above its limit is capped at the limit;
+  4096 PIDs / 20 GB, requests 1 CPU / 2048 MB / 1024 PIDs — pids raised from 1024 by VM-758); a request above its limit is capped at the limit;
   the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer.
   **Automatic limits** (task VM-130): `limits.cpus` and `limits.memory_mb` are `null` by default = the node's per-run
   max; a number in any layer caps the run. A null request under an automatic limit is 1 CPU / 2048 MB. Limits are
@@ -978,6 +978,16 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   per mode (p50/p95/max, OOM kills) and suggests a memory request (p50 × 1.25) and limit (p95 × 1.25), rounded up to
   128 MB, from 5 measured runs on; project Settings › General shows it with an Apply button (a project config patch),
   `vibem run memory` prints it with the `vibem config set` lines, and `vibem run stats` groups carry `peak_memory`.
+- **Pids per run** (task VM-758): the cgroup pids controller counts threads too, and at `resources.limits.pids` a new
+  process or thread fails — Node aborts (exit 134, `Assertion failed: (0) == (uv_thread_create(...))`, confirmed in
+  Docker). After the command the run image's entrypoint prints `vibem: pids: peak=<pids.peak|-> limit=<pids.max>
+  refused=<pids.events max>` on stderr; the runtime parses it (else the run stats sample `pids_stats.current` for a
+  peak) and `run.exit` reports `pids_peak`, `pids_limit`, `pids_refused`, stored in `run.resources_used`. A failed run
+  whose limit refused a process or thread gets the reason `pids limit hit: the run reached its limit of N
+  processes/threads (K refused) — raise resources.limits.pids; …`. A run that died on a signal it was not sent gets
+  the signal's name and the command's last stderr lines (runtime keeps ~2 KB) in its reason (`exit code 134 (SIGABRT);
+  last stderr: …`). `vibem run show` has a `pids` line, `vibem run stats` groups `peak_pids {runs, p95, max,
+  limit_hit}`. Host runs report no pids (no entrypoint).
 
 #### 4.7.2 Node mounts and env (task VM-135, owner 2026-11-29)
 Per node, host paths and env vars passed into runs automatically. Node fields `mounts[]` and `env[]` (`GET /nodes/:id`).
@@ -1197,8 +1207,8 @@ placement:
   test:  { require: {}, prefer: {} }
   merge: { require: {}, prefer: {} }
 resources:                       # per run; see 4.7.1 (requests reserve, limits enforce)
-  limits:   { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
-  requests: { cpus: 1, memory_mb: 2048 }
+  limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
+  requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
@@ -2817,7 +2827,13 @@ with `POST /environments/:id/deployments/record` (owner token; `source {external
 rollback targets and the environment's state include it. *Health on the node (VM-258):* `health.checks` (http GETs from the deploying node, e.g. on 127.0.0.1;
 commands in a container like the deploy's) run after the deploy command, before the master's URL check; every result
 (`by`, kind, target, ok, detail, duration) is stored in the deployment's `health` and a failed one fails it
-(auto-rollback: the compose strategy, phase 2). *Variables and secrets (VM-259):* `environment.vars` (plain, versioned)
+(auto-rollback: the compose strategy, phase 2). *Runs deploy (VM-260):* `environment.runs_may_deploy` (null = the
+gate's default: on for gate `none`, off for `approval`) lets the project's runs call `POST /environments/:id/deploy`
+(`vibem deploy <env> --wait`, also the generated MCP tool); elsewhere a run token gets 403 `runs_may_not_deploy`. A
+gated environment still opens the approval item and `--wait` waits for it like `approve-request`. `--wait` prints the
+status, URL, commits and health results (exit 0 only on success), so the run verifies in the same session. A run's
+deployment gets only the environment's own vault secrets (as a gated one), since it may deploy the run's own branch.
+Dev and test run prompts list the environments the run may deploy (block `deploy`). *Variables and secrets (VM-259):* `environment.vars` (plain, versioned)
 reach the deploy container below the target's env; vault secrets scoped to environments (`environment_ids`) reach only
 those environments' deployments — a gated environment gets nothing else from the vault, an ungated one also the
 project's — and never runs. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time

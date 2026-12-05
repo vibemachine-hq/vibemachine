@@ -33,6 +33,23 @@ export function peakMemory(runs: readonly Pick<Run, 'resources_used'>[]): PeakMe
   };
 }
 
+/** Peak processes/threads of runs that measured it (VM-758) and how many hit their pids limit; null when none did. */
+export function peakPids(
+  runs: readonly Pick<Run, 'resources_used'>[],
+): { runs: number; p95: number; max: number; limit_hit: number } | null {
+  const peaks: number[] = [];
+  let hit = 0;
+  for (const r of runs) {
+    const used = r.resources_used;
+    if (!used) continue;
+    if ((used.pids_refused ?? 0) > 0) hit++;
+    if (used.pids_peak !== null && used.pids_peak !== undefined) peaks.push(used.pids_peak);
+  }
+  if (!peaks.length && !hit) return null;
+  peaks.sort((a, b) => a - b);
+  return { runs: peaks.length, p95: percentile(peaks, 95), max: peaks.at(-1) ?? 0, limit_hit: hit };
+}
+
 /** Up to the next 128 MB, at least `min`. */
 const roundUp = (mb: number, min: number) => Math.max(min, Math.ceil(mb / 128) * 128);
 

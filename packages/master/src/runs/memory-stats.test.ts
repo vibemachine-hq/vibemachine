@@ -1,7 +1,7 @@
 // Peak memory from data (task VM-442): percentiles per mode and overall, the suggestion, run stats groups.
 import type { Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { peakMemory, percentile, projectMemoryStats } from './memory-stats.js';
+import { peakMemory, peakPids, percentile, projectMemoryStats } from './memory-stats.js';
 import { groupRuns } from './stamps.js';
 
 let seq = 0;
@@ -67,6 +67,31 @@ describe('peak memory (task VM-442)', () => {
       50,
     );
     expect(s.suggestion).toEqual({ request_mb: 256, limit_mb: 256 });
+  });
+
+  it('run stats groups carry their peak pids and how many runs hit the limit (VM-758)', () => {
+    const used = (pids_peak: number | null, pids_refused?: number) => ({
+      resources_used: {
+        peak_memory_mb: 100,
+        limit_mb: 4096,
+        oom: false,
+        pids_peak,
+        pids_limit: 1024,
+        ...(pids_refused !== undefined ? { pids_refused } : {}),
+      },
+    });
+    expect(peakPids([run('dev', 100), run('dev', null, { resources_used: null })])).toBeNull();
+    expect(peakPids([run('dev', 1, used(300, 0)), run('dev', 1, used(1024, 5)), run('dev', 1, used(null, 1))])).toEqual(
+      { runs: 2, p95: 1024, max: 1024, limit_hit: 2 },
+    );
+    const stats = groupRuns([run('test', 1, used(900, 2)), run('dev', 1000)], ['mode']);
+    expect(stats.groups.find((g) => g.key.mode === 'test')!.peak_pids).toEqual({
+      runs: 1,
+      p95: 900,
+      max: 900,
+      limit_hit: 1,
+    });
+    expect(stats.groups.find((g) => g.key.mode === 'dev')!.peak_pids).toBeNull();
   });
 
   it('run stats groups carry their peak memory', () => {

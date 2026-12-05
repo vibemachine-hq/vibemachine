@@ -72,7 +72,7 @@ import { claimedByOtherTests, supersededMerge, testRunScope, unmergedReview } fr
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
-    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes'>>;
+    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes' | 'environments'>>;
   /**
    * The task a run works on, like `vibem next` with the run's id (its own task first; TaskService.next), with the
    * answered inbox items linked to it (task 46). Without it only the run's own first task goes into the prompt.
@@ -546,12 +546,16 @@ export class NodeRunDispatcher implements RunDispatcher {
     const reason = msg.outcome === 'stopped' && run.reason ? run.reason : msg.reason;
     // What the run used (task VM-441): nodes before it send no peak, the run keeps null.
     const used =
-      msg.peak_memory_mb !== undefined || msg.limit_mb !== undefined
+      msg.peak_memory_mb !== undefined || msg.limit_mb !== undefined || msg.pids_peak !== undefined
         ? {
             resources_used: {
               peak_memory_mb: msg.peak_memory_mb ?? null,
               limit_mb: msg.limit_mb ?? run.resources?.limits.memory_mb ?? null,
               oom: msg.oom,
+              // Processes/threads (VM-758): nodes before it send none.
+              ...(msg.pids_peak !== undefined ? { pids_peak: msg.pids_peak } : {}),
+              ...(msg.pids_limit !== undefined ? { pids_limit: msg.pids_limit } : {}),
+              ...(msg.pids_refused !== undefined ? { pids_refused: msg.pids_refused } : {}),
             },
           }
         : {};

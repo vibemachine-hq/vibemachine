@@ -92,7 +92,7 @@ describe('NodeRunDispatcher', () => {
       as_root: true,
       branch: `vibem/run-${run.id}`,
       max_run_minutes: 120,
-      resources: { mem_limit_mb: 3072, cpus: 2, pids: 1024, disk_gb: 20 },
+      resources: { mem_limit_mb: 3072, cpus: 2, pids: 4096, disk_gb: 20 },
       network: { policy: 'full' },
       account: { id: acc.id, node_login: true },
       resume_session: null,
@@ -416,11 +416,22 @@ describe('NodeRunDispatcher', () => {
       reason: 'agent finished',
       peak_memory_mb: 3900.5,
       limit_mb: 4096,
+      // Pids (VM-758): stored with the memory.
+      pids_peak: 912,
+      pids_limit: 4096,
+      pids_refused: 0,
     });
     expect(mdb.repos.runs.get(run.id)).toMatchObject({
       status: 'succeeded',
       reason: 'agent finished',
-      resources_used: { peak_memory_mb: 3900.5, limit_mb: 4096, oom: false },
+      resources_used: {
+        peak_memory_mb: 3900.5,
+        limit_mb: 4096,
+        oom: false,
+        pids_peak: 912,
+        pids_limit: 4096,
+        pids_refused: 0,
+      },
     });
     expect(tokens.resolve(env.VIBEM_TOKEN)).toBeUndefined();
     // A late duplicate exit changes nothing.

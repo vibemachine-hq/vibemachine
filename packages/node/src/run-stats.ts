@@ -24,6 +24,7 @@ interface ApiContainer {
 interface ApiStats {
   cpu_stats?: { cpu_usage?: { total_usage?: number }; system_cpu_usage?: number; online_cpus?: number };
   memory_stats?: { usage?: number; stats?: { inactive_file?: number } };
+  pids_stats?: { current?: number };
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -61,6 +62,8 @@ export class RunStatsCollector {
           const read = this.peaks.read ?? readCgroupFile;
           const high = await cgroupPeakMb(read, containerPeakPaths(c.Id, this.peaks.cgroupRoot));
           this.peaks.runs.observe(runId, Math.max(memory, high ?? 0));
+          // Processes/threads (VM-758): a sampled peak where the run image reports none.
+          this.peaks.runs.observePids(runId, s.pids_stats?.current);
           out[runId].peak_mb = this.peaks.runs.peak(runId) ?? memory;
         }
       }),

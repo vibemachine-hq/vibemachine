@@ -53,6 +53,17 @@ const RAIL_KEY = 'vm-rail';
 const NAV_ICON = 18;
 
 /** Open inbox items (the orange counter); live events invalidate `['inbox', …]`. */
+/** The `:slug` of a project page path (`/projects/<slug>/…`), decoded; null for anything else (VM-707). */
+export function projectSlugOf(pathname: string): string | null {
+  const m = /^\/projects\/([^/]+)/.exec(pathname);
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]!);
+  } catch {
+    return m[1]!;
+  }
+}
+
 export function useOpenInboxCount(enabled = true): number | undefined {
   const q = useQuery({
     queryKey: ['inbox', 'open-count'],
@@ -146,7 +157,11 @@ export function Shell({ children }: { children: ReactNode }) {
         {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
         <DangerBanner />
         {/* Task 530: where runs would start — the Dashboard and project pages. */}
-        {pathname === '/' || pathname.startsWith('/projects/') ? <SchedulerBanner /> : null}
+        {pathname === '/' ? (
+          <SchedulerBanner />
+        ) : pathname.startsWith('/projects/') && projectSlugOf(pathname) ? (
+          <SchedulerBanner projectSlug={projectSlugOf(pathname)!} />
+        ) : null}
         <main
           id="main"
           className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"

@@ -1,9 +1,35 @@
 /** Project lookup for screens that show project names next to ids (inbox, activity, runs). */
 import { useQuery } from '@tanstack/react-query';
 import type { Project } from '@vibem/shared';
+import { PROJECT_STATUSES } from '@vibem/shared';
 import { api } from '../lib/api.js';
 
 export const PROJECTS_KEY = ['projects', 'all'] as const;
+
+/** Query key of the project behind a route's `:slug` (shared by the project page and the shell, VM-707). */
+export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
+
+const ULID_REF = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+/**
+ * `GET /projects` query of the project behind a route's `:slug` (VM-616): by slug, or by id for a ULID; the internal
+ * project and every status (a trashed project shows its page too), at most one item.
+ */
+export const projectRefQuery = (ref: string) =>
+  ({
+    internal: 'true',
+    limit: 1,
+    filter: { ...(ULID_REF.test(ref) ? { id: ref } : { slug: ref }), status: PROJECT_STATUSES.join(',') },
+  }) as const;
+
+/** The project behind a route's `:slug`; null = no such project (VM-616: an empty page, not a 404). */
+export function useProjectByRef(slug: string, enabled = true) {
+  return useQuery({
+    queryKey: projectKey(slug),
+    queryFn: async () =>
+      ((await api.ops.listProjects({ query: projectRefQuery(slug) })).items[0] ?? null) as Project | null,
+    enabled: enabled && slug !== '',
+  });
+}
 
 export function useProjects() {
   return useQuery({

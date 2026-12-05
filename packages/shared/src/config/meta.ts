@@ -1110,7 +1110,10 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     'resources.limits.pids': {
       label: 'Process limit per run',
-      description: 'Most processes and threads one run may have at once; stops fork bombs and runaway test workers.',
+      description:
+        'Most processes and threads one run may have at once; stops fork bombs and runaway test workers. Threads ' +
+        'count: at the limit Node and browsers abort (exit 134), and the run’s end reason says so. A full test gate ' +
+        'with 8 workers needs about 1000.',
       control: num(1),
       unit: 'processes',
     },
@@ -1149,7 +1152,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     'resources.requests.pids': {
       label: 'Processes reserved per run',
-      description: 'Processes placement reserves on a node for each run. Empty = the limit.',
+      description:
+        'Processes placement reserves on a node for each run, which decides how many runs fit on it. Empty = the limit.',
       control: num(1),
       unit: 'processes',
       nullLabel: 'same as the limit',

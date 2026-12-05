@@ -7314,6 +7314,29 @@ test('workshop Runs empty state names chat sessions and runbook runs, no schedul
   expect(w.problems, 'workshop-runs-empty: errors').toEqual([]);
 });
 
+test('workshop pages show no scheduler banner; product pages and the dashboard keep it (VM-707)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const banner = page.getByRole('status').filter({ hasText: 'Scheduler is off' });
+  // The seeded master runs with the scheduler off: a product project and the dashboard say so.
+  for (const path of ['/projects/shop', '/']) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    await expect(banner, path).toBeVisible();
+    await expect(banner, path).toContainText('runs start only manually (Run now)');
+  }
+  // A workshop is not scheduled (chat and runbooks): none of its tabs shows the banner.
+  for (const tab of ['', '/runs', '/runbooks', '/chats']) {
+    await page.goto(`${base()}/projects/tcl-tv-cleanup${tab}`);
+    await settle(page);
+    await expect(page.getByRole('heading', { name: 'TCL TV cleanup' }).first()).toBeVisible();
+    await expect(banner, `workshop${tab || ' chat'}`).toHaveCount(0);
+  }
+  await check(page, w, info, 'workshop-no-scheduler-banner');
+  expect(w.problems, 'workshop-no-scheduler-banner: errors').toEqual([]);
+});
+
 test('workshop runbooks: cards size to content, the policy switch only with a schedule (VM-429)', async ({
   page,
 }, info) => {
@@ -11149,6 +11172,43 @@ test('set and clear the node deploy target of an environment (VM-301)', async ({
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('target web-prod')).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
+test('environment cards say whether runs may deploy; the edit dialog switches it (VM-765)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  // The card (a section) of one environment.
+  const card = (name: string) =>
+    page
+      .locator('section')
+      .filter({ has: page.getByRole('button', { name: `Edit ${name}`, exact: true }) })
+      .last();
+  // Seeded: dev is ungated (runs may by default), prod gated (runs may not by default).
+  await expect(card('dev')).toContainText('may deploy (default)');
+  await expect(card('prod')).toContainText('may not deploy (default)');
+  await page.getByRole('button', { name: 'Edit prod' }).first().click();
+  let dialog = page.getByRole('dialog', { name: 'Edit prod' });
+  const select = dialog.getByRole('combobox', { name: /^Runs may deploy it/ });
+  await expect(select).toHaveValue('default');
+  await expect(select.locator('option').first()).toHaveText('Default for the gate (no)');
+  await select.selectOption('on');
+  await expect(dialog.getByText('each deploy still waits for your approval')).toBeVisible();
+  await check(page, w, info, 'environment-runs-deploy-edit');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card('prod')).toContainText('may deploy, with your approval');
+  await expect(card('prod')).not.toContainText('(default)');
+  await check(page, w, info, 'environment-runs-deploy-card');
+  // Back to the gate's default (other screens use the seeded prod).
+  await page.getByRole('button', { name: 'Edit prod' }).first().click();
+  dialog = page.getByRole('dialog', { name: 'Edit prod' });
+  await expect(dialog.getByRole('combobox', { name: /^Runs may deploy it/ })).toHaveValue('on');
+  await dialog.getByRole('combobox', { name: /^Runs may deploy it/ }).selectOption('default');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card('prod')).toContainText('may not deploy (default)');
   expect(w.problems).toEqual([]);
 });
 

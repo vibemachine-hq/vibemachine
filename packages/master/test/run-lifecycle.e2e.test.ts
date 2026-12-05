@@ -642,11 +642,11 @@ describe('run resources (task 212)', () => {
     const ok = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
     expect(ok.status).toBe(201);
     expect(ok.body.resources).toEqual({
-      limits: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
+      limits: { cpus: 1, memory_mb: 2048, pids: 4096, disk_gb: 20 },
       requests: { cpus: 1, memory_mb: 1536, pids: 1024, disk_gb: 20 },
     });
     await until(() => t.runtime.started.length > 0);
-    expect(t.runtime.started[0]!.limits).toMatchObject({ memoryMb: 2048, cpus: 1, pids: 1024, diskGb: 20 });
+    expect(t.runtime.started[0]!.limits).toMatchObject({ memoryMb: 2048, cpus: 1, pids: 4096, diskGb: 20 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
 
     // A limit above the node's per-run max is capped with a note, never refused or left waiting (task VM-130).
@@ -655,7 +655,7 @@ describe('run resources (task 212)', () => {
     const capped = await t.call<{ id: string; resources: object }>('POST', '/projects/demo/runs', { mode: 'dev' });
     expect(capped.status).toBe(201);
     expect(capped.body.resources).toEqual({
-      limits: { cpus: 3, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+      limits: { cpus: 3, memory_mb: 3072, pids: 4096, disk_gb: 20 },
       requests: { cpus: 1, memory_mb: 1024, pids: 1024, disk_gb: 20 },
       auto: ['cpus'],
       notes: ["memory limit 4096 MB capped at pi's per-run max 3072 MB"],

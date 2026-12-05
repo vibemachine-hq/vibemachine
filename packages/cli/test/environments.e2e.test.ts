@@ -232,6 +232,83 @@ describe('vibem env / deploy', () => {
     expect((await run(['env', 'rm', 'dev'])).code).toBe(0);
   });
 
+  it('a run deploys with --wait: progress on stderr, result with URL and health; refused where runs may not (VM-260)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'runs', name: 'Runs' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    const owner = (argv: string[]) => vibem([...argv, '-p', 'runs'], null);
+    expect(
+      (await owner(['env', 'add', 'dev', '--command', 'x', '--url', 'http://dev.example', '--gate', 'approval'])).code,
+    ).toBe(0);
+    expect((await owner(['env', 'show', 'dev'])).out.join('\n')).toMatch(
+      /runs may deploy:\s+no \(default of the gate\)/,
+    );
+    const io = fakeIO({
+      env: { VIBEM_API: m.url, VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id },
+    });
+    // Gated, default off: refused with the reason.
+    expect(await main(['deploy', 'dev', '--wait', '-p', 'runs'], io)).not.toBe(0);
+    expect(io.stderr.join('\n')).toMatch(/runs may not deploy dev \(gate approval/);
+    expect((await owner(['env', 'set', 'dev', '--runs-may-deploy', 'on'])).code).toBe(0);
+    expect((await owner(['env', 'show', 'dev'])).out.join('\n')).toMatch(/runs may deploy:\s+yes$/m);
+    expect((await owner(['env', 'set', 'dev', '--runs-may-deploy', 'maybe'])).code).toBe(2);
+    // Allowed: it waits for the approval; the owner side finishes the deployment meanwhile.
+    io.stderr.length = 0;
+    const waiting = main(['deploy', 'dev', '--wait', '-p', 'runs'], io);
+    const env = m.db.repos.environments.getByName(project.id, 'dev')!;
+    let pending: ReturnType<typeof m.db.repos.environments.deployments>[number] | undefined;
+    for (let i = 0; i < 500 && !pending; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      pending = m.db.repos.environments.deployments({ environment_id: env.id, status: ['pending_approval'] })[0];
+    }
+    expect(pending?.triggered_by).toBe(`run:${run.id}`);
+    m.db.repos.environments.updateDeployment(pending!.id, {
+      status: 'succeeded',
+      commits: { app: 'c'.repeat(40) },
+      health: [
+        {
+          by: 'node',
+          kind: 'http',
+          target: 'http://127.0.0.1:8080/health',
+          ok: true,
+          detail: 'HTTP 200',
+          duration_ms: 12,
+        },
+        {
+          by: 'master',
+          kind: 'http',
+          target: 'http://dev.example/health',
+          ok: true,
+          detail: 'HTTP 200',
+          duration_ms: 30,
+        },
+      ],
+      ended_at: new Date().toISOString(),
+    });
+    expect(await waiting, io.stderr.join('\n')).toBe(0);
+    expect(io.stderr[0]).toMatch(/^waiting for the owner to approve deployment \S+ \(inbox item \S+\)…$/);
+    expect(io.stdout).toEqual([
+      `deployment ${pending!.id} succeeded (dev, heads)`,
+      'url: http://dev.example',
+      `commits: app@${'c'.repeat(12)}`,
+      'health 2/2:',
+      '  ✓ node http http://127.0.0.1:8080/health — HTTP 200 (12 ms)',
+      '  ✓ master http http://dev.example/health — HTTP 200 (30 ms)',
+    ]);
+    // Still pending at --wait-timeout: exit 1, the deployment stays.
+    io.stdout.length = 0;
+    io.stderr.length = 0;
+    expect(await main(['deploy', 'dev', '--wait', '--wait-timeout', '10', '-p', 'runs'], io)).toBe(1);
+    expect(io.stderr.at(-1)).toMatch(/is still pending approval after the wait; check back later/);
+    expect(io.stdout[0]).toMatch(/^deployment \S+ pending_approval \(dev, heads\)$/);
+  });
+
   it('every env/deploy/controller command takes -p/--project without $VIBEM_PROJECT (task 408)', async () => {
     m.db.repos.projects.create({ slug: 'cafe', name: 'Cafe' });
     const run = (argv: string[]) => vibem(argv, null);

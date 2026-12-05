@@ -144,6 +144,14 @@ export interface RuntimeExit {
   killed: boolean;
   /** Killed by the kernel for exceeding the memory limit (run failure reason `oom`). */
   oom?: boolean;
+  /**
+   * Processes/threads of the run (task VM-758), from the run image entrypoint's report of its cgroup: the high-water
+   * mark (`pids.peak`, null where the kernel has none), the limit (`pids.max`, null = none) and how often the limit
+   * refused a new process or thread (`pids.events` max).
+   */
+  pids?: { peak: number | null; limit: number | null; refused: number };
+  /** The last stderr lines of the command (task VM-758; at most ~2 KB), for a crash or signal exit's reason. */
+  stderrTail?: string;
 }
 
 export interface RuntimeHandle {

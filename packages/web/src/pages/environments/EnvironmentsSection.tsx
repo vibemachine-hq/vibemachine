@@ -15,6 +15,7 @@ import type {
   Project,
   Repo,
 } from '@vibem/shared';
+import { runsMayDeploy } from '@vibem/shared';
 import { ExternalLink, Pencil, Plus, RotateCcw, Rocket, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -48,6 +49,13 @@ export function busyReason(
 }
 
 /** What the last deployment says about an environment (the card's state pill). */
+/** The card's Runs row (VM-765): `may deploy` / `may not deploy`, with `(default)` when the gate decides. */
+export function runsDeployText(env: Pick<Environment, 'gate' | 'runs_may_deploy'>): string {
+  const may = runsMayDeploy(env);
+  const text = may ? (env.gate === 'approval' ? 'may deploy, with your approval' : 'may deploy') : 'may not deploy';
+  return env.runs_may_deploy === null || env.runs_may_deploy === undefined ? `${text} (default)` : text;
+}
+
 export function envState(last: Pick<Deployment, 'status'> | undefined): { label: string; tone: Tone } {
   switch (last?.status) {
     case undefined:
@@ -421,6 +429,18 @@ function EnvironmentCard({
         </span>
       ) : (
         <span className="text-tx3">none</span>
+      ),
+    },
+    {
+      // VM-260/VM-765: runs of the project may deploy it themselves (`vibem deploy --wait`); null = the gate's default.
+      k: 'Runs',
+      v: (
+        <span
+          className={runsMayDeploy(env) ? 'text-tx' : 'text-tx3'}
+          title="Whether the project's runs may deploy this environment themselves (vibem deploy --wait)"
+        >
+          {runsDeployText(env)}
+        </span>
       ),
     },
     {
@@ -826,6 +846,10 @@ function EnvironmentDialog({
   const [url, setUrl] = useState(env?.url ?? '');
   const [health, setHealth] = useState(env?.health?.url ?? '');
   const [gated, setGated] = useState(env?.gate === 'approval');
+  // VM-765: default (the gate decides) | on | off.
+  const [runsDeploy, setRunsDeploy] = useState<'default' | 'on' | 'off'>(
+    env?.runs_may_deploy === true ? 'on' : env?.runs_may_deploy === false ? 'off' : 'default',
+  );
   const [timeout, setTimeoutMin] = useState(String(env?.deploy.timeout_minutes ?? ''));
   const [vars, setVars] = useState(varsText(env?.vars ?? {}));
   const [target, setTarget] = useState(env?.deploy.target ?? '');
@@ -874,6 +898,7 @@ function EnvironmentDialog({
           'checks' in parsedChecks ? parsedChecks.checks : env?.health?.checks,
         ),
         vars: 'vars' in parsedVars ? parsedVars.vars : (env?.vars ?? {}),
+        runs_may_deploy: runsDeploy === 'default' ? null : runsDeploy === 'on',
       };
       // Renaming (task VM-103): the project's automations and schedules that deploy to it follow the new name.
       return env
@@ -1022,6 +1047,24 @@ function EnvironmentDialog({
             Ask for approval before each deploy
           </label>
         </div>
+        <label className="flex flex-col gap-1">
+          Runs may deploy it
+          <select
+            value={runsDeploy}
+            onChange={(e) => setRunsDeploy(e.target.value as 'default' | 'on' | 'off')}
+            className={INPUT}
+          >
+            <option value="default">{`Default for the gate (${gated ? 'no' : 'yes'})`}</option>
+            <option value="on">Yes</option>
+            <option value="off">No</option>
+          </select>
+          <span className="text-tx3">
+            Runs deploy with <span className="font-mono">vibem deploy {name.trim() || '<env>'} --wait</span> and check
+            the result themselves
+            {gated && runsDeploy === 'on' ? '; each deploy still waits for your approval.' : '.'} A run’s deploy gets
+            only this environment’s secrets.
+          </span>
+        </label>
         <label className="flex flex-col gap-1">
           Variables
           <textarea

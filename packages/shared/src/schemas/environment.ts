@@ -131,6 +131,11 @@ export const Environment = named(
     health: HealthCheck.nullable(),
     /** Variables of the deploy container (VM-259); versioned with the environment (entity history). */
     vars: z.record(z.string(), z.string()),
+    /**
+     * Runs of the project may deploy it themselves (`vibem deploy <env> --wait`, VM-260); null = the gate's default
+     * (true for gate `none`, false for `approval`; {@link runsMayDeploy}). A gated environment still waits for approval.
+     */
+    runs_may_deploy: z.boolean().nullable(),
     created_at: Timestamp,
     updated_at: Timestamp,
   }),
@@ -150,6 +155,8 @@ export const EnvironmentCreate = named(
     deploy: DeployAction,
     health: HealthCheck.nullable().optional(),
     vars: EnvironmentVars.optional(),
+    /** VM-260; null or absent = the gate's default. */
+    runs_may_deploy: z.boolean().nullable().optional(),
   }),
 );
 export type EnvironmentCreate = z.infer<typeof EnvironmentCreate>;
@@ -169,9 +176,19 @@ export const EnvironmentPatch = named(
     health: HealthCheck.nullable().optional(),
     /** Replaces all variables. */
     vars: EnvironmentVars.optional(),
+    /** VM-260; null = back to the gate's default. */
+    runs_may_deploy: z.boolean().nullable().optional(),
   }),
 );
 export type EnvironmentPatch = z.infer<typeof EnvironmentPatch>;
+
+/**
+ * Whether runs of the project may deploy an environment (VM-260): its `runs_may_deploy`, else the gate's default — dev
+ * environments (gate `none`) are automatic, gated ones are not.
+ */
+export function runsMayDeploy(env: Pick<Environment, 'gate' | 'runs_may_deploy'>): boolean {
+  return env.runs_may_deploy ?? env.gate !== 'approval';
+}
 
 /** A git branch or tag name a deployment may name (no option-like, path-escaping or ref-syntax names). */
 export const DeployRefName = z
@@ -300,7 +317,7 @@ export const Deployment = named(
     rollback_of: Ulid.nullable(),
     /** Results of its health checks, node checks first (VM-258); empty before they ran or without any. */
     health: z.array(HealthCheckResult),
-    /** Who asked: `owner`, `controller:<project>`, `automation:<id>`. */
+    /** Who asked: `owner`, `controller:<project>`, `automation:<id>`, `run:<id>` (VM-260). */
     triggered_by: z.string(),
     job_id: Ulid.nullable(),
     /** The approval item of a gated environment. */

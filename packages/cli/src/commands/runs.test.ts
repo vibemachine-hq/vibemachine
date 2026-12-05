@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '@vibem/shared';
-import { controlDetail, memoryUsed, monitorLines, pauseLines, runState } from './runs.js';
+import { controlDetail, memoryUsed, monitorLines, pauseLines, pidsUsed, runState } from './runs.js';
 
 describe('vibem run show memory (task VM-441)', () => {
   const limits = { cpus: 2, memory_mb: 4096, pids: 1024, disk_gb: 20 };
@@ -14,6 +14,23 @@ describe('vibem run show memory (task VM-441)', () => {
     );
     expect(memoryUsed({ ...ended, resources_used: null })).toBe('peak — of 4096 MB');
     expect(memoryUsed({ ...ended, ended_at: null, resources_used: null })).toBeUndefined();
+  });
+});
+
+describe('vibem run show pids (VM-758)', () => {
+  const limits = { cpus: 2, memory_mb: 4096, pids: 1024, disk_gb: 20 };
+  const ended = { ended_at: '2026-12-05T08:00:00.000Z', resources: { limits, requests: limits } };
+  const used = { peak_memory_mb: 100, limit_mb: 4096, oom: false };
+  it('peak of the limit, the limit hit with its config key, nothing from older nodes or while it runs', () => {
+    expect(pidsUsed({ ...ended, resources_used: { ...used, pids_peak: 912, pids_limit: 4096, pids_refused: 0 } })).toBe(
+      'peak 912 of 4096',
+    );
+    expect(pidsUsed({ ...ended, resources_used: { ...used, pids_peak: 1024, pids_refused: 3 } })).toBe(
+      'peak 1024 of 1024 (limit hit: 3 refused — raise resources.limits.pids)',
+    );
+    expect(pidsUsed({ ...ended, resources_used: { ...used, pids_peak: null, pids_limit: 512 } })).toBe('peak — of 512');
+    expect(pidsUsed({ ...ended, resources_used: used })).toBeUndefined();
+    expect(pidsUsed({ ...ended, ended_at: null, resources_used: { ...used, pids_peak: 5 } })).toBeUndefined();
   });
 });
 
