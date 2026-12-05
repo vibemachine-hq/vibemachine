@@ -882,7 +882,7 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
   from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
   Implemented (task 212): config `resources {limits {cpus, memory_mb, pids, disk_gb}, requests {… | null}}` (defaults
-  1024 PIDs / 20 GB, requests 1 CPU / 2048 MB); a request above its limit is capped at the limit;
+  4096 PIDs / 20 GB, requests 1 CPU / 2048 MB / 1024 PIDs — pids raised from 1024 by VM-758); a request above its limit is capped at the limit;
   the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer.
   **Automatic limits** (task VM-130): `limits.cpus` and `limits.memory_mb` are `null` by default = the node's per-run
   max; a number in any layer caps the run. A null request under an automatic limit is 1 CPU / 2048 MB. Limits are
@@ -1207,8 +1207,8 @@ placement:
   test:  { require: {}, prefer: {} }
   merge: { require: {}, prefer: {} }
 resources:                       # per run; see 4.7.1 (requests reserve, limits enforce)
-  limits:   { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
-  requests: { cpus: 1, memory_mb: 2048 }
+  limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
+  requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)

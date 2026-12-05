@@ -1107,8 +1107,10 @@ export const DEFAULT_CONFIG: Config = {
     design: { require: {}, prefer: {} },
   },
   resources: {
-    limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null },
-    requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
+    // Pids (VM-758): threads count too; a full gate with 8 test workers peaked at 940, so the limit leaves 4× headroom
+    // while the request keeps placement at 8 runs per default node (allocatable 8192).
+    limits: { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null },
+    requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: null },
     oom_retry: 'on',
   },
   gpu: { enforce_vram: 'warn' },

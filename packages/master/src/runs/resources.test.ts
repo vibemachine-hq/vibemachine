@@ -21,7 +21,7 @@ describe('run resources (task VM-130)', () => {
   it('defaults: CPU and memory limits are automatic (null)', () => {
     expect(DEFAULT_CONFIG.resources.limits).toMatchObject({ cpus: null, memory_mb: null });
     expect(runResources(DEFAULT_CONFIG)).toEqual({
-      limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20 },
+      limits: { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20 },
       requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
     });
   });
@@ -30,7 +30,7 @@ describe('run resources (task VM-130)', () => {
     expect(pi.effective_resources.reserve).toMatchObject({ cpus: 0, memory_mb: 806 });
     const r = resolveRunResources(pi, runResources(DEFAULT_CONFIG));
     expect(r).toEqual({
-      limits: { cpus: 4, memory_mb: 7256, pids: 1024, disk_gb: 20 },
+      limits: { cpus: 4, memory_mb: 7256, pids: 4096, disk_gb: 20 },
       requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
       auto: ['cpus', 'memory_mb'],
     });

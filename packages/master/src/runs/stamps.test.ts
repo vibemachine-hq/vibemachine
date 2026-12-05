@@ -60,6 +60,7 @@ describe('version stamp helpers (task 156)', () => {
         duration_ms: 0,
         timed: 0,
         peak_memory: null,
+        peak_pids: null,
       },
       {
         key: { cli_version: '2.0' },
@@ -77,6 +78,7 @@ describe('version stamp helpers (task 156)', () => {
         duration_ms: 0,
         timed: 0,
         peak_memory: null,
+        peak_pids: null,
       },
       {
         key: { cli_version: null },
@@ -94,6 +96,7 @@ describe('version stamp helpers (task 156)', () => {
         duration_ms: 0,
         timed: 0,
         peak_memory: null,
+        peak_pids: null,
       },
     ]);
     expect(groupRuns([run({}), run({ model: 'm2' })], ['model', 'status']).groups.map((g) => g.key)).toEqual([
