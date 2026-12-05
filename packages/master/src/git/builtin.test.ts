@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import pino from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
-import { freeTestPort } from '../../test/ports.js';
+import { listenOnTestPort } from '../../test/ports.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
 import { runGitTokenNames } from '../runs/dispatch.js';
@@ -134,23 +134,34 @@ const agit = (cwd: string, ...args: string[]) =>
 
 describe('built-in git over smart HTTP (task 322)', () => {
   it('a fresh install hosts project repos; owner and scoped tokens clone/push within their grants; main is protected', async () => {
-    // Per-worker offset: a fixed start raced another worker (EADDRINUSE 3113, test session 40).
-    const port = await freeTestPort();
-    const mdb = memoryDb();
-    const tokens = new TokenService({ repos: mdb.repos });
-    const owner = tokens.create({ scope: 'owner' }).secret;
-    const app = await buildApp({
-      env: loadEnv({
-        VIBEM_ROLE: 'master',
-        VIBEM_DATA_DIR: join(tmp, 'data'),
-        VIBEM_GIT_BASE_URL: `http://127.0.0.1:${port}`,
-      }),
-      logger: pino({ level: 'silent' }),
-      db: mdb,
-      tokens,
+    // The git base URL names the port, so each attempt builds its own master; EADDRINUSE (another worker took the
+    // port between the check and the bind, test session 40) retries on the next free one (VM-730).
+    let started: { app: Awaited<ReturnType<typeof buildApp>>; mdb: ReturnType<typeof memoryDb>; owner: string };
+    const port = await listenOnTestPort(async (p) => {
+      const mdb = memoryDb();
+      const tokens = new TokenService({ repos: mdb.repos });
+      const secret = tokens.create({ scope: 'owner' }).secret;
+      const app = await buildApp({
+        env: loadEnv({
+          VIBEM_ROLE: 'master',
+          VIBEM_DATA_DIR: join(tmp, `data-${p}`),
+          VIBEM_GIT_BASE_URL: `http://127.0.0.1:${p}`,
+        }),
+        logger: pino({ level: 'silent' }),
+        db: mdb,
+        tokens,
+      });
+      try {
+        await app.listen({ port: p, host: '127.0.0.1' });
+      } catch (err) {
+        await app.close();
+        mdb.close();
+        throw err;
+      }
+      started = { app, mdb, owner: secret };
     });
+    const { app, mdb, owner } = started!;
     try {
-      await app.listen({ port, host: '127.0.0.1' });
       expect(app.git.name).toBe('builtin');
       const call = async (method: 'POST' | 'GET', url: string, payload?: object) => {
         const res = await app.inject({

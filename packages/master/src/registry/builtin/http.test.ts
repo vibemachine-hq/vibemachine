@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../../test/ports.js';
+import { listenOnTestPort } from '../../../test/ports.js';
 import { RegistryTokens } from './auth.js';
 import { BUILTIN_REGISTRY_ORIGIN, inProcessFetch, registerBuiltinRegistry } from './http.js';
 import { RegistryStore } from './store.js';
@@ -40,8 +40,8 @@ beforeAll(async () => {
       s === OWNER ? { kind: 'owner' } : s === NODE ? { kind: 'node' } : s === JOIN ? { kind: 'join' } : undefined,
     nodeImageRepo: () => 'vibemachine/vibemachine',
   });
-  const port = await freeTestPort();
-  await app.listen({ port, host: '127.0.0.1' });
+  // Retries EADDRINUSE: another worker may take the port between the check and the bind (VM-730).
+  const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
   base = `http://127.0.0.1:${port}`;
 });
 
