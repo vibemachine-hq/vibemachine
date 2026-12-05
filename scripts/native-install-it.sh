@@ -229,6 +229,7 @@ self_update "$a" --to "/tmp/srv/$bad" --health-timeout 20
 inside "$a" "test ! -e /opt/vibemachine/releases/1.0.3-broken" || fail "the failed release was kept"
 [ "$(inside "$a" 'readlink /opt/vibemachine/previous')" = releases/1.0.1-it ] || fail "rollback lost previous (VM-669)"
 inside "$a" "test -f /opt/vibemachine/releases/1.0.1-it/VERSION" || fail "rollback deleted the older release (VM-669)"
+inside "$a" "grep -qx 'VIBEM_INSTALL_VERSION=1.0.2-it' /etc/vibemachine/install.conf" || fail "install.conf does not name the restored release after the rollback (VM-668)"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after the rollback"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost in the rollback"
 echo "native-install-it: a release whose master dies is rolled back; the old one is healthy, data kept" >&2
