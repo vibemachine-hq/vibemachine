@@ -574,7 +574,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         "period's rejected tasks, retries and failed runs, finds recurring causes and files proposals (tasks " +
         'labelled retro-proposal, rule and prompt changes as controller requests). Each retrospective is one ' +
         'research run. Empty (the default) = off.',
-      control: num(5, 1000),
+      control: { kind: 'number', min: 5, max: 1000, initial: 25 },
       nullLabel: 'off',
       unit: 'tasks',
     },
