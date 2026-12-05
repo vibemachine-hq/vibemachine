@@ -3879,7 +3879,9 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   suggested fix. Runs on demand, daily (configurable) and after upgrades; failures create inbox items.
   *Backend (task VM-121):* `packages/master/src/doctor` — checks behind injected facts (fakes in tests), report kept in
   `<data dir>/doctor.json`, `GET /doctor`, `POST /doctor/run`, one `node` inbox item per check and failure episode, a
-  daily run and one after an upgrade (stored report from another version). Clock skew: nodes send their clock in the
+  daily run and one after an upgrade (stored report from another version); a master without a stored report runs its
+  first self-test with trigger `first` ("first start", task VM-415), not `upgrade`. The scheduled look comes 60 s after
+  start (`VIBEM_DOCTOR_DELAY_S` changes it, for tests). Clock skew: nodes send their clock in the
   heartbeat `at`, the master stores `clock_skew_ms` (node − master). Task VM-126 added the git provider check (the
   default provider and every provider a project uses, 15 s each), preview DNS (a random name under the preview suffix
   must resolve to the master; `off` is ok; warn otherwise) and node tools (the node's newest `tool_preinstall` job:

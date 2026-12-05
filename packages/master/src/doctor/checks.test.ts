@@ -317,6 +317,13 @@ describe('runChecks', () => {
     expect((await byId(deps({ outboxLag: () => ({ push: 1500 }) }))).get('outbox')?.status).toBe('warn');
   });
 
+  it('outbox lag reads "no lag" when nothing is behind, one event in the singular (VM-415)', async () => {
+    const lag = async (l: Record<string, number>) => (await byId(deps({ outboxLag: () => l }))).get('outbox');
+    expect(await lag({ push: 0, automations: 0 })).toMatchObject({ status: 'ok', detail: 'no lag' });
+    expect((await lag({ push: 1 }))?.detail).toBe('largest lag: push 1 event behind');
+    expect((await lag({ push: 0, automations: 3 }))?.detail).toBe('largest lag: automations 3 events behind');
+  });
+
   it('a check that throws is a fail, not an exception', async () => {
     const m = await byId(
       deps({

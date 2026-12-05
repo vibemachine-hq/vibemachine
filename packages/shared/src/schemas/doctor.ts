@@ -10,7 +10,8 @@ export const DOCTOR_STATUSES = ['ok', 'warn', 'fail'] as const;
 export const DoctorStatus = named('DoctorStatus', z.enum(DOCTOR_STATUSES));
 export type DoctorStatus = z.infer<typeof DoctorStatus>;
 
-export const DOCTOR_TRIGGERS = ['manual', 'daily', 'upgrade', 'fix'] as const;
+/** `first`: the scheduled run of an instance that has no stored report yet (a fresh install, VM-415). */
+export const DOCTOR_TRIGGERS = ['manual', 'daily', 'upgrade', 'fix', 'first'] as const;
 export const DoctorTrigger = named('DoctorTrigger', z.enum(DOCTOR_TRIGGERS));
 export type DoctorTrigger = z.infer<typeof DoctorTrigger>;
 

@@ -15,8 +15,20 @@ export function doctorCheckLines(checks: readonly DoctorCheck[], opts: { onlyPro
   return out;
 }
 
+/** How a trigger reads in summaries (`self-test (first start): …`, VM-415). */
+export const DOCTOR_TRIGGER_TEXT: Record<DoctorReport['trigger'], string> = {
+  manual: 'manual',
+  daily: 'daily',
+  upgrade: 'upgrade',
+  fix: 'fix',
+  first: 'first start',
+};
+
+/** `1 warning`, `2 warnings` (VM-415). */
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 /** The summary line of a report. */
 export function doctorSummary(r: Pick<DoctorReport, 'status' | 'counts' | 'finished_at' | 'trigger'>): string {
   const { ok, warn, fail } = r.counts;
-  return `self-test ${r.status === 'ok' ? 'passed' : r.status === 'warn' ? 'passed with warnings' : 'FAILED'}: ${fail} failing, ${warn} warning${warn === 1 ? '' : 's'}, ${ok} ok (${r.trigger}, ${r.finished_at})`;
+  return `self-test ${r.status === 'ok' ? 'passed' : r.status === 'warn' ? 'passed with warnings' : 'FAILED'}: ${fail} failing, ${plural(warn, 'warning')}, ${ok} ok (${DOCTOR_TRIGGER_TEXT[r.trigger]}, ${r.finished_at})`;
 }

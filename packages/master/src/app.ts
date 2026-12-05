@@ -1972,6 +1972,7 @@ export async function buildApp({
             return 86_400_000;
           }
         },
+        ...(env.doctorStartDelayMs !== undefined ? { startDelayMs: env.doctorStartDelayMs } : {}),
         onError: (err) => app.log.warn({ err }, 'self-test'),
       })
     : undefined;

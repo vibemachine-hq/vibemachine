@@ -39,6 +39,7 @@ const TRIGGER = {
   daily: 'daily run',
   upgrade: 'after an upgrade',
   fix: 'after a fix',
+  first: 'first start',
 } as const;
 
 /** Failures first, then warnings, then ok — in report order within each. */

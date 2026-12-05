@@ -75,7 +75,7 @@ describe('DoctorService', () => {
       ['disk', 'ok', 'master'],
       ['tls', 'warn', 'master'],
     ]);
-    expect(t.events.at(-1)).toMatchObject({ type: 'doctor.completed', summary: expect.stringContaining('1 warnings') });
+    expect(t.events.at(-1)).toMatchObject({ type: 'doctor.completed', summary: expect.stringContaining('1 warning,') });
     expect(t.items()).toEqual([]); // warnings raise no inbox items
   });
 
@@ -131,7 +131,7 @@ describe('DoctorService', () => {
     expect(delayed.state().running).toBe(false);
     await new Promise((r) => setTimeout(r, 80));
     await delayed.idle();
-    expect(delayed.state().report?.trigger).toBe('upgrade');
+    expect(delayed.state().report?.trigger).toBe('first');
     delayed.stop();
     let release!: () => void;
     const slow = new DoctorService({
@@ -144,6 +144,19 @@ describe('DoctorService', () => {
     release();
     await slow.idle();
     expect(slow.state().report).toBeNull();
+  });
+
+  it('the activity summary counts warnings in the singular and plural (VM-415)', async () => {
+    const t = setup();
+    const svc = t.make();
+    t.statuses.disk = 'warn';
+    await svc.run('manual');
+    t.statuses.tls = 'warn';
+    await svc.run('upgrade');
+    expect(t.events.filter((e) => e.type === 'doctor.completed').map((e) => e.summary)).toEqual([
+      'self-test (manual): 0 failing, 1 warning, 1 ok',
+      'self-test (upgrade): 0 failing, 2 warnings, 0 ok',
+    ]);
   });
 
   it('concurrent runs share one execution', async () => {
@@ -161,7 +174,11 @@ describe('DoctorService', () => {
     const svc = t.make();
     svc.start();
     await svc.idle();
-    expect(svc.state().report?.trigger).toBe('upgrade');
+    expect(svc.state().report?.trigger).toBe('first');
+    // A fresh install's first self-test is no upgrade; one warning is singular (VM-415).
+    expect(t.events.find((e) => e.type === 'doctor.completed')?.summary).toBe(
+      'self-test (first start): 0 failing, 0 warnings, 2 ok',
+    );
     svc.stop();
     // Same version, fresh report: nothing due at the next start.
     const same = t.make();

@@ -61,6 +61,11 @@ export interface MasterEnv {
    */
   nodeLostAfterMs?: number;
   /**
+   * `VIBEM_DOCTOR_DELAY_S` (task VM-415): seconds after start before the scheduled self-test looks whether a run is due
+   * (default 60; `0` at once). Short values suit e2e tests of a fresh install.
+   */
+  doctorStartDelayMs?: number;
+  /**
    * `VIBEM_NODE_TLS` (default on, task 260): the master's internal CA and TLS for nodes on the same port; `0` turns it
    * off (plain ws:// only).
    */
@@ -231,6 +236,9 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
     ...(Number(env.VIBEM_NODE_LOST_AFTER_S) > 0
       ? { nodeLostAfterMs: Math.max(30, Number(env.VIBEM_NODE_LOST_AFTER_S)) * 1000 }
+      : {}),
+    ...(env.VIBEM_DOCTOR_DELAY_S?.trim() && Number(env.VIBEM_DOCTOR_DELAY_S) >= 0
+      ? { doctorStartDelayMs: Number(env.VIBEM_DOCTOR_DELAY_S) * 1000 }
       : {}),
     nodeTls: !/^(?:0|false|no|off)$/i.test(env.VIBEM_NODE_TLS?.trim() ?? ''),
     ...(previewHost ? { previewHost } : {}),

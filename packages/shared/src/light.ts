@@ -11,7 +11,7 @@ export * from './native-bundles.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
 export { formatTaskNext } from './format/next.js';
-export { doctorCheckLines, doctorSummary } from './format/doctor.js';
+export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
 export { hideMarkers } from './format/markers.js';
 export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.js';
 export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';

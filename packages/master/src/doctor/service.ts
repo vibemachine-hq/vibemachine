@@ -14,6 +14,7 @@ import {
   type DoctorTrigger,
   type JsonObject,
 } from '@vibem/shared';
+import { DOCTOR_TRIGGER_TEXT, plural } from '@vibem/shared/light';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { restrictFile } from '../fs-private.js';
@@ -210,7 +211,7 @@ export class DoctorService {
     this.opts.events?.publish({
       type: 'doctor.completed',
       actor,
-      summary: `self-test (${trigger}): ${counts.fail} failing, ${counts.warn} warnings, ${counts.ok} ok`,
+      summary: `self-test (${DOCTOR_TRIGGER_TEXT[trigger]}): ${counts.fail} failing, ${plural(counts.warn, 'warning')}, ${counts.ok} ok`,
       data: { trigger, status, counts } as unknown as JsonObject,
     });
     return report;
@@ -263,7 +264,8 @@ export class DoctorService {
       const last = this.report;
       if (last && last.vibem_version !== this.opts.deps.version) return 'upgrade' as const;
       if (!last || this.opts.deps.now() - Date.parse(last.finished_at) >= (this.opts.intervalMs?.() ?? 86_400_000)) {
-        return last ? ('daily' as const) : ('upgrade' as const);
+        // No stored report: the instance's first self-test, not an upgrade (VM-415).
+        return last ? ('daily' as const) : ('first' as const);
       }
       return null;
     };

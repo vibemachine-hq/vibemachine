@@ -5,6 +5,7 @@
  * `fail` with the error, never an exception out of the run.
  */
 import type { Account, DoctorCheck, DoctorStatus, Node } from '@vibem/shared';
+import { plural } from '@vibem/shared/light';
 
 export interface DoctorFs {
   /** Size and free space of the filesystem holding `path`. */
@@ -444,7 +445,8 @@ const outbox: DoctorCheckDef = {
     const lag = outboxLag();
     const worst = Object.entries(lag).reduce<[string, number]>((a, b) => (b[1] > a[1] ? b : a), ['', 0]);
     if (!Object.keys(lag).length) return [ok('outbox', outbox.title, 'no durable consumers')];
-    const detail = `largest lag: ${worst[0] || '—'} ${worst[1]} events behind`;
+    // Nothing behind reads 'no lag', not 'largest lag: — 0 events behind' (VM-415).
+    const detail = worst[1] > 0 ? `largest lag: ${worst[0]} ${plural(worst[1], 'event')} behind` : 'no lag';
     const fix =
       'A consumer (push, Telegram, automations) is stuck or failing: check the master log for its errors; it catches up by itself once the cause is fixed.';
     if (worst[1] >= OUTBOX_FAIL) return [bad('fail', 'outbox', outbox.title, detail, fix)];
