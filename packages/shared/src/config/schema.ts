@@ -649,6 +649,15 @@ function build() {
       /** Allowed work windows (`HH:MM-HH:MM`); empty = always. */
       work_windows: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
       quiet_hours: z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM').nullable(),
+      /**
+       * Work windows per work mode (`HH:MM-HH:MM`, task VM-188), inside the project's `work_windows`; empty = any time.
+       * The mode choice skips a mode outside its windows, so the next mode with work may run.
+       */
+      mode_windows: obj({
+        dev: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
+        test: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
+        merge: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
+      }),
     }),
     /**
      * Inbox auto-resolve (SPEC §17.24): minutes until the default option applies, per type and urgency; null = never.
@@ -1285,7 +1294,12 @@ export const DEFAULT_CONFIG: Config = {
     total_max_mb: 20,
     file_types: ['*/*'],
   },
-  schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },
+  schedule: {
+    timezone: null,
+    work_windows: [],
+    quiet_hours: '23:00-08:00',
+    mode_windows: { dev: [], test: [], merge: [] },
+  },
   inbox: {
     auto_resolve_minutes: {
       question: { low: 1440, normal: 2880, urgent: null },

@@ -1403,6 +1403,18 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       effect: 'immediate',
       example: '22:00-07:00',
+      related: ['schedule.mode_windows.*'],
+    },
+    'schedule.mode_windows.*': {
+      label: 'Work windows ({1} runs)',
+      description:
+        'Times of day {1} runs may start, inside the work windows above, e.g. 22:00-06:00. Outside them the ' +
+        'scheduler skips {1} and starts the next mode with work. Empty = any time; a start with a chosen mode is ' +
+        'not held.',
+      control: { kind: 'time_range', multiple: true },
+      effect: 'immediate',
+      example: '22:00-06:00',
+      related: ['schedule.work_windows'],
     },
     'schedule.quiet_hours': {
       label: 'Quiet hours',

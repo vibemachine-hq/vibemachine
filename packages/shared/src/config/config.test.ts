@@ -151,7 +151,12 @@ describe('defaults', () => {
     ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox', 'push_run']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
-    expect(c.schedule).toEqual({ timezone: null, work_windows: [], quiet_hours: '23:00-08:00' });
+    expect(c.schedule).toEqual({
+      timezone: null,
+      work_windows: [],
+      quiet_hours: '23:00-08:00',
+      mode_windows: { dev: [], test: [], merge: [] },
+    });
     expect(c.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 2880, urgent: null });
     expect(c.inbox.auto_resolve_minutes.assumption).toBe(2880);
     expect(c.inbox.pause_in_quiet_hours).toBe(false);

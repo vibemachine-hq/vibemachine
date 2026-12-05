@@ -6,7 +6,14 @@
  * work → `dev` when a dev task is actionable → nothing (no work in any mode). The counters come from the run history;
  * nothing extra is stored.
  */
-import type { Config, NextModeView, ScheduledMode, WorkMode } from '@vibem/shared';
+import {
+  inWorkWindows,
+  ownerTimeZone,
+  type Config,
+  type NextModeView,
+  type ScheduledMode,
+  type WorkMode,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { reviewCount } from '../tasks/design-review.js';
@@ -26,6 +33,24 @@ export interface ModeInput {
   lastTestAt: string | null;
   now: number;
   alternation: Config['alternation'];
+  /**
+   * Modes outside their `schedule.mode_windows` now (task VM-188) with the windows for the reason: skipped, so the next
+   * mode with work may run; a forced mode is not held.
+   */
+  closed?: Partial<Record<WorkMode, readonly string[]>>;
+}
+
+/** The work modes outside their `schedule.mode_windows` at `now` (owner time zone), with their windows (VM-188). */
+export function closedModes(
+  schedule: Pick<Config['schedule'], 'timezone' | 'mode_windows'>,
+  now: number,
+): Partial<Record<WorkMode, readonly string[]>> {
+  const tz = ownerTimeZone(schedule.timezone);
+  const out: Partial<Record<WorkMode, readonly string[]>> = {};
+  for (const [mode, windows] of Object.entries(schedule.mode_windows) as [WorkMode, string[]][]) {
+    if (!inWorkWindows(now, windows, tz)) out[mode] = windows;
+  }
+  return out;
 }
 
 export interface ModeChoice<M extends ScheduledMode = WorkMode> {
@@ -39,11 +64,28 @@ export interface ModeChoice<M extends ScheduledMode = WorkMode> {
 
 /** The pure rule table of SPEC §6.2. */
 export function chooseMode(i: ModeInput): ModeChoice {
-  if (i.merge && i.forced !== 'merge') return { mode: 'merge', reason: 'a merge task is waiting' };
+  if (i.forced && i.forced !== 'merge' && i.merge && !i.closed?.merge) {
+    return { mode: 'merge', reason: 'a merge task is waiting' };
+  }
   if (i.forced) return { mode: i.forced, reason: `forced ${i.forced}` };
+  const choice = chooseOpen(i);
+  if (choice.mode !== null) return choice;
+  // Nothing open has work: name the modes whose work waits for their window.
+  const waiting = (['merge', 'test', 'dev'] as const).filter((m) => i.closed?.[m] && i[m]);
+  if (waiting.length === 0) return choice;
+  return {
+    mode: null,
+    reason: waiting.map((m) => `${m} outside its work windows (${i.closed![m]!.join(', ')})`).join('; '),
+  };
+}
+
+/** {@link chooseMode} without a forced mode, skipping modes outside their windows. */
+function chooseOpen(i: ModeInput): ModeChoice {
+  const open = (m: WorkMode) => !i.closed?.[m];
+  if (i.merge && open('merge')) return { mode: 'merge', reason: 'a merge task is waiting' };
   const a = i.alternation;
   // Something to test: tasks in review/test tasks, or dev runs since the last test (the suites run anyway).
-  if (i.test || i.devRunsSinceTest > 0) {
+  if (open('test') && (i.test || i.devRunsSinceTest > 0)) {
     if (i.review >= a.test_review_threshold) {
       return { mode: 'test', reason: `${i.review} tasks in review (threshold ${a.test_review_threshold})` };
     }
@@ -64,8 +106,14 @@ export function chooseMode(i: ModeInput): ModeChoice {
       }
     }
   }
-  if (!i.dev && i.test) return { mode: 'test', reason: 'no dev task, tasks to verify' };
-  if (i.dev) return { mode: 'dev', reason: 'dev task ready' };
+  const dev = i.dev && open('dev');
+  if (!dev && i.test && open('test')) {
+    return {
+      mode: 'test',
+      reason: i.dev ? 'dev outside its work windows, tasks to verify' : 'no dev task, tasks to verify',
+    };
+  }
+  if (dev) return { mode: 'dev', reason: 'dev task ready' };
   return { mode: null, reason: 'no work in any mode' };
 }
 
@@ -94,7 +142,7 @@ export function selectMode(
     tasks: Pick<TaskService, 'next'>;
   },
   projectId: string,
-  config: Pick<Config, 'alternation'>,
+  config: Pick<Config, 'alternation'> & { schedule?: Pick<Config['schedule'], 'timezone' | 'mode_windows'> },
   forced: WorkMode | null,
   now: number,
 ): ModeChoice {
@@ -109,6 +157,7 @@ export function selectMode(
     ...counters,
     now,
     alternation: config.alternation,
+    ...(config.schedule ? { closed: closedModes(config.schedule, now) } : {}),
   };
   return {
     ...chooseMode(input),

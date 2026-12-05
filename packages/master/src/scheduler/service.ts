@@ -38,7 +38,7 @@ import {
 import { sideRoutes } from '../runs/side-modes.js';
 import type { DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
-import type { ModeChoice } from '../runs/mode.js';
+import { closedModes, type ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
 
 export const SCHEDULER_TICK_MS = 15_000;
@@ -272,7 +272,10 @@ export class Scheduler {
       if (this.opts.setupHold?.(project)) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
+      // Modes outside their windows (VM-188): the choice skips them; explicit starts of them are dropped below.
+      const closed = closedModes(config.schedule, now);
       if (testsOnly) {
+        if (closed.test) continue;
         const more = this.moreTestSessions(project, config, running, 0);
         if (more === 0) continue;
         const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
@@ -304,6 +307,7 @@ export class Scheduler {
       if (!concurrent && mode === 'test' && starts.length > 0) {
         starts = [...starts, ...this.testStarts(this.moreTestSessions(project, config, running, 1), lanes)];
       }
+      starts = starts.filter((st) => !(closed as Partial<Record<string, unknown>>)[st.body.mode ?? mode]);
       if (starts.length === 0) continue;
       if (this.opts.deviceTask) starts = starts.map((st) => this.withDeviceTask(project, mode, st));
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));

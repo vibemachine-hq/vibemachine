@@ -140,6 +140,45 @@ describe('Scheduler (task 48)', () => {
     expect((await scheduler().tick()).started.map((x) => x.project)).toEqual(['day']);
   });
 
+  it('mode windows (VM-188): dev outside its window starts a test run; every mode closed starts nothing', async () => {
+    node('pi', 5);
+    const p = project('modes');
+    mdb.repos.tasks.create({ project_id: p.id, title: 'to verify', status: 'review' } as never);
+    const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);
+    const hh2 = new Date(now + 4 * HOUR).toISOString().slice(11, 13);
+    const closed = [`${hh}:00-${hh2}:00`];
+    const windows = (mode_windows: object) =>
+      mdb.repos.projects.update(p.id, {
+        config_overrides: { schedule: { timezone: 'UTC', mode_windows } },
+      } as never);
+    windows({ dev: closed, test: closed });
+    const s = scheduler();
+    expect((await s.tick()).started).toEqual([]);
+    expect(s.status().projects.find((x) => x.slug === 'modes')?.reason).toMatch(
+      new RegExp(`test outside its work windows \\(${hh}:00-${hh2}:00\\); dev outside its work windows`),
+    );
+    windows({ dev: closed });
+    expect((await s.tick()).started).toMatchObject([{ project: 'modes', mode: 'test' }]);
+    expect(mdb.repos.runs.list({ project_id: p.id }).map((r) => r.mode)).toEqual(['test']);
+  });
+
+  it('mode windows (VM-188): concurrent testing starts no explicit dev run while dev is closed', async () => {
+    node('pi', 5);
+    const p = project('conc');
+    mdb.repos.tasks.create({ project_id: p.id, title: 'to verify', status: 'review' } as never);
+    const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);
+    const hh2 = new Date(now + 4 * HOUR).toISOString().slice(11, 13);
+    const config_overrides = {
+      parallel: { concurrent_test: true },
+      schedule: { timezone: 'UTC', mode_windows: { dev: [`${hh}:00-${hh2}:00`] } },
+    };
+    mdb.repos.projects.update(p.id, { config_overrides } as never);
+    expect((await scheduler().tick()).started.map((x) => x.mode)).toEqual(['test']);
+    // Dev open again: the dev stream starts beside the running test session.
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { concurrent_test: true } } } as never);
+    expect((await scheduler().tick()).started.map((x) => x.mode)).toEqual(['dev']);
+  });
+
   it('orders by priority, then least recently run; respects per-node max_runs', async () => {
     node('pi', 1);
     const low = project('low', { priority: 5 });

@@ -1229,7 +1229,7 @@ controllers: { allow_approvals: false, allow_approvals_until: null, allow_securi
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
-schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
+schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00", mode_windows: { dev: [], test: [], merge: [] } }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host; mode_windows: per work mode (§6.2, VM-188)
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
                           proposal|blocked: { low: null, normal: null, urgent: null },
@@ -1385,6 +1385,12 @@ otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`). Ta
 history (dev runs started since the last test run, its start time); count/time-based tests need a dev run since the
 last test; a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26).
+**Mode windows (task VM-188):** `schedule.mode_windows.{dev,test,merge}` (`HH:MM-HH:MM` lists in the owner time zone,
+inside the project's `work_windows`; empty = any time). The choice skips a mode outside its windows — a waiting merge
+task or a due test does not hold the project, the next mode with work runs (e.g. tests only at night, dev by day); with
+every mode that has work outside its windows the choice is none (`dev outside its work windows (09:00-18:00)`), so the
+scheduler waits. The scheduler also starts no explicit-mode run (parallel test sessions, lane dev runs) of a closed
+mode. An owner-forced mode (`--mode`) is not held; a manual start without a mode still runs dev.
 **Batching (task 532, owner M5.5 feedback):** fewer, fuller runs. A dev run keeps taking tasks (`vibem next`, a task
 whose dependencies are in review is ready) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
 done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
@@ -1740,7 +1746,7 @@ the run page's message box, `vibem run say`) resume the same provider session in
   `inbox.answered`, `project.created|resumed|updated`, `config.changed`, `node.*` (coalesced; passes never overlap).
   Free slots = `max_parallel_runs` − active (queued/starting/running) dev/test/merge runs. Candidates: active
   projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
-  `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
+  `schedule.work_windows` (owner time zone), whose §6.2 choice has work (the choice honours `schedule.mode_windows`). Order: yielding projects last when others
   wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
   recently run (never-run first). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is

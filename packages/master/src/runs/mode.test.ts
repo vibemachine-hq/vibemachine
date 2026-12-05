@@ -3,7 +3,7 @@ import type { WorkMode } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { TaskService } from '../tasks/service.js';
-import { chooseMode, runCounters, selectMode, type ModeInput } from './mode.js';
+import { chooseMode, closedModes, runCounters, selectMode, type ModeInput } from './mode.js';
 import { taskMode } from './service.js';
 
 const NOW = Date.parse('2026-11-26T12:00:00.000Z');
@@ -51,6 +51,43 @@ describe('chooseMode (SPEC §6.2)', () => {
     const c = chooseMode({ ...base, ...input });
     expect(c.mode).toBe(mode);
     expect(c.reason).toMatch(reason);
+  });
+
+  it('mode windows (VM-188): a closed mode is skipped, the next mode with work runs; forced is not held', () => {
+    const closed = (modes: WorkMode[]) => Object.fromEntries(modes.map((m) => [m, ['22:00-06:00']]));
+    const at = (input: Partial<ModeInput>) => chooseMode({ ...base, ...input });
+    // A waiting merge task does not hold dev work while merge is closed.
+    expect(at({ merge: true, closed: closed(['merge']) })).toMatchObject({ mode: 'dev' });
+    // A due test waits for its window; dev runs meanwhile.
+    expect(at({ test: true, review: 9, closed: closed(['test']) })).toMatchObject({ mode: 'dev' });
+    // Dev closed: tasks to verify run a test session instead.
+    expect(at({ test: true, review: 1, closed: closed(['dev']) })).toMatchObject({
+      mode: 'test',
+      reason: 'dev outside its work windows, tasks to verify',
+    });
+    // Every mode with work closed: nothing, and the reason names the windows.
+    expect(at({ merge: true, test: true, closed: closed(['merge', 'test', 'dev']) })).toEqual({
+      mode: null,
+      reason:
+        'merge outside its work windows (22:00-06:00); test outside its work windows (22:00-06:00); ' +
+        'dev outside its work windows (22:00-06:00)',
+    });
+    // Closed modes without work are not named.
+    expect(at({ closed: closed(['test']), dev: true })).toMatchObject({ mode: 'dev' });
+    expect(at({ dev: false, closed: closed(['test']) })).toMatchObject({ mode: null, reason: 'no work in any mode' });
+    // The owner's forced mode is not held; a waiting merge task preempts it only while merge is open.
+    expect(at({ forced: 'dev', closed: closed(['dev']) })).toMatchObject({ mode: 'dev', reason: 'forced dev' });
+    expect(at({ forced: 'test', merge: true, closed: closed(['merge']) })).toMatchObject({ mode: 'test' });
+  });
+
+  it('closedModes reads schedule.mode_windows in the owner time zone (VM-188)', () => {
+    // NOW is 12:00 UTC: 13:00 in Berlin (UTC+1 in November).
+    const schedule = (dev: string[], timezone = 'UTC') => ({ timezone, mode_windows: { dev, test: [], merge: [] } });
+    expect(closedModes(schedule([]), NOW)).toEqual({});
+    expect(closedModes(schedule(['09:00-17:00']), NOW)).toEqual({});
+    expect(closedModes(schedule(['22:00-06:00']), NOW)).toEqual({ dev: ['22:00-06:00'] });
+    expect(closedModes(schedule(['12:30-14:00'], 'Europe/Berlin'), NOW)).toEqual({});
+    expect(closedModes(schedule(['12:30-14:00']), NOW)).toEqual({ dev: ['12:30-14:00'] });
   });
 
   it('a run for one task takes the task’s mode', () => {
