@@ -203,8 +203,7 @@ export const accountCommands: Command[] = [
       ctx.print(r, () => [
         `Limits of ${r.account.name} refreshed on ${r.node_name}.`,
         ...r.windows.map(
-          (w) =>
-            `  ${w.name}: ${Math.round(w.utilization * 100)}% used${w.resets_at ? `, resets ${w.resets_at}` : ''}`,
+          (w) => `  ${w.name}: ${Math.round(w.utilization * 100)}% used${w.resets_at ? `, resets ${w.resets_at}` : ''}`,
         ),
         ...(r.windows.length === 0 ? ['  (the provider reported no limit windows)'] : []),
       ]);
