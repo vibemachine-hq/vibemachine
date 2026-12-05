@@ -4195,6 +4195,7 @@ const TOUCH_SCREENS = [
   ['/projects/shop/settings', 'touch-project-settings'],
   ['/settings/notifications', 'touch-settings-notifications'],
   ['/settings/prompts', 'touch-settings-prompts'],
+  ['/settings/templates', 'touch-settings-templates'],
   ['/inbox', 'touch-inbox'],
   ['/activity', 'touch-activity'],
   ['/', 'touch-dashboard'],

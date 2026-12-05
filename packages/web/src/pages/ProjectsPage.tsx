@@ -1,7 +1,7 @@
 /**
  * Projects list (task 62, DESIGN §5 `Projects` / `ProjectsPhone`): counters, status chips, sort, a table on desktop
  * (name + priority, status, current task, milestone progress, last run, tokens today) and cards on phones; the
- * New project dialog asks only for a name (the slug preview uses the master's own rules).
+ * New project dialog asks for a name (the slug preview uses the master's own rules) and offers the templates (VM-776).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
@@ -18,6 +18,7 @@ import { usePins } from '../ui/pins.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
+import { DEFAULT_TEMPLATE_NAME, TemplatePicker } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 
@@ -447,6 +448,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const providers = useGitProviders();
   const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
   const [provider, setProvider] = useState('');
+  const [template, setTemplate] = useState(DEFAULT_TEMPLATE_NAME);
   const navigate = useNavigate();
   const client = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -458,7 +460,13 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   }, [onClose]);
   const create = useMutation({
     mutationFn: (n: string) =>
-      api.ops.createProject({ body: { name: n, ...(provider ? { git_provider: provider } : {}) } }),
+      api.ops.createProject({
+        body: {
+          name: n,
+          ...(provider ? { git_provider: provider } : {}),
+          ...(template !== DEFAULT_TEMPLATE_NAME ? { template } : {}),
+        },
+      }),
     onSuccess: (p) => {
       void client.invalidateQueries({ queryKey: PROJECTS_KEY });
       onClose();
@@ -480,7 +488,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         aria-modal="true"
         aria-labelledby="new-project-title"
         onSubmit={submit}
-        className="w-full max-w-[460px] rounded-lg border border-bd bg-s1 p-5 shadow-xl"
+        className="max-h-full w-full max-w-[520px] overflow-y-auto rounded-lg border border-bd bg-s1 p-5 shadow-xl"
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 id="new-project-title" className="text-[16px] font-[650]">
@@ -533,12 +541,13 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             </select>
           </label>
         ) : null}
+        <TemplatePicker value={template} onChange={setTemplate} />
         <p className="mt-3 text-[12px] text-tx3">
           Or describe what you want to the{' '}
           <Link to="/controller" onClick={onClose} className="text-blue hover:underline">
             global controller
           </Link>{' '}
-          and it plans the project for you.
+          and it plans the project and picks a template for you.
         </p>
         {create.error ? <p className="mt-3 text-[13px] text-red">{errorMessage(create.error)}</p> : null}
         <div className="mt-5 flex justify-end gap-2">

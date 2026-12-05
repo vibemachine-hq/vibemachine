@@ -4,7 +4,8 @@
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
  * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
  * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
- * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on. The Danger zone
+ * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on; General also has Save as
+ * template (VM-776). The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off, archives and deletes the project.
  */
 import { DanglingProvider } from '../../ui/dangling.js';
@@ -23,6 +24,7 @@ import { DeleteProjectCard } from './DeleteProject.js';
 import { FullAccessCard } from './FullAccessCard.js';
 import { TestMachinesCard } from './TestMachinesCard.js';
 import { MemoryStatsCard } from './MemoryStatsCard.js';
+import { SaveAsTemplateCard } from '../templates/Templates.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -225,6 +227,7 @@ function General({
         </dl>
       </Card>
       <MemoryStatsCard project={project} doc={doc} />
+      <SaveAsTemplateCard project={project} />
       {doc ? (
         <SettingsGroups
           rows={rows}

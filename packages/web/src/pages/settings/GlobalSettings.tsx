@@ -1,7 +1,7 @@
 /**
  * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
  * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Git (provider, remote test, SSH
- * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (task 148), Prompt builder, Notifications, Preview
+ * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (task 148), Prompt builder, Templates (VM-776), Notifications, Preview
  * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (backups, Back up now, restore; task VM-579), About — plus
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
  * one sticky Save bar (one versioned patch).
@@ -44,6 +44,7 @@ import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
+import { TemplatesSettings } from '../templates/Templates.js';
 
 export const GLOBAL_CONFIG_KEY = ['config', 'global', 'explain'] as const;
 export { Secrets, SECRETS_KEY, TOKENS_KEY } from './VaultSettings.js';
@@ -59,6 +60,7 @@ type SectionKey =
   | 'automations'
   | 'skills'
   | 'prompts'
+  | 'templates'
   | 'notifications'
   | 'preview'
   | 'secrets'
@@ -79,6 +81,7 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'automations', label: 'Automations' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompt builder' },
+  { key: 'templates', label: 'Templates' },
   { key: 'notifications', label: 'Notifications' },
   { key: 'preview', label: 'Preview DNS' },
   { key: 'secrets', label: 'Secrets' },
@@ -246,6 +249,8 @@ export function GlobalSettings() {
             <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
           ) : section === 'prompts' ? (
             <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
+          ) : section === 'templates' ? (
+            <TemplatesSettings />
           ) : section === 'secrets' ? (
             <Secrets adding={adding} onAdding={setAdding} />
           ) : section === 'tokens' ? (

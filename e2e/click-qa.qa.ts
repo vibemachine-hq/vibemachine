@@ -107,6 +107,7 @@ const SCREENS: [string, string | Lookup][] = [
     'mcp',
     'skills',
     'prompts',
+    'templates',
     'notifications',
     'preview',
     'secrets',
