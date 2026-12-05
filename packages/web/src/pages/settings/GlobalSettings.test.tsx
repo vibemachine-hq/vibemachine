@@ -343,7 +343,7 @@ function render(path: string, gitProvider?: Record<string, unknown>) {
 }
 
 describe('global settings (task 326)', () => {
-  it("sub-nav: the mockups' 14 sections in order (+ Diagnostics, VM-123, Registry, VM-206); All keys became General › Advanced (tasks 376, 548)", () => {
+  it("sub-nav: the mockups' 14 sections in order (+ Diagnostics, VM-123, Registry, VM-206, Templates, VM-776); All keys became General › Advanced (tasks 376, 548)", () => {
     expect(SETTINGS_NAV.map((n) => n.label)).toEqual([
       'General',
       'Security',
@@ -355,6 +355,7 @@ describe('global settings (task 326)', () => {
       'Automations',
       'Skills',
       'Prompt builder',
+      'Templates',
       'Notifications',
       'Preview DNS',
       'Secrets',

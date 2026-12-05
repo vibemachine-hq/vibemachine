@@ -272,7 +272,8 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 - **Projects** (`Projects`): counters line, Import archive + New project; status chips + sort; table (name + prio/repos,
   status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**
   (Tweak `dialog`): name field with live slug ("folder and repos are created automatically · rename any time"),
-  optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only), hint to describe it to the
+  optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only, then the owner's custom templates;
+  title + description per button, 2 columns on phones; task VM-776), hint to describe it to the
   global controller instead, Create project.
 - **Projects phone** (`ProjectsPhone`): status chips, one card per project (name, status, tokens, current task,
   milestone bar), "+ New" in the header, bottom tab bar ("More" leads to Jobs/Settings).
