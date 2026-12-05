@@ -72,8 +72,7 @@ COPY --chmod=755 images/vibemachine-run/chromium /usr/local/bin/chromium
 # (setuid bits do nothing), so an entry gains nothing. nss_wrapper stays as the fallback when they are not writable.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libnss-wrapper \
- && rm -rf /var/lib/apt/lists/* \
- && chmod 0666 /etc/passwd /etc/group
+ && rm -rf /var/lib/apt/lists/*
 COPY --chmod=755 images/vibemachine-run/entrypoint.sh /usr/local/bin/vibem-run-entrypoint
 COPY --chmod=755 images/vibemachine-run/git-remote-vibem-push-denied /usr/local/bin/git-remote-vibem-push-denied
 # vibem CLI (talks to the master with the run token).
@@ -81,11 +80,13 @@ COPY --from=build /out/cli /opt/vibem/cli
 RUN ln -s /opt/vibem/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /opt/vibem/cli/dist/bundle/vibem.mjs \
  && ln -s /opt/vibem/cli/dist/bundle/vibem-mcp.mjs /usr/local/bin/vibem-mcp
 # Default run user `vibem` (uid 1000, the image's `node` user renamed); its home is writable for any run uid (sticky,
-# like /tmp). Root runs are a per-project option (task 139).
+# like /tmp). Root runs are a per-project option (task 139). The chmod of /etc/passwd and /etc/group (VM-752, above)
+# comes after groupmod/usermod: shadow rewrites both files with mode 0664, which undid an earlier chmod.
 RUN groupmod -n vibem node \
  && usermod -l vibem -d /home/vibem -m node \
  && chmod 1777 /home/vibem \
- && mkdir -p /workspace && chown vibem:vibem /workspace
+ && mkdir -p /workspace && chown vibem:vibem /workspace \
+ && chmod 0666 /etc/passwd /etc/group
 # Build identity (task VM-533): the commit and `<version>+<short sha>` as OCI labels, last so a new commit only adds
 # this metadata layer. Deploy scripts, compose-smoke and node image builds pass them; empty = unknown.
 ARG VIBEM_BUILD_COMMIT=""

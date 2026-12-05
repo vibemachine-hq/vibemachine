@@ -10,6 +10,9 @@ fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
+for f in /etc/passwd /etc/group; do
+  [ "$(stat -c %a "$f")" = 666 ] || fail "$f is mode $(stat -c %a "$f"), not 666 (the entrypoint falls back to nss_wrapper)"
+done
 case "${LD_PRELOAD:-}" in *libnss_wrapper*) fail "nss_wrapper is preloaded for uid $(id -u)" ;; esac
 [ "$(whoami)" = vibem-run ] || fail "whoami: $(whoami 2>&1)"
 getent passwd "$(id -u)" >/dev/null || fail "no passwd entry for uid $(id -u)"
