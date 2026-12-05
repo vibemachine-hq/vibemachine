@@ -714,6 +714,94 @@ describe('environment vars and secret scope (VM-259)', () => {
   });
 });
 
+describe('runs deploy themselves (VM-260)', () => {
+  it('a run deploys an ungated environment by default; off, or a gated one by default, is refused', () => {
+    const h = harness();
+    const dev = h.service.create('shop', { name: 'dev', deploy: { kind: 'script', command: 'd' } }, 'owner');
+    expect(dev.runs_may_deploy).toBeNull();
+    const d = h.service.deploy(dev.id, 'run:01JRUN00000000000000000001');
+    expect(d).toMatchObject({ status: 'queued', triggered_by: 'run:01JRUN00000000000000000001' });
+    expect(h.asked).toEqual([]);
+    // Turned off by the owner: refused before anything is recorded.
+    h.service.patch(dev.id, { runs_may_deploy: false }, undefined, 'owner');
+    expect(() => h.service.deploy(dev.id, 'run:R')).toThrow(/runs may not deploy dev \(runs_may_deploy is off\)/);
+    // A gated environment: runs may not by default, the owner and a controller still may.
+    const prod = h.service.create(
+      'shop',
+      { name: 'prod', gate: 'approval', deploy: { kind: 'script', command: 'p' } },
+      'owner',
+    );
+    let err: unknown;
+    try {
+      h.service.deploy(prod.id, 'run:R');
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toMatchObject({ statusCode: 403, details: { reason: 'runs_may_not_deploy' } });
+    expect((err as Error).message).toMatch(/gate approval: the owner turns runs_may_deploy on/);
+    expect(h.service.deploy(prod.id, 'controller:x').status).toBe('pending_approval');
+    expect(h.queued).toHaveLength(1);
+  });
+
+  it('a gated environment with runs_may_deploy on opens the approval item; the run waits for it', () => {
+    const h = harness();
+    const prod = h.service.create(
+      'shop',
+      { name: 'prod', gate: 'approval', runs_may_deploy: true, deploy: { kind: 'script', command: 'p' } },
+      'owner',
+    );
+    const d = h.service.deploy(prod.id, 'run:R');
+    expect(d).toMatchObject({ status: 'pending_approval', inbox_item_id: '01JITEM0000000000000000001' });
+    expect(h.asked).toEqual(['Deploy shop to prod?']);
+    expect(h.queued).toEqual([]);
+    h.service.onEvent({
+      type: 'inbox.answered',
+      data: {
+        id: d.inbox_item_id,
+        type: 'approval',
+        gate: DEPLOY_GATE,
+        project_id: h.project.id,
+        answer: { option: 'approve', by: 'owner' },
+      },
+    });
+    expect(h.service.deployment(d.id).status).toBe('queued');
+  });
+
+  it("a run's deployment gets only the environment's own secrets (vault scope like a gated one)", async () => {
+    db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const sent: unknown[] = [];
+    let n = 0;
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: `01JJOB${String(++n).padStart(20, '0')}` } as Job, created: true }) },
+      executor: {
+        execute: (_ctx, params) => {
+          sent.push(params.environment);
+          return Promise.resolve({ commits: { app: 'a'.repeat(40) } });
+        },
+      },
+      askApproval: () => 'item',
+      reportFailure: () => undefined,
+    });
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: d.job_id } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: () => undefined,
+      } as unknown as JobContext);
+    const env = service.create('shop', { name: 'dev', deploy: { kind: 'script', command: 'x' } }, 'owner');
+    await run(service.deploy(env.id, 'owner'));
+    await run(service.deploy(env.id, 'run:R'));
+    expect(sent).toEqual([
+      { id: env.id, gated: false, vars: {} },
+      { id: env.id, gated: true, vars: {} },
+    ]);
+  });
+});
+
 describe('renaming an environment (task VM-103)', () => {
   it("moves the project's deploy rules and schedules along; the old name still deploys until it is taken", () => {
     const h = harness();
@@ -935,6 +1023,57 @@ describe('environments API (task 160)', () => {
       error: 'smoke test failed',
     });
     expect(failed.json()).toMatchObject({ status: 'failed', error: 'smoke test failed' });
+  });
+
+  it('run tokens (VM-260): list, deploy where runs_may_deploy holds, read the deployment; 403 otherwise', async () => {
+    const project = db.repos.projects.get(db.repos.projects.resolve('shop')!.id)!;
+    const run = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    const runToken = new TokenService({ repos: db.repos }).create({ scope: `run:${run.id}` }).secret;
+    const dev = (
+      await api('POST', '/projects/shop/environments', { name: 'dev', deploy: { kind: 'script', command: 'd' } })
+    ).json() as Environment;
+    expect(dev.runs_may_deploy).toBeNull();
+    const prod = (
+      await api('POST', '/projects/shop/environments', {
+        name: 'prod',
+        gate: 'approval',
+        deploy: { kind: 'script', command: 'p' },
+      })
+    ).json() as Environment;
+    expect((await api('GET', '/projects/shop/environments', undefined, runToken)).json().items).toHaveLength(2);
+    const refused = await api('POST', `/environments/${prod.id}/deploy`, {}, runToken);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error).toMatchObject({ details: { reason: 'runs_may_not_deploy' } });
+    const ok = await api('POST', `/environments/${dev.id}/deploy`, {}, runToken);
+    expect(ok.statusCode, ok.body).toBe(202);
+    const d = ok.json() as Deployment;
+    expect(d.triggered_by).toBe(`run:${run.id}`);
+    const read = await api('GET', `/deployments/${d.id}`, undefined, runToken);
+    expect(read.statusCode, read.body).toBe(200);
+    expect((await api('GET', '/projects/shop/deployments', undefined, runToken)).json().items).toHaveLength(1);
+    // The owner turns it on for the gated one: the run asks, the approval item waits; null = the default again.
+    const on = await api('PATCH', `/environments/${prod.id}`, { runs_may_deploy: true });
+    expect(on.json()).toMatchObject({ runs_may_deploy: true });
+    const gated = await api('POST', `/environments/${prod.id}/deploy`, {}, runToken);
+    expect(gated.json()).toMatchObject({ status: 'pending_approval' });
+    expect((await api('PATCH', `/environments/${prod.id}`, { runs_may_deploy: null })).json().runs_may_deploy).toBe(
+      null,
+    );
+    // Rollback and environment changes stay the owner's (and controllers').
+    expect((await api('POST', `/environments/${dev.id}/rollback`, {}, runToken)).statusCode).toBe(403);
+    expect((await api('PATCH', `/environments/${dev.id}`, { runs_may_deploy: false }, runToken)).statusCode).toBe(403);
+    // Another project's environment is out of reach.
+    db.repos.projects.create({ slug: 'other', name: 'Other' });
+    const foreign = (
+      await api('POST', '/projects/other/environments', { name: 'dev', deploy: { kind: 'script', command: 'd' } })
+    ).json() as Environment;
+    expect((await api('POST', `/environments/${foreign.id}/deploy`, {}, runToken)).statusCode).toBe(403);
   });
 
   it('removing an environment closes its pending approval; approving it afterwards is 409 (task 434)', async () => {

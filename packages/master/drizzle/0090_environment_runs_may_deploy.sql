@@ -1,0 +1,1 @@
+ALTER TABLE `environments` ADD `runs_may_deploy` integer;

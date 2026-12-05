@@ -2662,7 +2662,7 @@ export const routes = defineRoutes({
     path: '/projects/:id/environments',
     summary: "A project's deploy environments (SPEC §17.12, task 160) with their last deployment",
     tags: ['environments'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: ProjectParams,
     query: listQuery({ name: 'string' }),
     response: listOf(Environment),
@@ -2703,9 +2703,11 @@ export const routes = defineRoutes({
     summary:
       "Deploy now: queued as job `deployment` (gate `approval`: waits for the owner's approval item first). 409 while " +
       'another deployment of the environment is pending, queued or running. `source` (VM-255): a branch, a tag, ' +
-      'commits per repo or a previous deployment (its recorded commits); default the merge branch heads',
+      'commits per repo or a previous deployment (its recorded commits); default the merge branch heads. Run tokens ' +
+      '(VM-260) only where the environment lets runs deploy (`runs_may_deploy`, default on for gate `none`): 403 ' +
+      "`runs_may_not_deploy` otherwise; their deployment gets only the environment's own vault secrets",
     tags: ['environments'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: z.object({ id: Ulid }),
     body: DeployRequest,
     response: Deployment,
@@ -2743,7 +2745,7 @@ export const routes = defineRoutes({
     path: '/projects/:id/deployments',
     summary: "A project's deployments, newest first",
     tags: ['environments'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: ProjectParams,
     query: listQuery({ environment: 'string', status: 'enum', created_at: 'time' }),
     response: listOf(Deployment),
@@ -2753,7 +2755,7 @@ export const routes = defineRoutes({
     path: '/deployments/:id',
     summary: 'One deployment (its job has the log)',
     tags: ['environments'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: z.object({ id: Ulid }),
     response: Deployment,
   },

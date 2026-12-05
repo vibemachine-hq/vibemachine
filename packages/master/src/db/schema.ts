@@ -1122,6 +1122,8 @@ export const environments = sqliteTable(
     health: json<HealthCheck | null>('health'),
     /** Deploy container variables (VM-259). */
     vars: json<Record<string, string>>('vars').notNull().default({}),
+    /** Runs may deploy it (VM-260); null = the gate's default. */
+    runs_may_deploy: integer('runs_may_deploy', { mode: 'boolean' }),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
   },

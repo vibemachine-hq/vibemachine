@@ -3,12 +3,19 @@
  * additional instructions per layer, and the mode prompt from the store when the owner edited it (task 142). Used
  * by the run dispatcher (task 46) and `GET …/prompts/preview`.
  */
-import { resolveConfig, withFullAccess, type ConfigOverrides, type Project, type PromptPreview } from '@vibem/shared';
+import {
+  resolveConfig,
+  runsMayDeploy,
+  withFullAccess,
+  type ConfigOverrides,
+  type Project,
+  type PromptPreview,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { renderHarness, type BuilderMode } from './builder.js';
 import { estimateTokens, HARNESS_PREVIOUS, harnessHash } from './harness.js';
 
-type Repos = Pick<Repositories, 'config'> & Partial<Pick<Repositories, 'prompts'>>;
+type Repos = Pick<Repositories, 'config'> & Partial<Pick<Repositories, 'prompts' | 'environments'>>;
 
 export function effectiveHarness(
   repos: Repos,
@@ -45,6 +52,12 @@ export function effectiveHarness(
     (project ? repos.prompts?.list(project.id).find((p) => p.name === mode) : undefined) ??
     repos.prompts?.list(null).find((p) => p.name === mode);
   const edited = stored && !HARNESS_PREVIOUS[mode].includes(harnessHash(stored.body)) ? stored : undefined;
+  // Environments the project's runs may deploy (VM-260).
+  const deployEnvironments = project
+    ? (repos.environments?.list(project.id) ?? [])
+        .filter(runsMayDeploy)
+        .map((e) => ({ name: e.name, url: e.url, gated: e.gate === 'approval' }))
+    : [];
   const { text, blocks } = renderHarness(mode, {
     options: withFullAccess(resolved.config).prompt_builder,
     fullAccess: resolved.config.full_access,
@@ -52,6 +65,7 @@ export function effectiveHarness(
     parallelTests: resolved.config.parallel.max_test_sessions > 1,
     ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
     reviewGate: resolved.config.alternation.review_gate,
+    ...(deployEnvironments.length ? { deployEnvironments } : {}),
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
     ...(mode === 'research' || mode === 'design'

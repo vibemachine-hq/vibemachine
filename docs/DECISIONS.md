@@ -2694,3 +2694,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (default `512M`, the compose node limit); `--memory-max <size|infinity>` overrides it and is kept in `install.conf`
   across upgrades and self-updates. Runs are not in these cgroups (Docker containers, host-runtime transient units), so
   the cap only bounds the services; Node sizes its heap from it as in the containers.
+- 2026-12-05 (task VM-260): **a run's deployment gets only the environment's own secrets.** Runs may deploy
+  environments with `runs_may_deploy` (default on for ungated ones, per the accepted deployment model), and the source
+  may be the run's own branch, so the deployed code is the run's. An ungated deployment normally also gets the
+  project's vault secrets (VM-259); for a deployment a run triggered (`triggered_by: run:<id>`) the master asks the
+  node for the gated scope instead, keeping project secrets out of run-written code ("never runs", §17.12). The owner
+  scopes a secret to the environment when a run's deploy needs it. Run tokens may list environments and read
+  deployments (to wait); create/patch/rollback/record stay with the owner (and controllers where they had them).

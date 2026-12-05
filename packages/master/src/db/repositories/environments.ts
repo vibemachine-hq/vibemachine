@@ -18,9 +18,12 @@ export interface EnvironmentInput {
   deploy: DeployAction;
   health?: HealthCheck | null;
   vars?: Record<string, string>;
+  runs_may_deploy?: boolean | null;
 }
 
-export type EnvironmentUpdate = Partial<Pick<EnvironmentInput, 'name' | 'url' | 'gate' | 'deploy' | 'health' | 'vars'>>;
+export type EnvironmentUpdate = Partial<
+  Pick<EnvironmentInput, 'name' | 'url' | 'gate' | 'deploy' | 'health' | 'vars' | 'runs_may_deploy'>
+>;
 
 export interface DeploymentInput {
   project_id: string;
@@ -72,6 +75,7 @@ export function environmentRepository({ db, newId, now, history }: RepoContext) 
           deploy: input.deploy,
           health: input.health ?? null,
           vars: input.vars ?? {},
+          runs_may_deploy: input.runs_may_deploy ?? null,
           created_at: at,
           updated_at: at,
         })

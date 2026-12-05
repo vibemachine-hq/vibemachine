@@ -2817,7 +2817,13 @@ with `POST /environments/:id/deployments/record` (owner token; `source {external
 rollback targets and the environment's state include it. *Health on the node (VM-258):* `health.checks` (http GETs from the deploying node, e.g. on 127.0.0.1;
 commands in a container like the deploy's) run after the deploy command, before the master's URL check; every result
 (`by`, kind, target, ok, detail, duration) is stored in the deployment's `health` and a failed one fails it
-(auto-rollback: the compose strategy, phase 2). *Variables and secrets (VM-259):* `environment.vars` (plain, versioned)
+(auto-rollback: the compose strategy, phase 2). *Runs deploy (VM-260):* `environment.runs_may_deploy` (null = the
+gate's default: on for gate `none`, off for `approval`) lets the project's runs call `POST /environments/:id/deploy`
+(`vibem deploy <env> --wait`, also the generated MCP tool); elsewhere a run token gets 403 `runs_may_not_deploy`. A
+gated environment still opens the approval item and `--wait` waits for it like `approve-request`. `--wait` prints the
+status, URL, commits and health results (exit 0 only on success), so the run verifies in the same session. A run's
+deployment gets only the environment's own vault secrets (as a gated one), since it may deploy the run's own branch.
+Dev and test run prompts list the environments the run may deploy (block `deploy`). *Variables and secrets (VM-259):* `environment.vars` (plain, versioned)
 reach the deploy container below the target's env; vault secrets scoped to environments (`environment_ids`) reach only
 those environments' deployments — a gated environment gets nothing else from the vault, an ungated one also the
 project's — and never runs. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
