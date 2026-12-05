@@ -3101,6 +3101,37 @@ test('not-found states: unknown node, task, run, settings section and setting ke
   }
 });
 
+test('native checkboxes and radios use the accent colour, not the browser blue (VM-625)', async ({ page }, info) => {
+  const w = watch(page);
+  // Every visible native checkbox/radio: its accent-color must be the theme's --ac (computed, so light and dark differ).
+  const offAccent = () =>
+    page.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.style.color = 'var(--ac)';
+      document.body.append(probe);
+      const ac = getComputedStyle(probe).color;
+      probe.remove();
+      const boxes = [...document.querySelectorAll<HTMLInputElement>('input[type=checkbox], input[type=radio]')].filter(
+        (e) => e.getClientRects().length > 0,
+      );
+      return {
+        count: boxes.length,
+        off: boxes.map((e) => getComputedStyle(e).accentColor).filter((c) => c !== ac),
+      };
+    });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // Prompt builder › Allowed actions: the boxes the audit saw in blue.
+    await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+    await settle(page);
+    const res = await offAccent();
+    expect(res.count, 'the prompt builder has native checkboxes').toBeGreaterThan(0);
+    expect(res.off, `${theme}: checkboxes off the accent`).toEqual([]);
+    await check(page, w, info, `vm625-prompts-${theme}`);
+  }
+});
+
 test('composer hint matches what Enter does on the device (VM-403)', async ({ page }, info) => {
   const w = watch(page);
   const phone = info.project.name === 'phone';

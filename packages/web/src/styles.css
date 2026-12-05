@@ -78,6 +78,16 @@ body,
   height: 100%;
 }
 
+/* One selection colour for native controls (VM-625, DESIGN §2 --ac): no checkbox, radio or slider in the browser's
+   default blue. In the base layer, so an `accent-*` utility on a control still wins. */
+@layer base {
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='range'] {
+    accent-color: var(--ac);
+  }
+}
+
 body {
   margin: 0;
   background: var(--bg);
