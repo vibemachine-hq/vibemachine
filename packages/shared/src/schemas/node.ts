@@ -674,6 +674,12 @@ export const Node = named(
      * masters.
      */
     role: z.enum(NODE_ROLES).optional(),
+    /**
+     * Live connection (task VM-26): the protocol of the node's greeted connection and when it was greeted; both null
+     * while it is not connected. Computed on read (the master keeps the hello in memory); absent from older masters.
+     */
+    protocol: z.number().int().nullable().optional(),
+    connected_at: Timestamp.nullable().optional(),
     /** Auto-update state (task VM-438): computed on read; absent from older masters. */
     auto_update: NodeAutoUpdate.optional(),
     /** Manual update offer (task VM-448): computed on read; absent from older masters. */

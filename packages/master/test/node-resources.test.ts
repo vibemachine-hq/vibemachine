@@ -211,6 +211,12 @@ describe('GET /nodes role (VM-794)', () => {
       new: 'node',
     });
     expect(((await get(`/api/v1/nodes/${local.id}`)) as Node).role).toBe('master+node');
+    // Not connected (no node socket in this test): no live protocol and no connection time (VM-26).
+    expect(list.items.map((n) => [n.protocol, n.connected_at])).toEqual([
+      [null, null],
+      [null, null],
+      [null, null],
+    ]);
     expect(fresh.id).toBeTruthy();
   });
 });

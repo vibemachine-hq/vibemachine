@@ -1,7 +1,7 @@
 // Settings › About: a node's build against the master's (task VM-533).
 import { describe, expect, it } from 'vitest';
 import type { Node, VersionInfo } from '@vibem/shared';
-import { diagnostics, nodeBuildState } from './AboutSettings.js';
+import { diagnostics, nodeBuildState, nodeConnected, nodeRuntimes } from './AboutSettings.js';
 
 const info = (build: string | undefined, version = '0.4.0') =>
   ({
@@ -37,5 +37,37 @@ describe('nodeBuildState (VM-533)', () => {
     const text = diagnostics(info('0.4.0+3ecb144f'), [node('0.4.0', '0.4.0+b21eccb8')]);
     expect(text).toContain('VibeMachine 0.4.0+3ecb144f');
     expect(text).toContain('node deck: 0.4.0+b21eccb8');
+  });
+});
+
+describe('node connection on About (VM-26)', () => {
+  const NOW = Date.parse('2026-12-05T12:00:00Z');
+  const live = {
+    ...node('0.4.0', '0.4.0+b21eccb8'),
+    role: 'master+node',
+    protocol: 37,
+    connected_at: '2026-12-02T08:00:00Z',
+    last_heartbeat: { at: '2026-12-05T11:59:50Z', runtimes: ['docker', 'host'] },
+  } as unknown as Node;
+  const offline = {
+    ...node('0.3.9', null),
+    name: 'nuc',
+    protocol: null,
+    connected_at: null,
+    last_heartbeat: { at: '2026-12-05T09:00:00Z' },
+  } as unknown as Node;
+
+  it('runtimes default to docker; connected shows the uptime of the connection, offline when it was seen', () => {
+    expect(nodeRuntimes(live)).toBe('docker, host');
+    expect(nodeRuntimes(offline)).toBe('docker');
+    expect(nodeConnected(live, NOW)).toBe('3 d 4 h');
+    expect(nodeConnected(offline, NOW)).toMatch(/^offline · seen /);
+    expect(nodeConnected({ ...offline, last_heartbeat: null } as Node, NOW)).toBe('never connected');
+  });
+
+  it('the diagnostics name the in-process node, protocol and runtimes', () => {
+    const text = diagnostics(info('0.4.0+3ecb144f'), [live, offline]);
+    expect(text).toContain('node deck (in-process): 0.4.0+b21eccb8 · amd64 · protocol 37 · docker, host');
+    expect(text).toContain('node nuc: 0.3.9 · amd64 · protocol – · docker');
   });
 });
