@@ -12,7 +12,7 @@ import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { FakeGitProvider } from '../../master/src/git/index.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenOnTestPort } from '../../master/test/ports.js';
 
 /** First-run setup code of every test master (task 239). */
 export const TEST_SETUP_CODE = 'TEST-SETUP-CODE-0001';
@@ -66,16 +66,16 @@ export async function startTestMaster(
       packages: () => Promise.reject(new Error('no nixpkgs source in tests')),
     },
   });
-  // Test files run in parallel workers: two may pick the same free port, so try the next one on a clash.
-  let port = await freeTestPort();
-  for (;;) {
-    try {
-      await app.listen({ port, host: '127.0.0.1' });
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || port >= 3119) throw err;
-      port = await freeTestPort(port + 1);
-    }
+  // Test files run in parallel workers: two may pick the same free port, so try the next one on a clash (wrapping
+  // around to 3101, VM-730). A failed setup releases what it built.
+  let port: number;
+  try {
+    port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
+  } catch (err) {
+    await app.close();
+    db.close();
+    await rm(dataDir, { recursive: true, force: true });
+    throw err;
   }
   return {
     url: `http://127.0.0.1:${port}`,

@@ -13,7 +13,7 @@ import { loadEnv } from '../../master/src/env.js';
 import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { memoryDb } from '../../master/test/db.js';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenOnTestPort } from '../../master/test/ports.js';
 import { secretLooking } from '../src/import-folder.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
@@ -28,26 +28,36 @@ const git = async (cwd: string, ...args: string[]) =>
   (await promisify(execFile)('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitEnv })).stdout.trim();
 
 beforeAll(async () => {
-  const port = await freeTestPort();
-  const mdb = memoryDb();
-  const tokens = new TokenService({ repos: mdb.repos });
-  owner = tokens.create({ scope: 'owner' }).secret;
-  const app = await buildApp({
-    env: loadEnv({
-      VIBEM_ROLE: 'master',
-      VIBEM_DATA_DIR: join(tmp, 'data'),
-      VIBEM_GIT_BASE_URL: `http://127.0.0.1:${port}`,
-    }),
-    logger: createLogger({ level: 'silent', redactor: new Redactor() }),
-    db: mdb,
-    tokens,
+  // The git base URL names the port, so each attempt builds its own master; EADDRINUSE (another worker took the port
+  // between the check and the bind) retries on the next free one (VM-730).
+  const port = await listenOnTestPort(async (p) => {
+    const mdb = memoryDb();
+    const tokens = new TokenService({ repos: mdb.repos });
+    const secret = tokens.create({ scope: 'owner' }).secret;
+    const app = await buildApp({
+      env: loadEnv({
+        VIBEM_ROLE: 'master',
+        VIBEM_DATA_DIR: join(tmp, `data-${p}`),
+        VIBEM_GIT_BASE_URL: `http://127.0.0.1:${p}`,
+      }),
+      logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+      db: mdb,
+      tokens,
+    });
+    try {
+      await app.listen({ port: p, host: '127.0.0.1' });
+    } catch (err) {
+      await app.close();
+      mdb.close();
+      throw err;
+    }
+    owner = secret;
+    close = async () => {
+      await app.close();
+      mdb.close();
+    };
   });
-  await app.listen({ port, host: '127.0.0.1' });
   url = `http://127.0.0.1:${port}`;
-  close = async () => {
-    await app.close();
-    mdb.close();
-  };
 });
 afterAll(async () => {
   await close();
