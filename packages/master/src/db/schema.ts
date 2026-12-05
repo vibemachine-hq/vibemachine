@@ -52,6 +52,7 @@ import type {
   InboxType,
   JsonObject,
   RunbookInput,
+  RunbookTrigger,
   ScheduleAction,
   McpTransport,
   MemoryKind,
@@ -1056,6 +1057,8 @@ export const runbooks = sqliteTable(
     requires: json<{ tools: string[]; devices: string[] }>('requires').notNull(),
     expected_result: text('expected_result').notNull().default(''),
     policy: text('policy').$type<'ask' | 'auto'>().notNull().default('ask'),
+    /** Task VM-31: `{kind: 'device_online', device}` or null. */
+    trigger: json<RunbookTrigger>('trigger'),
     created_by: text('created_by').notNull(),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),

@@ -3596,7 +3596,7 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   read-only, fresh every chat, local changes not kept; repos the owner can push to are `code` repos whose changes go on
   the chat branch and merge like any work. Workshop prompts say so (tweaks belong in the auto-committed workspace).
 - *Runbooks (task 456):* `Runbook {name, prompt (the steps, with {{input}} placeholders), inputs [{name, default?,
-  description?}], requires {tools, devices}, expected_result, policy ask|auto}` per project, saved by the owner or the
+  description?}], requires {tools, devices}, expected_result, policy ask|auto, trigger}` per project, saved by the owner or the
   project's controller (a chat agent saves one with `vibem runbook add`). **Run now** (UI, `vibem runbook run <id>
   --input k=v`, controller) opens a chat session whose first message is the prompt with the inputs filled in (defaults
   for missing ones; a required input without value or an unknown one is a 400; saving steps with a `{{placeholder}}`
@@ -3610,8 +3610,16 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   the cron cadence resumes after it). A fire while the question is still open adds a note to its thread instead of a
   second question. The schedule's inputs are checked like a run when it is saved (400 unknown/missing input) and again
   at every fire (a runbook changed since fails the fire visibly instead of asking); a Run answer that still cannot
-  start notes `Runbook start failed: <reason>` in the question's thread (task 460). Trigger "device came online": task
-  458 (M7, needs device discovery).
+  start notes `Runbook start failed: <reason>` in the question's thread (task 460). **Trigger "device came online"**
+  (task VM-31): `trigger {kind: device_online, device}` (null = none) fires when a device (§4.8) whose label,
+  discovered name, `vendor:product` or `vendor:product:serial` equals `device` (case-insensitive) comes online
+  (`device.connected`) and the runbook's project may use it (`all_projects` or listed; exposure is not required),
+  at most once per online episode (the next fire needs `device.disconnected` first). Same policy: `auto` starts the
+  chat — its first message opens with `The device "<label>" came online on <node>.` — `ask` opens a non-blocking
+  question "Run runbook X now?" (created by `runbook:<id>`) with **Run now** / **Skip this time** (no snooze: the
+  next episode asks again; one still open gets a note instead of a second question). A triggered runbook needs a
+  default for every input (400 on create/patch). Each fire publishes `runbook.triggered` (`outcome
+  started|asked|asked_again|failed`, `device {id, name, node}`), a Skip `runbook.skipped`.
 - *Import (task 330):* `vibem project import-folder <folder> [--name] [--max-file-mb 10] [--dry-run]` builds the first
   commit from the folder with a temporary git dir (`--work-tree` = the folder, which is never written): the folder's
   `.gitignore` applies, its own `.git` and nested repositories are not imported, symlinks, files over the cap and

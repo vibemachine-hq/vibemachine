@@ -3,33 +3,75 @@
  * (also from a chat: the agent runs `vibem runbook add`); running it opens a chat session whose first message is the
  * runbook prompt with its inputs filled in (`runbookMessage`). The runbook remembers its newest run; when that run
  * ends, its summary memory carries the tags `runbook` and `runbook:<name>` (RunSummaries.extraTags) and
- * `runbook.finished` is published. Scheduled runs with ask-first come with task 457.
+ * `runbook.finished` is published. Scheduled runs with ask-first come with task 457. A runbook with a `device_online`
+ * trigger (task VM-31) starts — or, with policy `ask`, asks to start — when a matching device comes online.
  */
 import {
+  runbookInputValues,
   runbookMessage,
   runbookTag,
   undeclaredPlaceholders,
+  type Device,
+  type InboxItem,
+  type InboxOption,
   type Project,
   type Run,
   type Runbook,
   type RunbookCreate,
   type RunbookPatch,
   type RunbookRunRequest,
+  type RunbookTrigger,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 
 export interface RunbookServiceDeps {
-  repos: Pick<Repositories, 'runbooks' | 'projects' | 'runs'>;
+  repos: Pick<Repositories, 'runbooks' | 'projects' | 'runs'> &
+    Partial<Pick<Repositories, 'devices' | 'nodes' | 'inbox'>>;
   /** Opens the chat session of a run (RunService.startChat). */
   startChat?: (project: Project, body: { text: string; node?: string }, actor: string) => Promise<Run>;
+  /** Opens a triggered runbook's ask-first question (non-blocking; task VM-31). */
+  ask?: (
+    projectId: string,
+    input: { title: string; context: string; options: InboxOption[] },
+    actor: string,
+  ) => { id: string };
+  /** Adds a line to an open question's thread. */
+  note?: (itemId: string, text: string, actor: string) => void;
   events?: EventBus;
   now?: () => number;
 }
 
+/** Options of a triggered runbook's ask-first question (task VM-31): no snooze — the next online episode asks again. */
+export const RUNBOOK_TRIGGER_OPTIONS: InboxOption[] = [
+  { key: 'run', label: 'Run now' },
+  { key: 'skip', label: 'Skip this time' },
+];
+
+/** Actor and inbox `created_by` of a runbook's own trigger (task VM-31). */
+export const runbookActor = (id: string) => `runbook:${id}`;
+
+/**
+ * Whether a device is the one a `device_online` trigger names (task VM-31): its label, discovered name,
+ * `vendor:product` or `vendor:product:serial`, case-insensitive.
+ */
+export function triggerMatches(trigger: RunbookTrigger, d: Pick<Device, 'label' | 'name' | 'match'>): boolean {
+  const want = trigger.device.trim().toLowerCase();
+  if (!want) return false;
+  const { vendor, product, serial } = d.match;
+  const names = [d.label, d.name];
+  if (vendor && product) {
+    names.push(`${vendor}:${product}`);
+    if (serial) names.push(`${vendor}:${product}:${serial}`);
+  }
+  return names.some((n) => !!n && n.trim().toLowerCase() === want);
+}
+
 export class RunbookService {
   private readonly now: () => number;
+  /** `<runbook id>:<device id>` fired in the device's current online episode; cleared when it goes offline. */
+  private readonly fired = new Set<string>();
 
   constructor(private readonly deps: RunbookServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -61,6 +103,7 @@ export class RunbookService {
       throw HttpError.conflict(`the project already has a runbook named ${body.name}`, { reason: 'exists' });
     }
     checkPlaceholders(body.prompt, body.inputs ?? []);
+    checkTriggerInputs(body.trigger ?? null, body.inputs ?? []);
     const rb = this.repos.runbooks.create({
       project_id: project.id,
       name: body.name,
@@ -69,6 +112,7 @@ export class RunbookService {
       requires: { tools: body.requires?.tools ?? [], devices: body.requires?.devices ?? [] },
       ...(body.expected_result !== undefined ? { expected_result: body.expected_result } : {}),
       ...(body.policy ? { policy: body.policy } : {}),
+      ...(body.trigger ? { trigger: body.trigger } : {}),
       created_by: actor,
     });
     this.publish('runbook.created', rb, actor, `runbook ${rb.name} saved`);
@@ -85,6 +129,9 @@ export class RunbookService {
     if (body.prompt !== undefined || body.inputs !== undefined) {
       checkPlaceholders(body.prompt ?? current.prompt, body.inputs ?? current.inputs);
     }
+    if (body.trigger !== undefined || body.inputs !== undefined) {
+      checkTriggerInputs(body.trigger !== undefined ? body.trigger : current.trigger, body.inputs ?? current.inputs);
+    }
     const updated =
       this.repos.runbooks.update(id, {
         ...(body.name !== undefined ? { name: body.name } : {}),
@@ -95,6 +142,7 @@ export class RunbookService {
           : {}),
         ...(body.expected_result !== undefined ? { expected_result: body.expected_result } : {}),
         ...(body.policy !== undefined ? { policy: body.policy } : {}),
+        ...(body.trigger !== undefined ? { trigger: body.trigger } : {}),
       }) ?? current;
     this.publish('runbook.updated', updated, actor, `runbook ${updated.name} changed`);
     if (updated.name !== current.name) {
@@ -116,7 +164,7 @@ export class RunbookService {
   }
 
   /** Runs it now: a chat session with the runbook prompt (400 for missing or unknown inputs). */
-  async run(id: string, body: RunbookRunRequest, actor: string): Promise<Run> {
+  async run(id: string, body: RunbookRunRequest, actor: string, why?: string): Promise<Run> {
     const rb = this.get(id);
     if (!this.deps.startChat) throw new HttpError(503, 'unavailable', 'runs are not available on this master');
     const project = this.repos.projects.get(rb.project_id);
@@ -129,6 +177,7 @@ export class RunbookService {
         { path: 'body.inputs', message: (err as Error).message },
       ]);
     }
+    if (why) text = `${why}\n\n${text}`;
     const run = await this.deps.startChat(project, { text, ...(body.node ? { node: body.node } : {}) }, actor);
     const updated = this.repos.runbooks.update(rb.id, { last_run_id: run.id, last_run_at: null }) ?? rb;
     this.publish('runbook.started', updated, actor, `runbook ${rb.name} started (chat ${run.id.slice(-6)})`, {
@@ -157,6 +206,132 @@ export class RunbookService {
     );
   }
 
+  /**
+   * `device.connected` (task VM-31): every runbook whose `device_online` trigger names the device and whose project
+   * may use it (`all_projects` or listed) fires once for this online episode — policy `auto` starts it, `ask` opens a
+   * non-blocking question Run now / Skip (or notes the new episode in a question still open). Never throws.
+   */
+  async onDeviceConnected(deviceId: string): Promise<void> {
+    const d = this.repos.devices?.get(deviceId);
+    if (!d?.connected) return;
+    const node = this.repos.nodes?.get(d.node_id);
+    for (const rb of this.repos.runbooks.withTrigger()) {
+      if (!rb.trigger || rb.trigger.kind !== 'device_online' || !triggerMatches(rb.trigger, d)) continue;
+      if (!d.all_projects && !d.allowed_projects.includes(rb.project_id)) continue;
+      const key = `${rb.id}:${d.id}`;
+      if (this.fired.has(key)) continue;
+      this.fired.add(key);
+      await this.fire(rb, d, node?.name ?? d.node_id);
+    }
+  }
+
+  /** `device.disconnected`: the device's online episode ended, its next `device.connected` fires again. */
+  onDeviceDisconnected(deviceId: string): void {
+    for (const key of this.fired) if (key.endsWith(`:${deviceId}`)) this.fired.delete(key);
+  }
+
+  private async fire(rb: Runbook, d: Device, nodeName: string): Promise<void> {
+    const actor = runbookActor(rb.id);
+    const device = d.label || d.name;
+    const why = `The device "${device}" came online on ${nodeName}.`;
+    const data = { device: { id: d.id, name: device, node: nodeName }, trigger: rb.trigger };
+    try {
+      // The inputs may have changed since the trigger was saved: fail visibly instead of asking a question whose Run
+      // cannot start (like scheduled runbooks, task 460).
+      runbookInputValues(rb, {});
+      if (rb.policy === 'auto') {
+        const run = await this.run(rb.id, {}, actor, why);
+        this.publish('runbook.triggered', rb, actor, `runbook ${rb.name}: ${why} — started`, {
+          ...data,
+          outcome: 'started',
+          run_id: run.id,
+        });
+        return;
+      }
+      if (!this.deps.ask) throw new Error('the inbox is not available on this master');
+      const open = this.openAsk(rb);
+      if (open) {
+        this.deps.note?.(open.id, `${why} (${new Date(this.now()).toISOString()})`, actor);
+        this.publish('runbook.triggered', rb, actor, `runbook ${rb.name}: ${why} — still asking`, {
+          ...data,
+          outcome: 'asked_again',
+          item_id: open.id,
+        });
+        return;
+      }
+      const item = this.deps.ask(
+        rb.project_id,
+        {
+          title: `Run runbook ${rb.name} now?`,
+          context: [
+            `${why} The runbook **${rb.name}** runs when it does (trigger \`device_online ${rb.trigger!.device}\`).`,
+            ...(rb.expected_result ? ['', `Expected result: ${rb.expected_result}`] : []),
+            '',
+            'Run now starts it as a chat; Skip waits until the device comes online again. ' +
+              'Set the runbook to `auto` to run it without asking.',
+          ].join('\n'),
+          options: RUNBOOK_TRIGGER_OPTIONS,
+        },
+        actor,
+      );
+      this.publish('runbook.triggered', rb, actor, `runbook ${rb.name}: ${why} — asked`, {
+        ...data,
+        outcome: 'asked',
+        item_id: item.id,
+      });
+    } catch (err) {
+      const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000);
+      this.publish('runbook.triggered', rb, actor, `runbook ${rb.name}: ${why} — failed: ${message.split('\n')[0]}`, {
+        ...data,
+        outcome: 'failed',
+        error: message,
+      });
+    }
+  }
+
+  /** The open ask-first question of a runbook's trigger, if any. */
+  private openAsk(rb: Runbook): InboxItem | undefined {
+    return this.repos.inbox
+      ?.list({ project_id: rb.project_id, status: 'open' })
+      .find((i) => i.created_by === runbookActor(rb.id));
+  }
+
+  /**
+   * The answer to a triggered runbook's question (task VM-31): Run starts it, Skip records the skip
+   * (`runbook.skipped`). A Run that cannot start notes why in the question's thread. Never throws.
+   */
+  async onInboxAnswered(item: Pick<InboxItem, 'id' | 'created_by' | 'answer'>): Promise<void> {
+    const m = /^runbook:([0-9A-Z]{26})$/.exec(item.created_by);
+    if (!m) return;
+    const rb = this.repos.runbooks.get(m[1]!);
+    if (!rb) return;
+    const by = item.answer?.by ?? 'owner';
+    if (item.answer?.option !== 'run') {
+      this.publish('runbook.skipped', rb, by, `runbook ${rb.name}: skipped by ${by}`, { item_id: item.id });
+      return;
+    }
+    try {
+      await this.run(
+        rb.id,
+        {},
+        runbookActor(rb.id),
+        `The owner answered Run now to the question after a device came online.`,
+      );
+    } catch (err) {
+      const message = (err instanceof Error ? err.message : String(err)).split('\n')[0]!.slice(0, 300);
+      try {
+        this.deps.note?.(item.id, `Runbook start failed: ${message}`, 'system');
+      } catch {
+        // the failure is in the event either way
+      }
+      this.publish('runbook.triggered', rb, by, `runbook ${rb.name}: start failed: ${message}`, {
+        outcome: 'failed',
+        item_id: item.id,
+        error: message,
+      });
+    }
+  }
+
   private publish(type: string, rb: Runbook, actor: string, summary: string, extra: Record<string, unknown> = {}) {
     this.deps.events?.publish({
       type,
@@ -176,6 +351,18 @@ function checkPlaceholders(prompt: string, inputs: readonly { name: string }[]):
   throw new HttpError(400, 'validation_failed', message, [
     { path: 'body.inputs', message: `declare ${extra.join(', ')} as input${extra.length > 1 ? 's' : ''}` },
   ]);
+}
+
+/** 400 for a trigger on a runbook with an input without default: nobody is there to give its value (task VM-31). */
+function checkTriggerInputs(
+  trigger: RunbookTrigger | null,
+  inputs: readonly { name: string; default?: string }[],
+): void {
+  if (!trigger) return;
+  const missing = inputs.filter((i) => i.default === undefined).map((i) => i.name);
+  if (!missing.length) return;
+  const message = `a runbook started by a trigger needs a default for every input (${missing.join(', ')})`;
+  throw new HttpError(400, 'validation_failed', message, [{ path: 'body.trigger', message }]);
 }
 
 const runbookTagOf = (rb: Pick<Runbook, 'name'>) => runbookTag(rb.name);

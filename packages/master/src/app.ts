@@ -2851,6 +2851,25 @@ export async function buildApp({
           repos: db.repos,
           now,
           ...(bus ? { events: bus } : {}),
+          // Triggered runbooks ask first like scheduled ones (task VM-31): a non-blocking question Run / Skip.
+          ask: (projectId, input, actor) =>
+            inbox.create(
+              {
+                type: 'question',
+                project_id: projectId,
+                title: input.title,
+                context: input.context,
+                options: input.options,
+                blocking: false,
+                urgency: 'normal',
+              },
+              null,
+              { kind: 'owner', actor },
+            ),
+          note: (itemId, text, actor) => {
+            const item = db.repos.inbox.get(itemId);
+            if (item) inbox.message(item, text, actor);
+          },
           ...(runService
             ? {
                 startChat: (project: Project, body: { text: string; node?: string }, actor: string) =>
@@ -2860,6 +2879,26 @@ export async function buildApp({
         });
         runbooksRef = runbooks;
         registerRunbookRoutes(api, { repos: db.repos }, runbooks);
+        // Runbook trigger "device came online" (task VM-31) and the answers to its questions.
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            // device.* are activity rows on the bus (no WS type of their own): the row is the envelope's data.
+            const row = event.type === 'activity' ? (event.data as unknown as ActivityEvent) : null;
+            const deviceId = (row?.data as { device_id?: unknown } | undefined)?.device_id;
+            if (row?.type === 'device.connected' && typeof deviceId === 'string') {
+              void runbooks.onDeviceConnected(deviceId).catch((err: unknown) => {
+                app.log.warn({ err }, 'runbook device trigger failed');
+              });
+            } else if (row?.type === 'device.disconnected' && typeof deviceId === 'string') {
+              runbooks.onDeviceDisconnected(deviceId);
+            } else if (event.type === 'inbox.answered') {
+              void runbooks.onInboxAnswered(event.data as unknown as InboxItem).catch((err: unknown) => {
+                app.log.warn({ err }, 'runbook answer failed');
+              });
+            }
+          });
+          app.addHook('onClose', async () => void off());
+        }
         // Schedules (task 104): cron-like recurring actions through the same services, ticked every 30 s.
         const schedules = new ScheduleService({
           repos: db.repos,

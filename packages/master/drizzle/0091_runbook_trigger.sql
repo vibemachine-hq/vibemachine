@@ -1,0 +1,1 @@
+ALTER TABLE `runbooks` ADD `trigger` text;

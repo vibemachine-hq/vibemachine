@@ -59,6 +59,14 @@ r.runbooks.create({
   policy: 'auto',
   created_by: `controller:${tv.id}`,
 });
+// Task VM-31: asks to run whenever the TV comes online.
+r.runbooks.create({
+  project_id: tv.id,
+  name: 'Check ads after reconnect',
+  prompt: 'List the installed packages over adb and say which ad apps came back.',
+  trigger: { kind: 'device_online', device: 'TCL TV' },
+  created_by: 'owner',
+});
 r.schedules.create({
   project_id: tv.id,
   name: 'Monthly debloat',

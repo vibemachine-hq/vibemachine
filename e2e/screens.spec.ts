@@ -7386,6 +7386,9 @@ test('workshop Chat tab: DESIGN tabs, a composer, the right column with runbooks
     const firmware = side.getByRole('listitem', { name: 'Runbook Firmware check' });
     await expect(firmware).toContainText('on demand');
     await expect(firmware.getByRole('radiogroup')).toHaveCount(0);
+    const reconnect = side.getByRole('listitem', { name: 'Runbook Check ads after reconnect' });
+    await expect(reconnect).toContainText('when TCL TV comes online');
+    await expect(reconnect.getByRole('radiogroup')).toBeVisible();
     const repo = side.getByRole('listitem', { name: 'Repo uad' });
     await expect(repo).toContainText('tools/uad');
     await expect(repo).toContainText('github.com/0x192/universal-android-debloater');
@@ -7468,6 +7471,25 @@ test('workshop runbooks: cards size to content, the policy switch only with a sc
     await expect(firmware.getByRole('radiogroup')).toHaveCount(0);
     await expect(firmware).not.toContainText('When scheduled');
     await expect(debloat).toContainText('When scheduled');
+    // A device trigger (VM-31): shown on the card, and its runs follow the ask | auto switch.
+    const reconnect = page.getByRole('article', { name: 'Runbook Check ads after reconnect' });
+    await expect(reconnect).toContainText('when TCL TV comes online');
+    await expect(reconnect).toContainText('When triggered');
+    await expect(reconnect.getByRole('radiogroup')).toBeVisible();
+    if (theme === 'light') {
+      await reconnect.getByRole('button', { name: 'Edit Check ads after reconnect' }).click();
+      const dialog = page.getByRole('dialog');
+      const device = dialog.getByRole('textbox', { name: /Run when this device comes online/ });
+      await expect(device).toHaveValue('TCL TV');
+      // A required input with a trigger: nobody could give its value.
+      await dialog.getByRole('button', { name: 'Input' }).click();
+      await dialog.getByRole('textbox', { name: 'Input 1 name' }).fill('ip');
+      await expect(dialog).toContainText('A device trigger needs a default for every input (ip).');
+      await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await settle(page);
+      await check(page, w, info, 'workshop-runbook-trigger-dialog');
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+    }
     // Side by side on desktop: the short card keeps its own height.
     const [a, b] = [await debloat.boundingBox(), await firmware.boundingBox()];
     if (info.project.name === 'desktop') expect(b!.height).toBeLessThan(a!.height - 20);
