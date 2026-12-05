@@ -1713,6 +1713,13 @@ export const NodeRunExitMessage = z.object({
   peak_memory_mb: z.number().nonnegative().nullable().optional(),
   /** The memory limit the run had (MB). */
   limit_mb: z.number().positive().nullable().optional(),
+  /**
+   * Processes/threads (task VM-758): the run's peak (cgroup `pids.peak`, else the highest sample; null = not
+   * measured), its pids limit and how often the limit refused a new process or thread. Absent from older nodes.
+   */
+  pids_peak: z.int().nonnegative().nullable().optional(),
+  pids_limit: z.int().positive().nullable().optional(),
+  pids_refused: z.int().nonnegative().optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

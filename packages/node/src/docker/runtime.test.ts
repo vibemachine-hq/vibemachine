@@ -5,7 +5,15 @@ import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DockerApiError, FrameDecoder, tarFiles } from './engine.js';
-import { DockerRuntime, MEMORY_HIGH_LABEL, OOM_MARKER, runContainerName, secretsLine } from './runtime.js';
+import {
+  DockerRuntime,
+  MEMORY_HIGH_LABEL,
+  OOM_MARKER,
+  PIDS_MARKER,
+  runContainerName,
+  secretsLine,
+  splitStderrTail,
+} from './runtime.js';
 import { OOM_CHILD_NOTE, type RuntimeSpec } from '@vibem/shared';
 import { outcomeOf } from '../runs.js';
 
@@ -492,6 +500,63 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
     expect((await exit(0, true)).oom).toBeUndefined();
     expect((await exit(137, false)).oom).toBeUndefined();
     expect(OOM_MARKER).toBe('vibem: oom-kill: ');
+  });
+
+  it("parses the entrypoint's pids marker and keeps the command's stderr without the markers (VM-758)", () => {
+    expect(
+      splitStderrTail(
+        'partial\nnode: Assertion failed\nvibem: oom-kill: 1 process(es) killed\nAborted\n' +
+          'vibem: pids: peak=1024 limit=1024 refused=3\n',
+      ),
+    ).toEqual({
+      pids: { peak: 1024, limit: 1024, refused: 3 },
+      rest: 'partial\nnode: Assertion failed\nAborted',
+    });
+    // No pids.peak on older kernels, no limit: null; no marker at all: no pids.
+    expect(splitStderrTail('vibem: pids: peak=- limit=max refused=0\n')).toEqual({
+      pids: { peak: null, limit: null, refused: 0 },
+      rest: '',
+    });
+    expect(splitStderrTail('just stderr\r\n')).toEqual({ rest: 'just stderr' });
+    expect(PIDS_MARKER).toBe('vibem: pids: ');
+  });
+
+  it('the exit carries the pids report and the stderr tail (VM-758)', async () => {
+    const engine = {
+      json: (method: string, path: string) => {
+        if (path.endsWith('/wait')) return Promise.resolve({ StatusCode: 134 });
+        if (method === 'GET' && path.endsWith('/json')) return Promise.resolve({ State: { OOMKilled: false } });
+        return Promise.resolve({});
+      },
+      events: () => Promise.resolve([]),
+    };
+    const exit = await (
+      new DockerRuntime({ engine: engine as never, oomRetryMs: [1] }) as unknown as {
+        handle(
+          id: string,
+          lines: unknown,
+          egress: undefined,
+          oomReported: () => boolean,
+          projectNet: undefined,
+          stderrTail: () => string,
+        ): { wait(): Promise<Record<string, unknown>> };
+      }
+    )
+      .handle(
+        'c1',
+        new PassThrough(),
+        undefined,
+        () => false,
+        undefined,
+        () => 'Aborted\nvibem: pids: peak=64 limit=64 refused=2\n',
+      )
+      .wait();
+    expect(exit).toEqual({
+      exitCode: 134,
+      killed: false,
+      pids: { peak: 64, limit: 64, refused: 2 },
+      stderrTail: 'Aborted',
+    });
   });
 
   it('queries past events only: until is not in the future, so the daemon answers at once (task 283)', async () => {

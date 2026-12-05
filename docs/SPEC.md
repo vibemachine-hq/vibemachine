@@ -978,6 +978,16 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   per mode (p50/p95/max, OOM kills) and suggests a memory request (p50 × 1.25) and limit (p95 × 1.25), rounded up to
   128 MB, from 5 measured runs on; project Settings › General shows it with an Apply button (a project config patch),
   `vibem run memory` prints it with the `vibem config set` lines, and `vibem run stats` groups carry `peak_memory`.
+- **Pids per run** (task VM-758): the cgroup pids controller counts threads too, and at `resources.limits.pids` a new
+  process or thread fails — Node aborts (exit 134, `Assertion failed: (0) == (uv_thread_create(...))`, confirmed in
+  Docker). After the command the run image's entrypoint prints `vibem: pids: peak=<pids.peak|-> limit=<pids.max>
+  refused=<pids.events max>` on stderr; the runtime parses it (else the run stats sample `pids_stats.current` for a
+  peak) and `run.exit` reports `pids_peak`, `pids_limit`, `pids_refused`, stored in `run.resources_used`. A failed run
+  whose limit refused a process or thread gets the reason `pids limit hit: the run reached its limit of N
+  processes/threads (K refused) — raise resources.limits.pids; …`. A run that died on a signal it was not sent gets
+  the signal's name and the command's last stderr lines (runtime keeps ~2 KB) in its reason (`exit code 134 (SIGABRT);
+  last stderr: …`). `vibem run show` has a `pids` line, `vibem run stats` groups `peak_pids {runs, p95, max,
+  limit_hit}`. Host runs report no pids (no entrypoint).
 
 #### 4.7.2 Node mounts and env (task VM-135, owner 2026-11-29)
 Per node, host paths and env vars passed into runs automatically. Node fields `mounts[]` and `env[]` (`GET /nodes/:id`).

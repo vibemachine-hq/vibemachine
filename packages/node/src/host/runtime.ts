@@ -37,7 +37,7 @@ import {
   type RuntimeInstance,
   type RuntimeSpec,
 } from '@vibem/shared';
-import { OOM_MARKER } from '../docker/runtime.js';
+import { OOM_MARKER, splitStderrTail } from '../docker/runtime.js';
 
 /** Unit name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const hostUnitName = (runId: string) => `vibem-run-${runId.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
@@ -444,7 +444,7 @@ export class HostRuntime implements Runtime {
     };
     child.stdout?.on('data', (d: Buffer) => lines.write(d));
     child.stderr?.on('data', (d: Buffer) => {
-      stderrTail = (stderrTail + d.toString('latin1')).slice(-512);
+      stderrTail = (stderrTail + d.toString('latin1')).slice(-4096);
       lines.write(d);
     });
     child.stdout?.on('end', closeOne);
@@ -517,11 +517,14 @@ export class HostRuntime implements Runtime {
         }
       }
       const oom = show.Result === 'oom-kill' || (exitCode !== 0 && stderrTail.includes(OOM_MARKER));
+      // The command's last stderr lines for a crash's reason (VM-758); the run image's markers dropped.
+      const { rest } = splitStderrTail(stderrTail);
       return {
         exitCode,
         killed: killedByUs,
         ...(sig ? { signal: sig } : {}),
         ...(oom ? { oom: true } : {}),
+        ...(rest ? { stderrTail: rest } : {}),
       };
     })();
 

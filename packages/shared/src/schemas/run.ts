@@ -223,6 +223,13 @@ export const RunResourcesUsed = named(
     peak_memory_mb: z.number().nonnegative().nullable(),
     limit_mb: z.number().positive().nullable(),
     oom: z.boolean(),
+    /**
+     * Processes/threads (task VM-758): peak (null = not measured), the pids limit, and how often the limit refused a
+     * new process or thread (> 0 = the run hit `resources.limits.pids`). Absent for runs before it.
+     */
+    pids_peak: z.int().nonnegative().nullable().optional(),
+    pids_limit: z.int().positive().nullable().optional(),
+    pids_refused: z.int().nonnegative().optional(),
   }),
 );
 export type RunResourcesUsed = z.infer<typeof RunResourcesUsed>;
@@ -645,6 +652,11 @@ export const RunGroup = named(
     timed: z.int(),
     /** Peak memory of the group's runs that measured it (`resources_used`, task VM-442); null when none did. */
     peak_memory: PeakMemoryStats.nullable().optional(),
+    /**
+     * Peak processes/threads of the group's runs that measured it (task VM-758) and how many of them hit their pids
+     * limit; null when none did.
+     */
+    peak_pids: z.object({ runs: z.int(), p95: z.int(), max: z.int(), limit_hit: z.int() }).nullable().optional(),
     /**
      * Ended test runs of the group and the tasks they verified or rejected (task VM-511); mean per test run =
      * tasks / runs. Absent when the group has no ended test run.

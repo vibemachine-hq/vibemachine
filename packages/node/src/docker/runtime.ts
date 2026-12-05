@@ -588,18 +588,20 @@ export class DockerRuntime implements Runtime {
       const withStdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
       const stream = await this.engine.attach(id, withStdin);
       const lines = new PassThrough({ highWaterMark: OUTPUT_HIGH_WATER });
-      // The run image's entrypoint reports OOM kills itself (task 368); keep a short stderr tail to spot its marker.
+      // The run image's entrypoint reports OOM kills (task 368) and pids (VM-758) on stderr; the tail keeps its markers
+      // and the command's last stderr lines for a crash's reason.
       let stderrTail = '';
       // Backpressure (task VM-592): output nobody has read yet piled up in the agent's memory. While a reader consumes
       // it (handle.output()), the container's stream pauses when the buffer is full; unread output keeps flowing.
       const decoder = new FrameDecoder((s, payload) => {
-        if (s === 'stderr') stderrTail = (stderrTail + payload.toString('latin1')).slice(-512);
+        if (s === 'stderr') stderrTail = (stderrTail + payload.toString('latin1')).slice(-STDERR_TAIL_CHARS);
         if (!lines.write(payload) && lines.listenerCount('data') + lines.listenerCount('readable') > 0) {
           stream.pause();
         }
       });
       lines.on('drain', () => stream.resume());
       const oomReported = () => stderrTail.includes(OOM_MARKER);
+      const tail = () => stderrTail;
       stream.on('data', (c: Buffer) => decoder.push(c));
       stream.on('end', () => lines.end());
       stream.on('close', () => lines.end());
@@ -611,7 +613,14 @@ export class DockerRuntime implements Runtime {
       if (spec.stdinOpen) {
         if (spec.stdin) stream.write(spec.stdin);
       } else if (withStdin) stream.end(spec.stdin ?? '');
-      const handle = this.handle(id, lines, spec.egress ? spec.runId : undefined, oomReported, this.projectNetOf(spec));
+      const handle = this.handle(
+        id,
+        lines,
+        spec.egress ? spec.runId : undefined,
+        oomReported,
+        this.projectNetOf(spec),
+        tail,
+      );
       if (!spec.stdinOpen) return handle;
       let open = true;
       return {
@@ -639,6 +648,7 @@ export class DockerRuntime implements Runtime {
     egressRunId?: string,
     oomReported: () => boolean = () => false,
     projectNet?: string,
+    stderrTail: () => string = () => '',
   ): RuntimeHandle {
     let killedByUs = false;
     let signal: string | undefined;
@@ -664,11 +674,15 @@ export class DockerRuntime implements Runtime {
           if ((oom = reported() || (await this.oomEvent(id, startedAt)))) break;
         }
       }
+      // Pids of the run (VM-758) from the entrypoint's marker; the rest of the tail is the command's stderr.
+      const { pids, rest } = splitStderrTail(stderrTail());
       const exit: RuntimeExit = {
         exitCode: res.StatusCode,
         killed: killedByUs,
         ...(signal ? { signal } : {}),
         ...(oom ? { oom: true } : {}),
+        ...(pids ? { pids } : {}),
+        ...(rest ? { stderrTail: rest } : {}),
       };
       await this.engine.json('DELETE', `/containers/${id}?force=1`).catch(() => undefined);
       if (egressRunId) await this.removeEgress(egressRunId);
@@ -765,6 +779,39 @@ function ignoreNotFound(err: unknown): void {
 
 /** Printed on stderr by the run image's entrypoint when the cgroup OOM killer killed a process (task 368). */
 export const OOM_MARKER = 'vibem: oom-kill: ';
+
+/** Printed on stderr by the run image's entrypoint after the command (VM-758): `peak=<n|-> limit=<n|max> refused=<n>`. */
+export const PIDS_MARKER = 'vibem: pids: ';
+
+/** How much of a run container's stderr the runtime keeps (markers and a crash's last lines; VM-758). */
+const STDERR_TAIL_CHARS = 4096;
+
+/**
+ * Splits a stderr tail (VM-758): the entrypoint's pids marker (the last one) parsed, and the command's own stderr —
+ * marker lines dropped, the last ~2 KB, trimmed; empty = nothing.
+ */
+export function splitStderrTail(tail: string): { pids?: NonNullable<RuntimeExit['pids']>; rest: string } {
+  let pids: NonNullable<RuntimeExit['pids']> | undefined;
+  const keep: string[] = [];
+  for (const raw of tail.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    const at = line.indexOf(PIDS_MARKER);
+    if (at >= 0) {
+      const m = /peak=(\d+|-) limit=(\d+|max) refused=(\d+)/.exec(line.slice(at));
+      if (m) {
+        pids = {
+          peak: m[1] === '-' ? null : Number(m[1]),
+          limit: m[2] === 'max' ? null : Number(m[2]),
+          refused: Number(m[3]),
+        };
+      }
+      continue;
+    }
+    if (line.includes(OOM_MARKER)) continue;
+    keep.push(line);
+  }
+  return { ...(pids ? { pids } : {}), rest: keep.join('\n').trim().slice(-2048) };
+}
 
 const hasSecrets = (spec: RuntimeSpec) => !!spec.secretEnv && Object.keys(spec.secretEnv).length > 0;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

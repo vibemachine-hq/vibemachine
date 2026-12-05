@@ -42,6 +42,7 @@ export const RUN_PEAK_STALE_MS = 6 * 60 * 60_000;
 
 export class RunPeaks {
   private readonly peaks = new Map<string, { mb: number; at: number }>();
+  private readonly pids = new Map<string, { n: number; at: number }>();
   private readonly now: () => number;
 
   constructor(opts: { now?: () => number } = {}) {
@@ -69,6 +70,22 @@ export class RunPeaks {
     return peak;
   }
 
+  /** Records a sampled process/thread count (VM-758); the highest is kept like the memory peak. */
+  observePids(runId: string, n: number | null | undefined): void {
+    if (n === null || n === undefined || !Number.isFinite(n)) return;
+    const at = this.now();
+    this.prune(at);
+    const was = this.pids.get(runId);
+    this.pids.set(runId, { n: was === undefined || n > was.n ? n : was.n, at });
+  }
+
+  /** The highest sampled process/thread count of the run, forgotten afterwards (its exit); null = none. */
+  takePids(runId: string): number | null {
+    const n = this.pids.get(runId)?.n ?? null;
+    this.pids.delete(runId);
+    return n;
+  }
+
   /** Runs with a recorded peak (tests). */
   get size(): number {
     return this.peaks.size;
@@ -80,6 +97,7 @@ export class RunPeaks {
    */
   private prune(now: number): void {
     for (const [id, p] of this.peaks) if (now - p.at > RUN_PEAK_STALE_MS) this.peaks.delete(id);
+    for (const [id, p] of this.pids) if (now - p.at > RUN_PEAK_STALE_MS) this.pids.delete(id);
   }
 }
 

@@ -48,6 +48,18 @@ oom_kills() {
   while read -r k v; do [ "$k" = oom_kill ] && { echo "$v"; return; }; done <"$events"
   echo 0
 }
+# Pids report (task VM-758): the cgroup pids controller counts threads too; at its limit a new process or thread fails
+# (Node aborts with exit 134). After the command: the high-water mark, the limit and how often it refused one, as one
+# marker line the node parses (peak `-` where the kernel has no pids.peak, limit `max` = none).
+pids_report() {
+  [ -r /sys/fs/cgroup/pids.events ] || return 0
+  refused=0
+  while read -r k v; do [ "$k" = max ] && refused=$v; done </sys/fs/cgroup/pids.events
+  peak=-
+  [ -r /sys/fs/cgroup/pids.peak ] && peak=$(cat /sys/fs/cgroup/pids.peak)
+  limit=$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo max)
+  echo "vibem: pids: peak=$peak limit=$limit refused=$refused" >&2
+}
 if [ -r "$events" ]; then
   oom_before=$(oom_kills)
   trap : INT TERM HUP
@@ -57,6 +69,7 @@ if [ -r "$events" ]; then
   if [ "$oom_after" -gt "$oom_before" ]; then
     echo "vibem: oom-kill: $((oom_after - oom_before)) process(es) killed by the OOM killer (container memory limit)" >&2
   fi
+  pids_report
   exit "$status"
 fi
 exec "$@"

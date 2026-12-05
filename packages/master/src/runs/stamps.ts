@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import type { McpServer, Run, RunGroup, RunGroupField, RunMcpStamp, RunStats } from '@vibem/shared';
 import { ENDED_RUN_STATUSES } from './service.js';
-import { peakMemory } from './memory-stats.js';
+import { peakMemory, peakPids } from './memory-stats.js';
 
 /** JSON with object keys sorted at every level (arrays keep their order). */
 export function canonicalJson(value: unknown): string {
@@ -122,7 +122,10 @@ export function groupRuns(
     }
   }
   // Peak memory per group (task VM-442).
-  for (const [id, g] of groups) g.peak_memory = peakMemory(members.get(id)!);
+  for (const [id, g] of groups) {
+    g.peak_memory = peakMemory(members.get(id)!);
+    g.peak_pids = peakPids(members.get(id)!);
+  }
   const sorted = [...groups.values()].sort(
     (a, b) => b.runs - a.runs || JSON.stringify(a.key).localeCompare(JSON.stringify(b.key)),
   );

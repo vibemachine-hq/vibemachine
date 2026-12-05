@@ -416,11 +416,22 @@ describe('NodeRunDispatcher', () => {
       reason: 'agent finished',
       peak_memory_mb: 3900.5,
       limit_mb: 4096,
+      // Pids (VM-758): stored with the memory.
+      pids_peak: 912,
+      pids_limit: 4096,
+      pids_refused: 0,
     });
     expect(mdb.repos.runs.get(run.id)).toMatchObject({
       status: 'succeeded',
       reason: 'agent finished',
-      resources_used: { peak_memory_mb: 3900.5, limit_mb: 4096, oom: false },
+      resources_used: {
+        peak_memory_mb: 3900.5,
+        limit_mb: 4096,
+        oom: false,
+        pids_peak: 912,
+        pids_limit: 4096,
+        pids_refused: 0,
+      },
     });
     expect(tokens.resolve(env.VIBEM_TOKEN)).toBeUndefined();
     // A late duplicate exit changes nothing.

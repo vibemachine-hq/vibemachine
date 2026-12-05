@@ -2125,6 +2125,8 @@ export class RunExecutor {
     let contextSections: WorktreeContextSection[] | undefined;
     let browser: BrowserAttachment | null | undefined;
     let exited = false;
+    /** Pids the run image's entrypoint reported (VM-758), summed over the session's containers (steer resumes). */
+    let endedPids: RuntimeExit['pids'] | undefined;
     let nodeMounts: RuntimeMount[] = [];
     try {
       // A resumed interactive run (task 360): its transcript continues after what the master stores.
@@ -2630,6 +2632,16 @@ export class RunExecutor {
         }
         ended = await handle.wait();
         exited = true;
+        if (ended.pids) {
+          const p = ended.pids;
+          endedPids = endedPids
+            ? {
+                peak: p.peak === null ? endedPids.peak : Math.max(p.peak, endedPids.peak ?? 0),
+                limit: p.limit ?? endedPids.limit,
+                refused: endedPids.refused + p.refused,
+              }
+            : p;
+        }
         entry.exited = true;
         // A push on demand still importing holds the mirror lock; post-run git queues behind it.
         await entry.frozen;
@@ -2803,6 +2815,12 @@ export class RunExecutor {
       // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
       const limitMb = run.resources.mem_limit_mb ?? null;
       const peak = exitPeak(this.opts.runPeaks?.take(run.id) ?? null, limitMb, exit.oom);
+      // Processes/threads (VM-758): the entrypoint's cgroup report, else the highest sample of the run stats.
+      const sampledPids = this.opts.runPeaks?.takePids(run.id) ?? null;
+      const pidsPeak =
+        endedPids?.peak !== null && endedPids?.peak !== undefined
+          ? Math.max(endedPids.peak, sampledPids ?? 0)
+          : sampledPids;
       channel.reportRun({
         type: 'run.exit',
         run_id: run.id,
@@ -2811,6 +2829,9 @@ export class RunExecutor {
         ...git,
         peak_memory_mb: peak,
         limit_mb: limitMb,
+        pids_peak: pidsPeak,
+        pids_limit: endedPids?.limit ?? run.resources.pids ?? null,
+        ...(endedPids ? { pids_refused: endedPids.refused } : {}),
       });
     }
   }
@@ -3221,9 +3242,36 @@ function tallyEvent(t: Tally, ev: AgentEvent): void {
   }
 }
 
+const SIGNAL_NAMES: Record<number, string> = {
+  1: 'SIGHUP',
+  2: 'SIGINT',
+  3: 'SIGQUIT',
+  4: 'SIGILL',
+  5: 'SIGTRAP',
+  6: 'SIGABRT',
+  7: 'SIGBUS',
+  8: 'SIGFPE',
+  9: 'SIGKILL',
+  11: 'SIGSEGV',
+  13: 'SIGPIPE',
+  15: 'SIGTERM',
+};
+
+/** The last few lines of a crash's stderr for its reason (VM-758): at most 5 lines, 600 chars, `⏎`-joined. */
+export function stderrForReason(tail: string | undefined): string {
+  if (!tail) return '';
+  const lines = tail
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(-5);
+  const text = lines.join(' ⏎ ');
+  return text.length > 600 ? `…${text.slice(-599)}` : text;
+}
+
 /** The run's outcome from the container exit and what the adapter saw. */
 export function outcomeOf(
-  exit: { exitCode: number | null; killed: boolean; oom?: boolean },
+  exit: Pick<RuntimeExit, 'exitCode' | 'killed' | 'oom' | 'pids' | 'stderrTail'>,
   t: Tally,
   stopReason: string | undefined,
 ): Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> {
@@ -3237,8 +3285,30 @@ export function outcomeOf(
     return { ...base, outcome: 'succeeded', reason: exit.oom ? OOM_CHILD_NOTE : 'agent finished' };
   }
   if (exit.oom) return { ...base, outcome: 'failed', reason: 'oom: the run exceeded its memory limit' };
-  const why = t.error ?? (t.result === false ? 'the agent reported a failed result' : `exit code ${exit.exitCode}`);
-  return { ...base, outcome: 'failed', reason: `${t.auth ? 'login failed: ' : ''}${why}`.slice(0, 2000) };
+  // Died on a signal the node did not send (VM-758): its name and the command's last stderr lines.
+  const crashed = exit.exitCode !== null && exit.exitCode > 128 && !exit.killed;
+  const signal = crashed ? SIGNAL_NAMES[exit.exitCode! - 128] : undefined;
+  const why =
+    t.error ??
+    (t.result === false
+      ? 'the agent reported a failed result'
+      : `exit code ${exit.exitCode}${signal ? ` (${signal})` : ''}`);
+  // The pids limit refused a process or thread (VM-758): Node and other runtimes abort when they cannot start a
+  // thread, so the limit is the likely cause, named with its config key.
+  const pids = exit.pids && exit.pids.refused > 0 ? exit.pids : undefined;
+  const pidsWhy = pids
+    ? `pids limit hit: the run reached its limit of ${pids.limit ?? '?'} processes/threads ` +
+      `(${pids.refused} refused) — raise resources.limits.pids; `
+    : '';
+  const stderr = crashed ? stderrForReason(exit.stderrTail) : '';
+  return {
+    ...base,
+    outcome: 'failed',
+    reason: `${pidsWhy}${t.auth ? 'login failed: ' : ''}${why}${stderr ? `; last stderr: ${stderr}` : ''}`.slice(
+      0,
+      2000,
+    ),
+  };
 }
 
 /**

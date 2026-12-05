@@ -194,6 +194,19 @@ export function memoryUsed(r: Pick<Run, 'ended_at' | 'resources' | 'resources_us
   );
 }
 
+/** `peak 912 of 1024 (limit hit: 3 refused)` for an ended run that measured its processes/threads (VM-758). */
+export function pidsUsed(r: Pick<Run, 'ended_at' | 'resources' | 'resources_used'>): string | undefined {
+  if (!r.ended_at) return undefined;
+  const used = r.resources_used;
+  if (!used || (used.pids_peak === undefined && used.pids_refused === undefined)) return undefined;
+  const limit = used.pids_limit ?? r.resources?.limits.pids ?? null;
+  const refused = used.pids_refused ?? 0;
+  return (
+    `peak ${used.pids_peak ?? '—'}${limit === null ? '' : ` of ${limit}`}` +
+    (refused > 0 ? ` (limit hit: ${refused} refused — raise resources.limits.pids)` : '')
+  );
+}
+
 export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
   const c = m.container;
   const out = [
@@ -404,6 +417,7 @@ export const runCommands: Command[] = [
           'tokens out',
           'cost $',
           'peak MB p50/p95/max',
+          'pids p95/max hit',
           'tasks/test run',
         ),
         ...s.groups.map((g) =>
@@ -421,6 +435,8 @@ export const runCommands: Command[] = [
             g.peak_memory
               ? `${Math.round(g.peak_memory.p50_mb)}/${Math.round(g.peak_memory.p95_mb)}/${Math.round(g.peak_memory.max_mb)} (${g.peak_memory.runs})`
               : '-',
+            // Peak processes/threads and runs that hit their pids limit (VM-758).
+            g.peak_pids ? `${g.peak_pids.p95}/${g.peak_pids.max} ${g.peak_pids.limit_hit}` : '-',
             // Tasks verified or rejected per ended test run (task VM-511).
             g.test_tasks?.runs ? `${(g.test_tasks.tasks / g.test_tasks.runs).toFixed(1)} (${g.test_tasks.runs})` : '-',
           ),
@@ -538,6 +554,7 @@ export const runCommands: Command[] = [
           ['usage', usage],
           // Peak memory against the limit (task VM-441); `—` when the node did not measure it.
           ['memory', memoryUsed(r)],
+          ['pids', pidsUsed(r)],
           ['session', r.session_ref],
           // Version stamps (SPEC §17.7, task 156).
           [
