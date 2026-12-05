@@ -62,7 +62,10 @@ describe('vibem-mcp in sessions (task 350)', () => {
     // task tools, VM-271, ≈ 150), status/reason/source/attempts in update_task and bulk_tasks (VM-344, ≈ 175) and the
     // artifact removal tools list_task_attachments + delete_artifact (VM-344, ≈ 540), for_task_id and allow_tasks in
     // the task tools (VM-225, ≈ 110) and delete_prompt (VM-151: a project prompt override goes back to global, ≈ 90).
-    expect(lean).toBeLessThan(16_000);
+    // ≈ 16.07k with the memory id filter (VM-697: memory links open an entry of any age, ≈ 15) and the search offset
+    // (VM-699: Load more on the search screen, ≈ 50); both are real API features the controller may use, so the
+    // budget went 16k → 16.5k (VM-764) instead of hiding them from the MCP tools.
+    expect(lean).toBeLessThan(16_500);
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).
