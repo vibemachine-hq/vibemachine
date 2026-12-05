@@ -1,7 +1,21 @@
 // History & undo (task 381): flattened field diff and the version list summary.
-import type { HistoryEntry } from '@vibem/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { HistoryEntry, Project, Task } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { actorLabel, diffLines, diffValueText, flatten, versionSummary } from './HistoryPage.js';
+import { PROJECTS_KEY } from '../ui/projects.js';
+import { boardKey } from './board/model.js';
+import {
+  HistoryPage,
+  actorLabel,
+  diffLines,
+  diffValueText,
+  filterItems,
+  flatten,
+  pickItem,
+  versionSummary,
+} from './HistoryPage.js';
 
 const entry = (version: number, data: Record<string, unknown>, op: HistoryEntry['op'] = 'update') =>
   ({
@@ -67,5 +81,60 @@ describe('history diff values (VM-380)', () => {
     expect(diffValueText('3')).toBe('3');
     expect(diffValueText('["a\\nb"]')).toBe('["a\\nb"]');
     expect(diffValueText('"broken')).toBe('"broken');
+  });
+});
+
+describe('task picker over every task (VM-698)', () => {
+  const items = [
+    { id: 'SHO-1', label: 'SHO-1 Checkout: apply VAT per country' },
+    { id: 'SHO-300', label: 'SHO-300 Bulk task 297' },
+    { id: 'SHO-301', label: 'SHO-301 Квартира: лічильники' },
+  ];
+  it('picks the linked item, the first without a link, and never the first for an unknown link', () => {
+    expect(pickItem(items, 'SHO-300')).toEqual({ id: 'SHO-300', missing: false });
+    expect(pickItem([{ ...items[1]!, alt: '01TASKULID' }], '01TASKULID')).toEqual({ id: 'SHO-300', missing: false });
+    expect(pickItem(items, null)).toEqual({ id: 'SHO-1', missing: false });
+    expect(pickItem(items, 'SHO-999')).toEqual({ id: null, missing: true });
+    expect(pickItem([], null)).toEqual({ id: null, missing: false });
+  });
+  it('search matches every word of key and title, case-insensitively, and keeps the selected item', () => {
+    expect(filterItems(items, 'bulk 297', null).map((i) => i.id)).toEqual(['SHO-300']);
+    expect(filterItems(items, 'лічильники', null).map((i) => i.id)).toEqual(['SHO-301']);
+    expect(filterItems(items, 'sho-30', 'SHO-1').map((i) => i.id)).toEqual(['SHO-1', 'SHO-300', 'SHO-301']);
+    expect(filterItems(items, '  ', null)).toHaveLength(3);
+  });
+
+  // The audit's project: 422 tasks; the picker read the first 200 and fell back to SHO-1 for SHO-300.
+  const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
+  const tasks = Array.from({ length: 422 }, (_, i) => ({
+    id: `T${i}`,
+    key: `SHO-${422 - i}`,
+    title: `Bulk task ${421 - i}`,
+  }));
+  const render = (id: string) => {
+    const c = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    c.setQueryData(PROJECTS_KEY, [project]);
+    c.setQueryData(boardKey('P1'), tasks as unknown as Task[]);
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location={`/history?entity=task&project=shop&id=${id}`}>
+          <HistoryPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+  it('a link to a task past the first 200 opens that task; every task is an option, in key order', () => {
+    const html = render('SHO-300');
+    expect(html).toMatch(/<option value="SHO-300" selected="">SHO-300 Bulk task 299</);
+    expect(html).toContain('Loading the history');
+    expect(html.match(/<option value="SHO-/g)).toHaveLength(422);
+    expect(html.indexOf('value="SHO-2"')).toBeLessThan(html.indexOf('value="SHO-10"'));
+  });
+  it('an unknown task id says not found and offers no versions or Revert', () => {
+    const html = render('SHO-999');
+    expect(html).toContain('Task SHO-999 not found');
+    expect(html).toContain('SHO-999 (not found)');
+    expect(html).not.toContain('task · SHO-1 ');
+    expect(html).not.toContain('Revert');
   });
 });
