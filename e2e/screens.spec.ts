@@ -7950,6 +7950,24 @@ test('pins: pin from the header and the list menu, drag + keyboard reorder synce
       ['SH', 'Shop'],
     ]);
     await page.screenshot({ path: join(SHOTS, info.project.name, 'pins-rail.png') });
+    // The rail reorders by dragging too (VM-40): Shop to the top.
+    const railItems = page.locator('nav[aria-label="Main"] ul[aria-label="Pinned projects"] > li');
+    const railUrl = page.url();
+    const rf = (await railItems.nth(1).boundingBox())!;
+    const rt = (await railItems.nth(0).boundingBox())!;
+    const railSaved = page.waitForResponse(
+      (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
+    );
+    await page.mouse.move(rf.x + rf.width / 2, rf.y + rf.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rf.x + rf.width / 2, rf.y + rf.height / 2 - 10, { steps: 3 });
+    await page.mouse.move(rt.x + rt.width / 2, rt.y + 4, { steps: 8 });
+    await expect(page.getByTestId('pin-slot')).toBeVisible();
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'pins-rail-dragging.png') });
+    await page.mouse.up();
+    expect((await railSaved).ok()).toBe(true);
+    await expect.poll(() => rail.evaluateAll((els) => els.map((e) => e.getAttribute('title')))).toEqual(['Shop', LONG]);
+    expect(page.url(), 'a drag never opens the project').toBe(railUrl);
     await page.evaluate(() => localStorage.setItem('vm-rail', '0'));
   } finally {
     await setPins(page, before.pinned_projects);

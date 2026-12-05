@@ -4259,8 +4259,10 @@ same. Today one preference exists: **pinned projects**.
   this browser first (as of the page load: navigating never reorders the sidebar, VM-47), then those with a live run,
   then by priority, capped to what fits, plus "All projects (N)". Every row pins/unpins from its own button (hover,
   keyboard focus, always on touch) or the context menu (right-click, touch long press). The
-  collapsed rail shows the pinned projects as initials with the name as tooltip. Phones: pinned projects come first
-  in the Projects list (it has no sidebar).
+  collapsed rail shows the pinned projects as initials with the name as tooltip; they reorder there too by dragging with
+  a mouse or pen or Alt+↑/↓ (task VM-40; on touch a long press opens the menu with Unpin and Move up/down, the rail has
+  no pin button). CLI: `vibem project pins`, `vibem project pin <project> [--at <n>]` (a pinned project moves),
+  `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Where built images live: project run images, environment-deploy images and the node image `vibemachine` per

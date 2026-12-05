@@ -5,7 +5,8 @@
  * ones with a live run, then by priority — capped to what fits, with "All projects (N)". Every row: status dot, name,
  * open-inbox badge, the live run's mode, and a pin/unpin button (on hover/focus; always shown on touch screens). Right-click,
  * a long press on touch (unpinned rows; pinned rows drag) or Shift+F10 / the context-menu key opens Pin/Unpin, Move
- * up/down, Board and Settings. The collapsed rail shows the pinned projects as initials with tooltips. The recent order
+ * up/down, Board and Settings. The collapsed rail shows the pinned projects as initials with tooltips and reorders them
+ * by dragging too (task VM-40). The recent order
  * is read once per page load (task VM-47): opening projects from the sidebar never moves its rows.
  */
 import { useQuery } from '@tanstack/react-query';
@@ -307,58 +308,107 @@ export function SidebarProjects({
     />
   ) : null;
 
+  // While a pinned project is dragged: where it would land (the board's drag hook; rail and full sidebar alike).
+  const dragging = dnd.drag?.item ?? null;
+  const from = dragging ? pinned.findIndex((p) => p.id === dragging.id) : -1;
+  const slot = dragging ? (dnd.drag?.hit?.zone === 'pinned' ? dnd.drag.hit.index : from) : -1;
+  const shownPinned = dragging ? pinned.filter((p) => p.id !== dragging.id) : pinned;
+  /** Alt+↑/↓ moves a pinned project (rail and full sidebar). */
+  const altMove = (p: SidebarProject, index: number, e: KeyboardEvent<HTMLElement>) => {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    const to = index + (e.key === 'ArrowUp' ? -1 : 1);
+    if (to < 0 || to >= pinned.length) return;
+    refocus.current = p.id;
+    pins.move(p.id, to);
+  };
+
   if (rail) {
     if (pinned.length === 0) return null;
+    // The collapsed rail drags too (task VM-40) with a mouse or pen; on touch a long press keeps opening the menu (Unpin,
+    // Move up/down), as do right-click, Shift+F10 and the context-menu key.
+    const railSlot = (
+      <li
+        key="slot"
+        data-testid="pin-slot"
+        aria-hidden="true"
+        className="size-10 rounded-md border border-dashed border-ac/60 bg-ac/10"
+      />
+    );
     return (
       <>
         <li className="mx-auto my-2 h-px w-6 bg-bd" aria-hidden="true" />
-        {pinned.map((p) => {
-          const active = isActive(p.slug);
-          const n = counts[p.id];
-          return (
-            <li key={p.id}>
-              <Link
-                to={`${projectHref(p.slug)}/board`}
-                className={`${navClass(active, true)} text-[12px] font-semibold [-webkit-touch-callout:none]`}
-                aria-current={active ? 'page' : undefined}
-                aria-label={`${p.name} (pinned, ${p.dot === 'green' ? `${p.meta} run active` : p.meta})`}
-                title={p.name}
-                data-pinned-rail={p.slug}
-                onContextMenu={onContext(p)}
-                {...longPress.bind(p)}
-                onClick={(e) => {
-                  if (longPress.consumeClick()) e.preventDefault();
-                }}
-                onKeyDown={(e) => keyMenu(p, e)}
-              >
-                {active && (
-                  <span className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded bg-ac" aria-hidden="true" />
-                )}
-                <span aria-hidden="true">{initials(p.name)}</span>
-                <span
-                  className="absolute right-1 bottom-1 size-1.5 rounded-full"
-                  style={{ background: `var(--${p.dot})` }}
-                  aria-hidden="true"
-                />
-                {n ? (
-                  <span className="absolute -top-0.5 -right-0.5">
-                    <Badge n={n} small />
-                  </span>
-                ) : null}
-              </Link>
-            </li>
-          );
-        })}
+        <li>
+          <ul ref={zone} data-drop-zone="pinned" aria-label="Pinned projects" className="flex flex-col gap-0.5">
+            {shownPinned.flatMap((p, i) => {
+              const active = isActive(p.slug);
+              const n = counts[p.id];
+              const index = pinned.indexOf(p);
+              const el = (
+                <li key={p.id}>
+                  <Link
+                    to={`${projectHref(p.slug)}/board`}
+                    className={`${navClass(active, true)} touch-manipulation text-[12px] font-semibold [-webkit-touch-callout:none]`}
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={`${p.name} (pinned, ${p.dot === 'green' ? `${p.meta} run active` : p.meta})`}
+                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                    title={p.name}
+                    draggable={false}
+                    data-pinned-rail={p.slug}
+                    data-drag-item={p.id}
+                    onContextMenu={onContext(p)}
+                    {...longPress.bind(p)}
+                    onPointerDown={(e) => {
+                      // Touch keeps the long-press menu (Unpin, Move up/down): the rail has no pin button.
+                      if (e.pointerType === 'touch') longPress.bind(p).onPointerDown(e);
+                      else dnd.bind(p, p.id).onPointerDown(e);
+                    }}
+                    onClick={(e) => {
+                      if (dnd.consumeClick() || longPress.consumeClick()) e.preventDefault();
+                    }}
+                    onKeyDown={(e) => {
+                      if (keyMenu(p, e)) return;
+                      altMove(p, index, e);
+                    }}
+                  >
+                    {active && (
+                      <span className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded bg-ac" aria-hidden="true" />
+                    )}
+                    <span aria-hidden="true">{initials(p.name)}</span>
+                    <span
+                      className="absolute right-1 bottom-1 size-1.5 rounded-full"
+                      style={{ background: `var(--${p.dot})` }}
+                      aria-hidden="true"
+                    />
+                    {n ? (
+                      <span className="absolute -top-0.5 -right-0.5">
+                        <Badge n={n} small />
+                      </span>
+                    ) : null}
+                  </Link>
+                </li>
+              );
+              return i === slot ? [railSlot, el] : [el];
+            })}
+            {slot >= shownPinned.length ? railSlot : null}
+          </ul>
+        </li>
+        {dnd.drag ? (
+          <li aria-hidden="true" className="list-none">
+            <div
+              ref={dnd.previewRef}
+              className="pointer-events-none fixed top-0 left-0 z-50 flex size-10 items-center justify-center rounded-md bg-s1 text-[12px] font-semibold shadow-2xl ring-1 ring-ac/60 will-change-transform"
+            >
+              {initials(dnd.drag.item.name)}
+            </div>
+          </li>
+        ) : null}
         {menuEl}
       </>
     );
   }
 
   if (pinned.length === 0 && list.length === 0) return null;
-  const dragging = dnd.drag?.item ?? null;
-  const from = dragging ? pinned.findIndex((p) => p.id === dragging.id) : -1;
-  const slot = dragging ? (dnd.drag?.hit?.zone === 'pinned' ? dnd.drag.hit.index : from) : -1;
-  const shownPinned = dragging ? pinned.filter((p) => p.id !== dragging.id) : pinned;
 
   const row = (p: SidebarProject, opts: { pinned: boolean; index?: number }) => {
     const active = isActive(p.slug);
@@ -388,12 +438,7 @@ export function SidebarProjects({
               })}
           onKeyDown={(e) => {
             if (keyMenu(p, e)) return;
-            if (!opts.pinned || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-            e.preventDefault();
-            const to = (opts.index ?? 0) + (e.key === 'ArrowUp' ? -1 : 1);
-            if (to < 0 || to >= pinned.length) return;
-            refocus.current = p.id;
-            pins.move(p.id, to);
+            if (opts.pinned) altMove(p, opts.index ?? 0, e);
           }}
         >
           <span
