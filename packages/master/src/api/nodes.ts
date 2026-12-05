@@ -205,6 +205,8 @@ export function registerNodeRoutes(
     const full: Node = {
       ...node,
       runs_resources: withTaskKeys(nodeRunResources(node, active), active),
+      // The in-process node of a master+node master reports its memory as the master's (VM-600, VM-794).
+      role: node.last_heartbeat?.agent_memory?.with_master ? 'master+node' : 'node',
       // The build it runs (VM-533): version + the commit of its hello.
       build: live ? buildIdent({ version: node.vibem_version, commit: live.commit }) : null,
       // Live from the node's hello (VM-257): the master stores no deploy targets.

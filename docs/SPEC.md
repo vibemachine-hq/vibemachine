@@ -729,6 +729,9 @@ transcript_ref, session_ref (provider session id, for resume), context_tokens / 
 `id, name, arch, status (ready|cordoned|draining|unreachable), cordon_reason, labels {}, taints [], capacity {max_runs,
 min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
+*Role (task VM-794):* computed on read, not stored — `master+node` for the in-process node of a `VIBEM_ROLE=master+node`
+master (its heartbeat's `agent_memory.with_master`), `node` for every other node; the Nodes table shows it in a Role
+column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
 cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);

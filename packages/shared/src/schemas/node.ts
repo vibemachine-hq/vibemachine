@@ -611,6 +611,9 @@ export function nodeResourceProblems(
   return out;
 }
 
+export const NODE_ROLES = ['master+node', 'node'] as const;
+export type NodeRole = (typeof NODE_ROLES)[number];
+
 export const Node = named(
   'Node',
   z.object({
@@ -665,6 +668,12 @@ export const Node = named(
      * sent no commit (built from sources, older nodes); null while not connected. Computed on read.
      */
     build: z.string().nullable().optional(),
+    /**
+     * Role in the cluster (task VM-794): `master+node` = the in-process node of a `VIBEM_ROLE=master+node` master (its
+     * heartbeat's `agent_memory.with_master`), `node` = a node agent of its own. Computed on read; absent from older
+     * masters.
+     */
+    role: z.enum(NODE_ROLES).optional(),
     /** Auto-update state (task VM-438): computed on read; absent from older masters. */
     auto_update: NodeAutoUpdate.optional(),
     /** Manual update offer (task VM-448): computed on read; absent from older masters. */

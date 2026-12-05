@@ -203,11 +203,16 @@ describe('NodesPage (task 71)', () => {
   it('lists nodes as a table and phone cards', () => {
     const html = render('/nodes', (c) => {
       c.setQueryData(NODES_KEYS.list, [
-        node(),
+        node({ role: 'master+node' }),
         node({ id: '01N2', name: 'nuc', last_heartbeat: { at: iso(600_000) } }),
       ]);
     });
     expect(html).toContain('<table');
+    // Role column and the hardware line under the name (VM-794); an older master without `role` shows a dash.
+    expect(html).toContain('>Role</th>');
+    expect(html).toContain('>master+node</td>');
+    expect(html).toContain('arm64 · 4c · 8.0 GB');
+    expect(html).toContain('>—</td>');
     expect(html).toContain('href="/nodes/01N1"');
     expect(html).toContain('pi5');
     expect(html).toContain('master');

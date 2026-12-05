@@ -194,6 +194,27 @@ describe('PATCH /nodes/:id (task 131)', () => {
   });
 });
 
+describe('GET /nodes role (VM-794)', () => {
+  it('master+node for the in-process node (agent memory with the master), node otherwise and before a heartbeat', async () => {
+    const local = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const worker = db.repos.nodes.create({ name: 'nuc', arch: 'amd64' });
+    const fresh = db.repos.nodes.create({ name: 'new', arch: 'amd64' });
+    const memory = (with_master: boolean) => ({ rss_mb: 200, used_mb: 300, peak_mb: 400, limit_mb: 1024, with_master });
+    db.repos.nodes.recordHeartbeat(local.id, { at: new Date().toISOString(), ...PI, agent_memory: memory(true) });
+    db.repos.nodes.recordHeartbeat(worker.id, { at: new Date().toISOString(), ...PI, agent_memory: memory(false) });
+    const get = async (url: string) =>
+      (await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${owner}` } })).json() as never;
+    const list: { items: Node[] } = await get('/api/v1/nodes');
+    expect(Object.fromEntries(list.items.map((n) => [n.name, n.role]))).toEqual({
+      pi: 'master+node',
+      nuc: 'node',
+      new: 'node',
+    });
+    expect(((await get(`/api/v1/nodes/${local.id}`)) as Node).role).toBe('master+node');
+    expect(fresh.id).toBeTruthy();
+  });
+});
+
 describe('GET /nodes/:id runs_resources (task 277)', () => {
   it('sums the requests of active runs and shows live usage per run from the heartbeat', async () => {
     const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
