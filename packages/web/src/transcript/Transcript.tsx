@@ -693,10 +693,18 @@ function BlockRow({
         >
           <span>usage</span>
           <span className="break-all">{block.model}</span>
-          {/* One "·" between the number groups, like the status bar's session stats (VM-385). */}
-          {usageParts(block.usage).map((part, i) => (
-            <span key={i}>{i === 0 ? part : `· ${part}`}</span>
-          ))}
+          {/* One "·" between the number groups, like the status bar's session stats (VM-385). Each part carries its
+              "·" in a 2ch lead that the group shifts out of its clipped box, so a wrapped line never starts with a
+              separator (VM-719). */}
+          <span className="min-w-0 overflow-hidden">
+            <span data-testid="usage-parts" className="-ml-[2ch] flex flex-wrap">
+              {usageParts(block.usage).map((part, i) => (
+                <span key={i} className="relative pl-[2ch] before:absolute before:left-[0.5ch] before:content-['·']">
+                  {part}
+                </span>
+              ))}
+            </span>
+          </span>
         </p>
       );
     case 'result':

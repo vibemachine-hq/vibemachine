@@ -41,8 +41,12 @@ describe('transcript view (task 65)', () => {
       ),
     ).toBe('4 in · 73 out · 37k cache · 1.2k reasoning');
     const { items, facts } = claudeFixture();
-    const text = render(buildBlocks(items, facts)).replace(/<[^>]+>|<!-- -->/g, '');
-    expect(text).toMatch(/\d+ in · \d+ out · [\d.k]+ cache/);
+    const html = render(buildBlocks(items, facts));
+    // The "·" is each part's ::before in a lead the clipped group hides at line starts (VM-719): parts in order.
+    const parts = /data-testid="usage-parts"[^>]*>(.*?)<\/span><\/span><\/p>/.exec(html)![1]!;
+    expect(parts.match(/content-\[&#x27;·&#x27;\][^>]*>[^<]+/g)!.map((p) => p.split('>')[1])).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^\d+ in$/), expect.stringMatching(/^\d+ out$/)]),
+    );
   });
 
   it('expanded Claude tool row shows the result output', () => {

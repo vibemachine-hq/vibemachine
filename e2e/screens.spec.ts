@@ -1705,6 +1705,29 @@ test('slash menu: an unavailable command shows its reason as visible text, also 
   }
 });
 
+/**
+ * The transcript usage row (VM-385, VM-719): every part shows a "·" (its ::before) and the separator of each part that
+ * starts a line lies left of the clipped group, so no line starts with "·".
+ */
+async function expectUsageSeparators(usage: ReturnType<Page['locator']>): Promise<void> {
+  const parts = usage.getByTestId('usage-parts').locator('> span');
+  const rows = await parts.evaluateAll((els) => {
+    const box = els[0]!.parentElement!.parentElement!.getBoundingClientRect();
+    return els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return { dot: getComputedStyle(e, '::before').content, top: Math.round(r.top), left: r.left, clip: box.left };
+    });
+  });
+  expect(rows.length).toBeGreaterThan(2);
+  for (const [i, r] of rows.entries()) {
+    expect(r.dot).toBe('"·"');
+    const lineStart = i === 0 || r.top > rows[i - 1]!.top;
+    // A part that starts a line begins (with its 2ch lead) left of the clip box; the others inside it.
+    if (lineStart) expect(r.left).toBeLessThan(r.clip);
+    else expect(r.left).toBeGreaterThanOrEqual(r.clip - 1);
+  }
+}
+
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/controller`);
@@ -1721,7 +1744,9 @@ test('screen global controller: composer at the bottom with a short transcript (
     .toBeLessThan(info.project.name === 'phone' ? 160 : 90);
   // The per-turn usage line: "·" between every number group, like the status bar's stats (VM-385).
   const usage = page.getByTestId('usage-line').first();
-  await expect(usage).toHaveText(/usage\s*claude-haiku-5-5\s*\d+ in\s*· \d+ out\s*· [\d.]+k? cache\s*· \$[\d.]+/);
+  await expect(usage).toHaveText(/usage\s*claude-haiku-5-5\s*\d+ in\s*\d+ out\s*[\d.]+k? cache\s*\$[\d.]+/);
+  // Each part's "·" is its ::before (VM-719): visible between parts, clipped away at the start of every line.
+  await expectUsageSeparators(usage);
   mkdirSync(join(SHOTS, info.project.name), { recursive: true });
   await page.screenshot({ path: join(SHOTS, info.project.name, 'controller-global.png') });
   expect(w.problems, 'controller-global: errors').toEqual([]);
