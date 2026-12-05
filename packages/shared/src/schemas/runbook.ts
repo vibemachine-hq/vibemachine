@@ -26,6 +26,20 @@ export type RunbookInput = z.infer<typeof RunbookInput>;
 
 export const RUNBOOK_POLICIES = ['ask', 'auto'] as const;
 
+/**
+ * What starts a runbook on its own besides schedules (task VM-31): `device_online` fires when a device whose label,
+ * discovered name or `vendor:product[:serial]` equals `device` (case-insensitive) comes online on a node and the
+ * runbook's project may use it — through the runbook's ask/auto policy, at most once per online episode.
+ */
+export const RunbookTrigger = named(
+  'RunbookTrigger',
+  z.object({
+    kind: z.literal('device_online'),
+    device: z.string().trim().min(1).max(100),
+  }),
+);
+export type RunbookTrigger = z.infer<typeof RunbookTrigger>;
+
 export const Runbook = named(
   'Runbook',
   z.object({
@@ -39,8 +53,10 @@ export const Runbook = named(
     /** Tools and devices it needs (informational; devices are matched once device discovery exists). */
     requires: z.object({ tools: z.array(z.string().max(100)).max(20), devices: z.array(z.string().max(100)).max(20) }),
     expected_result: z.string().max(4000),
-    /** Scheduled runs (task 457): `ask` = an inbox item first (default), `auto` = run and report. */
+    /** Scheduled and triggered runs (tasks 457, VM-31): `ask` = an inbox item first (default), `auto` = run and report. */
     policy: z.enum(RUNBOOK_POLICIES),
+    /** Starts (or asks to start) it when a device comes online (task VM-31); null = none. */
+    trigger: RunbookTrigger.nullable(),
     created_by: z.string(),
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -70,6 +86,7 @@ export const RunbookCreate = named(
     requires: Requires,
     expected_result: z.string().max(4000).optional(),
     policy: z.enum(RUNBOOK_POLICIES).optional(),
+    trigger: RunbookTrigger.nullable().optional(),
   }),
 );
 export type RunbookCreate = z.infer<typeof RunbookCreate>;
@@ -83,6 +100,8 @@ export const RunbookPatch = named(
     requires: Requires,
     expected_result: z.string().max(4000).optional(),
     policy: z.enum(RUNBOOK_POLICIES).optional(),
+    /** null removes the trigger. */
+    trigger: RunbookTrigger.nullable().optional(),
   }),
 );
 export type RunbookPatch = z.infer<typeof RunbookPatch>;

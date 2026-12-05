@@ -121,6 +121,25 @@ export interface SchedulerOptions {
   stuck?: { raise(project: Project, reason: string, since: number): void; resolve(project: Project): void };
   /** Default 10 minutes. */
   stuckAfterMs?: number;
+  /**
+   * Side modes that cannot start (task VM-770): a side mode with ready work whose runs were refused for a reason the
+   * owner must fix for {@link stuckAfterMs} — `raise` once per episode; `resolve` when one of its runs starts or no
+   * ready task of it is left.
+   */
+  sideStuck?: {
+    raise(project: Project, mode: SideMode, reason: string, since: number): void;
+    resolve(project: Project, mode: SideMode, why: string): void;
+  };
+  /**
+   * Ready dev tasks of a stream (a lane's ULID, null = the main stream, undefined = the whole project) held back only by
+   * ready subtasks, with each subtask's mode (task VM-770, `TaskService.blockedParents`).
+   */
+  blockedParents?: (
+    project: Project,
+    lane?: string | null,
+  ) => { parent: string; subtasks: { key: string; mode: string }[] }[];
+  /** Why no node could run a mode at all, e.g. "no node allows design runs"; null when one could (task VM-770). */
+  modeNowhere?: (mode: string) => string | null;
 }
 
 export interface SchedulerPass {
@@ -153,6 +172,10 @@ export class Scheduler {
   private readonly stuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
   /** Per project with lanes: the last pass's refusal per stream (lane ULID or `main`), shown in the status (VM-184). */
   private readonly streamRefused = new Map<string, Map<string, string>>();
+  /** Side modes refused for an owner-fixable reason (VM-770), per `<project id>:<mode>`, like {@link stuckSince}. */
+  private readonly sideStuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
+  /** `<project id>:<mode>` checked once since start for a stale side item (raised before a restart, VM-770). */
+  private readonly sideChecked = new Set<string>();
 
   constructor(private readonly opts: SchedulerOptions) {}
 
@@ -416,7 +439,11 @@ export class Scheduler {
           // A refused variant (e.g. its account is limited) waits; the others still start.
           if (await this.startSide(result, project, mode, { mode, task: v.task }, v.variant)) running++;
         }
-        if (running >= config.modes[mode].concurrency || !this.opts.sideWork(project, mode)) continue;
+        if (running >= config.modes[mode].concurrency) continue;
+        if (!this.opts.sideWork(project, mode)) {
+          if (!variants.length) this.sideUnstuck(project, mode, 'no ready task of it is left', false);
+          continue;
+        }
         await this.startSide(result, project, mode, { mode }, null);
       }
     }
@@ -437,17 +464,94 @@ export class Scheduler {
       });
       if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
       result.started.push({ project: project.slug, run: run.id, mode: run.mode });
+      this.reported.delete(`${project.id}:${mode}`);
+      this.sideUnstuck(project, mode, `a ${mode} run started`, true);
       return true;
     } catch (err) {
-      const reason = `${mode} run${body.task ? ` for ${body.task}` : ''}: ${err instanceof Error ? err.message : String(err)}`;
+      const message = err instanceof Error ? err.message : String(err);
+      const reason = `${mode} run${body.task ? ` for ${body.task}` : ''}: ${message}`;
       result.refused.push({ project: project.slug, reason });
       const key = `${project.id}:${mode}`;
+      if (ownerFixable(message)) {
+        const now = this.now;
+        const cur = this.sideStuckSince.get(key) ?? { since: now, reason, raised: false };
+        cur.reason = reason;
+        this.sideStuckSince.set(key, cur);
+        if (!cur.raised && now - cur.since >= (this.opts.stuckAfterMs ?? STUCK_AFTER_MS)) {
+          cur.raised = true;
+          try {
+            this.opts.sideStuck?.raise(project, mode, reason, cur.since);
+          } catch (e) {
+            this.opts.log?.('raising the side-mode placement item failed', { project: project.slug, error: String(e) });
+          }
+        }
+      } else this.sideStuckSince.delete(key);
       if (this.reported.get(key) !== reason) {
         this.reported.set(key, reason);
         this.opts.log?.('scheduler could not start a side run', { project: project.slug, mode, reason });
       }
       return false;
     }
+  }
+
+  /**
+   * A side mode's episode ends (VM-770): forget it; its item resolves on a start always (also one raised before a
+   * restart), when its work is gone only for a known episode or once after start.
+   */
+  private sideUnstuck(project: Project, mode: SideMode, why: string, always: boolean): void {
+    const key = `${project.id}:${mode}`;
+    const known = this.sideStuckSince.delete(key);
+    const first = !this.sideChecked.has(key);
+    this.sideChecked.add(key);
+    if (!always && !known && !first) return;
+    try {
+      this.opts.sideStuck?.resolve(project, mode, why);
+    } catch (err) {
+      this.opts.log?.('resolving the side-mode placement item failed', { project: project.slug, error: String(err) });
+    }
+  }
+
+  /**
+   * Why a mode of the project cannot run now (VM-770): no node allows it at all, else the last owner-fixable refusal
+   * of its side slot or (dev) of the work slot; null when nothing says so.
+   */
+  private modeBlocked(project: Project, mode: string): string | null {
+    const nowhere = this.opts.modeNowhere?.(mode) ?? null;
+    if (nowhere) return nowhere;
+    if (isSideMode(mode)) {
+      const refused = this.reported.get(`${project.id}:${mode}`);
+      if (refused && ownerFixable(refused)) return refused.replace(new RegExp(`^${mode} run(?: for \\S+)?: `), '');
+      return null;
+    }
+    const stuck = this.stuckSince.get(project.id);
+    return mode === 'dev' && stuck ? stuck.reason : null;
+  }
+
+  /**
+   * "VM-425 waits for VM-712 (design), and no node allows design runs" (VM-770): the stream's parents whose ready
+   * subtasks run in a mode that cannot run; null when none.
+   */
+  private blockedText(project: Project, lane?: string | null): string | null {
+    const parts: string[] = [];
+    for (const { parent, subtasks } of this.opts.blockedParents?.(project, lane) ?? []) {
+      for (const sub of subtasks) {
+        const why = this.modeBlocked(project, sub.mode);
+        if (why) parts.push(`${parent} waits for ${sub.key} (${sub.mode}), and ${why}`);
+      }
+    }
+    if (!parts.length) return null;
+    return parts.slice(0, 3).join('; ') + (parts.length > 3 ? `; ${parts.length - 3} more` : '');
+  }
+
+  /** Side modes of the project with ready work that cannot run (VM-770), e.g. "design: no node allows design runs". */
+  private sideBlocked(project: Project, config: Config): string[] {
+    const out: string[] = [];
+    for (const { mode } of sideRoutes(config)) {
+      if (!this.opts.sideWork?.(project, mode)) continue;
+      const why = this.modeBlocked(project, mode);
+      if (why) out.push(`ready ${mode} work cannot start: ${why}`);
+    }
+    return out;
   }
 
   /**
@@ -544,7 +648,12 @@ export class Scheduler {
       }
       const choice = this.opts.selectMode(project, config);
       if (choice.mode === null) {
-        entry('idle', choice.reason);
+        // Not "no work" when work waits on a mode no node can run (VM-770).
+        const blocked = [this.blockedText(project), ...this.sideBlocked(project, config)].filter(
+          (b): b is string => !!b,
+        );
+        if (blocked.length) entry('waiting', blocked.join('; '));
+        else entry('idle', choice.reason);
         this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
         continue;
       }
@@ -640,7 +749,9 @@ export class Scheduler {
         continue;
       }
       if (!this.opts.lanes!.hasDevWork(project.id, id)) {
-        push('idle', this.opts.lanes!.whyIdle?.(project.id, id) ?? 'no dev task');
+        const blocked = this.blockedText(project, id);
+        if (blocked) push('waiting', blocked);
+        else push('idle', this.opts.lanes!.whyIdle?.(project.id, id) ?? 'no dev task');
         continue;
       }
       const why = refused?.get(id ?? 'main');
@@ -680,7 +791,16 @@ export class Scheduler {
     for (const { mode } of sideRoutes(config)) {
       const runs = active.filter((r) => r.project_id === project.id && r.mode === mode).length;
       const max = config.modes[mode].concurrency;
-      const slot = (state: SchedulerProjectState, reason: string) => out.push({ mode, state, reason, runs });
+      const nowhere = this.opts.modeNowhere?.(mode) ?? null;
+      const types = config.modes[mode].task_types as readonly string[];
+      const slot = (state: SchedulerProjectState, reason: string) =>
+        out.push({
+          mode,
+          state,
+          reason,
+          runs,
+          ...(nowhere ? { nowhere: { reason: nowhere, types: [...types] } } : {}),
+        });
       // Nothing to do is idle before any reason to wait (VM-521): a side mode without work never "waits".
       const why = this.sideWaits(project, config, ctx);
       if (runs > 0) {
@@ -981,10 +1101,11 @@ export function waitReasons(input: {
 export const STUCK_AFTER_MS = 10 * 60_000;
 
 const FIXABLE = /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runtime|device|required mount/i;
+const NOT_ALLOWED = /not allowed \(node setting/i;
 
 /**
  * Refusals only the owner can fix (task VM-117): run limits above a node's per-run max, missing labels/devices/runtime,
- * a required node mount whose source is missing (VM-226),
+ * a required node mount whose source is missing (VM-226), a mode/runtime every node's settings refuse (VM-770),
  * no usable account. Busy nodes, full slots and offline nodes (the self-test reports those) are not counted, and
  * neither is a usage-limit wait (VM-446): an account refusal whose accounts are all only limited until a reset
  * (`no usable claude account (claude-a limited until …)`) is waiting, which the low-urgency limit-wait item reports.
@@ -992,7 +1113,11 @@ const FIXABLE = /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runti
  */
 export function ownerFixable(reason: string): boolean {
   // One refusal per node (`<node>: <why>`, joined with "; "); the account explanation joins accounts with ", ".
-  return reason.split('; ').some((part) => FIXABLE.test(part) && !limitWaitOnly(part));
+  const parts = reason.split('; ');
+  if (parts.some((part) => FIXABLE.test(part) && !limitWaitOnly(part))) return true;
+  // A mode or runtime the node settings do not allow (VM-770) only when every node refuses it so: a node that is only
+  // busy or limited takes the run later.
+  return parts.every((part) => NOT_ALLOWED.test(part));
 }
 
 /** `no usable <p> account (<why>)` where every account in the why is `limited until …` (VM-446). */

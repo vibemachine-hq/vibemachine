@@ -40,6 +40,7 @@ import {
   valueAtPath,
   CONFIG_REFS,
   type ConfigRefKind,
+  nodeSetting,
 } from '@vibem/shared';
 import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
 import {
@@ -60,6 +61,8 @@ import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
 import { NodeImageBootstrapper } from './registry/build-script.js';
 import { registerBuildScriptRoutes } from './api/build-script.js';
+import { projectConfigOf } from './runs/side-modes.js';
+import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
 import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
@@ -1890,9 +1893,11 @@ export async function buildApp({
                 ? "Fix: lower the project's run limits (Settings → Resources: `resources.limits.*`) to fit a node's per-run max, or raise the node's resources."
                 : /required mount/.test(reason)
                   ? 'Fix: create the missing path on the node (the nodes above name it), or make the mount optional / remove it (node page → Mounts & env). The node reports the path with its next heartbeat; runs then start.'
-                  : /account/.test(reason)
-                    ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
-                    : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
+                  : /runs not allowed/.test(reason)
+                    ? `Fix: allow ${/(\w+) runs not allowed/.exec(reason)?.[1] ?? 'these'} runs on a node (node page → Placement → Allowed modes), or change the task's type.`
+                    : /account/.test(reason)
+                      ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
+                      : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
               '',
               'This item resolves itself when a run of the project starts.',
             ].join('\n'),
@@ -1902,6 +1907,48 @@ export async function buildApp({
         resolve: (project) => {
           new HealthItems({ repos: db.repos, events: bus, now }).resolve(`placement:${project.id}`, 'a run started');
         },
+      },
+      // Side modes that cannot start (task VM-770): one `health` item per project and mode and episode.
+      sideStuck: {
+        raise: (project, mode, reason, since) => {
+          const tasks = new TaskService({ db, laneScope });
+          const config = projectConfigOf(db.repos, project.id);
+          const types = config.modes[mode].task_types as readonly string[];
+          const waiting = db.repos.tasks
+            .list(project.id)
+            .filter((t) => t.status === 'ready' && types.includes(t.type))
+            .map((t) => t.key);
+          const parents = tasks
+            .blockedParents(project.id)
+            .filter((b) => b.subtasks.some((c) => c.mode === mode))
+            .map(
+              (b) =>
+                `${b.parent.key} (waits for ${b.subtasks
+                  .filter((c) => c.mode === mode)
+                  .map((c) => c.task.key)
+                  .join(', ')})`,
+            );
+          new HealthItems({ repos: db.repos, events: bus, now }).raise({
+            ...sideStuckItem({ project, mode, reason, since, waiting, parents }),
+            project_id: project.id,
+            urgency: 'urgent',
+          });
+        },
+        resolve: (project, mode, why) => {
+          new HealthItems({ repos: db.repos, events: bus, now }).resolve(sideStuckKey(project.id, mode), why);
+        },
+      },
+      // Work held back by a subtask whose mode cannot run is not "no work" (task VM-770).
+      blockedParents: (project, lane) =>
+        new TaskService({ db, laneScope })
+          .blockedParents(project.id, lane)
+          .map((b) => ({ parent: b.parent.key, subtasks: b.subtasks.map((c) => ({ key: c.task.key, mode: c.mode })) })),
+      modeNowhere: (mode) => {
+        const nodes = db.repos.nodes.list();
+        if (!nodes.length) return null;
+        return nodes.some((n) => (nodeSetting(n.settings, 'runtime.allowed_modes') as readonly string[]).includes(mode))
+          ? null
+          : `no node allows ${mode} runs`;
       },
     });
     if (schedulerEnabled) {
@@ -2875,6 +2922,25 @@ export async function buildApp({
           repos: db.repos,
           now,
           ...(bus ? { events: bus } : {}),
+          // Triggered runbooks ask first like scheduled ones (task VM-31): a non-blocking question Run / Skip.
+          ask: (projectId, input, actor) =>
+            inbox.create(
+              {
+                type: 'question',
+                project_id: projectId,
+                title: input.title,
+                context: input.context,
+                options: input.options,
+                blocking: false,
+                urgency: 'normal',
+              },
+              null,
+              { kind: 'owner', actor },
+            ),
+          note: (itemId, text, actor) => {
+            const item = db.repos.inbox.get(itemId);
+            if (item) inbox.message(item, text, actor);
+          },
           ...(runService
             ? {
                 startChat: (project: Project, body: { text: string; node?: string }, actor: string) =>
@@ -2884,6 +2950,26 @@ export async function buildApp({
         });
         runbooksRef = runbooks;
         registerRunbookRoutes(api, { repos: db.repos }, runbooks);
+        // Runbook trigger "device came online" (task VM-31) and the answers to its questions.
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            // device.* are activity rows on the bus (no WS type of their own): the row is the envelope's data.
+            const row = event.type === 'activity' ? (event.data as unknown as ActivityEvent) : null;
+            const deviceId = (row?.data as { device_id?: unknown } | undefined)?.device_id;
+            if (row?.type === 'device.connected' && typeof deviceId === 'string') {
+              void runbooks.onDeviceConnected(deviceId).catch((err: unknown) => {
+                app.log.warn({ err }, 'runbook device trigger failed');
+              });
+            } else if (row?.type === 'device.disconnected' && typeof deviceId === 'string') {
+              runbooks.onDeviceDisconnected(deviceId);
+            } else if (event.type === 'inbox.answered') {
+              void runbooks.onInboxAnswered(event.data as unknown as InboxItem).catch((err: unknown) => {
+                app.log.warn({ err }, 'runbook answer failed');
+              });
+            }
+          });
+          app.addHook('onClose', async () => void off());
+        }
         // Schedules (task 104): cron-like recurring actions through the same services, ticked every 30 s.
         const schedules = new ScheduleService({
           repos: db.repos,

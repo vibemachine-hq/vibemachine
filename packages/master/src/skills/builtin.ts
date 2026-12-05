@@ -231,7 +231,8 @@ description: Read and change VibeMachine settings for a project - config layers 
 - Schedules (owner's timezone): \`vibem schedule add "<name>" --cron '0 3 * * *' --do start_run --mode test\`
   (\`--do create_task --title <t>\`, \`inbox\`, \`deploy --env <e>\`); \`vibem schedule ls\`, \`vibem schedule run <id>\`.
 - Runbooks (repeatable procedures): \`vibem runbook add "<name>" --steps @<file> --input <name> --expect "<result>"\`;
-  \`vibem runbook run <id> --input <name>=<value>\` starts it as a chat.
+  \`vibem runbook run <id> --input <name>=<value>\` starts it as a chat; \`--on-device "<label>"\` on add/set runs it (or asks
+  the owner first) whenever that device comes online.
 
 ## Rules
 - Explain the effect before changing anything costly (more expensive models, wider schedules, more parallel runs).

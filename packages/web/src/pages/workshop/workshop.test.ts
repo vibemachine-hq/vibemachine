@@ -3,7 +3,14 @@ import { currentTab, projectTabs } from '../ProjectPage.js';
 import { attachedRepos, shortRemote } from './WorkshopSide.js';
 import { repoNameOf, workshopName } from './NewWorkshop.js';
 import type { Repo, Schedule } from '@vibem/shared';
-import { inputsText, runbookFormProblem, runbooksEmptyText, scheduleSummary } from './RunbooksPage.js';
+import {
+  inputsText,
+  runbookFormProblem,
+  runbooksEmptyText,
+  runbookTriggerProblem,
+  scheduleSummary,
+  triggerText,
+} from './RunbooksPage.js';
 
 describe('workshop UI (task 331)', () => {
   it('derives a short name from the sentence', () => {
@@ -32,6 +39,21 @@ describe('workshop UI (task 331)', () => {
       'The steps use {{port}} — add it as an input.',
     );
     expect(runbookFormProblem('n', 'adb {{ ip }}', [row('ip')])).toBeNull();
+  });
+
+  it('a device trigger needs a default for every input (task VM-31)', () => {
+    const row = (name: string, def?: string) => ({
+      name,
+      default: def ?? '',
+      hasDefault: def !== undefined,
+      description: '',
+    });
+    expect(runbookTriggerProblem('', [row('ip')])).toBeNull();
+    expect(runbookTriggerProblem('TCL TV', [row('ip'), row('port', '5555'), row(' ')])).toBe(
+      'A device trigger needs a default for every input (ip).',
+    );
+    expect(runbookTriggerProblem('TCL TV', [row('ip', '')])).toBeNull();
+    expect(triggerText({ kind: 'device_online', device: 'TCL TV' })).toBe('when TCL TV comes online');
   });
 
   it('summarises inputs and orders workshop tabs chat-first', () => {

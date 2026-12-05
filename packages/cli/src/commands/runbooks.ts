@@ -23,7 +23,16 @@ const FIELD_OPTIONS: Record<string, OptionSpec> = {
   tool: { type: 'string', multiple: true, value: '<name>', description: 'a tool it needs (repeatable)' },
   device: { type: 'string', multiple: true, value: '<name>', description: 'a device it needs (repeatable)' },
   expect: { type: 'string', value: '<text>', description: 'the expected result' },
-  policy: { type: 'string', value: '<ask|auto>', description: 'scheduled runs: ask first (default) or run' },
+  policy: {
+    type: 'string',
+    value: '<ask|auto>',
+    description: 'scheduled and triggered runs: ask first (default) or run',
+  },
+  'on-device': {
+    type: 'string',
+    value: '<device>',
+    description: 'run (or ask to run) when this device comes online: its label, name or vendor:product[:serial]',
+  },
 };
 
 async function text(ctx: Context, value: string | undefined): Promise<string | undefined> {
@@ -74,12 +83,16 @@ function policy(ctx: Context): 'ask' | 'auto' | undefined {
   return p;
 }
 
+const triggerText = (r: Runbook): string | null =>
+  r.trigger?.kind === 'device_online' ? `when ${r.trigger.device} comes online` : null;
+
 const runbookLine = (r: Runbook): string =>
   line(
     r.id,
     r.name,
     r.inputs.length ? `inputs ${r.inputs.map((i) => i.name).join(',')}` : 'no inputs',
     r.policy,
+    ...(triggerText(r) ? [triggerText(r)!] : []),
     r.last_run_id ? `last run ${r.last_run_id.slice(-6)}${r.last_run_at ? '' : ' (running)'}` : 'never run',
   );
 
@@ -108,6 +121,7 @@ export const runbookCommands: Command[] = [
           ['needs', [...r.requires.tools, ...r.requires.devices].join(', ') || '—'],
           ['expected', r.expected_result || '—'],
           ['policy', r.policy],
+          ['trigger', triggerText(r) ?? '—'],
           ['last run', r.last_run_id ?? 'never'],
           ['version', String(r.version)],
         ]),
@@ -119,7 +133,8 @@ export const runbookCommands: Command[] = [
   },
   {
     path: ['runbook', 'add'],
-    summary: 'save a runbook: --steps <text|-|@file> [--input name[=default]] [--tool t] [--device d] [--expect text]',
+    summary:
+      'save a runbook: --steps <text|-|@file> [--input name[=default]] [--tool t] [--device d] [--expect text] [--on-device d]',
     args: [{ name: 'name', required: true }],
     write: true,
     options: { project: projectOpt, ...FIELD_OPTIONS },
@@ -131,6 +146,7 @@ export const runbookCommands: Command[] = [
       const ins = inputs(ctx);
       const pol = policy(ctx);
       const expect = ctx.str('expect');
+      const onDevice = ctx.str('on-device');
       const r = await ctx.call('createRunbook', {
         params: { id: ctx.project() },
         body: {
@@ -140,6 +156,7 @@ export const runbookCommands: Command[] = [
           ...(tools.length || devices.length ? { requires: { tools, devices } } : {}),
           ...(expect !== undefined ? { expected_result: expect } : {}),
           ...(pol ? { policy: pol } : {}),
+          ...(onDevice !== undefined ? { trigger: { kind: 'device_online' as const, device: onDevice } } : {}),
         },
       });
       ctx.print(r, () => [`saved ${r.id}  ${r.name}`]);
@@ -150,7 +167,11 @@ export const runbookCommands: Command[] = [
     summary: 'change a runbook (--input/--tool/--device replace their lists)',
     args: [{ name: 'id', required: true }],
     write: true,
-    options: { name: { type: 'string', value: '<name>', description: 'new name' }, ...FIELD_OPTIONS },
+    options: {
+      name: { type: 'string', value: '<name>', description: 'new name' },
+      ...FIELD_OPTIONS,
+      'no-trigger': { type: 'boolean', description: 'remove the device trigger' },
+    },
     async run(ctx) {
       const body: RunbookPatch = {};
       const name = ctx.str('name');
@@ -166,6 +187,12 @@ export const runbookCommands: Command[] = [
       if (expect !== undefined) body.expected_result = expect;
       const pol = policy(ctx);
       if (pol) body.policy = pol;
+      const onDevice = ctx.str('on-device');
+      if (onDevice !== undefined && ctx.flag('no-trigger')) {
+        throw new UsageError('--on-device and --no-trigger exclude each other', ctx.command);
+      }
+      if (onDevice !== undefined) body.trigger = { kind: 'device_online', device: onDevice };
+      if (ctx.flag('no-trigger')) body.trigger = null;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const r = await ctx.call('patchRunbook', { params: { id: await idOrName(ctx, 'runbook') }, body });
       ctx.print(r, () => [`${r.name}: version ${r.version}`]);

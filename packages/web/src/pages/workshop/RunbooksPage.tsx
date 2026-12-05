@@ -4,7 +4,7 @@
  * runbook is auto), the ask | auto policy, the newest run and the schedules that run it; add, edit and delete.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project, Run, Runbook, RunbookInput, Schedule } from '@vibem/shared';
+import type { Project, Run, Runbook, RunbookInput, RunbookTrigger, Schedule } from '@vibem/shared';
 import { CalendarClock, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -180,13 +180,23 @@ function RunbookCard({
               <dd className="min-w-0 break-words text-tx2">{rb.expected_result}</dd>
             </>
           ) : null}
+          {rb.trigger ? (
+            <>
+              <dt className="text-tx3">Trigger</dt>
+              <dd className="min-w-0 break-words text-tx2">{triggerText(rb.trigger)}</dd>
+            </>
+          ) : null}
           <dt className="text-tx3">Last run</dt>
           <dd className="min-w-0 text-tx2">
             <RunbookLastRun project={project} runbook={rb} />
           </dd>
           <dt className="text-tx3">Schedule</dt>
           <dd className="min-w-0 break-words text-tx2">
-            {schedules.length ? schedules.map((s) => scheduleSummary(s, schedules)).join(' · ') : 'on demand only'}
+            {schedules.length
+              ? schedules.map((s) => scheduleSummary(s, schedules)).join(' · ')
+              : rb.trigger
+                ? 'none'
+                : 'on demand only'}
           </dd>
         </dl>
         <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -194,10 +204,14 @@ function RunbookCard({
           <Button onClick={() => setScheduling(true)}>
             <CalendarClock size={13} aria-hidden="true" /> Schedule…
           </Button>
-          {/* The policy only matters for scheduled runs (VM-429): an on-demand runbook has no switch. */}
-          {schedules.length ? (
+          {/* The policy only matters for scheduled or triggered runs (VM-429, VM-31): an on-demand runbook has no switch. */}
+          {schedules.length || rb.trigger ? (
             <span className="ml-auto flex items-center gap-2 text-[12px] text-tx3 max-md:ml-0">
-              When scheduled
+              {schedules.length && rb.trigger
+                ? 'When scheduled or triggered'
+                : schedules.length
+                  ? 'When scheduled'
+                  : 'When triggered'}
               <RunbookPolicy project={project} runbook={rb} />
             </span>
           ) : null}
@@ -389,12 +403,24 @@ function RunDialog({
   );
 }
 
-type InputRow = { name: string; default: string; hasDefault: boolean; description: string };
+export type InputRow = { name: string; default: string; hasDefault: boolean; description: string };
 
 const INPUT_NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const PLACEHOLDER = /\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g;
 
 /** Problems of the runbook form, the first one shown (mirrors the master's checks, task 460). */
+/** `when TCL TV comes online` — a runbook's trigger in words (task VM-31). */
+export function triggerText(trigger: RunbookTrigger): string {
+  return `when ${trigger.device} comes online`;
+}
+
+/** A trigger needs a default for every input: nobody is there to give its value (task VM-31). */
+export function runbookTriggerProblem(device: string, rows: readonly InputRow[]): string | null {
+  if (!device.trim()) return null;
+  const missing = rows.filter((r) => !r.hasDefault && r.name.trim()).map((r) => r.name.trim());
+  return missing.length ? `A device trigger needs a default for every input (${missing.join(', ')}).` : null;
+}
+
 export function runbookFormProblem(name: string, steps: string, rows: readonly InputRow[]): string | null {
   if (!name.trim()) return 'Give the runbook a name.';
   if (!steps.trim()) return 'Write the steps.';
@@ -429,7 +455,8 @@ function RunbookDialog({
   );
   const [needs, setNeeds] = useState(runbook?.requires.tools.join(', ') ?? '');
   const [expect, setExpect] = useState(runbook?.expected_result ?? '');
-  const problem = runbookFormProblem(name, steps, rows);
+  const [device, setDevice] = useState(runbook?.trigger?.device ?? '');
+  const problem = runbookFormProblem(name, steps, rows) ?? runbookTriggerProblem(device, rows);
   const save = useMutation({
     mutationFn: async () => {
       const body = {
@@ -448,6 +475,11 @@ function RunbookDialog({
           devices: runbook?.requires.devices ?? [],
         },
         expected_result: expect.trim(),
+        ...(device.trim()
+          ? { trigger: { kind: 'device_online' as const, device: device.trim() } }
+          : runbook?.trigger
+            ? { trigger: null }
+            : {}),
       };
       return runbook
         ? api.ops.patchRunbook({ params: { id: runbook.id }, body }, { ifVersion: runbook.version })
@@ -553,6 +585,16 @@ function RunbookDialog({
             maxLength={4000}
             onChange={(e) => setExpect(e.target.value)}
             placeholder="No ad apps left after the reboot"
+            className={INPUT}
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          Run when this device comes online (its label, name or vendor:product; empty = never)
+          <input
+            value={device}
+            maxLength={100}
+            onChange={(e) => setDevice(e.target.value)}
+            placeholder="TCL TV"
             className={INPUT}
           />
         </label>

@@ -84,6 +84,50 @@ describe('vibem runbook', () => {
   });
 });
 
+describe('vibem runbook --on-device (task VM-31)', () => {
+  it('saves, shows and removes a device trigger', async () => {
+    m.db.repos.projects.create({ slug: 'tv2', name: 'TV 2' });
+    const add = await vibem([
+      'runbook',
+      'add',
+      'Reboot TV',
+      '-p',
+      'tv2',
+      '--steps',
+      'adb reboot',
+      '--on-device',
+      'TCL TV',
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    const id = /^saved (\S+)/.exec(add.out[0]!)![1]!;
+    expect(m.db.repos.runbooks.get(id)!.trigger).toEqual({ kind: 'device_online', device: 'TCL TV' });
+    expect((await vibem(['runbook', 'ls', '-p', 'tv2'])).out).toEqual([
+      `${id}  Reboot TV  no inputs  ask  when TCL TV comes online  never run`,
+    ]);
+    expect((await vibem(['runbook', 'show', id])).out).toContain('trigger: when TCL TV comes online');
+    const both = await vibem(['runbook', 'set', id, '--on-device', 'x', '--no-trigger']);
+    expect(both.code).not.toBe(0);
+    expect((await vibem(['runbook', 'set', id, '--no-trigger'])).code).toBe(0);
+    expect(m.db.repos.runbooks.get(id)!.trigger).toBeNull();
+    // A trigger needs a default for every input: nobody is there to give it.
+    const bad = await vibem([
+      'runbook',
+      'add',
+      'Bad',
+      '-p',
+      'tv2',
+      '--steps',
+      'ping {{ip}}',
+      '--input',
+      'ip',
+      '--on-device',
+      'tv',
+    ]);
+    expect(bad.code).not.toBe(0);
+    expect(bad.err.join('\n')).toContain('needs a default for every input (ip)');
+  });
+});
+
 describe('runbook --input parsing (task 465)', () => {
   it('keeps colons in defaults unless a space follows', async () => {
     const { parseRunbookInput } = await import('../src/commands/runbooks.js');

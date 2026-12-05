@@ -140,6 +140,11 @@ export const SchedulerStatus = named(
               reason: z.string(),
               /** Active runs of the mode in the project. */
               runs: z.number().int().nonnegative(),
+              /**
+               * Task VM-770: why no node can run the mode at all (`no node allows design runs`), with the task types
+               * that go to it — the board marks ready tasks of those types; absent when a node could.
+               */
+              nowhere: z.object({ reason: z.string(), types: z.array(z.string()) }).optional(),
             }),
           )
           .optional(),

@@ -1,5 +1,5 @@
-import type { Runbook, RunbookInput } from '@vibem/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import type { Runbook, RunbookInput, RunbookTrigger } from '@vibem/shared';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import { runbooks } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
@@ -11,13 +11,14 @@ export interface RunbookCreateInput {
   requires?: { tools: string[]; devices: string[] };
   expected_result?: string;
   policy?: 'ask' | 'auto';
+  trigger?: RunbookTrigger | null;
   created_by: string;
 }
 
 export type RunbookUpdate = Partial<
   Pick<
     Runbook,
-    'name' | 'prompt' | 'inputs' | 'requires' | 'expected_result' | 'policy' | 'last_run_id' | 'last_run_at'
+    'name' | 'prompt' | 'inputs' | 'requires' | 'expected_result' | 'policy' | 'trigger' | 'last_run_id' | 'last_run_at'
   >
 >;
 
@@ -37,6 +38,7 @@ export function runbookRepository({ db, newId, now }: RepoContext) {
           requires: input.requires ?? { tools: [], devices: [] },
           expected_result: input.expected_result ?? '',
           policy: input.policy ?? 'ask',
+          trigger: input.trigger ?? null,
           created_by: input.created_by,
           created_at: at,
           updated_at: at,
@@ -61,6 +63,11 @@ export function runbookRepository({ db, newId, now }: RepoContext) {
 
     list(projectId: string): Runbook[] {
       return db.select().from(runbooks).where(eq(runbooks.project_id, projectId)).orderBy(asc(runbooks.name)).all();
+    },
+
+    /** Runbooks of every project with a trigger (task VM-31: matched against a device that came online). */
+    withTrigger(): Runbook[] {
+      return db.select().from(runbooks).where(isNotNull(runbooks.trigger)).orderBy(asc(runbooks.name)).all();
     },
 
     /** The runbook whose newest run is `runId` (for the run's end). */

@@ -15,6 +15,7 @@ import { reposKey } from '../repos/ReposPage.js';
 import {
   RunbookLastRun,
   RunbookPolicy,
+  triggerText,
   RunbookRunNow,
   runbookSchedules,
   scheduleSummary,
@@ -126,9 +127,12 @@ function SideRunbook({
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx3">
         <span className="min-w-0 break-words">
-          {schedules.length ? schedules.map((s) => scheduleSummary(s, schedules)).join(' · ') : 'on demand'}
+          {[
+            ...schedules.map((s) => scheduleSummary(s, schedules)),
+            ...(rb.trigger ? [triggerText(rb.trigger)] : []),
+          ].join(' · ') || 'on demand'}
         </span>
-        {schedules.length ? (
+        {schedules.length || rb.trigger ? (
           <span className="ml-auto">
             <RunbookPolicy project={project} runbook={rb} />
           </span>
