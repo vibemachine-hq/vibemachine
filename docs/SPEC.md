@@ -2637,7 +2637,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   handoffs it wrote, and when the run filed no inbox item (question, decision, approval, blocked, owner task) and no
   request task, it files that section as one `owner_task` inbox item linked to the run and its tasks (scripted, no
   model call; VM-245). An empty section ("nothing", "none", "n/a", also with a remark: "nothing — all good") files
-  nothing, and lines inside fenced code blocks never start a section (VM-251). Chats and controllers talk to the owner directly and are not checked. For anything else a run
+  nothing, and lines inside fenced code blocks never start a section (VM-251). The phrase must be a label — followed
+  by a colon or a dash or alone on its line, a parenthetical may come between ("Needs the owner (VM-9):") — so a UI
+  name in a sentence ("- Needs you pills: …") or a code span is no section, and a run whose tasks are all done or
+  cancelled files nothing (VM-754). Chats and controllers talk to the owner directly and are not checked. For anything else a run
   cannot do itself (cancel, merge or reprioritise others' tasks, settings) and every "needs you" point it files a
   **controller request** (VM-244, `vibem controller request "<what>" -d "<why>"`, `POST /runs/:id/controller-request`,
   MCP `request_controller`): a `question` item of the project (Done / Declined, never auto-resolved, linked to the run

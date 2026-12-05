@@ -372,6 +372,45 @@ describe('post-run "Needs you" check (task VM-245)', () => {
     ).toBe('## Needs you\nRun this on the Pi:\n```sh\n# as root\nreboot\n```');
   });
 
+  it('the phrase must be a label: a UI name or a code span is no request (task VM-754)', async () => {
+    const { needsYouSection } = await import('./summary.js');
+    // VM-383's handoff: "Needs you" is the dashboard section whose pills changed.
+    const vm383 = [
+      'Done (e676b05d, a56a5224), all items of the three rounds:',
+      "- Phone live-run cards: tokens + commit count are one nowrap item, so '50k tok ⊸ 0' wraps together.",
+      "- Needs you pills: inboxTone delegates to InboxPage edgeTone (health red, owner_task orange, update blue); label = typeLabel ('urgent system health').",
+      '- Activity: GET /activity leaves out job progress ticks.',
+      'Verify: pnpm vitest run packages/web/src/pages/DashboardPage.test.tsx (67 pass).',
+    ].join('\n');
+    expect(needsYouSection(vm383)).toBeNull();
+    for (const text of [
+      '- `Needs you` section: wider cards',
+      'Needs you section renamed in the sidebar.',
+      '## Needs your attention badge',
+      '**Needs you** pills now orange',
+    ])
+      expect(needsYouSection(text), text).toBeNull();
+    // Labels still count: a dash, a parenthetical, a bold label alone on its line.
+    expect(needsYouSection('Needs you — approve the deploy')).toBe('Needs you — approve the deploy');
+    expect(needsYouSection('- Needs the owner - rotate the key')).toBe('- Needs the owner - rotate the key');
+    expect(needsYouSection('### Needs you (owner)\n- plug in the GPU')).toBe(
+      '### Needs you (owner)\n- plug in the GPU',
+    );
+    expect(needsYouSection('**Needs you**\n- plug in the GPU')).toBe('**Needs you**\n- plug in the GPU');
+    expect(needsYouSection('**Needs the owner (VM-9):** answer')).toBe('**Needs the owner (VM-9):** answer');
+  });
+
+  it('files nothing when every task of the run is done or cancelled (task VM-754)', () => {
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const s = new RunSummaries({ repos: mdb.repos, memory: new MemoryService({ db: mdb, events }), tasks, events });
+    const done = mdb.repos.tasks.create({ project_id: projectId, title: 'D', status: 'done' } as never);
+    const gone = mdb.repos.tasks.create({ project_id: projectId, title: 'C', status: 'cancelled' } as never);
+    const run = mkRun({ task_ids: [done.id, gone.id], started_at: at, status: 'running' });
+    s.write(run, 'Needs you: cancel VM-152.', as(run));
+    s.afterRun(mdb.repos.runs.update(run.id, { status: 'succeeded' } as never) as Run);
+    expect(mdb.repos.inbox.list({ project_id: projectId }).filter((i) => i.run_id === run.id)).toEqual([]);
+  });
+
   it('files one owner_task item from the summary or the run’s own handoff when the run asked nothing; else none', () => {
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const s = new RunSummaries({ repos: mdb.repos, memory: new MemoryService({ db: mdb, events }), tasks, events });

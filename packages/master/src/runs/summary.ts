@@ -40,10 +40,12 @@ const NEEDS_YOU_MODES = new Set<Run['mode']>(['dev', 'test', 'merge', 'research'
 const ASKING_TYPES = new Set(['question', 'decision', 'approval', 'blocked', 'owner_task']);
 /**
  * A "Needs you" / "Needs the owner" / "Needs the controller" / "Needs owner action" line: a heading, a bold label or a
- * list item; the section runs to the next heading, bold label or blank line before one.
+ * list item; the section runs to the next heading, bold label or blank line before one. The phrase must be a label
+ * (task VM-754): followed by a colon or a dash, or alone on its line (a parenthetical may come between) — "- Needs you
+ * pills: …" names the UI's section and is no request, nor is a phrase in a code span.
  */
 const NEEDS_YOU =
-  /^[ \t]*(?:#{1,6}[ \t]*|[-*][ \t]+)?(?:\*\*|__)?needs?[ \t]+(?:you|the[ \t]+owner|owner(?:[ \t]+action)?|the[ \t]+controller)\b/im;
+  /^[ \t]*(?:#{1,6}[ \t]*|[-*][ \t]+)?(?:\*\*|__)?needs?[ \t]+(?:you|the[ \t]+owner|owner(?:[ \t]+action)?|the[ \t]+controller)(?:\*\*|__)?(?:[ \t]*\([^)\n]*\))?(?:\*\*|__)?[ \t]*(?::|—|–|-[ \t]|(?:\*\*|__)?[ \t]*$)/im;
 
 /** A fence line of a Markdown code block: its marker (``` or ~~~, 3 or more) or null. */
 const fenceOf = (line: string): string | null => /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
@@ -219,6 +221,9 @@ export class RunSummaries {
   fileNeedsYou(run: Run): InboxItem | null {
     const inbox = this.opts.repos.inbox;
     if (!inbox || !NEEDS_YOU_MODES.has(run.mode)) return null;
+    // Nothing is left to ask about when every task of the run is finished already (task VM-754).
+    const finished = run.task_ids.map((id) => this.opts.repos.tasks.get(id)?.status);
+    if (finished.length > 0 && finished.every((st) => st === 'done' || st === 'cancelled')) return null;
     const texts: { where: string; text: string }[] = [];
     const own = this.find(run);
     if (own) texts.push({ where: 'run summary', text: own.body });
