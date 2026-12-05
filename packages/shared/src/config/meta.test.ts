@@ -75,12 +75,12 @@ describe('setting metadata (task 546)', () => {
   });
 
   it('has no stale patterns', () => {
-    const paths = leaves.map((l) => l.path);
+    // The pattern of every leaf, computed once: calling settingPattern per key x leaf took ~20 s under
+    // parallel vitest load (VM-718).
+    const used = new Set(leaves.map((l) => settingPattern(l.path)));
     // Keys inside a record leaf are listed per key too (`model_policy.providers.<p>.model`, task VM-100).
     const records = leaves.filter((l) => unwrap(l.schema) instanceof z.ZodRecord).map((l) => `${l.path}.`);
-    const stale = Object.keys(SETTINGS_META).filter(
-      (k) => !paths.some((p) => settingPattern(p) === k) && !records.some((r) => k.startsWith(r)),
-    );
+    const stale = Object.keys(SETTINGS_META).filter((k) => !used.has(k) && !records.some((r) => k.startsWith(r)));
     expect(stale).toEqual([]);
   });
 
