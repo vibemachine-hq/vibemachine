@@ -2726,3 +2726,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `no-new-privileges` and no capabilities (setuid bits are ignored), and a run can already start root sibling
   containers through its Docker proxy. When the files are not writable (an older image, a read-only rootfs) the
   entrypoint falls back to nss_wrapper as before.
+- 2026-12-05 (task VM-712): **the workshop Chat tab is built to DESIGN `Workshop`, with three recorded deviations.**
+  Tabs are DESIGN's six — Chat (default) · Files · Runbooks · Memory · Terminal (the workbench terminal pane) ·
+  Settings; the Chat tab has the chat (or, with none open, a composer whose first message starts one; Options… opens New
+  chat) in the main column and a right column with runbook cards (Run now, schedule or "on demand", ask | auto when
+  scheduled, last run), attached repos and the newest three chat summaries. Deviations: (1) a workshop keeps the
+  product tabs it can use (Controller, an optional Board, Runs, Repos, Automations, Containers) behind a **More**
+  toggle that opens a second row, instead of losing them — runbook runs, attached repos and the controller need a
+  place; (2) the chat list sits at the top of the right column (the mockup shows one chat only, but workshops have
+  many); (3) the master keeps no per-repo fetch time, so an attached repo shows "fetched <age of the newest chat's
+  start>" (every chat fetches them, SPEC §17.34) or "fetched when a chat starts". The wake step as a tool row in the
+  transcript is not part of this change.

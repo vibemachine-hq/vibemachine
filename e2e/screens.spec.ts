@@ -7354,6 +7354,105 @@ test('workshop pages show no scheduler banner; product pages and the dashboard k
   expect(w.problems, 'workshop-no-scheduler-banner: errors').toEqual([]);
 });
 
+test('workshop Chat tab: DESIGN tabs, a composer, the right column with runbooks, repos and summaries (VM-712)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/tcl-tv-cleanup`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    // Tabs: Chat · Files · Runbooks · Memory · Terminal · Settings, then More (closed).
+    const tabs = page.getByRole('navigation', { name: 'Project sections' });
+    await expect(tabs.getByRole('link')).toHaveText(['Chat', 'Files', 'Runbooks', 'Memory', 'Terminal', 'Settings']);
+    await expect(tabs.getByRole('link', { name: 'Chat' })).toHaveAttribute('aria-current', 'page');
+    const more = tabs.getByRole('button', { name: 'More' });
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('navigation', { name: 'More project sections' })).toHaveCount(0);
+    // The composer starts a chat directly; the summary strip stays above it.
+    await expect(page.getByRole('region', { name: 'Where we left off' })).toBeVisible();
+    const composer = page.getByRole('form', { name: 'Start a chat' });
+    await expect(composer).toBeVisible();
+    await expect(composer).toContainText('Wakes the workshop');
+    await expect(composer.getByRole('button', { name: 'Send' })).toBeDisabled();
+    // Right column (below the composer on phones).
+    const side = page.getByRole('complementary', { name: 'Workshop' });
+    const debloat = side.getByRole('listitem', { name: 'Runbook Re-apply debloat' });
+    await expect(debloat.getByRole('button', { name: 'Run Re-apply debloat now' })).toBeVisible();
+    await expect(debloat.getByRole('radiogroup')).toBeVisible();
+    await expect(debloat).toContainText('last run never');
+    const firmware = side.getByRole('listitem', { name: 'Runbook Firmware check' });
+    await expect(firmware).toContainText('on demand');
+    await expect(firmware.getByRole('radiogroup')).toHaveCount(0);
+    const repo = side.getByRole('listitem', { name: 'Repo uad' });
+    await expect(repo).toContainText('tools/uad');
+    await expect(repo).toContainText('github.com/0x192/universal-android-debloater');
+    await expect(repo).toContainText('read-only');
+    await expect(repo).toContainText('fetched when a chat starts');
+    await expect(side.getByRole('region', { name: 'Memory · chat summaries' })).toContainText(
+      'the ads are back after the update',
+    );
+    const [c, s] = [await composer.boundingBox(), await side.boundingBox()];
+    if (phone) expect(s!.y).toBeGreaterThan(c!.y + c!.height - 1);
+    else expect(s!.x).toBeGreaterThan(c!.x + c!.width - 1);
+    // No horizontal scrolling and nothing in the column wider than it.
+    const overflow = await page.evaluate(() => {
+      const aside = document.querySelector('aside[aria-label="Workshop"]')!;
+      const box = aside.getBoundingClientRect();
+      const wide = [...aside.querySelectorAll('*')].some((el) => el.getBoundingClientRect().right > box.right + 1);
+      return { page: document.documentElement.scrollWidth > window.innerWidth, wide };
+    });
+    expect(overflow).toEqual({ page: false, wide: false });
+    await check(page, w, info, `workshop-chat-tab-${theme}`);
+  }
+  // Run now with inputs asks for them first.
+  const side = page.getByRole('complementary', { name: 'Workshop' });
+  await side.getByRole('button', { name: 'Run Re-apply debloat now' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Run “Re-apply debloat”' });
+  await expect(dialog.getByRole('textbox', { name: 'Input ip' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  // Options… carries the typed message into New chat.
+  const composer = page.getByRole('form', { name: 'Start a chat' });
+  await composer.getByRole('textbox').fill('Check the firmware version');
+  await expect(composer.getByRole('button', { name: 'Send' })).toBeEnabled();
+  await composer.getByRole('button', { name: 'Options…' }).click();
+  const newChat = page.getByRole('dialog', { name: 'New chat' });
+  await expect(newChat.getByRole('textbox', { name: 'First message' })).toHaveValue('Check the firmware version');
+  await newChat.getByRole('button', { name: 'Cancel' }).click();
+  // More opens the product tabs; one of them keeps the row open and More marked.
+  const tabs = page.getByRole('navigation', { name: 'Project sections' });
+  await tabs.getByRole('button', { name: 'More' }).click();
+  const moreRow = page.getByRole('navigation', { name: 'More project sections' });
+  await expect(moreRow.getByRole('link')).toHaveText([
+    'Controller',
+    'Board',
+    'Runs',
+    'Repos',
+    'Automations',
+    'Containers',
+  ]);
+  await moreRow.getByRole('link', { name: 'Repos' }).click();
+  await expect(page).toHaveURL(/\/projects\/tcl-tv-cleanup\/repos$/);
+  await expect(
+    page.getByRole('navigation', { name: 'More project sections' }).getByRole('link', { name: 'Repos' }),
+  ).toHaveAttribute('aria-current', 'page');
+  await check(page, w, info, 'workshop-more-repos');
+  // Terminal is a tab of its own: the terminal pane without the workbench sub-tabs; Files keeps Browser · Files.
+  await tabs.getByRole('link', { name: 'Terminal' }).click();
+  await expect(page).toHaveURL(/\/workbench\/terminal$/);
+  await expect(tabs.getByRole('link', { name: 'Terminal' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Workbench sections' })).toHaveCount(0);
+  await tabs.getByRole('link', { name: 'Files' }).click();
+  await expect(page.getByRole('navigation', { name: 'Workbench sections' }).getByRole('link')).toHaveText([
+    'Browser',
+    'Files',
+  ]);
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  expect(w.problems, 'workshop-chat-tab: errors').toEqual([]);
+});
+
 test('workshop runbooks: cards size to content, the policy switch only with a schedule (VM-429)', async ({
   page,
 }, info) => {

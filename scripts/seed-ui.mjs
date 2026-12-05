@@ -68,6 +68,14 @@ r.schedules.create({
   next_run_at: iso(-60 * 24 * 4),
   created_by: 'owner',
 });
+// An attached upstream tool (task 442, the Chat tab's right column VM-712): a read-only reference repo.
+r.repos.create({
+  project_id: tv.id,
+  name: 'uad',
+  role: 'reference',
+  remote: 'https://github.com/0x192/universal-android-debloater.git',
+  path: 'tools/uad',
+});
 r.memory.create({
   project_id: tv.id,
   kind: 'run_summary',

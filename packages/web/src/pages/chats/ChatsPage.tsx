@@ -19,6 +19,7 @@ import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
+import { WorkshopSide } from '../workshop/WorkshopSide.js';
 
 const EFFORT_CHOICES = ['default', 'low', 'medium', 'high'] as const;
 type EffortChoice = (typeof EFFORT_CHOICES)[number];
@@ -86,80 +87,189 @@ function useChats(project: Project) {
 
 export function ChatsPage({ project, chatId }: { project: Project; chatId: string | undefined }) {
   const { rows, loading, error } = useChats(project);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<{ text: string } | null>(null);
   const base = `/projects/${encodeURIComponent(project.slug)}/chats`;
   const selected = rows.find((r) => r.run.id === chatId);
+  const workshop = project.kind === 'workshop';
+  const list = (
+    <>
+      <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
+        <h2 className="text-[13px] font-semibold">Chats</h2>
+        <span className="ml-auto" />
+        <Button kind="primary" onClick={() => setCreating({ text: '' })} label="New chat">
+          <Plus size={14} aria-hidden="true" />
+          <span>New chat</span>
+        </Button>
+      </div>
+      {error ? (
+        <Note tone="red">{errorMessage(error)}</Note>
+      ) : loading ? (
+        <Note>Loading…</Note>
+      ) : rows.length === 0 ? (
+        <p className="px-4 py-5 text-[13px] text-tx3">
+          {workshop
+            ? 'No chats yet. Write what you want done in the message box — the first message starts a chat.'
+            : 'No chats yet. A chat is a free session with Claude or Codex in this project — ask, explore or fix something by hand.'}
+        </p>
+      ) : (
+        <ul className={`flex flex-col py-1 ${workshop ? 'max-h-[40vh] overflow-y-auto md:max-h-72' : ''}`}>
+          {rows.map(({ run, title }) => (
+            <li key={run.id}>
+              <Link
+                to={`${base}/${run.id}`}
+                aria-current={run.id === chatId ? 'page' : undefined}
+                className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${
+                  run.id === chatId ? 'bg-s2' : ''
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-[550] text-tx" title={title}>
+                    {title}
+                  </span>
+                  <ChatDraftDot target={`chat:${project.id}:${run.id}`} />
+                  <StatusPill status={run.status} />
+                </span>
+                <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
+                  <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
+                  <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+  const pane = chatId ? (
+    <>
+      {/* The project tabs' back link (VM-709): chevron 16 px, 40 px tall, as on Memory. */}
+      <Link to={base} className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
+        <ChevronLeft size={16} aria-hidden="true" />
+        Chats
+      </Link>
+      <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
+    </>
+  ) : workshop ? (
+    <WorkshopStart project={project} base={base} onOptions={(text) => setCreating({ text })} />
+  ) : (
+    // The dashed empty state is its own frame (VM-709): no card around it.
+    <EmptyState title="Pick a chat or start a new one">
+      Each chat works on its own branch <span className="font-mono">vibem/chat-…</span>; what it commits is merged into
+      the base branch like a run&apos;s work when the chat ends.
+    </EmptyState>
+  );
+  const dialog = creating ? (
+    <NewChatDialog project={project} onClose={() => setCreating(null)} base={base} initialText={creating.text} />
+  ) : null;
+  if (workshop) {
+    // A workshop is chat-first (VM-712, DESIGN `Workshop`): the chat — or a composer that starts one — in the main
+    // column, a right column with the chat list, runbooks, attached repos and chat summaries. Phones: the composer,
+    // then the column; an open chat alone.
+    return (
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_300px] items-start gap-3 max-lg:grid-cols-[minmax(0,1fr)_260px] max-md:grid-cols-1">
+        <div className="min-w-0">{pane}</div>
+        <div
+          className={`flex min-w-0 flex-col gap-3 md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
+        >
+          <Card className="flex min-w-0 flex-col">{list}</Card>
+          <WorkshopSide project={project} />
+        </div>
+        {dialog}
+      </div>
+    );
+  }
   return (
     <div className="grid min-w-0 grid-cols-[300px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
       {/* Desktop: the chat list stays in view beside a long chat (VM-399). */}
       <Card
         className={`flex min-w-0 flex-col md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
       >
-        <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
-          <h2 className="text-[13px] font-semibold">Chats</h2>
-          <span className="ml-auto" />
-          <Button kind="primary" onClick={() => setCreating(true)} label="New chat">
-            <Plus size={14} aria-hidden="true" />
-            <span>New chat</span>
+        {list}
+      </Card>
+      <div className={`min-w-0 ${chatId ? '' : 'max-md:hidden'}`}>{pane}</div>
+      {dialog}
+    </div>
+  );
+}
+
+/**
+ * A workshop's composer with no chat open (VM-712, DESIGN `Workshop`): the first message starts a chat with the
+ * project's defaults; Options… opens New chat (provider, model, effort, node, attachments) with the text.
+ */
+function WorkshopStart({
+  project,
+  base,
+  onOptions,
+}: {
+  project: Project;
+  base: string;
+  onOptions: (text: string) => void;
+}) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [text, setText] = useState('');
+  const start = useMutation({
+    mutationFn: async (force: boolean = false) =>
+      (await api.ops.startChat({
+        params: { id: project.id },
+        body: { text: text.trim(), ...(force ? { force: true } : {}) },
+      })) as Run,
+    onSuccess: (run) => {
+      void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
+      void navigate(`${base}/${run.id}`);
+    },
+  });
+  const send = () => {
+    if (text.trim() && !start.isPending) start.mutate(false);
+  };
+  return (
+    <Card className="min-w-0">
+      <form
+        aria-label="Start a chat"
+        className="flex min-w-0 flex-col gap-2 p-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+      >
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          <span className="font-semibold text-tx">
+            {project.dormant_since ? 'Pick up where you left off' : 'What should we do?'}
+          </span>
+          <textarea
+            value={text}
+            rows={3}
+            maxLength={20_000}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder="Message"
+            className="min-h-[72px] w-full resize-y rounded-md border border-ac bg-s1 px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 text-[12px] text-tx3">
+            {project.dormant_since ? 'Wakes the workshop · ' : ''}files auto-committed after each turn
+          </span>
+          <Button onClick={() => onOptions(text)}>Options…</Button>
+          <Button kind="primary" type="submit" disabled={!text.trim() || start.isPending}>
+            Send
           </Button>
         </div>
-        {error ? (
-          <Note tone="red">{errorMessage(error)}</Note>
-        ) : loading ? (
-          <Note>Loading…</Note>
-        ) : rows.length === 0 ? (
-          <p className="px-4 py-5 text-[13px] text-tx3">
-            No chats yet. A chat is a free session with Claude or Codex in this project — ask, explore or fix something
-            by hand.
-          </p>
-        ) : (
-          <ul className="flex flex-col py-1">
-            {rows.map(({ run, title }) => (
-              <li key={run.id}>
-                <Link
-                  to={`${base}/${run.id}`}
-                  aria-current={run.id === chatId ? 'page' : undefined}
-                  className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${
-                    run.id === chatId ? 'bg-s2' : ''
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-[550] text-tx" title={title}>
-                      {title}
-                    </span>
-                    <ChatDraftDot target={`chat:${project.id}:${run.id}`} />
-                    <StatusPill status={run.status} />
-                  </span>
-                  <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
-                    <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
-                    <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <div className={`min-w-0 ${chatId ? '' : 'max-md:hidden'}`}>
-        {chatId ? (
-          <>
-            {/* The project tabs' back link (VM-709): chevron 16 px, 40 px tall, as on Memory. */}
-            <Link to={base} className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
-              <ChevronLeft size={16} aria-hidden="true" />
-              Chats
-            </Link>
-            <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
-          </>
-        ) : (
-          // The dashed empty state is its own frame (VM-709): no card around it.
-          <EmptyState title="Pick a chat or start a new one">
-            Each chat works on its own branch <span className="font-mono">vibem/chat-…</span>; what it commits is merged
-            into the base branch like a run&apos;s work when the chat ends.
-          </EmptyState>
-        )}
-      </div>
-      {creating ? <NewChatDialog project={project} onClose={() => setCreating(false)} base={base} /> : null}
-    </div>
+        {start.error ? <p className="text-[12px] text-red">{errorMessage(start.error)}</p> : null}
+        {forceableOf(start.error) ? (
+          <StartAnyway
+            forceable={forceableOf(start.error)!}
+            pending={start.isPending}
+            onForce={() => start.mutate(true)}
+          />
+        ) : null}
+      </form>
+    </Card>
   );
 }
 
@@ -246,14 +356,24 @@ function ChatNotFound({ project }: { project: Project }) {
   );
 }
 
-function NewChatDialog({ project, onClose, base }: { project: Project; onClose: () => void; base: string }) {
+function NewChatDialog({
+  project,
+  onClose,
+  base,
+  initialText = '',
+}: {
+  project: Project;
+  onClose: () => void;
+  base: string;
+  initialText?: string;
+}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [provider, setProvider] = useState<Provider>('claude');
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState<EffortChoice>('default');
   const [node, setNode] = useState('');
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const att = useComposerAttachments();
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],

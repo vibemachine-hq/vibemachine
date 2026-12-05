@@ -84,7 +84,7 @@ Mono are not bundled (OFL-1.1 licence question → task 388).
 | 48 | Settings · Tools | `?section=tools` · settings-tools | ok | Catalog, filters, preinstall, nodes × versions, policy (376) |
 | 49 | Settings · Packages | `?section=packages` · settings-packages | deviates | Header actions, store meter (386) |
 | 50 | New → Workshop | `/projects` · new-project-dialog | missing | Task 331 (M4, its backend 328 is M5 — see PROGRESS assumptions) |
-| 51 | Workshop project page | — | missing | Task 331 |
+| 51 | Workshop project page | `/projects/<workshop>` · workshop-chat-tab-{light,dark} | deviates | VM-712: six DESIGN tabs + More (product tabs), chat list atop the right column, repo fetch line = newest chat start (DECISIONS 2026-12-05); wake tool row not built |
 | 52 | Board with lanes | `…/board` | later (M5) | Task 114 |
 | 53 | Add node dialog | Nodes empty state (CLI text) | later (M7) | Task 90 |
 | 54 | Account login + matrix | `/accounts` · accounts | missing | Task 380 |

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { projectTabs } from '../ProjectPage.js';
+import { currentTab, projectTabs } from '../ProjectPage.js';
+import { attachedRepos, shortRemote } from './WorkshopSide.js';
 import { repoNameOf, workshopName } from './NewWorkshop.js';
-import type { Schedule } from '@vibem/shared';
+import type { Repo, Schedule } from '@vibem/shared';
 import { inputsText, runbookFormProblem, runbooksEmptyText, scheduleSummary } from './RunbooksPage.js';
 
 describe('workshop UI (task 331)', () => {
@@ -36,9 +37,48 @@ describe('workshop UI (task 331)', () => {
   it('summarises inputs and orders workshop tabs chat-first', () => {
     expect(inputsText([{ name: 'ip' }, { name: 'packages', default: 'a b' }])).toBe('ip (required), packages = a b');
     const ws = projectTabs('workshop');
-    expect(ws.slice(0, 4).map((t) => t.label)).toEqual(['Chat', 'Files', 'Runbooks', 'Memory']);
     expect(ws.map((t) => t.tab.path)).not.toContain('milestones');
     expect(projectTabs('product')[0]!.label).toBe('Controller');
+    expect(projectTabs('product').some((t) => t.more)).toBe(false);
+  });
+
+  it("shows DESIGN's six workshop tabs, the product tabs behind More (VM-712)", () => {
+    const ws = projectTabs('workshop');
+    expect(ws.filter((t) => !t.more).map((t) => t.label)).toEqual([
+      'Chat',
+      'Files',
+      'Runbooks',
+      'Memory',
+      'Terminal',
+      'Settings',
+    ]);
+    expect(ws.filter((t) => t.more).map((t) => t.label)).toEqual([
+      'Controller',
+      'Board',
+      'Runs',
+      'Repos',
+      'Automations',
+      'Containers',
+    ]);
+    expect(currentTab(ws, '').key).toBe('chats');
+    expect(currentTab(ws, 'workbench/terminal').key).toBe('terminal');
+    expect(currentTab(ws, 'workbench').key).toBe('workbench');
+    expect(currentTab(ws, 'workbench/browser').key).toBe('workbench');
+    expect(currentTab(ws, 'board').more).toBe(true);
+    expect(currentTab(ws, 'milestones').key).toBe('chats');
+    // A product has no Terminal tab: the workbench terminal stays the Workbench tab.
+    expect(currentTab(projectTabs('product'), 'workbench/terminal').key).toBe('workbench');
+  });
+
+  it('lists attached repos without the workspace and shortens their remotes (VM-712)', () => {
+    const repo = (path: string) => ({ path }) as Repo;
+    expect(attachedRepos([repo('.'), repo('tools/uad'), repo('')]).map((r) => r.path)).toEqual(['tools/uad']);
+    expect(shortRemote('https://github.com/0x192/universal-android-debloater.git')).toBe(
+      'github.com/0x192/universal-android-debloater',
+    );
+    expect(shortRemote('https://gitea.example.com/a/b/c/tools.git')).toBe('gitea.example.com/…/tools');
+    expect(shortRemote('git@gitea.example.com:me/scripts.git')).toBe('gitea.example.com/me/scripts');
+    expect(shortRemote('owner/repo')).toBe('owner/repo');
   });
 });
 

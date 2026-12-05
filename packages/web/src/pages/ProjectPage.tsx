@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, NavLink, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
@@ -57,30 +57,57 @@ export const PROJECT_TABS = [
 export type ProjectTab = (typeof PROJECT_TABS)[number];
 
 /**
- * Tabs of a workshop (task 331, DESIGN `Workshop`): chat-first — Chat (default), Files, Runbooks, Memory, then the
- * rest; no Milestones (an optional backlog lives on the Board).
+ * Tabs of a workshop (task 331, VM-712, DESIGN `Workshop`): Chat (default) · Files · Runbooks · Memory · Terminal ·
+ * Settings. Terminal is the workbench's terminal pane. The product tabs a workshop still has (controller, an optional
+ * board, runs, repos, automations, containers) sit behind "More" (DESIGN deviation, DECISIONS VM-712); no Milestones.
  */
-const WORKSHOP_ORDER = [
-  'chats',
-  'workbench',
-  'runbooks',
-  'memory',
-  'controller',
-  'board',
-  'runs',
-  'repos',
-  'automations',
-  'containers',
-  'settings',
-] as const;
+const WORKSHOP_PRIMARY = ['chats', 'workbench', 'runbooks', 'memory', 'terminal', 'settings'] as const;
+const WORKSHOP_MORE = ['controller', 'board', 'runs', 'repos', 'automations', 'containers'] as const;
 const WORKSHOP_LABELS: Partial<Record<ProjectTab['path'], string>> = { chats: 'Chat', workbench: 'Files' };
 
-export function projectTabs(kind: Project['kind']): { tab: ProjectTab; label: string }[] {
-  if (kind !== 'workshop') return PROJECT_TABS.map((tab) => ({ tab, label: tab.label }));
-  return WORKSHOP_ORDER.map((path) => {
-    const tab = PROJECT_TABS.find((t) => t.path === path)!;
-    return { tab, label: WORKSHOP_LABELS[path] ?? tab.label };
+/** One entry of a project's tab bar: `key` is unique, `to` the path under the project, `more` = behind "More". */
+export interface ProjectTabItem {
+  key: string;
+  tab: ProjectTab;
+  label: string;
+  to: string;
+  more: boolean;
+}
+
+const tabOf = (path: ProjectTab['path']) => PROJECT_TABS.find((t) => t.path === path)!;
+
+export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
+  if (kind !== 'workshop') {
+    return PROJECT_TABS.map((tab) => ({ key: tab.path, tab, label: tab.label, to: tab.path, more: false }));
+  }
+  const primary = WORKSHOP_PRIMARY.map((key): ProjectTabItem => {
+    if (key === 'terminal') {
+      return { key, tab: tabOf('workbench'), label: 'Terminal', to: 'workbench/terminal', more: false };
+    }
+    const tab = tabOf(key);
+    return {
+      key,
+      tab,
+      label: WORKSHOP_LABELS[key] ?? tab.label,
+      to: key === 'workbench' ? 'workbench/files' : key,
+      more: false,
+    };
   });
+  const more = WORKSHOP_MORE.map((key): ProjectTabItem => {
+    const tab = tabOf(key);
+    return { key, tab, label: tab.label, to: key, more: true };
+  });
+  return [...primary, ...more];
+}
+
+/** The tab item a project path (`rest` after the slug) shows; the first tab for an empty or unknown path. */
+export function currentTab(items: readonly ProjectTabItem[], rest: string): ProjectTabItem {
+  const [head, sub] = rest.split('/');
+  if (head === 'workbench' && sub === 'terminal') {
+    const terminal = items.find((t) => t.key === 'terminal');
+    if (terminal) return terminal;
+  }
+  return items.find((t) => t.tab.path === head && t.key !== 'terminal') ?? items[0]!;
 }
 
 export const RUN_MODES = [
@@ -131,12 +158,12 @@ export function ProjectPage() {
   // Loaded from the list (VM-616): an unknown slug is an empty page (null), not a 404 logged as a console error.
   const q = useProjectByRef(slug);
   const tabs = projectTabs(q.data?.kind ?? 'product');
-  const current = tabs.find((t) => rest.split('/')[0] === t.tab.path) ?? tabs[0]!;
+  const current = currentTab(tabs, rest);
   const tab = current.tab;
   const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   useDocumentTitle(q.data ? `${q.data.name} · ${current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
-  const navRef = useActiveInView<HTMLElement>(`${tab.path}|${q.data !== undefined}`);
+  const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
   if (q.error || q.data === null) {
     return (
       <EmptyState title="Project not found">
@@ -151,68 +178,32 @@ export function ProjectPage() {
   }
   if (!q.data) return <Note>Loading…</Note>;
   const project = q.data;
-  return <ProjectView project={project} tab={tab} rest={rest} runId={runId} navRef={navRef} />;
+  return <ProjectView project={project} current={current} rest={rest} runId={runId} navRef={navRef} />;
 }
 
 function ProjectView({
   project,
-  tab,
+  current,
   rest,
   runId,
   navRef,
 }: {
   project: Project;
-  tab: ProjectTab;
+  current: ProjectTabItem;
   rest: string;
   runId: string | undefined;
   navRef: React.Ref<HTMLElement>;
 }) {
+  const tab = current.tab;
   const stats = useProjectStats(project);
   // The sidebar lists recently opened projects first (task 539).
   useEffect(() => recordRecentProject(project.id), [project.id]);
-  const count = (path: string): string | null =>
-    path === 'board' && stats.openTasks
-      ? String(stats.openTasks)
-      : path === 'runs' && stats.liveRuns
-        ? `${stats.liveRuns} live`
-        : null;
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
       <ProjectHeader
         project={project}
         stats={stats}
-        nav={
-          <nav
-            ref={navRef}
-            aria-label="Project sections"
-            // The divider spans the main area while the content fills it; once the 1240 px column is centred (wide
-            // screens) it ends at the content edges instead of 24 px past them (VM-433).
-            className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
-          >
-            {projectTabs(project.kind).map(({ tab: t, label }) => (
-              <NavLink
-                key={t.path}
-                to={`/projects/${encodeURIComponent(project.slug)}/${t.path}`}
-                aria-current={t === tab ? 'page' : undefined}
-                className={`relative shrink-0 px-2 py-2.5 text-[13px] whitespace-nowrap max-md:flex max-md:min-h-11 max-md:items-center max-md:px-3 ${
-                  t === tab ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
-                }`}
-              >
-                {label}
-                {t.path === 'controller' || t.path === 'chats' ? <TabDraftDot project={project} path={t.path} /> : null}
-                {count(t.path) ? (
-                  <span
-                    className={`ml-1.5 font-mono text-[11px] ${t.path === 'runs' ? 'text-green' : 'text-tx3'}`}
-                    aria-label={t.path === 'runs' ? `(${count(t.path)})` : `(${count(t.path)} open)`}
-                  >
-                    {count(t.path)}
-                  </span>
-                ) : null}
-                {t === tab && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />}
-              </NavLink>
-            ))}
-          </nav>
-        }
+        nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
       />
       {tab.path === 'board' ? (
         <BoardPage project={project} />
@@ -251,6 +242,116 @@ function ProjectView({
         <ProjectControllerChat project={project} />
       )}
     </div>
+  );
+}
+
+const TAB_CLASS =
+  'relative shrink-0 px-2 py-2.5 text-[13px] whitespace-nowrap max-md:flex max-md:min-h-11 max-md:items-center max-md:px-3';
+const TAB_UNDERLINE = <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />;
+
+/**
+ * The project's tab bar. Workshops (VM-712) show DESIGN's six tabs and a "More" toggle that opens a second row with
+ * the product tabs they still have; the row is open while one of them is the current tab.
+ */
+function ProjectTabsNav({
+  project,
+  current,
+  stats,
+  navRef,
+}: {
+  project: Project;
+  current: ProjectTabItem;
+  stats: ReturnType<typeof useProjectStats>;
+  navRef: React.Ref<HTMLElement>;
+}) {
+  const items = projectTabs(project.kind);
+  const primary = items.filter((t) => !t.more);
+  const more = items.filter((t) => t.more);
+  const [moreOpen, setMoreOpen] = useState(current.more);
+  useEffect(() => {
+    if (current.more) setMoreOpen(true);
+  }, [current.more]);
+  const base = `/projects/${encodeURIComponent(project.slug)}`;
+  // Plain links with our own aria-current: NavLink drops it unless the URL matches its route, so the default tab at
+  // the bare project URL was never marked current.
+  const count = (path: string): string | null =>
+    path === 'board' && stats.openTasks
+      ? String(stats.openTasks)
+      : path === 'runs' && stats.liveRuns
+        ? `${stats.liveRuns} live`
+        : null;
+  const extras = (t: ProjectTabItem) => (
+    <>
+      {t.tab.path === 'controller' || t.tab.path === 'chats' ? (
+        <TabDraftDot project={project} path={t.tab.path} />
+      ) : null}
+      {count(t.key) ? (
+        <span
+          className={`ml-1.5 font-mono text-[11px] ${t.key === 'runs' ? 'text-green' : 'text-tx3'}`}
+          aria-label={t.key === 'runs' ? `(${count(t.key)})` : `(${count(t.key)} open)`}
+        >
+          {count(t.key)}
+        </span>
+      ) : null}
+    </>
+  );
+  return (
+    <>
+      <nav
+        ref={navRef}
+        aria-label="Project sections"
+        // The divider spans the main area while the content fills it; once the 1240 px column is centred (wide
+        // screens) it ends at the content edges instead of 24 px past them (VM-433).
+        className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
+      >
+        {primary.map((t) => (
+          <Link
+            key={t.key}
+            to={`${base}/${t.to}`}
+            aria-current={t.key === current.key ? 'page' : undefined}
+            className={`${TAB_CLASS} ${t.key === current.key ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'}`}
+          >
+            {t.label}
+            {extras(t)}
+            {t.key === current.key && TAB_UNDERLINE}
+          </Link>
+        ))}
+        {more.length ? (
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            aria-controls="project-more-tabs"
+            onClick={() => setMoreOpen((o) => !o)}
+            className={`${TAB_CLASS} inline-flex items-center gap-1 ${current.more ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'}`}
+          >
+            {current.more && !moreOpen ? current.label : 'More'}
+            <ChevronDown size={14} aria-hidden="true" className={moreOpen ? 'rotate-180' : ''} />
+            {current.more && TAB_UNDERLINE}
+          </button>
+        ) : null}
+      </nav>
+      {more.length && moreOpen ? (
+        <nav
+          id="project-more-tabs"
+          aria-label="More project sections"
+          className={`-mx-6 flex gap-1.5 overflow-x-auto px-6 pt-2 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}
+        >
+          {more.map((t) => (
+            <Link
+              key={t.key}
+              to={`${base}/${t.to}`}
+              aria-current={t.key === current.key ? 'page' : undefined}
+              className={`inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-[12px] whitespace-nowrap max-md:h-10 ${
+                t.key === current.key ? 'border-tx3 bg-s3 font-semibold text-tx' : 'border-bd text-tx2 hover:bg-s2'
+              }`}
+            >
+              {t.label}
+              {extras(t)}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+    </>
   );
 }
 

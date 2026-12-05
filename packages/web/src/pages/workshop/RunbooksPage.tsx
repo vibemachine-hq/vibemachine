@@ -35,6 +35,31 @@ export function useRunbookList(projectId: string) {
   });
 }
 
+/** The project's schedules (those of runbooks among them). */
+export function useProjectSchedules(projectId: string) {
+  return useQuery({
+    queryKey: schedulesKey(projectId),
+    queryFn: async () =>
+      (
+        (await api.ops.listSchedules({ query: { limit: 200, project: projectId } as never })).items as Schedule[]
+      ).filter((s) => s.project_id === projectId),
+  });
+}
+
+/** The schedules that run this runbook. */
+export function runbookSchedules(all: readonly Schedule[] | undefined, runbookId: string): Schedule[] {
+  return (all ?? []).filter((s) => s.action.kind === 'runbook' && s.action.runbook_id === runbookId);
+}
+
+/** Keeps runbook and schedule lists fresh on their events. */
+export function useRunbookEvents(projectId: string) {
+  const qc = useQueryClient();
+  useEventListener((e) => {
+    if (e.type.startsWith('runbook.')) void qc.invalidateQueries({ queryKey: runbooksKey(projectId) });
+    if (e.type.startsWith('schedule.')) void qc.invalidateQueries({ queryKey: ['schedules'] });
+  });
+}
+
 const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
 const AREA = 'w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3';
 
@@ -46,19 +71,9 @@ export function runbooksEmptyText(kind: Project['kind']): string {
 }
 
 export function RunbooksPage({ project }: { project: Project }) {
-  const qc = useQueryClient();
   const list = useRunbookList(project.id);
-  const schedules = useQuery({
-    queryKey: schedulesKey(project.id),
-    queryFn: async () =>
-      (
-        (await api.ops.listSchedules({ query: { limit: 200, project: project.id } as never })).items as Schedule[]
-      ).filter((s) => s.project_id === project.id),
-  });
-  useEventListener((e) => {
-    if (e.type.startsWith('runbook.')) void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
-    if (e.type.startsWith('schedule.')) void qc.invalidateQueries({ queryKey: ['schedules'] });
-  });
+  const schedules = useProjectSchedules(project.id);
+  useRunbookEvents(project.id);
   const [editing, setEditing] = useState<Runbook | 'new' | null>(null);
   const items = list.data ?? [];
   return (
@@ -87,9 +102,7 @@ export function RunbooksPage({ project }: { project: Project }) {
               key={rb.id}
               project={project}
               runbook={rb}
-              schedules={(schedules.data ?? []).filter(
-                (s) => s.action.kind === 'runbook' && s.action.runbook_id === rb.id,
-              )}
+              schedules={runbookSchedules(schedules.data, rb.id)}
               onEdit={() => setEditing(rb)}
             />
           ))}
@@ -123,34 +136,14 @@ function RunbookCard({
   onEdit: () => void;
 }) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const [running, setRunning] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [removing, setRemoving] = useState(false);
   const done = () => void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
-  const policy = useMutation({
-    mutationFn: (p: 'ask' | 'auto') =>
-      api.ops.patchRunbook({ params: { id: rb.id }, body: { policy: p } }, { ifVersion: rb.version }),
-    onSuccess: done,
-  });
-  const run = useMutation({
-    mutationFn: async (inputs: Record<string, string>) =>
-      (await api.ops.runRunbook({
-        params: { id: rb.id },
-        body: Object.keys(inputs).length ? { inputs } : {},
-      })) as Run,
-    onSuccess: (r) => {
-      done();
-      void qc.invalidateQueries({ queryKey: ['runs'] });
-      void navigate(`/projects/${encodeURIComponent(project.slug)}/chats/${r.id}`);
-    },
-  });
   const remove = useMutation({
     mutationFn: () => api.ops.deleteRunbook({ params: { id: rb.id } }),
     onSuccess: done,
   });
   const needs = [...rb.requires.tools, ...rb.requires.devices];
-  const chats = `/projects/${encodeURIComponent(project.slug)}/chats`;
   return (
     <Card className="min-w-0">
       <article className="flex min-w-0 flex-col gap-2 px-4 py-3 text-[13px]" aria-label={`Runbook ${rb.name}`}>
@@ -189,17 +182,7 @@ function RunbookCard({
           ) : null}
           <dt className="text-tx3">Last run</dt>
           <dd className="min-w-0 text-tx2">
-            {rb.last_run_id ? (
-              <Link to={`${chats}/${rb.last_run_id}`} className="text-blue hover:underline">
-                {rb.last_run_at ? (
-                  <span title={fullTime(rb.last_run_at)}>{`ended ${ago(rb.last_run_at)}`}</span>
-                ) : (
-                  'running now'
-                )}
-              </Link>
-            ) : (
-              'never'
-            )}
+            <RunbookLastRun project={project} runbook={rb} />
           </dd>
           <dt className="text-tx3">Schedule</dt>
           <dd className="min-w-0 break-words text-tx2">
@@ -207,13 +190,7 @@ function RunbookCard({
           </dd>
         </dl>
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Button
-            kind="primary"
-            disabled={run.isPending}
-            onClick={() => (rb.inputs.length ? setRunning(true) : run.mutate({}))}
-          >
-            <Play size={13} aria-hidden="true" /> Run now
-          </Button>
+          <RunbookRunNow project={project} runbook={rb} />
           <Button onClick={() => setScheduling(true)}>
             <CalendarClock size={13} aria-hidden="true" /> Schedule…
           </Button>
@@ -221,32 +198,11 @@ function RunbookCard({
           {schedules.length ? (
             <span className="ml-auto flex items-center gap-2 text-[12px] text-tx3 max-md:ml-0">
               When scheduled
-              <Segmented
-                label={`${rb.name}: when scheduled`}
-                value={rb.policy}
-                options={['ask', 'auto'] as const}
-                labels={{ ask: 'ask first', auto: 'auto' }}
-                disabled={policy.isPending}
-                onChange={(p) => policy.mutate(p)}
-              />
+              <RunbookPolicy project={project} runbook={rb} />
             </span>
           ) : null}
         </div>
-        {run.error && !running ? <p className="text-[12px] text-red">{errorMessage(run.error)}</p> : null}
-        {policy.error ? <p className="text-[12px] text-red">{errorMessage(policy.error)}</p> : null}
       </article>
-      {running ? (
-        <RunDialog
-          runbook={rb}
-          pending={run.isPending}
-          error={run.error}
-          onRun={(inputs) => run.mutate(inputs)}
-          onClose={() => {
-            run.reset();
-            setRunning(false);
-          }}
-        />
-      ) : null}
       {scheduling ? (
         <RunbookScheduleDialog project={project} runbook={rb} onClose={() => setScheduling(false)} />
       ) : null}
@@ -271,6 +227,103 @@ function RunbookCard({
         </Dialog>
       ) : null}
     </Card>
+  );
+}
+
+/** "ended 3 days ago" (a link to its chat), "running now" or "never". */
+export function RunbookLastRun({ project, runbook: rb }: { project: Project; runbook: Runbook }) {
+  if (!rb.last_run_id) return <>never</>;
+  return (
+    <Link
+      to={`/projects/${encodeURIComponent(project.slug)}/chats/${rb.last_run_id}`}
+      className="text-blue hover:underline"
+    >
+      {rb.last_run_at ? <span title={fullTime(rb.last_run_at)}>{`ended ${ago(rb.last_run_at)}`}</span> : 'running now'}
+    </Link>
+  );
+}
+
+/** Run now: asks for the inputs when the runbook has any, then opens the chat it started. */
+export function RunbookRunNow({
+  project,
+  runbook: rb,
+  small = false,
+}: {
+  project: Project;
+  runbook: Runbook;
+  /** The side column's compact button (VM-712). */
+  small?: boolean;
+}) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [running, setRunning] = useState(false);
+  const run = useMutation({
+    mutationFn: async (inputs: Record<string, string>) =>
+      (await api.ops.runRunbook({
+        params: { id: rb.id },
+        body: Object.keys(inputs).length ? { inputs } : {},
+      })) as Run,
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
+      void qc.invalidateQueries({ queryKey: ['runs'] });
+      void navigate(`/projects/${encodeURIComponent(project.slug)}/chats/${r.id}`);
+    },
+  });
+  const start = () => (rb.inputs.length ? setRunning(true) : run.mutate({}));
+  return (
+    <>
+      {small ? (
+        <button
+          type="button"
+          disabled={run.isPending}
+          onClick={start}
+          aria-label={`Run ${rb.name} now`}
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-ac px-2 text-[11px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-9 max-md:px-3 max-md:text-[12px]"
+        >
+          <Play size={11} aria-hidden="true" /> Run now
+        </button>
+      ) : (
+        <Button kind="primary" disabled={run.isPending} onClick={start}>
+          <Play size={13} aria-hidden="true" /> Run now
+        </Button>
+      )}
+      {run.error && !running ? <p className="basis-full text-[12px] text-red">{errorMessage(run.error)}</p> : null}
+      {running ? (
+        <RunDialog
+          runbook={rb}
+          pending={run.isPending}
+          error={run.error}
+          onRun={(inputs) => run.mutate(inputs)}
+          onClose={() => {
+            run.reset();
+            setRunning(false);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** ask first | auto: what a scheduled run does. */
+export function RunbookPolicy({ project, runbook: rb }: { project: Project; runbook: Runbook }) {
+  const qc = useQueryClient();
+  const policy = useMutation({
+    mutationFn: (p: 'ask' | 'auto') =>
+      api.ops.patchRunbook({ params: { id: rb.id }, body: { policy: p } }, { ifVersion: rb.version }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: runbooksKey(project.id) }),
+  });
+  return (
+    <>
+      <Segmented
+        label={`${rb.name}: when scheduled`}
+        value={rb.policy}
+        options={['ask', 'auto'] as const}
+        labels={{ ask: 'ask first', auto: 'auto' }}
+        disabled={policy.isPending}
+        onChange={(p) => policy.mutate(p)}
+      />
+      {policy.error ? <span className="text-[12px] text-red">{errorMessage(policy.error)}</span> : null}
+    </>
   );
 }
 

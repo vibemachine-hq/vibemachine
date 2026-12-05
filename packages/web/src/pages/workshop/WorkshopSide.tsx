@@ -1,0 +1,254 @@
+/**
+ * Right column of a workshop's Chat tab (VM-712, DESIGN `Workshop`): `RunbookCard`s (Run now, schedule or "on demand",
+ * ask | auto when scheduled, last run), the attached repos (fetched at the start of every chat, SPEC §17.34 — the
+ * master keeps no per-repo fetch time, so the line names the newest chat's start) and the newest chat summaries.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { Memory, Project, Repo, Run, Runbook, Schedule } from '@vibem/shared';
+import { GitBranch, Plus } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { ago, fullTime } from '../../ui/format.js';
+import { Card, Note, Pill } from '../../ui/kit.js';
+import { reposKey } from '../repos/ReposPage.js';
+import {
+  RunbookLastRun,
+  RunbookPolicy,
+  RunbookRunNow,
+  runbookSchedules,
+  scheduleSummary,
+  useProjectSchedules,
+  useRunbookEvents,
+  useRunbookList,
+} from './RunbooksPage.js';
+
+export const chatSummariesKey = (projectId: string) => ['memory', 'workshop-summaries', projectId] as const;
+
+/** Repos a workshop attached: every repo but the workspace (path "."). */
+export function attachedRepos(repos: readonly Repo[]): Repo[] {
+  return repos.filter((r) => r.path !== '.' && r.path !== '');
+}
+
+/** "github.com/…/universal-android-debloater" — host and last path segment of a remote; provider refs stay as they are. */
+export function shortRemote(remote: string): string {
+  const m = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)[/:](.+?)(?:\.git)?\/?$/i.exec(remote.trim());
+  if (!m) return remote;
+  const parts = m[2]!.split('/').filter(Boolean);
+  if (parts.length <= 1) return `${m[1]}/${parts.join('')}`;
+  return `${m[1]}/${parts.length > 2 ? '…/' : `${parts[0]}/`}${parts[parts.length - 1]}`;
+}
+
+export function WorkshopSide({ project }: { project: Project }) {
+  return (
+    <aside aria-label="Workshop" className="flex min-w-0 flex-col gap-3">
+      <RunbooksSection project={project} />
+      <ReposSection project={project} />
+      <SummariesSection project={project} />
+    </aside>
+  );
+}
+
+function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <Card className="min-w-0">
+      <section aria-label={title} className="flex min-w-0 flex-col text-[13px]">
+        <div className="flex min-h-10 items-center gap-2 border-b border-bd px-3.5 py-2">
+          <h2 className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">{title}</h2>
+          <span className="ml-auto" />
+          {action}
+        </div>
+        {children}
+      </section>
+    </Card>
+  );
+}
+
+const LINK = 'text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-10 max-md:items-center';
+
+function RunbooksSection({ project }: { project: Project }) {
+  const list = useRunbookList(project.id);
+  const schedules = useProjectSchedules(project.id);
+  useRunbookEvents(project.id);
+  const base = `/projects/${encodeURIComponent(project.slug)}`;
+  const items = list.data ?? [];
+  return (
+    <Section
+      title="Runbooks"
+      action={
+        <Link to={`${base}/runbooks`} className={`${LINK} inline-flex items-center gap-1`}>
+          <Plus size={12} aria-hidden="true" />
+          {items.length ? 'Manage' : 'Add'}
+        </Link>
+      }
+    >
+      {list.error ? (
+        <Note tone="red">{errorMessage(list.error)}</Note>
+      ) : list.isPending ? (
+        <Note>Loading…</Note>
+      ) : items.length === 0 ? (
+        <p className="px-3.5 py-3 text-[12px] text-tx3">
+          None yet. Ask the agent in a chat to save what it did as a runbook.
+        </p>
+      ) : (
+        <ul className="flex flex-col">
+          {items.map((rb) => (
+            <SideRunbook
+              key={rb.id}
+              project={project}
+              runbook={rb}
+              schedules={runbookSchedules(schedules.data, rb.id)}
+            />
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function SideRunbook({
+  project,
+  runbook: rb,
+  schedules,
+}: {
+  project: Project;
+  runbook: Runbook;
+  schedules: Schedule[];
+}) {
+  return (
+    <li
+      aria-label={`Runbook ${rb.name}`}
+      className="flex min-w-0 flex-col gap-1.5 border-b border-bd px-3.5 py-2.5 last:border-b-0"
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="min-w-0 flex-1 font-[600] break-words">{rb.name}</span>
+        <RunbookRunNow project={project} runbook={rb} small />
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx3">
+        <span className="min-w-0 break-words">
+          {schedules.length ? schedules.map((s) => scheduleSummary(s, schedules)).join(' · ') : 'on demand'}
+        </span>
+        {schedules.length ? (
+          <span className="ml-auto">
+            <RunbookPolicy project={project} runbook={rb} />
+          </span>
+        ) : null}
+      </div>
+      <div className="text-[12px] text-tx3">
+        last run <RunbookLastRun project={project} runbook={rb} />
+      </div>
+    </li>
+  );
+}
+
+function ReposSection({ project }: { project: Project }) {
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+  });
+  const lastChat = useQuery({
+    queryKey: ['projects', project.id, 'chats', 'newest'],
+    queryFn: async () =>
+      ((await api.ops.listRuns({ query: { project: project.id, mode: 'chat', limit: 1 } })).items as Run[])[0] ?? null,
+  });
+  const attached = attachedRepos(repos.data ?? []);
+  const fetched = lastChat.data ? (lastChat.data.started_at ?? lastChat.data.created_at) : null;
+  return (
+    <Section
+      title="Attached repos"
+      action={
+        <Link to={`/projects/${encodeURIComponent(project.slug)}/repos`} className={LINK}>
+          {attached.length ? 'Manage' : 'Attach'}
+        </Link>
+      }
+    >
+      {repos.error ? (
+        <Note tone="red">{errorMessage(repos.error)}</Note>
+      ) : repos.isPending ? (
+        <Note>Loading…</Note>
+      ) : attached.length === 0 ? (
+        <p className="px-3.5 py-3 text-[12px] text-tx3">
+          None. Attach a git repo (an upstream tool, your scripts) and every chat starts with its current code.
+        </p>
+      ) : (
+        <ul className="flex flex-col">
+          {attached.map((r) => (
+            <li
+              key={r.id}
+              aria-label={`Repo ${r.name}`}
+              className="flex min-w-0 flex-col gap-0.5 border-b border-bd px-3.5 py-2.5 last:border-b-0"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx" title={r.path}>
+                  {r.path}
+                </span>
+                {r.role === 'reference' || r.readonly ? <Pill tone="gray">read-only</Pill> : null}
+              </span>
+              <span className="min-w-0 truncate text-[12px] text-tx3" title={r.remote}>
+                {shortRemote(r.remote)}
+              </span>
+              <span className="flex min-w-0 items-center gap-1 text-[12px] text-tx3">
+                <GitBranch size={12} aria-hidden="true" className="shrink-0" />
+                <span className="min-w-0 truncate font-mono">{r.default_branch}</span>
+                <span aria-hidden="true">·</span>
+                <span className="shrink-0" title={fetched ? fullTime(fetched) : undefined}>
+                  {fetched ? `fetched ${ago(fetched)}` : 'fetched when a chat starts'}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function SummariesSection({ project }: { project: Project }) {
+  const q = useQuery({
+    queryKey: chatSummariesKey(project.id),
+    queryFn: async () =>
+      (
+        (await api.ops.listMemory({
+          params: { id: project.id },
+          query: { kind: 'run_summary', tag: 'chat', limit: 3 } as never,
+        })) as { items: Memory[] }
+      ).items,
+    staleTime: 30_000,
+  });
+  const items = q.data ?? [];
+  return (
+    <Section
+      title="Memory · chat summaries"
+      action={
+        <Link to={`/projects/${encodeURIComponent(project.slug)}/memory?kind=run_summary`} className={LINK}>
+          All
+        </Link>
+      }
+    >
+      {q.error ? (
+        <Note tone="red">{errorMessage(q.error)}</Note>
+      ) : q.isPending ? (
+        <Note>Loading…</Note>
+      ) : items.length === 0 ? (
+        <p className="px-3.5 py-3 text-[12px] text-tx3">Each chat leaves a short summary here when it ends.</p>
+      ) : (
+        <ul className="flex flex-col">
+          {items.map((m) => (
+            <li key={m.id} className="flex min-w-0 flex-col gap-0.5 border-b border-bd px-3.5 py-2.5 last:border-b-0">
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate font-[600]" title={m.title}>
+                  {m.title.replace(/^chat:\s*/i, '')}
+                </span>
+                <span className="shrink-0 text-[12px] text-tx3" title={fullTime(m.created_at)}>
+                  {ago(m.created_at)}
+                </span>
+              </span>
+              <p className="line-clamp-2 min-w-0 text-[12px] break-words text-tx2">{m.body}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}

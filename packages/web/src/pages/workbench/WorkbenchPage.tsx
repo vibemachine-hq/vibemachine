@@ -1,6 +1,7 @@
 /**
  * Workbench tab of a project (DESIGN `WbFiles` / `WbBrowser` / `WbTerminal`): `SubTabs` Files · Browser · Terminal.
- * Files is task 168, the browser pane task 166, terminals task 483.
+ * Files is task 168, the browser pane task 166, terminals task 483. A workshop (VM-712) has Terminal as a project tab of
+ * its own: there the terminal pane comes without sub-tabs and the Files tab's sub-tabs are Browser · Files.
  */
 import type { Project } from '@vibem/shared';
 import { NavLink } from 'react-router';
@@ -16,10 +17,13 @@ export const WORKBENCH_TABS = [
 
 export function WorkbenchPage({ project, sub }: { project: Project; sub: string | undefined }) {
   const tab = WORKBENCH_TABS.find((t) => t.path === sub) ?? WORKBENCH_TABS[1];
+  const workshop = project.kind === 'workshop';
+  if (workshop && tab.path === 'terminal') return <TerminalPane project={project} />;
+  const subs = workshop ? WORKBENCH_TABS.filter((t) => t.path !== 'terminal') : WORKBENCH_TABS;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <nav aria-label="Workbench sections" className="flex gap-1.5">
-        {WORKBENCH_TABS.map((t) => (
+        {subs.map((t) => (
           <NavLink
             key={t.path}
             to={`/projects/${encodeURIComponent(project.slug)}/workbench/${t.path}`}

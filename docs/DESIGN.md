@@ -573,7 +573,12 @@ section; platform-only sections have no project link). The **Ctrl K** palette ad
   product; tabs Chat (default) · Files · Runbooks · Memory · Terminal · Settings; `SummaryStrip` "Where we left off"
   above the chat; wake step shown as a tool row (workspace restored, attached repo fetched); right column:
   `RunbookCard`s (Run now, schedule/trigger, policy segmented ask|auto, last run), attached repos with fetch state,
-  memory chat summaries.
+  memory chat summaries. *As built (VM-712):* the product tabs a workshop still has (Controller, Board, Runs, Repos,
+  Automations, Containers) sit behind a **More** toggle after Settings that opens a second row of pill links (open
+  while one of them is current); Terminal is the workbench terminal pane without sub-tabs (Files keeps Browser ·
+  Files); the right column starts with the chat list; with no chat open the main column is a composer (first message
+  starts a chat, Options… = New chat) under the strip; an attached repo's fetch line is the newest chat's start
+  (no per-repo fetch time). Phones: composer, then the column; an open chat alone.
 - **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 parallel lanes (owner-set)" with Change max lanes… and a
   disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481): a header line (chevron toggle "Lanes", the limit
   chip, Change max lanes…, + Lane) that collapses the panel to itself — collapsed it shows the lane badges with a
