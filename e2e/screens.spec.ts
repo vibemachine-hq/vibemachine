@@ -3669,9 +3669,10 @@ test("settings about: the master's own memory history over 24 h and 30 d (VM-723
   const w = watch(page);
   await page.goto(`${base()}/settings?section=about`);
   // The seeded buckets are a master without an in-process node in a 1 GB container; the test master's live samples
-  // join the newest bucket (its role and container decide the wording and the limit there).
-  const heap = page.getByRole('img', { name: /^Master( \+ node agent)? heap use, 24h: latest .*MB/ });
-  const mem = page.getByRole('img', { name: /^Master( \+ node agent)? memory use, 24h: latest .*MB/ });
+  // join the newest bucket (its role and container decide the wording and the limit there). Without a container
+  // limit the live memory sample is the host's, in GB on a big machine (VM-767).
+  const heap = page.getByRole('img', { name: /^Master( \+ node agent)? heap use, 24h: latest .*[MG]B/ });
+  const mem = page.getByRole('img', { name: /^Master( \+ node agent)? memory use, 24h: latest .*[MG]B/ });
   await expect(heap).toBeVisible();
   await expect(mem).toBeVisible();
   // Restarted 20 minutes ago after 5 minutes down: the lines are broken there.
