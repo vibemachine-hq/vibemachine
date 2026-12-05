@@ -128,7 +128,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   /var/lib/vibemachine/master`, `VIBEM_NODE_DATA`, `VIBEM_WEB_DIR`, `VIBEM_PROBE_DIR`, `VIBEM_CLI_BUNDLE`;
   `vibemachine-node.env` with `VIBEM_NODE_CONFIG`, `VIBEM_NODE_DATA`, `VIBEM_NODE_SPOOL_DIR`), wrappers `vibem`,
   `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` root or `--user`, created as a
-  system user; `Restart=on-failure`). Role `node` joins on the first install (as the service user). Re-running a
+  system user; `Restart=on-failure`; `MemoryMax` = `--memory-max`, default 1G master / 512M node, VM-672). Role
+  `node` joins on the first install (as the service user). Re-running a
   newer bundle's `install.sh` upgrades (role and user from the installed settings/units) and restarts the units;
   `--uninstall` keeps data and settings, `--purge` removes them and the `--user` system user the install created
   (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670). Without a running

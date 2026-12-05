@@ -30,7 +30,10 @@ sudo ./vibemachine-<version>-linux-<arch>/install.sh --role node --master http:/
 Options: `--role master+node|master|node` (default `master+node`), `--port` (master, default 3100), `--user <user>`
 (the services' user, created as a system user when missing; default `root`), `--master/--token/--ca-sha256/--name`
 (role `node`: join on the first install; an `https://` master needs the CA fingerprint printed with the join token),
-`--no-start` (only install), and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths below.
+`--memory-max <size>` (the unit's systemd `MemoryMax`: `1536M`, `2G`, `50%` or `infinity`; default `1G` for the
+master with its in-process node, `512M` for a node; kept on upgrades and self-updates; Node sizes its heap from it, and
+runs are not counted: Docker containers and host-runtime runs have cgroups of their own), `--no-start` (only install),
+and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths below.
 
 | What | Where |
 | --- | --- |

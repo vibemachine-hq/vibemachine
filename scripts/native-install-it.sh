@@ -142,6 +142,8 @@ inside "$b" "/tmp/$name/install.sh --role node --user vibemachine --master http:
 inside "$b" "test -f /var/lib/vibemachine/node/node.json" || fail "node did not join"
 [ "$(inside "$b" 'stat -c %U /var/lib/vibemachine/node/node.json')" = vibemachine ] || fail "node config not owned by the user"
 inside "$b" "grep -qx 'User=vibemachine' /etc/systemd/system/vibemachine-node.service" || fail "unit user"
+inside "$b" "grep -qx 'MemoryMax=512M' /etc/systemd/system/vibemachine-node.service" || fail "node unit without its memory cap (VM-672)"
+inside "$a" "grep -qx 'MemoryMax=1G' /etc/systemd/system/vibemachine-master.service" || fail "master unit without its memory cap (VM-672)"
 start_unit "$b" vibemachine-node /tmp/node.log
 online=""
 for _ in $(seq 60); do
@@ -161,11 +163,12 @@ echo "native-install-it: node joined, heartbeats arrive (ready)" >&2
 
 # ── 3. upgrade ──
 stop_unit "$a" vibemachine-master
-inside "$a" "cp -a /tmp/$name /tmp/next && echo 1.0.1-it > /tmp/next/VERSION && /tmp/next/install.sh --port 3999" |
+inside "$a" "cp -a /tmp/$name /tmp/next && echo 1.0.1-it > /tmp/next/VERSION && /tmp/next/install.sh --port 3999 --memory-max 1536M" |
   sed 's/^/  a: /' >&2
 [ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.1-it ] || fail "current is not the new release"
 [ "$(inside "$a" 'readlink /opt/vibemachine/previous')" = "releases/$(inside "$a" "cat /tmp/$name/VERSION")" ] || fail "previous release not kept"
 inside "$a" "grep -q '^VIBEM_PORT=3100' /etc/vibemachine/vibemachine.env" || fail "settings not kept on upgrade"
+inside "$a" "grep -qx 'MemoryMax=1536M' /etc/systemd/system/vibemachine-master.service" || fail "--memory-max not applied"
 start_unit "$a" vibemachine-master /tmp/master.log
 for _ in $(seq 60); do
   fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null 2>&1 && break
@@ -211,6 +214,7 @@ backup="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,
 inside "$a" "test -f '$backup/manifest.json'" || fail "no master backup before the switch ($backup)"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after self-update"
 inside "$a" "test ! -e /opt/vibemachine/releases/.update-*" 2>/dev/null || fail "self-update left its work dir"
+inside "$a" "grep -qx 'MemoryMax=1536M' /etc/systemd/system/vibemachine-master.service" || fail "self-update lost --memory-max"
 echo "native-install-it: self-update from a URL: backup, switch, restart, healthy" >&2
 
 inside "$a" "cp /tmp/srv/$good /tmp/srv/tampered.tar.gz && echo '$(printf '0%.0s' $(seq 64))  x' > /tmp/srv/tampered.tar.gz.sha256"

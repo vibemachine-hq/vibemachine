@@ -2689,3 +2689,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   node-login account (option B, filed as VM-750 in backlog; the owner is asked, default: stay with A) and Codex concept
   images need one owner-run smoke first (option D, VM-751 in backlog). DesignSync (option C) stays out: its target
   closes 2026-12-14.
+- 2026-12-05 (task VM-672): **native units get a memory cap.** `install.sh` writes `MemoryMax` into
+  `vibemachine-master.service` (default `1G`: the master with its in-process node) and `vibemachine-node.service`
+  (default `512M`, the compose node limit); `--memory-max <size|infinity>` overrides it and is kept in `install.conf`
+  across upgrades and self-updates. Runs are not in these cgroups (Docker containers, host-runtime transient units), so
+  the cap only bounds the services; Node sizes its heap from it as in the containers.
