@@ -2999,6 +2999,10 @@ Saving copies the project's entities except owner-only machine settings (danger 
 `test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
 checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
 global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
+Web UI (task VM-776): the New project dialog's `TemplatePicker` (built-ins in their canonical order, then custom ones,
+each with title and description; `generic` preselected), Settings › Templates (every template with its bundle summary,
+Show for the whole bundle, Delete for custom ones) and Project settings › General › Save as template (name proposed from
+the slug, title, description, Replace).
 
 ### 17.16 Project export / import
 `vibem project export <slug>` → archive (JSON per entity type with versions, memory, prompts, config, MCP/skills
