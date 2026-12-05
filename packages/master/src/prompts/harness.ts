@@ -119,6 +119,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'bdc6423e2f0c84faf104446cd14249ce647a030ddc77ee0de4e8bbfc80034a04', // task VM-154 (vibem run push saves work early)
     '37fb4b36c076627db291a49cdf20845bd5b8266704dea03f319eb21452fc7887', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
     'e8b9fc31a3b5b7c28753ed23b0fef1301ae0a1117f79714d6ebb4aa0d89063f7', // task VM-327 (one merge run plans and merges every pending branch)
+    '100f182a5867f99cafb1f9f75114192e78be07e33c9dd29c79091b72d94f4367', // task VM-787 (merge tasks filed during the run wait for the next merge run)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)

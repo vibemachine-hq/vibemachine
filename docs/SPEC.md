@@ -1719,8 +1719,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   is started for them; its run context lists them (branch, base, repo, the `git diff --stat origin/<base>...` command,
   the files each branch changes) and the files more than one pending branch changes. Its steps: plan first (order,
   conflict strategy per branch; written with `vibem handoff` on the first merge task), merge them in one pass, hand
-  each to review; merge tasks filed meanwhile come from `vibem next` before it finishes (one work run per stream, so
-  no second merge run starts while it is active). Results are
+  each to review. A merge task filed after the merge run was queued is not offered to it by `vibem next` (VM-787: the
+  run's read credentials cover only the branches that existed at its setup, VM-237); no second merge run starts while
+  one is active, and the scheduler starts the next one for that task once it ends. Results are
   `run.merged` / `run.merge_conflict` / `run.merge_failed` activity events. Chat branches join with M5 (task 80).
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
 - Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).

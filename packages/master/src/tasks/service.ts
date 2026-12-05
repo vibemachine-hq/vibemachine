@@ -430,6 +430,10 @@ export class TaskService {
     const variantHeld = (t: Task) =>
       isVariant(t) ||
       (variantsOf !== null && this.repos.tasks.children(t.id).length === 0 && designVariants(variantsOf, t).length > 0);
+    // A merge run reads only the branches that existed at its setup (VM-237): a merge task filed after it was queued is
+    // the next merge run's, which the scheduler starts once this one ends (VM-787).
+    const mergeCutoff = mode === 'merge' && run?.mode === 'merge' ? run.created_at : null;
+    const filedLater = (t: Task) => mergeCutoff !== null && t.created_at > mergeCutoff;
     // Parallel test sessions (VM-333): a review task another active test session holds is not offered.
     const parallelTests = mode === 'test' && run?.mode === 'test' && this.maxTestSessions(projectId) > 1;
     const claimed = parallelTests ? claimedByOtherTests(repos, projectId, run.id) : null;
@@ -454,6 +458,7 @@ export class TaskService {
       if (
         t &&
         (!testScope || testScope(t)) &&
+        !filedLater(t) &&
         !variantHeld(t) &&
         !claimed?.has(t.id) &&
         !unmerged?.has(t.id) &&
@@ -480,6 +485,7 @@ export class TaskService {
       const outside = (c: Task) => (scope && !inScope(c.id) ? (scope.only ? ', outside the lane' : ', in a lane') : '');
       const blockedBy = (t: Task): string | null => {
         if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
+        if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
         if (variantHeld(t)) {
           return isVariant(t)
             ? `${t.key} is a design variant: only the run started for it takes it`

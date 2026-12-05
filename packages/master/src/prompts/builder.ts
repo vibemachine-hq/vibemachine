@@ -328,7 +328,7 @@ merge tasks (yours, at most ${o.max_tasks}) with their repos, branches and files
 3. Run the tests covering the conflicting code and the quality gate; commit each merge naming its merge task.
 ${step3}
 5. Write each task's handoff (what you resolved and how), then \`vibem task review <KEY>\` for each. Merge tasks
-   filed while you work are yours too: take them with \`vibem next\` before you finish.`;
+   filed while you work are not yours: this run cannot read their branches, the next merge run takes them.`;
   return {
     id: 'merge.steps',
     text,

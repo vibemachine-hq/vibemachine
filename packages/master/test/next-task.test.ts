@@ -157,6 +157,28 @@ describe('modes', () => {
     expect(await nextKey('?mode=dev')).toBeNull();
   });
 
+  it('a merge task filed after a merge run started is left for the next merge run (VM-787)', async () => {
+    const early = await create({ title: 'Merge vibem/run-a into main (workspace)', type: 'merge', priority: 0 });
+    const token = runToken('merge');
+    // Strictly later than the run's created_at (ISO timestamps with ms).
+    await new Promise((r) => setTimeout(r, 5));
+    const late = await create({ title: 'Merge vibem/run-b into main (workspace)', type: 'merge', priority: 0 });
+    expect(await nextKey('', token)).toBe(early.key);
+    await call('POST', `/tasks/${early.key}/start`, undefined, token);
+    await call('POST', `/tasks/${early.key}/review`, undefined, token);
+    const after = await call<{ task: null; reason: string }>(
+      'GET',
+      '/projects/sync-music/tasks/next',
+      undefined,
+      token,
+    );
+    expect(after.body.task).toBeNull();
+    expect(after.body.reason).toContain(`${late.key} was filed after this merge run started`);
+    // Outside that run (the scheduler's mode choice, the next merge run) the late task is actionable.
+    expect(await nextKey('?mode=merge')).toBe(late.key);
+    expect(await nextKey('', runToken('merge'))).toBe(late.key);
+  });
+
   it("run tokens get their run's mode; asking for another mode → 403", async () => {
     await create({ title: 'dev work', mode: 'dev' });
     const t = await create({ title: 'test work', mode: 'test' });
