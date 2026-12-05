@@ -2097,7 +2097,13 @@ export class RunExecutor {
     const report = (
       step: RunLogStep,
       state: RunLogState,
-      extra: { detail?: string; output?: string; ms?: number; root_setup?: NodeRunStepMessage['root_setup'] },
+      extra: {
+        detail?: string;
+        output?: string;
+        ms?: number;
+        root_setup?: NodeRunStepMessage['root_setup'];
+        fetched?: NodeRunStepMessage['fetched'];
+      },
     ) =>
       channel.reportRun({
         type: 'run.step',
@@ -2109,6 +2115,7 @@ export class RunExecutor {
         ...(extra.detail ? { detail: mask(extra.detail).slice(0, 500) } : {}),
         ...(extra.output ? { output: mask(extra.output) } : {}),
         ...(extra.root_setup ? { root_setup: extra.root_setup } : {}),
+        ...(extra.fetched?.length ? { fetched: extra.fetched } : {}),
       });
     const begin = (step: RunLogStep, detail?: string) => {
       open = { step, at: this.now() };
@@ -2116,7 +2123,12 @@ export class RunExecutor {
     };
     const done = (
       state: RunLogState = 'ok',
-      extra: { detail?: string; output?: string; root_setup?: NodeRunStepMessage['root_setup'] } = {},
+      extra: {
+        detail?: string;
+        output?: string;
+        root_setup?: NodeRunStepMessage['root_setup'];
+        fetched?: NodeRunStepMessage['fetched'];
+      } = {},
     ) => {
       const o = open as { step: RunLogStep; at: number } | null;
       if (!o) return;
@@ -2198,6 +2210,8 @@ export class RunExecutor {
       done(ws.warnings?.length ? 'warn' : 'ok', {
         detail: ws.repos.map((r) => `${r.name}${r.branch ? ` → ${r.branch}` : ' (read-only)'}`).join(', '),
         ...(ws.warnings?.length ? { output: ws.warnings.join('\n') } : {}),
+        // What the fetch of the other repos brought (task VM-772): the master publishes run.repos_fetched.
+        ...(ws.fetched?.length ? { fetched: ws.fetched } : {}),
       });
       entry.wsDir = ws.dir;
       entry.git = { run, ws, credentials, remoteCreds, ssh };

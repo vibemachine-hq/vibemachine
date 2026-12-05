@@ -28,7 +28,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmod, lchown, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { MergeBranchResult, RuntimeMount } from '@vibem/shared';
+import type { MergeBranchResult, RepoFetch, RuntimeMount } from '@vibem/shared';
 import {
   ATTACHMENTS_DIR,
   GENERATED_RULES_FILES,
@@ -247,6 +247,8 @@ export interface PreparedWorkspace {
   env: Record<string, string>;
   /** What the session lacks but runs without (an empty remote, a missing reference branch; task VM-69). */
   warnings?: string[];
+  /** What fetching the non-workspace repos brought (task VM-772); absent without such repos. */
+  fetched?: RepoFetch[];
 }
 
 /** Node bookkeeping of a prepared session (outside the mounts, so a run cannot change it). */
@@ -440,6 +442,7 @@ export class WorkspaceManager {
     const prepared: PreparedRepo[] = [];
     const mirrors: string[] = [];
     const warnings: string[] = [];
+    const fetched: RepoFetch[] = [];
     const start = input.start;
     if (start) checkStart(start, repos);
     /** Repos that had the start branch/tag (VM-255). */
@@ -447,9 +450,27 @@ export class WorkspaceManager {
     for (const repo of repos) {
       const own = input.remoteCredentials?.[repo.name];
       const mirror = this.mirrorDir(input.projectSlug, repo.name);
-      await this.withMirror(mirror, () =>
-        this.syncMirror(input.projectSlug, repo, own ? { ...credentialEnv(own), ...ssh } : env),
-      );
+      // What the fetch brings for the session's other repos (task VM-772): the tracked branch before and after.
+      const tracked = repo.role === 'reference' ? repo.default_branch : repo.merge_to;
+      const fetch = await this.withMirror(mirror, async () => {
+        const before =
+          repo.role !== 'workspace' && (await isDir(mirror))
+            ? await this.revParse(mirror, `refs/remotes/origin/${tracked}`)
+            : '';
+        await this.syncMirror(input.projectSlug, repo, own ? { ...credentialEnv(own), ...ssh } : env);
+        if (repo.role === 'workspace') return null;
+        const after = await this.revParse(mirror, `refs/remotes/origin/${tracked}`);
+        return { before, after, new_commits: await this.newCommits(mirror, before, after) };
+      });
+      if (fetch) {
+        fetched.push({
+          repo: repo.name,
+          branch: tracked,
+          before: fetch.before || null,
+          after: fetch.after || null,
+          new_commits: fetch.new_commits,
+        });
+      }
       mirrors.push(mirror);
       const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
       const reference = repo.role === 'reference';
@@ -564,6 +585,7 @@ export class WorkspaceManager {
       repos: prepared,
       env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
       warnings,
+      ...(fetched.length ? { fetched } : {}),
     };
   }
 
@@ -721,6 +743,20 @@ export class WorkspaceManager {
     }
     if (!found) throw new GitError(`${repo.name}: commit ${sha} was not found (fetched ${repo.remote})`);
     return found;
+  }
+
+  /** Commits in `after` that `before` lacks; 0 when equal, null when unknown (no `before`, history rewritten). */
+  private async newCommits(mirror: string, before: string, after: string): Promise<number | null> {
+    if (!after) return null;
+    if (before === after) return 0;
+    if (!before) return null;
+    return this.run(['-C', mirror, 'rev-list', '--count', `${before}..${after}`]).then(
+      (out) => {
+        const n = Number.parseInt(out.trim(), 10);
+        return Number.isNaN(n) ? null : n;
+      },
+      () => null,
+    );
   }
 
   private async revParse(repoDir: string, ref: string): Promise<string> {

@@ -521,6 +521,24 @@ export class NodeRunDispatcher implements RunDispatcher {
       detail: msg.detail ?? null,
       output: msg.output ?? null,
     });
+    // What fetching the session's other repos brought (task VM-772): the workshop chat's wake row and the attached
+    // repos' fetch time and head.
+    if (msg.fetched?.length) {
+      const project = this.opts.repos.projects.get(run.project_id);
+      const fresh = msg.fetched.reduce((n, f) => n + (f.new_commits ?? 0), 0);
+      this.opts.events?.publish({
+        type: 'run.repos_fetched',
+        actor: `node:${nodeId}`,
+        project_id: run.project_id,
+        run_id: run.id,
+        node_id: nodeId,
+        summary: `${runLabel(run)}: fetched ${msg.fetched.map((f) => f.repo).join(', ')}${fresh ? ` (${fresh} new commits)` : ''}`,
+        data: {
+          workshop: project?.kind === 'workshop',
+          repos: msg.fetched.map((f) => ({ ...f })),
+        },
+      });
+    }
     // The owner's root setup ran as root on the node (task VM-35): audited, whether it worked or not.
     if (msg.root_setup) {
       const r = msg.root_setup;

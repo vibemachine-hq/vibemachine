@@ -264,6 +264,24 @@ describe('NodeRunDispatcher', () => {
     expect(ev?.data).toMatchObject({ worktree: true, tokens: 1100, sections: [{ name: 'repo_map', ids: [] }, {}] });
   });
 
+  it('the workspace step with fetched repos becomes run.repos_fetched (VM-772); without them nothing', () => {
+    const run = mkRun({ status: 'starting' } as never);
+    const step = { type: 'run.step' as const, run_id: run.id, step: 'workspace' as const, state: 'ok' as const };
+    dispatcher.onStep(nodeId, { ...step, at: '2026-12-05T10:00:00.000Z' });
+    expect(mdb.repos.events.list({ type: 'run.repos_fetched' })).toEqual([]);
+    const fetched = [
+      { repo: 'uad', branch: 'main', before: 'a'.repeat(40), after: 'b'.repeat(40), new_commits: 6 },
+      { repo: 'notes', branch: 'main', before: null, after: 'c'.repeat(40), new_commits: null },
+    ];
+    dispatcher.onStep('other-node', { ...step, at: '2026-12-05T10:00:01.000Z', fetched });
+    expect(mdb.repos.events.list({ type: 'run.repos_fetched' })).toEqual([]);
+    dispatcher.onStep(nodeId, { ...step, at: '2026-12-05T10:00:02.000Z', fetched });
+    const [ev] = mdb.repos.events.list({ type: 'run.repos_fetched' });
+    expect(ev).toMatchObject({ run_id: run.id, project_id: run.project_id, actor: `node:${nodeId}` });
+    expect(ev!.summary).toMatch(/fetched uad, notes \(6 new commits\)$/);
+    expect(ev!.data).toEqual({ workshop: false, repos: fetched });
+  });
+
   it('the prompt carries the prompt-builder harness of the project (task 142)', async () => {
     mdb.repos.projects.update(project.id, {
       config_overrides: { prompt_builder: { extra: 'Use pnpm.', dev: { forbid: ['docker'] } } },

@@ -338,6 +338,24 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // Push on demand (task VM-154): the node pushed the run's branch now; per-repo results.
   .define(v1('run.pushed', loose({ repos: z.array(RunPushRepoResult) })))
   // The owner's host root setup ran as root on the run's node (task VM-35): its version and how it ended.
+  // The session's other repos were fetched before it started (task VM-772): heads before/after, new commits.
+  .define(
+    v1(
+      'run.repos_fetched',
+      loose({
+        workshop: z.boolean(),
+        repos: z.array(
+          loose({
+            repo: z.string(),
+            branch: z.string(),
+            before: z.string().nullable(),
+            after: z.string().nullable(),
+            new_commits: z.number().int().nullable(),
+          }),
+        ),
+      }),
+    ),
+  )
   .define(v1('run.root_setup', loose({ sha256: z.string(), ok: z.boolean(), exit_code: z.number().int().nullable() })))
   // A run with full machine access was sent to its node (task VM-36): runtime, root or sudo.
   .define(v1('run.full_access', loose({ runtime: z.string(), as_root: z.boolean(), sudo: z.boolean() })))
