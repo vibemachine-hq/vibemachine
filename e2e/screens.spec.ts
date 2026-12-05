@@ -15250,7 +15250,7 @@ test('repos: pull request integration, issue sync and the review card; task and 
     }),
   );
   await page.route('**/api/v1/git/providers?*', (r) => r.fulfill({ json: { items: [], next_cursor: null } }));
-  const repo = (over: Record<string, unknown>) => ({
+  const repo = <T extends Record<string, unknown>>(over: T) => ({
     version: 1,
     project_id: shop.id,
     readonly: false,
@@ -15303,7 +15303,7 @@ test('repos: pull request integration, issue sync and the review card; task and 
     code = { ...code, ...body, version: (code.version as number) + 1 };
     await r.fulfill({ json: code });
   });
-  const link = (over: Record<string, unknown>) => ({
+  const link = <T extends Record<string, unknown>>(over: T) => ({
     version: 1,
     project_id: shop.id,
     repo_id: code.id,
