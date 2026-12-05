@@ -2745,3 +2745,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   git data: a repo the source's provider hosted is provisioned empty on the target (`--remote repo=url` links one the
   owner pushed instead) — repo history can be large and is moved with git itself. Live state (in-progress and waiting
   tasks, inbox, events, deployments, usage, sessions) stays on the source, and the imported project arrives paused.
+- 2026-12-05 (task VM-61): **published images come from GHCR, built natively per architecture in GitHub Actions;
+  amd64 is verified there.** `.github/workflows/images.yml` builds `images/vibemachine` and `images/vibemachine-run`
+  on GitHub's amd64 (`ubuntu-24.04`) and arm64 (`ubuntu-24.04-arm`) runners — no QEMU, so rule 4's "images are built
+  natively" holds — and publishes `ghcr.io/vibemachine-hq/vibemachine` and `ghcr.io/vibemachine-hq/vibemachine-run`
+  as multi-arch manifests with the built-in `GITHUB_TOKEN` (no stored secret). Tags (`scripts/image-release.mjs`):
+  `sha-<8 hex>` for every published build, `main` for a push to main, `vX.Y.Z` + `latest` for a git tag equal to
+  `v` + package.json's version (a mismatched tag fails the run; a pre-release such as `-rc.1` never moves `latest`).
+  Each per-arch image is pushed untagged by digest, pulled back by that digest on its own architecture and
+  smoke-tested (`scripts/image-smoke.sh`: labels, master health and `/version`, tools; the run image through
+  `scripts/run-image-smoke.sh`); only then the merge job tags the manifest, so a tag never points at an untested arch.
+  OCI labels carry `source`, `revision` (the commit) and `version` = the build identity `<version>+<short sha>` of
+  `scripts/build-info.mjs` (the same value `/version` reports, VM-533), plus SBOM and provenance (mode=max)
+  attestations. Pull requests touching the images build and smoke-test both arches without pushing; forks never push.
+  Since the owner's machines are arm64, the CI smoke is where amd64 images get their regular check. `GITHUB_TOKEN`
+  cannot change a package's visibility: the owner makes each package public once in its GitHub settings (the
+  workflow warns while an anonymous pull fails). Deploying from these images is VM-62.

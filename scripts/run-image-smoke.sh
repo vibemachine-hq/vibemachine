@@ -8,9 +8,11 @@
 # by packages/node/test/mcp-check.it.test.ts (real install, then a check with --network none).
 #   scripts/run-image-smoke.sh            build + check
 #   scripts/run-image-smoke.sh --no-build check an existing vibemachine-run:dev
+#   VIBEM_SMOKE_IMAGE=<ref> … --no-build  check another image (scripts/image-smoke.sh, the GHCR workflow, VM-61)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-image=vibemachine-run:dev
+image="${VIBEM_SMOKE_IMAGE:-vibemachine-run:dev}"
+[[ -z ${VIBEM_SMOKE_IMAGE:-} || ${1:-} == --no-build ]] || { echo "VIBEM_SMOKE_IMAGE needs --no-build" >&2; exit 64; }
 name=vibem-test-run-image
 
 if [[ "${1:-}" != "--no-build" ]]; then
