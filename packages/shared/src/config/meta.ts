@@ -1843,6 +1843,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
+    'config_sync.enabled': {
+      label: 'Config as code',
+      description:
+        'Two-way sync of this project’s settings, automations and environments with .vibemachine/project.yaml in ' +
+        'the workspace repo: edits pushed to the file are applied as new versions, changes made here are committed ' +
+        'by VibeMachine; edits on both sides at once become an inbox item. Secrets are never written to the file; ' +
+        'security settings change only here.',
+      control: sw,
+      effect: 'immediate',
+      related: ['config_sync.milestones'],
+    },
+    'config_sync.milestones': {
+      label: 'Sync milestones too',
+      description: 'Also keep the project’s milestones (key, title, acceptance, order) in .vibemachine/project.yaml.',
+      control: sw,
+      effect: 'immediate',
+    },
     'terminal.merge': {
       label: 'Terminal branch on close',
       description:

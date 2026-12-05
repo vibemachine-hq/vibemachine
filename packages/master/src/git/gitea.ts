@@ -17,6 +17,8 @@ import {
   type ProviderIssue,
   type PullRequestInfo,
   type ProtectBranchesInput,
+  type ReadFileInput,
+  type RepoFile,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,
@@ -243,6 +245,19 @@ export class GiteaProvider implements GitProvider {
       },
     });
     return { commit: res.body?.commit?.sha ?? null, changed: ops.map((o) => o.path) };
+  }
+
+  /** One file of a branch (contents API, task VM-24); null when the repo, branch or file is missing. */
+  async readFile(input: ReadFileInput): Promise<RepoFile | null> {
+    const owner = await this.owner();
+    const branch = input.branch ?? 'main';
+    const res = await this.request<GiteaContent>(
+      'GET',
+      `/repos/${enc(owner.login)}/${enc(input.repo)}/contents/${input.path.split('/').map(enc).join('/')}?ref=${enc(branch)}`,
+      { allow: [404] },
+    );
+    if (res.status !== 200 || res.body?.type !== 'file') return null;
+    return { content: Buffer.from(res.body.content ?? '', 'base64').toString('utf8'), sha: res.body.sha };
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {

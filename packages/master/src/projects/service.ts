@@ -19,7 +19,14 @@ import {
 import type { ProjectGit } from '../git/providers.js';
 import { parseProviderRef, resolveProviderRef } from '../git/provider-ref.js';
 import { slugify, uniqueSlug } from './slug.js';
-import { isProjectTemplate, PROJECT_TEMPLATES, templateFiles, type ProjectTemplate } from './template.js';
+import { isProjectTemplate, PROJECT_TEMPLATES, templateFiles } from './template.js';
+import type { TemplateService } from './template-service.js';
+
+type ProjectTemplateView = ReturnType<TemplateService['resolve']>;
+
+const hasEntities = (b: ProjectTemplateView['bundle']): boolean =>
+  Object.keys(b.config).length > 0 ||
+  b.automations.length + b.environments.length + b.milestones.length + b.skills.length + b.prompts.length > 0;
 
 /** Name of the workspace repo created for every project (SPEC §4.2). */
 export const WORKSPACE_REPO = 'workspace';
@@ -44,6 +51,8 @@ export interface ProjectServiceOptions {
   events?: EventBus;
   /** Vault lookup for repo credentials (task 332). */
   secrets?: SecretLookup;
+  /** Project templates (SPEC §17.14, task VM-777); without it only the generic workspace files exist. */
+  templates?: TemplateService;
 }
 
 /** Enough of the vault to check that a repo's credential secret exists. */
@@ -161,13 +170,17 @@ export class ProjectService {
     actor: string,
     opts: { internal?: boolean; trusted?: boolean } = {},
   ): Promise<Project> {
-    const template = input.template ?? 'default';
-    if (!isProjectTemplate(template)) {
-      throw new HttpError(400, 'validation_failed', `unknown template "${template.slice(0, 64)}"`, {
+    const templates = this.opts.templates;
+    let chosen: ProjectTemplateView | undefined;
+    if (templates) chosen = templates.resolve(input.template);
+    else if (!isProjectTemplate(input.template ?? 'default')) {
+      throw new HttpError(400, 'validation_failed', `unknown template "${(input.template ?? '').slice(0, 64)}"`, {
         templates: PROJECT_TEMPLATES,
       });
     }
-    const planned = planRepos(input.repos ?? []);
+    const template = chosen?.name ?? input.template ?? 'default';
+    // The template's repos layout applies when the caller lists no repos.
+    const planned = planRepos(input.repos ?? chosen?.bundle.repos ?? []);
     const { projects, repos } = this.opts.db.repos;
     for (const r of planned) {
       checkRepoCredential(r.credential, r.remote, this.opts.secrets);
@@ -230,7 +243,8 @@ export class ProjectService {
               repo: remoteName,
               branch: r.default_branch ?? 'main',
               message: `Seed workspace from the ${template} template`,
-              files: templateFiles(template as ProjectTemplate, {
+              files: ((ctx) =>
+                chosen && templates ? templates.seedFiles(chosen, ctx) : templateFiles('default', ctx))({
                 name: project.name,
                 slug: project.slug,
                 keyPrefix: project.key_prefix,
@@ -272,6 +286,10 @@ export class ProjectService {
         },
       }),
     );
+    // The template's entities (skills, prompts, config, milestones, environments, automations) as the owner's.
+    if (chosen && templates && hasEntities(chosen.bundle)) {
+      templates.apply(projects.get(project.id) ?? project, chosen, actor);
+    }
     return projects.get(project.id) ?? project;
   }
 

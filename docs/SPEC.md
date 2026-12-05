@@ -2987,6 +2987,18 @@ Template = bundle {workspace files (rules.md, .vibemachine/Dockerfile, setup.sh)
 prompt-builder options, MCP + skills selection, automations, environments, starter milestones}. Built-ins: generic,
 node-ts, python-uv, rust, android, docs-only; custom templates can be saved from an existing project. Project
 creation by name optionally takes a template (controller picks one from the description).
+Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only) and custom templates (table
+`project_templates`, owner-only `POST /templates`, `DELETE /templates/:name`, save as template
+`POST /projects/:id/template`). A bundle holds workspace files, extra repos, config overrides, automations and
+environments (the `.vibemachine/project.yaml` shapes of §17.25), starter milestones, project skills and prompts.
+`POST /projects {template}` (default `generic`; `default` stays its alias) seeds the workspace with the generic files
+overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
+milestones, environments and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
+server or skill selected in the config that this master lacks) is skipped and noted in `project.template_applied`.
+Saving copies the project's entities except owner-only machine settings (danger switches, `full_access`,
+`test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
+checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
+global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
 
 ### 17.16 Project export / import
 `vibem project export <slug>` → archive (JSON per entity type with versions, memory, prompts, config, MCP/skills
@@ -3103,6 +3115,24 @@ Per project, optional two-way sync between the DB and `.vibemachine/project.yaml
 overrides, prompt-builder options/free text, MCP/skills selection, automations, environments, milestones optional).
 DB remains the source of truth; changes from git are applied as a new version (history + audit) after validation;
 DB changes are committed by the master to the workspace repo; conflicts → inbox item. Secrets never synced.
+Implementation (task VM-24): opt-in per project with `config_sync.enabled` (`config_sync.milestones` adds the
+milestones; `config_sync` itself is never in the file). The file lives on the workspace repo's `merge_to` branch of the
+project's git provider (read with the provider's `readFile`, written with `commitFiles` as the master's identity) and
+holds `version: 1`, `config` (the project's config overrides — prompt-builder options, MCP/skills selection and every
+other project setting), `automations` (by name: `enabled`, `when`, `then`, `max_per_hour`; a webhook `secret` is a
+secret name), `environments` (by name: `url`, `gate`, `deploy`, `health`, `vars`, `runs_may_deploy`) and, with
+milestones on, `milestones` (by key: `title`, `acceptance`, `order`; removing one from the file does not delete it, the
+next commit writes it back). The master keeps the last document both sides agreed on (`config_sync.base`, canonical
+JSON) and syncs every `git.poll_minutes`, a few seconds after a DB edit of these entities, after a run's merge and on
+`POST /projects/:id/config-sync`: only the file changed → validated (YAML, document schema, config validation) and
+applied in one transaction as new versions (config patch, entity changes; history and events with actor
+`config-sync`, plus `config.synced`), then the normalised document is committed back if it differs; only the DB changed
+→ committed; both changed → a `decision` inbox item (keep VibeMachine's / apply the file / leave it). Runs commit to the
+workspace repo, so a file edit carries a project controller's rights: changes to automations, environments or owner-only
+settings wait for an inbox item the **owner** answers (a controller's answer applies nothing owner-only). An invalid file
+raises an item and blocks both directions until it is fixed or overwritten. Secrets: a secret setting in the file must
+be a secret name (a value is refused), other fields use `{{secret:NAME}}`; a rendered file in which the vault's redactor
+finds a registered secret value is never committed (status `error`).
 
 ### 17.26 Run network policy
 Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs (package registries, git provider,

@@ -1,0 +1,270 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- config documents are inspected loosely in assertions */
+// Project templates (SPEC §17.14, task VM-777): built-ins, creating a project from one, save-as-template round trip,
+// custom template CRUD.
+import type { Project, ProjectTemplate } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import { memoryDb } from '../../test/db.js';
+
+const SKILL = `---\nname: release-notes\ndescription: Write release notes. Use when releasing.\n---\n\nBody.\n`;
+const SECRET_VALUE = 'zz-template-secret-value-9931';
+
+let db: MasterDatabase;
+let app: FastifyInstance;
+let git: FakeGitProvider;
+let owner: string;
+let controller: string;
+
+async function call<T = Record<string, any>>(
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  url: string,
+  payload?: object,
+  token = owner,
+): Promise<{ status: number; body: T }> {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${token}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() };
+}
+
+/** Files of a project's workspace repo in the fake provider. */
+function workspaceFiles(project: Project): Map<string, string> {
+  const ws = db.repos.repos.list(project.id).find((r) => r.role === 'workspace')!;
+  const name = ws.remote
+    .split('/')
+    .at(-1)!
+    .replace(/\.git$/, '');
+  return git.files.get(name) ?? new Map();
+}
+
+const config = async (slug: string) =>
+  (await call<{ data: Record<string, any> }>('GET', `/projects/${slug}/config`)).body.data;
+
+beforeEach(async () => {
+  db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  git = new FakeGitProvider();
+  app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens, git });
+  const seed = await call<Project>('POST', '/projects', { name: 'Seed' });
+  controller = tokens.create({ scope: `controller:${seed.body.id}` }).secret;
+});
+
+afterEach(async () => {
+  await app.close();
+  db.close();
+});
+
+describe('project templates', () => {
+  it('lists the built-ins; controllers may read them', async () => {
+    const list = await call<{ items: ProjectTemplate[] }>('GET', '/templates', undefined, controller);
+    expect(list.status).toBe(200);
+    expect(list.body.items.map((t) => t.name)).toEqual([
+      'android',
+      'docs-only',
+      'generic',
+      'node-ts',
+      'python-uv',
+      'rust',
+    ]);
+    expect(list.body.items.every((t) => t.builtin)).toBe(true);
+    const py = await call<ProjectTemplate>('GET', '/templates/python-uv');
+    expect(py.body.bundle.files.map((f) => f.path)).toContain('.vibemachine/setup.sh');
+    expect((await call('GET', '/templates/nope')).status).toBe(404);
+    // Writing templates is the owner's.
+    expect((await call('POST', '/templates', { name: 'x', bundle: {} }, controller)).status).toBe(403);
+  });
+
+  it('creates a project from python-uv: its Dockerfile, setup script, options and milestones', async () => {
+    const res = await call<Project>('POST', '/projects', { name: 'Py App', template: 'python-uv' });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const files = workspaceFiles(res.body);
+    expect(files.get('.vibemachine/Dockerfile')).toContain('FROM vibemachine-run:latest');
+    expect(files.get('.vibemachine/Dockerfile')).toContain('uv');
+    expect(files.get('.vibemachine/setup.sh')).toBe('set -e\nuv sync\n');
+    expect(files.get('.gitignore')).toContain('.venv/');
+    expect(files.get('.vibemachine/rules.md')).toContain('# Py App — agent rules');
+    const cfg = await config('py-app');
+    expect(cfg.prompt_builder.dev.targeted_tests).toBe(true);
+    expect(cfg.prompt_builder.dev.extra).toMatch(/uv run pytest/);
+    expect(db.repos.milestones.list(res.body.id).map((m) => m.title)).toEqual(['Skeleton', 'First feature']);
+    const events = db.repos.events.list({ project_id: res.body.id, limit: 50 });
+    expect(events.find((e) => e.type === 'project.template_applied')?.data).toMatchObject({
+      template: 'python-uv',
+      notes: [],
+    });
+  });
+
+  it('every built-in applies cleanly', async () => {
+    for (const name of ['generic', 'node-ts', 'python-uv', 'rust', 'android', 'docs-only']) {
+      const res = await call<Project>('POST', '/projects', { name: `T ${name}`, template: name });
+      expect(res.status, `${name}: ${JSON.stringify(res.body)}`).toBe(201);
+      const applied = db.repos.events
+        .list({ project_id: res.body.id, limit: 50 })
+        .find((e) => e.type === 'project.template_applied');
+      if (name === 'generic') expect(applied).toBeUndefined();
+      else expect((applied?.data as { notes: string[] }).notes, name).toEqual([]);
+    }
+    // The old name of the generic template still works; an unknown one is refused before anything is created.
+    expect((await call('POST', '/projects', { name: 'Old', template: 'default' })).status).toBe(201);
+    const bad = await call('POST', '/projects', { name: 'Bad', template: 'cobol' });
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain('python-uv');
+    expect(db.repos.projects.getBySlug('bad')).toBeUndefined();
+  });
+
+  it('save-as-template round-trips config, milestones, skills, MCP selection, automations, environments, prompts, files', async () => {
+    const src = (await call<Project>('POST', '/projects', { name: 'Source', repos: [{ name: 'app', role: 'code' }] }))
+      .body;
+    expect((await call('POST', '/skills', { project: 'source', content: SKILL })).status).toBe(201);
+    expect(
+      (await call('POST', '/mcp', { name: 'team-docs', transport: 'http', url: 'https://docs.example.com/mcp' }))
+        .status,
+    ).toBeLessThan(300);
+    expect(
+      (
+        await call('PATCH', '/projects/source/config', {
+          modes: { dev: { effort: 'low' } },
+          prompt_builder: { dev: { max_tasks: 3 } },
+          mcp: { dev: ['team-docs'] },
+          skills: { dev: ['release-notes'] },
+          full_access: true,
+        })
+      ).status,
+      'config patch',
+    ).toBeLessThan(300);
+    expect((await call('POST', '/projects/source/milestones', { title: 'Beta', acceptance: ['works'] })).status).toBe(
+      201,
+    );
+    expect(
+      (
+        await call('POST', '/projects/source/environments', {
+          name: 'prod',
+          url: 'https://source.example',
+          deploy: { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 },
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await call('POST', '/automations', {
+          project: 'source',
+          name: 'deploy after merge',
+          when: { events: ['run.merged'] },
+          then: { kind: 'deploy', environment: 'prod' },
+        })
+      ).status,
+    ).toBe(201);
+    expect((await call('PUT', '/projects/source/prompts/rules', { body: 'Be brief.\n' })).status).toBe(200);
+    // A workspace file edited in git is taken from the repo.
+    workspaceFiles(src).set('.vibemachine/setup.sh', 'set -e\nmake deps\n');
+
+    const saved = await call<ProjectTemplate>('POST', '/projects/source/template', {
+      name: 'mine',
+      description: 'Our stack',
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    expect(saved.body).toMatchObject({ name: 'mine', title: 'Source', builtin: false, description: 'Our stack' });
+    expect(saved.body.bundle.config.full_access).toBeUndefined(); // never copied
+    expect(saved.body.bundle.repos).toEqual([{ name: 'app', role: 'code', path: 'app' }]);
+    expect(saved.body.bundle.files.map((f) => f.path).sort()).toEqual([
+      '.gitignore',
+      '.vibemachine/Dockerfile',
+      '.vibemachine/README.md',
+      '.vibemachine/rules.md',
+      '.vibemachine/setup.sh',
+    ]);
+    expect((await call('POST', '/projects/source/template', { name: 'mine' })).status).toBe(409);
+    expect((await call('POST', '/projects/source/template', { name: 'mine', replace: true })).status).toBe(201);
+
+    const dst = await call<Project>('POST', '/projects', { name: 'Copy', template: 'mine' });
+    expect(dst.status, JSON.stringify(dst.body)).toBe(201);
+    const srcCfg = await config('source');
+    const dstCfg = await config('copy');
+    const { full_access: _fa, ...expected } = srcCfg;
+    expect(dstCfg).toEqual(expected);
+    expect(db.repos.milestones.list(dst.body.id).map((m) => [m.title, m.acceptance])).toEqual([['Beta', ['works']]]);
+    expect(db.repos.skills.list({ project_id: dst.body.id }).map((s) => s.name)).toEqual(['release-notes']);
+    expect(db.repos.automations.list({ project_id: dst.body.id }).map((a) => [a.name, a.then])).toEqual([
+      ['deploy after merge', { kind: 'deploy', environment: 'prod' }],
+    ]);
+    expect(db.repos.environments.list(dst.body.id).map((e) => [e.name, e.url, e.deploy])).toEqual([
+      ['prod', 'https://source.example', { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 }],
+    ]);
+    expect(db.repos.prompts.list(dst.body.id).map((p) => [p.name, p.body])).toEqual([['rules', 'Be brief.\n']]);
+    expect(
+      db.repos.repos
+        .list(dst.body.id)
+        .map((r) => r.name)
+        .sort(),
+    ).toEqual(['app', 'workspace']);
+    const srcFiles = workspaceFiles(src);
+    const dstFiles = workspaceFiles(dst.body);
+    for (const path of ['.vibemachine/setup.sh', '.vibemachine/Dockerfile', '.vibemachine/rules.md', '.gitignore']) {
+      expect(dstFiles.get(path), path).toBe(srcFiles.get(path));
+    }
+  });
+
+  it('custom templates: create from a bundle, validation, no secret values, delete', async () => {
+    const created = await call<ProjectTemplate>('POST', '/templates', {
+      name: 'tiny',
+      title: 'Tiny',
+      bundle: {
+        files: [{ path: 'NOTES.md', content: '# Notes\n' }],
+        config: { prompt_builder: { dev: { subagents: 1 } } },
+        milestones: [{ title: 'One' }],
+      },
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.bundle.milestones).toEqual([{ title: 'One', acceptance: [] }]);
+    const p = await call<Project>('POST', '/projects', { name: 'Tiny One', template: 'tiny' });
+    expect(workspaceFiles(p.body).get('NOTES.md')).toBe('# Notes\n');
+    expect(workspaceFiles(p.body).get('.vibemachine/rules.md')).toContain('Tiny One');
+
+    expect((await call('POST', '/templates', { name: 'python-uv', bundle: {} })).status).toBe(409);
+    expect((await call('POST', '/templates', { name: 'Bad Name', bundle: {} })).status).toBe(400);
+    expect(
+      (await call('POST', '/templates', { name: 'evil', bundle: { files: [{ path: '../x', content: '' }] } })).status,
+    ).toBe(400);
+    const secret = await call('POST', '/templates', {
+      name: 'leaky',
+      bundle: { config: { registry: { secret: { value: SECRET_VALUE } } } },
+    });
+    expect(secret.status).toBe(400);
+    expect(JSON.stringify(secret.body)).toContain('secret values are never synced');
+    const orphan = await call('POST', '/templates', {
+      name: 'orphan',
+      bundle: {
+        automations: [{ name: 'd', when: { events: ['run.merged'] }, then: { kind: 'deploy', environment: 'prod' } }],
+      },
+    });
+    expect(orphan.status).toBe(400);
+
+    expect((await call('DELETE', '/templates/python-uv')).status).toBe(409);
+    expect((await call('DELETE', '/templates/tiny')).status).toBe(200);
+    expect((await call('DELETE', '/templates/tiny')).status).toBe(404);
+    expect((await call('POST', '/projects', { name: 'After', template: 'tiny' })).status).toBe(400);
+  });
+
+  it('a registered secret value never gets into a saved template', async () => {
+    const src = (await call<Project>('POST', '/projects', { name: 'Vault' })).body;
+    expect((await call('POST', '/secrets', { name: 'TOK', value: SECRET_VALUE, project_ids: [src.id] })).status).toBe(
+      201,
+    );
+    const saved = await call<ProjectTemplate>('POST', '/projects/vault/template', {
+      name: 'vaulty',
+      files: [{ path: 'notes.md', content: `token ${SECRET_VALUE}` }],
+    });
+    expect(saved.status).toBe(201);
+    expect(JSON.stringify(saved.body)).not.toContain(SECRET_VALUE);
+  });
+});

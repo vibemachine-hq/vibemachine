@@ -28,12 +28,16 @@ import { doctorCommands } from './doctor.js';
 import { testMachineCommands } from './test-machines.js';
 import { selfUpdateCommands } from './self-update.js';
 import { projectArchiveCommands } from './project-archive.js';
+import { projectConfigSyncCommands } from './project-config-sync.js';
+import { projectTemplateCommands } from './project-template.js';
 
 /** Every CLI command (groups are added by tasks 194–197). */
 export const COMMANDS: readonly Command[] = [
   ...coreCommands,
   ...adminCommands,
   ...projectArchiveCommands,
+  ...projectConfigSyncCommands,
+  ...projectTemplateCommands,
   ...dbMaintenanceCommands,
   ...taskCommands,
   ...inboxCommands,

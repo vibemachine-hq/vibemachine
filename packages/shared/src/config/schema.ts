@@ -808,6 +808,11 @@ function build() {
       /** Minutes between polls of generic remotes for external pushes (task 334); 0 = off. */
       poll_minutes: z.number().int().min(0).max(1440),
     }),
+    /**
+     * Config as code (SPEC §17.25, task VM-24): two-way sync of the project's config, automations, environments
+     * (and milestones with `milestones`) with `.vibemachine/project.yaml` in the workspace repo. Never synced itself.
+     */
+    config_sync: obj({ enabled: z.boolean(), milestones: z.boolean() }),
     /** Workshop projects (SPEC §17.34, task 441). */
     workshop: obj({
       /** Days without a run or message before a workshop goes dormant (its sessions end); null = never. */
@@ -1345,6 +1350,7 @@ export const DEFAULT_CONFIG: Config = {
     danger_changelog_path: '~/CHANGELOG.md',
   },
   git: { poll_minutes: 5 },
+  config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   runs: { background_hold_minutes: 10 },
   trash: { retention_days: 7 },

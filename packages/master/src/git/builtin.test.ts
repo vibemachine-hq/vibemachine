@@ -58,6 +58,14 @@ describe('BuiltinGitProvider (task 322)', () => {
     await expect(
       p.commitFiles({ repo: 'shop-workspace', files: [{ path: '../x', content: '' }], message: 'x' }),
     ).rejects.toMatchObject({ code: 'invalid' });
+    // Reading one file of a branch (task VM-24): content and blob sha; missing file, branch or repo → null.
+    const file = await p.readFile({ repo: 'shop-workspace', path: 'docs/a.md', branch: 'main' });
+    expect(file).toEqual({ content: 'a\n', sha: git(dir, 'rev-parse', 'main:docs/a.md') });
+    expect(await p.readFile({ repo: 'shop-workspace', path: 'docs/none.md' })).toBeNull();
+    expect(await p.readFile({ repo: 'shop-workspace', path: 'docs' })).toBeNull();
+    expect(await p.readFile({ repo: 'shop-workspace', path: 'README.md', branch: 'nope' })).toBeNull();
+    expect(await p.readFile({ repo: 'no-such-repo', path: 'README.md' })).toBeNull();
+    await expect(p.readFile({ repo: 'shop-workspace', path: '../x' })).rejects.toMatchObject({ code: 'invalid' });
 
     // Merges in the bare repo: fast-forward, merge commit, conflict, up to date; merged branch cleanup.
     git(dir, 'branch', 'vibem/run-1', 'main');

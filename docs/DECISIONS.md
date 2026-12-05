@@ -2813,3 +2813,24 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   failed jobs listed) rather than `job` hooks, which would note every failed job separately; GitHub keeps Gitea's
   `workflow_job` + `status`. Push events stay unsubscribed for all three kinds (repo events go through sync, and the
   receivers publish no `repo.pushed`); `push_events` in the capabilities means "the server notifies the master".
+- 2026-12-05 (task VM-24): **config as code: git edits carry a controller's rights; owner-only parts need the owner's
+  answer.** Runs commit to the workspace repo and their branches are merged automatically, so whoever can steer a run
+  could otherwise edit `.vibemachine/project.yaml` to add a script automation, change a deploy action or lift a
+  security setting — all owner-only through the API. A file edit is therefore applied with a project controller's
+  rights; one that touches automations, environments or owner-only settings raises an inbox item and is applied only
+  when the owner answers it. Conflicts are three-way against the last document both sides agreed on (stored per
+  project), so formatting-only edits change nothing and a sync never loops. The sync needs a provider that can read a
+  file: `GitProvider.readFile` was added (Gitea contents API, built-in `git cat-file`); projects whose workspace repo is
+  an external remote do not sync (status `error`). Milestones removed from the file are not deleted (deleting
+  milestones re-files tasks; the next commit restores them in the file).
+- 2026-12-05 (task VM-777): **project templates reuse the config-as-code shapes and apply as the owner; danger
+  settings and MCP definitions are not copied.** A template bundle stores automations and environments in the shapes
+  of `.vibemachine/project.yaml` (VM-24) rather than VM-23 archive rows: archive rows carry ids, versions and
+  timestamps a template must not have, while the file shapes are already validated, id-free and human-editable.
+  Templates are owner-written (`POST /templates`, save-as-template are owner-only), so applying one at project creation
+  creates its automations and environments with the owner's rights even when the global controller creates the
+  project. Saving never copies danger switches, `full_access`, `test_machines` or `host_root_setup`: a template is
+  reused for unrelated projects, and machine access must be granted per project. Project-scoped MCP server definitions
+  stay out (catalog names are unique per master); the `mcp` selection of the config travels, and a selection this
+  master cannot satisfy is skipped with a note instead of failing the project.
+

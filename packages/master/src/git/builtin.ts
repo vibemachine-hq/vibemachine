@@ -29,6 +29,8 @@ import {
   type MergeBranchInput,
   type MergeBranchResult,
   type ProtectBranchesInput,
+  type ReadFileInput,
+  type RepoFile,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,
@@ -241,6 +243,25 @@ export class BuiltinGitProvider implements GitProvider {
         await rm(index, { force: true });
       }
     });
+  }
+
+  /** One file of a branch (task VM-24); null when the repo, branch or file is missing. */
+  async readFile(input: ReadFileInput): Promise<RepoFile | null> {
+    const dir = this.repoDir(input.repo);
+    if (!existsSync(dir)) return null;
+    const branch = input.branch ?? 'main';
+    if (!BRANCH.test(branch)) throw new GitProviderError('invalid', `invalid branch ${branch}`);
+    const path = input.path.replace(/^\/+/, '');
+    if (!path || path.split('/').some((p) => p === '..' || p === '.git' || p === '')) {
+      throw new GitProviderError('invalid', `invalid path ${input.path}`);
+    }
+    const sha = (
+      await git(['-C', dir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}:${path}`]).catch(() => '')
+    ).trim();
+    if (!sha) return null;
+    const type = (await git(['-C', dir, 'cat-file', '-t', sha]).catch(() => '')).trim();
+    if (type !== 'blob') return null;
+    return { content: await git(['-C', dir, 'cat-file', 'blob', sha]), sha };
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {

@@ -20,6 +20,8 @@ export {
   type ProviderIssue,
   type PullRequestInfo,
   type ProtectBranchesInput,
+  type ReadFileInput,
+  type RepoFile,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,

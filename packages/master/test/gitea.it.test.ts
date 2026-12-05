@@ -118,6 +118,15 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     });
     expect(updated.changed).toEqual(['docs/vibemachine/state.md']);
     expect(updated.commit).not.toBe(first.commit);
+    // readFile (task VM-24): the content as committed (UTF-8), the blob sha; missing → null.
+    const read = await git.readFile!({
+      repo: 'it-commit-workspace',
+      path: 'docs/vibemachine/state.md',
+      branch: 'main',
+    });
+    expect(read).toMatchObject({ content: '# State\n\nv2\n', sha: expect.stringMatching(/^[0-9a-f]{40}$/) });
+    expect(await git.readFile!({ repo: 'it-commit-workspace', path: 'docs/vibemachine/none.md' })).toBeNull();
+    expect(await git.readFile!({ repo: 'it-commit-workspace', path: 'docs/vibemachine' })).toBeNull();
     expect(await git.deleteRepo('it-commit-workspace')).toBe(true);
   });
 

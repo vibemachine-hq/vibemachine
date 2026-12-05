@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
@@ -16,6 +17,8 @@ import {
   type ProviderIssue,
   type PullRequestInfo,
   type ProtectBranchesInput,
+  type ReadFileInput,
+  type RepoFile,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,
@@ -143,6 +146,14 @@ export class FakeGitProvider implements GitProvider {
     log.push({ sha, message: input.message, changed });
     this.commits.set(input.repo, log);
     return { commit: sha, changed };
+  }
+
+  /** A committed or seeded file (branches are not modelled: every branch sees the same files). */
+  async readFile(input: ReadFileInput): Promise<RepoFile | null> {
+    this.guard(`readFile:${input.repo}`);
+    const content = this.files.get(input.repo)?.get(input.path);
+    if (content === undefined) return null;
+    return { content, sha: createHash('sha1').update(content).digest('hex') };
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {
