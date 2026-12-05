@@ -2805,3 +2805,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   used, and the proxy service joins the `master` profile. TLS stays out of the master: Caddy terminates it (internal
   CA by default, Let's Encrypt with an e-mail), the master keeps deriving the cookie's `Secure` flag from
   `request.protocol`, and login rules are unchanged (password always, trusted networks by the real client address).
+- **2026-12-05 — GitHub and GitLab webhooks (task VM-781).** One receiver class serves `/webhooks/gitea|github|gitlab/
+  :project` with the same per-project vault secret and the same handling (sync pass for issue/review events, CI
+  failures → notes or merge-branch bug tasks), so only authentication and payload reading differ per kind. GitLab does
+  not sign bodies — it sends the configured secret token in `X-Gitlab-Token` — so the token is compared in constant
+  time (both sides hashed first) instead of an HMAC. GitLab CI failures come from `pipeline` hooks (one per pipeline,
+  failed jobs listed) rather than `job` hooks, which would note every failed job separately; GitHub keeps Gitea's
+  `workflow_job` + `status`. Push events stay unsubscribed for all three kinds (repo events go through sync, and the
+  receivers publish no `repo.pushed`); `push_events` in the capabilities means "the server notifies the master".

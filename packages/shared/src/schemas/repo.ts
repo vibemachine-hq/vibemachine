@@ -275,13 +275,13 @@ export const GitSyncReport = named(
 );
 export type GitSyncReport = z.infer<typeof GitSyncReport>;
 
-/** `POST /projects/:id/git/webhooks` (task VM-14): install the project's Gitea webhooks. */
+/** `POST /projects/:id/git/webhooks` (tasks VM-14, VM-781): install the project's webhooks (Gitea, GitHub, GitLab). */
 export const GitWebhookInstall = named(
   'GitWebhookInstall',
   z.object({
     /**
      * Base URL the git server reaches the master at (default: the master's git base URL, `VIBEM_GIT_BASE_URL`); the
-     * hook URL is `<base>/api/v1/webhooks/gitea/<project slug>`.
+     * hook URL is `<base>/api/v1/webhooks/<gitea|github|gitlab>/<project slug>`.
      */
     base_url: z
       .string()

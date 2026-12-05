@@ -12,7 +12,7 @@ import { loadEnv } from '../env.js';
 import { FakeGitProvider } from '../git/fake.js';
 import { MergeService } from '../runs/merge.js';
 import { TaskService } from '../tasks/service.js';
-import { ciFailureOf, ciTaskTitle, validSignature, webhookSecretName } from './gitea.js';
+import { ciFailureOf, ciTaskTitle, validSignature, webhookSecretName } from './git.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;

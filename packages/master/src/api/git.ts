@@ -17,7 +17,7 @@ import { HttpError } from '../errors.js';
 import { gitLsRemote, type LsRemote } from '../git/poll.js';
 import { parseCredential } from '../git/remote-creds.js';
 import { isDeployKeySecret } from '../git/ssh.js';
-import type { GitProviderService } from '../git/providers.js';
+import { pushEvents, type GitProviderService } from '../git/providers.js';
 import { actorOf } from './actor.js';
 import { ownerOnlyFields } from './owner-only.js';
 import { pageList } from './list.js';
@@ -96,8 +96,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
         pull_requests: caps.pullRequests,
         branch_protection: caps.branchProtection ?? false,
         merge: caps.merge ?? false,
-        // The built-in provider sees pushes in its own hooks, Gitea sends webhooks; generic remotes are polled.
-        push_events: provider.name === 'builtin' || provider.name === 'gitea',
+        push_events: pushEvents(provider.name),
       },
       ...(status.mode ? { mode: status.mode } : {}),
       ...(status.mode || status.degraded?.length ? { degraded: status.degraded ?? [] } : {}),

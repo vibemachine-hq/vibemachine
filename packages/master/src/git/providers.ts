@@ -52,6 +52,12 @@ export interface GitProviderServiceDeps {
 /** What the first-run setup wizard can choose (task VM-44). */
 export type SetupGitKind = SetupGitChoice['kind'];
 
+/**
+ * Whether a provider kind reports pushes and repo events itself: the built-in server through its hooks, Gitea, GitHub
+ * and GitLab through webhooks (tasks VM-14, VM-781); generic remotes are polled.
+ */
+export const pushEvents = (kind: string): boolean => ['builtin', 'gitea', 'github', 'gitlab'].includes(kind);
+
 /** `gitea-<host>` for a provider added by the setup wizard (a valid provider name, at most 40 characters). */
 export function setupProviderName(url: string): string {
   let host = '';
@@ -189,7 +195,7 @@ export class GitProviderService implements ProjectGit {
         pull_requests: caps?.pullRequests ?? false,
         branch_protection: caps?.branchProtection ?? false,
         merge: caps?.merge ?? false,
-        push_events: row.kind === 'builtin' || row.kind === 'gitea',
+        push_events: pushEvents(row.kind),
       },
       error: git ? null : this.rowError(row),
       last_check: this.checks.get(row.name) ?? null,
@@ -423,7 +429,7 @@ export class GitProviderService implements ProjectGit {
         pull_requests: caps.pullRequests,
         branch_protection: caps.branchProtection ?? false,
         merge: caps.merge ?? false,
-        push_events: choice.kind === 'builtin' || choice.kind === 'gitea',
+        push_events: pushEvents(choice.kind),
       },
     };
   }

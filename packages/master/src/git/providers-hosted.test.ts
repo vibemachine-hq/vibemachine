@@ -85,7 +85,7 @@ describe('GitHub/GitLab providers over the API (VM-16)', () => {
         pull_requests: true,
         branch_protection: true,
         merge: true,
-        push_events: false,
+        push_events: true,
       },
     });
     expect(vault.reveal('GITHUB_TOKEN_GITHUB_COM')).toBe(TOKEN);
