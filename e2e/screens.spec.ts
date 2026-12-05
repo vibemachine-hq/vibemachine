@@ -7812,7 +7812,7 @@ test('accounts: Today column, 14-day token bars and the + Account dialog (task 3
   const w = watch(page);
   await page.goto(`${base()}/accounts`);
   await settle(page);
-  await expect(page.getByRole('img', { name: /^Daily tokens for / })).toBeVisible();
+  await expect(page.getByRole('img', { name: /^Daily tokens per account / })).toBeVisible();
   if (info.project.name === 'desktop') await expect(page.getByRole('columnheader', { name: 'Today' })).toBeVisible();
   await check(page, w, info, 'accounts-usage');
   await page.getByRole('button', { name: 'Account', exact: true }).click();

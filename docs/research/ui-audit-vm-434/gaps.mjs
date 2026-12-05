@@ -1,6 +1,6 @@
 // UI audit VM-434: scenario screenshots of the states the VM-350 / VM-597 passes could not cover. Research tool, not
 // product code.
-/* global document, window, getComputedStyle, Event, Notification -- browser code in page.evaluate callbacks */
+/* global document, window, getComputedStyle -- browser code in page.evaluate callbacks */
 //
 //   node docs/research/ui-audit-vm-434/gaps.mjs <scenario> <base-url> <out-dir> [variants=light-d,dark-d,light-p,dark-p]
 //
