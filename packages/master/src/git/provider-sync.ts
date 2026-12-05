@@ -186,6 +186,14 @@ export class ProviderSync {
       report.merged++;
       for (const task of this.tasksOf(link)) {
         if (!OPEN_TASK.has(task.status)) continue;
+        // The task's work in another repo still waits for its own pull request: it waits for that one now.
+        const pending = this.opts.repos.gitLinks
+          .forTask(task.project_id, task.id)
+          .find((l) => l.kind === 'pull_request' && l.state === 'open' && l.id !== link.id);
+        if (pending) {
+          if (task.status === 'waiting') this.opts.repos.tasks.update(task.id, { waiting_on: pending.url });
+          continue;
+        }
         if (this.act(task, 'done', `Pull request #${link.number} was merged into ${link.base ?? repo.merge_to}.`)) {
           report.tasks_done++;
         }

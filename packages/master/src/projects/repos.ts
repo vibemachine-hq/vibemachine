@@ -220,6 +220,7 @@ export class RepoService {
         integration: values.integration === undefined ? repo.integration : values.integration,
         issue_sync: values.issue_sync === undefined ? repo.issue_sync : values.issue_sync,
         credential: values.credential === undefined ? repo.credential : values.credential,
+        remote: values.remote ?? repo.remote,
       },
       this.git(project.id),
       values.integration !== undefined || values.issue_sync !== undefined,
@@ -405,7 +406,12 @@ function parseHttpUrl(remote: string): URL | null {
  * and a repo on it (not a generic remote with its own credential). `changed`: only checked when the request sets them.
  */
 function checkIntegration(
-  input: { integration?: string | undefined; issue_sync?: boolean | undefined; credential?: unknown },
+  input: {
+    integration?: string | undefined;
+    issue_sync?: boolean | undefined;
+    credential?: unknown;
+    remote?: string | undefined;
+  },
   git: Pick<GitProvider, 'name' | 'capabilities'>,
   changed = true,
 ): void {
@@ -423,11 +429,14 @@ function checkIntegration(
       },
     );
   }
-  if (input.credential) {
+  if (
+    input.credential ||
+    (input.remote !== undefined && /^(?:ssh|git\+ssh|ssh\+git):\/\/|^[^/:@\s]+@[^/:\s]+:/i.test(input.remote))
+  ) {
     throw new HttpError(
       400,
       'validation_failed',
-      `${wants} works with repos on the git provider, not generic remotes with their own credential`,
+      `${wants} works with http(s) repos on the git provider, not generic remotes with their own credential or ssh remotes`,
       { field: input.integration === 'pull_request' ? 'integration' : 'issue_sync' },
     );
   }

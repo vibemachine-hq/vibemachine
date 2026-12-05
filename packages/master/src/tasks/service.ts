@@ -1902,10 +1902,11 @@ export class TaskService {
   /**
    * Integration `pull_request` (SPEC §17.13, task VM-21): a task the run finished waits for the pull request carrying
    * its work (`waiting_on` = the pull request URL) instead of a test run, which would test `merge_to` without it; the
-   * merged pull request completes it, a closed one sends it back. Only from in_progress/review/verified.
+   * merged pull request completes it, a closed one sends it back. Only from review/verified (unfinished work is
+   * released by the run's end as usual).
    */
   waitPullRequest(task: Task, url: string, who: TaskActor): Task {
-    if (!['in_progress', 'review', 'verified'].includes(task.status) || task.waiting_on === url) return task;
+    if (!['review', 'verified'].includes(task.status)) return task;
     return this.atomic(() => {
       const from = task.status;
       const updated = this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: url }) ?? task;

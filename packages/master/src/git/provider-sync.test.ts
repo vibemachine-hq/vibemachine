@@ -176,6 +176,22 @@ describe('integration pull_request (task VM-21)', () => {
     expect(mdb.repos.events.list({ type: 'git.pr_closed' })).toHaveLength(1);
   });
 
+  it('a task with pull requests in two repos is done when both are merged', async () => {
+    const ws = mdb.repos.repos.getByName(projectId, 'workspace')!;
+    mdb.repos.repos.update(ws.id, { integration: 'pull_request' });
+    const { run, task } = finishedRun(['workspace', 'lib']);
+    await merges.afterRun(run);
+    const wsPr = git.pulls.get('p-workspace')![0]!;
+    const libPr = git.pulls.get('p-lib')![0]!;
+    expect(mdb.repos.tasks.get(task.id)).toMatchObject({ status: 'waiting', waiting_on: wsPr.url });
+    wsPr.state = 'merged';
+    expect((await sync.syncProject(projectId)).tasks_done).toBe(0);
+    expect(mdb.repos.tasks.get(task.id)).toMatchObject({ status: 'waiting', waiting_on: libPr.url });
+    libPr.state = 'merged';
+    expect((await sync.syncProject(projectId)).tasks_done).toBe(1);
+    expect(mdb.repos.tasks.get(task.id)?.status).toBe('done');
+  });
+
   it('a provider failure while opening is a merge error, nothing linked', async () => {
     const { run, task } = finishedRun(['lib']);
     git.capabilities.pullRequests = true;
