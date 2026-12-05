@@ -2686,7 +2686,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   first publish fail with "File not found"; the prompt now allows Write). Not run: the injected-token session
   (`CLAUDE_CODE_OAUTH_TOKEN`, the vault's setup token) and the Codex `image_gen` call (it would rotate a Codex refresh
   token). So local HTML mockups stay the design path of every run (option A); artifacts for design runs need a Claude
-  node-login account (option B, filed as VM-750 in backlog; the owner is asked, default: stay with A) and Codex concept
+  node-login account (option B, filed as VM-750 in backlog; owner 2026-12-05, VM-755: stay with A, VM-750 stays in backlog) and Codex concept
   images need one owner-run smoke first (option D, VM-751 in backlog). DesignSync (option C) stays out: its target
   closes 2026-12-14.
 - 2026-12-05 (task VM-672): **native units get a memory cap.** `install.sh` writes `MemoryMax` into
