@@ -1,7 +1,7 @@
 // Owner checks in the inbox (task VM-139): steps as a checklist, what the run verified, Done / Failed with a note.
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BuildText, OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, stepsOf } from './OwnerCheck.js';
+import { BuildText, OwnerCheckAnswer, OwnerChecklist, buildBlocks, ownerCheckParts, stepsOf } from './OwnerCheck.js';
 
 // As `TaskService.waitOwner` writes it (packages/master/src/tasks/service.ts).
 const CONTEXT = [
@@ -95,5 +95,25 @@ describe('owner checks (task VM-139)', () => {
     );
     expect(failed).toContain('>vibem run push</code>');
     expect(failed).not.toContain('`');
+  });
+});
+
+describe('buildBlocks (VM-637)', () => {
+  it('turns the repo lines into a list and keeps the other lines as paragraphs', () => {
+    const text = [
+      'Not merged yet: the work is on the run branch.',
+      '- `workspace`: branch `b` at `0123` (3 commits)',
+      '- `internal`: branch `b` at `4567` (1 commit)',
+      '',
+      'Test it without touching your checkout:',
+    ].join('\n');
+    expect(buildBlocks(text)).toEqual([
+      { kind: 'text', text: 'Not merged yet: the work is on the run branch.' },
+      {
+        kind: 'list',
+        items: ['`workspace`: branch `b` at `0123` (3 commits)', '`internal`: branch `b` at `4567` (1 commit)'],
+      },
+      { kind: 'text', text: 'Test it without touching your checkout:' },
+    ]);
   });
 });

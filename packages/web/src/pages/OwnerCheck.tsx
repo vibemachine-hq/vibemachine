@@ -79,15 +79,47 @@ export function BuildText({ text }: { text: string }) {
   );
 }
 
+/** Blocks of a build text: runs of `- ` / `* ` lines become a bullet list (VM-637), other lines stay paragraphs. */
+export function buildBlocks(text: string): ({ kind: 'text'; text: string } | { kind: 'list'; items: string[] })[] {
+  const out: ({ kind: 'text'; text: string } | { kind: 'list'; items: string[] })[] = [];
+  for (const line of text.split('\n')) {
+    const item = /^\s*[-*•]\s+(.*)$/.exec(line);
+    const last = out[out.length - 1];
+    if (item) {
+      if (last?.kind === 'list') last.items.push(item[1]!.trim());
+      else out.push({ kind: 'list', items: [item[1]!.trim()] });
+    } else if (last?.kind === 'text') last.text = `${last.text}\n${line}`;
+    else out.push({ kind: 'text', text: line });
+  }
+  return out
+    .map((b) => (b.kind === 'text' ? { ...b, text: b.text.trim() } : b))
+    .filter((b) => b.kind === 'list' || b.text);
+}
+
 /** The build section with its commands and a Copy button (task VM-276). */
 function BuildBlock({ build }: { build: NonNullable<OwnerCheckParts['build']> }) {
   const [copied, setCopied] = useState(false);
   return (
     <div data-testid="owner-check-build" className="flex min-w-0 flex-col gap-2 rounded-md border border-bd px-3 py-2">
       <p className="text-[12px] font-semibold text-tx2">How to get this build</p>
-      <p className="text-[13px] leading-[1.45] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-        <BuildText text={build.text} />
-      </p>
+      {buildBlocks(build.text).map((b, i) =>
+        b.kind === 'list' ? (
+          <ul
+            key={i}
+            className="flex list-disc flex-col gap-0.5 pl-5 text-[13px] leading-[1.45] [overflow-wrap:anywhere]"
+          >
+            {b.items.map((item, j) => (
+              <li key={j}>
+                <BuildText text={item} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p key={i} className="text-[13px] leading-[1.45] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <BuildText text={b.text} />
+          </p>
+        ),
+      )}
       {build.commands ? (
         <div className="relative min-w-0">
           <pre className="overflow-x-auto rounded-md bg-s2 p-2.5 pr-16 font-mono text-[12px] leading-[1.5] text-tx">

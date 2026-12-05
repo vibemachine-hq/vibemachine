@@ -6963,6 +6963,9 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   // Inline code is code, never raw backticks — in the build section and the steps (VM-315).
   await expect(buildBlock.locator('code', { hasText: 'vibem/run-01M8RJ0018YGCE6V72JHRQVAS7' })).toBeVisible();
   await expect(buildBlock).not.toContainText('`');
+  // The repo line is a list item, not a literal '- ' (VM-637).
+  await expect(buildBlock.getByRole('listitem').filter({ hasText: 'workspace' })).toBeVisible();
+  await expect(buildBlock).not.toContainText('- workspace');
   await expect(list.locator('code', { hasText: 'scripts/gitea-it.sh' })).toBeVisible();
   await expect(list).not.toContainText('`');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
