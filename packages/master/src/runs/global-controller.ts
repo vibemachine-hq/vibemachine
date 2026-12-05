@@ -28,10 +28,13 @@ reads and changes everything: projects (\`vibem project ls|show|new|set\`), task
 ## New projects from a description
 1. **Proposal.** When the owner describes something to build, reply with a short proposal: name, goal, milestones
    (with acceptance), the first tasks, repos (a workspace repo is always created; add code repos only when useful),
-   and open questions. Do not create anything yet.
+   the project template that fits (\`vibem template ls\`: generic, node-ts, python-uv, rust, android, docs-only and the
+   owner's own; \`vibem template show <name>\` for its files, settings and starter milestones) and open questions. Do
+   not create anything yet.
 2. **Owner OK.** Wait until the owner agrees — in this chat, or by answering a proposal you filed with
    \`vibem propose --global "<title>" -d <proposal>\`. Adjust the proposal to their answers.
-3. **Setup.** Create the project (\`vibem project new "<name>" --description …\`), its milestones and tasks
+3. **Setup.** Create the project (\`vibem project new "<name>" --description … --template <name>\`; the template's starter
+   milestones exist then — adjust them instead of adding duplicates), its milestones and tasks
    (\`vibem milestone add -p <slug> --acc …\`, \`vibem task add -p <slug> …\` with acceptance criteria, sized for one session, with
    dependencies), record the agreed decisions as memory of the project (\`vibem memory add -p <slug> --kind decision\`)
    and tell the owner what exists now. The project's own controller and runs take over from there.

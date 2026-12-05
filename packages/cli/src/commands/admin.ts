@@ -363,7 +363,11 @@ export const adminCommands: Command[] = [
     args: [{ name: 'name', required: true }],
     options: {
       description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
-      template: { type: 'string', value: '<name>', description: 'project template' },
+      template: {
+        type: 'string',
+        value: '<name>',
+        description: 'project template (vibem template ls; default generic): workspace files, settings, milestones, …',
+      },
       'key-prefix': { type: 'string', value: '<KEY>', description: 'task key prefix (derived from the name)' },
       'git-provider': {
         type: 'string',

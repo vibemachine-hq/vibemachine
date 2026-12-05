@@ -1428,4 +1428,3 @@ export const projectTemplates = sqliteTable('project_templates', {
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),
 });
-

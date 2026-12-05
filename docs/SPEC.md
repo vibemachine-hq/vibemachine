@@ -2923,6 +2923,18 @@ Template = bundle {workspace files (rules.md, .vibemachine/Dockerfile, setup.sh)
 prompt-builder options, MCP + skills selection, automations, environments, starter milestones}. Built-ins: generic,
 node-ts, python-uv, rust, android, docs-only; custom templates can be saved from an existing project. Project
 creation by name optionally takes a template (controller picks one from the description).
+Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only) and custom templates (table
+`project_templates`, owner-only `POST /templates`, `DELETE /templates/:name`, save as template
+`POST /projects/:id/template`). A bundle holds workspace files, extra repos, config overrides, automations and
+environments (the `.vibemachine/project.yaml` shapes of §17.25), starter milestones, project skills and prompts.
+`POST /projects {template}` (default `generic`; `default` stays its alias) seeds the workspace with the generic files
+overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
+milestones, environments and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
+server or skill selected in the config that this master lacks) is skipped and noted in `project.template_applied`.
+Saving copies the project's entities except owner-only machine settings (danger switches, `full_access`,
+`test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
+checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
+global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
 
 ### 17.16 Project export / import
 `vibem project export <slug>` → archive (JSON per entity type with versions, memory, prompts, config, MCP/skills
