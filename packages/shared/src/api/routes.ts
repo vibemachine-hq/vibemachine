@@ -33,6 +33,12 @@ import {
   ProjectImportResult,
 } from '../schemas/project-archive.js';
 import { ConfigSyncStatus } from '../schemas/config-sync.js';
+import {
+  ProjectTemplate,
+  ProjectTemplateCreate,
+  ProjectTemplateSave,
+  TemplateParams,
+} from '../schemas/project-template.js';
 import { ProvisionTokenCreated } from '../schemas/token.js';
 import {
   TestMachine,
@@ -698,6 +704,57 @@ export const routes = defineRoutes({
     response: ProjectImportResult,
     status: 201,
     bodyLimit: PROJECT_ARCHIVE_MAX_BYTES,
+  },
+  listTemplates: {
+    method: 'GET',
+    path: '/templates',
+    summary:
+      'Project templates (SPEC §17.14): the built-ins (generic, node-ts, python-uv, rust, android, docs-only) and the custom ones saved by the owner',
+    tags: ['projects'],
+    scopes: [O, C, CG],
+    query: listQuery({ name: 'string', builtin: 'boolean' }),
+    response: listOf(ProjectTemplate),
+  },
+  getTemplate: {
+    method: 'GET',
+    path: '/templates/:name',
+    summary: 'One project template with its bundle',
+    tags: ['projects'],
+    scopes: [O, C, CG],
+    params: TemplateParams,
+    response: ProjectTemplate,
+  },
+  createTemplate: {
+    method: 'POST',
+    path: '/templates',
+    summary:
+      'Add a custom project template from a bundle (files, repos, config, automations, environments, milestones, skills, prompts); `replace` overwrites a custom one',
+    tags: ['projects'],
+    scopes: [O],
+    body: ProjectTemplateCreate,
+    response: ProjectTemplate,
+    status: 201,
+  },
+  deleteTemplate: {
+    method: 'DELETE',
+    path: '/templates/:name',
+    summary: 'Remove a custom project template (built-ins: 409)',
+    tags: ['projects'],
+    scopes: [O],
+    params: TemplateParams,
+    response: OkResponse,
+  },
+  saveProjectTemplate: {
+    method: 'POST',
+    path: '/projects/:id/template',
+    summary:
+      'Save a project as a custom template: its config, milestones, automations, environments, skills and prompts, workspace files from the body or the workspace repo',
+    tags: ['projects'],
+    scopes: [O],
+    params: ProjectParams,
+    body: ProjectTemplateSave,
+    response: ProjectTemplate,
+    status: 201,
   },
   getConfigSync: {
     method: 'GET',

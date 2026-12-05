@@ -173,20 +173,53 @@ export function parseProjectYaml(text: string, milestones: boolean): ParsedYaml 
   }
   const doc = parsed.data;
   const errors: string[] = [];
-  const config = validateConfigOverrides(doc.config);
-  if (!config.ok) errors.push(...config.errors.slice(0, 20).map((e) => `config.${e.path}: ${e.message}`));
+  errors.push(...configProblems(doc.config));
   if (Object.hasOwn(doc.config, 'config_sync')) errors.push('config.config_sync: set in VibeMachine only, not synced');
-  for (const path of secretSettingPaths(doc.config)) {
-    const value = path
-      .split('.')
-      .reduce<unknown>((n, k) => (n as Record<string, unknown> | undefined)?.[k], doc.config);
+  if (errors.length) return { ok: false, errors };
+  if (!milestones) delete doc.milestones;
+  return { ok: true, doc };
+}
+
+/**
+ * Problems of config overrides that come from a file or a template: validation errors and secret values at secret
+ * settings (only secret names may stand there).
+ */
+export function configProblems(config: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  const checked = validateConfigOverrides(config);
+  if (!checked.ok) errors.push(...checked.errors.slice(0, 20).map((e) => `config.${e.path}: ${e.message}`));
+  for (const path of secretSettingPaths(config)) {
+    const value = path.split('.').reduce<unknown>((n, k) => (n as Record<string, unknown> | undefined)?.[k], config);
     if (value !== null && typeof value !== 'string') {
       errors.push(`config.${path}: secret values are never synced — give the secret's name`);
     }
   }
-  if (errors.length) return { ok: false, errors };
-  if (!milestones) delete doc.milestones;
-  return { ok: true, doc };
+  return errors;
+}
+
+/** A project's automations and environments in the file's shapes (sorted by name). */
+export function projectSections(
+  repos: Pick<MasterDatabase['repos'], 'automations' | 'environments'>,
+  projectId: string,
+): Pick<Doc, 'automations' | 'environments'> {
+  return {
+    automations: repos.automations
+      .list({ project_id: projectId })
+      .sort(byName)
+      .map((a) => ({ name: a.name, enabled: a.enabled, when: a.when, then: a.then, max_per_hour: a.max_per_hour })),
+    environments: repos.environments
+      .list(projectId)
+      .sort(byName)
+      .map((e) => ({
+        name: e.name,
+        url: e.url,
+        gate: e.gate,
+        deploy: e.deploy,
+        health: e.health,
+        vars: e.vars,
+        runs_may_deploy: e.runs_may_deploy,
+      })),
+  };
 }
 
 /** Normalises a document through the file schema (defaults filled in), so DB and file compare equal. */
@@ -293,22 +326,7 @@ export class ConfigSync {
     const doc: Doc = {
       version: CONFIG_SYNC_FORMAT_VERSION,
       config,
-      automations: this.repos.automations
-        .list({ project_id: project.id })
-        .sort(byName)
-        .map((a) => ({ name: a.name, enabled: a.enabled, when: a.when, then: a.then, max_per_hour: a.max_per_hour })),
-      environments: this.repos.environments
-        .list(project.id)
-        .sort(byName)
-        .map((e) => ({
-          name: e.name,
-          url: e.url,
-          gate: e.gate,
-          deploy: e.deploy,
-          health: e.health,
-          vars: e.vars,
-          runs_may_deploy: e.runs_may_deploy,
-        })),
+      ...projectSections(this.repos, project.id),
     };
     if (milestones) {
       doc.milestones = this.repos.milestones

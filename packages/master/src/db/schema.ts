@@ -1417,3 +1417,15 @@ export const configSync = sqliteTable('config_sync', {
   synced_at: text('synced_at'),
   updated_at: text('updated_at').notNull(),
 });
+
+/** Custom project templates (SPEC §17.14, task VM-777); built-ins live in code. `bundle` = `ProjectTemplateBundle`. */
+export const projectTemplates = sqliteTable('project_templates', {
+  name: text('name').primaryKey(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  bundle: json<Record<string, unknown>>('bundle').notNull(),
+  created_by: text('created_by').notNull(),
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
