@@ -62,10 +62,10 @@ export function GitLinkAnchor({
       className={`inline-flex min-w-0 items-baseline gap-1.5 text-blue hover:underline ${className}`}
       title={`Open ${link.kind === 'pull_request' ? 'pull request' : 'issue'} #${link.number} on the git provider`}
     >
-      <Icon size={13} aria-hidden="true" className="shrink-0 self-center" />
+      <Icon size={13} aria-hidden="true" className="mt-[3px] shrink-0 self-start" />
       <span className="shrink-0 font-mono">{`#${link.number}`}</span>
       <span className="min-w-0 [overflow-wrap:anywhere]">{link.title}</span>
-      <ArrowUpRight size={12} aria-hidden="true" className="shrink-0 self-center" />
+      <ArrowUpRight size={12} aria-hidden="true" className="mt-[3px] shrink-0 self-start" />
     </a>
   );
 }
@@ -210,7 +210,9 @@ function LinkRow({
           <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{`${l.head} → ${l.base}`}</span>
         ) : null}
         {run && l.run_id ? (
-          <Link to={run} className="font-mono text-blue hover:underline">{`run ${shortRun(l.run_id)}`}</Link>
+          <Link to={run} className="font-mono text-blue hover:underline">
+            {shortRun(l.run_id)}
+          </Link>
         ) : null}
         <span title={fullTime(l.updated_at)}>{`updated ${ago(l.updated_at)}`}</span>
       </div>

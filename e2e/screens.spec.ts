@@ -15433,7 +15433,7 @@ test('repos: pull request integration, issue sync and the review card; task and 
   await expect(integration.getByRole('radio', { name: 'pull request' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByText('Runs open a pull request into develop')).toBeVisible();
   const repoCard = page.locator('[data-testid="repo-integration"]').filter({ has: integration });
-  await repoCard.getByRole('checkbox', { name: /Sync issues/ }).check();
+  await repoCard.getByRole('checkbox', { name: /Sync issues/ }).click();
   await expect(repoCard.getByRole('checkbox', { name: /Sync issues/ })).toBeChecked();
   expect(patches).toEqual([{ integration: 'pull_request' }, { issue_sync: true }]);
 
