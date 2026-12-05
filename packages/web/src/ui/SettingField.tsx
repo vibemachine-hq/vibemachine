@@ -26,7 +26,7 @@ import {
   type SettingControl,
   type SettingMeta,
 } from '@vibem/shared';
-import { ArrowDown, ArrowUp, CircleHelp, Plus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, X } from 'lucide-react';
 import { Fragment, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
@@ -371,22 +371,27 @@ function PolicyRules({
             {/* Provider and effort side by side, the model below at full width: no select wraps alone (VM-734). */}
             <div className="flex min-w-0 flex-wrap items-start gap-2 text-[12px] text-tx2">
               <span className="w-12 shrink-0 pt-2">set</span>
-              <SelectBox
-                value={r.set.provider ?? ''}
-                options={['', ...PROVIDERS]}
-                labels={{ '': 'provider: keep' }}
-                onChange={(v) => setField(i, 'provider', v)}
-                label={`${n}: provider`}
-                disabled={disabled}
-              />
-              <SelectBox
-                value={r.set.effort ?? ''}
-                options={['', ...(provider ? PROVIDER_EFFORTS[provider] : EFFORTS)]}
-                labels={{ '': 'effort: keep' }}
-                onChange={(v) => setField(i, 'effort', v)}
-                label={`${n}: effort`}
-                disabled={disabled}
-              />
+              {/* The two selects share a row; too narrow (phones) they stack at full width, never one alone (VM-745). */}
+              <span className="flex min-w-0 flex-1 flex-wrap gap-2">
+                <SelectBox
+                  grow
+                  value={r.set.provider ?? ''}
+                  options={['', ...PROVIDERS]}
+                  labels={{ '': 'provider: keep' }}
+                  onChange={(v) => setField(i, 'provider', v)}
+                  label={`${n}: provider`}
+                  disabled={disabled}
+                />
+                <SelectBox
+                  grow
+                  value={r.set.effort ?? ''}
+                  options={['', ...(provider ? PROVIDER_EFFORTS[provider] : EFFORTS)]}
+                  labels={{ '': 'effort: keep' }}
+                  onChange={(v) => setField(i, 'effort', v)}
+                  label={`${n}: effort`}
+                  disabled={disabled}
+                />
+              </span>
               <ModelPicker
                 value={r.set.model ?? ''}
                 onChange={(v) => setField(i, 'model', v.trim())}
@@ -420,6 +425,7 @@ function SelectBox({
   label,
   labels,
   disabled,
+  grow = false,
 }: {
   value: string;
   options: readonly string[];
@@ -427,22 +433,31 @@ function SelectBox({
   label: string;
   labels?: Record<string, string>;
   disabled?: boolean | undefined;
+  /** Share the row's width with its siblings (each at least 9rem, wrapping below that) instead of sizing to the text. */
+  grow?: boolean;
 }) {
   const all = options.includes(value) ? options : [value, ...options];
+  // The browser's own arrow is hidden and drawn like the ModelPicker's (same chevron, place and padding), so a
+  // select next to a model combobox looks like one control family (VM-745).
   return (
-    <select
-      aria-label={label}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
-      className={`${FIELD} max-w-[320px]`}
-    >
-      {all.map((o) => (
-        <option key={o} value={o}>
-          {labels?.[o] ?? o}
-        </option>
-      ))}
-    </select>
+    <span className={`relative inline-flex max-w-[320px] min-w-0 items-center ${grow ? 'flex-1 basis-36' : ''}`}>
+      <select
+        aria-label={label}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${FIELD} ${grow ? 'w-full' : ''} max-w-full cursor-pointer appearance-none pr-8 disabled:cursor-default`}
+      >
+        {all.map((o) => (
+          <option key={o} value={o}>
+            {labels?.[o] ?? o}
+          </option>
+        ))}
+      </select>
+      <span className="pointer-events-none absolute right-1 flex h-6 w-6 items-center justify-center text-tx3">
+        <ChevronDown size={14} aria-hidden="true" />
+      </span>
+    </span>
   );
 }
 
