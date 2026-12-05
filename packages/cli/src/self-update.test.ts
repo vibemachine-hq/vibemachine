@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   parseEnvFile,
   parseSha256,
+  restoredConf,
   selfUpdate,
   SelfUpdateError,
   type ExecResult,
@@ -68,6 +69,10 @@ class FakeSystem implements SelfUpdateSystem {
   readlink(p: string) {
     return Promise.resolve(this.links.get(p) ?? null);
   }
+  writeText(p: string, text: string) {
+    this.files.set(p, text);
+    return Promise.resolve();
+  }
   setLink(link: string, target: string) {
     this.links.set(link, target);
     return Promise.resolve();
@@ -132,6 +137,9 @@ class FakeSystem implements SelfUpdateSystem {
         this.files.set(`${P}/releases/${v}/VERSION`, `${v}\n`);
         this.links.set(`${P}/previous`, this.links.get(`${P}/current`)!);
         this.links.set(`${P}/current`, `releases/${v}`);
+        // Like the real install.sh, it rewrites install.conf with its own version.
+        const conf = this.files.get(CONF);
+        if (conf) this.files.set(CONF, conf.replace(/^VIBEM_INSTALL_VERSION=.*$/m, `VIBEM_INSTALL_VERSION=${v}`));
         this.onInstall();
       }
       return Promise.resolve({ code: this.installCode, stdout: '' });
@@ -258,6 +266,8 @@ describe('vibem self-update (task VM-583)', () => {
     expect(sys.links.has(`${P}/previous`)).toBe(false);
     expect(sys.files.has(`${P}/releases/1.1.0/VERSION`)).toBe(false);
     expect(sys.execs.at(-1)).toBe('systemctl restart vibemachine-master.service');
+    // install.conf names the restored release again, not the failed one (VM-668).
+    expect(sys.files.get(CONF)).toBe(confText());
     expect(log.join('\n')).toMatch(/rolling back to 1.0.0[\s\S]*rolled back: 1.0.0 runs again/);
   });
 
@@ -265,6 +275,7 @@ describe('vibem self-update (task VM-583)', () => {
     sys.installCode = 1;
     expect(await run()).toMatchObject({ status: 'rolled_back', error: 'install.sh of 1.1.0 failed (exit 1)' });
     expect(sys.links.get(`${P}/current`)).toBe('releases/1.0.0');
+    expect(sys.files.get(CONF)).toMatch(/^VIBEM_INSTALL_VERSION=1\.0\.0$/m);
 
     sys.installCode = 0;
     sys.healthy = () => false;
@@ -404,6 +415,16 @@ describe('vibem self-update without --to: the master’s bundles (task VM-590)',
     await expect(runAuto()).rejects.toThrow(
       /the master at https:\/\/m.example.com:3100 serves no bundle for linux\/arm64/,
     );
+  });
+});
+
+describe('restoredConf (VM-668)', () => {
+  it('sets the version line to the restored release, adds it when missing, keeps an unknown version out', () => {
+    expect(restoredConf(confText().replace('=1.0.0', '=0.9.0'), '1.0.0')).toBe(confText());
+    expect(restoredConf('VIBEM_INSTALL_ROLE=master', '1.0.0')).toBe(
+      'VIBEM_INSTALL_ROLE=master\nVIBEM_INSTALL_VERSION=1.0.0\n',
+    );
+    expect(restoredConf('A=1\n', 'unknown version')).toBe('A=1\n');
   });
 });
 

@@ -56,6 +56,8 @@ export interface SelfUpdateSystem {
   readText(path: string): Promise<string | null>;
   exists(path: string): Promise<boolean>;
   readlink(path: string): Promise<string | null>;
+  /** Replaces a file atomically (temp file + rename), mode 0644. */
+  writeText(path: string, text: string): Promise<void>;
   /** Points `link` at `target` atomically (temp link + rename). */
   setLink(link: string, target: string): Promise<void>;
   /** Removes a file, link or directory tree; no error when missing. */
@@ -398,6 +400,8 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     await sys.setLink(currentLink, oldTarget);
     if ((await sys.readlink(`${conf.prefix}/previous`)) === oldTarget) await sys.remove(`${conf.prefix}/previous`);
     if (failed && failed !== oldTarget) await sys.remove(`${conf.prefix}/${failed}`);
+    // The failed release's install.sh rewrote install.conf (its version among it): back to this install's own (VM-668).
+    await sys.writeText(opts.confPath, restoredConf(confText, from));
     const again = sys.now();
     for (const u of unitsOf(conf)) {
       const r = await sys.exec('systemctl', ['restart', `${u}.service`]);
@@ -414,6 +418,14 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
   } finally {
     await sys.remove(work);
   }
+}
+
+/** install.conf as it was before the update, its VIBEM_INSTALL_VERSION set to the restored release's VERSION. */
+export function restoredConf(before: string, version: string): string {
+  if (!VERSION_RE.test(version)) return before;
+  const line = `VIBEM_INSTALL_VERSION=${version}`;
+  if (/^VIBEM_INSTALL_VERSION=.*$/m.test(before)) return before.replace(/^VIBEM_INSTALL_VERSION=.*$/m, line);
+  return `${before}${before === '' || before.endsWith('\n') ? '' : '\n'}${line}\n`;
 }
 
 /** Waits until every service of the install is healthy; null when it is, else what is wrong at the deadline. */
@@ -475,6 +487,12 @@ export async function processSystem(): Promise<SelfUpdateSystem> {
     readText: (p) => fs.readFile(p, 'utf8').catch(() => null),
     exists,
     readlink: (p) => fs.readlink(p).catch(() => null),
+    writeText: async (p, text) => {
+      const tmp = path.join(path.dirname(p), `.${path.basename(p)}.${process.pid}.new`);
+      await fs.writeFile(tmp, text, { mode: 0o644 });
+      await fs.chmod(tmp, 0o644);
+      await fs.rename(tmp, p);
+    },
     setLink: async (link, target) => {
       const tmp = path.join(path.dirname(link), `.${path.basename(link)}.${process.pid}.new`);
       await fs.rm(tmp, { force: true });
