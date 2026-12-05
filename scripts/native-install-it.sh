@@ -151,6 +151,12 @@ for _ in $(seq 60); do
   sleep 1
 done
 [ "$online" = ready ] || fail "node native-b is not ready (status: ${online:-missing})"
+# The node reports the build it runs (VM-671): version + commit of the node build in the bundle, the identity a bundle
+# cut without --version carries as its VERSION (native-bundle.sh).
+want_build="$(node scripts/build-info.mjs --ident-of "$(readlink -f "$app/master/node_modules/@vibem/node")/dist/build-info.json")"
+got_build="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" |
+  node -e 'const b=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write((b.items??b).find(x=>x.name==="native-b")?.build ?? "")')"
+[ "$got_build" = "$want_build" ] || fail "node build is '$got_build', the bundle's build is '$want_build'"
 echo "native-install-it: node joined, heartbeats arrive (ready)" >&2
 
 # ── 3. upgrade ──

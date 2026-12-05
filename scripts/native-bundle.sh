@@ -6,7 +6,9 @@
 #
 #   scripts/native-bundle.sh [--image vibemachine:dev] [--out dist-native] [--version <v>]
 #
-# --version defaults to the image's version label, else `node scripts/build-info.mjs --ident` (`<version>+<sha>`).
+# --version defaults to the image's version label, else the identity of the image's build stamp
+# (`/app/master/dist/build-info.json`: `<version>+<sha>`, what its master and nodes report as their build), else
+# `node scripts/build-info.mjs --ident` of this checkout.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,15 +26,6 @@ done
 command -v docker >/dev/null || { echo "no docker CLI on PATH" >&2; exit 2; }
 docker image inspect "$image" >/dev/null 2>&1 || { echo "image $image not found" >&2; exit 2; }
 arch="$(docker image inspect -f '{{.Architecture}}' "$image")"
-# The image's own build identity (label set by deploy builds, task VM-533), else this checkout's.
-if [ -z "$version" ]; then
-  version="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image" 2>/dev/null || true)"
-fi
-if [ "$version" = "<no value>" ]; then version=""; fi
-if [ -z "$version" ]; then version="$(node scripts/build-info.mjs --ident 2>/dev/null || true)"; fi
-if [ -z "$version" ]; then version="$(node -p 'require("./package.json").version')"; fi
-version="${version//[^A-Za-z0-9.+_-]/-}"
-name="vibemachine-${version}-linux-${arch}"
 
 work="$(mktemp -d)"
 cid=""
@@ -42,6 +35,19 @@ cleanup() {
 }
 trap cleanup EXIT
 cid="$(docker create --memory 64m "$image")"
+# The image's own build identity: its version label (set by deploy builds, task VM-533), else the build stamp the image
+# carries (dist/build-info.json: the same version and commit its master and node report, VM-671), else this checkout's.
+if [ -z "$version" ]; then
+  version="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image" 2>/dev/null || true)"
+fi
+if [ "$version" = "<no value>" ]; then version=""; fi
+if [ -z "$version" ] && docker cp "$cid:/app/master/dist/build-info.json" "$work/build-info.json" 2>/dev/null; then
+  version="$(node scripts/build-info.mjs --ident-of "$work/build-info.json" 2>/dev/null || true)"
+fi
+if [ -z "$version" ]; then version="$(node scripts/build-info.mjs --ident 2>/dev/null || true)"; fi
+if [ -z "$version" ]; then version="$(node -p 'require("./package.json").version')"; fi
+version="${version//[^A-Za-z0-9.+_-]/-}"
+name="vibemachine-${version}-linux-${arch}"
 root="$work/$name"
 mkdir -p "$root/app" "$root/node/bin"
 for d in master cli web probe; do docker cp "$cid:/app/$d" - | tar -C "$root/app" -xf -; done

@@ -56,8 +56,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(buildIdent());
     process.exit(0);
   }
+  // `--ident-of <build-info.json>` prints the identity of a written stamp (native-bundle.sh: the image's, VM-671).
+  if (out === '--ident-of') {
+    const raw = JSON.parse(readFileSync(process.argv[3] ?? '', 'utf8'));
+    const commit = typeof raw.commit === 'string' && /^[0-9a-f]{7,40}$/.test(raw.commit) ? raw.commit : null;
+    console.log(buildIdent({ version: raw.version, commit, dirty: raw.dirty === true }));
+    process.exit(0);
+  }
   if (!out) {
-    console.error('usage: build-info.mjs <out.json> | --ident');
+    console.error('usage: build-info.mjs <out.json> | --ident | --ident-of <build-info.json>');
     process.exit(64);
   }
   writeFileSync(out, `${JSON.stringify(buildInfo(), null, 2)}\n`);
