@@ -124,7 +124,7 @@ describe('push webhooks (task VM-784)', () => {
     });
     expect(pushed()).toEqual([]);
     vi.advanceTimersByTime(5_000);
-    expect(pushed().map((p) => (p as { after: string }).after)).toEqual([sha('9')]);
+    expect(pushed().map((p) => (p as unknown as { after: string }).after)).toEqual([sha('9')]);
   });
 
   it('commits the master made itself (config sync, memory export) are not reported', async () => {
