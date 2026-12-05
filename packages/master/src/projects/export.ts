@@ -25,6 +25,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Redactor } from '../redact.js';
 import type { TranscriptStore } from '../transcripts/store.js';
+import { provisionedOnImport, type RepoHistory } from './history.js';
 
 /** Run statuses whose runs are over (exported with `transcripts`); `idle` sessions are imported as stopped. */
 export const FINISHED_RUN_STATUSES = ['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited', 'idle'] as const;
@@ -37,6 +38,8 @@ type Row = Record<string, unknown>;
 export interface ProjectExportOptions {
   artifacts?: boolean | undefined;
   transcripts?: boolean | undefined;
+  /** Git bundles of the provider-hosted repos (task VM-774; {@link ProjectExporter.exportWithHistory}). */
+  repos?: boolean | undefined;
 }
 
 export interface ProjectExporterOptions {
@@ -46,10 +49,36 @@ export interface ProjectExporterOptions {
   transcripts?: TranscriptStore;
   events?: EventBus;
   now?: () => string;
+  /** Bundles repo history (task VM-774). */
+  history?: Pick<RepoHistory, 'bundles'>;
 }
 
 export class ProjectExporter {
   constructor(private readonly opts: ProjectExporterOptions) {}
+
+  /**
+   * {@link export}, plus with `repos` the git history of every repo import would provision anew (task VM-774), added
+   * after the redaction pass (a bundle is binary data, not text to redact).
+   */
+  async exportWithHistory(
+    project: Project,
+    options: ProjectExportOptions = {},
+    actor = 'system',
+  ): Promise<ProjectArchive> {
+    if (!options.repos) return this.export(project, options, actor);
+    if (!this.opts.history) throw HttpError.conflict('this master cannot export repo history');
+    const hosted = this.opts.db.repos.repos
+      .list(project.id)
+      .filter((r) => r.remote && provisionedOnImport(r as unknown as Record<string, unknown>, project.git_provider));
+    const bundles = await this.opts.history.bundles(hosted);
+    const archive = this.export(project, options, actor);
+    return {
+      ...archive,
+      options: { ...archive.options, repos: true },
+      counts: { ...archive.counts, repo_history: bundles.length },
+      git_bundles: bundles,
+    };
+  }
 
   export(project: Project, options: ProjectExportOptions = {}, actor = 'system'): ProjectArchive {
     if (project.internal) throw HttpError.conflict('the internal project is not exported');

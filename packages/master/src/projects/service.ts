@@ -168,7 +168,16 @@ export class ProjectService {
   async create(
     input: ProjectCreateInput,
     actor: string,
-    opts: { internal?: boolean; trusted?: boolean } = {},
+    opts: {
+      internal?: boolean;
+      trusted?: boolean;
+      /**
+       * Per repo name: fills a provisioned repo with history instead of the template seed (project import with git
+       * bundles, task VM-774); runs before its branches are protected. A failure undoes the project like any
+       * provisioning failure.
+       */
+      history?: ReadonlyMap<string, (cloneUrl: string, git: GitProvider) => Promise<void>>;
+    } = {},
   ): Promise<Project> {
     const templates = this.opts.templates;
     let chosen: ProjectTemplateView | undefined;
@@ -238,7 +247,9 @@ export class ProjectService {
           provisioned.push(remoteName);
           const row = repos.getByName(project.id, r.name);
           if (row) repos.update(row.id, { remote: remote.cloneUrl, provider_access: true });
-          if (r.role === 'workspace') {
+          const history = opts.history?.get(r.name);
+          if (history) await history(remote.cloneUrl, git);
+          else if (r.role === 'workspace') {
             await git.seedFiles({
               repo: remoteName,
               branch: r.default_branch ?? 'main',

@@ -13,10 +13,10 @@ export function registerProjectArchiveRoutes(
   exporter: ProjectExporter,
   importer: ProjectImporter,
 ): void {
-  registerRoute(api, routes.exportProject, deps, ({ params, query, principal, reply }) => {
+  registerRoute(api, routes.exportProject, deps, async ({ params, query, principal, reply }) => {
     const project = deps.repos.projects.resolve(params.id);
     if (!project) throw HttpError.notFound('project not found');
-    const archive = exporter.export(project, query, actorOf(principal));
+    const archive = await exporter.exportWithHistory(project, query, actorOf(principal));
     void reply.header('content-disposition', `attachment; filename="${project.slug}.vibem-project.json"`);
     return archive;
   });

@@ -180,6 +180,7 @@ import { TemplateService } from './projects/template-service.js';
 import { registerTemplateRoutes } from './api/templates.js';
 import { registerConfigSyncRoutes } from './api/config-sync.js';
 import { ProjectImporter } from './projects/import.js';
+import { RepoHistory } from './projects/history.js';
 import { WorkshopSleep } from './projects/workshop.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
@@ -389,6 +390,8 @@ export interface AppDeps {
   dbMaintenanceDir?: string;
   /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
   vault?: SecretVault;
+  /** Repo history of project archives (task VM-774); built over the project git providers when omitted. */
+  repoHistory?: RepoHistory;
   /** Git provider (SPEC §4.2); selected from the extension registry by `VIBEM_GIT_PROVIDER` when omitted. */
   git?: GitProvider;
   /** Extension registry (SPEC §17.4) pre-filled by tests/plugins; built-ins are added to it. */
@@ -487,6 +490,7 @@ export async function buildApp({
   tokens,
   events,
   vault,
+  repoHistory: repoHistoryOption,
   git,
   extensions,
   transcripts,
@@ -2564,13 +2568,16 @@ export async function buildApp({
       if (db && projectService)
         registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets);
       if (db && projectService) {
-        // Project export / import (SPEC §17.16, task VM-23).
+        // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
+        const repoHistory =
+          repoHistoryOption ?? new RepoHistory({ gitFor: projectGit, ...(secretVault ? { vault: secretVault } : {}) });
         registerProjectArchiveRoutes(
           api,
           { repos: db.repos },
           new ProjectExporter({
             db,
             transcripts: transcriptStore,
+            history: repoHistory,
             ...(secretVault ? { redactor: secretVault.redactor } : {}),
             ...(bus ? { events: bus } : {}),
           }),
@@ -2578,6 +2585,7 @@ export async function buildApp({
             db,
             projects: projectService,
             transcripts: transcriptStore,
+            history: repoHistory,
             newId,
             ...(secretVault ? { secrets: secretVault } : {}),
             ...(bus ? { events: bus } : {}),

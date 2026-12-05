@@ -3042,6 +3042,11 @@ one when free); one id map rewrites every reference. Repos the source's provider
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
 repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
 blocked, inbox items, events, deployments and usage stay on the source, and an active project arrives paused.
+Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
+tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
+provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
+passes `--remote`). Import verifies each bundle and pushes it into the repo provisioned for it instead of the template
+seed, before the branches are protected; a failed push undoes the project like any provisioning failure.
 Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
 transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
 or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos

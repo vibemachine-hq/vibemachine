@@ -10,6 +10,7 @@ import type { Project, ProjectArchive, ProjectImportResult } from '@vibem/shared
 import { useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { formatSize } from '../../ui/attachments.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { Button, Dialog, INPUT } from '../controls.js';
@@ -64,20 +65,25 @@ function download(name: string, text: string) {
 export function ExportProjectCard({ project }: { project: Project }) {
   const [artifacts, setArtifacts] = useState(false);
   const [transcripts, setTranscripts] = useState(false);
+  const [repos, setRepos] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const run = useMutation({
     mutationFn: async () => {
       const archive = (await api.ops.exportProject({
         params: { id: project.id },
-        query: { ...(artifacts ? { artifacts: true } : {}), ...(transcripts ? { transcripts: true } : {}) } as never,
+        query: {
+          ...(artifacts ? { artifacts: true } : {}),
+          ...(transcripts ? { transcripts: true } : {}),
+          ...(repos ? { repos: true } : {}),
+        } as never,
       })) as ProjectArchive;
       const text = JSON.stringify(archive);
       download(exportFileName(project.slug), text);
-      return { archive, size: text.length };
+      return { archive, size: new Blob([text]).size };
     },
     onSuccess: ({ archive, size }) =>
       setDone(
-        `Downloaded ${exportFileName(project.slug)} (${(size / 1024 / 1024).toFixed(1)} MB): ${countsText(
+        `Downloaded ${exportFileName(project.slug)} (${formatSize(size)}): ${countsText(
           (archive.counts ?? {}) as Record<string, number>,
         )}.`,
       ),
@@ -99,6 +105,10 @@ export function ExportProjectCard({ project }: { project: Project }) {
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={transcripts} onChange={(e) => setTranscripts(e.target.checked)} />
             Finished runs with transcripts
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={repos} onChange={(e) => setRepos(e.target.checked)} />
+            Repo history (git bundles)
           </label>
           <span className="ml-auto">
             <Button disabled={run.isPending} onClick={() => run.mutate()}>
@@ -145,7 +155,9 @@ export function ImportPlan({ result }: { result: ProjectImportResult }) {
             <li key={r.name} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               <span className="font-mono">{r.name}</span>
               <Pill tone="tx3">{r.role}</Pill>
-              <span className="text-tx2">{REPO_ACTION[r.action]}</span>
+              <span className="text-tx2">
+                {r.history ? 'new repo on this master’s git provider with its history' : REPO_ACTION[r.action]}
+              </span>
               {r.remote ? (
                 <span className="min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] text-tx3">{r.remote}</span>
               ) : null}

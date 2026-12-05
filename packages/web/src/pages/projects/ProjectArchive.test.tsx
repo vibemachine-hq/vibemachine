@@ -52,6 +52,7 @@ describe('project archive in the web UI (VM-773)', () => {
       counts: { tasks: 12 },
       repos: [
         { name: 'main', role: 'primary', action: 'provisioned', remote: null },
+        { name: 'app', role: 'code', action: 'provisioned', remote: null, history: true },
         { name: 'docs', role: 'docs', action: 'kept', remote: 'https://gitea.example.com/a/docs.git' },
       ],
       missing_secrets: ['NPM_TOKEN'],
@@ -62,6 +63,7 @@ describe('project archive in the web UI (VM-773)', () => {
     expect(html).toContain('tasks 12');
     expect(html).toContain('new empty repo on this master’s git provider');
     expect(html).toContain('https://gitea.example.com/a/docs.git');
+    expect(html).toContain('new repo on this master’s git provider with its history');
     expect(html).toContain('secret NPM_TOKEN, MCP server search');
     expect(html).toContain('2 in-progress tasks reset to ready');
   });
@@ -70,6 +72,7 @@ describe('project archive in the web UI (VM-773)', () => {
     const html = render(<ExportProjectCard project={{ id: 'p1', slug: 'shop', name: 'Shop' } as Project} />);
     expect(html).toContain('Artifact list (metadata only)');
     expect(html).toContain('Finished runs with transcripts');
+    expect(html).toContain('Repo history (git bundles)');
     expect(html).toContain('Export project');
   });
 });
