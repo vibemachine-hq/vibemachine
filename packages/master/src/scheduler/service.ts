@@ -985,7 +985,6 @@ export function limitWaitOnly(part: string): boolean {
   const accounts = why.split(', ');
   // Both spellings of the provider window: `100%` since VM-757; reasons stored before say `100 %`.
   return (
-    accounts.length > 0 &&
-    accounts.every((a) => /^\S+ limited until \S+( \(provider window at 100 ?%\))?$/.test(a))
+    accounts.length > 0 && accounts.every((a) => /^\S+ limited until \S+( \(provider window at 100 ?%\))?$/.test(a))
   );
 }
