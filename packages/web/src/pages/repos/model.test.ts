@@ -1,6 +1,6 @@
 import type { Repo } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { repoBody, repoForm, repoHosting } from './model.js';
+import { integrationBlock, linkComments, repoBody, repoForm, repoHosting, syncReportText } from './model.js';
 
 const repo = {
   id: 'R1',
@@ -67,5 +67,77 @@ describe('repoHosting (task 324)', () => {
       'gitea',
     );
     expect(repoHosting({ remote: '', credential: null }, builtin).label).toBe('local only');
+  });
+});
+
+describe('integration and issue sync (VM-775)', () => {
+  const gitea = {
+    kind: 'gitea',
+    url: 'https://gitea.example.com',
+    poll_minutes: 5,
+    capabilities: { pull_requests: true },
+  };
+  const onGitea = { ...repo, remote: 'https://gitea.example.com/vibem/app.git', credential: null };
+
+  it('a repo on a provider with pull requests can use them', () => {
+    expect(integrationBlock(onGitea, gitea)).toBeNull();
+    expect(integrationBlock({ ...onGitea, remote: 'gitea:vibem/app' }, gitea)).toBeNull();
+  });
+
+  it('says why not: no pull requests, a generic remote, a read-only repo', () => {
+    expect(
+      integrationBlock(onGitea, {
+        kind: 'builtin',
+        url: null,
+        poll_minutes: 5,
+        capabilities: { pull_requests: false },
+      }),
+    ).toBe('The git provider (the built-in git server) has no pull requests.');
+    expect(integrationBlock(repo, gitea)).toMatch(/generic remote/);
+    expect(integrationBlock({ ...onGitea, remote: 'git@gitea.example.com:vibem/app.git' }, gitea)).toMatch(/ssh/);
+    expect(integrationBlock({ ...onGitea, role: 'reference' }, gitea)).toMatch(/never merged/);
+    expect(integrationBlock(onGitea, undefined)).toMatch(/Loading/);
+  });
+
+  it('comments of a link: newest first, the per-task copies folded, at most three', () => {
+    const ev = (id: string, ts: string, link: string, body: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      ts,
+      type: 'git.comment',
+      data: { link_id: link, author: 'owner', body, path: null, review_state: null, ...extra },
+    });
+    const events = [
+      ev('1', '2026-12-05T10:00:00Z', 'L1', 'first'),
+      ev('2', '2026-12-05T11:00:00Z', 'L1', 'second', { review_state: 'REQUEST_CHANGES' }),
+      ev('3', '2026-12-05T11:00:00Z', 'L1', 'second', { review_state: 'REQUEST_CHANGES' }),
+      ev('4', '2026-12-05T12:00:00Z', 'L2', 'other link'),
+      ev('5', '2026-12-05T12:30:00Z', 'L1', 'third', { path: 'src/a.ts' }),
+      ev('6', '2026-12-05T13:00:00Z', 'L1', 'fourth'),
+      { id: '7', ts: '2026-12-05T14:00:00Z', type: 'git.pr_merged', data: { link_id: 'L1' } },
+    ];
+    const got = linkComments(events, 'L1');
+    expect(got.map((c) => c.body)).toEqual(['fourth', 'third', 'second']);
+    expect(got[1]).toMatchObject({ path: 'src/a.ts' });
+    expect(got[2]).toMatchObject({ review_state: 'REQUEST_CHANGES' });
+    expect(linkComments(events, 'L3')).toEqual([]);
+  });
+
+  it('the sync report in one line', () => {
+    const zero = {
+      pull_requests: 0,
+      issues: 0,
+      comments: 0,
+      merged: 0,
+      closed: 0,
+      tasks_created: 0,
+      tasks_done: 0,
+      tasks_reopened: 0,
+      tasks_cancelled: 0,
+      issues_closed: 0,
+    };
+    expect(syncReportText(zero)).toBe('Synced: checked 0 pull requests and 0 issues.');
+    expect(syncReportText({ ...zero, pull_requests: 1, issues: 2, comments: 1, merged: 1, tasks_done: 2 })).toBe(
+      'Synced: checked 1 pull request and 2 issues, 1 new comment, 1 merged, 2 tasks done.',
+    );
   });
 });

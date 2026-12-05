@@ -6,6 +6,9 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { ADDABLE_ROLES, reposKey } from './ReposPage.js';
+import { gitLinksKey } from './Reviews.js';
+import { boardKey } from '../board/model.js';
+import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -52,10 +55,11 @@ const repos = [
   },
 ] as unknown as Repo[];
 
-function render(path: string) {
+function render(path: string, setup?: (c: QueryClient) => void) {
   const c = new QueryClient();
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(reposKey(P), repos);
+  setup?.(c);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -92,5 +96,84 @@ describe('repos tab (task 339)', () => {
     expect(html).not.toContain('Remove workspace');
     expect(html).toContain('Remove theme');
     expect(html).toContain('Remove api');
+  });
+});
+
+describe('pull requests and issue sync (VM-775)', () => {
+  const caps = { repos: true, scoped_tokens: true, branch_protection: true, merge: true, push_events: true };
+  const gitea = (pullRequests: boolean) => ({
+    kind: 'gitea',
+    ok: true,
+    url: 'https://gitea.example.com',
+    owner: 'vibem',
+    version: '1.24',
+    error: null,
+    capabilities: { ...caps, pull_requests: pullRequests },
+    poll_minutes: 5,
+  });
+  const code = {
+    ...repos[2]!,
+    remote: 'https://gitea.example.com/vibem/api.git',
+    credential: null,
+    integration: 'pull_request',
+    issue_sync: true,
+  } as Repo;
+  const T1 = '01JTASK0000000000000000001';
+  const link = {
+    id: 'L1',
+    version: 1,
+    project_id: P,
+    repo_id: 'R2',
+    kind: 'pull_request',
+    number: 12,
+    url: 'https://gitea.example.com/vibem/api/pulls/12',
+    title: 'SH-4: Checkout flow',
+    state: 'open',
+    run_id: '01JRUN00000000000000000001',
+    task_ids: [T1],
+    head: 'vibem/run-01JRUN',
+    base: 'develop',
+    seen: { comment: 0, review: 0 },
+    created_at: '2026-12-05T10:00:00.000Z',
+    updated_at: '2026-12-05T10:00:00.000Z',
+  };
+  const setup = (pullRequests: boolean, links: unknown[]) => (c: QueryClient) => {
+    c.setQueryData(GIT_PROVIDER_KEY, gitea(pullRequests));
+    c.setQueryData(GIT_PROVIDERS_KEY, []);
+    c.setQueryData(reposKey(P), [repos[0], repos[1], code]);
+    c.setQueryData(gitLinksKey(P), links);
+    c.setQueryData(boardKey(P), [{ id: T1, key: 'SH-4', title: 'Checkout flow', status: 'waiting' }]);
+  };
+
+  it('code repos get the integration segmented control and the issue sync toggle; reference repos none', () => {
+    const html = render('/projects/shop/repos', setup(true, []));
+    expect(html).toContain('aria-label="Integration of api"');
+    expect(html).toContain('aria-label="Integration of workspace"');
+    expect(html).not.toContain('aria-label="Integration of theme"');
+    expect(html).toContain('Sync issues ⇄ tasks');
+    expect(html).toContain('Runs open a pull request into develop');
+  });
+
+  it('without pull requests on the provider the controls say why (a repo already set keeps its way back)', () => {
+    const html = render('/projects/shop/repos', setup(false, []));
+    expect(html).toContain('The git provider (gitea) has no pull requests.');
+  });
+
+  it('the review card lists open pull requests with tasks, run and provider link, and Sync now', () => {
+    const html = render('/projects/shop/repos', setup(true, [link, { ...link, id: 'L2', number: 9, state: 'merged' }]));
+    expect(html).toContain('Pull requests and issues');
+    expect(html).toContain('Sync now');
+    expect(html).toContain('Open pull requests · 1');
+    expect(html).toContain('href="https://gitea.example.com/vibem/api/pulls/12"');
+    expect(html).toContain('SH-4: Checkout flow');
+    expect(html).toContain('vibem/run-01JRUN → develop');
+    expect(html).toContain('/projects/shop/board?task=SH-4');
+    expect(html).toContain('/projects/shop/runs/01JRUN00000000000000000001');
+    expect(html).toContain('Merged and closed pull requests · 1');
+  });
+
+  it('no review card while no repo uses pull requests or issue sync and nothing was linked', () => {
+    const html = render('/projects/shop/repos');
+    expect(html).not.toContain('Pull requests and issues');
   });
 });

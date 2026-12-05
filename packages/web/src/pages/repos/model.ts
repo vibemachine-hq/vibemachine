@@ -97,3 +97,95 @@ export function repoHosting(
     generic: true,
   };
 }
+
+/**
+ * Why a repo cannot use integration `pull_request` or issue sync (SPEC §17.13, VM-775), or null when it can: the
+ * project's git provider must open pull requests, and the repo must live on it (not a generic remote with its own
+ * credential or an ssh remote — the master refuses those with 400 too). Reference and read-only repos are never
+ * merged, so they have no integration at all.
+ */
+export function integrationBlock(
+  r: Pick<Repo, 'remote' | 'credential' | 'role' | 'readonly'>,
+  provider:
+    { kind: string; url: string | null; poll_minutes: number; capabilities?: { pull_requests: boolean } } | undefined,
+): string | null {
+  if (r.role === 'reference' || r.readonly) return 'Read-only repos are never merged.';
+  if (!provider) return 'Loading the git provider…';
+  if (!provider.capabilities?.pull_requests) {
+    const kind = provider.kind === 'builtin' ? 'the built-in git server' : provider.kind;
+    return `The git provider (${kind}) has no pull requests.`;
+  }
+  if (repoHosting(r, provider).generic) {
+    return 'Only repos on the git provider: this is a generic remote with its own credential or ssh.';
+  }
+  return null;
+}
+
+/** One `git.comment` event (VM-21) as the review view shows it. */
+export interface GitComment {
+  id: string;
+  ts: string;
+  author: string;
+  body: string;
+  path: string | null;
+  review_state: string | null;
+}
+
+/**
+ * The newest comments on one pull request or issue, newest first: the master publishes a `git.comment` per task the
+ * link belongs to, so the copies of one comment (same time, author and body) are folded into one.
+ */
+export function linkComments(
+  events: readonly { id: string; ts: string; type: string; data: Record<string, unknown> }[],
+  linkId: string,
+  max = 3,
+): GitComment[] {
+  const seen = new Set<string>();
+  const out: GitComment[] = [];
+  for (const e of [...events].sort((a, b) => b.ts.localeCompare(a.ts))) {
+    if (e.type !== 'git.comment' || e.data['link_id'] !== linkId) continue;
+    const author = typeof e.data['author'] === 'string' ? e.data['author'] : '';
+    const body = typeof e.data['body'] === 'string' ? e.data['body'] : '';
+    const key = `${e.ts}\n${author}\n${body}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id: e.id,
+      ts: e.ts,
+      author,
+      body,
+      path: typeof e.data['path'] === 'string' ? e.data['path'] : null,
+      review_state: typeof e.data['review_state'] === 'string' ? e.data['review_state'] : null,
+    });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** What a sync pass did, in one line (`POST /projects/:id/git/sync`). */
+export function syncReportText(r: {
+  pull_requests: number;
+  issues: number;
+  comments: number;
+  merged: number;
+  closed: number;
+  tasks_created: number;
+  tasks_done: number;
+  tasks_reopened: number;
+  tasks_cancelled: number;
+  issues_closed: number;
+}): string {
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const parts = [
+    `checked ${plural(r.pull_requests, 'pull request')} and ${plural(r.issues, 'issue')}`,
+    r.comments ? `${plural(r.comments, 'new comment')}` : '',
+    r.merged ? `${r.merged} merged` : '',
+    r.closed ? `${r.closed} closed` : '',
+    r.tasks_created ? `${plural(r.tasks_created, 'task')} created` : '',
+    r.tasks_done ? `${plural(r.tasks_done, 'task')} done` : '',
+    r.tasks_reopened ? `${plural(r.tasks_reopened, 'task')} back to ready` : '',
+    r.tasks_cancelled ? `${plural(r.tasks_cancelled, 'task')} cancelled` : '',
+    r.issues_closed ? `${plural(r.issues_closed, 'issue')} closed` : '',
+  ].filter(Boolean);
+  return `Synced: ${parts.join(', ')}.`;
+}

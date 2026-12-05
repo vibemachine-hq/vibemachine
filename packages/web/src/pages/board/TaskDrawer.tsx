@@ -29,6 +29,7 @@ import { TaskAttachments } from './TaskAttachments.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
 import { StartRunAction } from './StartRun.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
+import { GitLinkAnchor, GitLinkState, useGitLinks } from '../repos/Reviews.js';
 import {
   ACTION_LABEL,
   actOnTask,
@@ -310,9 +311,24 @@ function DrawerBody({
         {task.allow_tasks ? <DrawerField label="Files tasks">yes, as backlog</DrawerField> : null}
         {task.waiting_on ? (
           <DrawerField label="Waiting on">
-            <span className="font-mono text-[12px] break-all">{byId.get(task.waiting_on)?.key ?? task.waiting_on}</span>
+            {/^https?:\/\//.test(task.waiting_on) ? (
+              // A pull request VibeMachine opened for the task's run (integration `pull_request`, VM-775).
+              <a
+                href={task.waiting_on}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-[12px] break-all text-blue hover:underline"
+              >
+                {task.waiting_on}
+              </a>
+            ) : (
+              <span className="font-mono text-[12px] break-all">
+                {byId.get(task.waiting_on)?.key ?? task.waiting_on}
+              </span>
+            )}
           </DrawerField>
         ) : null}
+        <TaskGitLinks task={task} />
         <DrawerField label="Created">
           <span title={fullTime(task.created_at)}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
         </DrawerField>
@@ -799,5 +815,24 @@ function DeleteTask({ task, onDeleted }: { task: Task; onDeleted: () => void }) 
         </Dialog>
       ) : null}
     </div>
+  );
+}
+
+/** The task's pull requests and synced issue (SPEC §17.13, VM-775): number, title, state, a link to the provider. */
+function TaskGitLinks({ task }: { task: Task }) {
+  const q = useGitLinks(task.project_id, task.id);
+  const links = q.data ?? [];
+  if (!links.length) return null;
+  return (
+    <DrawerField label={links.every((l) => l.kind === 'issue') ? 'Issue' : 'Pull requests'}>
+      <ul className="flex min-w-0 flex-col gap-1" data-testid="task-git-links">
+        {links.map((l) => (
+          <li key={l.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
+            <GitLinkAnchor link={l} className="min-w-0" />
+            <GitLinkState link={l} />
+          </li>
+        ))}
+      </ul>
+    </DrawerField>
   );
 }

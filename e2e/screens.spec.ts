@@ -15213,3 +15213,268 @@ test('workbench files in a project with only a code repo: the tree of the repo t
   expect(asked.length).toBeGreaterThan(0);
   expect(asked.every((r) => r === 'storefront')).toBe(true);
 });
+
+// VM-775 (SPEC §17.13): the Repos tab's integration controls and review card, the task drawer's pull request and the
+// run log's merge step. The seeded master's provider is the built-in server (no pull requests): the provider, repos,
+// links, comments and the sync are mocked on a Gitea; tasks and the run are the seeded shop's.
+test('repos: pull request integration, issue sync and the review card; task and run link the PR (VM-775)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
+  const shop = projects.items.find((p) => p.slug === 'shop')!;
+  const tasks = (await api<{ items: (Item & { key: string })[] }>(page, `/projects/${shop.id}/tasks?limit=3`)).items;
+  expect(tasks.length).toBeGreaterThan(1);
+  const run = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=1`)).items[0]!;
+  const prUrl = 'https://gitea.example.com/vibem/shop-checkout/pulls/12';
+  await page.route('**/api/v1/git/provider', (r) =>
+    r.fulfill({
+      json: {
+        kind: 'gitea',
+        ok: true,
+        url: 'https://gitea.example.com',
+        owner: 'vibem',
+        version: '1.24.0',
+        error: null,
+        capabilities: {
+          repos: true,
+          scoped_tokens: true,
+          pull_requests: true,
+          branch_protection: true,
+          merge: true,
+          push_events: true,
+        },
+        mode: 'admin',
+        poll_minutes: 5,
+      },
+    }),
+  );
+  await page.route('**/api/v1/git/providers?*', (r) => r.fulfill({ json: { items: [], next_cursor: null } }));
+  const repo = (over: Record<string, unknown>) => ({
+    version: 1,
+    project_id: shop.id,
+    readonly: false,
+    push_allow: [],
+    push_deny: [],
+    agent_branch_pattern: 'vibem/run-{run}',
+    default_branch: 'main',
+    merge_to: 'main',
+    credential: null,
+    mirrors: [],
+    provider_access: true,
+    integration: 'direct',
+    issue_sync: false,
+    ...over,
+  });
+  let code = repo({
+    id: '01JZZZZZZZZZZZZZZZZZZZZZZ1',
+    name: 'оформлення-замовлення-checkout-service',
+    role: 'code',
+    remote: 'https://gitea.example.com/vibem/shop-checkout.git',
+    path: 'repos/checkout',
+    merge_to: 'develop',
+  });
+  const repos = () => [
+    repo({
+      id: '01JZZZZZZZZZZZZZZZZZZZZZZ0',
+      name: 'workspace',
+      role: 'workspace',
+      remote: 'https://gitea.example.com/vibem/shop-workspace.git',
+      path: '.',
+    }),
+    code,
+    repo({
+      id: '01JZZZZZZZZZZZZZZZZZZZZZZ2',
+      name: 'theme',
+      role: 'reference',
+      remote: 'https://github.com/me/theme.git',
+      path: 'repos/theme',
+      readonly: true,
+    }),
+  ];
+  const patches: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/projects/*/repos?*', (r) =>
+    r.request().method() === 'GET' ? r.fulfill({ json: { items: repos(), next_cursor: null } }) : r.fallback(),
+  );
+  await page.route('**/api/v1/projects/*/repos/*', async (r) => {
+    if (r.request().method() !== 'PATCH') return r.fallback();
+    const body = r.request().postDataJSON() as Record<string, unknown>;
+    patches.push(body);
+    code = { ...code, ...body, version: (code.version as number) + 1 };
+    await r.fulfill({ json: code });
+  });
+  const link = (over: Record<string, unknown>) => ({
+    version: 1,
+    project_id: shop.id,
+    repo_id: code.id,
+    run_id: null,
+    head: null,
+    base: null,
+    seen: { comment: 0, review: 0 },
+    created_at: new Date(Date.now() - 3600_000).toISOString(),
+    updated_at: new Date(Date.now() - 600_000).toISOString(),
+    ...over,
+  });
+  const links = [
+    link({
+      id: '01JLINK0000000000000000001',
+      kind: 'pull_request',
+      number: 12,
+      url: prUrl,
+      title: `${tasks[0]!.key}: Оформлення замовлення — apply VAT per country with a very long title that has to wrap`,
+      state: 'open',
+      run_id: run.id,
+      task_ids: [tasks[0]!.id, tasks[1]!.id],
+      head: 'vibem/run-01M93CF3RGZ2M4W6X01JDGDBT5',
+      base: 'develop',
+    }),
+    link({
+      id: '01JLINK0000000000000000002',
+      kind: 'issue',
+      number: 31,
+      url: 'https://gitea.example.com/vibem/shop-checkout/issues/31',
+      title: 'Broken checkout on Safari',
+      state: 'open',
+      task_ids: [tasks[1]!.id],
+    }),
+    link({
+      id: '01JLINK0000000000000000003',
+      kind: 'pull_request',
+      number: 9,
+      url: 'https://gitea.example.com/vibem/shop-checkout/pulls/9',
+      title: 'Older work',
+      state: 'merged',
+      task_ids: [],
+    }),
+  ];
+  await page.route('**/api/v1/projects/*/git-links?*', (r) => {
+    const want = new URL(r.request().url()).searchParams.get('filter[task_ids]');
+    return r.fulfill({
+      json: { items: want ? links.filter((l) => l.task_ids.includes(want)) : links, next_cursor: null },
+    });
+  });
+  const comment = (id: string, minAgo: number, body: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    seq: 1,
+    ts: new Date(Date.now() - minAgo * 60_000).toISOString(),
+    type: 'git.comment',
+    project_id: shop.id,
+    actor: 'system',
+    summary: 'owner commented',
+    data: {
+      link_id: '01JLINK0000000000000000001',
+      repo: 'checkout',
+      kind: 'pull_request',
+      number: 12,
+      url: prUrl,
+      author: 'owner',
+      body,
+      path: null,
+      review_state: null,
+      task_ids: [],
+      ...extra,
+    },
+  });
+  await page.route('**/api/v1/activity?*', (r) =>
+    new URL(r.request().url()).searchParams.get('type') === 'git.comment'
+      ? r.fulfill({
+          json: {
+            items: [
+              comment('01JEV00000000000000000001', 5, 'Please split the VAT table per country.', {
+                review_state: 'REQUEST_CHANGES',
+              }),
+              comment('01JEV00000000000000000002', 20, 'Rename this — коментар українською.', {
+                path: 'src/checkout/vat-rates-per-country.ts',
+              }),
+            ],
+            next_cursor: null,
+          },
+        })
+      : r.fallback(),
+  );
+  let synced = 0;
+  await page.route('**/api/v1/projects/*/git/sync', (r) => {
+    synced++;
+    return r.fulfill({
+      json: {
+        pull_requests: 2,
+        issues: 1,
+        comments: 1,
+        merged: 0,
+        closed: 0,
+        tasks_created: 0,
+        tasks_done: 0,
+        tasks_reopened: 1,
+        tasks_cancelled: 0,
+        issues_closed: 0,
+        errors: [],
+      },
+    });
+  });
+
+  await page.goto(`${base()}/projects/shop/repos`);
+  const card = page.locator('[aria-label="Review"]');
+  await expect(card.getByText('Open pull requests · 1')).toBeVisible();
+  const pr = card.locator('[data-testid="git-link"]').first();
+  await expect(pr.getByRole('link', { name: /#12/ })).toHaveAttribute('href', prUrl);
+  await expect(pr).toContainText(tasks[0]!.key);
+  await expect(pr).toContainText('vibem/run-01M93CF3RGZ2M4W6X01JDGDBT5 → develop');
+  await expect(pr).toContainText('Please split the VAT table per country.');
+  await expect(pr).toContainText('request changes');
+  await expect(card.getByText('Synced issues · 1')).toBeVisible();
+  await expect(card.getByText('Merged and closed pull requests · 1')).toBeVisible();
+  // The reference repo has no integration; the code repo's is direct and switches to pull request.
+  await expect(page.getByRole('radiogroup', { name: 'Integration of theme' })).toHaveCount(0);
+  const integration = page.getByRole('radiogroup', { name: `Integration of ${code.name as string}` });
+  await expect(integration.getByRole('radio', { name: 'direct' })).toHaveAttribute('aria-checked', 'true');
+  await check(page, w, info, 'repos-review');
+
+  await integration.getByRole('radio', { name: 'pull request' }).click();
+  await expect(integration.getByRole('radio', { name: 'pull request' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByText('Runs open a pull request into develop')).toBeVisible();
+  const repoCard = page.locator('[data-testid="repo-integration"]').filter({ has: integration });
+  await repoCard.getByRole('checkbox', { name: /Sync issues/ }).check();
+  await expect(repoCard.getByRole('checkbox', { name: /Sync issues/ })).toBeChecked();
+  expect(patches).toEqual([{ integration: 'pull_request' }, { issue_sync: true }]);
+
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Synced:' })).toContainText(
+    'checked 2 pull requests and 1 issue, 1 new comment, 1 task back to ready',
+  );
+  expect(synced).toBe(1);
+  await check(page, w, info, 'repos-review-synced');
+
+  // The task drawer lists the task's pull request and issue.
+  await page.goto(`${base()}/projects/shop/board?task=${tasks[1]!.key}`);
+  const links2 = page.locator('[data-testid="task-git-links"]');
+  await expect(links2.getByRole('link', { name: /#12/ })).toHaveAttribute('href', prUrl);
+  await expect(links2.getByRole('link', { name: /#31/ })).toBeVisible();
+  await check(page, w, info, 'task-git-links');
+
+  // The run log's merge step links the pull request.
+  await page.route(`**/api/v1/runs/${run.id}/log*`, (r) =>
+    r.fulfill({
+      json: {
+        items: [
+          {
+            seq: 1,
+            step: 'merge',
+            state: 'ok',
+            at: new Date().toISOString(),
+            duration_ms: 900,
+            source: 'master',
+            detail: `vibem/run-01M93CF3RGZ2M4W6X01JDGDBT5 (checkout) pull request #12 opened into develop: ${prUrl}`,
+            output: null,
+            hint: null,
+          },
+        ],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.goto(`${base()}/projects/shop/runs/${run.id}?tab=log`);
+  const merge = page.locator('[data-step="merge"]');
+  await expect(merge).toContainText('pull request #12 opened into develop');
+  await expect(merge.getByRole('link', { name: prUrl })).toHaveAttribute('href', prUrl);
+  await check(page, w, info, 'run-log-pr-opened');
+});

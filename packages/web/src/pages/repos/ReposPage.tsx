@@ -17,7 +17,8 @@ import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
-import { repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
+import { integrationBlock, repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
+import { ReviewsCard } from './Reviews.js';
 
 export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
 export const deployKeyKey = (projectId: string) => ['repos', 'deploy-key', projectId] as const;
@@ -51,6 +52,7 @@ export function useProjectGitProvider(project: Pick<Project, 'git_provider'>) {
     ok: true,
     error: null,
     poll_minutes: def.poll_minutes,
+    capabilities: entry.capabilities,
     name: entry.name,
     checked: false,
   };
@@ -119,6 +121,7 @@ export function ReposPage({ project }: { project: Project }) {
         </Button>
       </div>
       <ProviderLine project={project} />
+      {q.data ? <ReviewsCard project={project} repos={repos} /> : null}
       {warned ? (
         <div
           role="status"
@@ -323,6 +326,7 @@ function RepoCard({
           </Field>
         ) : null}
       </dl>
+      {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
       {r.mirrors.length ? (
         <div className="mt-auto border-t border-bd px-4 py-2">
           <p className="mb-1 text-[12px] text-tx3">Mirrors (push-only)</p>
@@ -349,6 +353,66 @@ function RepoCard({
         </div>
       ) : null}
     </Card>
+  );
+}
+
+const INTEGRATION_LABELS = { direct: 'direct', pull_request: 'pull request' } as const;
+
+/**
+ * How the repo's run branches reach the merge target (SPEC §17.13, VM-775, DESIGN `RepoCard` "integration segmented
+ * direct/PR") and issue sync. Saved at once (If-Match); disabled with the reason when the provider or the remote
+ * cannot do pull requests — a repo already set keeps a way back to `direct` / sync off.
+ */
+function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }) {
+  const qc = useQueryClient();
+  const block = integrationBlock(r, useProjectGitProvider(project));
+  const save = useMutation({
+    mutationFn: (body: { integration?: Repo['integration']; issue_sync?: boolean }) =>
+      api.ops.updateRepo({ params: { id: project.id, repo: r.id }, body: body as never }, { ifVersion: r.version }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repos'] }),
+  });
+  const error =
+    save.error instanceof ApiError && save.error.code === 'version_conflict'
+      ? 'The repo changed meanwhile — reload the page.'
+      : save.error
+        ? errorMessage(save.error)
+        : null;
+  const pr = r.integration === 'pull_request';
+  return (
+    <div className="flex flex-col gap-2 border-t border-bd px-4 py-3" data-testid="repo-integration">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="w-[110px] shrink-0 text-[13px] text-tx3">Integration</span>
+        <Segmented
+          label={`Integration of ${r.name}`}
+          value={r.integration}
+          options={['direct', 'pull_request'] as const}
+          labels={INTEGRATION_LABELS}
+          disabled={save.isPending || (block !== null && !pr)}
+          onChange={(v) => save.mutate({ integration: v })}
+        />
+      </div>
+      <label className="flex min-w-0 items-start gap-2 text-[13px] sm:pl-[122px]">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={r.issue_sync}
+          disabled={save.isPending || (block !== null && !r.issue_sync)}
+          onChange={(e) => save.mutate({ issue_sync: e.target.checked })}
+        />
+        <span className="min-w-0">
+          Sync issues ⇄ tasks
+          <span className="block text-[11px] text-tx3">New issues become tasks; finished tasks close their issue.</span>
+        </span>
+      </label>
+      <p className="text-[12px] text-tx3 sm:pl-[122px]">
+        {block
+          ? block
+          : pr
+            ? `Runs open a pull request into ${r.merge_to}; you review and merge it on the provider.`
+            : `Runs merge into ${r.merge_to} after the run.`}
+      </p>
+      {error ? <p className="text-[12px] text-red sm:pl-[122px]">{error}</p> : null}
+    </div>
   );
 }
 

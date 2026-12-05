@@ -804,7 +804,7 @@ export const routes = defineRoutes({
     tags: ['repos'],
     scopes: [O, C, R],
     params: ProjectParams,
-    query: listQuery({ kind: 'enum', state: 'enum', repo_id: 'string', run_id: 'string' }),
+    query: listQuery({ kind: 'enum', state: 'enum', repo_id: 'string', run_id: 'string', task_ids: 'array' }),
     response: listOf(GitLink),
   },
   syncGitLinks: {
