@@ -15478,3 +15478,65 @@ test('repos: pull request integration, issue sync and the review card; task and 
   await expect(merge.getByRole('link', { name: prUrl })).toHaveAttribute('href', prUrl);
   await check(page, w, info, 'run-log-pr-opened');
 });
+
+// VM-772: the wake step of a workshop chat as a system tool row (what fetching the attached repos brought) and the
+// attached repos' real fetch head and time in the workshop's right column. The `run.repos_fetched` events are mocked
+// (the seeded workshop has no chat; a seeded one would change the VM-712 screens), the chat is the seeded Shop one.
+test('workshop chat: the wake row and the attached repos show what the fetch brought (VM-772)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const tv = await api<Item>(page, '/projects/tcl-tv-cleanup');
+  const runs = (
+    await api<{ items: (Item & { mode: string; started_at: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
+  ).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'stopped')!;
+  expect(chat, 'seeded stopped Shop chat').toBeTruthy();
+  // The wake follows the owner's first message (the seeded chat's start time predates its input event).
+  const input = (await api<{ items: { ts: string }[] }>(page, `/activity?type=run.input&run=${chat.id}&limit=1`))
+    .items[0]!;
+  const head = '4f1a2c9' + 'e'.repeat(33);
+  const fetchedEvent = (projectId: string, runId: string, ts: string) => ({
+    id: '01JEVWAKE0000000000000001',
+    seq: 1,
+    ts,
+    type: 'run.repos_fetched',
+    project_id: projectId,
+    actor: 'node:01JNODE',
+    summary: 'fetched uad (6 new commits)',
+    run_id: runId,
+    data: {
+      workshop: true,
+      repos: [
+        { repo: 'uad', branch: 'main', before: 'a'.repeat(40), after: head, new_commits: 6 },
+        { repo: 'scripts-довгий-репозиторій', branch: 'main', before: head, after: head, new_commits: 0 },
+      ],
+    },
+  });
+  await page.route('**/api/v1/activity?*', (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    if (q.get('type') !== 'run.repos_fetched') return r.fallback();
+    const item = q.get('run')
+      ? fetchedEvent(shop.id, chat.id, new Date(Date.parse(input.ts) + 500).toISOString())
+      : fetchedEvent(tv.id, '01JRUNTV00000000000000001', new Date(Date.now() - 25 * 60_000).toISOString());
+    return r.fulfill({ json: { items: [item], next_cursor: null } });
+  });
+
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const wake = page.getByRole('button', { name: /wake/ }).filter({ hasText: 'workspace restored' }).first();
+  await expect(wake).toBeVisible();
+  await expect(wake).toContainText('fetched uad (main → 4f1a2c9, 6 new commits)');
+  await check(page, w, info, 'workshop-wake-row');
+  await wake.click();
+  await expect(page.getByText('aaaaaaa..4f1a2c9')).toBeVisible();
+
+  await page.goto(`${base()}/projects/tcl-tv-cleanup`);
+  await settle(page);
+  const repo = page.getByLabel('Repo uad');
+  await expect(repo.locator('[data-testid="repo-fetch"]')).toContainText(/main\s*→ 4f1a2c9/);
+  await expect(repo).toContainText('fetched 25 min ago');
+  await expect(repo).toContainText('6 new');
+  await check(page, w, info, 'workshop-attached-fetched');
+});

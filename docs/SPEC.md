@@ -3636,6 +3636,12 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
 - **Attached repos**: a workshop may list existing git repos (any provider/URL, §17.33 — e.g. an upstream debloat
   tool) with a target path and ref; they are cloned or fetched (fast-forward) **before every chat session and runbook
   run starts**, so the agent always works with current code; local changes in them are kept on a workshop branch.
+  What the fetch brought (task VM-772): the node reports, on the run log's `workspace` step, each non-workspace repo's
+  tracked branch (reference: `default_branch`, else `merge_to`), its head before and after and the new commits; the
+  master records event `run.repos_fetched {workshop, repos[]}`. The chat transcript shows it as a system tool row
+  (`✓ wake  workspace restored · fetched uad (main → 4f1a2c9, 6 new commits)`; `fetch` outside workshops; never folded
+  into a group of the agent's tool calls) and the workshop's right column shows each attached repo's head and fetch
+  time from the newest such event.
 - **Promote** a workshop to a product (adds repos, backlog, loop) with one action; **import** a plain folder (e.g.
   `debloatTV`, `LenovoTabTweaks`) as a workshop — files copied/linked, memory summary generated from README/notes.
 - *Implementation (task 328):* `Project.kind` (`product` default | `workshop`, set at `POST /projects`); the folder of

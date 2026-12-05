@@ -1,10 +1,11 @@
 /**
  * Right column of a workshop's Chat tab (VM-712, DESIGN `Workshop`): `RunbookCard`s (Run now, schedule or "on demand",
- * ask | auto when scheduled, last run), the attached repos (fetched at the start of every chat, SPEC §17.34 — the
- * master keeps no per-repo fetch time, so the line names the newest chat's start) and the newest chat summaries.
+ * ask | auto when scheduled, last run), the attached repos (fetched at the start of every chat, SPEC §17.34 — with the
+ * head and time of the newest fetch from `run.repos_fetched`, VM-772; the newest chat's start when none is recorded)
+ * and the newest chat summaries.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Memory, Project, Repo, Run, Runbook, Schedule } from '@vibem/shared';
+import type { ActivityEvent, Memory, Project, Repo, Run, Runbook, Schedule } from '@vibem/shared';
 import { GitBranch, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -12,6 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Note, Pill } from '../../ui/kit.js';
 import { reposKey } from '../repos/ReposPage.js';
+import { latestFetches, reposFetchedOf, type RepoFetchInfo, type ReposFetched } from './wake.js';
 import {
   RunbookLastRun,
   RunbookPolicy,
@@ -156,8 +158,16 @@ function ReposSection({ project }: { project: Project }) {
     queryFn: async () =>
       ((await api.ops.listRuns({ query: { project: project.id, mode: 'chat', limit: 1 } })).items as Run[])[0] ?? null,
   });
+  // The real fetch of each repo (VM-772: `run.repos_fetched`), else the newest chat's start (masters before it).
+  const fetches = useQuery({
+    queryKey: ['activity', 'repos-fetched', 'project', project.id],
+    queryFn: async () =>
+      (await api.ops.listActivity({ query: { project: project.id, type: 'run.repos_fetched', limit: 20 } }))
+        .items as ActivityEvent[],
+  });
+  const latest = latestFetches((fetches.data ?? []).map(reposFetchedOf).filter((w): w is ReposFetched => w !== null));
   const attached = attachedRepos(repos.data ?? []);
-  const fetched = lastChat.data ? (lastChat.data.started_at ?? lastChat.data.created_at) : null;
+  const chatStart = lastChat.data ? (lastChat.data.started_at ?? lastChat.data.created_at) : null;
   return (
     <Section
       title="Attached repos"
@@ -192,19 +202,39 @@ function ReposSection({ project }: { project: Project }) {
               <span className="min-w-0 truncate text-[12px] text-tx3" title={r.remote}>
                 {shortRemote(r.remote)}
               </span>
-              <span className="flex min-w-0 items-center gap-1 text-[12px] text-tx3">
-                <GitBranch size={12} aria-hidden="true" className="shrink-0" />
-                <span className="min-w-0 truncate font-mono">{r.default_branch}</span>
-                <span aria-hidden="true">·</span>
-                <span className="shrink-0" title={fetched ? fullTime(fetched) : undefined}>
-                  {fetched ? `fetched ${ago(fetched)}` : 'fetched when a chat starts'}
-                </span>
-              </span>
+              <RepoFetchLine repo={r} known={latest.get(r.name)} chatStart={chatStart} />
             </li>
           ))}
         </ul>
       )}
     </Section>
+  );
+}
+
+/** Branch, head and when it was fetched (VM-772); without a recorded fetch, the newest chat's start. */
+function RepoFetchLine({
+  repo: r,
+  known,
+  chatStart,
+}: {
+  repo: Repo;
+  known: { ts: string; fetch: RepoFetchInfo } | undefined;
+  chatStart: string | null;
+}) {
+  const at = known?.ts ?? chatStart;
+  const head = known?.fetch.after?.slice(0, 7);
+  const fresh = known?.fetch.new_commits;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1 text-[12px] text-tx3" data-testid="repo-fetch">
+      <GitBranch size={12} aria-hidden="true" className="shrink-0" />
+      <span className="min-w-0 truncate font-mono">{known?.fetch.branch || r.default_branch}</span>
+      {head ? <span className="shrink-0 font-mono">{`→ ${head}`}</span> : null}
+      <span aria-hidden="true">·</span>
+      <span className="shrink-0" title={at ? fullTime(at) : undefined}>
+        {at ? `fetched ${ago(at)}` : 'fetched when a chat starts'}
+      </span>
+      {fresh ? <span className="shrink-0 text-green">{`· ${fresh} new`}</span> : null}
+    </span>
   );
 }
 
