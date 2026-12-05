@@ -11,7 +11,7 @@
 # the gate when a hashed deny-listed value (private emails, LAN ranges, host names, tooling paths) is in the tree.
 # The migrations check (scripts/migrations-check.mjs, task VM-455) fails on an out-of-order or misnumbered drizzle
 # journal and warns (in the summary) when the branch's new migrations are stamped before the merge target's newest.
-# The tree files check (scripts/tree-files-check.mjs, task VM-678) fails on a core dump or a file above 5 MiB in the
+# The tree files check (scripts/tree-files-check.mjs, task VM-678) fails on a core dump, Python bytecode (VM-636) or a file above 5 MiB in the
 # tree; it runs before the format check, which cannot read files above 2 GiB.
 set -uo pipefail
 cd "$(dirname "$0")/.."

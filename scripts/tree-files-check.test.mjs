@@ -38,14 +38,26 @@ describe('tree files check (VM-678)', () => {
       'ok.ts': 'export const a = 1;\n',
       'core.ts': 'export {};\n',
       'tool.elf': elf(2),
+      '__pycache__/tasks.cpython-311.pyc': 'x',
+      'old.pyc': 'x',
+      'tasks.py': 'print(1)\n',
     };
+    mkdirSync(join(dir, '__pycache__'), { recursive: true });
     for (const [name, data] of Object.entries(files)) writeFileSync(join(dir, name), data);
     const problems = checkFiles(
       dir,
       [...Object.keys(files), 'missing.txt'].map((f) => join(dir, f)),
       1024,
     );
-    expect(problems.map((p) => p.file).sort()).toEqual(['big.txt', 'core.38601', 'renamed.bin', 'sub/core']);
+    expect(problems.map((p) => p.file).sort()).toEqual([
+      '__pycache__/tasks.cpython-311.pyc',
+      'big.txt',
+      'core.38601',
+      'old.pyc',
+      'renamed.bin',
+      'sub/core',
+    ]);
+    expect(problems.find((p) => p.file === 'old.pyc')?.reason).toMatch(/Python bytecode/);
     expect(problems.find((p) => p.file === 'core.38601')?.reason).toMatch(/core dump/);
     expect(problems.find((p) => p.file === 'big.txt')?.reason).toMatch(/above the/);
   });

@@ -47,3 +47,7 @@ dist-native/
 # core dumps (a 2.3 GB core.38601 was committed in e0f7a887, VM-666)
 core
 core.[0-9]*
+
+# Python bytecode (VM-636)
+__pycache__/
+*.py[cod]
