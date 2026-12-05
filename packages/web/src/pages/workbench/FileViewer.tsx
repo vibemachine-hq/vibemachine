@@ -40,7 +40,7 @@ const CODE_PREVIEW_LINES = 3000;
 const MD_HEADINGS =
   "[&_[aria-level='1']]:text-[22px] [&_[aria-level='1']]:font-bold [&_[aria-level='2']]:text-[18px] [&_[aria-level='3']]:text-[15px]";
 
-function useFileRead(projectId: string, source: Record<string, string>, path: string | null) {
+export function useFileRead(projectId: string, source: Record<string, string>, path: string | null) {
   const q = { ...source, path: path ?? '' };
   return useQuery({
     queryKey: filesKey(projectId, 'read', q),
@@ -109,6 +109,43 @@ export function FileViewer({
           : undefined
       }
     />
+  );
+}
+
+/**
+ * Before/after of an image in Workbench · Files › Diff (VM-693, DESIGN §5): the file at the diff base (a commit of the
+ * repo mirror) beside the browsed side (the ref or the live run's worktree). An added image shows only the after side,
+ * a deleted one only the before side.
+ */
+export function DiffImages({
+  projectId,
+  source,
+  base,
+  path,
+  status,
+}: {
+  projectId: string;
+  source: Record<string, string>;
+  /** The diff's base commit. */
+  base: string;
+  path: string;
+  status: 'A' | 'M' | 'D';
+}) {
+  const repo: Record<string, string> = source.repo ? { repo: source.repo } : {};
+  const before = useFileRead(projectId, { ...repo, ref: base }, status === 'A' ? null : path);
+  const after = useFileRead(projectId, source, status === 'D' ? null : path);
+  const pane = (q: typeof before, label: string, newer: boolean): ImagePaneSource => ({
+    src: q.data ? imageSrc(q.data) : null,
+    label,
+    newer,
+    error: q.error ? errorMessage(q.error) : q.data && !imageSrc(q.data) ? (q.data.hint ?? 'No preview.') : null,
+  });
+  const old = pane(before, `before · ${base.slice(0, 8)}`, false);
+  const now = pane(after, 'after', true);
+  return (
+    <div className="p-2">
+      <ImageCompare main={status === 'A' ? now : old} other={status === 'M' ? now : null} />
+    </div>
   );
 }
 

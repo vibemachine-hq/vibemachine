@@ -10,12 +10,12 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
-import { parseUnified } from '../../transcript/diff.js';
+import { parseUnified, type DiffFile } from '../../transcript/diff.js';
 import { Card, CardHeader, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { reposKey } from '../repos/ReposPage.js';
-import { FileViewer } from './FileViewer.js';
+import { DiffImages, FileViewer } from './FileViewer.js';
 import {
   ancestors,
   baseName,
@@ -24,6 +24,7 @@ import {
   filesKey,
   filesParams,
   filterFiles,
+  isImagePath,
   parseFilesState,
   shownRepo,
   sourceQuery,
@@ -602,7 +603,15 @@ function DiffPane({
     queryFn: () => api.ops.getFilesDiff({ params: { id: projectId }, query: q as never }) as Promise<FilesDiff>,
     retry: false,
   });
-  const files = useMemo(() => (res.data ? parseUnified(res.data.patch) : []), [res.data]);
+  // The node's status per file wins over the patch's guess (VM-693: binary records carry no ---/+++ lines).
+  const files = useMemo(() => {
+    if (!res.data) return [];
+    const status = new Map(res.data.files.map((f) => [f.path, f.status]));
+    return parseUnified(res.data.patch).map((f) => {
+      const s = status.get(f.path);
+      return { ...f, status: s === 'A' || s === '?' ? 'A' : s === 'D' ? 'D' : s === 'M' ? 'M' : f.status } as DiffFile;
+    });
+  }, [res.data]);
   const adds = res.data?.files.reduce((n, f) => n + (f.additions ?? 0), 0) ?? 0;
   const dels = res.data?.files.reduce((n, f) => n + (f.deletions ?? 0), 0) ?? 0;
   return (
@@ -644,7 +653,20 @@ function DiffPane({
             ))}
           </ul>
           {res.data.truncated ? <Note>The diff is large: only the first part is shown.</Note> : null}
-          <DiffBlocks files={files} />
+          <DiffBlocks
+            files={files}
+            binary={(f) =>
+              isImagePath(f.path) ? (
+                <DiffImages
+                  projectId={projectId}
+                  source={source}
+                  base={res.data!.base}
+                  path={f.path}
+                  status={f.status}
+                />
+              ) : null
+            }
+          />
         </div>
       )}
     </Card>

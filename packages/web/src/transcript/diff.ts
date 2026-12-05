@@ -16,6 +16,8 @@ export interface DiffFile {
   lines: DiffLine[];
   add: number;
   del: number;
+  /** A binary change (git's `Binary files … differ` / `GIT binary patch`): no lines to show (VM-693). */
+  binary?: boolean;
 }
 
 /** Above this many cells (old lines × new lines) the diff is "everything removed, everything added". */
@@ -167,13 +169,16 @@ export function looksLikeDiff(text: string): boolean {
   return /^(diff --git |--- \S.*\n\+\+\+ \S)/m.test(text) && /^@@ /m.test(text);
 }
 
-/** Files of a unified diff; lines outside hunks (index, mode lines) are dropped. */
+/**
+ * Files of a unified diff; lines outside hunks are dropped, but git's header lines still set the status (`new file
+ * mode` A, `deleted file mode` D) and mark binary changes, which have no `---`/`+++` lines (VM-693).
+ */
 export function parseUnified(text: string): DiffFile[] {
   const files: DiffFile[] = [];
-  let cur: { path: string; status: DiffFile['status']; lines: DiffLine[] } | null = null;
+  let cur: { path: string; status: DiffFile['status']; lines: DiffLine[]; binary?: boolean } | null = null;
   let inHunk = false;
   const done = () => {
-    if (cur) files.push(file(cur.path, cur.status, cur.lines));
+    if (cur) files.push({ ...file(cur.path, cur.status, cur.lines), ...(cur.binary ? { binary: true } : {}) });
     cur = null;
   };
   for (const line of text.split('\n')) {
@@ -183,6 +188,11 @@ export function parseUnified(text: string): DiffFile[] {
       cur = { path: git[2]!, status: 'M', lines: [] };
       inHunk = false;
       continue;
+    }
+    if (cur && !inHunk) {
+      if (line.startsWith('new file mode ')) cur.status = 'A';
+      else if (line.startsWith('deleted file mode ')) cur.status = 'D';
+      else if (/^Binary files .* differ$/.test(line) || line === 'GIT binary patch') cur.binary = true;
     }
     if (line.startsWith('--- ') && !inHunk) {
       if (!cur) cur = { path: '', status: 'M', lines: [] };

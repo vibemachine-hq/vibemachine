@@ -13842,6 +13842,113 @@ test('workbench files: binary and too-large files offer Download of the raw file
   }
 });
 
+test('workbench files diff: binary changes keep their A/M/D, images show before/after, other binaries say so (VM-693)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const baseSha = 'b'.repeat(40);
+  // 160×90 PNGs: blue before, orange after.
+  const blue =
+    'iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAAoklEQVR42u3RAQ0AAAjDsMtBImIRgw9oMgVrqkeHiwWABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAQuwAAuwAAuwAAswYAEWYAEWYAEWYMACLMACLMACLMCAXQAswAIswAIswAIMWIAFWIAFWIAFGLAAC7AAC7AAC7AAAxZgARZgARZgAf7VAsvrg97yYJcxAAAAAElFTkSuQmCC';
+  const orange =
+    'iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAAoklEQVR42u3RAQ0AAAjDsCtBJ4rRgQ9oMgVrpkuHiwWABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAQuwAAuwAAuwAAswYAEWYAEWYAEWYMACLMACLMACLMCAXQAswAIswAIswAIMWIAFWIAFWIAFGLAAC7AAC7AAC7AAAxZgARZgARZgAf7VAk/Xg94BhniAAAAAAElFTkSuQmCC';
+  // A ready node, a workspace repo and a diff with an added and a changed PNG and a changed font (file APIs mocked).
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) } });
+  });
+  await page.route('**/api/v1/projects/*/repos?*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: 'storefront',
+            role: 'workspace',
+            remote: null,
+            path: '.',
+            default_branch: 'main',
+            readonly: false,
+            push_allow: [],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            merge_to: 'main',
+            credential: null,
+            mirrors: [],
+            provider_access: false,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.route('**/api/v1/projects/*/files/tree*', (r) =>
+    r.fulfill({ json: { commit: 'c'.repeat(40), truncated: false, entries: [] } }),
+  );
+  await page.route('**/api/v1/projects/*/files/diff*', (r) =>
+    r.fulfill({
+      json: {
+        base: baseSha,
+        head: 'c'.repeat(40),
+        truncated: false,
+        files: [
+          { path: 'docs/screenshots/cart-new.png', status: 'A', additions: null, deletions: null },
+          { path: 'docs/screenshots/cart-desktop.png', status: 'M', additions: null, deletions: null },
+          { path: 'assets/fonts/inter.woff2', status: 'M', additions: null, deletions: null },
+        ],
+        patch: [
+          'diff --git a/assets/fonts/inter.woff2 b/assets/fonts/inter.woff2',
+          'index 1111111..2222222 100644',
+          'Binary files a/assets/fonts/inter.woff2 and b/assets/fonts/inter.woff2 differ',
+          'diff --git a/docs/screenshots/cart-desktop.png b/docs/screenshots/cart-desktop.png',
+          'index 3333333..4444444 100644',
+          'Binary files a/docs/screenshots/cart-desktop.png and b/docs/screenshots/cart-desktop.png differ',
+          'diff --git a/docs/screenshots/cart-new.png b/docs/screenshots/cart-new.png',
+          'new file mode 100644',
+          'index 0000000..5555555',
+          'Binary files /dev/null and b/docs/screenshots/cart-new.png differ',
+          '',
+        ].join('\n'),
+      },
+    }),
+  );
+  await page.route('**/api/v1/projects/*/files/read*', (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    const path = q.get('path')!;
+    const content = q.get('ref') === baseSha ? blue : orange;
+    return r.fulfill({
+      json: { path, size: 400, mime: 'image/png', encoding: 'base64', content, too_large: false, hint: null },
+    });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/workbench/files?diff=1`);
+    await settle(page);
+    await expect(page.getByText('No line changes recorded.')).toHaveCount(0);
+    const block = (path: string) => page.locator('button[aria-expanded]', { hasText: path }).locator('xpath=..');
+    // The added PNG: A in its block too, only the after image.
+    const added = block('docs/screenshots/cart-new.png');
+    await expect(added.locator('button[aria-expanded]')).toContainText('A');
+    await expect(added.locator('button[aria-expanded]')).toContainText('binary');
+    await expect(added.getByRole('img')).toHaveCount(1);
+    // The changed PNG: before (the base commit) and after side by side.
+    const changed = block('docs/screenshots/cart-desktop.png');
+    await expect(changed.getByText(`before · ${baseSha.slice(0, 8)}`)).toBeVisible();
+    await expect(changed.getByText('after', { exact: true })).toBeVisible();
+    await expect(changed.getByRole('img')).toHaveCount(2);
+    expect(await changed.getByRole('img').first().getAttribute('src')).toContain(blue.slice(0, 40));
+    // Another binary: a plain line, no counts.
+    await expect(block('assets/fonts/inter.woff2').getByText('Binary file changed.')).toBeVisible();
+    await check(page, w, info, `vm693-diff-${theme}`);
+  }
+});
+
 test('repos cosmetics: long name wraps beside its pills, remote breaks at slashes, Add repository uses the screen height (VM-711)', async ({
   page,
 }, info) => {

@@ -254,6 +254,29 @@ describe('diffs', () => {
         ],
       },
     ]);
+    // Binary records have no ---/+++ lines: the status comes from git's mode lines (VM-693).
+    const binary = [
+      'diff --git a/docs/new.png b/docs/new.png',
+      'new file mode 100644',
+      'index 0000000..1111111',
+      'Binary files /dev/null and b/docs/new.png differ',
+      'diff --git a/docs/cart.png b/docs/cart.png',
+      'index 2222222..3333333 100644',
+      'Binary files a/docs/cart.png and b/docs/cart.png differ',
+      'diff --git a/old.bin b/old.bin',
+      'deleted file mode 100644',
+      'index 4444444..0000000',
+      'Binary files a/old.bin and /dev/null differ',
+      'diff --git a/empty.txt b/empty.txt',
+      'new file mode 100644',
+      'index 0000000..e69de29',
+    ].join('\n');
+    expect(parseUnified(binary).map((f) => [f.path, f.status, f.binary ?? false, f.lines.length])).toEqual([
+      ['docs/new.png', 'A', true, 0],
+      ['docs/cart.png', 'M', true, 0],
+      ['old.bin', 'D', true, 0],
+      ['empty.txt', 'A', false, 0],
+    ]);
     const patch = parseApplyPatch(
       '*** Begin Patch\n*** Add File: b.txt\n+hello\n*** Delete File: c.txt\n*** End Patch',
     );

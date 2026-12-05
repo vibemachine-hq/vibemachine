@@ -210,6 +210,44 @@ describe('workbench files (task 168)', () => {
     expect(html).toContain('src/app.ts');
   });
 
+  it('binary changes: A/M/D from the API, images before/after, other binaries "Binary file changed" (VM-693)', () => {
+    const base = 'b'.repeat(40);
+    const diff: FilesDiff = {
+      base,
+      head: 'c'.repeat(40),
+      truncated: false,
+      files: [
+        { path: 'shots/new.png', status: 'A', additions: null, deletions: null },
+        { path: 'shots/a.png', status: 'M', additions: null, deletions: null },
+        { path: 'font.woff2', status: 'M', additions: null, deletions: null },
+      ],
+      patch: [
+        'diff --git a/shots/new.png b/shots/new.png',
+        'new file mode 100644',
+        'Binary files /dev/null and b/shots/new.png differ',
+        'diff --git a/shots/a.png b/shots/a.png',
+        'Binary files a/shots/a.png and b/shots/a.png differ',
+        'diff --git a/font.woff2 b/font.woff2',
+        'Binary files a/font.woff2 and b/font.woff2 differ',
+      ].join('\n'),
+    };
+    const png = (path: string) => read(path, { mime: 'image/png', encoding: 'base64', content: PNG });
+    const html = render('/projects/shop/workbench/files?diff=1', (c) => {
+      c.setQueryData(filesKey(P, 'diff', { repo: 'workspace' }), diff);
+      c.setQueryData(filesKey(P, 'read', { repo: 'workspace', path: 'shots/new.png' }), png('shots/new.png'));
+      c.setQueryData(filesKey(P, 'read', { repo: 'workspace', path: 'shots/a.png' }), png('shots/a.png'));
+      c.setQueryData(filesKey(P, 'read', { repo: 'workspace', ref: base, path: 'shots/a.png' }), png('shots/a.png'));
+    });
+    expect(html).not.toContain('No line changes recorded.');
+    expect(html).toContain('Binary file changed.');
+    expect(html.match(/>binary</g)).toHaveLength(3);
+    // The added image's block says A; the changed one compares before and after.
+    expect(html).toMatch(/>A<\/span><span[^>]*title="shots\/new.png"/);
+    expect(html).toContain(`before · ${base.slice(0, 8)}`);
+    expect(html.match(/aria-label="Image compare"/g)).toHaveLength(1);
+    expect(html.match(new RegExp(`src="data:image/png;base64,${PNG}"`, 'g'))).toHaveLength(3);
+  });
+
   it('a folder holding changed files shows a dot (task 347)', () => {
     const html = render('/projects/shop/workbench');
     expect(html.match(/aria-label="contains changes"/g)).toHaveLength(1);

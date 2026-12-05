@@ -1184,12 +1184,23 @@ function ResultImage({ image }: { image: ToolImage }) {
 /** Lines of one file shown before "Show all". */
 const DIFF_PREVIEW = 300;
 
-/** `wrap`: long lines wrap instead of scrolling sideways (prose such as skills, task 451). */
-export function DiffBlocks({ files, wrap = false }: { files: readonly DiffFile[]; wrap?: boolean }) {
+/**
+ * `wrap`: long lines wrap instead of scrolling sideways (prose such as skills, task 451). `binary`: the body of a binary
+ * change (e.g. the before/after images of Workbench · Files, VM-693); null or absent → "Binary file changed."
+ */
+export function DiffBlocks({
+  files,
+  wrap = false,
+  binary,
+}: {
+  files: readonly DiffFile[];
+  wrap?: boolean;
+  binary?: (file: DiffFile) => ReactNode;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {files.map((f, k) => (
-        <DiffFileView key={`${f.path}-${k}`} file={f} wrap={wrap} />
+        <DiffFileView key={`${f.path}-${k}`} file={f} wrap={wrap} binary={binary} />
       ))}
     </div>
   );
@@ -1197,7 +1208,15 @@ export function DiffBlocks({ files, wrap = false }: { files: readonly DiffFile[]
 
 const STATUS_TONE = { A: 'green', M: 'teal', D: 'red' } as const;
 
-function DiffFileView({ file, wrap }: { file: DiffFile; wrap: boolean }) {
+function DiffFileView({
+  file,
+  wrap,
+  binary,
+}: {
+  file: DiffFile;
+  wrap: boolean;
+  binary: ((file: DiffFile) => ReactNode) | undefined;
+}) {
   const [open, setOpen] = useState(true);
   const [all, setAll] = useState(false);
   const lang = langOf(file.path);
@@ -1221,12 +1240,18 @@ function DiffFileView({ file, wrap }: { file: DiffFile; wrap: boolean }) {
         <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={file.path}>
           {file.path || '(unnamed)'}
         </span>
-        <span className="shrink-0 font-mono text-[11px]">
-          <span className="text-green">{`+${file.add}`}</span> <span className="text-red">{`−${file.del}`}</span>
-        </span>
+        {file.binary ? (
+          <span className="shrink-0 text-[11px] text-tx3">binary</span>
+        ) : (
+          <span className="shrink-0 font-mono text-[11px]">
+            <span className="text-green">{`+${file.add}`}</span> <span className="text-red">{`−${file.del}`}</span>
+          </span>
+        )}
       </button>
       {open ? (
-        file.lines.length === 0 ? (
+        file.binary ? (
+          (binary?.(file) ?? <p className="px-2.5 py-1.5 text-[12px] text-tx3">Binary file changed.</p>)
+        ) : file.lines.length === 0 ? (
           <p className="px-2.5 py-1.5 text-[12px] text-tx3">No line changes recorded.</p>
         ) : (
           <div className="max-h-[520px] overflow-auto">
