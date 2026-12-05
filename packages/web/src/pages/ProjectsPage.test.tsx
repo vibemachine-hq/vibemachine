@@ -1,6 +1,6 @@
 // Projects list and project page frame (task 62).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { MilestoneView, Project } from '@vibem/shared';
+import type { MilestoneView, Project, Run } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
@@ -14,6 +14,7 @@ import {
   ProjectsPage,
   currentMilestone,
   currentTaskKey,
+  latestRunPerProject,
   milestonesKey,
   visibleProjects,
 } from './ProjectsPage.js';
@@ -177,5 +178,67 @@ describe('new project dialog (task 413)', () => {
       <NewProjectDialog onClose={() => undefined} />,
     );
     expect(single).not.toContain('Git provider');
+  });
+});
+
+describe('latestRunPerProject (VM-696)', () => {
+  // The audit's master: the newest 200 runs (and many more) are all Shop's; Sync Music and the flat project have
+  // older runs, TCL none.
+  const run = (id: string, project_id: string, mode = 'dev') => ({ id, project_id, mode, status: 'succeeded' }) as Run;
+  const all = [
+    ...Array.from({ length: 320 }, (_, i) => run(`shop-${i}`, 'shop')),
+    run('music-design', 'music', 'design'),
+    run('flat-test', 'flat', 'test'),
+    run('music-old', 'music'),
+  ];
+  /** `GET /runs` as the master answers it: newest first, `project`, `limit`. */
+  const list = (calls: Record<string, string | number>[]) => async (query: Record<string, string | number>) => {
+    calls.push(query);
+    return all.filter((r) => !query.project || r.project_id === query.project).slice(0, Number(query.limit));
+  };
+
+  it('gives every project with runs its own latest run, however many newer runs another project has', async () => {
+    const calls: Record<string, string | number>[] = [];
+    const latest = await latestRunPerProject(['shop', 'music', 'flat', 'tcl'], list(calls));
+    expect(new Map(latest.map((r) => [r.project_id, r.id]))).toEqual(
+      new Map([
+        ['shop', 'shop-0'],
+        ['music', 'music-design'],
+        ['flat', 'flat-test'],
+      ]),
+    );
+    // One page of all projects, then one limit=1 query per project missing from it; none for Shop.
+    expect(calls).toEqual([
+      { limit: 200 },
+      { project: 'music', limit: 1 },
+      { project: 'flat', limit: 1 },
+      { project: 'tcl', limit: 1 },
+    ]);
+  });
+
+  it('asks no project of its own when the newest page has them all', async () => {
+    const calls: Record<string, string | number>[] = [];
+    expect(await latestRunPerProject(['shop'], list(calls))).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('the row says when the project last ran, never no runs yet, with its run from the per-project query', async () => {
+    const latest = await latestRunPerProject(['shop', 'music'], list([]));
+    const c = new QueryClient();
+    c.setQueryData(PROJECTS_KEY, [
+      project({ id: 'shop', slug: 'shop', name: 'Shop' }),
+      project({ id: 'music', slug: 'music', name: 'Sync Music' }),
+    ]);
+    c.setQueryData(PROJECTS_PAGE_KEYS.runs, latest);
+    c.setQueryData(PROJECTS_PAGE_KEYS.stats, { groups: [] });
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/projects">
+          <ProjectsPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).not.toContain('no runs yet');
+    expect(html).toContain('design');
   });
 });

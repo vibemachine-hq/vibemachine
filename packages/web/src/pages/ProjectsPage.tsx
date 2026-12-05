@@ -59,10 +59,32 @@ export function currentMilestone(ms: MilestoneView[]): MilestoneView | undefined
   return [...ms].sort((a, b) => a.order - b.order).find((m) => m.status !== 'done');
 }
 
-function useProjectsPageData() {
+/** `GET /runs` as the Last run column calls it (injected in tests). */
+export type ListRunItems = (query: Record<string, string | number>) => Promise<Run[]>;
+
+/**
+ * Each project's own latest run (VM-696): the newest 200 runs of all projects in one request, then one `limit=1`
+ * query per project missing from that page — a busy project filling the page no longer leaves the others at "no runs
+ * yet". Newest first, at most one run per project.
+ */
+export async function latestRunPerProject(projectIds: readonly string[], list: ListRunItems): Promise<Run[]> {
+  const latest = new Map<string, Run>();
+  for (const r of await list({ limit: 200 })) if (!latest.has(r.project_id)) latest.set(r.project_id, r);
+  const missing = projectIds.filter((id) => !latest.has(id));
+  const own = await Promise.all(missing.map((id) => list({ project: id, limit: 1 })));
+  for (const [r] of own) if (r && !latest.has(r.project_id)) latest.set(r.project_id, r);
+  return [...latest.values()];
+}
+
+function useProjectsPageData(projectIds: readonly string[] | undefined) {
   const runs = useQuery({
     queryKey: PROJECTS_PAGE_KEYS.runs,
-    queryFn: async () => (await api.ops.listRuns({ query: { limit: 200 } })).items as Run[],
+    queryFn: () =>
+      latestRunPerProject(
+        projectIds ?? [],
+        async (query) => (await api.ops.listRuns({ query: query as never })).items as Run[],
+      ),
+    enabled: projectIds !== undefined,
   });
   const stats = useQuery({
     queryKey: PROJECTS_PAGE_KEYS.stats,
@@ -100,7 +122,7 @@ export function ProjectsPage() {
     setParams(next, { replace: true });
   }, [params, setParams]);
   const projects = useProjects();
-  const { lastRun, today } = useProjectsPageData();
+  const { lastRun, today } = useProjectsPageData(projects.data?.map((p) => p.id));
   const all = projects.data ?? [];
   const pins = usePins();
   const list = visibleProjects(all, filter, sort, pins.pinned);
