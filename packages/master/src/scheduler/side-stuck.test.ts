@@ -27,7 +27,8 @@ describe('sideStuckItem', () => {
     });
     expect(item.key).toBe('placement:P1:design');
     expect(item.title).toBe('Design runs cannot start in VibeMachine');
-    expect(item.context).toContain('Since 2026-12-05T10:00:00.000Z no design run of VibeMachine could start');
+    expect(item.context).toContain('Since 2026-12-05 10:00 UTC no design run of VibeMachine could start');
+    expect(item.context).not.toMatch(/\d{2}:\d{2}:\d{2}\.\d{3}Z/);
     expect(item.context).toContain(`> ${reason}`);
     expect(item.context).toContain('Waiting design tasks: VM-712.');
     expect(item.context).toContain('Parents held back by them: VM-425 (waits for VM-712).');

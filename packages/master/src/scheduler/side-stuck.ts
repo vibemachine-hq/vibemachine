@@ -20,6 +20,12 @@ export interface SideStuckInput {
 const list = (keys: readonly string[], max = 10) =>
   keys.length ? `${keys.slice(0, max).join(', ')}${keys.length > max ? ` and ${keys.length - max} more` : ''}` : '—';
 
+/** `2026-12-05 16:56 UTC`: the item stays in the inbox for days, so the date is always there (VM-792). */
+export const utcStamp = (ms: number) => {
+  const iso = new Date(ms).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+};
+
 export const sideStuckKey = (projectId: string, mode: SideMode) => `placement:${projectId}:${mode}`;
 
 export function sideStuckItem(i: SideStuckInput): { key: string; title: string; context: string } {
@@ -31,7 +37,7 @@ export function sideStuckItem(i: SideStuckInput): { key: string; title: string; 
     key: sideStuckKey(i.project.id, i.mode),
     title: `${Mode} runs cannot start in ${i.project.name}`,
     context: [
-      `Since ${new Date(i.since).toISOString()} no ${i.mode} run of ${i.project.name} could start, though ${i.mode} tasks are ready:`,
+      `Since ${utcStamp(i.since)} no ${i.mode} run of ${i.project.name} could start, though ${i.mode} tasks are ready:`,
       '',
       `> ${i.reason.slice(0, 2000)}`,
       '',
