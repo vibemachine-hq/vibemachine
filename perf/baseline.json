@@ -10,7 +10,7 @@
     "api_tasks_list_p95_ms": 4.2,
     "api_tasks_next_p95_ms": 10.9,
     "master_rss_load_mb": 187,
-    "node_rss_idle_mb": 100.1,
+    "node_rss_idle_mb": 124,
     "image_vibemachine_mb": 720.9,
     "image_vibemachine_run_mb": 1366.2
   }

@@ -174,6 +174,29 @@ db.transaction(() => {
         r.nodeSamples.add(node.id, by, new Date(at).toISOString(), values(at + i * 20_000, ago));
     }
   }
+  // The master's own memory (task VM-723): a master without an in-process node in a 1 GB container — heap in an
+  // hourly sawtooth over a slowly creeping live heap, working set and file cache beside it; restarted 20 minutes ago
+  // after being down for 5 minutes (a gap in the lines).
+  const master = (ms, ago) => ({
+    rss_mb: 420 + 60 * wave(ms),
+    heap_used_mb: 220 + 90 * ((ms / 3_600_000) % 1) + 25 * jitter(ms),
+    heap_limit_mb: 768,
+    heap_live_mb: 170 + 15 * jitter(ms) - ago / 60_000_000,
+    used_mb: 460 + 80 * wave(ms),
+    file_mb: 240 + 40 * jitter(ms),
+    limit_mb: 1024,
+    with_node: false,
+  });
+  for (const [by, step, keep] of [
+    ['15m', 15 * 60_000, 30 * 86_400_000],
+    ['1m', 60_000, 86_400_000],
+  ]) {
+    for (let at = Math.floor((now - keep) / step) * step; at <= now; at += step) {
+      const ago = now - at;
+      if (ago > 20 * 60_000 && ago < 25 * 60_000) continue;
+      for (let i = 0; i < 4; i++) r.masterSamples.add(by, new Date(at).toISOString(), master(at + i * 15_000, ago));
+    }
+  }
 });
 r.nodes.update(node.id, {
   last_heartbeat: {

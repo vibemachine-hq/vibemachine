@@ -475,7 +475,7 @@ export class NodeUpdates {
         now?.status === 'cordoned' &&
         (now.cordon_reason === 'image_update' || now.cordon_reason === 'protocol_mismatch')
       ) {
-        repos.nodes.update(node.id, { status: 'ready' });
+        repos.nodes.setState(node.id, { status: 'ready' });
       }
       this.report(node, result, null, null);
       ctx.progress(100, 'updated');
@@ -485,7 +485,7 @@ export class NodeUpdates {
       // Back to ready when only the update cordoned it; a protocol-mismatch node stays cordoned.
       const now = repos.nodes.get(node.id);
       if (now?.status === 'cordoned' && now.cordon_reason === 'image_update' && nodes.protocolOf(node.id) !== null) {
-        repos.nodes.update(node.id, { status: 'ready' });
+        repos.nodes.setState(node.id, { status: 'ready' });
       }
       // It did not come back (the helper rolled back, or the new container never stayed up): whatever the node logged
       // since the swap began is the best clue.
@@ -622,7 +622,8 @@ export class NodeUpdates {
   private async drain(ctx: JobContext, node: Node, force: boolean): Promise<void> {
     const { repos } = this.deps;
     const current = repos.nodes.get(node.id);
-    if (current?.status === 'ready') repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'image_update' });
+    if (current?.status === 'ready')
+      repos.nodes.setState(node.id, { status: 'cordoned', cordon_reason: 'image_update' });
     const active = () => ACTIVE.flatMap((status) => repos.runs.list({ node_id: node.id, status }));
     if (force) {
       const n = active().length;

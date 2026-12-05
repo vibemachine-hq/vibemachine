@@ -779,7 +779,7 @@ export class NodeService {
     const changed: Node[] = [];
     for (const node of this.repos.nodes.list()) {
       if (node.status !== 'draining' || this.activeRuns(node.id) > 0) continue;
-      const updated = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'drain' });
+      const updated = this.repos.nodes.setState(node.id, { status: 'cordoned', cordon_reason: 'drain' });
       if (updated) {
         changed.push(updated);
         this.publish('node.status', updated, `node ${node.name} drained: its runs ended`);
@@ -2620,7 +2620,7 @@ export class NodeService {
       });
       // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450).
       const keep = node.status === 'cordoned' && node.cordon_reason && node.cordon_reason !== 'protocol_mismatch';
-      const updated = this.repos.nodes.update(nodeId, {
+      const updated = this.repos.nodes.setState(nodeId, {
         status: 'cordoned',
         ...(keep ? {} : { cordon_reason: 'protocol_mismatch' as const }),
         vibem_version: hello.vibem_version,
@@ -2694,7 +2694,7 @@ export class NodeService {
     // The master's own protocol cordon lifts once the node speaks a compatible protocol (task VM-450); others stay.
     const protocolFixed = node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch';
     if (protocolFixed) patch.status = 'ready';
-    const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
+    const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.setState(nodeId, patch) ?? node) : node;
     if (patch.status) {
       this.publish(
         'node.status',
@@ -2783,7 +2783,7 @@ export class NodeService {
     }
     if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {
-      const updated = this.repos.nodes.update(nodeId, { status: this.backStatus(node) });
+      const updated = this.repos.nodes.setState(nodeId, { status: this.backStatus(node) });
       if (updated) {
         this.publish(
           'node.status',
@@ -2813,7 +2813,7 @@ export class NodeService {
       if (node.status !== 'ready' && node.status !== 'draining') continue;
       if (!this.stale(node)) continue;
       // A draining node holds its drain while offline (VM-5): it comes back cordoned, not ready.
-      const updated = this.repos.nodes.update(node.id, {
+      const updated = this.repos.nodes.setState(node.id, {
         status: 'unreachable',
         ...(node.status === 'draining' ? { cordon_reason: 'drain' as const } : {}),
       });

@@ -104,6 +104,7 @@ export async function startMaster(
       vault,
       ...(nodeTls ? { nodeTls } : {}),
       scheduler: true,
+      sampleMaster: true,
       webRoot: findWebRoot(),
       ...(transcripts ? { transcripts } : {}),
     });

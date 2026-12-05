@@ -10,7 +10,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Node, NodeHistory, NodeHistorySample } from '@vibem/shared';
-import { NODE_HISTORY_STEP_MS, type NodeHistoryResolution } from '@vibem/shared/light';
+import type { NodeHistoryResolution } from '@vibem/shared/light';
 import { useState, type PointerEvent } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { Card, CardHeader, Note } from '../ui/kit.js';
@@ -188,7 +188,6 @@ export function agentMetrics(samples: readonly NodeHistorySample[]): { key: 'hea
 
 export function NodeHistoryCard({ node: n }: { node: Node }) {
   const [range, setRange] = useState<HistoryRange>('24h');
-  const [hover, setHover] = useState<number | null>(null);
   const q = useQuery({
     queryKey: nodeHistoryKey(n.id, range),
     queryFn: () => {
@@ -199,32 +198,9 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
     enabled: nodeQueryEnabled(n.id),
   });
   const h = q.data;
-  const step = h ? h.step_s * 1000 : NODE_HISTORY_STEP_MS[RANGE_BY[range]];
-  const from = h ? Date.parse(h.since) : 0;
-  const to = h ? Math.max(Date.now(), from + step) : 1;
-  const shown = h && hover !== null ? nearestSample(h.samples, hover, step) : null;
-  const onMove = (e: PointerEvent<HTMLDivElement>) => {
-    const box = e.currentTarget.getBoundingClientRect();
-    if (box.width <= 0) return;
-    setHover(from + ((e.clientX - box.left) / box.width) * (to - from));
-  };
-  const crossX = shown ? ((Date.parse(shown.at) + step / 2 - from) / (to - from)) * 100 : null;
   return (
     <Card>
-      <CardHeader
-        title="History"
-        right={
-          <Segmented
-            label="History range"
-            value={range}
-            options={HISTORY_RANGES}
-            onChange={(r) => {
-              setRange(r);
-              setHover(null);
-            }}
-          />
-        }
-      />
+      <CardHeader title="History" right={<HistoryRangeSwitch range={range} onChange={setRange} />} />
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !h ? (
@@ -232,124 +208,155 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
       ) : h.samples.length === 0 ? (
         <Note>No heartbeats in this range yet: the history fills in while the node is connected.</Note>
       ) : (
-        <div className="flex flex-col gap-3 px-4 py-3" onPointerLeave={() => setHover(null)}>
-          <div
-            className="flex h-5 items-baseline justify-between gap-3 font-mono text-[12px] text-tx2"
-            aria-live="polite"
-          >
-            <span className="truncate" data-testid="history-at">
-              {shown ? historyTime(shown.at, range) : `Averages per ${h.by === '1m' ? 'minute' : '15 minutes'}`}
-            </span>
-            <span className="shrink-0 text-tx3">{historyTime(h.since, range)} – now</span>
-          </div>
-          {[...METRICS, ...agentMetrics(h.samples)].map((m) => {
-            const agent = m.key === 'heap' || m.key === 'agent' ? m.key : null;
-            const text = (s: NodeHistorySample) => (agent ? agentText(s, agent) : metricText(s, m.key));
-            const latest = [...h.samples]
-              .reverse()
-              .find((s) => (agent ? hasAgentValue(s, agent) : metricPct(s, m.key) !== null));
-            const paths = historyPaths(h.samples, m.key, from, to, step, W, H);
-            // The heap chart's second line (VM-726): the live heap after the last major GC.
-            const livePaths = m.key === 'heap' ? historyPaths(h.samples, 'heapLive', from, to, step, W, H) : [];
-            const value = shown ?? latest;
-            return (
-              <section key={m.key} aria-label={`${m.label} history`} className="flex min-w-0 flex-col gap-1">
-                {/* The value moves under the label when both do not fit (the agent's lines on a phone). */}
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
-                  <span className="flex shrink-0 items-baseline gap-2">
-                    <span className="font-medium text-tx">{m.label}</span>
-                    {livePaths.length > 0 && (
-                      // Which line is which (VM-726): solid = in use, dashed = live after the last major GC.
-                      <span className="text-[11px] text-tx3" data-testid="history-heap-legend">
-                        <span aria-hidden="true" style={{ color: 'var(--blue)' }}>
-                          ━
-                        </span>{' '}
-                        in use{' '}
-                        <span aria-hidden="true" style={{ color: 'var(--teal)' }}>
-                          ┅
-                        </span>{' '}
-                        live
-                      </span>
-                    )}
-                  </span>
-                  {/* The agent's values wrap rather than lose their end on a phone (VM-726: `… MB live · RSS …`). */}
-                  <span
-                    className={`min-w-0 font-mono text-tx2 ${agent ? 'break-words' : 'truncate'}`}
-                    data-testid={`history-${m.key}`}
-                  >
-                    {value ? text(value) : '–'}
-                  </span>
-                </div>
-                <div
-                  className="relative h-[72px] touch-none border-b border-bd"
-                  role="img"
-                  aria-label={`${m.label} use, ${range}: ${latest ? `latest ${text(latest)}` : 'no data'}`}
-                  onPointerMove={onMove}
-                  onPointerDown={onMove}
-                >
-                  {/* Recessive grid: 50 % and 100 %. */}
-                  <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-bd opacity-60" />
-                  <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-bd opacity-60" />
-                  <span className="pointer-events-none absolute top-0 right-0 font-mono text-[10px] leading-none text-tx3">
-                    100%
-                  </span>
-                  <svg
-                    viewBox={`0 0 ${W} ${H}`}
-                    preserveAspectRatio="none"
-                    className="absolute inset-0 h-full w-full overflow-visible"
-                    aria-hidden="true"
-                  >
-                    {paths.map((d, i) => (
-                      <path
-                        key={i}
-                        d={d}
-                        fill="none"
-                        stroke="var(--blue)"
-                        strokeWidth={2}
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    ))}
-                    {livePaths.map((d, i) => (
-                      <path
-                        key={`live-${i}`}
-                        d={d}
-                        data-testid="history-heap-live"
-                        fill="none"
-                        stroke="var(--teal)"
-                        strokeWidth={2}
-                        strokeDasharray="4 3"
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    ))}
-                  </svg>
-                  {crossX !== null && (
-                    <div
-                      className="pointer-events-none absolute inset-y-0 w-px bg-tx3"
-                      style={{ left: `${crossX}%` }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  {crossX !== null && shown && metricPct(shown, m.key) !== null && (
-                    <span
-                      className="pointer-events-none absolute size-2 -translate-x-1/2 translate-y-1/2 rounded-full border-2 border-s1"
-                      style={{
-                        left: `${crossX}%`,
-                        bottom: `${metricPct(shown, m.key)}%`,
-                        background: 'var(--blue)',
-                      }}
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
-              </section>
-            );
-          })}
-        </div>
+        <HistoryCharts key={range} history={h} range={range} metrics={[...METRICS, ...agentMetrics(h.samples)]} />
       )}
     </Card>
+  );
+}
+
+/** The range switch of a history card's header. */
+export function HistoryRangeSwitch({ range, onChange }: { range: HistoryRange; onChange: (r: HistoryRange) => void }) {
+  return <Segmented label="History range" value={range} options={HISTORY_RANGES} onChange={onChange} />;
+}
+
+/**
+ * The charts of a history (shared by the node page and the master's memory history, VM-723): one line chart per
+ * metric on a 0–100 % scale, the bucket's values on hover or touch.
+ */
+export function HistoryCharts({
+  history: h,
+  range,
+  metrics,
+}: {
+  history: { since: string; step_s: number; by: NodeHistoryResolution; samples: NodeHistorySample[] };
+  range: HistoryRange;
+  metrics: { key: HistoryMetric; label: string }[];
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const step = h.step_s * 1000;
+  const from = Date.parse(h.since);
+  const to = Math.max(Date.now(), from + step);
+  const shown = hover !== null ? nearestSample(h.samples, hover, step) : null;
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    if (box.width <= 0) return;
+    setHover(from + ((e.clientX - box.left) / box.width) * (to - from));
+  };
+  const crossX = shown ? ((Date.parse(shown.at) + step / 2 - from) / (to - from)) * 100 : null;
+  return (
+    <div className="flex flex-col gap-3 px-4 py-3" onPointerLeave={() => setHover(null)}>
+      <div className="flex h-5 items-baseline justify-between gap-3 font-mono text-[12px] text-tx2" aria-live="polite">
+        <span className="truncate" data-testid="history-at">
+          {shown ? historyTime(shown.at, range) : `Averages per ${h.by === '1m' ? 'minute' : '15 minutes'}`}
+        </span>
+        <span className="shrink-0 text-tx3">{historyTime(h.since, range)} – now</span>
+      </div>
+      {metrics.map((m) => {
+        const agent = m.key === 'heap' || m.key === 'agent' ? m.key : null;
+        const text = (s: NodeHistorySample) => (agent ? agentText(s, agent) : metricText(s, m.key));
+        const latest = [...h.samples]
+          .reverse()
+          .find((s) => (agent ? hasAgentValue(s, agent) : metricPct(s, m.key) !== null));
+        const paths = historyPaths(h.samples, m.key, from, to, step, W, H);
+        // The heap chart's second line (VM-726): the live heap after the last major GC.
+        const livePaths = m.key === 'heap' ? historyPaths(h.samples, 'heapLive', from, to, step, W, H) : [];
+        const value = shown ?? latest;
+        return (
+          <section key={m.key} aria-label={`${m.label} history`} className="flex min-w-0 flex-col gap-1">
+            {/* The value moves under the label when both do not fit (the agent's lines on a phone). */}
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12px]">
+              <span className="flex shrink-0 items-baseline gap-2">
+                <span className="font-medium text-tx">{m.label}</span>
+                {livePaths.length > 0 && (
+                  // Which line is which (VM-726): solid = in use, dashed = live after the last major GC.
+                  <span className="text-[11px] text-tx3" data-testid="history-heap-legend">
+                    <span aria-hidden="true" style={{ color: 'var(--blue)' }}>
+                      ━
+                    </span>{' '}
+                    in use{' '}
+                    <span aria-hidden="true" style={{ color: 'var(--teal)' }}>
+                      ┅
+                    </span>{' '}
+                    live
+                  </span>
+                )}
+              </span>
+              {/* The agent's values wrap rather than lose their end on a phone (VM-726: `… MB live · RSS …`). */}
+              <span
+                className={`min-w-0 font-mono text-tx2 ${agent ? 'break-words' : 'truncate'}`}
+                data-testid={`history-${m.key}`}
+              >
+                {value ? text(value) : '–'}
+              </span>
+            </div>
+            <div
+              className="relative h-[72px] touch-none border-b border-bd"
+              role="img"
+              aria-label={`${m.label} use, ${range}: ${latest ? `latest ${text(latest)}` : 'no data'}`}
+              onPointerMove={onMove}
+              onPointerDown={onMove}
+            >
+              {/* Recessive grid: 50 % and 100 %. */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-bd opacity-60" />
+              <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-bd opacity-60" />
+              <span className="pointer-events-none absolute top-0 right-0 font-mono text-[10px] leading-none text-tx3">
+                100%
+              </span>
+              <svg
+                viewBox={`0 0 ${W} ${H}`}
+                preserveAspectRatio="none"
+                className="absolute inset-0 h-full w-full overflow-visible"
+                aria-hidden="true"
+              >
+                {paths.map((d, i) => (
+                  <path
+                    key={i}
+                    d={d}
+                    fill="none"
+                    stroke="var(--blue)"
+                    strokeWidth={2}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {livePaths.map((d, i) => (
+                  <path
+                    key={`live-${i}`}
+                    d={d}
+                    data-testid="history-heap-live"
+                    fill="none"
+                    stroke="var(--teal)"
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+              </svg>
+              {crossX !== null && (
+                <div
+                  className="pointer-events-none absolute inset-y-0 w-px bg-tx3"
+                  style={{ left: `${crossX}%` }}
+                  aria-hidden="true"
+                />
+              )}
+              {crossX !== null && shown && metricPct(shown, m.key) !== null && (
+                <span
+                  className="pointer-events-none absolute size-2 -translate-x-1/2 translate-y-1/2 rounded-full border-2 border-s1"
+                  style={{
+                    left: `${crossX}%`,
+                    bottom: `${metricPct(shown, m.key)}%`,
+                    background: 'var(--blue)',
+                  }}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
   );
 }

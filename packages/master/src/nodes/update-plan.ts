@@ -54,7 +54,7 @@ export interface NodeUpdatePlansOptions {
   nodes: {
     get(id: string): Node | undefined;
     getByName(name: string): Node | undefined;
-    update(id: string, patch: { status?: NodeStatus; cordon_reason?: NodeCordonReason | null }): Node | undefined;
+    setState(id: string, patch: { status?: NodeStatus; cordon_reason?: NodeCordonReason | null }): Node | undefined;
   };
   /** Runs holding the node (queued, starting, running, idle). */
   activeRuns: (nodeId: string) => Run[];
@@ -111,7 +111,7 @@ export class NodeUpdatePlans {
     try {
       // Cordon: no new runs while the machine changes; wait for the active ones when the caller allows it.
       if (before === 'ready') {
-        this.opts.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'update_plan' });
+        this.opts.nodes.setState(node.id, { status: 'cordoned', cordon_reason: 'update_plan' });
         cordoned = true;
         this.publish(actor, node, 'node.update.cordoned', `${node.name} cordoned for an update plan`, {});
       }
@@ -160,7 +160,7 @@ export class NodeUpdatePlans {
       // Only its own cordon: the owner may have cordoned the node meanwhile (task VM-450).
       const now = this.opts.nodes.get(node.id);
       if (cordoned && now?.status === 'cordoned' && now.cordon_reason === 'update_plan') {
-        this.opts.nodes.update(node.id, { status: before });
+        this.opts.nodes.setState(node.id, { status: before });
         this.publish(actor, node, 'node.update.uncordoned', `${node.name} back to ${before} after the update plan`, {});
       }
       this.running.delete(node.id);

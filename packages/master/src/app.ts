@@ -148,7 +148,7 @@ import {
   toolUpdateJob,
   toolUpdateRunner,
 } from './tools/updates.js';
-import { npmRegistry, type ToolRegistry } from '@vibem/node';
+import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { InboxService } from './inbox/index.js';
@@ -275,6 +275,7 @@ import { UpdateDigest } from './updates/digest.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
+import { MasterResourceHistory } from './nodes/master-history.js';
 import { actorOf } from './api/actor.js';
 import { runNodeMounts } from './nodes/mounts.js';
 import {
@@ -395,6 +396,8 @@ export interface AppDeps {
   registryCatalog?: RegistryCatalog;
   /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
   scheduler?: boolean;
+  /** Sample the master's own memory into its history (task VM-723): `server.ts`; off when omitted (tests). */
+  sampleMaster?: boolean;
   /** Directory of the built web UI served outside `/api/` (task 60); `server.ts` finds it, none in tests. */
   webRoot?: string | null;
   /** `git ls-remote` of generic remotes (poller, `POST /git/test`); a fake in tests (task 324). */
@@ -481,6 +484,7 @@ export async function buildApp({
   registryManifestLists,
   registryCatalog,
   scheduler: schedulerEnabled = false,
+  sampleMaster = false,
   webRoot = null,
   lsRemote,
   remoteInfo,
@@ -862,11 +866,25 @@ export async function buildApp({
     : undefined;
   // Node resource history (task VM-310): heartbeats folded into 1m/15m buckets, pruned by the gc job.
   const nodeHistory = db ? new NodeResourceHistory({ repo: db.repos.nodeSamples, now }) : undefined;
+  // The master's own memory (task VM-723): sampled every 15 s, also without an in-process node.
+  const masterHistory = db
+    ? new MasterResourceHistory({
+        repo: db.repos.masterSamples,
+        sample: () => processMemory(realNodeProbe),
+        withNode: env.role === 'master+node',
+        now,
+        onError: (err) => app.log.warn({ err }, 'master memory sample failed'),
+      })
+    : undefined;
+  if (masterHistory && sampleMaster) {
+    app.addHook('onReady', async () => masterHistory.start());
+    app.addHook('onClose', async () => masterHistory.stop());
+  }
   if (jobs && db) {
     jobs.register(
       'gc',
       // Transcript retention is built with the transcript service below; gc runs only after the app is ready.
-      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory),
+      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory, masterHistory),
     );
     // Daily gc (retention of history, artifacts and transcripts, task VM-7): an hour after the start, then every day.
     let gcTimer: NodeJS.Timeout | undefined;
@@ -3451,6 +3469,8 @@ export async function buildApp({
         });
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
         if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
+        if (masterHistory)
+          registerRoute(api, routes.getMasterHistory, { repos: db.repos }, ({ query }) => masterHistory.list(query));
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);
