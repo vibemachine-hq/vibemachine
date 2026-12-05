@@ -38,6 +38,13 @@ export interface GitProviderServiceDeps {
   events?: EventBus;
   /** Builds an added Gitea instance (from `extensions.ts`: core names no implementation); none = unavailable. */
   createGitea?: (cfg: { url: string; owner: string | null; tokenSecret: string | null }) => GitProvider;
+  /** Builds an added GitHub or GitLab instance (task VM-16); none = those kinds are unavailable. */
+  createHosted?: (cfg: {
+    kind: 'github' | 'gitlab';
+    url: string;
+    owner: string | null;
+    tokenSecret: string | null;
+  }) => GitProvider;
   /** Builds a Gitea instance with a token in hand (not in the vault yet): the setup wizard's test (task VM-44). */
   probeGitea?: (cfg: { url: string; owner: string | null; token: string }) => GitProvider;
 }
@@ -118,17 +125,24 @@ export class GitProviderService implements ProjectGit {
   /** Builds an added provider; a row it cannot build (e.g. stored before URLs were validated) is unavailable. */
   private instance(row: GitProviderRow): GitProvider | undefined {
     try {
-      return this.deps.createGitea?.({ url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret });
+      return this.build(row);
     } catch {
       return undefined;
     }
   }
 
+  /** The factory call of an added row by kind (Gitea, GitHub, GitLab); undefined when this master has no factory. */
+  private build(row: GitProviderRow): GitProvider | undefined {
+    const cfg = { url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret };
+    if (row.kind === 'github' || row.kind === 'gitlab') return this.deps.createHosted?.({ kind: row.kind, ...cfg });
+    return this.deps.createGitea?.(cfg);
+  }
+
   /** Why an added row cannot be built (task 415), null when it can (or is built in). */
   private rowError(row: GitProviderRow): string | null {
-    if (row.env || !this.deps.createGitea) return null;
+    if (row.env) return null;
     try {
-      this.deps.createGitea({ url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret });
+      this.build(row);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
@@ -235,13 +249,17 @@ export class GitProviderService implements ProjectGit {
     this.checkFreeName(body.name, body.url);
     const url = body.url.replace(/\/+$/, '');
     // The pasted token's secret and the provider row commit together (a failed insert leaves no stray secret).
+    const kind = body.kind ?? 'gitea';
+    if ((kind === 'github' || kind === 'gitlab') && !this.deps.createHosted) {
+      throw HttpError.badRequest(`${kind} providers are not available on this master`, { field: 'kind' });
+    }
     const row = this.atomic(() => {
       const created = this.repos.create({
         name: body.name,
-        kind: body.kind,
+        kind,
         url,
         owner: body.owner ?? null,
-        token_secret: this.tokenSecret(body.name, url, body.token_secret, null, actor),
+        token_secret: this.tokenSecret(body.name, url, body.token_secret, null, actor, kind),
       });
       this.publish('git_provider.created', created, actor, `git provider ${created.name} added (${created.url})`);
       return created;
@@ -253,8 +271,18 @@ export class GitProviderService implements ProjectGit {
     return this.deps.events ? this.deps.events.atomic(fn) : fn();
   }
 
-  /** `token_secret` input → secret name: a pasted value becomes (or rotates) `GITEA_TOKEN_<host>` (task VM-65). */
-  private tokenSecret(name: string, url: string, input: SecretInput, current: string | null, actor: string): string {
+  /**
+   * `token_secret` input → secret name: a pasted value becomes (or rotates) `GITEA_TOKEN_<host>` (task VM-65),
+   * `GITHUB_TOKEN_<host>` or `GITLAB_TOKEN_<host>` (VM-16).
+   */
+  private tokenSecret(
+    name: string,
+    url: string,
+    input: SecretInput,
+    current: string | null,
+    actor: string,
+    kind: string = 'gitea',
+  ): string {
     const inline = this.deps.inline;
     if (!inline) {
       const named = secretInputName(input);
@@ -267,7 +295,14 @@ export class GitProviderService implements ProjectGit {
     } catch {
       // keep the provider name
     }
-    return inline.resolve(input, { kind: 'git_provider', id: name, suggest: `GITEA_TOKEN_${host}`, current, actor });
+    const prefix = kind === 'github' ? 'GITHUB' : kind === 'gitlab' ? 'GITLAB' : 'GITEA';
+    return inline.resolve(input, {
+      kind: 'git_provider',
+      id: name,
+      suggest: `${prefix}_TOKEN_${host}`,
+      current,
+      actor,
+    });
   }
 
   patch(ref: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
@@ -297,7 +332,7 @@ export class GitProviderService implements ProjectGit {
       }
       const token =
         body.token_secret !== undefined
-          ? this.tokenSecret(name, url ?? row.url ?? '', body.token_secret, row.token_secret, actor)
+          ? this.tokenSecret(name, url ?? row.url ?? '', body.token_secret, row.token_secret, actor, row.kind)
           : undefined;
       const next = this.repos.update(name, {
         ...(url !== undefined ? { url } : {}),

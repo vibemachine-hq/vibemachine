@@ -2,7 +2,9 @@ export * from './provider.js';
 export * from './naming.js';
 export { GiteaProvider, type GiteaProviderOptions, type FetchLike } from './gitea.js';
 export { FakeGitProvider } from './fake.js';
-export { createGitProvider, type GitProviderEnv } from './factory.js';
+export { GitHubProvider, GITHUB_DEGRADED, type GitHubProviderOptions } from './github.js';
+export { GitLabProvider, GITLAB_DEGRADED, type GitLabProviderOptions } from './gitlab.js';
+export { createGitProvider, createHostedProvider, type GitProviderEnv, type HostedProviderConfig } from './factory.js';
 export {
   isSshRemote,
   normalizeRemote,

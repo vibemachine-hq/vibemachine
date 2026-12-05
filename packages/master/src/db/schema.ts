@@ -1398,12 +1398,12 @@ export const skills = sqliteTable(
 
 /**
  * Configured git providers (decision 59, task 411). `builtin`/`none` and the env-configured Gitea (`env`) are seeded at
- * start; owners add more Gitea instances. Exactly one row is the default for new projects.
+ * start; owners add Gitea, GitHub and GitLab instances (VM-16). Exactly one row is the default for new projects.
  */
 export const gitProviders = sqliteTable('git_providers', {
   name: text('name').primaryKey(),
   version: ver(),
-  kind: text('kind').$type<'builtin' | 'gitea' | 'none' | 'plugin'>().notNull(),
+  kind: text('kind').$type<'builtin' | 'gitea' | 'github' | 'gitlab' | 'none' | 'plugin'>().notNull(),
   url: text('url'),
   owner: text('owner'),
   token_secret: text('token_secret'),

@@ -1,0 +1,575 @@
+/**
+ * GitLab implementation of {@link GitProvider} over the REST API v4 (task VM-16): gitlab.com or a self-managed GitLab,
+ * with a personal (or group) access token with the `api` scope. Project repos live in a namespace — the configured
+ * group (`group` or `group/subgroup`) or the token's user — and are addressed as `<namespace>/<name>`.
+ *
+ * Like GitHub, per-run tokens are not minted (`scopedTokens` false): the node clones, fetches and pushes with the
+ * provider token, which never enters the run container (Gitea regular mode, VM-178).
+ */
+import type { FetchLike } from './gitea.js';
+import {
+  blobSha,
+  DEFAULT_AUTHOR,
+  enc,
+  jsonRequest,
+  providerBaseUrl,
+  serverMessage,
+  sleep,
+  type JsonResponse,
+} from './provider-http.js';
+import {
+  GitProviderError,
+  type CommitFilesInput,
+  type CommitFilesResult,
+  type CreateRepoInput,
+  type DeleteMergedBranchInput,
+  type DeleteMergedBranchResult,
+  type GitProvider,
+  type GitProviderStatus,
+  type MergeBranchInput,
+  type MergeBranchResult,
+  type OpenPullRequestInput,
+  type ProtectBranchesInput,
+  type ProviderComment,
+  type ProviderIssue,
+  type PullRequestInfo,
+  type RemoteRepo,
+  type ScopedToken,
+  type SeedFile,
+  type SeedInput,
+} from './provider.js';
+
+export interface GitLabProviderOptions {
+  /** Web URL: `https://gitlab.com` (default) or a self-managed instance. */
+  url?: string;
+  /** Access token with the `api` scope, read on every call (it lives in the vault and may be rotated). */
+  token: () => string | undefined;
+  /** Group (`group/subgroup`) or user namespace that owns project repos; default: the token's user. */
+  owner?: string;
+  fetch?: FetchLike;
+  /** Per-request timeout (default 15 s). */
+  timeoutMs?: number;
+  /** How long a merge request may stay unchecked before `mergeBranch` gives up (default 20 s). */
+  mergeCheckMs?: number;
+}
+
+export const GITLAB_DEGRADED = [
+  "No per-run tokens: nodes clone and push with this token; runs fetch through the master's read-only git proxy.",
+  "Merges follow the project's merge method in GitLab (default: a merge commit; choose fast-forward there for a " +
+    'linear history).',
+  'No webhooks yet: merge requests and issues are polled every git.poll_minutes.',
+];
+
+/** GitLab's "Maintainer" access level: pushes and merges to protected branches. */
+const MAINTAINER = 40;
+/** `detailed_merge_status` values that mean GitLab is still working out mergeability. */
+const CHECKING = new Set(['unchecked', 'checking', 'preparing', 'approvals_syncing']);
+
+interface GlProject {
+  id: number;
+  name: string;
+  path: string;
+  path_with_namespace: string;
+  namespace?: { full_path?: string };
+  http_url_to_repo: string;
+  ssh_url_to_repo?: string;
+  web_url: string;
+  default_branch?: string | null;
+  visibility?: string;
+  empty_repo?: boolean;
+}
+
+interface GlMergeRequest {
+  iid: number;
+  web_url: string;
+  title: string;
+  state: string;
+  source_branch?: string;
+  target_branch?: string;
+  merge_commit_sha?: string | null;
+  squash_commit_sha?: string | null;
+  sha?: string | null;
+  has_conflicts?: boolean;
+  detailed_merge_status?: string;
+  merge_status?: string;
+}
+
+interface GlNote {
+  id: number;
+  body?: string;
+  author?: { username?: string };
+  created_at?: string;
+  system?: boolean;
+  position?: { new_path?: string | null; old_path?: string | null } | null;
+}
+
+interface GlIssue {
+  iid: number;
+  title: string;
+  description?: string | null;
+  state: string;
+  labels?: string[];
+  web_url: string;
+  author?: { username?: string };
+  updated_at: string;
+}
+
+interface Opts {
+  body?: unknown;
+  allow?: number[];
+}
+
+export class GitLabProvider implements GitProvider {
+  readonly name = 'gitlab';
+  readonly capabilities = {
+    repos: true,
+    scopedTokens: false,
+    pullRequests: true,
+    branchProtection: true,
+    merge: true,
+  };
+  readonly url: string;
+  private readonly api: string;
+  private readonly fetchFn: FetchLike;
+  private readonly timeoutMs: number;
+  private identity: Promise<string> | undefined;
+  private ns: Promise<{ id: number; path: string; kind: string }> | undefined;
+
+  constructor(private readonly opts: GitLabProviderOptions) {
+    this.url = providerBaseUrl('GitLab', opts.url ?? 'https://gitlab.com')
+      .toString()
+      .replace(/\/+$/, '');
+    this.api = `${this.url}/api/v4`;
+    this.fetchFn = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.timeoutMs = opts.timeoutMs ?? 15_000;
+  }
+
+  async check(): Promise<GitProviderStatus> {
+    const status: GitProviderStatus = { kind: 'gitlab', ok: false, url: this.url };
+    this.identity = undefined;
+    this.ns = undefined;
+    try {
+      status.owner = (await this.namespace()).path;
+      const v = await this.request<{ version?: string }>('GET', '/version', { allow: [403, 404] });
+      if (v.status === 200 && v.body?.version) status.version = v.body.version;
+      status.degraded = [...GITLAB_DEGRADED];
+      status.ok = true;
+    } catch (err) {
+      status.error = err instanceof Error ? err.message : String(err);
+      this.ns = undefined;
+    }
+    return status;
+  }
+
+  /** GitLab takes any user name with a token over https; `oauth2` is the documented one. */
+  async gitCredential(): Promise<{ username: string; password: string } | null> {
+    const token = this.opts.token();
+    if (!token) return null;
+    return { username: 'oauth2', password: token };
+  }
+
+  async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
+    const ns = await this.namespace();
+    const res = await this.request<GlProject>('POST', '/projects', {
+      body: {
+        name: input.name,
+        path: input.name,
+        namespace_id: ns.id,
+        description: input.description ?? '',
+        visibility: (input.private ?? true) ? 'private' : 'public',
+        initialize_with_readme: input.autoInit ?? false,
+        default_branch: input.defaultBranch ?? 'main',
+      },
+      allow: [400, 409],
+    });
+    if (res.status === 400 || res.status === 409) {
+      const msg = serverMessage(res.body);
+      if (/taken|exists/i.test(msg)) {
+        throw new GitProviderError('exists', `repo ${ns.path}/${input.name} already exists`, 409);
+      }
+      throw new GitProviderError('invalid', `GitLab rejected the repo${msg}`, res.status);
+    }
+    return toRemote(res.body as GlProject);
+  }
+
+  async getRepo(name: string): Promise<RemoteRepo | null> {
+    const res = await this.request<GlProject>('GET', await this.projectPath(name), { allow: [404] });
+    return res.status === 404 || !res.body ? null : toRemote(res.body);
+  }
+
+  async deleteRepo(name: string): Promise<boolean> {
+    const res = await this.request('DELETE', await this.projectPath(name), { allow: [404] });
+    return res.status !== 404;
+  }
+
+  async seedFiles(input: SeedInput): Promise<void> {
+    await this.commit(input, false);
+  }
+
+  async commitFiles(input: CommitFilesInput): Promise<CommitFilesResult> {
+    return this.commit(input, true);
+  }
+
+  /** One commit through the commits API (it creates the branch in an empty repo); unchanged files skipped on request. */
+  private async commit(input: CommitFilesInput, skipUnchanged: boolean): Promise<CommitFilesResult> {
+    const project = await this.projectPath(input.repo);
+    const branch = input.branch ?? 'main';
+    const info = await this.request<GlProject>('GET', project, { allow: [404] });
+    if (info.status === 404 || !info.body) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
+    const empty = info.body.empty_repo === true;
+    const ops: { action: 'create' | 'update'; file: SeedFile }[] = [];
+    for (const f of input.files) {
+      if (empty) {
+        ops.push({ action: 'create', file: f });
+        continue;
+      }
+      const cur = await this.request<{ blob_id?: string }>(
+        'GET',
+        `${project}/repository/files/${enc(f.path)}?ref=${enc(branch)}`,
+        { allow: [404] },
+      );
+      if (cur.status === 404) ops.push({ action: 'create', file: f });
+      else if (!skipUnchanged || cur.body?.blob_id !== blobSha(f.content)) ops.push({ action: 'update', file: f });
+    }
+    if (ops.length === 0) return { commit: null, changed: [] };
+    const identity = input.author ?? DEFAULT_AUTHOR;
+    const res = await this.request<{ id?: string }>('POST', `${project}/repository/commits`, {
+      body: {
+        branch,
+        commit_message: input.message,
+        author_name: identity.name,
+        author_email: identity.email,
+        actions: ops.map((o) => ({
+          action: o.action,
+          file_path: o.file.path,
+          encoding: 'base64',
+          content: Buffer.from(o.file.content, 'utf8').toString('base64'),
+        })),
+      },
+    });
+    return { commit: res.body?.id ?? null, changed: ops.map((o) => o.file.path) };
+  }
+
+  issueScopedToken(): Promise<ScopedToken> {
+    return Promise.reject(
+      new GitProviderError(
+        'unauthorized',
+        'GitLab per-run tokens are not minted; nodes push with the provider token',
+        403,
+      ),
+    );
+  }
+
+  revokeScopedTokens(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  revokePrincipal(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
+  /**
+   * Protected branches (they apply before a branch exists): pushes and merges by Maintainers (the token's user), no
+   * force push; GitLab refuses to delete a protected branch. Created or updated in place.
+   */
+  async protectBranches(input: ProtectBranchesInput): Promise<void> {
+    const project = await this.projectPath(input.repo);
+    const existing = await this.request<{ name: string }[]>('GET', `${project}/protected_branches?per_page=100`);
+    const names = new Set((existing.body ?? []).map((b) => b.name));
+    for (const branch of [...new Set(input.branches)]) {
+      if (names.has(branch)) {
+        await this.request('PATCH', `${project}/protected_branches/${enc(branch)}`, {
+          body: { allow_force_push: false },
+        });
+      } else {
+        await this.request('POST', `${project}/protected_branches`, {
+          body: {
+            name: branch,
+            push_access_level: MAINTAINER,
+            merge_access_level: MAINTAINER,
+            allow_force_push: false,
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * Post-run merge through a merge request the master opens and merges at once (GitLab has no API to move a branch).
+   * GitLab works out mergeability in the background: the request is polled until it is checked. A conflict closes it
+   * and lists the files `head` changes. Fast-forward or merge commit follows the project's merge method.
+   */
+  async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
+    const project = await this.projectPath(input.repo);
+    const headSha = await this.branchHead(input.repo, input.head);
+    if (headSha === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    const baseSha = await this.branchHead(input.repo, input.base);
+    if (baseSha === null) {
+      await this.request('POST', `${project}/repository/branches?branch=${enc(input.base)}&ref=${enc(headSha)}`);
+      if (input.deleteHead) await this.deleteBranch(project, input.head);
+      return { status: 'fast_forward', sha: headSha };
+    }
+    if (baseSha === headSha) return { status: 'up_to_date' };
+    const ahead = await this.compare(project, input.base, input.head);
+    if (ahead && ahead.commits === 0) return { status: 'up_to_date' };
+    const mr = await this.ensureMergeRequest(project, input.head, input.base, input.title, '');
+    const deadline = Date.now() + (this.opts.mergeCheckMs ?? 20_000);
+    for (let tries = 0; ; tries++) {
+      if (tries > 0) await sleep(500);
+      const cur = await this.request<GlMergeRequest>('GET', `${project}/merge_requests/${mr.iid}`);
+      const m = cur.body!;
+      if (m.state === 'merged') break;
+      const detail = m.detailed_merge_status ?? m.merge_status ?? '';
+      if (m.has_conflicts || detail === 'conflict' || detail === 'cannot_be_merged' || detail === 'need_rebase') {
+        const files = ahead?.files ?? [];
+        await this.request('PUT', `${project}/merge_requests/${mr.iid}`, { body: { state_event: 'close' } });
+        return { status: 'conflict', files };
+      }
+      if (!CHECKING.has(detail)) {
+        const merged = await this.request('PUT', `${project}/merge_requests/${mr.iid}/merge`, {
+          body: { merge_commit_message: input.title, should_remove_source_branch: input.deleteHead === true },
+          allow: [405, 406, 409, 422],
+        });
+        if (merged.status < 300) break;
+      }
+      if (Date.now() >= deadline) {
+        throw new GitProviderError('unavailable', `GitLab did not merge ${input.head} into ${input.base} (${detail})`);
+      }
+    }
+    const sha = await this.branchHead(input.repo, input.base);
+    return { status: sha === headSha ? 'fast_forward' : 'merged', sha };
+  }
+
+  async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
+    const project = await this.projectPath(input.repo);
+    if ((await this.branchHead(input.repo, input.base)) === null) return 'missing';
+    if ((await this.branchHead(input.repo, input.branch)) === null) return 'missing';
+    const cmp = await this.compare(project, input.base, input.branch);
+    if (!cmp) return 'missing';
+    if (cmp.commits > 0) return 'not_merged';
+    return (await this.deleteBranch(project, input.branch)) ? 'deleted' : 'missing';
+  }
+
+  async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {
+    const project = await this.projectPath(input.repo);
+    return toPull(await this.ensureMergeRequest(project, input.head, input.base, input.title, input.body));
+  }
+
+  async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
+    const project = await this.projectPath(name);
+    const r = await this.request<GlMergeRequest>('GET', `${project}/merge_requests/${number}`, { allow: [404] });
+    return r.status === 404 || !r.body ? null : toPull(r.body);
+  }
+
+  /**
+   * Notes of a merge request or issue, oldest first. User notes are `comment`s (a diff note keeps its file); the
+   * system notes "approved this merge request" and "requested changes" become `review` verdicts (same id sequence,
+   * tracked apart by provider sync). Other system notes are skipped.
+   */
+  async listComments(name: string, number: number, opts: { pullRequest?: boolean } = {}): Promise<ProviderComment[]> {
+    const project = await this.projectPath(name);
+    const kind = opts.pullRequest ? 'merge_requests' : 'issues';
+    const notes = await this.pages<GlNote>(`${project}/${kind}/${number}/notes?sort=asc&order_by=created_at`);
+    const out: ProviderComment[] = [];
+    for (const n of notes) {
+      const body = n.body ?? '';
+      const common = {
+        id: n.id,
+        author: n.author?.username ?? '',
+        url: `${this.url}/${(await this.namespace()).path}/${name}/-/${kind}/${number}#note_${n.id}`,
+        createdAt: n.created_at ?? '',
+      };
+      if (n.system) {
+        const state = /^requested changes/i.test(body)
+          ? 'REQUEST_CHANGES'
+          : /^approved this merge request/i.test(body)
+            ? 'APPROVED'
+            : null;
+        if (opts.pullRequest && state) out.push({ ...common, kind: 'review', body, path: null, state });
+        continue;
+      }
+      out.push({
+        ...common,
+        kind: 'comment',
+        body,
+        path: n.position?.new_path ?? n.position?.old_path ?? null,
+        state: null,
+      });
+    }
+    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+  }
+
+  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+    const project = await this.projectPath(name);
+    const since = opts.since ? `&updated_after=${enc(opts.since)}` : '';
+    const issues = await this.pages<GlIssue>(`${project}/issues?state=all&order_by=updated_at&sort=desc${since}`);
+    return issues.map((i) => ({
+      number: i.iid,
+      title: i.title,
+      body: i.description ?? '',
+      state: i.state === 'closed' ? 'closed' : 'open',
+      labels: i.labels ?? [],
+      url: i.web_url,
+      author: i.author?.username ?? '',
+      updatedAt: i.updated_at,
+    }));
+  }
+
+  async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
+    const project = await this.projectPath(name);
+    // An issue and a merge request may share a number: notes go to the issue unless only a merge request has it.
+    const issue = await this.request('GET', `${project}/issues/${number}`, { allow: [404] });
+    const kind = issue.status === 404 ? 'merge_requests' : 'issues';
+    if (body) await this.request('POST', `${project}/${kind}/${number}/notes`, { body: { body } });
+    if (opts.close) await this.request('PUT', `${project}/${kind}/${number}`, { body: { state_event: 'close' } });
+  }
+
+  async branchHead(name: string, branch: string): Promise<string | null> {
+    const project = await this.projectPath(name);
+    const r = await this.request<{ commit?: { id?: string } }>('GET', `${project}/repository/branches/${enc(branch)}`, {
+      allow: [404],
+    });
+    return r.status === 404 ? null : (r.body?.commit?.id ?? null);
+  }
+
+  private async ensureMergeRequest(
+    project: string,
+    head: string,
+    base: string,
+    title: string,
+    description: string,
+  ): Promise<GlMergeRequest> {
+    const created = await this.request<GlMergeRequest>('POST', `${project}/merge_requests`, {
+      body: { source_branch: head, target_branch: base, title, description },
+      allow: [409, 422],
+    });
+    if (created.status < 300) return created.body!;
+    const open = await this.request<GlMergeRequest[]>(
+      'GET',
+      `${project}/merge_requests?state=opened&source_branch=${enc(head)}&target_branch=${enc(base)}&per_page=10`,
+    );
+    const found = (open.body ?? [])[0];
+    if (!found) {
+      throw new GitProviderError('invalid', `GitLab refused the merge request${serverMessage(created.body)}`, 422);
+    }
+    const updated = await this.request<GlMergeRequest>('PUT', `${project}/merge_requests/${found.iid}`, {
+      body: { title, ...(description ? { description } : {}) },
+    });
+    return updated.body ?? found;
+  }
+
+  /** Commits of `head` that `base` lacks (`from=base&to=head`, merge-base diff) and the files they change. */
+  private async compare(
+    project: string,
+    base: string,
+    head: string,
+  ): Promise<{ commits: number; files: string[] } | null> {
+    const r = await this.request<{ commits?: unknown[]; diffs?: { new_path?: string; old_path?: string }[] }>(
+      'GET',
+      `${project}/repository/compare?from=${enc(base)}&to=${enc(head)}`,
+      { allow: [404] },
+    );
+    if (r.status === 404 || !r.body) return null;
+    return {
+      commits: (r.body.commits ?? []).length,
+      files: (r.body.diffs ?? []).map((d) => d.new_path ?? d.old_path ?? '').filter(Boolean),
+    };
+  }
+
+  private async deleteBranch(project: string, branch: string): Promise<boolean> {
+    const r = await this.request('DELETE', `${project}/repository/branches/${enc(branch)}`, { allow: [404] });
+    return r.status !== 404;
+  }
+
+  /** `/projects/<namespace%2Fname>`. */
+  private async projectPath(name: string): Promise<string> {
+    const ns = await this.namespace();
+    return `/projects/${enc(`${ns.path}/${name}`)}`;
+  }
+
+  private async pages<T>(path: string): Promise<T[]> {
+    const out: T[] = [];
+    const sep = path.includes('?') ? '&' : '?';
+    for (let page = 1; page <= 10; page++) {
+      const r = await this.request<T[]>('GET', `${path}${sep}per_page=100&page=${page}`);
+      const items = r.body ?? [];
+      out.push(...items);
+      if (items.length < 100) break;
+    }
+    return out;
+  }
+
+  private tokenUser(): Promise<string> {
+    this.identity ??= (async () => {
+      const me = await this.request<{ username?: string }>('GET', '/user');
+      if (!me.body?.username) throw new GitProviderError('unavailable', 'GitLab did not name the token user');
+      return me.body.username;
+    })();
+    this.identity.catch(() => (this.identity = undefined));
+    return this.identity;
+  }
+
+  /** The namespace of project repos: the configured group/user path or the token user's own namespace. */
+  private namespace(): Promise<{ id: number; path: string; kind: string }> {
+    this.ns ??= (async () => {
+      const path = this.opts.owner?.replace(/^\/+|\/+$/g, '') || (await this.tokenUser());
+      const r = await this.request<{ id?: number; full_path?: string; kind?: string }>(
+        'GET',
+        `/namespaces/${enc(path)}`,
+        { allow: [404] },
+      );
+      if (r.status === 404 || !r.body?.id) {
+        throw new GitProviderError('not_found', `GitLab namespace "${path}" does not exist`, 404);
+      }
+      return { id: r.body.id, path: r.body.full_path ?? path, kind: r.body.kind ?? 'user' };
+    })();
+    this.ns.catch(() => (this.ns = undefined));
+    return this.ns;
+  }
+
+  private request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
+    const token = this.opts.token();
+    if (!token) {
+      return Promise.reject(new GitProviderError('not_configured', 'GitLab token is not set in the vault'));
+    }
+    return jsonRequest<T>({
+      label: 'GitLab',
+      fetch: this.fetchFn,
+      timeoutMs: this.timeoutMs,
+      url: `${this.api}${path}`,
+      method,
+      headers: { 'private-token': token },
+      ...(opts.body !== undefined ? { body: opts.body } : {}),
+      ...(opts.allow ? { allow: opts.allow } : {}),
+      where: path,
+    });
+  }
+}
+
+function toPull(m: GlMergeRequest): PullRequestInfo {
+  const merged = m.state === 'merged';
+  return {
+    number: m.iid,
+    url: m.web_url,
+    title: m.title,
+    state: merged ? 'merged' : m.state === 'closed' || m.state === 'locked' ? 'closed' : 'open',
+    head: m.source_branch ?? '',
+    base: m.target_branch ?? '',
+    mergeSha: merged ? (m.merge_commit_sha ?? m.squash_commit_sha ?? m.sha ?? null) : null,
+  };
+}
+
+function toRemote(p: GlProject): RemoteRepo {
+  const owner = p.namespace?.full_path ?? p.path_with_namespace.split('/').slice(0, -1).join('/');
+  return {
+    owner,
+    name: p.path,
+    fullName: p.path_with_namespace,
+    cloneUrl: p.http_url_to_repo,
+    sshUrl: p.ssh_url_to_repo ?? '',
+    htmlUrl: p.web_url,
+    defaultBranch: p.default_branch ?? 'main',
+    private: p.visibility !== 'public',
+    empty: p.empty_repo === true,
+  };
+}

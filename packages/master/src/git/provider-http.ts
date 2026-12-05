@@ -1,0 +1,138 @@
+/**
+ * Shared HTTP plumbing of the REST git providers (GitHub, GitLab; task VM-16): one JSON request with a timeout, no
+ * redirects (a token must never follow one to another host), errors mapped to {@link GitProviderError} without the
+ * token or request bodies in the message.
+ */
+import { createHash } from 'node:crypto';
+import { fetchFailure, type FetchLike } from './gitea.js';
+import { GitProviderError } from './provider.js';
+
+export interface JsonRequest {
+  /** Provider label in error messages (`GitHub`, `GitLab`). */
+  label: string;
+  fetch: FetchLike;
+  timeoutMs: number;
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: unknown;
+  /** Statuses returned to the caller instead of thrown. */
+  allow?: number[];
+  /** Path for error messages (query stripped). */
+  where: string;
+}
+
+export interface JsonResponse<T> {
+  status: number;
+  body: T | undefined;
+  headers: Headers;
+}
+
+export async function jsonRequest<T>(req: JsonRequest): Promise<JsonResponse<T>> {
+  const headers: Record<string, string> = { accept: 'application/json', ...req.headers };
+  if (req.body !== undefined) headers['content-type'] = 'application/json';
+  const where = `${req.method} ${stripQuery(req.where)}`;
+  let res: Response;
+  try {
+    res = await req.fetch(req.url, {
+      method: req.method,
+      headers,
+      body: req.body === undefined ? undefined : JSON.stringify(req.body),
+      signal: AbortSignal.timeout(req.timeoutMs),
+      redirect: 'error',
+    });
+  } catch (err) {
+    throw new GitProviderError(
+      'unavailable',
+      `${req.label} unreachable (${where}: ${fetchFailure(err, req.timeoutMs)})`,
+    );
+  }
+  const text = await res.text();
+  let body: T | undefined;
+  if (text) {
+    try {
+      body = JSON.parse(text) as T;
+    } catch {
+      body = undefined;
+    }
+  }
+  if (res.ok || req.allow?.includes(res.status)) return { status: res.status, body, headers: res.headers };
+  const detail = serverMessage(body);
+  const { label } = req;
+  if (res.status === 401 || res.status === 403) {
+    throw new GitProviderError('unauthorized', `${label} refused ${where} (${res.status})${detail}`, res.status);
+  }
+  if (res.status === 404) throw new GitProviderError('not_found', `${label}: ${where} not found${detail}`, 404);
+  if (res.status === 409) throw new GitProviderError('exists', `${label}: ${where} conflict${detail}`, 409);
+  if (res.status === 400 || res.status === 422) {
+    throw new GitProviderError('invalid', `${label} rejected ${where} (${res.status})${detail}`, res.status);
+  }
+  throw new GitProviderError('unavailable', `${label} error on ${where} (${res.status})${detail}`, res.status);
+}
+
+/**
+ * Short server message for errors: `{message}` (GitHub, Gitea, GitLab) or GitLab's `{error}`/`{message: {field:
+ * [..]}}`; capped, never echoes request bodies.
+ */
+export function serverMessage(body: unknown): string {
+  if (!body || typeof body !== 'object') return '';
+  const b = body as { message?: unknown; error?: unknown; errors?: unknown };
+  let msg = '';
+  if (typeof b.message === 'string') msg = b.message;
+  else if (Array.isArray(b.message)) msg = b.message.map(String).join('; ');
+  else if (b.message && typeof b.message === 'object') {
+    msg = Object.entries(b.message as Record<string, unknown>)
+      .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+      .join('; ');
+  } else if (typeof b.error === 'string') msg = b.error;
+  if (Array.isArray(b.errors)) {
+    const extra = b.errors
+      .map((e) => (typeof e === 'string' ? e : e && typeof e === 'object' && 'message' in e ? String(e.message) : ''))
+      .filter(Boolean)
+      .join('; ');
+    if (extra) msg = msg ? `${msg} (${extra})` : extra;
+  }
+  return msg ? `: ${msg.slice(0, 200)}` : '';
+}
+
+export function enc(s: string): string {
+  return encodeURIComponent(s);
+}
+
+/** A repo-relative path for a URL path (each segment encoded, `/` kept). */
+export function encPath(path: string): string {
+  return path.split('/').map(enc).join('/');
+}
+
+export function stripQuery(path: string): string {
+  return path.split('?')[0] ?? path;
+}
+
+/** Git's blob id of a file's content (`sha1("blob <len>\0" + data)`): compares files without downloading them. */
+export function blobSha(content: string): string {
+  const data = Buffer.from(content, 'utf8');
+  return createHash('sha1')
+    .update(Buffer.concat([Buffer.from(`blob ${data.length}\0`), data]))
+    .digest('hex');
+}
+
+/** A base URL check shared by the providers: http(s), no credentials, no trailing slash. */
+export function providerBaseUrl(label: string, url: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new GitProviderError('invalid', `invalid ${label} URL "${url}"`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new GitProviderError('invalid', `${label} URL must be http(s)`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new GitProviderError('invalid', `${label} URL must not contain credentials (the token lives in the vault)`);
+  }
+  return parsed;
+}
+
+export const DEFAULT_AUTHOR = { name: 'VibeMachine', email: 'vibemachine@vibemachine.invalid' };
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

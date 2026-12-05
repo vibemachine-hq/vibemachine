@@ -377,10 +377,14 @@ export const GitProviderInfo = named(
 export type GitProviderInfo = z.infer<typeof GitProviderInfo>;
 
 /**
- * Kinds of git providers (decision 59): the master's own hosting, Gitea instances, none (generic remotes only), and
- * providers registered by a plugin.
+ * Kinds of git providers (decision 59): the master's own hosting, Gitea, GitHub and GitLab instances (task VM-16),
+ * none (generic remotes only), and providers registered by a plugin.
  */
-export const GIT_PROVIDER_KINDS = ['builtin', 'gitea', 'none', 'plugin'] as const;
+export const GIT_PROVIDER_KINDS = ['builtin', 'gitea', 'github', 'gitlab', 'none', 'plugin'] as const;
+
+/** Kinds the owner adds at runtime (`POST /git/providers`); `builtin` and `none` always exist. */
+export const ADDED_GIT_PROVIDER_KINDS = ['gitea', 'github', 'gitlab'] as const;
+export type AddedGitProviderKind = (typeof ADDED_GIT_PROVIDER_KINDS)[number];
 
 /**
  * A configured git provider (decision 59, task 411): several at once, one default for new projects; each project keeps
@@ -465,12 +469,20 @@ export const GitProviderCreate = named(
   'GitProviderCreate',
   z.object({
     name: ProviderName,
-    /** Only Gitea instances are added at runtime; `builtin` and `none` always exist. */
-    kind: z.literal('gitea'),
+    /**
+     * Gitea, GitHub or GitLab instances are added at runtime (task VM-16); `builtin` and `none` always exist. Default
+     * `gitea`.
+     */
+    kind: z.enum(ADDED_GIT_PROVIDER_KINDS).default('gitea'),
+    /** Web URL: the Gitea server, `https://github.com` or a GitHub Enterprise Server, `https://gitlab.com` or a GitLab. */
     url: ProviderUrl,
-    /** Organisation/user that owns project repos (default: the token's user). */
+    /** Organisation/user (GitLab: group path) that owns project repos (default: the token's user). */
     owner: z.string().max(100).nullable().optional(),
-    /** Admin token: a vault secret name or `{"value": "…"}` pasted in place (auto-created `GITEA_TOKEN_<host>`). */
+    /**
+     * Token: a vault secret name or `{"value": "…"}` pasted in place (auto-created `GITEA_TOKEN_<host>`,
+     * `GITHUB_TOKEN_<host>` or `GITLAB_TOKEN_<host>`). Gitea: an admin token for per-run tokens; GitHub: a personal
+     * access token (`repo`, `delete_repo`); GitLab: a token with the `api` scope.
+     */
     token_secret: SecretInput,
   }),
 );

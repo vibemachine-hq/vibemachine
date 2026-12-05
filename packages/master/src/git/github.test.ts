@@ -1,0 +1,447 @@
+// GitHub provider (task VM-16) against a scripted REST API: no network, no real tokens.
+import { describe, expect, it } from 'vitest';
+import type { FetchLike } from './gitea.js';
+import { GitHubProvider } from './github.js';
+import { blobSha } from './provider-http.js';
+import { GitProviderError } from './provider.js';
+
+const TOKEN = 'ghp_test0123456789abcdefghijklmnop';
+
+interface Call {
+  method: string;
+  url: string;
+  path: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+type Handler = (c: Call) => [number, unknown?];
+
+/** Scripted GitHub: handlers keyed by `METHOD /path` (path without query); unknown → 404. */
+function scripted(handlers: Record<string, Handler>) {
+  const calls: Call[] = [];
+  const fetchFn: FetchLike = async (url, init) => {
+    const u = new URL(url);
+    const call: Call = {
+      method: init.method ?? 'GET',
+      url,
+      path: u.pathname + u.search,
+      headers: init.headers as Record<string, string>,
+      body: init.body ? JSON.parse(init.body as string) : undefined,
+    };
+    calls.push(call);
+    const h = handlers[`${call.method} ${u.pathname}`];
+    const [status, body] = h ? h(call) : [404, { message: 'Not Found' }];
+    return new Response(body === undefined || status === 204 ? null : JSON.stringify(body), { status });
+  };
+  return { calls, fetchFn };
+}
+
+const repoJson = (owner: string, name: string, extra: Record<string, unknown> = {}) => ({
+  name,
+  full_name: `${owner}/${name}`,
+  owner: { login: owner },
+  clone_url: `https://github.com/${owner}/${name}.git`,
+  ssh_url: `git@github.com:${owner}/${name}.git`,
+  html_url: `https://github.com/${owner}/${name}`,
+  default_branch: 'main',
+  private: true,
+  size: 0,
+  ...extra,
+});
+
+const me: Record<string, Handler> = {
+  'GET /user': () => [200, { login: 'octo' }],
+  'GET /users/acme': () => [200, { login: 'acme', type: 'Organization' }],
+};
+
+function provider(fetchFn: FetchLike, opts: { owner?: string; url?: string; token?: string | null } = {}) {
+  return new GitHubProvider({
+    ...(opts.url ? { url: opts.url } : {}),
+    ...(opts.owner ? { owner: opts.owner } : {}),
+    token: () => (opts.token === null ? undefined : (opts.token ?? TOKEN)),
+    fetch: fetchFn,
+  });
+}
+
+describe('GitHubProvider (VM-16)', () => {
+  it('talks to api.github.com with the token, an API version and a user agent; GHE uses <url>/api/v3', async () => {
+    const s = scripted({ ...me, 'GET /meta': () => [200, {}] });
+    const status = await provider(s.fetchFn).check();
+    expect(status).toMatchObject({ kind: 'github', ok: true, url: 'https://github.com', owner: 'octo' });
+    expect(status.degraded?.join(' ')).toMatch(/per-run tokens/);
+    const first = s.calls[0]!;
+    expect(first.url).toBe('https://api.github.com/user');
+    expect(first.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(first.headers['x-github-api-version']).toBe('2022-11-28');
+    expect(first.headers['user-agent']).toBe('VibeMachine');
+
+    const ghe = scripted({ ...me, 'GET /api/v3/user': () => [200, { login: 'octo' }] });
+    const g = provider(ghe.fetchFn, { url: 'https://ghe.example.com/' });
+    expect(g.url).toBe('https://ghe.example.com');
+    await g.getRepo('x').catch(() => undefined);
+    expect(ghe.calls[0]!.url).toBe('https://ghe.example.com/api/v3/user');
+  });
+
+  it('check() reports a bad token without echoing it; no token → not_configured', async () => {
+    const s = scripted({ 'GET /user': () => [401, { message: 'Bad credentials' }] });
+    const status = await provider(s.fetchFn).check();
+    expect(status.ok).toBe(false);
+    expect(status.error).toMatch(/GitHub refused GET \/user \(401\): Bad credentials/);
+    expect(JSON.stringify(status)).not.toContain(TOKEN);
+    await expect(provider(s.fetchFn, { token: null }).getRepo('x')).rejects.toMatchObject({ code: 'not_configured' });
+  });
+
+  it('creates repos for the token user or an organisation; a taken name → exists; another user → refused', async () => {
+    const s = scripted({
+      ...me,
+      'POST /user/repos': (c) => [201, repoJson('octo', (c.body as { name: string }).name)],
+      'POST /orgs/acme/repos': (c) =>
+        (c.body as { name: string }).name === 'taken'
+          ? [
+              422,
+              { message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] },
+            ]
+          : [201, repoJson('acme', (c.body as { name: string }).name)],
+      'GET /users/someone': () => [200, { login: 'someone', type: 'User' }],
+    });
+    const mine = await provider(s.fetchFn).createRepo({ name: 'app-workspace' });
+    expect(mine).toMatchObject({ owner: 'octo', fullName: 'octo/app-workspace', empty: true, private: true });
+    expect(s.calls.find((c) => c.path === '/user/repos')?.body).toMatchObject({ private: true, auto_init: false });
+    const org = await provider(s.fetchFn, { owner: 'acme' }).createRepo({ name: 'app-code' });
+    expect(org.cloneUrl).toBe('https://github.com/acme/app-code.git');
+    await expect(provider(s.fetchFn, { owner: 'acme' }).createRepo({ name: 'taken' })).rejects.toMatchObject({
+      code: 'exists',
+    });
+    await expect(provider(s.fetchFn, { owner: 'someone' }).createRepo({ name: 'x' })).rejects.toMatchObject({
+      code: 'unauthorized',
+    });
+  });
+
+  it('gets and deletes repos; missing ones are null/false; an unknown owner is not_found', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app': () => [200, repoJson('octo', 'app', { size: 12 })],
+      'DELETE /repos/octo/app': () => [204],
+    });
+    const gh = provider(s.fetchFn);
+    expect(await gh.getRepo('app')).toMatchObject({ name: 'app', empty: false, defaultBranch: 'main' });
+    expect(await gh.getRepo('nope')).toBeNull();
+    expect(await gh.deleteRepo('app')).toBe(true);
+    expect(await gh.deleteRepo('nope')).toBe(false);
+    await expect(provider(s.fetchFn, { owner: 'ghost' }).getRepo('a')).rejects.toBeInstanceOf(GitProviderError);
+  });
+
+  it('seeds an empty repo with exactly one root commit holding every file', async () => {
+    let ref = '';
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app': () => [200, repoJson('octo', 'app')],
+      'GET /repos/octo/app/branches': () => [200, []],
+      'PUT /repos/octo/app/contents/README.md': () => [201, { commit: { sha: 'first' } }],
+      'POST /repos/octo/app/git/trees': () => [201, { sha: 'tree1' }],
+      'POST /repos/octo/app/git/commits': () => [201, { sha: 'root1' }],
+      'PATCH /repos/octo/app/git/refs/heads/main': (c) => {
+        ref = (c.body as { sha: string }).sha;
+        return [200, {}];
+      },
+    });
+    await provider(s.fetchFn).seedFiles({
+      repo: 'app',
+      message: 'Initial commit',
+      files: [
+        { path: 'README.md', content: '# App\n' },
+        { path: 'docs/a b.md', content: 'x' },
+      ],
+    });
+    const tree = s.calls.find((c) => c.path.endsWith('/git/trees'))!.body as { base_tree?: string; tree: unknown[] };
+    expect(tree.base_tree).toBeUndefined();
+    expect(tree.tree).toHaveLength(2);
+    const commit = s.calls.find((c) => c.path.endsWith('/git/commits'))!.body as { parents: string[] };
+    expect(commit.parents).toEqual([]);
+    expect(ref).toBe('root1');
+    expect(s.calls.find((c) => c.path.endsWith('/refs/heads/main'))!.body).toMatchObject({ force: true });
+  });
+
+  it('commitFiles skips unchanged files (blob sha) and commits the rest on top of the branch', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app': () => [200, repoJson('octo', 'app', { size: 3 })],
+      'GET /repos/octo/app/branches': () => [200, [{ name: 'main' }]],
+      'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: 'head1' } }],
+      'GET /repos/octo/app/contents/same.txt': () => [200, { type: 'file', sha: blobSha('same\n') }],
+      'GET /repos/octo/app/contents/changed.txt': () => [200, { type: 'file', sha: blobSha('old\n') }],
+      'GET /repos/octo/app/git/commits/head1': () => [200, { tree: { sha: 'tree0' } }],
+      'POST /repos/octo/app/git/trees': () => [201, { sha: 'tree2' }],
+      'POST /repos/octo/app/git/commits': () => [201, { sha: 'c2' }],
+      'PATCH /repos/octo/app/git/refs/heads/main': () => [200, {}],
+    });
+    const gh = provider(s.fetchFn);
+    const res = await gh.commitFiles({
+      repo: 'app',
+      message: 'update',
+      files: [
+        { path: 'same.txt', content: 'same\n' },
+        { path: 'changed.txt', content: 'new\n' },
+        { path: 'added.txt', content: 'hi' },
+      ],
+    });
+    expect(res).toEqual({ commit: 'c2', changed: ['changed.txt', 'added.txt'] });
+    expect((s.calls.find((c) => c.path.endsWith('/git/trees'))!.body as { base_tree: string }).base_tree).toBe('tree0');
+    expect((s.calls.find((c) => c.path.endsWith('/git/commits'))!.body as { parents: string[] }).parents).toEqual([
+      'head1',
+    ]);
+    expect(s.calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ sha: 'c2', force: false });
+    const none = await gh.commitFiles({
+      repo: 'app',
+      message: 'noop',
+      files: [{ path: 'same.txt', content: 'same\n' }],
+    });
+    expect(none).toEqual({ commit: null, changed: [] });
+  });
+
+  describe('mergeBranch', () => {
+    const merging = (cmp: Record<string, unknown>, extra: Record<string, Handler> = {}) =>
+      scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: 'base1' } }],
+        'GET /repos/octo/app/git/ref/heads/vibem/run-1': () => [200, { object: { sha: 'head1' } }],
+        'GET /repos/octo/app/compare/main...vibem/run-1': () => [200, cmp],
+        'PATCH /repos/octo/app/git/refs/heads/main': () => [200, {}],
+        'DELETE /repos/octo/app/git/refs/heads/vibem/run-1': () => [204],
+        'POST /repos/octo/app/merges': () => [201, { sha: 'merge1' }],
+        ...extra,
+      });
+    const input = { repo: 'app', head: 'vibem/run-1', base: 'main', title: 'Merge run 1', deleteHead: true };
+
+    it('fast-forwards when base is an ancestor of head (the ref moves without force)', async () => {
+      const s = merging({ status: 'ahead', ahead_by: 2, files: [] });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
+      expect(s.calls.find((c) => c.method === 'PATCH')!.body).toEqual({ sha: 'head1', force: false });
+      expect(s.calls.some((c) => c.path.endsWith('/merges'))).toBe(false);
+      expect(s.calls.some((c) => c.method === 'DELETE')).toBe(true);
+    });
+
+    it('diverged → a merge commit with the title; base moved during a fast-forward → a merge commit too', async () => {
+      const s = merging({ status: 'diverged', ahead_by: 1, files: [] });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: 'merge1' });
+      expect(s.calls.find((c) => c.path.endsWith('/merges'))!.body).toEqual({
+        base: 'main',
+        head: 'vibem/run-1',
+        commit_message: 'Merge run 1',
+      });
+      const moved = merging(
+        { status: 'ahead', ahead_by: 1, files: [] },
+        { 'PATCH /repos/octo/app/git/refs/heads/main': () => [422, { message: 'Update is not a fast forward' }] },
+      );
+      expect(await provider(moved.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: 'merge1' });
+    });
+
+    it('a conflict changes nothing and lists the files of head; head contained → up_to_date', async () => {
+      const s = merging(
+        { status: 'diverged', ahead_by: 1, files: [{ filename: 'src/a.ts' }, { filename: 'b.md' }] },
+        { 'POST /repos/octo/app/merges': () => [409, { message: 'Merge conflict' }] },
+      );
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'conflict', files: ['src/a.ts', 'b.md'] });
+      expect(s.calls.some((c) => c.method === 'DELETE' || c.method === 'PATCH')).toBe(false);
+      const behind = merging({ status: 'behind', ahead_by: 0 });
+      expect(await provider(behind.fetchFn).mergeBranch(input)).toEqual({ status: 'up_to_date' });
+    });
+
+    it('a missing head is missing; a missing base is created at the head', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/heads/vibem/run-1': () => [200, { object: { sha: 'head1' } }],
+        'POST /repos/octo/app/git/refs': () => [201, {}],
+        'DELETE /repos/octo/app/git/refs/heads/vibem/run-1': () => [204],
+      });
+      const gh = provider(s.fetchFn);
+      expect(await gh.mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
+      expect(s.calls.find((c) => c.method === 'POST')!.body).toEqual({ ref: 'refs/heads/main', sha: 'head1' });
+      expect(await gh.mergeBranch({ ...input, head: 'gone' })).toMatchObject({ status: 'missing' });
+    });
+  });
+
+  it('deleteMergedBranch keeps a branch with commits of its own', async () => {
+    let ahead = 1;
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: 'b' } }],
+      'GET /repos/octo/app/git/ref/heads/old': () => [200, { object: { sha: 'o' } }],
+      'GET /repos/octo/app/compare/main...old': () => [200, { status: 'diverged', ahead_by: ahead }],
+      'DELETE /repos/octo/app/git/refs/heads/old': () => [204],
+    });
+    const gh = provider(s.fetchFn);
+    expect(await gh.deleteMergedBranch({ repo: 'app', branch: 'old', base: 'main' })).toBe('not_merged');
+    ahead = 0;
+    expect(await gh.deleteMergedBranch({ repo: 'app', branch: 'old', base: 'main' })).toBe('deleted');
+    expect(await gh.deleteMergedBranch({ repo: 'app', branch: 'nope', base: 'main' })).toBe('missing');
+  });
+
+  it('protects branches with one ruleset (no deletion, no force push), updated in place', async () => {
+    let sets: { id: number; name: string }[] = [];
+    let stored: { conditions: { ref_name: { include: string[] } } } | undefined;
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/rulesets': () => [200, sets],
+      'POST /repos/octo/app/rulesets': (c) => {
+        stored = c.body as typeof stored;
+        sets = [{ id: 7, name: 'VibeMachine protected branches' }];
+        return [201, { id: 7 }];
+      },
+      'GET /repos/octo/app/rulesets/7': () => [200, stored],
+      'PUT /repos/octo/app/rulesets/7': (c) => {
+        stored = c.body as typeof stored;
+        return [200, {}];
+      },
+    });
+    const gh = provider(s.fetchFn);
+    await gh.protectBranches({ repo: 'app', branches: ['main', 'main'] });
+    expect(stored).toMatchObject({
+      target: 'branch',
+      enforcement: 'active',
+      conditions: { ref_name: { include: ['refs/heads/main'] } },
+      rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }],
+    });
+    await gh.protectBranches({ repo: 'app', branches: ['dev'] });
+    expect(stored!.conditions.ref_name.include).toEqual(['refs/heads/main', 'refs/heads/dev']);
+    expect(s.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('pull requests: opens one, reuses the open one for the same branches, maps merged/closed', async () => {
+    const pull = (n: number, extra: Record<string, unknown> = {}) => ({
+      number: n,
+      html_url: `https://github.com/octo/app/pull/${n}`,
+      title: 'T',
+      state: 'open',
+      head: { ref: 'vibem/run-1' },
+      base: { ref: 'main' },
+      ...extra,
+    });
+    let exists = false;
+    const s = scripted({
+      ...me,
+      'POST /repos/octo/app/pulls': () =>
+        exists
+          ? [422, { message: 'Validation Failed', errors: [{ message: 'A pull request already exists' }] }]
+          : [201, pull(5)],
+      'GET /repos/octo/app/pulls': (c) => {
+        expect(c.path).toContain(`head=${encodeURIComponent('octo:vibem/run-1')}`);
+        return [200, [pull(5)]];
+      },
+      'PATCH /repos/octo/app/pulls/5': (c) => [200, pull(5, { title: (c.body as { title: string }).title })],
+      'GET /repos/octo/app/pulls/5': () => [
+        200,
+        pull(5, { state: 'closed', merged_at: '2026-12-05T10:00:00Z', merge_commit_sha: 'm1' }),
+      ],
+      'GET /repos/octo/app/pulls/6': () => [200, pull(6, { state: 'closed', merged_at: null })],
+    });
+    const gh = provider(s.fetchFn);
+    const input = { repo: 'app', head: 'vibem/run-1', base: 'main', title: 'T', body: 'summary' };
+    expect(await gh.openPullRequest(input)).toMatchObject({ number: 5, state: 'open', head: 'vibem/run-1' });
+    exists = true;
+    expect(await gh.openPullRequest({ ...input, title: 'T2' })).toMatchObject({ number: 5, title: 'T2' });
+    expect(await gh.getPullRequest('app', 5)).toMatchObject({ state: 'merged', mergeSha: 'm1' });
+    expect(await gh.getPullRequest('app', 6)).toMatchObject({ state: 'closed', mergeSha: null });
+    expect(await gh.getPullRequest('app', 99)).toBeNull();
+  });
+
+  it('comments: conversation comments, and reviews with their inline comments folded in (one id sequence each)', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/issues/5/comments': () => [
+        200,
+        [{ id: 900, user: { login: 'ann' }, body: 'looks good', created_at: '2026-12-05T10:00:00Z' }],
+      ],
+      'GET /repos/octo/app/pulls/5/comments': () => [
+        200,
+        [
+          { id: 50, pull_request_review_id: 11, path: 'src/a.ts', body: 'rename this', user: { login: 'bob' } },
+          { id: 51, pull_request_review_id: 11, path: 'src/b.ts', body: 'and this', user: { login: 'bob' } },
+          { id: 52, pull_request_review_id: 12, path: 'README.md', body: 'typo', user: { login: 'bob' } },
+        ],
+      ],
+      'GET /repos/octo/app/pulls/5/reviews': () => [
+        200,
+        [
+          {
+            id: 11,
+            user: { login: 'bob' },
+            body: 'Please fix',
+            state: 'CHANGES_REQUESTED',
+            submitted_at: '2026-12-05T11:00:00Z',
+          },
+          { id: 12, user: { login: 'bob' }, body: '', state: 'COMMENTED', submitted_at: '2026-12-05T12:00:00Z' },
+          { id: 13, user: { login: 'bob' }, body: '', state: 'APPROVED', submitted_at: '2026-12-05T13:00:00Z' },
+          { id: 14, user: { login: 'bob' }, body: 'draft', state: 'PENDING' },
+        ],
+      ],
+    });
+    const out = await provider(s.fetchFn).listComments('app', 5, { pullRequest: true });
+    expect(out.map((c) => [c.kind, c.id, c.state, c.path])).toEqual([
+      ['comment', 900, null, null],
+      ['review', 11, 'REQUEST_CHANGES', null],
+      ['review', 12, 'COMMENT', 'README.md'],
+    ]);
+    expect(out[1]!.body).toBe('Please fix\n- `src/a.ts`: rename this\n- `src/b.ts`: and this');
+    expect(out[2]!.body).toBe('typo');
+    // An issue reads conversation comments only.
+    expect(await provider(s.fetchFn).listComments('app', 5)).toHaveLength(1);
+  });
+
+  it('issues: pull requests left out, labels by name; comment and close', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/issues': () => [
+        200,
+        [
+          {
+            number: 3,
+            title: 'Bug',
+            body: null,
+            state: 'open',
+            labels: [{ name: 'bug' }, 'p1'],
+            html_url: 'u3',
+            user: { login: 'ann' },
+            updated_at: 'x',
+          },
+          { number: 4, title: 'PR', state: 'open', html_url: 'u4', updated_at: 'y', pull_request: {} },
+        ],
+      ],
+      'POST /repos/octo/app/issues/3/comments': () => [201, {}],
+      'PATCH /repos/octo/app/issues/3': () => [200, {}],
+    });
+    const gh = provider(s.fetchFn);
+    expect(await gh.listIssues('app', { since: '2026-12-01T00:00:00Z' })).toEqual([
+      {
+        number: 3,
+        title: 'Bug',
+        body: '',
+        state: 'open',
+        labels: ['bug', 'p1'],
+        url: 'u3',
+        author: 'ann',
+        updatedAt: 'x',
+      },
+    ]);
+    expect(s.calls[1]!.path).toContain('state=all');
+    expect(s.calls[1]!.path).toContain('since=2026-12-01T00%3A00%3A00Z');
+    await gh.commentIssue('app', 3, 'done', { close: true });
+    expect(s.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { state: 'closed' } });
+  });
+
+  it('gives the token user as git credential and mints no per-run tokens', async () => {
+    const s = scripted(me);
+    const gh = provider(s.fetchFn);
+    expect(gh.capabilities.scopedTokens).toBe(false);
+    expect(await gh.gitCredential()).toEqual({ username: 'octo', password: TOKEN });
+    await expect(gh.issueScopedToken()).rejects.toMatchObject({ code: 'unauthorized' });
+    await expect(gh.revokeScopedTokens()).resolves.toBeUndefined();
+    expect(await provider(s.fetchFn, { token: null }).gitCredential()).toBeNull();
+  });
+
+  it('rejects non-http URLs and URLs with credentials', () => {
+    expect(() => provider(scripted({}).fetchFn, { url: 'ssh://github.com' })).toThrow(/http/);
+    expect(() => provider(scripted({}).fetchFn, { url: 'https://u:p@github.com' })).toThrow(/credentials/);
+  });
+});

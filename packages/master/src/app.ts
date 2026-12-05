@@ -212,7 +212,7 @@ import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js'
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
 import type { Config, ExtensionRegistry } from '@vibem/shared';
-import { giteaFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
+import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { registerGitHttp } from './git/http.js';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from './git/read-proxy.js';
@@ -721,6 +721,7 @@ export async function buildApp({
           createGitea: giteaFactory(secretVault),
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) => giteaFactory({ reveal: () => token })({ ...cfg, tokenSecret: 'probe' }),
+          createHosted: hostedFactory(secretVault),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           ...(bus ? { events: bus } : {}),

@@ -136,7 +136,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
 /** The one provider of a master without a registry, as a list entry. */
 function fixedEntry(git: GitProvider): GitProviderEntry {
   const caps = git.capabilities;
-  const kind = git.name === 'builtin' || git.name === 'gitea' ? git.name : 'none';
+  const kind = (['builtin', 'gitea', 'github', 'gitlab'] as const).find((k) => k === git.name) ?? 'none';
   const at = new Date(0).toISOString();
   return {
     name: git.name,

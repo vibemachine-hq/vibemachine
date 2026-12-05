@@ -7,7 +7,7 @@ import { ExtensionRegistry, NoGitProvider, type GitProvider } from '@vibem/share
 import type { MasterEnv } from './env.js';
 import { join } from 'node:path';
 import { BuiltinGitProvider } from './git/builtin.js';
-import { createGitProvider } from './git/factory.js';
+import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import type { SecretVault } from './secrets/index.js';
 
 export interface MasterExtensionsInput {
@@ -50,4 +50,9 @@ export function giteaFactory(vault: Pick<SecretVault, 'reveal'> | undefined) {
       },
       vault,
     );
+}
+
+/** Builds a GitHub or GitLab instance the owner added at runtime (task VM-16); its token is read from the vault. */
+export function hostedFactory(vault: Pick<SecretVault, 'reveal'> | undefined) {
+  return (cfg: HostedProviderConfig): GitProvider => createHostedProvider(cfg, vault);
 }

@@ -1,0 +1,695 @@
+/**
+ * GitHub implementation of {@link GitProvider} over the REST API (task VM-16): github.com (`https://api.github.com`)
+ * or GitHub Enterprise Server (`<url>/api/v3`), with a personal access token (classic: `repo`, plus `delete_repo` to
+ * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos).
+ *
+ * GitHub cannot mint repo-scoped tokens from a personal token, so `scopedTokens` is false: like Gitea's regular mode
+ * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
+ * never enters the run container; runs fetch through the master's read proxy.
+ */
+import type { FetchLike } from './gitea.js';
+import {
+  blobSha,
+  DEFAULT_AUTHOR,
+  enc,
+  encPath,
+  jsonRequest,
+  providerBaseUrl,
+  serverMessage,
+  type JsonResponse,
+} from './provider-http.js';
+import {
+  GitProviderError,
+  type CommitFilesInput,
+  type CommitFilesResult,
+  type CreateRepoInput,
+  type DeleteMergedBranchInput,
+  type DeleteMergedBranchResult,
+  type GitProvider,
+  type GitProviderStatus,
+  type MergeBranchInput,
+  type MergeBranchResult,
+  type OpenPullRequestInput,
+  type ProtectBranchesInput,
+  type ProviderComment,
+  type ProviderIssue,
+  type PullRequestInfo,
+  type RemoteRepo,
+  type ScopedToken,
+  type SeedFile,
+  type SeedInput,
+} from './provider.js';
+
+export interface GitHubProviderOptions {
+  /** Web URL: `https://github.com` (default) or a GitHub Enterprise Server, e.g. `https://ghe.example.com`. */
+  url?: string;
+  /** Personal access token, read on every call (it lives in the vault and may be rotated). */
+  token: () => string | undefined;
+  /** Organisation or user that owns project repos; default: the token's user. */
+  owner?: string;
+  fetch?: FetchLike;
+  /** Per-request timeout (default 15 s). */
+  timeoutMs?: number;
+}
+
+/** What GitHub cannot do with a personal access token, shown by `check()` and Settings › Git. */
+export const GITHUB_DEGRADED = [
+  'No per-run tokens (GitHub mints no repo-scoped tokens from a personal token): nodes clone and push with this ' +
+    "token; runs fetch through the master's read-only git proxy.",
+  'Branch protection uses repository rulesets: private repos need GitHub Pro, Team or Enterprise.',
+  'No webhooks yet: pull requests and issues are polled every git.poll_minutes.',
+];
+
+const RULESET_NAME = 'VibeMachine protected branches';
+
+interface GhRepo {
+  name: string;
+  full_name: string;
+  owner: { login: string };
+  clone_url: string;
+  ssh_url?: string;
+  html_url: string;
+  default_branch?: string;
+  private: boolean;
+  size?: number;
+}
+
+interface GhPull {
+  number: number;
+  html_url: string;
+  title: string;
+  state: string;
+  merged_at?: string | null;
+  merged?: boolean;
+  merge_commit_sha?: string | null;
+  head?: { ref?: string };
+  base?: { ref?: string };
+}
+
+interface GhComment {
+  id: number;
+  user?: { login?: string } | null;
+  body?: string | null;
+  path?: string;
+  html_url?: string;
+  created_at?: string;
+  pull_request_review_id?: number | null;
+}
+
+interface GhReview {
+  id: number;
+  user?: { login?: string } | null;
+  body?: string | null;
+  state?: string;
+  html_url?: string;
+  submitted_at?: string;
+}
+
+interface GhIssue {
+  number: number;
+  title: string;
+  body?: string | null;
+  state: string;
+  labels?: (string | { name?: string })[];
+  html_url: string;
+  user?: { login?: string } | null;
+  updated_at: string;
+  pull_request?: unknown;
+}
+
+interface Opts {
+  body?: unknown;
+  allow?: number[];
+}
+
+/** GitHub review states → the verdicts provider sync knows (Gitea's spelling). */
+const REVIEW_STATE: Record<string, string> = {
+  APPROVED: 'APPROVED',
+  CHANGES_REQUESTED: 'REQUEST_CHANGES',
+  COMMENTED: 'COMMENT',
+};
+
+export class GitHubProvider implements GitProvider {
+  readonly name = 'github';
+  readonly capabilities = {
+    repos: true,
+    scopedTokens: false,
+    pullRequests: true,
+    branchProtection: true,
+    merge: true,
+  };
+  /** The web URL (`https://github.com`). */
+  readonly url: string;
+  private readonly api: string;
+  private readonly fetchFn: FetchLike;
+  private readonly timeoutMs: number;
+  private identity: Promise<string> | undefined;
+  private ownerInfo: Promise<{ login: string; isOrg: boolean }> | undefined;
+
+  constructor(private readonly opts: GitHubProviderOptions) {
+    const parsed = providerBaseUrl('GitHub', opts.url ?? 'https://github.com');
+    const web = parsed.toString().replace(/\/+$/, '');
+    this.url = web;
+    const host = parsed.hostname.toLowerCase();
+    this.api =
+      host === 'github.com' || host === 'www.github.com'
+        ? 'https://api.github.com'
+        : host.startsWith('api.')
+          ? web
+          : `${web}/api/v3`;
+    this.fetchFn = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.timeoutMs = opts.timeoutMs ?? 15_000;
+  }
+
+  async check(): Promise<GitProviderStatus> {
+    const status: GitProviderStatus = { kind: 'github', ok: false, url: this.url };
+    this.identity = undefined;
+    this.ownerInfo = undefined;
+    try {
+      const me = await this.request<{ login?: string }>('GET', '/user');
+      if (!me.body?.login) throw new GitProviderError('unavailable', 'GitHub did not name the token user');
+      this.identity = Promise.resolve(me.body.login);
+      // GitHub Enterprise Server reports its version in /meta; github.com has none.
+      const meta = await this.request<{ installed_version?: string }>('GET', '/meta', { allow: [404] });
+      if (meta.body?.installed_version) status.version = meta.body.installed_version;
+      status.owner = (await this.owner()).login;
+      status.degraded = [...GITHUB_DEGRADED];
+      status.ok = true;
+    } catch (err) {
+      status.error = err instanceof Error ? err.message : String(err);
+      this.ownerInfo = undefined;
+    }
+    return status;
+  }
+
+  async gitCredential(): Promise<{ username: string; password: string } | null> {
+    const token = this.opts.token();
+    if (!token) return null;
+    return { username: await this.tokenUser(), password: token };
+  }
+
+  async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
+    const owner = await this.owner();
+    const me = await this.tokenUser();
+    if (!owner.isOrg && owner.login.toLowerCase() !== me.toLowerCase()) {
+      throw new GitProviderError(
+        'unauthorized',
+        `GitHub creates repos only for the token user (${me}) or an organisation; ${owner.login} is another user`,
+        403,
+      );
+    }
+    const path = owner.isOrg ? `/orgs/${enc(owner.login)}/repos` : '/user/repos';
+    const res = await this.request<GhRepo>('POST', path, {
+      body: {
+        name: input.name,
+        description: input.description ?? '',
+        private: input.private ?? true,
+        auto_init: input.autoInit ?? false,
+      },
+      allow: [422],
+    });
+    if (res.status === 422) {
+      const msg = serverMessage(res.body);
+      if (/already exists/i.test(msg)) {
+        throw new GitProviderError('exists', `repo ${owner.login}/${input.name} already exists`, 409);
+      }
+      throw new GitProviderError('invalid', `GitHub rejected the repo${msg}`, 422);
+    }
+    const repo = res.body as GhRepo;
+    // GitHub names the first branch after the account's default; an auto-initialised repo is renamed to the wish.
+    const want = input.defaultBranch ?? 'main';
+    if (input.autoInit && repo.default_branch && repo.default_branch !== want) {
+      await this.request(
+        'POST',
+        `/repos/${enc(owner.login)}/${enc(input.name)}/branches/${enc(repo.default_branch)}/rename`,
+        {
+          body: { new_name: want },
+        },
+      );
+      repo.default_branch = want;
+    }
+    return toRemote(repo, !input.autoInit);
+  }
+
+  async getRepo(name: string): Promise<RemoteRepo | null> {
+    const res = await this.request<GhRepo>('GET', await this.repoPath(name), { allow: [404] });
+    return res.status === 404 || !res.body ? null : toRemote(res.body);
+  }
+
+  async deleteRepo(name: string): Promise<boolean> {
+    const res = await this.request('DELETE', await this.repoPath(name), { allow: [404] });
+    return res.status !== 404;
+  }
+
+  async seedFiles(input: SeedInput): Promise<void> {
+    await this.commit(input, false);
+  }
+
+  async commitFiles(input: CommitFilesInput): Promise<CommitFilesResult> {
+    return this.commit(input, true);
+  }
+
+  /**
+   * One commit with the files through the Git Data API (blobs, tree, commit, ref). An empty repo has no history the
+   * Git Data API could build on: the first file goes in through the contents API (which creates the default branch),
+   * then the commit with every file replaces it as a root commit, so the repo starts with exactly one commit.
+   */
+  private async commit(input: CommitFilesInput, skipUnchanged: boolean): Promise<CommitFilesResult> {
+    const repo = await this.repoPath(input.repo);
+    const branch = input.branch ?? 'main';
+    const identity = input.author ?? DEFAULT_AUTHOR;
+    const info = await this.request<GhRepo>('GET', repo, { allow: [404] });
+    if (info.status === 404) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
+    const heads = await this.request<unknown[]>('GET', `${repo}/branches?per_page=1`, { allow: [409] });
+    const empty = heads.status === 409 || (heads.body ?? []).length === 0;
+    let files: SeedFile[] = input.files;
+    if (empty) {
+      if (files.length === 0) return { commit: null, changed: [] };
+      const first = files[0]!;
+      const created = await this.request<{ commit?: { sha?: string } }>(
+        'PUT',
+        `${repo}/contents/${encPath(first.path)}`,
+        {
+          body: {
+            message: input.message,
+            content: Buffer.from(first.content, 'utf8').toString('base64'),
+            author: identity,
+            committer: identity,
+          },
+        },
+      );
+      const after = await this.request<GhRepo>('GET', repo);
+      const made = after.body?.default_branch ?? branch;
+      let sha = await this.writeCommit(repo, files, input.message, identity, null);
+      if (made === branch) {
+        const moved = await this.request('PATCH', `${repo}/git/refs/heads/${encPath(branch)}`, {
+          body: { sha, force: true },
+          allow: [422],
+        });
+        // A ruleset already forbids force pushes there: the other files follow in a second commit instead.
+        const firstSha = created.body?.commit?.sha;
+        if (moved.status === 422 && firstSha) {
+          sha = firstSha;
+          if (files.length > 1) {
+            sha = await this.writeCommit(repo, files.slice(1), input.message, identity, firstSha);
+            await this.request('PATCH', `${repo}/git/refs/heads/${encPath(branch)}`, { body: { sha, force: false } });
+          }
+        } else if (moved.status === 422) {
+          throw new GitProviderError(
+            'invalid',
+            `GitHub refused to seed ${input.repo}${serverMessage(moved.body)}`,
+            422,
+          );
+        }
+      } else {
+        await this.request('POST', `${repo}/git/refs`, { body: { ref: `refs/heads/${branch}`, sha } });
+        await this.request('PATCH', repo, { body: { default_branch: branch } });
+        await this.request('DELETE', `${repo}/git/refs/heads/${encPath(made)}`, { allow: [404, 422] });
+      }
+      return { commit: sha, changed: files.map((f) => f.path) };
+    }
+    const ref = await this.request<{ object?: { sha?: string } }>('GET', `${repo}/git/ref/heads/${encPath(branch)}`, {
+      allow: [404],
+    });
+    const parent = ref.status === 404 ? undefined : ref.body?.object?.sha;
+    if (!parent) throw new GitProviderError('not_found', `branch ${branch} not found in ${input.repo}`, 404);
+    if (skipUnchanged) {
+      const changed: SeedFile[] = [];
+      for (const f of files) {
+        const cur = await this.request<{ type?: string; sha?: string }>(
+          'GET',
+          `${repo}/contents/${encPath(f.path)}?ref=${enc(branch)}`,
+          { allow: [404] },
+        );
+        if (cur.status === 200 && cur.body?.type === 'file' && cur.body.sha === blobSha(f.content)) continue;
+        changed.push(f);
+      }
+      files = changed;
+      if (files.length === 0) return { commit: null, changed: [] };
+    }
+    const sha = await this.writeCommit(repo, files, input.message, identity, parent);
+    await this.request('PATCH', `${repo}/git/refs/heads/${encPath(branch)}`, { body: { sha, force: false } });
+    return { commit: sha, changed: files.map((f) => f.path) };
+  }
+
+  /** Blobs + tree (+ the parent's tree) + commit; returns the commit sha (no ref moved). */
+  private async writeCommit(
+    repo: string,
+    files: readonly SeedFile[],
+    message: string,
+    identity: { name: string; email: string },
+    parent: string | null,
+  ): Promise<string> {
+    let baseTree: string | undefined;
+    if (parent) {
+      const c = await this.request<{ tree?: { sha?: string } }>('GET', `${repo}/git/commits/${parent}`);
+      baseTree = c.body?.tree?.sha;
+    }
+    const tree = await this.request<{ sha: string }>('POST', `${repo}/git/trees`, {
+      body: {
+        ...(baseTree ? { base_tree: baseTree } : {}),
+        // Inline `content` creates the blobs (utf-8 text, which is what the master writes).
+        tree: files.map((f) => ({ path: f.path, mode: '100644', type: 'blob', content: f.content })),
+      },
+    });
+    const commit = await this.request<{ sha: string }>('POST', `${repo}/git/commits`, {
+      body: {
+        message,
+        tree: tree.body!.sha,
+        parents: parent ? [parent] : [],
+        author: identity,
+        committer: identity,
+      },
+    });
+    return commit.body!.sha;
+  }
+
+  issueScopedToken(): Promise<ScopedToken> {
+    return Promise.reject(
+      new GitProviderError(
+        'unauthorized',
+        'GitHub mints no per-run tokens from a personal access token; nodes push with the provider token',
+        403,
+      ),
+    );
+  }
+
+  /** Nothing to revoke: no per-run tokens are minted. */
+  revokeScopedTokens(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  revokePrincipal(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
+  /**
+   * One repository ruleset (`VibeMachine protected branches`) on the listed branches: no deletion, no force push. It
+   * applies before a branch exists. Runs never hold a GitHub credential (no per-run tokens), so only the master and
+   * the run's node — both with the provider token — push at all. Created or updated in place.
+   */
+  async protectBranches(input: ProtectBranchesInput): Promise<void> {
+    const repo = await this.repoPath(input.repo);
+    const sets = await this.request<{ id: number; name: string; source_type?: string }[]>(
+      'GET',
+      `${repo}/rulesets?per_page=100&includes_parents=false`,
+    );
+    const existing = (sets.body ?? []).find((s) => s.name === RULESET_NAME);
+    let include = [...new Set(input.branches)].map((b) => `refs/heads/${b}`);
+    if (existing) {
+      const cur = await this.request<{ conditions?: { ref_name?: { include?: string[] } } }>(
+        'GET',
+        `${repo}/rulesets/${existing.id}`,
+      );
+      include = [...new Set([...(cur.body?.conditions?.ref_name?.include ?? []), ...include])];
+    }
+    const body = {
+      name: RULESET_NAME,
+      target: 'branch',
+      enforcement: 'active',
+      conditions: { ref_name: { include, exclude: [] } },
+      rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }],
+    };
+    if (existing) await this.request('PUT', `${repo}/rulesets/${existing.id}`, { body });
+    else await this.request('POST', `${repo}/rulesets`, { body });
+  }
+
+  /**
+   * Post-run merge on the server: fast-forward (`base` is an ancestor of `head`: the ref moves, no force), else a
+   * merge commit through the merges API. A conflict changes nothing and lists the files `head` changes.
+   */
+  async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
+    const repo = await this.repoPath(input.repo);
+    const headSha = await this.branchHead(input.repo, input.head);
+    if (headSha === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    const baseSha = await this.branchHead(input.repo, input.base);
+    const drop = async () => {
+      if (input.deleteHead)
+        await this.request('DELETE', `${repo}/git/refs/heads/${encPath(input.head)}`, { allow: [404, 422] });
+    };
+    if (baseSha === null) {
+      await this.request('POST', `${repo}/git/refs`, { body: { ref: `refs/heads/${input.base}`, sha: headSha } });
+      await drop();
+      return { status: 'fast_forward', sha: headSha };
+    }
+    if (baseSha === headSha) return { status: 'up_to_date' };
+    const cmp = await this.compare(repo, input.base, input.head);
+    if (cmp?.status === 'identical' || cmp?.status === 'behind') return { status: 'up_to_date' };
+    if (cmp?.status === 'ahead') {
+      const ff = await this.request('PATCH', `${repo}/git/refs/heads/${encPath(input.base)}`, {
+        body: { sha: headSha, force: false },
+        allow: [422],
+      });
+      if (ff.status < 300) {
+        await drop();
+        return { status: 'fast_forward', sha: headSha };
+      }
+      // `base` moved since the compare: a merge commit then.
+    }
+    const merged = await this.request<{ sha?: string }>('POST', `${repo}/merges`, {
+      body: { base: input.base, head: input.head, commit_message: input.title },
+      allow: [204, 409],
+    });
+    if (merged.status === 204) return { status: 'up_to_date' };
+    if (merged.status === 409) {
+      const files = (await this.compare(repo, input.base, input.head))?.files ?? [];
+      return { status: 'conflict', files };
+    }
+    await drop();
+    return { status: 'merged', sha: merged.body?.sha ?? null };
+  }
+
+  async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
+    const repo = await this.repoPath(input.repo);
+    if ((await this.branchHead(input.repo, input.base)) === null) return 'missing';
+    if ((await this.branchHead(input.repo, input.branch)) === null) return 'missing';
+    const cmp = await this.compare(repo, input.base, input.branch);
+    if (!cmp) return 'missing';
+    if (cmp.aheadBy > 0) return 'not_merged';
+    const del = await this.request('DELETE', `${repo}/git/refs/heads/${encPath(input.branch)}`, { allow: [404, 422] });
+    return del.status === 404 || del.status === 422 ? 'missing' : 'deleted';
+  }
+
+  async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {
+    const repo = await this.repoPath(input.repo);
+    const created = await this.request<GhPull>('POST', `${repo}/pulls`, {
+      body: { head: input.head, base: input.base, title: input.title, body: input.body },
+      allow: [422],
+    });
+    if (created.status < 300) return toPull(created.body!);
+    const owner = await this.owner();
+    const open = await this.request<GhPull[]>(
+      'GET',
+      `${repo}/pulls?state=open&head=${enc(`${owner.login}:${input.head}`)}&base=${enc(input.base)}&per_page=10`,
+    );
+    const found = (open.body ?? [])[0];
+    if (!found)
+      throw new GitProviderError('invalid', `GitHub refused the pull request${serverMessage(created.body)}`, 422);
+    const updated = await this.request<GhPull>('PATCH', `${repo}/pulls/${found.number}`, {
+      body: { title: input.title, body: input.body },
+    });
+    return toPull(updated.body!);
+  }
+
+  async getPullRequest(name: string, number: number): Promise<PullRequestInfo | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<GhPull>('GET', `${repo}/pulls/${number}`, { allow: [404] });
+    return r.status === 404 || !r.body ? null : toPull(r.body);
+  }
+
+  /**
+   * Conversation comments (`kind: comment`) and, for pull requests, submitted reviews (`kind: review`, review ids).
+   * GitHub numbers inline review comments in a sequence of their own, so they are folded into their review's entry
+   * (one inline comment without a review body keeps its file as `path`).
+   */
+  async listComments(name: string, number: number, opts: { pullRequest?: boolean } = {}): Promise<ProviderComment[]> {
+    const repo = await this.repoPath(name);
+    const out: ProviderComment[] = [];
+    for (const c of await this.pages<GhComment>(`${repo}/issues/${number}/comments`)) {
+      out.push({
+        id: c.id,
+        kind: 'comment',
+        author: c.user?.login ?? '',
+        body: c.body ?? '',
+        path: null,
+        state: null,
+        url: c.html_url ?? null,
+        createdAt: c.created_at ?? '',
+      });
+    }
+    if (opts.pullRequest) {
+      const inline = new Map<number, GhComment[]>();
+      for (const c of await this.pages<GhComment>(`${repo}/pulls/${number}/comments`)) {
+        const id = c.pull_request_review_id;
+        if (!id) continue;
+        inline.set(id, [...(inline.get(id) ?? []), c]);
+      }
+      for (const r of await this.pages<GhReview>(`${repo}/pulls/${number}/reviews`)) {
+        if (!r.state || r.state === 'PENDING' || r.state === 'DISMISSED') continue;
+        const mine = inline.get(r.id) ?? [];
+        const text = r.body?.trim() ?? '';
+        if (!text && mine.length === 0 && r.state !== 'CHANGES_REQUESTED') continue;
+        const single = !text && mine.length === 1 ? mine[0]! : undefined;
+        const body = single
+          ? (single.body ?? '')
+          : [text, ...mine.map((c) => `- \`${c.path ?? ''}\`: ${(c.body ?? '').trim()}`)].filter(Boolean).join('\n');
+        out.push({
+          id: r.id,
+          kind: 'review',
+          author: r.user?.login ?? '',
+          body,
+          path: single?.path ?? null,
+          state: REVIEW_STATE[r.state] ?? r.state,
+          url: r.html_url ?? null,
+          createdAt: r.submitted_at ?? '',
+        });
+      }
+    }
+    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+  }
+
+  async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
+    const repo = await this.repoPath(name);
+    const since = opts.since ? `&since=${enc(opts.since)}` : '';
+    const issues = await this.pages<GhIssue>(`${repo}/issues?state=all&sort=updated&direction=desc${since}`);
+    return issues
+      .filter((i) => !i.pull_request)
+      .map((i) => ({
+        number: i.number,
+        title: i.title,
+        body: i.body ?? '',
+        state: i.state === 'closed' ? 'closed' : 'open',
+        labels: (i.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+        url: i.html_url,
+        author: i.user?.login ?? '',
+        updatedAt: i.updated_at,
+      }));
+  }
+
+  async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
+    const repo = await this.repoPath(name);
+    if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
+    if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  async branchHead(name: string, branch: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ object?: { sha?: string } }>('GET', `${repo}/git/ref/heads/${encPath(branch)}`, {
+      allow: [404, 409],
+    });
+    return r.status === 200 ? (r.body?.object?.sha ?? null) : null;
+  }
+
+  /** `base...head`: GitHub's verdict (`ahead`, `behind`, `diverged`, `identical`), commits ahead and changed files. */
+  private async compare(
+    repo: string,
+    base: string,
+    head: string,
+  ): Promise<{ status: string; aheadBy: number; files: string[] } | null> {
+    const r = await this.request<{ status?: string; ahead_by?: number; files?: { filename: string }[] }>(
+      'GET',
+      `${repo}/compare/${encPath(base)}...${encPath(head)}?per_page=100`,
+      { allow: [404] },
+    );
+    if (r.status === 404 || !r.body) return null;
+    return {
+      status: r.body.status ?? '',
+      aheadBy: r.body.ahead_by ?? 0,
+      files: (r.body.files ?? []).map((f) => f.filename),
+    };
+  }
+
+  private async repoPath(name: string): Promise<string> {
+    const owner = await this.owner();
+    return `/repos/${enc(owner.login)}/${enc(name)}`;
+  }
+
+  /** A list endpoint read page by page (100 per page, at most 10 pages). */
+  private async pages<T>(path: string): Promise<T[]> {
+    const out: T[] = [];
+    const sep = path.includes('?') ? '&' : '?';
+    for (let page = 1; page <= 10; page++) {
+      const r = await this.request<T[]>('GET', `${path}${sep}per_page=100&page=${page}`);
+      const items = r.body ?? [];
+      out.push(...items);
+      if (items.length < 100) break;
+    }
+    return out;
+  }
+
+  private tokenUser(): Promise<string> {
+    this.identity ??= (async () => {
+      const me = await this.request<{ login?: string }>('GET', '/user');
+      if (!me.body?.login) throw new GitProviderError('unavailable', 'GitHub did not name the token user');
+      return me.body.login;
+    })();
+    this.identity.catch(() => (this.identity = undefined));
+    return this.identity;
+  }
+
+  /** The repo owner: the configured organisation/user (its type from `/users/{login}`) or the token's own user. */
+  private owner(): Promise<{ login: string; isOrg: boolean }> {
+    this.ownerInfo ??= (async () => {
+      if (!this.opts.owner) return { login: await this.tokenUser(), isOrg: false };
+      const login = this.opts.owner;
+      const user = await this.request<{ login?: string; type?: string }>('GET', `/users/${enc(login)}`, {
+        allow: [404],
+      });
+      if (user.status === 404) throw new GitProviderError('not_found', `GitHub owner "${login}" does not exist`, 404);
+      return { login: user.body?.login ?? login, isOrg: user.body?.type === 'Organization' };
+    })();
+    this.ownerInfo.catch(() => (this.ownerInfo = undefined));
+    return this.ownerInfo;
+  }
+
+  private request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
+    const token = this.opts.token();
+    if (!token) {
+      return Promise.reject(new GitProviderError('not_configured', 'GitHub token is not set in the vault'));
+    }
+    return jsonRequest<T>({
+      label: 'GitHub',
+      fetch: this.fetchFn,
+      timeoutMs: this.timeoutMs,
+      url: `${this.api}${path}`,
+      method,
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'VibeMachine',
+      },
+      ...(opts.body !== undefined ? { body: opts.body } : {}),
+      ...(opts.allow ? { allow: opts.allow } : {}),
+      where: path,
+    });
+  }
+}
+
+function toPull(p: GhPull): PullRequestInfo {
+  const merged = Boolean(p.merged_at) || p.merged === true;
+  return {
+    number: p.number,
+    url: p.html_url,
+    title: p.title,
+    state: merged ? 'merged' : p.state === 'closed' ? 'closed' : 'open',
+    head: p.head?.ref ?? '',
+    base: p.base?.ref ?? '',
+    mergeSha: merged ? (p.merge_commit_sha ?? null) : null,
+  };
+}
+
+function toRemote(r: GhRepo, empty?: boolean): RemoteRepo {
+  return {
+    owner: r.owner.login,
+    name: r.name,
+    fullName: r.full_name,
+    cloneUrl: r.clone_url,
+    sshUrl: r.ssh_url ?? '',
+    htmlUrl: r.html_url,
+    defaultBranch: r.default_branch ?? 'main',
+    private: r.private,
+    // GitHub reports no emptiness; `size` 0 is the closest (seeding checks the branches itself).
+    empty: empty ?? r.size === 0,
+  };
+}
