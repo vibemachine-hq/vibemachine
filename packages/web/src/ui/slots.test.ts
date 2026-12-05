@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { nodesRunSummary, runKpi, runSlots, slotUse } from './slots.js';
+import type { Run } from '@vibem/shared';
+import { fetchActiveRuns, nodesRunSummary, runKpi, runSlots, slotUse, type ListRuns } from './slots.js';
 
 describe('runSlots (task 398)', () => {
   const n = (max_runs: number, ready = true) => ({ capacity: { max_runs } as never, ready });
@@ -94,5 +95,49 @@ describe('runs on nodes whose slots are not counted (VM-609)', () => {
     expect(Object.values(nodesRunSummary(none, 0)).join('')).toBe(
       '0 running · no run slots while no node is ready · 1 on unreachable node',
     );
+  });
+});
+
+describe('fetchActiveRuns (VM-695)', () => {
+  // The audit's master: 3 active runs created before 400 later runs that ended (index 337+ of the newest-first list).
+  const all = [
+    ...Array.from({ length: 400 }, (_, i) => ({ id: `ended-${i}`, mode: 'dev', status: 'succeeded' })),
+    { id: 'shop-dev', mode: 'dev', status: 'running' },
+    { id: 'music-dev', mode: 'dev', status: 'running' },
+    { id: 'flat-test', mode: 'test', status: 'running' },
+    { id: 'ctl', mode: 'controller', status: 'running' },
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `old-${i}`, mode: 'dev', status: 'failed' })),
+  ] as unknown as Run[];
+  /** `GET /runs` as the master answers it: newest first, `filter[status]` any-of, `limit`, keyset cursor. */
+  const fakeList =
+    (rows: Run[], calls: Record<string, string | number>[]): ListRuns =>
+    async (query) => {
+      calls.push(query);
+      const wanted = typeof query['filter[status]'] === 'string' ? query['filter[status]'].split(',') : null;
+      const hits = rows.filter((r) => !wanted || wanted.includes(r.status));
+      const from = query.cursor ? Number(query.cursor) : 0;
+      const end = from + Number(query.limit ?? 100);
+      return { items: hits.slice(from, end), next_cursor: end < hits.length ? String(end) : null };
+    };
+
+  it('counts every active run however many newer runs ended (the newest 50 had none)', async () => {
+    const calls: Record<string, string | number>[] = [];
+    const runs = await fetchActiveRuns(fakeList(all, calls));
+    expect(calls[0]!['filter[status]']).toBe('queued,starting,running');
+    expect(runs.map((r) => r.id)).toEqual(['shop-dev', 'music-dev', 'flat-test', 'ctl']);
+    expect(runKpi(runs)).toMatchObject({ running: 3, waiting: 0, sessions: 1 });
+    // What the overview read before: the newest 50 runs, no active one among them.
+    expect(runKpi(all.slice(0, 50)).running).toBe(0);
+  });
+
+  it('follows next_cursor past a full page and stops when there is none', async () => {
+    const many = Array.from({ length: 1200 }, (_, i) => ({
+      id: `r${i}`,
+      mode: 'dev',
+      status: 'queued',
+    })) as unknown as Run[];
+    const calls: Record<string, string | number>[] = [];
+    expect(await fetchActiveRuns(fakeList(many, calls))).toHaveLength(1200);
+    expect(calls.map((c) => c.cursor ?? null)).toEqual([null, '500', '1000']);
   });
 });
