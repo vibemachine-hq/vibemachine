@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * `gc` job (SPEC §17.20): removes expired idempotency keys and entity history older than the configured retention
  * (`history.retention_days`, SPEC §17.18; null = keep all), expired artifacts (task 155) and transcripts past
- * `transcripts.keep_per_mode` (task VM-7) and node resource history past its retention (task VM-310). More collectors join as their data appears.
+ * `transcripts.keep_per_mode` (task VM-7) and node resource history past its retention (task VM-310), the master's own memory history too (task VM-723). More collectors join as their data appears.
  */
 export function gcRunner(
   repos: Pick<Repositories, 'idempotency' | 'history' | 'config'>,
@@ -19,6 +19,8 @@ export function gcRunner(
   transcripts?: () => { gc(keep: number | null): Promise<TranscriptRetentionResult> } | undefined,
   /** Node resource history retention (task VM-310): 1m buckets 24 h, 15m buckets 30 days. */
   nodeHistory?: { gc(): Record<string, number> },
+  /** The master's own memory history (task VM-723), same retention. */
+  masterHistory?: { gc(): Record<string, number> },
 ): JobRunner {
   return async ({ progress, log, signal }) => {
     signal.throwIfAborted();
@@ -76,6 +78,17 @@ export function gcRunner(
           .join(', ')}`,
       );
     }
+    let masterHistoryResult: Record<string, number> | undefined;
+    if (masterHistory) {
+      signal.throwIfAborted();
+      progress(97, 'master memory history');
+      masterHistoryResult = masterHistory.gc();
+      log(
+        `master memory history buckets removed: ${Object.entries(masterHistoryResult)
+          .map(([by, n]) => `${by} ${n}`)
+          .join(', ')}`,
+      );
+    }
     progress(100, 'done');
     return {
       idempotency_keys_purged: purged,
@@ -83,6 +96,7 @@ export function gcRunner(
       ...(artifactsResult ? { artifacts: artifactsResult } : {}),
       ...(transcriptsResult ? { transcripts: transcriptsResult } : {}),
       ...(nodeHistoryResult ? { node_history_purged: nodeHistoryResult } : {}),
+      ...(masterHistoryResult ? { master_history_purged: masterHistoryResult } : {}),
     };
   };
 }

@@ -1,0 +1,22 @@
+CREATE TABLE `master_samples` (
+	`by` text NOT NULL,
+	`at` text NOT NULL,
+	`samples` integer DEFAULT 0 NOT NULL,
+	`rss_sum` real DEFAULT 0 NOT NULL,
+	`rss_n` integer DEFAULT 0 NOT NULL,
+	`rss_max` real,
+	`heap_sum` real DEFAULT 0 NOT NULL,
+	`heap_n` integer DEFAULT 0 NOT NULL,
+	`heap_max` real,
+	`heap_limit_mb` real,
+	`heap_live_sum` real DEFAULT 0 NOT NULL,
+	`heap_live_n` integer DEFAULT 0 NOT NULL,
+	`used_sum` real DEFAULT 0 NOT NULL,
+	`used_n` integer DEFAULT 0 NOT NULL,
+	`used_max` real,
+	`file_sum` real DEFAULT 0 NOT NULL,
+	`file_n` integer DEFAULT 0 NOT NULL,
+	`limit_mb` real,
+	`with_node` integer DEFAULT false NOT NULL,
+	PRIMARY KEY(`by`, `at`)
+);

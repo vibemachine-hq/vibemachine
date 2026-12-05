@@ -216,7 +216,7 @@ import {
   ProjectContainers,
 } from '../schemas/inventory.js';
 import { NodeLogs, NodeLogsQuery } from '../schemas/node-log.js';
-import { NodeHistory, NodeHistoryQuery } from '../schemas/node-resource-history.js';
+import { MasterHistory, NodeHistory, NodeHistoryQuery } from '../schemas/node-resource-history.js';
 import {
   DeletionPlan,
   PROJECT_KINDS,
@@ -2971,6 +2971,18 @@ export const routes = defineRoutes({
     body: GcRequest,
     response: JobAccepted,
     status: 202,
+  },
+  getMasterHistory: {
+    method: 'GET',
+    path: '/system/history',
+    summary:
+      "The master's own memory history (task VM-723): RSS, V8 heap, live heap, cgroup working set and file cache of " +
+      'the master process, sampled every 15 s into 1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), ' +
+      'oldest first; also without an in-process node',
+    tags: ['system'],
+    scopes: [O, CG],
+    query: NodeHistoryQuery,
+    response: MasterHistory,
   },
 
   runBackup: {

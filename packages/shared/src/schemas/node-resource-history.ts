@@ -81,3 +81,46 @@ export const NodeHistory = named(
   }),
 );
 export type NodeHistory = z.infer<typeof NodeHistory>;
+
+/**
+ * One bucket of the master's own memory (task VM-723): the master samples its process every 15 s into the same `1m` /
+ * `15m` buckets and retention as the node history, so a master that runs without an in-process node (native install,
+ * nodes joined separately) has its memory in history too. Average / highest RSS, average / highest V8 heap in use, the
+ * heap limit as last sampled, the average live heap after the last major GC, average / highest cgroup working set
+ * (`used_mb`: what the kernel cannot reclaim), average file cache and the cgroup limit as last sampled. All MB; null
+ * when no sample of the bucket had it (no cgroup v2, no limit, no major GC yet).
+ */
+export const MasterHistorySample = named(
+  'MasterHistorySample',
+  z.object({
+    at: Timestamp,
+    /** Samples folded into the bucket. */
+    samples: z.int().min(0),
+    rss_mb: z.number().nullable(),
+    rss_max_mb: z.number().nullable(),
+    heap_used_mb: z.number().nullable(),
+    heap_max_mb: z.number().nullable(),
+    heap_limit_mb: z.number().nullable(),
+    heap_live_mb: z.number().nullable(),
+    used_mb: z.number().nullable(),
+    used_max_mb: z.number().nullable(),
+    file_mb: z.number().nullable(),
+    limit_mb: z.number().nullable(),
+    /** The master hosts the in-process node (`VIBEM_ROLE=master+node`), as last sampled: its memory is included. */
+    with_node: z.boolean(),
+  }),
+);
+export type MasterHistorySample = z.infer<typeof MasterHistorySample>;
+
+/** Response of `GET /system/history`: the master's memory buckets since `since`, oldest first. */
+export const MasterHistory = named(
+  'MasterHistory',
+  z.object({
+    by: z.enum(NODE_HISTORY_RESOLUTIONS),
+    /** Bucket length, seconds. */
+    step_s: z.int(),
+    since: Timestamp,
+    samples: z.array(MasterHistorySample),
+  }),
+);
+export type MasterHistory = z.infer<typeof MasterHistory>;

@@ -52,7 +52,15 @@ export {
   pinMasterCa,
   type JoinOptions,
 } from './join.js';
-export { basicHeartbeat, MetricsCollector, realProbe, type MetricsOptions, type MetricsProbe } from './metrics.js';
+export {
+  basicHeartbeat,
+  MetricsCollector,
+  processMemory,
+  realProbe,
+  type MetricsOptions,
+  type MetricsProbe,
+  type ProcessMemory,
+} from './metrics.js';
 export { loadNodeConfig, saveNodeConfig, nodeConfigPath, nodeSpoolDir, type NodeConfig } from './config.js';
 export { nodeMain, runMasterUrl, type NodeMainIO } from './main.js';
 export {

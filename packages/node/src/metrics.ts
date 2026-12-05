@@ -230,43 +230,11 @@ export class MetricsCollector {
   }
 
   /**
-   * The node agent's own memory (task VM-551): RSS of this process, its cgroup's use the kernel cannot reclaim (see
-   * {@link unreclaimableBytes}), peak and limit. A node killed for memory leaves no log: this tells beforehand.
+   * The node agent's own memory (task VM-551): see {@link processMemory}; with `with_master` when the agent runs inside
+   * the master's process. A node killed for memory leaves no log: this tells beforehand.
    */
   private async agentMemory(): Promise<NonNullable<NodeHeartbeat['agent_memory']>> {
-    const rss = this.probe.rss ? this.probe.rss() : process.memoryUsage().rss;
-    // The V8 heap has a limit of its own (VM-592: the agent died of a heap OOM far below its container limit).
-    const heap = this.probe.heap ? this.probe.heap() : v8Heap();
-    // Garbage excluded (VM-726): what is left after the last major GC.
-    const live = this.probe.heapLive ? this.probe.heapLive() : this.probe.heap ? undefined : heapLiveBytes();
-    const num = async (file: string): Promise<number | null> => {
-      try {
-        const raw = (await this.probe.readFile(`${CGROUP}/${file}`)).trim();
-        return /^\d+$/.test(raw) ? Number(raw) : null;
-      } catch {
-        return null;
-      }
-    };
-    const [current, peak, max, stat] = await Promise.all([
-      num('memory.current'),
-      num('memory.peak'),
-      num('memory.max'),
-      this.probe.readFile(`${CGROUP}/memory.stat`).catch(() => ''),
-    ]);
-    const mb = (b: number | null) => (b === null ? null : Math.round(b / MB));
-    const sizedFor = this.probe.heapSizedForMb ? this.probe.heapSizedForMb() : heapSizedForMb();
-    return {
-      rss_mb: Math.round(rss / MB),
-      heap_used_mb: Math.round(heap.used / MB),
-      heap_limit_mb: Math.round(heap.limit / MB),
-      ...(live !== undefined ? { heap_live_mb: Math.round(live / MB) } : {}),
-      ...(sizedFor !== undefined ? { heap_sized_for_mb: sizedFor } : {}),
-      used_mb: mb(unreclaimableBytes(current, stat)),
-      file_mb: mb(fileCacheBytes(stat)),
-      peak_mb: mb(peak),
-      limit_mb: mb(max),
-      ...(this.opts.withMaster ? { with_master: true } : {}),
-    };
+    return { ...(await processMemory(this.probe)), ...(this.opts.withMaster ? { with_master: true } : {}) };
   }
 
   /** Starts a background collection of the system facts when the last one is older than `systemEveryMs`. */
@@ -544,6 +512,51 @@ export function fileCacheBytes(stat: string): number | null {
   if (v.file !== undefined) return v.file;
   if (v.active_file === undefined && v.inactive_file === undefined) return null;
   return (v.active_file ?? 0) + (v.inactive_file ?? 0);
+}
+
+/** This process's memory as a heartbeat's `agent_memory` reports it (without `with_master`). */
+export type ProcessMemory = Omit<NonNullable<NodeHeartbeat['agent_memory']>, 'with_master'>;
+
+/**
+ * This process's memory (tasks VM-551/592/687/726; the master's own history uses it too, VM-723): RSS, V8 heap used
+ * and limit, the live heap after the last major GC, its cgroup's use the kernel cannot reclaim (see
+ * {@link unreclaimableBytes}), file cache, peak and limit (cgroup v2 at `/sys/fs/cgroup`; null without one).
+ */
+export async function processMemory(
+  probe: Pick<MetricsProbe, 'readFile' | 'rss' | 'heap' | 'heapLive' | 'heapSizedForMb'>,
+): Promise<ProcessMemory> {
+  const rss = probe.rss ? probe.rss() : process.memoryUsage().rss;
+  // The V8 heap has a limit of its own (VM-592: the agent died of a heap OOM far below its container limit).
+  const heap = probe.heap ? probe.heap() : v8Heap();
+  // Garbage excluded (VM-726): what is left after the last major GC.
+  const live = probe.heapLive ? probe.heapLive() : probe.heap ? undefined : heapLiveBytes();
+  const num = async (file: string): Promise<number | null> => {
+    try {
+      const raw = (await probe.readFile(`${CGROUP}/${file}`)).trim();
+      return /^\d+$/.test(raw) ? Number(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+  const [current, peak, max, stat] = await Promise.all([
+    num('memory.current'),
+    num('memory.peak'),
+    num('memory.max'),
+    probe.readFile(`${CGROUP}/memory.stat`).catch(() => ''),
+  ]);
+  const mb = (b: number | null) => (b === null ? null : Math.round(b / MB));
+  const sizedFor = probe.heapSizedForMb ? probe.heapSizedForMb() : heapSizedForMb();
+  return {
+    rss_mb: Math.round(rss / MB),
+    heap_used_mb: Math.round(heap.used / MB),
+    heap_limit_mb: Math.round(heap.limit / MB),
+    ...(live !== undefined ? { heap_live_mb: Math.round(live / MB) } : {}),
+    ...(sizedFor !== undefined ? { heap_sized_for_mb: sizedFor } : {}),
+    used_mb: mb(unreclaimableBytes(current, stat)),
+    file_mb: mb(fileCacheBytes(stat)),
+    peak_mb: mb(peak),
+    limit_mb: mb(max),
+  };
 }
 
 /** Used heap and the heap limit of this process (task VM-592). */

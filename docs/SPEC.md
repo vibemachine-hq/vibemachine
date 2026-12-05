@@ -2577,7 +2577,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   whether the agent shares the master's process and container (`with_master`: then these are the master's) — and the
   Resources tab adds "Agent heap" (heap of its limit, with RSS) and "Agent memory" (working set of the container
   limit, with the file cache) charts ("Master + agent …" for the in-process node), shown once the range has such
-  buckets. A master running without an in-process node is not in any node's history.
+  buckets. **Master memory history** (task VM-723): the master samples its own process every 15 s — RSS, V8 heap in
+  use and its limit, the live heap after the last major GC, its cgroup's working set and file cache and the cgroup
+  limit (null without cgroup v2) — into the same 1-minute / 15-minute buckets (table `master_samples`, same retention,
+  pruned by the `gc` job), also when no node runs in-process (native install, nodes joined separately); `with_node`
+  says the in-process node shares that process. `GET /system/history` serves them; Settings › About charts "Master
+  heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

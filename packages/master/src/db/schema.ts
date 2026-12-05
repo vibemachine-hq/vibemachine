@@ -975,6 +975,38 @@ export const nodeSamples = sqliteTable(
 );
 
 /**
+ * The master's own memory history (task VM-723): the master samples its process (RSS, V8 heap, live heap, cgroup
+ * working set and file cache, limits) every 15 s into `1m` and `15m` buckets like `node_samples` — also when no node
+ * runs in-process. Same retention (the `gc` job).
+ */
+export const masterSamples = sqliteTable(
+  'master_samples',
+  {
+    by: text('by').$type<'1m' | '15m'>().notNull(),
+    /** Bucket start, ISO. */
+    at: text('at').notNull(),
+    samples: integer('samples').notNull().default(0),
+    rss_sum: real('rss_sum').notNull().default(0),
+    rss_n: integer('rss_n').notNull().default(0),
+    rss_max: real('rss_max'),
+    heap_sum: real('heap_sum').notNull().default(0),
+    heap_n: integer('heap_n').notNull().default(0),
+    heap_max: real('heap_max'),
+    heap_limit_mb: real('heap_limit_mb'),
+    heap_live_sum: real('heap_live_sum').notNull().default(0),
+    heap_live_n: integer('heap_live_n').notNull().default(0),
+    used_sum: real('used_sum').notNull().default(0),
+    used_n: integer('used_n').notNull().default(0),
+    used_max: real('used_max'),
+    file_sum: real('file_sum').notNull().default(0),
+    file_n: integer('file_n').notNull().default(0),
+    limit_mb: real('limit_mb'),
+    with_node: integer('with_node', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.by, t.at] })],
+);
+
+/**
  * The node agents' own logs (task VM-470): the last lines each node shipped (on hello and with heartbeats), redacted;
  * the service keeps at most 500 lines / 24 h per node. `(node_id, boot, seq)` is stored once; a deleted node drops
  * its lines.
