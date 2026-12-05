@@ -1,0 +1,343 @@
+// GitLab provider (task VM-16) against a scripted REST API v4: no network, no real tokens.
+import { describe, expect, it } from 'vitest';
+import type { FetchLike } from './gitea.js';
+import { GitLabProvider } from './gitlab.js';
+import { blobSha } from './provider-http.js';
+
+const TOKEN = 'glpat-test0123456789abcdef';
+const P = '/api/v4/projects/acme%2Fteam%2Fapp';
+
+interface Call {
+  method: string;
+  url: string;
+  /** Raw path (encoded) + query. */
+  path: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+type Handler = (c: Call) => [number, unknown?];
+
+/** Scripted GitLab: handlers keyed by `METHOD <raw path>` (no query); unknown → 404. */
+function scripted(handlers: Record<string, Handler>) {
+  const calls: Call[] = [];
+  const fetchFn: FetchLike = async (url, init) => {
+    const u = new URL(url);
+    const call: Call = {
+      method: init.method ?? 'GET',
+      url,
+      path: u.pathname + u.search,
+      headers: init.headers as Record<string, string>,
+      body: init.body ? JSON.parse(init.body as string) : undefined,
+    };
+    calls.push(call);
+    const h = handlers[`${call.method} ${u.pathname}`];
+    const [status, body] = h ? h(call) : [404, { message: '404 Not Found' }];
+    return new Response(body === undefined || status === 204 ? null : JSON.stringify(body), { status });
+  };
+  return { calls, fetchFn };
+}
+
+const project = (extra: Record<string, unknown> = {}) => ({
+  id: 42,
+  name: 'app',
+  path: 'app',
+  path_with_namespace: 'acme/team/app',
+  namespace: { full_path: 'acme/team' },
+  http_url_to_repo: 'https://gitlab.example.com/acme/team/app.git',
+  ssh_url_to_repo: 'git@gitlab.example.com:acme/team/app.git',
+  web_url: 'https://gitlab.example.com/acme/team/app',
+  default_branch: 'main',
+  visibility: 'private',
+  empty_repo: false,
+  ...extra,
+});
+
+const ns: Record<string, Handler> = {
+  'GET /api/v4/user': () => [200, { username: 'tanuki' }],
+  'GET /api/v4/namespaces/acme%2Fteam': () => [200, { id: 7, full_path: 'acme/team', kind: 'group' }],
+  'GET /api/v4/namespaces/tanuki': () => [200, { id: 3, full_path: 'tanuki', kind: 'user' }],
+};
+
+function provider(fetchFn: FetchLike, opts: { owner?: string | null; token?: string | null } = {}) {
+  return new GitLabProvider({
+    url: 'https://gitlab.example.com/',
+    ...(opts.owner === null ? {} : { owner: opts.owner ?? 'acme/team' }),
+    token: () => (opts.token === null ? undefined : (opts.token ?? TOKEN)),
+    fetch: fetchFn,
+    mergeCheckMs: 2_000,
+  });
+}
+
+describe('GitLabProvider (VM-16)', () => {
+  it('check() uses the PRIVATE-TOKEN header, names the namespace and the version', async () => {
+    const s = scripted({ ...ns, 'GET /api/v4/version': () => [200, { version: '17.6.1' }] });
+    const status = await provider(s.fetchFn).check();
+    expect(status).toMatchObject({
+      kind: 'gitlab',
+      ok: true,
+      url: 'https://gitlab.example.com',
+      owner: 'acme/team',
+      version: '17.6.1',
+    });
+    expect(s.calls[0]!.headers['private-token']).toBe(TOKEN);
+    const mine = await provider(s.fetchFn, { owner: null }).check();
+    expect(mine.owner).toBe('tanuki');
+    const bad = scripted({ 'GET /api/v4/namespaces/acme%2Fteam': () => [401, { message: '401 Unauthorized' }] });
+    const failed = await provider(bad.fetchFn).check();
+    expect(failed).toMatchObject({ ok: false });
+    expect(failed.error).toMatch(/GitLab refused/);
+    expect(JSON.stringify(failed)).not.toContain(TOKEN);
+  });
+
+  it('creates a private project in the namespace; a taken path → exists', async () => {
+    const s = scripted({
+      ...ns,
+      'POST /api/v4/projects': (c) =>
+        (c.body as { name: string }).name === 'taken'
+          ? [400, { message: { name: ['has already been taken'], path: ['has already been taken'] } }]
+          : [201, project({ empty_repo: true, default_branch: null })],
+    });
+    const gl = provider(s.fetchFn);
+    const repo = await gl.createRepo({ name: 'app' });
+    expect(repo).toMatchObject({ owner: 'acme/team', name: 'app', fullName: 'acme/team/app', empty: true });
+    expect(s.calls.find((c) => c.method === 'POST')!.body).toMatchObject({
+      name: 'app',
+      path: 'app',
+      namespace_id: 7,
+      visibility: 'private',
+      initialize_with_readme: false,
+      default_branch: 'main',
+    });
+    await expect(gl.createRepo({ name: 'taken' })).rejects.toMatchObject({ code: 'exists' });
+  });
+
+  it('gets and deletes projects by namespace path', async () => {
+    const s = scripted({ ...ns, [`GET ${P}`]: () => [200, project()], [`DELETE ${P}`]: () => [202, {}] });
+    const gl = provider(s.fetchFn);
+    expect(await gl.getRepo('app')).toMatchObject({ cloneUrl: 'https://gitlab.example.com/acme/team/app.git' });
+    expect(await gl.getRepo('nope')).toBeNull();
+    expect(await gl.deleteRepo('app')).toBe(true);
+    expect(await gl.deleteRepo('nope')).toBe(false);
+  });
+
+  it('seeds and commits in one commit through the commits API; unchanged files are skipped', async () => {
+    let empty = true;
+    const s = scripted({
+      ...ns,
+      [`GET ${P}`]: () => [200, project({ empty_repo: empty })],
+      [`GET ${P}/repository/files/same.txt`]: () => [200, { blob_id: blobSha('same\n') }],
+      [`GET ${P}/repository/files/docs%2Fchanged.md`]: () => [200, { blob_id: blobSha('old') }],
+      [`POST ${P}/repository/commits`]: () => [201, { id: 'c1' }],
+    });
+    const gl = provider(s.fetchFn);
+    await gl.seedFiles({ repo: 'app', message: 'Initial', files: [{ path: 'README.md', content: '# A' }] });
+    const seed = s.calls.find((c) => c.method === 'POST')!.body as { branch: string; actions: { action: string }[] };
+    expect(seed).toMatchObject({ branch: 'main', commit_message: 'Initial', author_name: 'VibeMachine' });
+    expect(seed.actions).toEqual([
+      { action: 'create', file_path: 'README.md', encoding: 'base64', content: Buffer.from('# A').toString('base64') },
+    ]);
+    empty = false;
+    const res = await gl.commitFiles({
+      repo: 'app',
+      message: 'update',
+      files: [
+        { path: 'same.txt', content: 'same\n' },
+        { path: 'docs/changed.md', content: 'new' },
+        { path: 'added.txt', content: 'x' },
+      ],
+    });
+    expect(res).toEqual({ commit: 'c1', changed: ['docs/changed.md', 'added.txt'] });
+    const body = s.calls.filter((c) => c.method === 'POST').at(-1)!.body as { actions: { action: string }[] };
+    expect(body.actions.map((a) => a.action)).toEqual(['update', 'create']);
+    expect(
+      await gl.commitFiles({ repo: 'app', message: 'n', files: [{ path: 'same.txt', content: 'same\n' }] }),
+    ).toEqual({ commit: null, changed: [] });
+  });
+
+  it('protects branches (maintainers push, no force push), updating existing rules', async () => {
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/protected_branches`]: () => [200, [{ name: 'main' }]],
+      [`PATCH ${P}/protected_branches/main`]: () => [200, {}],
+      [`POST ${P}/protected_branches`]: () => [201, {}],
+    });
+    await provider(s.fetchFn).protectBranches({ repo: 'app', branches: ['main', 'dev'] });
+    expect(s.calls.find((c) => c.method === 'PATCH')!.body).toEqual({ allow_force_push: false });
+    expect(s.calls.find((c) => c.method === 'POST')!.body).toEqual({
+      name: 'dev',
+      push_access_level: 40,
+      merge_access_level: 40,
+      allow_force_push: false,
+    });
+  });
+
+  describe('mergeBranch', () => {
+    const input = { repo: 'app', head: 'vibem/run-1', base: 'main', title: 'Merge run 1', deleteHead: true };
+    const merging = (opts: {
+      statuses: string[];
+      conflicts?: boolean;
+      after?: string;
+      commits?: number;
+      extra?: Record<string, Handler>;
+    }) => {
+      let polls = 0;
+      let merged = false;
+      return scripted({
+        ...ns,
+        [`GET ${P}/repository/branches/main`]: () => [200, { commit: { id: merged ? (opts.after ?? 'm1') : 'base1' } }],
+        [`GET ${P}/repository/branches/vibem%2Frun-1`]: () => [200, { commit: { id: 'head1' } }],
+        [`GET ${P}/repository/compare`]: () => [
+          200,
+          { commits: Array.from({ length: opts.commits ?? 1 }, () => ({})), diffs: [{ new_path: 'src/a.ts' }] },
+        ],
+        [`POST ${P}/merge_requests`]: () => [201, { iid: 9, web_url: 'u', title: 't', state: 'opened' }],
+        [`GET ${P}/merge_requests/9`]: () => {
+          const detail = opts.statuses[Math.min(polls++, opts.statuses.length - 1)]!;
+          return [
+            200,
+            {
+              iid: 9,
+              state: merged ? 'merged' : 'opened',
+              detailed_merge_status: detail,
+              has_conflicts: opts.conflicts,
+            },
+          ];
+        },
+        [`PUT ${P}/merge_requests/9/merge`]: () => {
+          merged = true;
+          return [200, { state: 'merged' }];
+        },
+        [`PUT ${P}/merge_requests/9`]: () => [200, {}],
+        ...opts.extra,
+      });
+    };
+
+    it('waits until GitLab has checked the merge request, merges it and reports the result', async () => {
+      const s = merging({ statuses: ['checking', 'mergeable'] });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: 'm1' });
+      expect(s.calls.find((c) => c.path.endsWith('/merge'))!.body).toEqual({
+        merge_commit_message: 'Merge run 1',
+        should_remove_source_branch: true,
+      });
+      const ff = merging({ statuses: ['mergeable'], after: 'head1' });
+      expect(await provider(ff.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
+    });
+
+    it('a conflict closes the merge request and lists the files; nothing new → up_to_date', async () => {
+      const s = merging({ statuses: ['conflict'], conflicts: true });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'conflict', files: ['src/a.ts'] });
+      expect(s.calls.find((c) => c.method === 'PUT')!.body).toEqual({ state_event: 'close' });
+      expect(s.calls.some((c) => c.path.endsWith('/merge'))).toBe(false);
+      const none = merging({ statuses: ['mergeable'], commits: 0 });
+      expect(await provider(none.fetchFn).mergeBranch(input)).toEqual({ status: 'up_to_date' });
+    });
+
+    it('reuses an open merge request for the same branches; a missing base is created at the head', async () => {
+      const s = merging({
+        statuses: ['mergeable'],
+        extra: {
+          [`POST ${P}/merge_requests`]: () => [409, { message: ['Another open merge request already exists'] }],
+          [`GET ${P}/merge_requests`]: () => [200, [{ iid: 9, web_url: 'u', title: 't', state: 'opened' }]],
+        },
+      });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });
+      const fresh = scripted({
+        ...ns,
+        [`GET ${P}/repository/branches/vibem%2Frun-1`]: () => [200, { commit: { id: 'head1' } }],
+        [`POST ${P}/repository/branches`]: () => [201, {}],
+        [`DELETE ${P}/repository/branches/vibem%2Frun-1`]: () => [204],
+      });
+      expect(await provider(fresh.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
+      expect(fresh.calls.find((c) => c.method === 'POST')!.path).toContain('branch=main&ref=head1');
+    });
+  });
+
+  it('merge requests and notes: user notes are comments, approvals and change requests are review verdicts', async () => {
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/merge_requests/9`]: () => [
+        200,
+        {
+          iid: 9,
+          web_url: 'u9',
+          title: 'T',
+          state: 'merged',
+          source_branch: 'h',
+          target_branch: 'main',
+          merge_commit_sha: 'mc',
+        },
+      ],
+      [`GET ${P}/merge_requests/9/notes`]: () => [
+        200,
+        [
+          {
+            id: 1,
+            body: 'please rename',
+            author: { username: 'ann' },
+            created_at: '2026-12-05T10:00:00Z',
+            position: { new_path: 'src/a.ts' },
+          },
+          { id: 2, body: 'added 1 commit', system: true, created_at: '2026-12-05T10:01:00Z' },
+          {
+            id: 3,
+            body: 'requested changes',
+            system: true,
+            author: { username: 'ann' },
+            created_at: '2026-12-05T10:02:00Z',
+          },
+          { id: 4, body: 'approved this merge request', system: true, created_at: '2026-12-05T10:03:00Z' },
+        ],
+      ],
+    });
+    const gl = provider(s.fetchFn);
+    expect(await gl.getPullRequest('app', 9)).toMatchObject({ state: 'merged', mergeSha: 'mc', head: 'h' });
+    const notes = await gl.listComments('app', 9, { pullRequest: true });
+    expect(notes.map((n) => [n.kind, n.id, n.state, n.path])).toEqual([
+      ['comment', 1, null, 'src/a.ts'],
+      ['review', 3, 'REQUEST_CHANGES', null],
+      ['review', 4, 'APPROVED', null],
+    ]);
+    expect(notes[0]!.url).toBe('https://gitlab.example.com/acme/team/app/-/merge_requests/9#note_1');
+  });
+
+  it('issues by iid with labels; comment and close an issue', async () => {
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/issues`]: () => [
+        200,
+        [
+          {
+            iid: 3,
+            title: 'Bug',
+            description: null,
+            state: 'opened',
+            labels: ['bug'],
+            web_url: 'u3',
+            author: { username: 'ann' },
+            updated_at: 'x',
+          },
+        ],
+      ],
+      [`GET ${P}/issues/3`]: () => [200, { iid: 3 }],
+      [`POST ${P}/issues/3/notes`]: () => [201, {}],
+      [`PUT ${P}/issues/3`]: () => [200, {}],
+    });
+    const gl = provider(s.fetchFn);
+    expect(await gl.listIssues('app', { since: '2026-12-01T00:00:00Z' })).toEqual([
+      { number: 3, title: 'Bug', body: '', state: 'open', labels: ['bug'], url: 'u3', author: 'ann', updatedAt: 'x' },
+    ]);
+    expect(s.calls.find((c) => c.path.includes('/issues?'))!.path).toContain('updated_after=2026-12-01T00%3A00%3A00Z');
+    await gl.commentIssue('app', 3, 'done', { close: true });
+    expect(s.calls.at(-2)).toMatchObject({ method: 'POST', body: { body: 'done' } });
+    expect(s.calls.at(-1)).toMatchObject({ method: 'PUT', body: { state_event: 'close' } });
+  });
+
+  it('git credential is oauth2 + the token; no per-run tokens', async () => {
+    const gl = provider(scripted(ns).fetchFn);
+    expect(gl.capabilities.scopedTokens).toBe(false);
+    expect(await gl.gitCredential()).toEqual({ username: 'oauth2', password: TOKEN });
+    await expect(gl.issueScopedToken()).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(await provider(scripted(ns).fetchFn, { token: null }).gitCredential()).toBeNull();
+  });
+});

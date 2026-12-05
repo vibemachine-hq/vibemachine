@@ -849,21 +849,33 @@ export const adminCommands: Command[] = [
   {
     path: ['git', 'provider', 'add'],
     summary:
-      'add a Gitea instance as git provider (owner): --url, --token - (stdin) or --token-secret <vault secret>, [--owner org]',
+      'add a Gitea, GitHub or GitLab instance as git provider (owner): [--kind gitea|github|gitlab], --url (GitHub/GitLab default to github.com/gitlab.com), --token - (stdin) or --token-secret <vault secret>, [--owner org]',
     args: [{ name: 'name', required: true }],
     write: true,
     options: {
-      kind: { type: 'string', value: '<kind>', description: 'gitea (the only kind added at runtime)' },
-      url: { type: 'string', value: '<url>', description: 'base URL, e.g. http://gitea.lan:3000' },
-      owner: { type: 'string', value: '<org>', description: 'organisation/user owning project repos' },
+      kind: { type: 'string', value: '<kind>', description: 'gitea (default), github or gitlab' },
+      url: {
+        type: 'string',
+        value: '<url>',
+        description: 'base URL, e.g. http://gitea.lan:3000 (default https://github.com / https://gitlab.com)',
+      },
+      owner: {
+        type: 'string',
+        value: '<org>',
+        description: 'organisation/user owning project repos (GitLab: group path)',
+      },
       token: tokenOpt,
       'token-secret': { type: 'string', value: '<secret>', description: 'existing vault secret with an admin token' },
       default: { type: 'boolean', description: 'make it the default for new projects' },
     },
     async run(ctx) {
       const kind = ctx.str('kind') ?? 'gitea';
-      if (kind !== 'gitea') throw new UsageError('only --kind gitea providers are added at runtime', ctx.command);
-      const url = ctx.str('url');
+      if (kind !== 'gitea' && kind !== 'github' && kind !== 'gitlab') {
+        throw new UsageError('--kind must be gitea, github or gitlab', ctx.command);
+      }
+      const url =
+        ctx.str('url') ??
+        (kind === 'github' ? 'https://github.com' : kind === 'gitlab' ? 'https://gitlab.com' : undefined);
       const token = await tokenInput(ctx);
       if (!url || !token) throw new UsageError('--url and --token (or --token-secret) are required', ctx.command);
       const name = ctx.arg('name') as string;
@@ -872,7 +884,7 @@ export const adminCommands: Command[] = [
       });
       if (ctx.flag('default')) g = await ctx.call('setDefaultGitProvider', { params: { name } });
       ctx.print(g, () => [
-        `added git provider ${g.name} (${g.url ?? ''})${g.is_default ? ', the default' : ''}`,
+        `added ${g.kind === 'gitea' ? 'git' : g.kind} provider ${g.name} (${g.url ?? ''})${g.is_default ? ', the default' : ''}`,
         ...(g.token_secret ? [`token stored in vault as ${g.token_secret}`] : []),
       ]);
     },

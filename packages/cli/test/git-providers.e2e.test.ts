@@ -103,6 +103,29 @@ describe('vibem git provider', () => {
     expect((await vibem(['secret', 'ls'])).out).not.toContain('GITEA_TOKEN_G2_LAN');
   });
 
+  it('add --kind github|gitlab: default URLs, auto-named token secrets, listed with their kind (VM-16)', async () => {
+    const gh = await vibem(
+      ['git', 'provider', 'add', 'gh', '--kind', 'github', '--token', '-'],
+      'ghp_0123456789abcdef\n',
+    );
+    expect(gh.code, gh.err).toBe(0);
+    expect(gh.out).toBe(
+      'added github provider gh (https://github.com)\ntoken stored in vault as GITHUB_TOKEN_GITHUB_COM',
+    );
+    const gl = await vibem(
+      ['git', 'provider', 'add', 'gl', '--kind', 'gitlab', '--owner', 'team/sub', '--token', '-'],
+      'glpat-0123456789abcdef\n',
+    );
+    expect(gl.code, gl.err).toBe(0);
+    expect(gl.out).toMatch(/^added gitlab provider gl \(https:\/\/gitlab\.com\)/);
+    const ls = (await vibem(['git', 'provider', 'ls'])).out;
+    expect(ls).toMatch(/ {2}gh\s+github\s+https:\/\/github\.com\s/);
+    expect(ls).toMatch(/ {2}gl\s+gitlab\s+https:\/\/gitlab\.com\s/);
+    expect((await vibem(['git', 'provider', 'add', 'bb', '--kind', 'bitbucket', '--token', '-'], 'x\n')).code).toBe(2);
+    expect((await vibem(['git', 'provider', 'rm', 'gh', '--delete-secret'])).code).toBe(0);
+    expect((await vibem(['git', 'provider', 'rm', 'gl', '--delete-secret'])).code).toBe(0);
+  });
+
   it('rm --help lists --delete-secret (VM-91)', async () => {
     const help = await vibem(['git', 'provider', 'rm', '--help']);
     expect(help.code).toBe(0);

@@ -455,7 +455,7 @@ export class GitLabProvider implements GitProvider {
     const updated = await this.request<GlMergeRequest>('PUT', `${project}/merge_requests/${found.iid}`, {
       body: { title, ...(description ? { description } : {}) },
     });
-    return updated.body ?? found;
+    return updated.body?.iid ? updated.body : found;
   }
 
   /** Commits of `head` that `base` lacks (`from=base&to=head`, merge-base diff) and the files they change. */
