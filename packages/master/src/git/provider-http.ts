@@ -4,7 +4,7 @@
  * token or request bodies in the message.
  */
 import { createHash } from 'node:crypto';
-import { fetchFailure, type FetchLike } from './gitea.js';
+import { fetchFailure, type FetchLike } from './fetch.js';
 import { GitProviderError } from './provider.js';
 
 export interface JsonRequest {

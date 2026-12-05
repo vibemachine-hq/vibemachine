@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createGitProvider } from './factory.js';
 import { FakeGitProvider } from './fake.js';
-import { fetchFailure, GiteaProvider, type FetchLike } from './gitea.js';
+import { fetchFailure, type FetchLike } from './fetch.js';
+import { GiteaProvider } from './gitea.js';
 import {
   createProjectRemote,
   machineUsername,
