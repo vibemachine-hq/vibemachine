@@ -1384,7 +1384,9 @@ last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task avai
 otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`). Task 47: counters come from the run
 history (dev runs started since the last test run, its start time); count/time-based tests need a dev run since the
 last test; a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
-the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26).
+the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
+reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
+free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
 **Mode windows (task VM-188):** `schedule.mode_windows.{dev,test,merge}` (`HH:MM-HH:MM` lists in the owner time zone,
 inside the project's `work_windows`; empty = any time). The choice skips a mode outside its windows — a waiting merge
 task or a due test does not hold the project, the next mode with work runs (e.g. tests only at night, dev by day); with

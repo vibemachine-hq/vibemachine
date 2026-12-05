@@ -159,8 +159,16 @@ export function selectMode(
     alternation: config.alternation,
     ...(config.schedule ? { closed: closedModes(config.schedule, now) } : {}),
   };
+  const choice = chooseMode(input);
+  // No work: say what the ready dev tasks wait for (a device, a GPU, a dependency — VM-398), else it reads like an
+  // empty backlog. Only then: the explanation costs a pass over the project's tasks.
+  if (choice.mode === null && !input.merge && !input.dev && !input.test) {
+    const why = deps.tasks.next(projectId, 'dev', { explain: true }).reason;
+    const blockers = why?.match(/^no actionable dev task[^:]*: (.+)$/s)?.[1];
+    if (blockers) choice.reason = `no work in any mode; ready dev tasks wait: ${blockers}`;
+  }
   return {
-    ...chooseMode(input),
+    ...choice,
     inputs: {
       merge_work: input.merge,
       dev_work: input.dev,

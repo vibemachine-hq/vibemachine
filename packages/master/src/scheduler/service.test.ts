@@ -391,6 +391,11 @@ describe('device tasks (VM-2)', () => {
     expect(new TaskService({ db: mdb }).next(p.id, 'dev').task).toBeNull();
     expect((await s.tick()).started).toEqual([]);
     expect(mdb.repos.runs.list()).toHaveLength(0);
+    // The status names the wait, not an empty backlog (VM-398).
+    expect(s.status().projects.find((x) => x.slug === 'hw')).toMatchObject({
+      state: 'idle',
+      reason: `no work in any mode; ready dev tasks wait: ${task.key} needs devices ESP32 (none free on a ready node)`,
+    });
 
     // Plugged in: the next pass starts a run for exactly that task, placed on x86.
     devices.sync(x86.id, [ESP]);
