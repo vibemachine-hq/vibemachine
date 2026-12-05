@@ -71,6 +71,8 @@ checksum, no update); VERSION and ARCH are checked; a master (roles `master`, `m
 restarts the units; then it waits up to `--health-timeout` seconds (default 120) for the services: the master's
 `/api/v1/health` on its configured port, a node's health file written by an agent started after the restart and
 connected to the master. When that fails, `current` goes back to the old release, the failed release is removed,
+`previous` points at the release before the old one again (it is set aside during the update, so a second step back
+still works),
 `install.conf` is restored (its `VIBEM_INSTALL_VERSION` names the old release again) and the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed` with the backup's path when the old
 release is not healthy either — restore it with `vibem-master restore`). Paths come from
 `/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or

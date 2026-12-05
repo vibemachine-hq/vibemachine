@@ -64,7 +64,8 @@ class FakeSystem implements SelfUpdateSystem {
   }
   exists(p: string) {
     const r = this.resolve(p);
-    return Promise.resolve(this.files.has(r) || this.links.has(p) || this.dirs.has(r));
+    const inside = [...this.files.keys()].some((k) => k.startsWith(`${r}/`));
+    return Promise.resolve(this.files.has(r) || this.links.has(p) || this.dirs.has(r) || inside);
   }
   readlink(p: string) {
     return Promise.resolve(this.links.get(p) ?? null);
@@ -82,6 +83,26 @@ class FakeSystem implements SelfUpdateSystem {
       for (const k of [...m.keys()]) if (k === p || k.startsWith(`${p}/`)) m.delete(k);
     }
     for (const d of [...this.dirs]) if (d === p || d.startsWith(`${p}/`)) this.dirs.delete(d);
+    return Promise.resolve();
+  }
+  rename(from: string, to: string) {
+    const move = (k: string) => (k === from ? to : k.startsWith(`${from}/`) ? to + k.slice(from.length) : null);
+    for (const m of [this.files, this.links] as Map<string, string>[]) {
+      for (const [k, v] of [...m]) {
+        const n = move(k);
+        if (n !== null) {
+          m.delete(k);
+          m.set(n, v);
+        }
+      }
+    }
+    for (const d of [...this.dirs]) {
+      const n = move(d);
+      if (n !== null) {
+        this.dirs.delete(d);
+        this.dirs.add(n);
+      }
+    }
     return Promise.resolve();
   }
   makeTempDir(dir: string, prefix: string) {
@@ -137,6 +158,12 @@ class FakeSystem implements SelfUpdateSystem {
         this.files.set(`${P}/releases/${v}/VERSION`, `${v}\n`);
         this.links.set(`${P}/previous`, this.links.get(`${P}/current`)!);
         this.links.set(`${P}/current`, `releases/${v}`);
+        // Like the real install.sh, it keeps the current and the previous release only.
+        const keep = new Set([`releases/${v}`, this.links.get(`${P}/previous`)]);
+        for (const k of [...this.files.keys()]) {
+          const m = /^\/opt\/vibemachine\/(releases\/[^./][^/]*)\//.exec(k);
+          if (m && !keep.has(m[1])) this.files.delete(k);
+        }
         // Like the real install.sh, it rewrites install.conf with its own version.
         const conf = this.files.get(CONF);
         if (conf) this.files.set(CONF, conf.replace(/^VIBEM_INSTALL_VERSION=.*$/m, `VIBEM_INSTALL_VERSION=${v}`));
@@ -265,10 +292,50 @@ describe('vibem self-update (task VM-583)', () => {
     expect(sys.links.get(`${P}/current`)).toBe('releases/1.0.0');
     expect(sys.links.has(`${P}/previous`)).toBe(false);
     expect(sys.files.has(`${P}/releases/1.1.0/VERSION`)).toBe(false);
+    expect(leftovers()).toEqual([]);
     expect(sys.execs.at(-1)).toBe('systemctl restart vibemachine-master.service');
     // install.conf names the restored release again, not the failed one (VM-668).
     expect(sys.files.get(CONF)).toBe(confText());
     expect(log.join('\n')).toMatch(/rolling back to 1.0.0[\s\S]*rolled back: 1.0.0 runs again/);
+  });
+
+  it('a rollback keeps the release before the restored one as previous: a second step back works (VM-669)', async () => {
+    sys.files.set(`${P}/releases/0.9.0/VERSION`, '0.9.0\n');
+    sys.links.set(`${P}/previous`, 'releases/0.9.0');
+    sys.healthy = () => sys.links.get(`${P}/current`) === 'releases/1.0.0';
+    expect(await run()).toMatchObject({ status: 'rolled_back', from: '1.0.0', to: '1.1.0' });
+    expect(sys.links.get(`${P}/current`)).toBe('releases/1.0.0');
+    expect(sys.links.get(`${P}/previous`)).toBe('releases/0.9.0');
+    expect(sys.files.get(`${P}/releases/0.9.0/VERSION`)).toBe('0.9.0\n');
+    expect(sys.files.has(`${P}/releases/1.1.0/VERSION`)).toBe(false);
+    expect(leftovers()).toEqual([]);
+
+    // install.sh failing before the switch: the parked release is back too.
+    sys.installSwitches = false;
+    sys.installCode = 2;
+    await expect(run()).rejects.toThrow(/before switching/);
+    expect(sys.links.get(`${P}/previous`)).toBe('releases/0.9.0');
+    expect(sys.files.get(`${P}/releases/0.9.0/VERSION`)).toBe('0.9.0\n');
+
+    // A successful update keeps two releases: 1.0.0 becomes previous, 0.9.0 goes.
+    sys.installSwitches = true;
+    sys.installCode = 0;
+    sys.healthy = () => true;
+    expect((await run()).status).toBe('updated');
+    expect(sys.links.get(`${P}/previous`)).toBe('releases/1.0.0');
+    expect(sys.files.has(`${P}/releases/0.9.0/VERSION`)).toBe(false);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('a failed downgrade to the previous version restores both releases (VM-669)', async () => {
+    sys.files.set(`${P}/releases/0.9.0/VERSION`, '0.9.0\n');
+    sys.links.set(`${P}/previous`, 'releases/0.9.0');
+    sys.bundle = { ...sys.bundle, version: '0.9.0' };
+    sys.healthy = () => sys.links.get(`${P}/current`) === 'releases/1.0.0';
+    expect(await run()).toMatchObject({ status: 'rolled_back', from: '1.0.0', to: '0.9.0' });
+    expect(sys.links.get(`${P}/current`)).toBe('releases/1.0.0');
+    expect(sys.links.get(`${P}/previous`)).toBe('releases/0.9.0');
+    expect(sys.files.get(`${P}/releases/0.9.0/VERSION`)).toBe('0.9.0\n');
   });
 
   it('rolls back when install.sh fails after the switch; reports a failed rollback with the backup', async () => {

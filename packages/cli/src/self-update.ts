@@ -13,7 +13,9 @@
  *   5. waits until the services are healthy (master `GET /api/v1/health`; node: its health file written by an agent
  *      started after the restart and connected to the master);
  *   6. on a failure after the switch: points `current` back at the old release, removes the failed one, restarts the
- *      units and waits for health again.
+ *      units and waits for health again. install.sh keeps two releases and would prune the one `previous` named before
+ *      the update, so it is parked in the work directory first and put back as `previous` on a rollback or a failed
+ *      install (task VM-669): after a rollback a second step back still works.
  *
  * Everything outside the process goes through `SelfUpdateSystem`, so the flow is unit-tested with a fake.
  */
@@ -62,6 +64,8 @@ export interface SelfUpdateSystem {
   setLink(link: string, target: string): Promise<void>;
   /** Removes a file, link or directory tree; no error when missing. */
   remove(path: string): Promise<void>;
+  /** Moves a file or directory (same file system). */
+  rename(from: string, to: string): Promise<void>;
   /** A new empty directory `<dir>/<prefix>XXXX`. */
   makeTempDir(dir: string, prefix: string): Promise<string>;
   /** Streams a URL into a file; throws on a non-2xx answer. `auth`: bearer token and pinned CA (the master). */
@@ -294,6 +298,9 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
   }
   const { to: bundleAt, auth } = source;
   const work = await sys.makeTempDir(`${conf.prefix}/releases`, '.update-');
+  const previousLink = `${conf.prefix}/previous`;
+  // The release `previous` names before the update, parked in `work` while install.sh prunes (VM-669).
+  let parked: { target: string; at: string } | null = null;
   try {
     const tarball = `${work}/bundle.tar.gz`;
     if (isUrl(bundleAt)) {
@@ -366,6 +373,14 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     }
 
     // ── Switch and restart ──
+    if (restart) {
+      const target = await sys.readlink(previousLink);
+      if (target && target !== oldTarget && (await sys.exists(`${conf.prefix}/${target}`))) {
+        const at = `${work}/previous`;
+        await sys.rename(`${conf.prefix}/${target}`, at);
+        parked = { target, at };
+      }
+    }
     log(`installing ${to} (was ${from})`);
     const since = sys.now();
     const args = [
@@ -390,6 +405,7 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
       error = await waitHealthy(conf, sys, since, opts.healthTimeoutS ?? DEFAULT_HEALTH_TIMEOUT_S);
     }
     if (!error) {
+      parked = null; // install.sh keeps the current and the previous release only
       log(`updated ${from} → ${to}; ${from} stays as ${conf.prefix}/previous`);
       return { status: 'updated', from, to, backup };
     }
@@ -398,8 +414,11 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     log(`${error}: rolling back to ${from}`);
     const failed = nowTarget;
     await sys.setLink(currentLink, oldTarget);
-    if ((await sys.readlink(`${conf.prefix}/previous`)) === oldTarget) await sys.remove(`${conf.prefix}/previous`);
     if (failed && failed !== oldTarget) await sys.remove(`${conf.prefix}/${failed}`);
+    // `previous` goes back to the release before the restored one (VM-669), else away (it named the restored one).
+    if (!(await unpark())) {
+      if ((await sys.readlink(previousLink)) === oldTarget) await sys.remove(previousLink);
+    }
     // The failed release's install.sh rewrote install.conf (its version among it): back to this install's own (VM-668).
     await sys.writeText(opts.confPath, restoredConf(confText, from));
     const again = sys.now();
@@ -416,7 +435,21 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     log(`rolled back: ${from} runs again`);
     return { status: 'rolled_back', from, to, backup, error };
   } finally {
+    await unpark().catch((err: unknown) => log(`cannot restore ${previousLink}: ${(err as Error).message}`));
     await sys.remove(work);
+  }
+
+  /** Puts the parked release back and points `previous` at it; false when nothing was parked. */
+  async function unpark(): Promise<boolean> {
+    if (!parked) return false;
+    const { target, at } = parked;
+    parked = null;
+    // A downgrade to that very version that is now current keeps the new copy.
+    if ((await sys.readlink(currentLink)) === target) return false;
+    await sys.remove(`${conf.prefix}/${target}`);
+    await sys.rename(at, `${conf.prefix}/${target}`);
+    await sys.setLink(previousLink, target);
+    return true;
   }
 }
 
@@ -500,6 +533,7 @@ export async function processSystem(): Promise<SelfUpdateSystem> {
       await fs.rename(tmp, link);
     },
     remove: (p) => fs.rm(p, { recursive: true, force: true }),
+    rename: (from, to) => fs.rename(from, to),
     makeTempDir: async (dir, prefix) => {
       await fs.mkdir(dir, { recursive: true });
       return fs.mkdtemp(path.join(dir, prefix));
