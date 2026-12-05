@@ -2,11 +2,11 @@
  * Workbench · Files (task 168, SPEC §14.1, DESIGN `WbFiles`): URL state, the `/files/*` queries, the tree built from
  * the flat `FilesTree` entries, and which viewer a `FilesRead` gets. Pure helpers, tested without a DOM.
  */
-import type { FilesRead, FilesTree } from '@vibem/shared';
+import type { FilesRead, FilesTree, Repo } from '@vibem/shared';
 
 /** What the Files pane shows; every field lives in the URL so views can be linked. */
 export interface FilesState {
-  /** Repo name; null = the workspace repo (the API default). */
+  /** Repo name; null = the workspace repo, else the first repo (`shownRepo`, the API default too). */
   repo: string | null;
   /** A live run's worktree (wins over `ref`). */
   run: string | null;
@@ -63,6 +63,11 @@ export function sourceQuery(s: Pick<FilesState, 'repo' | 'run' | 'ref'>): Record
   if (s.run) q['run'] = s.run;
   else if (s.ref) q['ref'] = s.ref;
   return q;
+}
+
+/** The repo the pane shows: the named one, else the workspace repo, else the first repo of any role (VM-694). */
+export function shownRepo<R extends Pick<Repo, 'name' | 'role'>>(repos: readonly R[], name: string | null): R | null {
+  return repos.find((r) => r.name === name) ?? repos.find((r) => r.role === 'workspace') ?? repos[0] ?? null;
 }
 
 export const filesKey = (projectId: string, op: string, q: Record<string, string>) =>

@@ -45,7 +45,8 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(reposKey(P), repos);
   c.setQueryData(['runs', 'live', P], [{ id: '01RUN00000000000000000LIVE', mode: 'dev' }] as unknown as Run[]);
-  c.setQueryData(filesKey(P, 'tree', {}), tree);
+  // VM-694: the tree request names the shown repo even without ?repo= in the URL.
+  c.setQueryData(filesKey(P, 'tree', { repo: 'workspace' }), tree);
   extra(c);
   return renderToString(
     <QueryClientProvider client={c}>
@@ -102,7 +103,7 @@ describe('workbench files (task 168)', () => {
   });
 
   it('code with line numbers and highlighting', () => {
-    const q = { path: 'src/app.ts' };
+    const q = { repo: 'workspace', path: 'src/app.ts' };
     const html = render('/projects/shop/workbench/files?path=src/app.ts', (c) =>
       c.setQueryData(filesKey(P, 'read', q), read('src/app.ts', { content: 'const a = 1;\nexport { a };\n' })),
     );
@@ -115,7 +116,7 @@ describe('workbench files (task 168)', () => {
   });
 
   it('markdown renders with a Source toggle', () => {
-    const q = { path: 'README.md' };
+    const q = { repo: 'workspace', path: 'README.md' };
     const html = render('/projects/shop/workbench/files?path=README.md', (c) =>
       c.setQueryData(
         filesKey(P, 'read', q),
@@ -130,11 +131,11 @@ describe('workbench files (task 168)', () => {
   it('images: zoom controls and a side-by-side compare', () => {
     const html = render('/projects/shop/workbench/files?path=shots/a.png&compare=shots/b.png', (c) => {
       c.setQueryData(
-        filesKey(P, 'read', { path: 'shots/a.png' }),
+        filesKey(P, 'read', { repo: 'workspace', path: 'shots/a.png' }),
         read('shots/a.png', { mime: 'image/png', encoding: 'base64', content: PNG }),
       );
       c.setQueryData(
-        filesKey(P, 'read', { path: 'shots/b.png' }),
+        filesKey(P, 'read', { repo: 'workspace', path: 'shots/b.png' }),
         read('shots/b.png', { mime: 'image/png', encoding: 'base64', content: PNG }),
       );
     });
@@ -145,7 +146,7 @@ describe('workbench files (task 168)', () => {
   });
 
   it('SVG shows as an image, never inline', () => {
-    const q = { path: 'logo.svg' };
+    const q = { repo: 'workspace', path: 'logo.svg' };
     const html = render('/projects/shop/workbench/files?path=logo.svg', (c) =>
       c.setQueryData(
         filesKey(P, 'read', q),
@@ -157,7 +158,7 @@ describe('workbench files (task 168)', () => {
   });
 
   it('too large files show the hint', () => {
-    const q = { path: 'README.md' };
+    const q = { repo: 'workspace', path: 'README.md' };
     const html = render('/projects/shop/workbench/files?path=README.md', (c) =>
       c.setQueryData(
         filesKey(P, 'read', q),
@@ -184,7 +185,9 @@ describe('workbench files (task 168)', () => {
       patch:
         'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-const a = 0;\n+const a = 1;\n',
     };
-    const html = render('/projects/shop/workbench/files?diff=1', (c) => c.setQueryData(filesKey(P, 'diff', {}), diff));
+    const html = render('/projects/shop/workbench/files?diff=1', (c) =>
+      c.setQueryData(filesKey(P, 'diff', { repo: 'workspace' }), diff),
+    );
     expect(html).toContain('aria-label="Changed files"');
     expect(html).toContain('+1');
     expect(html).toContain('−1');
@@ -197,7 +200,7 @@ describe('workbench files (task 168)', () => {
   });
 
   it('a search hit jumps to its line and highlights it; the header path truncates (task 347)', () => {
-    const q = { path: 'src/app.ts' };
+    const q = { repo: 'workspace', path: 'src/app.ts' };
     const html = render('/projects/shop/workbench/files?path=src/app.ts&line=2', (c) =>
       c.setQueryData(filesKey(P, 'read', q), read('src/app.ts', { content: 'const a = 1;\nexport { a };\n' })),
     );
@@ -211,7 +214,7 @@ describe('workbench files (task 168)', () => {
   });
 
   it('markdown: h1 > h2 > h3 sizes; a search hit opens the source (task 347)', () => {
-    const q = { path: 'README.md' };
+    const q = { repo: 'workspace', path: 'README.md' };
     const md = read('README.md', { mime: 'text/markdown', content: '# Shop\n\n## Setup\n\n### Notes' });
     const preview = render('/projects/shop/workbench/files?path=README.md', (c) =>
       c.setQueryData(filesKey(P, 'read', q), md),

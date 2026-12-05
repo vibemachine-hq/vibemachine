@@ -10,6 +10,7 @@ import {
   imageSrc,
   nextZoom,
   parseFilesState,
+  shownRepo,
   sourceQuery,
   uncommitted,
   viewerKind,
@@ -118,5 +119,22 @@ describe('viewer header helpers (VM-710)', () => {
     expect([lineCount(''), lineCount('a'), lineCount('a\nb\n'), lineCount('a\nb')]).toEqual([0, 1, 2, 2]);
     expect(splitPath('src/a/very/long/file.ts')).toEqual({ dir: 'src/a/very/long/', name: 'file.ts' });
     expect(splitPath('README.md')).toEqual({ dir: '', name: 'README.md' });
+  });
+});
+
+describe('shown repo (VM-694)', () => {
+  const code = { name: 'storefront', role: 'code' } as const;
+  const ws = { name: 'workspace', role: 'workspace' } as const;
+  it('takes the named repo, else the workspace repo, else the first repo of any role', () => {
+    expect(shownRepo([code, ws], 'storefront')).toBe(code);
+    expect(shownRepo([code, ws], null)).toBe(ws);
+    expect(shownRepo([code], null)).toBe(code);
+    expect(shownRepo([code], 'gone')).toBe(code);
+    expect(shownRepo([], null)).toBeNull();
+  });
+  it('the tree request names the shown repo when the URL has none', () => {
+    expect(sourceQuery({ repo: shownRepo([code], null)?.name ?? null, run: null, ref: null })).toEqual({
+      repo: 'storefront',
+    });
   });
 });

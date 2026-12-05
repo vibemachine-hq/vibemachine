@@ -94,9 +94,10 @@ export async function browseFiles(
   const project = repos.projects.resolve(projectRef) as Project | undefined;
   if (!project) throw HttpError.notFound('project not found');
   const projectRepos = repos.repos.list(project.id);
+  // Without a name: the workspace repo, else the first repo of any role — the same default the Files pane shows (VM-694).
   const repo = query.repo
     ? projectRepos.find((r) => r.name === query.repo)
-    : projectRepos.find((r) => r.role === 'workspace');
+    : (projectRepos.find((r) => r.role === 'workspace') ?? projectRepos[0]);
   if (!repo) throw HttpError.notFound(query.repo ? `repo ${query.repo} not found` : 'the project has no repos');
   if (op === 'read' && !query.path) throw new HttpError(400, 'validation_failed', 'path is required');
   if (op === 'search' && !query.q) throw new HttpError(400, 'validation_failed', 'q is required');
