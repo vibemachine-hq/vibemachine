@@ -191,14 +191,14 @@ describe('resource-fit placement simulation (VM-18)', () => {
     const c = cluster();
     const r = place(c, wanted(1, 2 * GIB));
     expect(r.chosen).toBe('pi');
-    expect(r.explain.find((l) => l.startsWith('pi:'))).toBe('pi: chosen, score 1 (fit 33 % of free +1)');
+    expect(r.explain.find((l) => l.startsWith('pi:'))).toBe('pi: chosen, score 1 (fit 33% of free +1)');
     expect(r.explain.find((l) => l.startsWith('x86:'))).toBe(
-      'x86: eligible, score -1.8 (fit 7 % of free +0.2, keeps 1 GPU free −2)',
+      'x86: eligible, score -1.8 (fit 7% of free +0.2, keeps 1 GPU free −2)',
     );
     // An unexposed GPU is not kept free: only the fit counts, and the Pi still fits tighter.
     c.devices['id-x86'] = [gpu({ expose: false })];
     expect(place(c, wanted(1, 2 * GIB)).explain.find((l) => l.startsWith('x86:'))).toBe(
-      'x86: eligible, score 0.2 (fit 7 % of free +0.2)',
+      'x86: eligible, score 0.2 (fit 7% of free +0.2)',
     );
   });
 

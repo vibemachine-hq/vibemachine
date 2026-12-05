@@ -267,8 +267,8 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       severity: disk.accepting_runs ? 'warning' : 'error',
       title: disk.accepting_runs ? 'Disk almost full' : 'Disk full — no new runs',
       message:
-        `${disk.below_floor ? `Only ${disk.host_free_pct ?? '?'} % of the host disk is free. ` : ''}` +
-        `${disk.pressure ? 'VibeMachine data uses more than 90 % of its budget. ' : ''}` +
+        `${disk.below_floor ? `Only ${disk.host_free_pct ?? '?'}% of the host disk is free. ` : ''}` +
+        `${disk.pressure ? 'VibeMachine data uses more than 90% of its budget. ' : ''}` +
         'Clean up (vibem node gc) or raise the disk budget in the node settings.',
       since: hb?.at ?? null,
     });
@@ -288,7 +288,7 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
     add({
       code: 'agent_memory_high',
       severity: 'warning',
-      title: `${hb?.agent_memory?.with_master ? 'Master + node' : 'Node agent'} ${mem.kind === 'heap' ? 'heap' : 'memory'} high — ${Math.round(mem.share * 100)} %`,
+      title: `${hb?.agent_memory?.with_master ? 'Master + node' : 'Node agent'} ${mem.kind === 'heap' ? 'heap' : 'memory'} high — ${Math.round(mem.share * 100)}%`,
       message: agentMemoryMessage(mem, hb?.agent_memory),
       since: hb?.at ?? null,
     });

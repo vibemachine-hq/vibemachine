@@ -964,7 +964,7 @@ export function nodeTiles(
       label: 'Load',
       value: typeof load === 'number' ? `${load.toFixed(1)}${cores ? ` / ${cores}` : ''}` : '–',
       sub: [
-        typeof hb?.cpu === 'number' ? `${Math.round(hb.cpu)} % CPU` : null,
+        typeof hb?.cpu === 'number' ? `${Math.round(hb.cpu)}% CPU` : null,
         typeof hb?.temperature === 'number' ? `${Math.round(hb.temperature)} °C` : null,
       ]
         .filter(Boolean)
@@ -2012,7 +2012,7 @@ export function gpuUsageOf(node: Pick<Node, 'last_heartbeat'>, d: Pick<Device, '
   return d.match.path ? usage?.find((u) => u.pci === d.match.path) : undefined;
 }
 
-/** `in use 64 % · 6.0 / 8.0 GB VRAM` (task VM-191); null when the tools tell nothing. */
+/** `in use 64% · 6.0 / 8.0 GB VRAM` (task VM-191); null when the tools tell nothing. */
 export function gpuUsageText(u: NodeGpuUsage | undefined): string | null {
   if (!u) return null;
   const size = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`);
@@ -2022,7 +2022,7 @@ export function gpuUsageText(u: NodeGpuUsage | undefined): string | null {
       : u.vram_total_mb
         ? `${size(u.vram_used_mb)} / ${size(u.vram_total_mb)} VRAM`
         : `${size(u.vram_used_mb)} VRAM used`;
-  const parts = [u.utilization_pct === null ? null : `${Math.round(u.utilization_pct)} %`, vram].filter(Boolean);
+  const parts = [u.utilization_pct === null ? null : `${Math.round(u.utilization_pct)}%`, vram].filter(Boolean);
   return parts.length ? `in use ${parts.join(' · ')}` : null;
 }
 

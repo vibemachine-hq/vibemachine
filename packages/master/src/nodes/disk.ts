@@ -197,7 +197,7 @@ export class NodeDiskMonitor {
       context:
         `The disk GC freed ${result.items.reduce((s, i) => s + i.freed_mb, 0).toFixed(1)} MB but VibeMachine still ` +
         `uses ${result.after_mb} MB of the node's ${budgetMb} MB budget. While usage stays above ` +
-        `${nodeSetting(node.settings, 'disk.gc_threshold_pct')} % (or images/caches above their own budgets) the node ` +
+        `${nodeSetting(node.settings, 'disk.gc_threshold_pct')}% (or images/caches above their own budgets) the node ` +
         `takes no new runs. Free space (archive projects, remove images: \`vibem node gc ${node.name}\`), or raise ` +
         `\`allocatable.disk_gb\` (\`vibem node set ${node.name} --allocatable disk_gb=…\`).` +
         '\n\nThis item resolves itself when the node is below the threshold again.',

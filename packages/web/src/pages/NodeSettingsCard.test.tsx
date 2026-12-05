@@ -63,7 +63,7 @@ describe('NodeSettingsCard (task VM-134)', () => {
     expect(html).toContain('aria-label="Settings sections"');
     expect(html).toContain('Find a setting');
     expect(html).toContain('512 MB');
-    expect(html).toContain('max(768 MB, 10 % of RAM), at most 4 GB');
+    expect(html).toContain('max(768 MB, 10% of RAM), at most 4 GB');
     expect(html).toContain('allowlist');
     expect(html).toContain('gpu=none');
     expect(html).toContain('Mon-Fri 09:00-18:00');

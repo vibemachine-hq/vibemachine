@@ -65,7 +65,7 @@ describe('effectiveNodeResources', () => {
     expect(effectiveNodeResources({ reserve: { cpus: 3.8 } }, PI).allocatable.cpus).toBe(0.5);
   });
 
-  it('adaptive memory reserve (task VM-130): max(768 MB, 10 % of RAM), at most 4 GB', () => {
+  it('adaptive memory reserve (task VM-130): max(768 MB, 10% of RAM), at most 4 GB', () => {
     expect(nodeReserveMemoryMb(4096)).toBe(768);
     expect(nodeReserveMemoryMb(8062)).toBe(806);
     expect(nodeReserveMemoryMb(32768)).toBe(3277);
@@ -73,7 +73,7 @@ describe('effectiveNodeResources', () => {
     expect(nodeReserveMemoryMb(null)).toBe(768);
     // An owner value wins.
     expect(effectiveNodeResources({ reserve: { memory_mb: 2048 } }, PI).allocatable.memory_mb).toBe(6016);
-    expect(reserveExplanation({})).toMatch(/^memory adaptive: max\(768 MB, 10 % of RAM\), at most 4 GB; CPU 0/);
+    expect(reserveExplanation({})).toMatch(/^memory adaptive: max\(768 MB, 10% of RAM\), at most 4 GB; CPU 0/);
     expect(reserveExplanation({ reserve: { cpus: 1, memory_mb: 1024 } })).toMatch(
       /^set by the owner: cpus, memory_mb\./,
     );
