@@ -3,18 +3,20 @@
 // master RSS idle and under load, the node daemon's idle RSS and the image sizes, compares them with
 // perf/baseline.json and WARNS (never fails) when a metric regressed by more than 20 %.
 //
-// The memory the master keeps after the load is read after a full GC (task VM-761): the master runs with
-// `--inspect` on a second test port and the script asks V8 for `HeapProfiler.collectGarbage` over the inspector. The
-// peak RSS during the load is reported for information only: it is bimodal (215 or 300-375 MB for the same build)
-// because the requests' promoted garbage piles up in old space until V8 decides on a mark-compact, and when that
-// happens depends on its heap growing heuristics, not on the code; the live heap stays ~60 MB either way.
+// The memory the master keeps idle (task VM-768) and after the load (VM-761) is read after a full GC: the master runs
+// with `--inspect` on a second test port and the script asks V8 for `HeapProfiler.collectGarbage` over the inspector.
+// The peak RSS during the load is reported for information only: without that GC it was bimodal (215 or 300-375 MB
+// for the same build) because the requests' promoted garbage piles up in old space until V8 decides on a
+// mark-compact, and when that happens depends on its heap growing heuristics, not on the code; the live heap stays
+// ~57 MB either way.
 //
 //   node scripts/perf-budget.mjs [--fast] [--json] [--cli-bin <file>] [--update-baseline]
 //
 // --fast (the gate's form): fewer CLI runs and a 10 s load instead of 60 s. The master and node run from their built
 // `dist/` (`pnpm build`); without it those metrics are skipped. --update-baseline writes the measured values to
 // perf/baseline.json — commit it with the reason in the message (e.g. "perf: new baseline, sqlite upgrade").
-// Servers (and the master's inspector) bind 127.0.0.1 on free ports in 3101–3119 and run in a temp dir that is removed afterwards.
+// Servers (and the master's inspector) bind 127.0.0.1 on free ports in 3101–3119 and run in a temp dir that is
+// removed afterwards.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -37,7 +39,8 @@ export const METRICS = {
   api_health_p95_ms: 'ms',
   api_tasks_list_p95_ms: 'ms',
   api_tasks_next_p95_ms: 'ms',
-  master_rss_idle_mb: 'MB',
+  master_rss_idle_gc_mb: 'MB',
+  master_heap_idle_gc_mb: 'MB',
   master_rss_load_gc_mb: 'MB',
   master_heap_load_gc_mb: 'MB',
   master_rss_load_peak_mb: 'MB',
@@ -257,8 +260,11 @@ async function measureServers({ loadMs, tasks }) {
     );
     // `tasks/next` is for agents: a controller token of the project (owner tokens are refused there).
     const controller = (await api('POST', '/tokens', { scope: `controller:${slug}`, name: 'perf' })).secret;
+    // Idle after the fixture: read after a full GC (VM-768), else the fixture's uncollected garbage swings it.
     await sleep(2000);
-    out.master_rss_idle_mb = rssMb(master.pid);
+    const idle = await memoryAfterGc(inspectPort, master.pid);
+    out.master_rss_idle_gc_mb = idle.rss_mb;
+    out.master_heap_idle_gc_mb = idle.heap_mb;
     const timed = async (path, n, bearer = token) => {
       const xs = [];
       for (let i = 0; i < n; i++) {

@@ -5,19 +5,21 @@
   "metrics": {
     "cli_cold_ms": 62.8,
     "cli_warm_median_ms": 57.4,
-    "master_rss_idle_mb": 185.8,
+    "master_rss_idle_gc_mb": 158.9,
+    "master_heap_idle_gc_mb": 56.7,
     "api_health_p95_ms": 1.4,
     "api_tasks_list_p95_ms": 4.2,
     "api_tasks_next_p95_ms": 10.9,
     "master_rss_load_gc_mb": 157.9,
     "master_heap_load_gc_mb": 56.5,
-    "master_rss_load_peak_mb": 314.5,
+    "master_rss_load_peak_mb": 219.4,
     "node_rss_idle_mb": 100.5,
     "image_vibemachine_mb": 720.9,
     "image_vibemachine_run_mb": 1366.2
   },
   "notes": {
-    "master_*_load_*": "re-based 2026-12-05 on an amd64 node (steamdeck, --fast, median of 6 runs), task VM-761; the other metrics keep their earlier values",
-    "node_rss_idle_mb": "re-based 2026-12-05 on the same amd64 node after VM-762 (node loads @vibem/shared/node): 124 -> 100.5 MB"
+    "master_*": "re-based 2026-12-05 on an amd64 node (steamdeck, --fast, median of 5-6 runs): load metrics VM-761, idle after a full GC VM-768 (the peak, info only, fell to ~219 MB once the idle GC compacts the heap before the load)",
+    "node_rss_idle_mb": "re-based 2026-12-05 on the same amd64 node after VM-762 (node loads @vibem/shared/node): 124 -> 100.5 MB",
+    "others": "earlier values (2026-11-28, arm64)"
   }
 }

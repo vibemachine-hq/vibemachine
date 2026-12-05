@@ -20,14 +20,14 @@ const fakeCli = (name, delayMs) => {
 describe('perf budget comparison', () => {
   it('flags only metrics more than 20 % worse than the baseline; missing ones have no verdict', () => {
     const rows = compare(
-      { cli_cold_ms: 130, cli_warm_median_ms: 100, master_rss_idle_mb: 90 },
-      { metrics: { cli_cold_ms: 100, cli_warm_median_ms: 100, master_rss_idle_mb: 100, node_rss_idle_mb: 80 } },
+      { cli_cold_ms: 130, cli_warm_median_ms: 100, master_rss_idle_gc_mb: 90 },
+      { metrics: { cli_cold_ms: 100, cli_warm_median_ms: 100, master_rss_idle_gc_mb: 100, node_rss_idle_mb: 80 } },
     );
     const by = Object.fromEntries(rows.map((r) => [r.name, r]));
     expect(REGRESSION).toBe(0.2);
     expect(by.cli_cold_ms).toMatchObject({ change: 0.3, regressed: true });
     expect(by.cli_warm_median_ms).toMatchObject({ change: 0, regressed: false });
-    expect(by.master_rss_idle_mb).toMatchObject({ regressed: false });
+    expect(by.master_rss_idle_gc_mb).toMatchObject({ regressed: false });
     expect(by.node_rss_idle_mb).toMatchObject({ value: null, change: null, regressed: false });
     const lines = report(rows);
     expect(lines.filter((l) => l.startsWith('WARN'))).toEqual([
