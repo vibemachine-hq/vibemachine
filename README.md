@@ -1,5 +1,7 @@
 # VibeMachine
 
+[![CI](https://github.com/vibemachine-hq/vibemachine/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vibemachine-hq/vibemachine/actions/workflows/ci.yml)
+
 VibeMachine is a self-hosted platform for autonomous software development by coding agents (Claude Code and Codex)
 on your own machines. A **master** keeps projects, tasks, memory, an inbox for your decisions and the web UI; **nodes**
 (the master's own machine, other PCs, small arm64 boards, servers) run agent sessions in Docker containers or as host
