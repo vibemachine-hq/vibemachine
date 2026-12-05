@@ -3685,7 +3685,7 @@ test('nodes: runs on an unreachable node are named apart, never more used than t
     };
     await r.fulfill({ response: res, json: { ...body, items: [ready, off] } });
   });
-  await page.route(/\/api\/v1\/runs\?limit=50$/, async (r) => {
+  await page.route(/\/api\/v1\/runs\?filter(%5B|\[)status(%5D|\])=/, async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const res = await r.fetch();
     const body = (await res.json()) as { items: { mode: string; status: string; node_id: string | null }[] };
@@ -5922,7 +5922,7 @@ test('dashboard empty states: Add node / Add account in the empty cards, Live ru
   const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
   await empty(NODES);
   await empty(ACCOUNTS);
-  await empty(/\/api\/v1\/runs\?limit=50$/);
+  await empty(/\/api\/v1\/runs\?filter(%5B|\[)status(%5D|\])=/);
   const card = (title: string) =>
     page
       .getByRole('heading', { name: title, exact: true })
