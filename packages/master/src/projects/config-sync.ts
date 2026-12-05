@@ -36,6 +36,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { GitProvider } from '../git/provider.js';
 import { providerRepoName } from '../git/protect.js';
+import { withCorrelation } from '../observability/context.js';
 import { secretSettingPaths } from '../secrets/inline.js';
 
 /** Actor of applies from git (and of the master's commits). */
@@ -631,8 +632,8 @@ export class ConfigSync {
         });
       }
     };
-    if (this.deps.events) this.deps.events.atomic(run);
-    else run();
+    // Entity history records the context's actor: the sync (or the approving owner), not the request's caller.
+    withCorrelation({ actor: rights.actor }, () => (this.deps.events ? this.deps.events.atomic(run) : run()));
   }
 
   private applyEnvironments(project: Project, doc: Doc, actor: string): void {

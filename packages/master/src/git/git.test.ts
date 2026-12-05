@@ -555,3 +555,24 @@ describe('GiteaProvider.mergeBranch fast-forward vs merge commit (VM-137)', () =
     expect(calls.some((c) => c.method === 'PATCH' && c.path === `${R}/pulls/7`)).toBe(true);
   });
 });
+
+describe('GiteaProvider.readFile (task VM-24)', () => {
+  it('reads one file of a branch through the contents API; a missing file or a directory is null', async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'GET /repos/vibem/shop-workspace/contents/.vibemachine/project.yaml': () => [
+        200,
+        { type: 'file', sha: 'abc123', content: Buffer.from('version: 1\nconfig: {}\n').toString('base64') },
+      ],
+      'GET /repos/vibem/shop-workspace/contents/docs': () => [200, [{ type: 'file', sha: 'x' }]],
+    });
+    const p = provider(fetchFn);
+    expect(await p.readFile({ repo: 'shop-workspace', path: '.vibemachine/project.yaml', branch: 'dev' })).toEqual({
+      content: 'version: 1\nconfig: {}\n',
+      sha: 'abc123',
+    });
+    expect(calls.at(-1)?.path).toBe('/repos/vibem/shop-workspace/contents/.vibemachine/project.yaml?ref=dev');
+    expect(await p.readFile({ repo: 'shop-workspace', path: 'missing.md' })).toBeNull();
+    expect(await p.readFile({ repo: 'shop-workspace', path: 'docs' })).toBeNull();
+  });
+});
