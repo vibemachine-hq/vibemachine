@@ -14,6 +14,9 @@ native `vibemachine` image of that architecture:
 scripts/native-bundle.sh --image vibemachine:dev --out dist-native
 ```
 
+`<version>` is the image's build identity (`0.4.0+3ecb144f`: its version label, else the build stamp it carries), the
+same build its master and nodes report; `--version` overrides it.
+
 ## Install
 
 ```sh
@@ -27,7 +30,10 @@ sudo ./vibemachine-<version>-linux-<arch>/install.sh --role node --master http:/
 Options: `--role master+node|master|node` (default `master+node`), `--port` (master, default 3100), `--user <user>`
 (the services' user, created as a system user when missing; default `root`), `--master/--token/--ca-sha256/--name`
 (role `node`: join on the first install; an `https://` master needs the CA fingerprint printed with the join token),
-`--no-start` (only install), and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths below.
+`--memory-max <size>` (the unit's systemd `MemoryMax`: `1536M`, `2G`, `50%` or `infinity`; default `1G` for the
+master with its in-process node, `512M` for a node; kept on upgrades and self-updates; Node sizes its heap from it, and
+runs are not counted: Docker containers and host-runtime runs have cgroups of their own), `--no-start` (only install),
+and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths below.
 
 | What | Where |
 | --- | --- |
@@ -71,6 +77,8 @@ checksum, no update); VERSION and ARCH are checked; a master (roles `master`, `m
 restarts the units; then it waits up to `--health-timeout` seconds (default 120) for the services: the master's
 `/api/v1/health` on its configured port, a node's health file written by an agent started after the restart and
 connected to the master. When that fails, `current` goes back to the old release, the failed release is removed,
+`previous` points at the release before the old one again (it is set aside during the update, so a second step back
+still works),
 `install.conf` is restored (its `VIBEM_INSTALL_VERSION` names the old release again) and the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed` with the backup's path when the old
 release is not healthy either — restore it with `vibem-master restore`). Paths come from
 `/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or
@@ -81,7 +89,7 @@ Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs
 
 ```sh
 sudo /opt/vibemachine/current/install.sh --uninstall          # data and settings stay
-sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vibemachine and /etc/vibemachine
+sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vibemachine, /etc/vibemachine and the --user it created
 ```
 
 ## Tests

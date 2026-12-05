@@ -11,7 +11,8 @@
 #      from a file (healthy = an agent started after the restart connected to the master); without --to (task VM-590)
 #      the master from its bundle directory, then up to date, and the node from the master's
 #      GET /api/v1/native-bundles with its node token;
-#   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them.
+#   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them and the system user
+#      install.sh created, never a user that existed before (VM-670).
 # Real systemd enable/start needs a systemd machine (`vibem test-machine` or the owner): the shim stands in for it.
 # The bundle carries this tree's build (dist/ of master, shared, node, agent-adapters and the CLI bundle: `pnpm build`
 # first) over the image's, as in backup-it.sh, and this tree's install.sh.
@@ -141,6 +142,8 @@ inside "$b" "/tmp/$name/install.sh --role node --user vibemachine --master http:
 inside "$b" "test -f /var/lib/vibemachine/node/node.json" || fail "node did not join"
 [ "$(inside "$b" 'stat -c %U /var/lib/vibemachine/node/node.json')" = vibemachine ] || fail "node config not owned by the user"
 inside "$b" "grep -qx 'User=vibemachine' /etc/systemd/system/vibemachine-node.service" || fail "unit user"
+inside "$b" "grep -qx 'MemoryMax=512M' /etc/systemd/system/vibemachine-node.service" || fail "node unit without its memory cap (VM-672)"
+inside "$a" "grep -qx 'MemoryMax=1G' /etc/systemd/system/vibemachine-master.service" || fail "master unit without its memory cap (VM-672)"
 start_unit "$b" vibemachine-node /tmp/node.log
 online=""
 for _ in $(seq 60); do
@@ -150,15 +153,22 @@ for _ in $(seq 60); do
   sleep 1
 done
 [ "$online" = ready ] || fail "node native-b is not ready (status: ${online:-missing})"
+# The node reports the build it runs (VM-671): version + commit of the node build in the bundle, the identity a bundle
+# cut without --version carries as its VERSION (native-bundle.sh).
+want_build="$(node scripts/build-info.mjs --ident-of "$(readlink -f "$app/master/node_modules/@vibem/node")/dist/build-info.json")"
+got_build="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" |
+  node -e 'const b=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write((b.items??b).find(x=>x.name==="native-b")?.build ?? "")')"
+[ "$got_build" = "$want_build" ] || fail "node build is '$got_build', the bundle's build is '$want_build'"
 echo "native-install-it: node joined, heartbeats arrive (ready)" >&2
 
 # ── 3. upgrade ──
 stop_unit "$a" vibemachine-master
-inside "$a" "cp -a /tmp/$name /tmp/next && echo 1.0.1-it > /tmp/next/VERSION && /tmp/next/install.sh --port 3999" |
+inside "$a" "cp -a /tmp/$name /tmp/next && echo 1.0.1-it > /tmp/next/VERSION && /tmp/next/install.sh --port 3999 --memory-max 1536M" |
   sed 's/^/  a: /' >&2
 [ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.1-it ] || fail "current is not the new release"
 [ "$(inside "$a" 'readlink /opt/vibemachine/previous')" = "releases/$(inside "$a" "cat /tmp/$name/VERSION")" ] || fail "previous release not kept"
 inside "$a" "grep -q '^VIBEM_PORT=3100' /etc/vibemachine/vibemachine.env" || fail "settings not kept on upgrade"
+inside "$a" "grep -qx 'MemoryMax=1536M' /etc/systemd/system/vibemachine-master.service" || fail "--memory-max not applied"
 start_unit "$a" vibemachine-master /tmp/master.log
 for _ in $(seq 60); do
   fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null 2>&1 && break
@@ -204,6 +214,7 @@ backup="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,
 inside "$a" "test -f '$backup/manifest.json'" || fail "no master backup before the switch ($backup)"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after self-update"
 inside "$a" "test ! -e /opt/vibemachine/releases/.update-*" 2>/dev/null || fail "self-update left its work dir"
+inside "$a" "grep -qx 'MemoryMax=1536M' /etc/systemd/system/vibemachine-master.service" || fail "self-update lost --memory-max"
 echo "native-install-it: self-update from a URL: backup, switch, restart, healthy" >&2
 
 inside "$a" "cp /tmp/srv/$good /tmp/srv/tampered.tar.gz && echo '$(printf '0%.0s' $(seq 64))  x' > /tmp/srv/tampered.tar.gz.sha256"
@@ -216,6 +227,8 @@ self_update "$a" --to "/tmp/srv/$bad" --health-timeout 20
 [ "$rc" = 1 ] && [ "$(status_of <<<"$out")" = rolled_back ] || fail "broken release not rolled back: exit $rc $out"
 [ "$(inside "$a" 'readlink /opt/vibemachine/current')" = releases/1.0.2-it ] || fail "rollback did not restore current"
 inside "$a" "test ! -e /opt/vibemachine/releases/1.0.3-broken" || fail "the failed release was kept"
+[ "$(inside "$a" 'readlink /opt/vibemachine/previous')" = releases/1.0.1-it ] || fail "rollback lost previous (VM-669)"
+inside "$a" "test -f /opt/vibemachine/releases/1.0.1-it/VERSION" || fail "rollback deleted the older release (VM-669)"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after the rollback"
 fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost in the rollback"
 echo "native-install-it: a release whose master dies is rolled back; the old one is healthy, data kept" >&2
@@ -263,5 +276,12 @@ inside "$a" "test -f /var/lib/vibemachine/master/vibemachine.db && test -f /etc/
   fail "uninstall removed data or settings"
 inside "$b" "/opt/vibemachine/current/install.sh --uninstall --purge" | sed 's/^/  b: /' >&2
 inside "$b" "test ! -e /var/lib/vibemachine && test ! -e /etc/vibemachine" || fail "--purge kept data"
+inside "$b" "! id vibemachine >/dev/null 2>&1" || fail "--purge kept the system user install.sh created (VM-670)"
+# A user that existed before the install is never removed, not even by --purge.
+inside "$a" "useradd --system --no-create-home --shell /usr/sbin/nologin vmown && /tmp/$name/install.sh --role master --user vmown --no-start" |
+  sed 's/^/  a: /' >&2
+inside "$a" "grep -qx VIBEM_INSTALL_USER_CREATED=0 /etc/vibemachine/install.conf" || fail "a pre-existing user marked as created"
+inside "$a" "/opt/vibemachine/current/install.sh --uninstall --purge" | sed 's/^/  a: /' >&2
+inside "$a" "id vmown >/dev/null && test ! -e /etc/vibemachine" || fail "--purge removed a pre-existing user (VM-670)"
 echo "native-install-it: ok — install, master healthy, node joined, upgrade, self-update + rollback, uninstall (data kept / purged)" >&2
 echo "native-install-it: done in ${SECONDS} s" >&2

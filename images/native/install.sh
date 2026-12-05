@@ -6,16 +6,18 @@
 #
 #   install.sh [--role master+node|master|node] [--port 3100] [--user root|<user>]
 #              [--master <url> --token <join token> [--ca-sha256 <fp>] [--name <node name>]]   (role node: join)
-#              [--no-start] [--prefix /opt/vibemachine] [--data /var/lib/vibemachine] [--etc /etc/vibemachine]
-#              [--bin /usr/local/bin] [--systemd-dir /etc/systemd/system]
+#              [--memory-max <size>] [--no-start] [--prefix /opt/vibemachine] [--data /var/lib/vibemachine]
+#              [--etc /etc/vibemachine] [--bin /usr/local/bin] [--systemd-dir /etc/systemd/system]
 #   install.sh --uninstall [--purge]     remove the app, units and commands; data and config stay unless --purge
+#                                        (--purge also removes the --user system user install.sh created)
 #
 # Layout: the app in <prefix>/releases/<version> with <prefix>/current pointing at it (the previous release is kept
 # for a rollback), data in <data>/master and <data>/node, settings in <etc>/vibemachine.env (master) and
 # <etc>/vibemachine-node.env (node) — written once, kept on upgrades — the commands vibem, vibem-master and vibem-node
 # in <bin>, and the units vibemachine-master.service / vibemachine-node.service. Running a newer bundle's install.sh
 # upgrades in place (same options as the first install; the role is read from the existing settings) and restarts
-# the units. The bundle carries its own Node.js 22, so nothing else is installed.
+# the units. The bundle carries its own Node.js 22, so nothing else is installed. --memory-max caps each unit (systemd
+# MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a node; kept on upgrades).
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -26,6 +28,7 @@ master_url=""
 join_token=""
 ca_sha=""
 node_name=""
+memory_max=""
 start=1
 uninstall=0
 purge=0
@@ -49,6 +52,7 @@ while [ $# -gt 0 ]; do
     --token) need "$@"; join_token="$2"; shift 2 ;;
     --ca-sha256) need "$@"; ca_sha="$2"; shift 2 ;;
     --name) need "$@"; node_name="$2"; shift 2 ;;
+    --memory-max) need "$@"; memory_max="$2"; shift 2 ;;
     --no-start) start=0; shift ;;
     --prefix) need "$@"; prefix="$2"; shift 2 ;;
     --data) need "$@"; data="$2"; shift 2 ;;
@@ -59,7 +63,7 @@ while [ $# -gt 0 ]; do
     --purge) purge=1; shift ;;
     --keep-data) shift ;;
     -h | --help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '/^set -eu$/q;2,$p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "unknown option $1 (--help lists them)" ;;
@@ -70,6 +74,11 @@ systemd_up() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system 
 units="vibemachine-master vibemachine-node"
 
 if [ "$uninstall" = 1 ]; then
+  # A service user this install created goes with --purge (VM-670); a user that existed before is never removed.
+  created_user=""
+  if [ -f "$etc/install.conf" ] && [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ]; then
+    created_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+  fi
   for u in $units; do
     if systemd_up && [ -f "$unitdir/$u.service" ]; then
       systemctl disable --now "$u.service" >/dev/null 2>&1 || true
@@ -85,6 +94,13 @@ if [ "$uninstall" = 1 ]; then
   rm -f "$etc/install.conf"
   if [ "$purge" = 1 ]; then
     rm -rf "$data" "$etc"
+    if [ -n "$created_user" ] && [ "$created_user" != root ] && id "$created_user" >/dev/null 2>&1; then
+      if command -v userdel >/dev/null 2>&1 && userdel "$created_user"; then
+        echo "removed system user $created_user"
+      else
+        echo "warning: could not remove the system user $created_user (userdel $created_user)" >&2
+      fi
+    fi
     echo "VibeMachine removed with its data and settings."
   else
     echo "VibeMachine removed; data in $data and settings in $etc were kept (--purge removes them)."
@@ -106,6 +122,9 @@ esac
 [ "$bundle_arch" = "$arch" ] || die "this bundle is for linux/$bundle_arch, this machine is linux/$arch"
 "$here/node/bin/node" --version >/dev/null 2>&1 || die "the bundled Node.js does not run here (glibc too old?)"
 case "$port" in *[!0-9]* | '') die "--port must be a number" ;; esac
+if [ -n "$memory_max" ] && ! printf '%s' "$memory_max" | grep -Eqx '[0-9]+[KMGT]?|[0-9]+%|infinity'; then
+  die "--memory-max takes a systemd size (1536M, 2G, 50%) or infinity"
+fi
 if [ "$(id -u)" != 0 ]; then
   for d in "$prefix" "$data" "$etc" "$bin"; do
     p="$d"
@@ -133,9 +152,15 @@ fi
 # ── Service user ────────────────────────────────────────────────────────────
 # An upgrade keeps the user of this install unless --user says otherwise: its install.conf, else the unit of its own
 # role (another role's unit in the same unit dir must not decide it: a node install flipped to root, VM-20).
-if [ -z "$user" ] && [ -f "$etc/install.conf" ]; then
-  user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+prev_user=""
+prev_created=0
+if [ -f "$etc/install.conf" ]; then
+  prev_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
+  [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ] && prev_created=1
+  # An upgrade keeps an explicit --memory-max of an earlier install (VM-672).
+  if [ -z "$memory_max" ]; then memory_max="$(sed -n 's/^VIBEM_INSTALL_MEMORY_MAX=//p' "$etc/install.conf" | head -n1)"; fi
 fi
+if [ -z "$user" ]; then user="$prev_user"; fi
 if [ -z "$user" ]; then
   case "$role" in node) own=vibemachine-node ;; *) own=vibemachine-master ;; esac
   if [ -f "$unitdir/$own.service" ]; then user="$(sed -n 's/^User=//p' "$unitdir/$own.service" | head -n1)"; fi
@@ -145,7 +170,12 @@ if [ "$user" != root ] && ! id "$user" >/dev/null 2>&1; then
   command -v useradd >/dev/null 2>&1 || die "no useradd to create the user $user; create it first"
   useradd --system --home-dir "$data" --no-create-home --shell /usr/sbin/nologin "$user"
   echo "created system user $user"
+  user_created=1
 fi
+# Whether install.sh created the user (kept across upgrades of the same user): --uninstall --purge removes only such a
+# user (VM-670).
+user_created="${user_created:-0}"
+if [ "$user_created" = 0 ] && [ "$prev_created" = 1 ] && [ "$user" = "$prev_user" ]; then user_created=1; fi
 group="$(id -gn "$user")"
 
 # ── App ─────────────────────────────────────────────────────────────────────
@@ -247,6 +277,8 @@ VIBEM_INSTALL_BIN=$bin
 VIBEM_INSTALL_UNITDIR=$unitdir
 VIBEM_INSTALL_ROLE=$role
 VIBEM_INSTALL_USER=$user
+VIBEM_INSTALL_USER_CREATED=$user_created
+VIBEM_INSTALL_MEMORY_MAX=$memory_max
 VIBEM_INSTALL_ARCH=$arch
 VIBEM_INSTALL_VERSION=$version
 EOF
@@ -284,8 +316,12 @@ if [ "$node_role" = 1 ] && [ ! -f "$data/node/node.json" ]; then
 fi
 
 # ── systemd units ───────────────────────────────────────────────────────────
+# Memory cap of the service itself (VM-672): runs are not in it (Docker containers and host-runtime units have cgroups
+# of their own), and Node sizes its heap from it. Defaults: the master (with its in-process node) 1G, a node 512M (its
+# compose limit); --memory-max overrides (kept across upgrades), infinity lifts it.
 unit() {
-  # unit <name> <description> <env file> <entry>
+  # unit <name> <description> <env file> <entry> <default memory max>
+  mem="${memory_max:-$5}"
   mkdir -p "$unitdir"
   cat >"$unitdir/$1.service" <<EOF
 # VibeMachine native install (task VM-582); regenerated by install.sh.
@@ -305,6 +341,7 @@ RestartSec=5
 # Room to close workspace terminals (commit + push) on stop (task 498).
 TimeoutStopSec=45
 KillMode=mixed
+MemoryMax=$mem
 
 [Install]
 WantedBy=multi-user.target
@@ -312,11 +349,11 @@ EOF
 }
 installed=""
 if [ "$master_role" = 1 ]; then
-  unit vibemachine-master "VibeMachine master ($role)" "$etc/vibemachine.env" "$app/master/dist/main.js"
+  unit vibemachine-master "VibeMachine master ($role)" "$etc/vibemachine.env" "$app/master/dist/main.js" 1G
   installed="vibemachine-master"
 fi
 if [ "$node_role" = 1 ]; then
-  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run"
+  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run" 512M
   installed="$installed vibemachine-node"
 fi
 
