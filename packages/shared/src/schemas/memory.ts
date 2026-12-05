@@ -81,7 +81,8 @@ export type MemoryPatch = z.input<typeof MemoryPatch>;
 
 /** `GET /projects/:id/memory` */
 export const MemoryListQuery = listQuery(
-  { kind: 'enum', title: 'string', tags: 'array', task_ids: 'array', source: 'enum', created_at: 'time' },
+  // `id` (VM-697): one entry by id, superseded or not, however old (memory links, `?entry=`), without a 404.
+  { id: 'string', kind: 'enum', title: 'string', tags: 'array', task_ids: 'array', source: 'enum', created_at: 'time' },
   {
     kind: MemoryKind.optional(),
     tag: z.string().optional(),
