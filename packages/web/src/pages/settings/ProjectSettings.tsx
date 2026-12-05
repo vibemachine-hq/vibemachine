@@ -24,6 +24,7 @@ import { DeleteProjectCard } from './DeleteProject.js';
 import { FullAccessCard } from './FullAccessCard.js';
 import { TestMachinesCard } from './TestMachinesCard.js';
 import { MemoryStatsCard } from './MemoryStatsCard.js';
+import { ConfigSyncFact, ConfigSyncPanel, useConfigSync } from './ConfigSyncPanel.js';
 import { SaveAsTemplateCard } from '../templates/Templates.js';
 import { ExportProjectCard } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
@@ -192,6 +193,8 @@ function General({
     (r) => r.source === 'project' && !MATRIX_PREFIXES.some((p) => r.path === p || r.path.startsWith(`${p}.`)),
   );
   const base = `/projects/${encodeURIComponent(project.slug)}/settings`;
+  const sync = useConfigSync(project.id, doc?.version).data;
+  const pendingSync = editing.pending.get('config_sync.enabled');
   return (
     <div className="flex flex-col gap-3">
       <Card>
@@ -207,6 +210,11 @@ function General({
           <Fact label="Created">{ago(project.created_at)}</Fact>
           {project.description ? <Fact label="Description">{project.description}</Fact> : null}
           {doc?.updated_at ? <Fact label="Config changed">{ago(doc.updated_at)}</Fact> : null}
+          {sync?.enabled ? (
+            <Fact label="Config as code">
+              <ConfigSyncFact status={sync} href={`${base}?setting=config_sync.enabled`} />
+            </Fact>
+          ) : null}
           <Fact label="Overridden here">
             {overrides.length === 0 ? (
               <span className="text-tx3">nothing — this project uses the platform settings</span>
@@ -239,6 +247,16 @@ function General({
           sectionHref={(s) => `${base}?section=${s}`}
           dangerHref={`${base}?section=danger`}
           inheritHref={(path) => `/settings?setting=${encodeURIComponent(path)}`}
+          hints={{
+            'config_sync.enabled': (
+              <ConfigSyncPanel
+                project={project}
+                version={doc.version}
+                configKey={projectConfigKey(project.id)}
+                pendingEnabled={pendingSync ? configValue(rows, editing, 'config_sync.enabled') === true : undefined}
+              />
+            ),
+          }}
         />
       ) : null}
     </div>

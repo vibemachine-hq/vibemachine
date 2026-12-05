@@ -3167,6 +3167,9 @@ settings wait for an inbox item the **owner** answers (a controller's answer app
 raises an item and blocks both directions until it is fixed or overwritten. Secrets: a secret setting in the file must
 be a secret name (a value is refused), other fields use `{{secret:NAME}}`; a rendered file in which the vault's redactor
 finds a registered secret value is never committed (status `error`).
+UI (task VM-780): under the `config_sync.enabled` switch (Project › Settings › General, Advanced) a status panel
+shows the state with the problem text, a link to the open inbox item, the file with repo@branch, the last sync and
+**Sync now** (`POST`); the Project facts card shows the state while the sync is on.
 
 ### 17.26 Run network policy
 Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs (package registries, git provider,
