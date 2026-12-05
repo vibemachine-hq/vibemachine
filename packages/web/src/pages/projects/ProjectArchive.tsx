@@ -1,0 +1,303 @@
+/**
+ * Project export and import in the web UI (task VM-773; API and CLI: VM-23, SPEC §17.16). Project settings › General
+ * gets an Export card (artifact manifest and finished runs with transcripts as options; downloads
+ * `<slug>.vibem-project.json`); the Projects page's New menu opens Import: pick an archive (plain JSON or the CLI's
+ * gzip-compressed `.json.gz`), optionally rename it or set its key prefix, check it (a dry run lists the repos, what is
+ * missing on this master and what is adapted), then import and open the new project.
+ */
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { Project, ProjectArchive, ProjectImportResult } from '@vibem/shared';
+import { useState, type ChangeEvent } from 'react';
+import { useNavigate } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { PROJECTS_KEY } from '../../ui/projects.js';
+import { Button, Dialog, INPUT } from '../controls.js';
+
+const LABEL = 'flex flex-col gap-1 text-[12px] text-tx2';
+/** The master's body limit of `POST /projects/import`. */
+export const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
+
+/** `tasks 12 · milestones 2 · …` (non-zero counts in the archive's order). */
+export function countsText(counts: Record<string, number>): string {
+  const parts = Object.entries(counts)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${k.replace(/_/g, ' ')} ${n}`);
+  return parts.join(' · ') || 'nothing but the project';
+}
+
+/** File name of a download: `<slug>.vibem-project.json`. */
+export const exportFileName = (slug: string) => `${slug}.vibem-project.json`;
+
+/** An archive file's bytes → the archive: gzip (the CLI's default `.json.gz`) is unpacked in the browser. */
+export async function readArchiveFile(bytes: Uint8Array): Promise<ProjectArchive> {
+  let text: string;
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
+    text = await new Response(stream).text();
+  } else text = new TextDecoder().decode(bytes);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Not a project archive: neither JSON nor gzip-compressed JSON.');
+  }
+  const a = parsed as Partial<ProjectArchive> | null;
+  if (!a || a.format !== 'vibem-project-archive') {
+    throw new Error('Not a project archive: the file has no "format": "vibem-project-archive".');
+  }
+  return a as ProjectArchive;
+}
+
+function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Project settings › General: Export (task VM-773). */
+export function ExportProjectCard({ project }: { project: Project }) {
+  const [artifacts, setArtifacts] = useState(false);
+  const [transcripts, setTranscripts] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const run = useMutation({
+    mutationFn: async () => {
+      const archive = (await api.ops.exportProject({
+        params: { id: project.id },
+        query: { ...(artifacts ? { artifacts: true } : {}), ...(transcripts ? { transcripts: true } : {}) } as never,
+      })) as ProjectArchive;
+      const text = JSON.stringify(archive);
+      download(exportFileName(project.slug), text);
+      return { archive, size: text.length };
+    },
+    onSuccess: ({ archive, size }) =>
+      setDone(
+        `Downloaded ${exportFileName(project.slug)} (${(size / 1024 / 1024).toFixed(1)} MB): ${countsText(
+          (archive.counts ?? {}) as Record<string, number>,
+        )}.`,
+      ),
+  });
+  return (
+    <Card>
+      <CardHeader title="Export" />
+      <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
+        <p className="text-tx2">
+          The whole project as one file — tasks, milestones, memory, prompts with their versions, config, skills, MCP
+          servers, automations, environments and history — to import on another master (Projects › New › Import an
+          archive). Secret values are never exported, only their names.
+        </p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={artifacts} onChange={(e) => setArtifacts(e.target.checked)} />
+            Artifact list (metadata only)
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={transcripts} onChange={(e) => setTranscripts(e.target.checked)} />
+            Finished runs with transcripts
+          </label>
+          <span className="ml-auto">
+            <Button disabled={run.isPending} onClick={() => run.mutate()}>
+              {run.isPending ? 'Exporting…' : 'Export project'}
+            </Button>
+          </span>
+        </div>
+        {run.error ? (
+          <p className="text-red" role="alert">
+            {errorMessage(run.error)}
+          </p>
+        ) : done ? (
+          <p className="text-tx3" role="status">
+            {done}
+          </p>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+const REPO_ACTION: Record<ProjectImportResult['repos'][number]['action'], string> = {
+  provisioned: 'new empty repo on this master’s git provider',
+  kept: 'linked to its remote as before',
+  remote: 'linked to the given remote',
+};
+
+/** What a dry run (or the import) reported: repos, missing secrets and references, notes. */
+export function ImportPlan({ result }: { result: ProjectImportResult }) {
+  const missing = [
+    ...result.missing_secrets.map((s) => `secret ${s}`),
+    ...result.missing_refs.mcp_servers.map((s) => `MCP server ${s}`),
+    ...result.missing_refs.skills.map((s) => `skill ${s}`),
+  ];
+  return (
+    <div className="flex flex-col gap-2 text-[13px]" data-testid="import-plan">
+      <p>
+        <span className="text-tx3">Brings </span>
+        {countsText(result.counts)}
+      </p>
+      {result.repos.length ? (
+        <ul className="flex flex-col gap-1">
+          {result.repos.map((r) => (
+            <li key={r.name} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <span className="font-mono">{r.name}</span>
+              <Pill tone="tx3">{r.role}</Pill>
+              <span className="text-tx2">{REPO_ACTION[r.action]}</span>
+              {r.remote ? (
+                <span className="min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] text-tx3">{r.remote}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {missing.length ? (
+        <p className="text-yellow">Missing on this master (add them before runs need them): {missing.join(', ')}.</p>
+      ) : null}
+      {result.notes.length ? (
+        <ul className="list-disc pl-5 text-[12px] text-tx2">
+          {result.notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** Projects › New › Import an archive (task VM-773). */
+export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [file, setFile] = useState<{ name: string; archive: ProjectArchive } | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [prefix, setPrefix] = useState('');
+  const [plan, setPlan] = useState<ProjectImportResult | null>(null);
+  const body = (dry: boolean) => ({
+    archive: file!.archive,
+    ...(name.trim() ? { name: name.trim() } : {}),
+    ...(prefix.trim() ? { key_prefix: prefix.trim().toUpperCase() } : {}),
+    ...(dry ? { dry_run: true } : {}),
+  });
+  const check = useMutation({
+    mutationFn: () => api.ops.importProject({ body: body(true) as never }) as Promise<ProjectImportResult>,
+    onSuccess: setPlan,
+  });
+  const run = useMutation({
+    mutationFn: () => api.ops.importProject({ body: body(false) as never }) as Promise<ProjectImportResult>,
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
+      onClose();
+      if (r.project) void navigate(`/projects/${r.project.slug}/board`);
+    },
+  });
+  const pick = async (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    setFile(null);
+    setPlan(null);
+    setFileError(null);
+    check.reset();
+    run.reset();
+    if (!f) return;
+    if (f.size > IMPORT_MAX_BYTES * 4) {
+      setFileError('The file is too large for an import.');
+      return;
+    }
+    try {
+      const archive = await readArchiveFile(new Uint8Array(await f.arrayBuffer()));
+      setFile({ name: f.name, archive });
+      setName(archive.project && typeof archive.project.name === 'string' ? archive.project.name : '');
+    } catch (err) {
+      setFileError((err as Error).message);
+    }
+  };
+  const busy = check.isPending || run.isPending;
+  const error = check.error ?? run.error;
+  const source = file?.archive.source;
+  return (
+    <Dialog
+      title="Import a project"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          {plan ? (
+            <Button kind="primary" disabled={busy} onClick={() => run.mutate()}>
+              {run.isPending ? 'Importing…' : 'Import project'}
+            </Button>
+          ) : (
+            <Button kind="primary" disabled={!file || busy} onClick={() => check.mutate()}>
+              {check.isPending ? 'Checking…' : 'Check archive'}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p className="text-[13px] text-tx2">
+          A project archive from Project settings › Export or <code className="font-mono">vibem project export</code> (
+          <span className="font-mono">.json</span> or <span className="font-mono">.json.gz</span>). It becomes a new
+          project here; nothing is overwritten.
+        </p>
+        <label className={LABEL}>
+          Archive
+          <input
+            type="file"
+            accept=".json,.gz,application/json,application/gzip"
+            className="text-[13px] text-tx file:mr-3 file:rounded-md file:border file:border-bd file:bg-s2 file:px-3 file:py-1.5 file:text-[13px] file:text-tx"
+            onChange={(e) => void pick(e)}
+          />
+        </label>
+        {fileError ? (
+          <p className="-mt-1 text-[12px] text-red" role="alert">
+            {fileError}
+          </p>
+        ) : null}
+        {file && source ? (
+          <p className="text-[12px] text-tx3">
+            <span className="font-mono text-tx2">{source.slug}</span> ({source.key_prefix}) exported{' '}
+            {new Date(file.archive.exported_at).toLocaleString()} from VibeMachine {source.version}
+          </p>
+        ) : null}
+        {file ? (
+          <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-3 max-md:grid-cols-1">
+            <label className={LABEL}>
+              Name
+              <input
+                className={INPUT}
+                value={name}
+                maxLength={100}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setPlan(null);
+                }}
+              />
+            </label>
+            <label className={LABEL}>
+              Key prefix
+              <input
+                className={`${INPUT} font-mono uppercase`}
+                value={prefix}
+                maxLength={10}
+                placeholder={source?.key_prefix ?? 'auto'}
+                onChange={(e) => {
+                  setPrefix(e.target.value);
+                  setPlan(null);
+                }}
+              />
+            </label>
+          </div>
+        ) : null}
+        {plan ? <ImportPlan result={plan} /> : null}
+        {error ? (
+          <p className="text-[13px] text-red" role="alert">
+            {errorMessage(error)}
+          </p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}

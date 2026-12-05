@@ -20,6 +20,7 @@ import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
 import { DEFAULT_TEMPLATE_NAME, TemplatePicker } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
+import { ImportProjectDialog } from './projects/ProjectArchive.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
@@ -110,7 +111,7 @@ export function ProjectsPage() {
     : 'all';
   const sortParam = params.get('sort') ?? 'priority';
   const sort: ProjectSort = sortParam in PROJECT_SORTS ? (sortParam as ProjectSort) : 'priority';
-  const [creating, setCreating] = useState<'product' | 'workshop' | null>(() =>
+  const [creating, setCreating] = useState<NewKind | null>(() =>
     params.get('new') === '1' ? 'product' : params.get('new') === 'workshop' ? 'workshop' : null,
   );
   // `?new=1` (command palette "New project…", task 385) opens the dialog once; drop the flag from the URL.
@@ -209,12 +210,18 @@ export function ProjectsPage() {
       )}
       {creating === 'product' && <NewProjectDialog onClose={() => setCreating(null)} />}
       {creating === 'workshop' && <NewWorkshopDialog onClose={() => setCreating(null)} />}
+      {creating === 'import' && <ImportProjectDialog onClose={() => setCreating(null)} />}
     </div>
   );
 }
 
-/** "+ New ▾" (task 331, DESIGN `NewWorkshop`): Product or Workshop; importing a folder is a CLI command. */
-function NewMenu({ onPick }: { onPick: (kind: 'product' | 'workshop') => void }) {
+type NewKind = 'product' | 'workshop' | 'import';
+
+/**
+ * "+ New ▾" (task 331, DESIGN `NewWorkshop`): Product or Workshop, or a project archive from another master (VM-773);
+ * importing a folder is a CLI command.
+ */
+function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -228,7 +235,7 @@ function NewMenu({ onPick }: { onPick: (kind: 'product' | 'workshop') => void })
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
-  const item = (kind: 'product' | 'workshop', title: string, hint: string) => (
+  const item = (kind: NewKind, title: string, hint: string) => (
     <button
       type="button"
       role="menuitem"
@@ -257,6 +264,7 @@ function NewMenu({ onPick }: { onPick: (kind: 'product' | 'workshop') => void })
         <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
           {item('product', 'Product', 'repos, backlog, autonomous loop')}
           {item('workshop', 'Workshop', 'chat-first, ad-hoc or rare work')}
+          {item('import', 'Import an archive', 'a project exported from a master')}
           <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">
             Import a folder as a workshop:{' '}
             <code className="font-mono text-tx2">vibem project import-folder &lt;folder&gt;</code>

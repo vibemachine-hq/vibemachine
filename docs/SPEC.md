@@ -3042,6 +3042,10 @@ one when free); one id map rewrites every reference. Repos the source's provider
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
 repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
 blocked, inbox items, events, deployments and usage stay on the source, and an active project arrives paused.
+Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
+transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
+or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos
+with what happens to each, missing secrets/MCP servers/skills, notes) and then imports and opens the new project's board.
 
 ### 17.17 Context providers
 Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:

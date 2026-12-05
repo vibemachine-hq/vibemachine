@@ -1,0 +1,75 @@
+// Project export/import in the web UI (task VM-773).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Project, ProjectImportResult } from '@vibem/shared';
+import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { ExportProjectCard, ImportPlan, countsText, exportFileName, readArchiveFile } from './ProjectArchive.js';
+
+const render = (node: ReactNode) =>
+  renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{node}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+const archive = {
+  format: 'vibem-project-archive',
+  format_version: 1,
+  exported_at: '2026-12-05T10:00:00.000Z',
+  source: { version: '0.4.0', migration: null, project_id: 'p1', slug: 'shop', key_prefix: 'SHO', git_provider: null },
+  options: { artifacts: false, transcripts: false },
+  project: { name: 'Shop' },
+  entities: {},
+  secrets: [],
+  refs: { mcp_servers: [], skills: [] },
+  counts: { tasks: 12, milestones: 2, runs: 0 },
+};
+
+describe('project archive in the web UI (VM-773)', () => {
+  it('names the download after the slug and lists the non-zero counts', () => {
+    expect(exportFileName('shop')).toBe('shop.vibem-project.json');
+    expect(countsText({ tasks: 12, milestones: 2, runs: 0, memory_entries: 3 })).toBe(
+      'tasks 12 · milestones 2 · memory entries 3',
+    );
+    expect(countsText({})).toBe('nothing but the project');
+  });
+
+  it('reads a plain JSON archive and the CLI gzip one; refuses other files', async () => {
+    const json = new TextEncoder().encode(JSON.stringify(archive));
+    expect((await readArchiveFile(json)).source.slug).toBe('shop');
+    expect((await readArchiveFile(new Uint8Array(gzipSync(json)))).counts.tasks).toBe(12);
+    await expect(readArchiveFile(new TextEncoder().encode('hello'))).rejects.toThrow(/neither JSON/);
+    await expect(readArchiveFile(new TextEncoder().encode('{"format":"other"}'))).rejects.toThrow(/no "format"/);
+  });
+
+  it('the plan shows repos with their action, what is missing here and the notes', () => {
+    const result: ProjectImportResult = {
+      dry_run: true,
+      project: null,
+      counts: { tasks: 12 },
+      repos: [
+        { name: 'main', role: 'primary', action: 'provisioned', remote: null },
+        { name: 'docs', role: 'docs', action: 'kept', remote: 'https://gitea.example.com/a/docs.git' },
+      ],
+      missing_secrets: ['NPM_TOKEN'],
+      missing_refs: { mcp_servers: ['search'], skills: [] },
+      notes: ['2 in-progress tasks reset to ready'],
+    };
+    const html = render(<ImportPlan result={result} />);
+    expect(html).toContain('tasks 12');
+    expect(html).toContain('new empty repo on this master’s git provider');
+    expect(html).toContain('https://gitea.example.com/a/docs.git');
+    expect(html).toContain('secret NPM_TOKEN, MCP server search');
+    expect(html).toContain('2 in-progress tasks reset to ready');
+  });
+
+  it('the export card offers artifacts and transcripts', () => {
+    const html = render(<ExportProjectCard project={{ id: 'p1', slug: 'shop', name: 'Shop' } as Project} />);
+    expect(html).toContain('Artifact list (metadata only)');
+    expect(html).toContain('Finished runs with transcripts');
+    expect(html).toContain('Export project');
+  });
+});

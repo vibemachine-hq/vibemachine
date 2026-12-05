@@ -25,6 +25,7 @@ import { FullAccessCard } from './FullAccessCard.js';
 import { TestMachinesCard } from './TestMachinesCard.js';
 import { MemoryStatsCard } from './MemoryStatsCard.js';
 import { SaveAsTemplateCard } from '../templates/Templates.js';
+import { ExportProjectCard } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -228,6 +229,7 @@ function General({
       </Card>
       <MemoryStatsCard project={project} doc={doc} />
       <SaveAsTemplateCard project={project} />
+      <ExportProjectCard project={project} />
       {doc ? (
         <SettingsGroups
           rows={rows}
