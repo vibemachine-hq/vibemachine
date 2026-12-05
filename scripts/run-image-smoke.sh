@@ -3,8 +3,9 @@
 # (vibem-test-run-image): non-root user, every pinned tool answers, Playwright drives Chromium.
 # No provider CLI, Playwright, browser or MCP server is in the image (decision 45, tasks 259/288/257/291): the
 # check fails when one is found. Playwright (+ its Chromium) is installed the way a node does it (npm + the
-# post-install step of TOOL_CATALOG in packages/node/src/tools.ts, in a throwaway container of the image) into a temp
-# node `tools/` dir, mounted read-only at /vibem/tools like in a session. The MCP servers a node installs are covered
+# post-install step of TOOL_CATALOG in packages/node/src/tools.ts, in a throwaway container of the image) into a
+# throwaway volume `vibem-test-run-image-tools-<pid>` (a named volume, not a host dir: works inside runs too, VM-61),
+# mounted read-only at /vibem/tools like the node `tools/` dir in a session. The MCP servers a node installs are covered
 # by packages/node/test/mcp-check.it.test.ts (real install, then a check with --network none).
 #   scripts/run-image-smoke.sh            build + check
 #   scripts/run-image-smoke.sh --no-build check an existing vibemachine-run:dev
@@ -24,11 +25,10 @@ if [[ "${1:-}" != "--no-build" ]]; then
   docker build -f images/vibemachine-run/Dockerfile -t "$image" -t vibemachine-run:latest .
 fi
 
-tools=$(mktemp -d /var/tmp/vibem-run-image-tools.XXXXXX)
-chmod 755 "$tools" # the image user (uid 1000) reads it; nodes run sessions as their own uid
+tools="vibem-test-run-image-tools-$$"
 cleanup() {
   docker rm -f "$name" "$name-install" >/dev/null 2>&1 || true
-  rm -rf "$tools"
+  docker volume rm -f "$tools" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 docker rm -f "$name" "$name-install" >/dev/null 2>&1 || true
@@ -36,7 +36,11 @@ docker rm -f "$name" "$name-install" >/dev/null 2>&1 || true
 # Playwright as on first use (task 288), at the version of the image's Chromium deps.
 pw_version=$(docker image inspect "$image" --format '{{index .Config.Labels "io.vibemachine.versions"}}' |
   tr ' ' '\n' | sed -n 's/^chromium-deps=playwright-//p')
-mkdir -p "$tools/playwright/$pw_version"
+tool_dir="/vibem/tools/playwright/$pw_version"
+docker volume create "$tools" >/dev/null
+# Owned by the installing uid, readable for all (nodes run sessions as their own uid).
+docker run --rm --name "$name-install" --memory 64m --user 0 -v "$tools:/vibem/tools" "$image" \
+  sh -euc "mkdir -p '$tool_dir' && chown -R '$(id -u):$(id -g)' /vibem/tools && chmod 755 /vibem/tools"
 # Same as TOOL_CATALOG.playwright.postInstall (packages/node/src/tools.ts).
 post='set -eu
 export PLAYWRIGHT_BROWSERS_PATH="$TOOL_DIR/browsers"
@@ -45,15 +49,16 @@ chrome=$(find "$TOOL_DIR/browsers" -path "*chrome-linux*/chrome" -type f | head 
 test -x "$chrome" || { echo "no chrome executable under $TOOL_DIR/browsers" >&2; exit 1; }
 ln -sfn "../${chrome#"$TOOL_DIR"/}" "$TOOL_DIR/bin/chromium"
 "$TOOL_DIR/bin/chromium" --version'
-install_tool() { # <name> <pkg@version> <dir> [post-install]
+install_tool() { # <name> <pkg@version> <dir under /vibem/tools> [post-install]
   docker run --rm --name "$name-install" --memory 1g --memory-swap 1g --pids-limit 512 --user "$(id -u):$(id -g)" \
-    -e HOME=/tmp -e npm_config_update_notifier=false -e TOOL_DIR="$3" -e TOOL_PKG="$2" -v "$3:$3" -w /tmp \
+    -e HOME=/tmp -e npm_config_update_notifier=false -e TOOL_DIR="$3" -e TOOL_PKG="$2" -v "$tools:/vibem/tools" -w /tmp \
     "$image" sh -euc "npm install -g --prefix \"\$TOOL_DIR\" --no-audit --no-fund \"\$TOOL_PKG\" >/dev/null
 ${4:-true}" | tail -n 3
 }
-install_tool playwright "playwright@$pw_version" "$tools/playwright/$pw_version" "$post"
-printf '%-22s %s MiB\n' "node tools" "$(du -sm "$tools" | cut -f1)"
-session_path="/vibem/tools/playwright/$pw_version/bin"
+install_tool playwright "playwright@$pw_version" "$tool_dir" "$post"
+printf '%-22s %s MiB\n' "node tools" \
+  "$(docker run --rm --memory 64m -v "$tools:/vibem/tools:ro" "$image" du -sm /vibem/tools | cut -f1)"
+session_path="$tool_dir/bin"
 
 # The checks run as one script inside the container; --network none proves that runs never download the
 # preinstalled tools. First without node tools (nothing browser-related may be there), then with them on PATH.
