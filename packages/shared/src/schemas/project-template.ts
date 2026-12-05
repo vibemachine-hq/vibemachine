@@ -125,11 +125,4 @@ export const ProjectTemplateSave = named(
 );
 export type ProjectTemplateSave = z.input<typeof ProjectTemplateSave>;
 
-/** Workspace files a saved template takes from the workspace repo when the caller sends none. */
-export const TEMPLATE_WORKSPACE_FILES = [
-  '.vibemachine/rules.md',
-  '.vibemachine/Dockerfile',
-  '.vibemachine/setup.sh',
-  '.vibemachine/README.md',
-  '.gitignore',
-] as const;
+export { TEMPLATE_WORKSPACE_FILES } from './template-files.js';

@@ -1,6 +1,7 @@
 // Project templates (SPEC §17.14, API.md "Projects"; task VM-777): `vibem template ls|show|save|rm`; projects are
 // created from one with `vibem project new <name> --template <t>`.
-import { TEMPLATE_WORKSPACE_FILES, type ProjectTemplate, type TemplateFile } from '@vibem/shared';
+import type { ProjectTemplate, TemplateFile } from '@vibem/shared';
+import { TEMPLATE_WORKSPACE_FILES } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 
 export function templateSummary(t: ProjectTemplate): string {

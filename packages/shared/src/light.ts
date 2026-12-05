@@ -10,6 +10,7 @@ export * from './build-ident.js';
 export * from './native-bundles.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
+export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';
 export { formatTaskNext } from './format/next.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
 export { hideMarkers } from './format/markers.js';
