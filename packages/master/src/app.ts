@@ -165,6 +165,9 @@ import { renameInConfig, swapSecretSettings } from './config/rename-refs.js';
 import type { ConfigRef } from './config/refs.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
+import { registerProjectArchiveRoutes } from './api/project-archive.js';
+import { ProjectExporter } from './projects/export.js';
+import { ProjectImporter } from './projects/import.js';
 import { WorkshopSleep } from './projects/workshop.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
@@ -2455,6 +2458,27 @@ export async function buildApp({
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService)
         registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets);
+      if (db && projectService) {
+        // Project export / import (SPEC §17.16, task VM-23).
+        registerProjectArchiveRoutes(
+          api,
+          { repos: db.repos },
+          new ProjectExporter({
+            db,
+            transcripts: transcriptStore,
+            ...(secretVault ? { redactor: secretVault.redactor } : {}),
+            ...(bus ? { events: bus } : {}),
+          }),
+          new ProjectImporter({
+            db,
+            projects: projectService,
+            transcripts: transcriptStore,
+            newId,
+            ...(secretVault ? { secrets: secretVault } : {}),
+            ...(bus ? { events: bus } : {}),
+          }),
+        );
+      }
       if (db) {
         const repoService = new RepoService({
           db,

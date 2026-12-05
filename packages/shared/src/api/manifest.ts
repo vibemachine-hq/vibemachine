@@ -37,6 +37,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   deleteProject: { operationId: 'deleteProject', method: 'DELETE', path: '/projects/:id', body: true },
   restoreProject: { operationId: 'restoreProject', method: 'POST', path: '/projects/:id/restore', body: false },
   purgeProject: { operationId: 'purgeProject', method: 'POST', path: '/projects/:id/purge', body: false },
+  exportProject: { operationId: 'exportProject', method: 'GET', path: '/projects/:id/export', body: false },
+  importProject: { operationId: 'importProject', method: 'POST', path: '/projects/import', body: true },
   promoteProject: { operationId: 'promoteProject', method: 'POST', path: '/projects/:id/promote', body: false },
   completeProject: { operationId: 'completeProject', method: 'POST', path: '/projects/:id/done', body: false },
   getProjectConfig: { operationId: 'getProjectConfig', method: 'GET', path: '/projects/:id/config', body: false },

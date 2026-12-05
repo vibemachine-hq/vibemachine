@@ -25,6 +25,13 @@ import {
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
+import {
+  PROJECT_ARCHIVE_MAX_BYTES,
+  ProjectArchive,
+  ProjectExportQuery,
+  ProjectImport,
+  ProjectImportResult,
+} from '../schemas/project-archive.js';
 import { ProvisionTokenCreated } from '../schemas/token.js';
 import {
   TestMachine,
@@ -667,6 +674,29 @@ export const routes = defineRoutes({
     params: ProjectParams,
     response: JobAccepted,
     status: 202,
+  },
+  exportProject: {
+    method: 'GET',
+    path: '/projects/:id/export',
+    summary:
+      'Export a project as an archive (SPEC §17.16): JSON rows per entity type with versions, memory, prompts, config, MCP/skills, automations, environments; artifact manifest and transcripts optional; secret names only, never values',
+    tags: ['projects'],
+    scopes: [O],
+    params: ProjectParams,
+    query: ProjectExportQuery,
+    response: ProjectArchive,
+  },
+  importProject: {
+    method: 'POST',
+    path: '/projects/import',
+    summary:
+      "Import a project archive as a new project (SPEC §17.16): fresh ids, repos re-linked to this master's git provider; `dry_run` only reports the plan",
+    tags: ['projects'],
+    scopes: [O],
+    body: ProjectImport,
+    response: ProjectImportResult,
+    status: 201,
+    bodyLimit: PROJECT_ARCHIVE_MAX_BYTES,
   },
   promoteProject: {
     method: 'POST',

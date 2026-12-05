@@ -1,0 +1,458 @@
+/**
+ * Project import (SPEC §17.16, task VM-23): an archive from `ProjectExporter` becomes a new project on this master.
+ * Every id is new (the archive may come back to its own master); task keys follow the new key prefix with the same
+ * numbers. References between the archived rows (parents, dependencies, milestones, superseded memory, lanes, history)
+ * are rewritten through one id map: any string value equal to an archived id or task key becomes the new one.
+ *
+ * Repos are re-linked to this master's git provider: a repo the source's provider hosted for the project gets a new
+ * one here (empty; the workspace seeded from the template), an external remote stays linked, and `remotes` names a
+ * remote per repo (e.g. where the owner pushed the history). Live state does not travel: in-progress tasks go back to
+ * ready, waiting ones to blocked, an active project arrives paused.
+ */
+import { eq, getTableColumns } from 'drizzle-orm';
+import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import type {
+  Project,
+  ProjectArchive,
+  ProjectArchiveEntity,
+  ProjectImportResult,
+  RepoMirror,
+  TranscriptEntry,
+} from '@vibem/shared';
+import { formatTaskKey, type MasterDatabase } from '../db/index.js';
+import * as t from '../db/schema.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import type { TranscriptStore } from '../transcripts/store.js';
+import { searchRows } from '../transcripts/service.js';
+import type { ProjectService, SecretLookup } from './service.js';
+
+type Row = Record<string, unknown>;
+
+export interface ProjectImportInput {
+  archive: ProjectArchive;
+  name?: string | undefined;
+  key_prefix?: string | undefined;
+  git_provider?: string | undefined;
+  remotes?: Record<string, string> | undefined;
+  dry_run?: boolean | undefined;
+}
+
+export interface ProjectImporterOptions {
+  db: Pick<MasterDatabase, 'db' | 'repos' | 'transaction'>;
+  projects: Pick<ProjectService, 'create'>;
+  secrets?: SecretLookup;
+  transcripts?: TranscriptStore;
+  events?: EventBus;
+  newId: () => string;
+}
+
+/** Tables the archived entity arrays go into (artifacts are a manifest only: their content stays on the source). */
+const TABLES: Partial<Record<ProjectArchiveEntity, SQLiteTable>> = {
+  milestones: t.milestones,
+  tasks: t.tasks,
+  lanes: t.lanes,
+  memories: t.memories,
+  prompts: t.prompts,
+  prompt_versions: t.promptVersions,
+  skills: t.skills,
+  mcp_servers: t.mcpCatalog,
+  automations: t.automations,
+  environments: t.environments,
+  runbooks: t.runbooks,
+  schedules: t.schedules,
+  pause_points: t.pausePoints,
+  history: t.entityHistory,
+  runs: t.runs,
+};
+/** Entities whose rows get a new `id`. */
+const WITH_ID: readonly ProjectArchiveEntity[] = [
+  'milestones',
+  'tasks',
+  'lanes',
+  'memories',
+  'prompts',
+  'skills',
+  'automations',
+  'environments',
+  'runbooks',
+  'schedules',
+  'pause_points',
+  'runs',
+];
+
+interface PlannedRepo {
+  row: Row;
+  input: {
+    name: string;
+    role: 'workspace' | 'code' | 'reference';
+    remote?: string;
+    path?: string;
+    default_branch?: string;
+    readonly?: boolean;
+    push_allow?: string[];
+    push_deny?: string[];
+    agent_branch_pattern?: string;
+    merge_to?: string;
+    credential?: string | null;
+    mirrors?: RepoMirror[];
+  };
+  action: 'provisioned' | 'kept' | 'remote';
+}
+
+export class ProjectImporter {
+  constructor(private readonly opts: ProjectImporterOptions) {}
+
+  async import(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+    const { archive } = input;
+    const notes: string[] = [];
+    const source = archive.project;
+    const name = input.name ?? str(source.name);
+    if (!name) throw invalid('the archived project has no name');
+    const repos = this.planRepos(archive, input.remotes ?? {}, notes);
+    const { projects } = this.opts.db.repos;
+    const prefixFree = (p: string) => !projects.list().some((x) => x.key_prefix === p);
+    if (input.key_prefix && !prefixFree(input.key_prefix)) {
+      throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
+    }
+    const keyPrefix = input.key_prefix ?? (prefixFree(archive.source.key_prefix) ? archive.source.key_prefix : undefined);
+    if (!input.key_prefix && !keyPrefix) {
+      notes.push(`key prefix ${archive.source.key_prefix} is taken here: task keys get the new project's prefix`);
+    }
+    const mcpTaken = archive.entities.mcp_servers
+      .map((m) => str(m.name))
+      .filter((n): n is string => Boolean(n) && this.opts.db.repos.mcpCatalog.get(n as string) !== undefined);
+    for (const n of mcpTaken) notes.push(`MCP server ${n} exists on this master: the archived one is not imported`);
+    const counts = this.counts(archive, mcpTaken);
+    const missing = this.missing(archive);
+    const repoReport = repos.map((r) => ({
+      name: r.input.name,
+      role: r.input.role,
+      action: r.action,
+      remote: r.input.remote ?? null,
+    }));
+    checkRows(archive);
+    if (input.dry_run) {
+      return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes };
+    }
+
+    const kind = source.kind === 'workshop' ? 'workshop' : 'product';
+    const created = await this.opts.projects.create(
+      {
+        name,
+        description: str(source.description) ?? '',
+        kind,
+        ...(keyPrefix ? { key_prefix: keyPrefix } : {}),
+        ...(input.git_provider ? { git_provider: input.git_provider } : {}),
+        repos: repos.map((r) => r.input),
+      },
+      actor,
+      { trusted: true },
+    );
+    try {
+      this.opts.db.transaction(() => this.fill(created, archive, mcpTaken, notes));
+    } catch (err) {
+      // The rows are rolled back; the empty project goes too (repos it provisioned stay on the provider).
+      projects.delete(created.id);
+      throw invalid(`the archive could not be imported: ${(err as Error).message}`);
+    }
+    for (const r of repoReport) {
+      const row = this.opts.db.repos.repos.getByName(created.id, r.name);
+      r.remote = row?.remote || null;
+    }
+    const project = projects.get(created.id) ?? created;
+    this.opts.events?.publish({
+      type: 'project.imported',
+      project_id: project.id,
+      actor,
+      summary: `project ${project.name} imported from ${archive.source.slug} (VibeMachine ${archive.source.version})`,
+      data: { from: archive.source.slug, source_version: archive.source.version, counts },
+    });
+    return { dry_run: false, project, counts, repos: repoReport, ...missing, notes };
+  }
+
+  /** Re-links the archived repos (see the file comment). */
+  private planRepos(archive: ProjectArchive, remotes: Record<string, string>, notes: string[]): PlannedRepo[] {
+    const rows = archive.entities.repos;
+    for (const n of Object.keys(remotes)) {
+      if (!rows.some((r) => r.name === n)) throw invalid(`remotes: the archive has no repo ${n}`);
+    }
+    const secrets = this.opts.secrets;
+    const sourceHasProvider = archive.source.git_provider !== null && archive.source.git_provider !== 'none';
+    return rows.map((row) => {
+      const name = str(row.name);
+      const role = row.role;
+      if (!name || (role !== 'workspace' && role !== 'code' && role !== 'reference')) {
+        throw invalid('a repo row needs a name and a role (workspace, code or reference)');
+      }
+      const remote = str(row.remote) ?? '';
+      const override = remotes[name];
+      let action: PlannedRepo['action'];
+      if (override !== undefined) action = 'remote';
+      else if (role !== 'reference' && (!remote || (row.provider_access === true && sourceHasProvider))) {
+        action = 'provisioned';
+      } else action = 'kept';
+      const target = action === 'remote' ? override : action === 'kept' ? remote : undefined;
+      let credential = str(row.credential) ?? null;
+      if (credential && (!target || (secrets && !secrets.get(credential)))) {
+        notes.push(
+          target
+            ? `repo ${name}: credential ${credential} is not in this vault; add it, then set it on the repo`
+            : `repo ${name}: credential ${credential} dropped (the repo is provisioned here)`,
+        );
+        credential = null;
+      }
+      const mirrors = ((row.mirrors as RepoMirror[] | null) ?? []).filter((m) => {
+        if (!m.credential || !secrets || secrets.get(m.credential)) return true;
+        notes.push(`repo ${name}: mirror ${m.name} dropped (secret ${m.credential} is not in this vault)`);
+        return false;
+      });
+      const input: PlannedRepo['input'] = {
+        name,
+        role,
+        ...(target ? { remote: target } : {}),
+        ...(role !== 'workspace' && str(row.path) ? { path: str(row.path) as string } : {}),
+        ...optional(row, 'default_branch', 'agent_branch_pattern', 'merge_to'),
+        ...(typeof row.readonly === 'boolean' ? { readonly: row.readonly } : {}),
+        ...(Array.isArray(row.push_allow) ? { push_allow: row.push_allow as string[] } : {}),
+        ...(Array.isArray(row.push_deny) ? { push_deny: row.push_deny as string[] } : {}),
+        ...(credential ? { credential } : {}),
+        ...(mirrors.length ? { mirrors } : {}),
+      };
+      return { row, input, action };
+    });
+  }
+
+  /** Writes the archived rows into the created project (inside the caller's transaction). */
+  private fill(project: Project, archive: ProjectArchive, mcpTaken: string[], notes: string[]): void {
+    const { db } = this.opts.db;
+    const e = archive.entities;
+    const ids = new Map<string, string>();
+    ids.set(archive.source.project_id, project.id);
+    for (const r of e.repos) {
+      const row = this.opts.db.repos.repos.getByName(project.id, r.name as string);
+      if (row && typeof r.id === 'string') ids.set(r.id, row.id);
+    }
+    for (const entity of WITH_ID) {
+      for (const row of e[entity]) if (typeof row.id === 'string') ids.set(row.id, this.opts.newId());
+    }
+    // Task keys follow the new prefix with the archived numbers.
+    let maxSeq = 0;
+    for (const task of e.tasks) {
+      const seq = Number(task.seq);
+      maxSeq = Math.max(maxSeq, seq);
+      if (typeof task.key === 'string') ids.set(task.key, formatTaskKey(project.key_prefix, seq));
+    }
+    const newIds = new Set(ids.values());
+    const known = (v: unknown) => (typeof v === 'string' && newIds.has(v) ? v : null);
+    const map = <T>(v: T): T => remap(v, ids);
+
+    let reset = 0;
+    let unblocked = 0;
+    const rows: Partial<Record<ProjectArchiveEntity, Row[]>> = {
+      milestones: e.milestones.map((r) => ({ ...map(r), project_id: project.id })),
+      tasks: e.tasks.map((r) => {
+        const m = map(r);
+        let status = m.status;
+        let waiting = m.waiting_on;
+        if (status === 'in_progress') {
+          status = 'ready';
+          reset++;
+        } else if (status === 'waiting') {
+          status = 'blocked';
+          waiting = null;
+          unblocked++;
+        }
+        return {
+          ...m,
+          project_id: project.id,
+          status,
+          waiting_on: waiting,
+          milestone_id: known(m.milestone_id),
+          parent_id: known(m.parent_id),
+          for_task_id: known(m.for_task_id),
+          depends_on: ((m.depends_on as unknown[] | null) ?? []).filter((d) => known(d) !== null),
+        };
+      }),
+      lanes: e.lanes.map((r) => {
+        const m = map(r);
+        return { ...m, project_id: project.id, decision_id: known(m.decision_id) };
+      }),
+      memories: e.memories.map((r) => {
+        const m = map(r);
+        return { ...m, project_id: project.id, superseded_by: known(m.superseded_by) };
+      }),
+      prompts: e.prompts.map((r) => ({ ...map(r), scope: 'project', project_id: project.id })),
+      prompt_versions: e.prompt_versions.map((r) => map(r)),
+      skills: e.skills.map((r) => ({ ...map(r), project_id: project.id })),
+      mcp_servers: e.mcp_servers
+        .filter((r) => !mcpTaken.includes(r.name as string))
+        .map((r) => ({ ...map(r), scope: 'project', project_id: project.id })),
+      automations: e.automations.map((r) => ({ ...map(r), project_id: project.id })),
+      environments: e.environments.map((r) => ({ ...map(r), project_id: project.id })),
+      runbooks: e.runbooks.map((r) => {
+        const m = map(r);
+        const run = known(m.last_run_id);
+        return { ...m, project_id: project.id, last_run_id: run, last_run_at: run ? m.last_run_at : null };
+      }),
+      schedules: e.schedules.map((r) => ({ ...map(r), project_id: project.id })),
+      pause_points: e.pause_points.map((r) => ({ ...map(r), project_id: project.id })),
+      history: e.history.map((r) => ({ ...map(r), project_id: project.id, event_seq: null })),
+      runs: e.runs.map((r) => {
+        const { transcript, ...m } = map(r);
+        const entries = Array.isArray(transcript) ? (transcript as TranscriptEntry[]) : [];
+        return {
+          ...m,
+          project_id: project.id,
+          node_id: null,
+          account_id: null,
+          session_ref: null,
+          lane_id: known(m.lane_id),
+          status: m.status === 'idle' ? 'stopped' : m.status,
+          transcript_ref: entries.length && this.opts.transcripts ? this.opts.transcripts.ref(m.id as string) : null,
+          transcript: entries,
+        };
+      }),
+    };
+    if (reset) notes.push(`${reset} in-progress task(s) set back to ready (their runs stay on the source)`);
+    if (unblocked) notes.push(`${unblocked} waiting task(s) set to blocked (their inbox items stay on the source)`);
+
+    const insert = (entity: ProjectArchiveEntity, list: Row[]) => {
+      const table = TABLES[entity];
+      if (!table || list.length === 0) return;
+      const columns = Object.keys(getTableColumns(table));
+      for (const row of list) {
+        const values = Object.fromEntries(columns.filter((c) => c in row).map((c) => [c, row[c]]));
+        if (entity === 'history') delete values.seq;
+        db.insert(table).values(values).run();
+      }
+    };
+    // Tasks first without their links to each other (self references), then the links.
+    const taskRows = rows.tasks ?? [];
+    insert('milestones', rows.milestones ?? []);
+    insert(
+      'tasks',
+      taskRows.map((r) => ({ ...r, parent_id: null, for_task_id: null })),
+    );
+    for (const r of taskRows) {
+      if (r.parent_id || r.for_task_id) {
+        db.update(t.tasks)
+          .set({ parent_id: r.parent_id as string | null, for_task_id: r.for_task_id as string | null })
+          .where(eq(t.tasks.id, r.id as string))
+          .run();
+      }
+    }
+    insert('runs', rows.runs ?? []);
+    const memoryRows = rows.memories ?? [];
+    insert(
+      'memories',
+      memoryRows.map((r) => ({ ...r, superseded_by: null })),
+    );
+    for (const r of memoryRows) {
+      if (r.superseded_by) {
+        db.update(t.memories)
+          .set({ superseded_by: r.superseded_by as string })
+          .where(eq(t.memories.id, r.id as string))
+          .run();
+      }
+    }
+    for (const entity of [
+      'lanes',
+      'prompts',
+      'prompt_versions',
+      'skills',
+      'mcp_servers',
+      'automations',
+      'environments',
+      'runbooks',
+      'schedules',
+      'pause_points',
+      'history',
+    ] as const) {
+      insert(entity, rows[entity] ?? []);
+    }
+
+    // Project fields the create call does not take; the counter keeps the archived numbers free.
+    const source = archive.project;
+    const status = source.status === 'archived' || source.status === 'done' ? source.status : 'paused';
+    if (source.status === 'active') notes.push('the project arrives paused: resume it when its repos are ready');
+    db.update(t.projects)
+      .set({
+        status: status as Project['status'],
+        priority: typeof source.priority === 'number' ? source.priority : 0,
+        config_overrides: map((source.config_overrides as Record<string, unknown> | null) ?? {}),
+        definition_of_done: str(source.definition_of_done) ?? '',
+        task_counter: Math.max(maxSeq, Number(source.task_counter) || 0),
+      })
+      .where(eq(t.projects.id, project.id))
+      .run();
+
+    // Transcripts go to the store and the search index (after the run rows exist).
+    const store = this.opts.transcripts;
+    if (store) {
+      for (const r of rows.runs ?? []) {
+        const entries = r.transcript as TranscriptEntry[];
+        if (!entries.length) continue;
+        store.append(r.id as string, entries);
+        store.finalize(r.id as string);
+        this.opts.db.repos.transcriptIndex.add(r.id as string, searchRows(entries), entries.at(-1)!.seq);
+      }
+    }
+  }
+
+  private counts(archive: ProjectArchive, mcpTaken: string[]): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [entity, list] of Object.entries(archive.entities) as [ProjectArchiveEntity, Row[]][]) {
+      if (entity === 'artifacts') continue;
+      out[entity] = entity === 'mcp_servers' ? list.length - mcpTaken.length : list.length;
+    }
+    return out;
+  }
+
+  private missing(archive: ProjectArchive): Pick<ProjectImportResult, 'missing_secrets' | 'missing_refs'> {
+    const secrets = this.opts.secrets;
+    const { mcpCatalog, skills } = this.opts.db.repos;
+    return {
+      missing_secrets: secrets ? archive.secrets.map((s) => s.name).filter((n) => !secrets.get(n)) : [],
+      missing_refs: {
+        mcp_servers: archive.refs.mcp_servers.filter((n) => mcpCatalog.get(n) === undefined),
+        skills: archive.refs.skills.filter((n) => !skills.byName(null, n)),
+      },
+    };
+  }
+}
+
+/** Every string equal to a key of `ids` is replaced (ids and task keys of the archive are unique strings). */
+export function remap<T>(value: T, ids: ReadonlyMap<string, string>): T {
+  if (typeof value === 'string') return (ids.get(value) ?? value) as T;
+  if (Array.isArray(value)) return value.map((v: unknown) => remap(v, ids)) as T;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, remap(v, ids)])) as T;
+  }
+  return value;
+}
+
+/** Required columns (NOT NULL without a default) must be present in every row, before anything is created. */
+function checkRows(archive: ProjectArchive): void {
+  for (const [entity, table] of Object.entries(TABLES) as [ProjectArchiveEntity, SQLiteTable][]) {
+    const required = Object.entries(getTableColumns(table))
+      .filter(([name, c]) => c.notNull && !c.hasDefault && name !== 'project_id' && name !== 'seq')
+      .map(([name]) => name);
+    archive.entities[entity].forEach((row, i) => {
+      const gone = required.filter((c) => row[c] === undefined || row[c] === null);
+      if (gone.length) throw invalid(`${entity}[${i}] lacks ${gone.join(', ')}`);
+    });
+  }
+}
+
+function invalid(message: string): HttpError {
+  return new HttpError(400, 'validation_failed', message);
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v !== '' ? v : undefined;
+}
+
+function optional(row: Row, ...keys: string[]): Record<string, string> {
+  return Object.fromEntries(keys.filter((k) => str(row[k])).map((k) => [k, row[k] as string]));
+}

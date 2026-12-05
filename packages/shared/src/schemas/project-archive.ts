@@ -1,0 +1,148 @@
+import { z } from 'zod';
+import { JsonObject, KeyPrefix, NameText, QueryFlag, Timestamp } from './common.js';
+import { named } from './registry.js';
+import { Project } from './project.js';
+
+/**
+ * Project export / import (SPEC §17.16, task VM-23). An archive is one JSON document: the project row and one array of
+ * rows per entity type. Rows are the master's database rows, whose column names are the API field names (the same
+ * serialisation as entities in API responses and outbox payloads); ids are the source's and are replaced on import.
+ * Secret values are never included — only the names of the secrets the project uses.
+ */
+export const PROJECT_ARCHIVE_FORMAT = 'vibem-project-archive';
+export const PROJECT_ARCHIVE_VERSION = 1;
+/** Largest archive `POST /projects/import` accepts. */
+export const PROJECT_ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
+
+/** Entity arrays of an archive, in import order. */
+export const PROJECT_ARCHIVE_ENTITIES = [
+  'repos',
+  'milestones',
+  'tasks',
+  'lanes',
+  'memories',
+  'prompts',
+  'prompt_versions',
+  'skills',
+  'mcp_servers',
+  'automations',
+  'environments',
+  'runbooks',
+  'schedules',
+  'pause_points',
+  'history',
+  /** With `artifacts`: the manifest (metadata only, the content stays on the source). Not imported. */
+  'artifacts',
+  /** With `transcripts`: finished runs of the project, each with its transcript entries. */
+  'runs',
+] as const;
+export type ProjectArchiveEntity = (typeof PROJECT_ARCHIVE_ENTITIES)[number];
+
+const Row = z.record(z.string(), z.unknown());
+const Rows = z.array(Row);
+
+/** A secret the project uses: its name only. */
+export const ProjectArchiveSecret = named(
+  'ProjectArchiveSecret',
+  z.object({
+    name: z.string(),
+    /** Where it is used: `project` (scoped to the project), `environment` (to one of its environments), `reference`. */
+    used_as: z.array(z.enum(['project', 'environment', 'repo_credential', 'mirror_credential', 'reference'])),
+  }),
+);
+export type ProjectArchiveSecret = z.infer<typeof ProjectArchiveSecret>;
+
+export const ProjectArchive = named(
+  'ProjectArchive',
+  z.object({
+    format: z.literal(PROJECT_ARCHIVE_FORMAT),
+    format_version: z.literal(PROJECT_ARCHIVE_VERSION),
+    exported_at: Timestamp,
+    source: z.object({
+      /** Master version that wrote it. */
+      version: z.string(),
+      /** Newest database migration of the source (rows follow that schema). */
+      migration: z.string().nullable(),
+      project_id: z.string(),
+      slug: z.string(),
+      key_prefix: z.string(),
+      git_provider: z.string().nullable(),
+    }),
+    options: z.object({ artifacts: z.boolean(), transcripts: z.boolean() }),
+    project: Row,
+    entities: z.object(Object.fromEntries(PROJECT_ARCHIVE_ENTITIES.map((e) => [e, Rows.default([])])) as {
+      [K in ProjectArchiveEntity]: z.ZodDefault<typeof Rows>;
+    }),
+    secrets: z.array(ProjectArchiveSecret),
+    /** Global MCP servers and skills the project's config names (refs only; the target needs its own). */
+    refs: z.object({ mcp_servers: z.array(z.string()), skills: z.array(z.string()) }),
+    counts: z.record(z.string(), z.int().nonnegative()),
+  }),
+  'A project export (SPEC §17.16)',
+);
+export type ProjectArchive = z.infer<typeof ProjectArchive>;
+
+/** `GET /projects/:id/export` */
+export const ProjectExportQuery = z.object({
+  /** Add the artifact manifest (metadata, no content). */
+  artifacts: QueryFlag.optional(),
+  /** Add the finished runs with their transcripts. */
+  transcripts: QueryFlag.optional(),
+});
+
+/** `POST /projects/import` */
+export const ProjectImport = named(
+  'ProjectImport',
+  z.object({
+    archive: ProjectArchive,
+    /** Name of the new project (default: the archived one; the slug is derived and made unique). */
+    name: NameText.optional(),
+    /** Key prefix (default: the archived one when it is free here, else derived from the name). */
+    key_prefix: KeyPrefix.optional(),
+    /** Git provider hosting its repos (default: the default provider). */
+    git_provider: z.string().optional(),
+    /** Remote per repo name, replacing the archived one (e.g. where the owner pushed the repo's history). */
+    remotes: z.record(z.string(), z.string()).optional(),
+    /** Only check the archive and report the plan; nothing is created. */
+    dry_run: z.boolean().optional(),
+  }),
+);
+export type ProjectImport = z.input<typeof ProjectImport>;
+
+export const ProjectImportRepo = named(
+  'ProjectImportRepo',
+  z.object({
+    name: z.string(),
+    role: z.string(),
+    /**
+     * `provisioned`: the archived repo was hosted by the source's git provider; a new (empty) one is created on the
+     * target's provider (the workspace is seeded from the template). `kept`: an external remote, linked as before.
+     * `remote`: the remote given in `remotes`.
+     */
+    action: z.enum(['provisioned', 'kept', 'remote']),
+    remote: z.string().nullable(),
+  }),
+);
+
+export const ProjectImportResult = named(
+  'ProjectImportResult',
+  z.object({
+    dry_run: z.boolean(),
+    /** The new project (null on a dry run). */
+    project: Project.nullable(),
+    /** Imported rows per entity type (on a dry run: what would be imported). */
+    counts: z.record(z.string(), z.int().nonnegative()),
+    repos: z.array(ProjectImportRepo),
+    /** Secret names the project uses that this master does not have: add them before runs need them. */
+    missing_secrets: z.array(z.string()),
+    /** Global MCP servers and skills the config names that this master does not have. */
+    missing_refs: z.object({ mcp_servers: z.array(z.string()), skills: z.array(z.string()) }),
+    /** What was adapted (in-progress tasks reset, dropped credentials, …). */
+    notes: z.array(z.string()),
+  }),
+);
+export type ProjectImportResult = z.infer<typeof ProjectImportResult>;
+
+/** Per-entity counts helper shared by export and import. */
+export type ProjectArchiveCounts = Partial<Record<ProjectArchiveEntity, number>>;
+export type ProjectArchiveRow = JsonObject;

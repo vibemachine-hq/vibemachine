@@ -47,3 +47,4 @@ export * from './provision-session.js';
 export * from './container-registry.js';
 export * from './node-log.js';
 export * from './node-resource-history.js';
+export * from './project-archive.js';

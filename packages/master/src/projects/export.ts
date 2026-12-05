@@ -1,0 +1,226 @@
+/**
+ * Project export (SPEC §17.16, task VM-23): one JSON archive with the project row and the rows of every entity type
+ * it owns — repos, milestones, tasks, lanes, memory, prompts with their versions, skills, project MCP servers,
+ * automations, environments, runbooks, schedules, pause points and the entity history; optionally the artifact
+ * manifest and the finished runs with their transcripts. Rows are the database rows (column names = API field names).
+ * Secret values never go in: only the names of the secrets the project uses, and every string is passed through the
+ * vault's redactor as a last guard.
+ */
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import {
+  PROJECT_ARCHIVE_ENTITIES,
+  PROJECT_ARCHIVE_FORMAT,
+  PROJECT_ARCHIVE_VERSION,
+  VERSION,
+  type Project,
+  type ProjectArchive,
+  type ProjectArchiveEntity,
+  type ProjectArchiveSecret,
+  type TranscriptEntry,
+} from '@vibem/shared';
+import { migrationState, type MasterDatabase } from '../db/index.js';
+import * as t from '../db/schema.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import type { Redactor } from '../redact.js';
+import type { TranscriptStore } from '../transcripts/store.js';
+
+/** Run statuses whose runs are over (exported with `transcripts`); `idle` sessions are imported as stopped. */
+export const FINISHED_RUN_STATUSES = ['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited', 'idle'] as const;
+
+/** `{{secret:NAME}}` references in config, MCP env/headers, environment deploy actions, … */
+const SECRET_REF = /\{\{secret:([A-Za-z0-9_.-]+)\}\}/g;
+
+type Row = Record<string, unknown>;
+
+export interface ProjectExportOptions {
+  artifacts?: boolean | undefined;
+  transcripts?: boolean | undefined;
+}
+
+export interface ProjectExporterOptions {
+  db: Pick<MasterDatabase, 'db' | 'sqlite' | 'repos'>;
+  /** The vault's redactor: registered secret values are replaced in every string of the archive. */
+  redactor?: Pick<Redactor, 'redactValues'>;
+  transcripts?: TranscriptStore;
+  events?: EventBus;
+  now?: () => string;
+}
+
+export class ProjectExporter {
+  constructor(private readonly opts: ProjectExporterOptions) {}
+
+  export(project: Project, options: ProjectExportOptions = {}, actor = 'system'): ProjectArchive {
+    if (project.internal) throw HttpError.conflict('the internal project is not exported');
+    const { db } = this.opts.db;
+    const pid = project.id;
+    const byProject = <T extends SQLiteTable & { project_id: unknown }>(table: T): Row[] =>
+      db
+        .select()
+        .from(table as SQLiteTable)
+        .where(eq((table as unknown as typeof t.tasks).project_id, pid))
+        .all() as Row[];
+
+    const projectRow = db.select().from(t.projects).where(eq(t.projects.id, pid)).get() as Row | undefined;
+    if (!projectRow) throw HttpError.notFound('project not found');
+    // Trash bookkeeping is the source's own business.
+    const { deletion: _deletion, deleted_at: _deletedAt, purge_at: _purgeAt, ...projectData } = projectRow;
+
+    const prompts = db.select().from(t.prompts).where(eq(t.prompts.project_id, pid)).all() as Row[];
+    const promptIds = prompts.map((p) => p.id as string);
+    const entities: Record<ProjectArchiveEntity, Row[]> = {
+      repos: byProject(t.repos),
+      milestones: byProject(t.milestones),
+      tasks: byProject(t.tasks),
+      lanes: byProject(t.lanes),
+      memories: byProject(t.memories),
+      prompts,
+      prompt_versions: promptIds.length
+        ? (db.select().from(t.promptVersions).where(inArray(t.promptVersions.prompt_id, promptIds)).all() as Row[])
+        : [],
+      skills: byProject(t.skills),
+      mcp_servers: db
+        .select()
+        .from(t.mcpCatalog)
+        .where(and(eq(t.mcpCatalog.scope, 'project'), eq(t.mcpCatalog.project_id, pid)))
+        .all() as Row[],
+      automations: byProject(t.automations),
+      environments: byProject(t.environments),
+      runbooks: byProject(t.runbooks),
+      schedules: byProject(t.schedules),
+      pause_points: byProject(t.pausePoints),
+      history: (db.select().from(t.entityHistory).where(eq(t.entityHistory.project_id, pid)).all() as Row[]).map(
+        ({ seq: _seq, event_seq: _eventSeq, ...rest }) => rest,
+      ),
+      artifacts: options.artifacts
+        ? byProject(t.artifacts).map(({ store_ref: _ref, ...rest }) => rest)
+        : [],
+      runs: options.transcripts ? this.runs(pid) : [],
+    };
+
+    const secrets = this.secrets(pid, entities, projectData);
+    const archive: ProjectArchive = {
+      format: PROJECT_ARCHIVE_FORMAT,
+      format_version: PROJECT_ARCHIVE_VERSION,
+      exported_at: this.opts.now?.() ?? new Date().toISOString(),
+      source: {
+        version: VERSION,
+        migration: migrationTag(this.opts.db.sqlite),
+        project_id: pid,
+        slug: project.slug,
+        key_prefix: project.key_prefix,
+        git_provider: project.git_provider,
+      },
+      options: { artifacts: Boolean(options.artifacts), transcripts: Boolean(options.transcripts) },
+      project: projectData,
+      entities,
+      secrets,
+      refs: this.refs(projectData),
+      counts: Object.fromEntries(PROJECT_ARCHIVE_ENTITIES.map((e) => [e, entities[e].length])),
+    };
+    this.opts.events?.publish({
+      type: 'project.exported',
+      project_id: pid,
+      actor,
+      summary: `project ${project.name} exported${options.transcripts ? ' with transcripts' : ''}`,
+      data: { counts: archive.counts, secrets: secrets.length },
+    });
+    // Last guard: a secret value pasted into a task, memory or transcript leaves as [redacted].
+    return this.opts.redactor ? this.opts.redactor.redactValues(archive) : archive;
+  }
+
+  /** Finished runs, each with its transcript entries (`transcript`). */
+  private runs(pid: string): Row[] {
+    const { db } = this.opts.db;
+    const rows = db
+      .select()
+      .from(t.runs)
+      .where(and(eq(t.runs.project_id, pid), inArray(t.runs.status, [...FINISHED_RUN_STATUSES])))
+      .all() as Row[];
+    return rows.map((r) => ({ ...r, transcript: this.transcript(r.id as string) }));
+  }
+
+  private transcript(runId: string): TranscriptEntry[] {
+    const store = this.opts.transcripts;
+    if (!store) return [];
+    const out: TranscriptEntry[] = [];
+    for (;;) {
+      const batch = store.read(runId, out.at(-1)?.seq ?? 0, 1000);
+      if (batch.length === 0) break;
+      out.push(...batch);
+    }
+    return out;
+  }
+
+  /** Names of the secrets the project uses (scoped to it or its environments, repo credentials, `{{secret:…}}`). */
+  private secrets(pid: string, entities: Record<ProjectArchiveEntity, Row[]>, project: Row): ProjectArchiveSecret[] {
+    const uses = new Map<string, Set<ProjectArchiveSecret['used_as'][number]>>();
+    const add = (name: unknown, as: ProjectArchiveSecret['used_as'][number]) => {
+      if (typeof name !== 'string' || !name) return;
+      const set = uses.get(name) ?? new Set();
+      set.add(as);
+      uses.set(name, set);
+    };
+    const { secrets } = this.opts.db.repos;
+    for (const s of secrets.listForProject(pid)) add(s.name, 'project');
+    for (const env of entities.environments) {
+      for (const s of secrets.listForEnvironment(env.id as string)) add(s.name, 'environment');
+    }
+    for (const repo of entities.repos) {
+      add(repo.credential, 'repo_credential');
+      for (const m of (repo.mirrors as { credential?: string | null }[] | null) ?? []) {
+        add(m.credential, 'mirror_credential');
+      }
+    }
+    const { runs: _runs, history: _history, ...configLike } = entities;
+    const text = JSON.stringify([project, configLike]);
+    for (const m of text.matchAll(SECRET_REF)) add(m[1], 'reference');
+    return [...uses.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, set]) => ({ name, used_as: [...set].sort() }));
+  }
+
+  /** Global (non-built-in) MCP servers and custom skills whose names the project's config mentions. */
+  private refs(project: Row): ProjectArchive['refs'] {
+    const { db } = this.opts.db;
+    const names = new Set<string>();
+    collectStrings(project.config_overrides, names);
+    const mcp = (
+      db
+        .select({ name: t.mcpCatalog.name })
+        .from(t.mcpCatalog)
+        .where(and(eq(t.mcpCatalog.scope, 'global'), eq(t.mcpCatalog.builtin, false)))
+        .all() as { name: string }[]
+    )
+      .map((r) => r.name)
+      .filter((n) => names.has(n));
+    const skills = (
+      db.select({ name: t.skills.name }).from(t.skills).where(isNull(t.skills.project_id)).all() as { name: string }[]
+    )
+      .map((r) => r.name)
+      .filter((n) => names.has(n));
+    return { mcp_servers: mcp.sort(), skills: skills.sort() };
+  }
+}
+
+/** Every string (values and keys) of a JSON value. */
+export function collectStrings(value: unknown, into: Set<string>): void {
+  if (typeof value === 'string') into.add(value);
+  else if (Array.isArray(value)) for (const v of value) collectStrings(v, into);
+  else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      into.add(k);
+      collectStrings(v, into);
+    }
+  }
+}
+
+function migrationTag(sqlite: MasterDatabase['sqlite']): string | null {
+  try {
+    const { applied, known } = migrationState(sqlite);
+    return `${applied}/${known}`;
+  } catch {
+    return null;
+  }
+}

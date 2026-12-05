@@ -185,6 +185,14 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // Delete project with a trash (decision 65, task 452).
   .define(v1('project.deleted', loose({ from: z.string(), purge_at: z.string(), keep_repos: z.array(z.string()) })))
   .define(v1('project.restored', loose({ to: z.string() })))
+  // Project export / import (SPEC §17.16, task VM-23).
+  .define(v1('project.exported', loose({ counts: z.record(z.string(), z.number()), secrets: z.number() })))
+  .define(
+    v1(
+      'project.imported',
+      loose({ from: z.string(), source_version: z.string(), counts: z.record(z.string(), z.number()) }),
+    ),
+  )
   .define(
     v1(
       'project.purged',
