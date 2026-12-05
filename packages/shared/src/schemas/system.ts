@@ -44,6 +44,26 @@ export const VersionInfo = named(
 );
 export type VersionInfo = z.infer<typeof VersionInfo>;
 
+/**
+ * The master's data dir (task VM-26, owner-only `GET /system/storage`): its path, the size of everything under it
+ * (measured on demand, cached for 10 minutes, capped: `truncated` = the walk stopped early and `bytes` is a lower bound)
+ * and the free space of its filesystem. Not part of the public `/version`.
+ */
+export const MasterStorage = named(
+  'MasterStorage',
+  z.object({
+    data_dir: z.string(),
+    bytes: z.number().int().min(0).nullable(),
+    files: z.number().int().min(0),
+    truncated: z.boolean(),
+    measured_at: Timestamp.nullable(),
+    /** The filesystem holding the data dir; null when it cannot be read. */
+    disk: z.object({ total_bytes: z.number().min(0), free_bytes: z.number().min(0) }).nullable(),
+    error: z.string().nullable(),
+  }),
+);
+export type MasterStorage = z.infer<typeof MasterStorage>;
+
 const PreviewHostFields = {
   /** Current suffix of preview origins `<run>-<port>.<suffix>`; null = sandboxed path mode only. */
   suffix: z.string().nullable(),

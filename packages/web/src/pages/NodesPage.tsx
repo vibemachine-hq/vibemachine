@@ -425,6 +425,7 @@ function NodeList() {
             <thead className="text-[12px] text-tx3">
               <tr className="border-b border-bd">
                 <th className="px-4 py-2 font-normal">Node</th>
+                <th className="px-2 py-2 font-normal">Role</th>
                 <th className="px-2 py-2 font-normal">State</th>
                 <th className="px-2 py-2 font-normal">CPU</th>
                 <th className="px-2 py-2 font-normal">RAM</th>
@@ -454,8 +455,17 @@ function NodeList() {
   );
 }
 
-function role(n: Node): string {
-  return n.labels.role ?? n.labels['vibem.role'] ?? n.arch;
+/** The line under the node's name: its architecture, cores and memory from the last heartbeat. */
+function hardware(n: Node): string {
+  const hb = n.last_heartbeat;
+  const cpus = hb?.cpus;
+  const ram = hb?.ram?.total_mb;
+  return [n.arch, cpus ? `${cpus}c` : null, ram ? mb(ram) : null].filter(Boolean).join(' · ');
+}
+
+/** Role column (VM-794): from the master; an older master sends none. */
+function roleText(n: Node): string {
+  return n.role ?? '—';
 }
 
 function activeRuns(n: Node): number {
@@ -546,8 +556,9 @@ function NodeRow({ node: n }: { node: Node }) {
         <RowLink to={`/nodes/${n.id}`} className="font-[650] hover:underline">
           {n.name}
         </RowLink>
-        <div className="font-mono text-[11px] text-tx3">{role(n)}</div>
+        <div className="font-mono text-[11px] text-tx3">{hardware(n)}</div>
       </td>
+      <td className="px-2 py-2.5 font-mono text-[12px] whitespace-nowrap text-tx2">{roleText(n)}</td>
       <td className="px-2 py-2.5">
         <span className="flex flex-wrap items-center gap-1">
           <NodeStatePill state={nodeState(n)} />
@@ -614,7 +625,10 @@ function NodeCard({ node: n }: { node: Node }) {
           <div className="min-w-0 flex-1">
             <Tags node={n} />
           </div>
-          <span className="shrink-0 font-mono text-[11px] text-tx3">{n.build ?? n.vibem_version}</span>
+          <span className="shrink-0 font-mono text-[11px] text-tx3">
+            {n.role ? `${n.role} · ` : ''}
+            {n.build ?? n.vibem_version}
+          </span>
         </div>
       </Card>
     </li>

@@ -117,6 +117,8 @@ import { registerGitRoutes } from './api/git.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
+import { RetrospectiveService } from './tasks/retrospective.js';
+import { StorageMeter } from './storage-meter.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
@@ -178,6 +180,7 @@ import { TemplateService } from './projects/template-service.js';
 import { registerTemplateRoutes } from './api/templates.js';
 import { registerConfigSyncRoutes } from './api/config-sync.js';
 import { ProjectImporter } from './projects/import.js';
+import { RepoHistory } from './projects/history.js';
 import { WorkshopSleep } from './projects/workshop.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
@@ -387,6 +390,8 @@ export interface AppDeps {
   dbMaintenanceDir?: string;
   /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
   vault?: SecretVault;
+  /** Repo history of project archives (task VM-774); built over the project git providers when omitted. */
+  repoHistory?: RepoHistory;
   /** Git provider (SPEC §4.2); selected from the extension registry by `VIBEM_GIT_PROVIDER` when omitted. */
   git?: GitProvider;
   /** Extension registry (SPEC §17.4) pre-filled by tests/plugins; built-ins are added to it. */
@@ -485,6 +490,7 @@ export async function buildApp({
   tokens,
   events,
   vault,
+  repoHistory: repoHistoryOption,
   git,
   extensions,
   transcripts,
@@ -1591,6 +1597,16 @@ export async function buildApp({
     const off = bus.subscribe((event) => drift.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
+  // Retrospectives (task VM-15): every `retrospective.every_tasks` done tasks a research task looks back at failures.
+  if (db && bus) {
+    const retrospectives = new RetrospectiveService({
+      repos: db.repos,
+      tasks: new TaskService({ db, events: bus }),
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    const off = bus.subscribe((event) => retrospectives.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
   // Repeated identical setup failures hold the project's loop (task VM-49).
   const setupHold = db
     ? new SetupHoldMonitor({
@@ -2552,13 +2568,16 @@ export async function buildApp({
       if (db && projectService)
         registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets);
       if (db && projectService) {
-        // Project export / import (SPEC §17.16, task VM-23).
+        // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
+        const repoHistory =
+          repoHistoryOption ?? new RepoHistory({ gitFor: projectGit, ...(secretVault ? { vault: secretVault } : {}) });
         registerProjectArchiveRoutes(
           api,
           { repos: db.repos },
           new ProjectExporter({
             db,
             transcripts: transcriptStore,
+            history: repoHistory,
             ...(secretVault ? { redactor: secretVault.redactor } : {}),
             ...(bus ? { events: bus } : {}),
           }),
@@ -2566,6 +2585,7 @@ export async function buildApp({
             db,
             projects: projectService,
             transcripts: transcriptStore,
+            history: repoHistory,
             newId,
             ...(secretVault ? { secrets: secretVault } : {}),
             ...(bus ? { events: bus } : {}),
@@ -3705,6 +3725,9 @@ export async function buildApp({
         if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
         if (masterHistory)
           registerRoute(api, routes.getMasterHistory, { repos: db.repos }, ({ query }) => masterHistory.list(query));
+        // The data dir and its size for Settings › About (task VM-26), owner only.
+        const storage = new StorageMeter({ dataDir: env.dataDir });
+        registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);

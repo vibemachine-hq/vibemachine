@@ -193,6 +193,7 @@ describe('project templates', () => {
       '.vibemachine/rules.md',
       '.vibemachine/setup.sh',
     ]);
+    expect(saved.body.bundle.automations.map((a) => a.name)).toEqual(['deploy after merge']);
     expect((await call('POST', '/projects/source/template', { name: 'mine' })).status).toBe(409);
     expect((await call('POST', '/projects/source/template', { name: 'mine', replace: true })).status).toBe(201);
 
@@ -204,7 +205,6 @@ describe('project templates', () => {
     expect(dstCfg).toEqual(expected);
     expect(db.repos.milestones.list(dst.body.id).map((m) => [m.title, m.acceptance])).toEqual([['Beta', ['works']]]);
     expect(db.repos.skills.list({ project_id: dst.body.id }).map((s) => s.name)).toEqual(['release-notes']);
-    expect(saved.body.bundle.automations.map((a) => a.name)).toEqual(['deploy after merge']);
     expect(
       db.repos.automations
         .list({ project_id: dst.body.id })

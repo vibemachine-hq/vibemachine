@@ -729,6 +729,9 @@ transcript_ref, session_ref (provider session id, for resume), context_tokens / 
 `id, name, arch, status (ready|cordoned|draining|unreachable), cordon_reason, labels {}, taints [], capacity {max_runs,
 min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
+*Role (task VM-794):* computed on read, not stored — `master+node` for the in-process node of a `VIBEM_ROLE=master+node`
+master (its heartbeat's `agent_memory.with_master`), `node` for every other node; the Nodes table shows it in a Role
+column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
 cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
@@ -1532,6 +1535,16 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   only while one of its tasks has `allow_tasks` (`--allow-tasks`, set by the owner, a controller or the filing run;
   a side run cannot set it, no run can change it later), and then always as `backlog` whatever status it asked for.
   Without it the master answers 403 — the work goes into the proposal's phased plan instead.
+- **Retrospectives (VM-15).** With `retrospective.every_tasks` set (global or per project; default off, each one is a
+  research run), the master files one research task `Retrospective: the last N done tasks` (label `retrospective`,
+  priority 3, `allow_tasks`) once that many tasks reached `done` since the previous retrospective was created —
+  counted from the event log, not clocks; the first one after turning it on looks back one period only. One is open per
+  project at a time; tasks done meanwhile count for the next period, which may be filed as soon as it closes. Its
+  description is built by code from stored state (no provider usage): the period's done tasks, test-run and owner
+  rejections with their notes, tasks done only after more than one attempt, failed/lost/limited work runs with their
+  reasons, bugs filed by runs. The research run groups failures by cause (only recurring or costly ones count) and files
+  one proposal per cause: a task labelled `retro-proposal` (backlog, through the task gate) or a `vibem controller
+  request` for prompt, rule or setting changes; it never edits those itself. Code: `packages/master/src/tasks/retrospective.ts`.
 - Open research tasks need no migration: routing is by task type, so `ready` tasks of type `research` already go to
   research runs while the mode is enabled; audits that file tasks get `allow_tasks`.
 
@@ -1719,8 +1732,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   is started for them; its run context lists them (branch, base, repo, the `git diff --stat origin/<base>...` command,
   the files each branch changes) and the files more than one pending branch changes. Its steps: plan first (order,
   conflict strategy per branch; written with `vibem handoff` on the first merge task), merge them in one pass, hand
-  each to review; merge tasks filed meanwhile come from `vibem next` before it finishes (one work run per stream, so
-  no second merge run starts while it is active). Results are
+  each to review. A merge task filed after the merge run was queued is not offered to it by `vibem next` (VM-787: the
+  run's read credentials cover only the branches that existed at its setup, VM-237); no second merge run starts while
+  one is active, and the scheduler starts the next one for that task once it ends. Results are
   `run.merged` / `run.merge_conflict` / `run.merge_failed` activity events. Chat branches join with M5 (task 80).
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
 - Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).
@@ -2638,6 +2652,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   pruned by the `gc` job), also when no node runs in-process (native install, nodes joined separately); `with_node`
   says the in-process node shares that process. `GET /system/history` serves them; Settings › About charts "Master
   heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
+- **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
+  the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
+  cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,
+  protocol, runtimes and how long its connection has been up (`Node.protocol`/`connected_at`, computed on read; offline
+  nodes say when they were last seen), the in-process node marked. Licence notices link `LICENSE` and `THIRD_PARTY.md`
+  (copied into the web build as `about/LICENSE.txt` and `about/THIRD_PARTY.txt`) and count the bundled production
+  packages per licence (`about/licenses.json`, written by the web build from `pnpm licenses list --prod`).
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (task VM-14, §17.13): Gitea webhooks — issues/reviews trigger the provider sync at once, CI failures become tasks or notes.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand
@@ -3021,6 +3042,15 @@ one when free); one id map rewrites every reference. Repos the source's provider
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
 repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
 blocked, inbox items, events, deployments and usage stay on the source, and an active project arrives paused.
+Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
+tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
+provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
+passes `--remote`). Import verifies each bundle and pushes it into the repo provisioned for it instead of the template
+seed, before the branches are protected; a failed push undoes the project like any provisioning failure.
+Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
+transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
+or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos
+with what happens to each, missing secrets/MCP servers/skills, notes) and then imports and opens the new project's board.
 
 ### 17.17 Context providers
 Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:
@@ -4238,8 +4268,10 @@ same. Today one preference exists: **pinned projects**.
   this browser first (as of the page load: navigating never reorders the sidebar, VM-47), then those with a live run,
   then by priority, capped to what fits, plus "All projects (N)". Every row pins/unpins from its own button (hover,
   keyboard focus, always on touch) or the context menu (right-click, touch long press). The
-  collapsed rail shows the pinned projects as initials with the name as tooltip. Phones: pinned projects come first
-  in the Projects list (it has no sidebar).
+  collapsed rail shows the pinned projects as initials with the name as tooltip; they reorder there too by dragging with
+  a mouse or pen or Alt+↑/↓ (task VM-40; on touch a long press opens the menu with Unpin and Move up/down, the rail has
+  no pin button). CLI: `vibem project pins`, `vibem project pin <project> [--at <n>]` (a pinned project moves),
+  `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Where built images live: project run images, environment-deploy images and the node image `vibemachine` per

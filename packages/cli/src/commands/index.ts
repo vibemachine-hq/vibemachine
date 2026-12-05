@@ -30,6 +30,7 @@ import { selfUpdateCommands } from './self-update.js';
 import { projectArchiveCommands } from './project-archive.js';
 import { projectConfigSyncCommands } from './project-config-sync.js';
 import { projectTemplateCommands } from './project-template.js';
+import { projectPinCommands } from './project-pins.js';
 
 /** Every CLI command (groups are added by tasks 194–197). */
 export const COMMANDS: readonly Command[] = [
@@ -38,6 +39,7 @@ export const COMMANDS: readonly Command[] = [
   ...projectArchiveCommands,
   ...projectConfigSyncCommands,
   ...projectTemplateCommands,
+  ...projectPinCommands,
   ...dbMaintenanceCommands,
   ...taskCommands,
   ...inboxCommands,

@@ -2843,3 +2843,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   runtime or replaced by `fake-…-token-for-tests`) so GitHub push protection has nothing to match in new commits;
   the setup is in `docs/PUBLISHING.md`.
 
+- **2026-12-05 — Merge tasks filed during a merge run wait for the next one (task VM-787).** Supersedes the VM-327
+  line that a merge run takes merge tasks filed meanwhile through `vibem next`: the run's read credentials and refs
+  cover only the branches that existed at its setup (VM-237), so it could not fetch the new branch and had to reopen
+  the task and ask for a fresh merge run through the inbox. `vibem next` of a merge run now skips merge tasks created
+  after the run was queued; the scheduler still starts no second merge run beside it and starts the next one for them
+  once it ends. Refreshing credentials for a running session was the alternative and stays open if waiting turns out
+  too slow.

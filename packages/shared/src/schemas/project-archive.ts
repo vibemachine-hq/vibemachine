@@ -53,6 +53,30 @@ export const ProjectArchiveSecret = named(
 );
 export type ProjectArchiveSecret = z.infer<typeof ProjectArchiveSecret>;
 
+/**
+ * Git history of one repo the source's provider hosted (task VM-774, `?repos`): a `git bundle` of its branches and
+ * tags, base64-encoded. Import pushes it into the repo provisioned for it instead of seeding the template.
+ */
+export const ProjectArchiveBundle = named(
+  'ProjectArchiveBundle',
+  z.object({
+    repo: z.string(),
+    /** The bundled refs (`refs/heads/main`, `refs/tags/v1`, …). */
+    refs: z.array(z.string()),
+    /** Size of the bundle (before base64). */
+    bytes: z.int().nonnegative(),
+    /** The bundle, base64. */
+    data: z.string(),
+  }),
+);
+export type ProjectArchiveBundle = z.infer<typeof ProjectArchiveBundle>;
+
+/**
+ * Most repo history one archive carries (bundles before base64): base64 grows it by a third, and the whole archive must
+ * stay under the import's body limit with room for the rows.
+ */
+export const PROJECT_ARCHIVE_HISTORY_MAX_BYTES = 40 * 1024 * 1024;
+
 export const ProjectArchive = named(
   'ProjectArchive',
   z.object({
@@ -69,7 +93,7 @@ export const ProjectArchive = named(
       key_prefix: z.string(),
       git_provider: z.string().nullable(),
     }),
-    options: z.object({ artifacts: z.boolean(), transcripts: z.boolean() }),
+    options: z.object({ artifacts: z.boolean(), transcripts: z.boolean(), repos: z.boolean().optional() }),
     project: Row,
     entities: z.object(
       Object.fromEntries(PROJECT_ARCHIVE_ENTITIES.map((e) => [e, Rows.default([])])) as {
@@ -80,6 +104,8 @@ export const ProjectArchive = named(
     /** Global MCP servers and skills the project's config names (refs only; the target needs its own). */
     refs: z.object({ mcp_servers: z.array(z.string()), skills: z.array(z.string()) }),
     counts: z.record(z.string(), z.int().nonnegative()),
+    /** Git history of the provider-hosted repos (task VM-774; only with `?repos`). */
+    git_bundles: z.array(ProjectArchiveBundle).optional(),
   }),
   'A project export (SPEC §17.16)',
 );
@@ -91,6 +117,8 @@ export const ProjectExportQuery = z.object({
   artifacts: QueryFlag.optional(),
   /** Add the finished runs with their transcripts. */
   transcripts: QueryFlag.optional(),
+  /** Add the git history (bundles) of the repos the provider hosts (task VM-774). */
+  repos: QueryFlag.optional(),
 });
 
 /** `POST /projects/import` */
@@ -124,6 +152,8 @@ export const ProjectImportRepo = named(
      */
     action: z.enum(['provisioned', 'kept', 'remote']),
     remote: z.string().nullable(),
+    /** A provisioned repo that gets the archive's git history (task VM-774) instead of the template seed. */
+    history: z.boolean().optional(),
   }),
 );
 

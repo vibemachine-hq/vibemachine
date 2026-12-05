@@ -6,14 +6,17 @@
  *
  * Repos are re-linked to this master's git provider: a repo the source's provider hosted for the project gets a new
  * one here (empty; the workspace seeded from the template), an external remote stays linked, and `remotes` names a
- * remote per repo (e.g. where the owner pushed the history). Live state does not travel: in-progress tasks go back to
+ * remote per repo (e.g. where the owner pushed the history). An archive with git bundles (task VM-774) fills each
+ * provisioned repo with its history instead of the template seed. Live state does not travel: in-progress tasks go back to
  * ready, waiting ones to blocked, an active project arrives paused.
  */
 import { eq, getTableColumns } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type {
+  GitProvider,
   Project,
   ProjectArchive,
+  ProjectArchiveBundle,
   ProjectArchiveEntity,
   ProjectImportResult,
   RepoMirror,
@@ -25,6 +28,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { TranscriptStore } from '../transcripts/store.js';
 import { searchRows } from '../transcripts/service.js';
+import { provisionedOnImport, type RepoHistory } from './history.js';
 import type { ProjectService, SecretLookup } from './service.js';
 
 type Row = Record<string, unknown>;
@@ -45,6 +49,8 @@ export interface ProjectImporterOptions {
   transcripts?: TranscriptStore;
   events?: EventBus;
   newId: () => string;
+  /** Pushes archived repo history into provisioned repos (task VM-774). */
+  history?: Pick<RepoHistory, 'verify' | 'push'>;
 }
 
 /** Tables the archived entity arrays go into (artifacts are a manifest only: their content stays on the source). */
@@ -126,11 +132,13 @@ export class ProjectImporter {
     for (const n of mcpTaken) notes.push(`MCP server ${n} exists on this master: the archived one is not imported`);
     const counts = this.counts(archive, mcpTaken);
     const missing = this.missing(archive);
+    const histories = await this.planHistory(archive, repos, notes);
     const repoReport = repos.map((r) => ({
       name: r.input.name,
       role: r.input.role,
       action: r.action,
       remote: r.input.remote ?? null,
+      ...(histories.has(r.input.name) ? { history: true } : {}),
     }));
     checkRows(archive);
     if (input.dry_run) {
@@ -148,7 +156,19 @@ export class ProjectImporter {
         repos: repos.map((r) => r.input),
       },
       actor,
-      { trusted: true },
+      {
+        trusted: true,
+        ...(histories.size
+          ? {
+              history: new Map(
+                [...histories].map(([name, bundle]) => [
+                  name,
+                  (cloneUrl: string, git: GitProvider) => this.opts.history!.push(bundle, cloneUrl, git),
+                ]),
+              ),
+            }
+          : {}),
+      },
     );
     try {
       this.opts.db.transaction(() => this.fill(created, archive, mcpTaken, notes));
@@ -172,6 +192,40 @@ export class ProjectImporter {
     return { dry_run: false, project, counts, repos: repoReport, ...missing, notes };
   }
 
+  /**
+   * The archive's git bundles (task VM-774) per repo that gets one: only repos provisioned here take history (a linked
+   * remote has its own); every bundle is verified, on a dry run too.
+   */
+  private async planHistory(
+    archive: ProjectArchive,
+    repos: PlannedRepo[],
+    notes: string[],
+  ): Promise<Map<string, ProjectArchiveBundle>> {
+    const out = new Map<string, ProjectArchiveBundle>();
+    for (const bundle of archive.git_bundles ?? []) {
+      const repo = repos.find((r) => r.input.name === bundle.repo);
+      if (!repo) throw invalid(`git_bundles: the archive has no repo ${bundle.repo}`);
+      if (repo.action !== 'provisioned') {
+        notes.push(`repo ${bundle.repo}: the archived history is not pushed (the repo stays linked to its remote)`);
+        continue;
+      }
+      if (!this.opts.history) {
+        notes.push(`repo ${bundle.repo}: this master cannot push archived history; the repo starts from the template`);
+        continue;
+      }
+      await this.opts.history.verify(bundle);
+      out.set(bundle.repo, bundle);
+    }
+    for (const r of repos) {
+      if (r.action === 'provisioned' && archive.options.repos && !out.has(r.input.name)) {
+        if (!(archive.git_bundles ?? []).some((b) => b.repo === r.input.name)) {
+          notes.push(`repo ${r.input.name}: no history in the archive (it was empty); it starts from the template`);
+        }
+      }
+    }
+    return out;
+  }
+
   /** Re-links the archived repos (see the file comment). */
   private planRepos(archive: ProjectArchive, remotes: Record<string, string>, notes: string[]): PlannedRepo[] {
     const rows = archive.entities.repos;
@@ -179,7 +233,6 @@ export class ProjectImporter {
       if (!rows.some((r) => r.name === n)) throw invalid(`remotes: the archive has no repo ${n}`);
     }
     const secrets = this.opts.secrets;
-    const sourceHasProvider = archive.source.git_provider !== null && archive.source.git_provider !== 'none';
     return rows.map((row) => {
       const name = str(row.name);
       const role = row.role;
@@ -190,9 +243,8 @@ export class ProjectImporter {
       const override = remotes[name];
       let action: PlannedRepo['action'];
       if (override !== undefined) action = 'remote';
-      else if (role !== 'reference' && (!remote || (row.provider_access === true && sourceHasProvider))) {
-        action = 'provisioned';
-      } else action = 'kept';
+      else if (provisionedOnImport(row, archive.source.git_provider)) action = 'provisioned';
+      else action = 'kept';
       const target = action === 'remote' ? override : action === 'kept' ? remote : undefined;
       let credential = str(row.credential) ?? null;
       if (credential && (!target || (secrets && !secrets.get(credential)))) {

@@ -1,6 +1,6 @@
 // Project export / import (SPEC §17.16, API.md "Projects"; task VM-23): `vibem project export <slug>` saves the
-// archive (gzip-compressed when the file name ends in .gz, the default), `vibem project import <file>` creates a new
-// project from one on this master.
+// archive (gzip-compressed when the file name ends in .gz, the default; `--repos` adds the repos' git history, task
+// VM-774), `vibem project import <file>` creates a new project from one on this master.
 import type { ProjectArchive, ProjectImportResult } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { bytes } from './containers.js';
@@ -42,7 +42,10 @@ export function importLines(r: ProjectImportResult): string[] {
       ? `imported ${r.project.slug} (${r.project.key_prefix}, ${r.project.status})`
       : 'dry run: nothing created',
     `entities: ${counts || 'none'}`,
-    ...r.repos.map((x) => `repo ${x.name} (${x.role}): ${x.action}${x.remote ? ` ${x.remote}` : ''}`),
+    ...r.repos.map(
+      (x) =>
+        `repo ${x.name} (${x.role}): ${x.action}${x.history ? ' with its history' : ''}${x.remote ? ` ${x.remote}` : ''}`,
+    ),
     ...(r.missing_secrets.length
       ? [`missing secrets (add them with vibem secret set): ${r.missing_secrets.join(', ')}`]
       : []),
@@ -67,6 +70,10 @@ export const projectArchiveCommands: readonly Command[] = [
       },
       artifacts: { type: 'boolean', description: 'add the artifact manifest (metadata only)' },
       transcripts: { type: 'boolean', description: 'add the finished runs with their transcripts' },
+      repos: {
+        type: 'boolean',
+        description: 'add the git history (bundles) of the repos the git provider hosts; import pushes it',
+      },
       force: { type: 'boolean', description: 'overwrite an existing file' },
     },
     async run(ctx) {
@@ -75,6 +82,7 @@ export const projectArchiveCommands: readonly Command[] = [
         query: {
           ...(ctx.flag('artifacts') ? { artifacts: true } : {}),
           ...(ctx.flag('transcripts') ? { transcripts: true } : {}),
+          ...(ctx.flag('repos') ? { repos: true } : {}),
         },
       });
       const target = ctx.str('output') ?? `${archive.source.slug}.vibem-project.json.gz`;

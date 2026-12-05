@@ -7,7 +7,7 @@
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
  * never enters the run container; runs fetch through the master's read proxy.
  */
-import type { FetchLike } from './gitea.js';
+import type { FetchLike } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,

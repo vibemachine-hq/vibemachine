@@ -21,6 +21,8 @@ COPY tsconfig.base.json tsconfig.json ./
 COPY packages packages
 # Build stamp of the master (task 371): there is no .git in the context, so the commit comes as build args.
 COPY scripts/build-info.mjs scripts/
+# Licence notices the web build copies into Settings › About (task VM-26).
+COPY LICENSE THIRD_PARTY.md ./
 ARG VIBEM_BUILD_COMMIT=""
 ARG VIBEM_BUILD_DIRTY=""
 ARG VIBEM_BUILD_TIME=""
@@ -48,6 +50,7 @@ WORKDIR /ctx
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json tsconfig.json ./
 COPY packages packages
 COPY scripts/build-info.mjs scripts/
+COPY LICENSE THIRD_PARTY.md ./
 COPY images/vibemachine images/vibemachine
 COPY images/vibemachine-run images/vibemachine-run
 RUN tar -czf /node-source.tar.gz -C /ctx .

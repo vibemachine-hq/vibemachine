@@ -42,12 +42,12 @@ export const MIRROR_GATE = 'push_public';
 const mirrorTitle = (repo: string, branch: string, mirror: string) => `Push ${repo} ${branch} to mirror ${mirror}`;
 const MIRROR_TITLE = /^Push (\S+) (\S+) to mirror (\S+)$/;
 
-type Creds = { username: string; password: string } | null;
+export type Creds = { username: string; password: string } | null;
 
 /** Runs git without the host's config, prompts or non-http transports; credentials only via env. */
 export type GitExec = (args: readonly string[], env?: Record<string, string>) => Promise<string>;
 
-const hostGitExec: GitExec = (args, env = {}) =>
+export const hostGitExec: GitExec = (args, env = {}) =>
   new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -153,7 +153,7 @@ async function step<T>(what: string, branch: string, fn: () => Promise<T>): Prom
 }
 
 /** Inline credential helper reading `$VIBEM_GIT_USER`/`$VIBEM_GIT_PASS` (nothing on argv or disk). */
-function credentialArgs(creds: Creds): { args: string[]; env: Record<string, string> } {
+export function credentialArgs(creds: Creds): { args: string[]; env: Record<string, string> } {
   const args = ['-c', 'credential.helper='];
   if (!creds) return { args, env: {} };
   args.push(

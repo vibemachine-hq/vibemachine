@@ -567,6 +567,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       related: ['alternation.test_review_threshold'],
     },
+    'retrospective.every_tasks': {
+      label: 'Retrospective every N done tasks',
+      description:
+        'After this many tasks reached done since the previous retrospective, a research task looks at the ' +
+        "period's rejected tasks, retries and failed runs, finds recurring causes and files proposals (tasks " +
+        'labelled retro-proposal, rule and prompt changes as controller requests). Each retrospective is one ' +
+        'research run. Empty (the default) = off.',
+      control: { kind: 'number', min: 5, max: 1000, initial: 25 },
+      nullLabel: 'off',
+      unit: 'tasks',
+    },
     require_test_verification: {
       label: 'Tasks need a test run to be done',
       description:

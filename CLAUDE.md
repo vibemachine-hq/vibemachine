@@ -85,7 +85,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   needs a systemd machine.
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
-  tree's build copied in (no image build, no bind mounts), joins them with the CA pin and removes everything on exit;
+  tree's build copied in (no image build, no bind mounts; a base image whose node_modules lack a dependency of the tree
+  is refused up front with the newest local image that has them, VM-796), joins them with the CA pin and removes everything on exit;
   it runs in runs with `docker_in_run` too (network of its own, containers by name). The nodes have no Docker: their
   runs use the node's test-only replay mode (`VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_RUNTIME=<transcript.jsonl>`, task
   VM-266; refused without the first) — a recorded Codex transcript in an empty workspace, no provider calls.

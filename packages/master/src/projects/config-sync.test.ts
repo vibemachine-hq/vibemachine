@@ -299,6 +299,31 @@ describe('config as code', () => {
     expect(fileDoc().automations.map((a) => a.name)).toEqual(['follow up']);
   });
 
+  it('leaves global automations out of the file and never patches or deletes them (VM-789)', async () => {
+    const global = await call<{ id: string }>('POST', '/automations', {
+      name: 'tell me about failed runs',
+      when: { events: ['run.finished'] },
+      then: { kind: 'inbox', title: 'A run failed' },
+    });
+    expect(global.status, JSON.stringify(global.body)).toBe(201);
+    await enable();
+    expect(fileDoc().automations.map((a) => a.name)).toEqual(['follow up']);
+    // The file drops the project's rule: after approval the project rule is gone, the global one is untouched.
+    push((doc) => {
+      doc.automations = [];
+    });
+    const res = await sync();
+    expect(res.body.status).toBe('approval');
+    expect((await answer(db.repos.inbox.get(res.body.item_id!)!, 'git')).status).toBe(200);
+    await settle();
+    expect(db.repos.automations.list({ project_id: project.id }).map((a) => a.name)).toEqual([
+      'tell me about failed runs',
+    ]);
+    expect(db.repos.automations.get(global.body.id)).toMatchObject({ project_id: null, enabled: true });
+    expect((await sync()).body).toMatchObject({ status: 'ok', action: 'none' });
+    expect(fileDoc().automations).toEqual([]);
+  });
+
   it('refuses an invalid file and secret values; nothing is applied or committed until it is fixed', async () => {
     await enable();
     git.files.get(repo)!.set(CONFIG_SYNC_PATH, 'config: [unclosed\n');

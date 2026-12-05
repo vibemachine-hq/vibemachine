@@ -318,6 +318,7 @@ import {
   PreviewDnsCheck,
   PreviewSettings,
   VersionInfo,
+  MasterStorage,
   SchedulerStatus,
 } from '../schemas/system.js';
 import {
@@ -3131,6 +3132,16 @@ export const routes = defineRoutes({
     body: GcRequest,
     response: JobAccepted,
     status: 202,
+  },
+  getMasterStorage: {
+    method: 'GET',
+    path: '/system/storage',
+    summary:
+      "The master's data dir (task VM-26): its path, the size of everything under it (measured on demand, cached " +
+      '10 minutes, capped) and the free space of its filesystem; owner only (the path is not on the public /version)',
+    tags: ['system'],
+    scopes: [O],
+    response: MasterStorage,
   },
   getMasterHistory: {
     method: 'GET',

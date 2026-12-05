@@ -232,6 +232,13 @@ function build() {
     }),
     require_test_verification: z.boolean(),
     /**
+     * Retrospectives (task VM-15): after this many tasks reached `done` since the previous retrospective, the master
+     * files a research task that analyses the period's failures and files proposals. null = off (the default).
+     */
+    retrospective: obj({
+      every_tasks: z.number().int().min(5).max(1000).nullable(),
+    }),
+    /**
      * Stuck-in-review watchdog (task VM-138): a task in review longer than this many hours (or touched by two test runs
      * without verify/reject) raises one low-urgency inbox item with its last handoff. null = off.
      */
@@ -1043,6 +1050,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true },
   require_test_verification: true,
+  retrospective: { every_tasks: null },
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
   stall: { limit: 3, cooldown_minutes: 60 },
   limits: {

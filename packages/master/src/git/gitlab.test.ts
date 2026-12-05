@@ -1,6 +1,6 @@
 // GitLab provider (task VM-16) against a scripted REST API v4: no network, no real tokens.
 import { describe, expect, it } from 'vitest';
-import type { FetchLike } from './gitea.js';
+import type { FetchLike } from './fetch.js';
 import { GitLabProvider } from './gitlab.js';
 import { blobSha } from './provider-http.js';
 

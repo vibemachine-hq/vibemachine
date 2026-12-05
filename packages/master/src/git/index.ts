@@ -1,6 +1,7 @@
 export * from './provider.js';
 export * from './naming.js';
-export { GiteaProvider, type GiteaProviderOptions, type FetchLike } from './gitea.js';
+export { GiteaProvider, type GiteaProviderOptions } from './gitea.js';
+export type { FetchLike } from './fetch.js';
 export { FakeGitProvider } from './fake.js';
 export { GitHubProvider, GITHUB_DEGRADED, type GitHubProviderOptions } from './github.js';
 export { GitLabProvider, GITLAB_DEGRADED, type GitLabProviderOptions } from './gitlab.js';

@@ -6,7 +6,7 @@
  * Like GitHub, per-run tokens are not minted (`scopedTokens` false): the node clones, fetches and pushes with the
  * provider token, which never enters the run container (Gitea regular mode, VM-178).
  */
-import type { FetchLike } from './gitea.js';
+import type { FetchLike } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,

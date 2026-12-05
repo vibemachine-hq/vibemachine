@@ -1949,11 +1949,24 @@ describe('merge runs and in-flight merges (VM-195)', () => {
         priority: 0,
         status: 'ready',
       } as never);
-    merge('A');
+    const a = merge('A');
     const s = scheduler();
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
-    merge('B');
+    await new Promise((r) => setTimeout(r, 5)); // filed strictly after the run was queued
+    const b = merge('B');
     expect((await s.tick()).started).toHaveLength(0);
     expect(mdb.repos.runs.list({ project_id: p.id, mode: 'merge' })).toHaveLength(1);
+    // VM-787: the active run cannot read B's branch (set up before B existed), so it does not take B ...
+    const run = mdb.repos.runs.list({ project_id: p.id, mode: 'merge' })[0]!;
+    const svc = new TaskService({ db: mdb });
+    expect(svc.next(p.id, 'merge', { runId: run.id }).task?.id).toBe(a.id);
+    mdb.repos.tasks.update(a.id, { status: 'review' } as never);
+    expect(svc.next(p.id, 'merge', { runId: run.id }).task).toBeNull();
+    // ... and B gets a merge run of its own once that run ended, without an inbox item.
+    runs.end(mdb.repos.runs.get(run.id)!, 'succeeded', 'done', 'test');
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+    const second = mdb.repos.runs.list({ project_id: p.id, mode: 'merge' }).find((r) => r.id !== run.id)!;
+    expect(svc.next(p.id, 'merge', { runId: second.id }).task?.id).toBe(b.id);
+    expect(mdb.repos.inbox.list({ project_id: p.id })).toHaveLength(0);
   });
 });

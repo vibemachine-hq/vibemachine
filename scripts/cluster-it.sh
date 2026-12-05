@@ -57,6 +57,56 @@ docker image inspect "$image" >/dev/null 2>&1 || {
   echo "base image $image not found (build it on the host: docker build -f images/vibemachine/Dockerfile -t vibemachine:dev .)" >&2
   exit 2
 }
+# The overlay below replaces only dist/: the base image's node_modules must already hold every runtime dependency of
+# this tree (VM-796). Prints the missing `pkg: dep` pairs of image $1 (none = it fits).
+tree_deps() {
+  # shellcheck disable=SC2016 # JavaScript, not shell
+  node -e '
+    const fs = require("node:fs");
+    const out = {};
+    for (const p of ["master", "shared", "node", "agent-adapters"]) {
+      const deps = JSON.parse(fs.readFileSync(`packages/${p}/package.json`, "utf8")).dependencies ?? {};
+      out[p] = Object.entries(deps).filter(([, v]) => !String(v).startsWith("workspace:")).map(([k]) => k);
+    }
+    process.stdout.write(JSON.stringify(out));'
+}
+missing_deps() {
+  # shellcheck disable=SC2016 # JavaScript, not shell
+  docker run --rm --memory 128m --network none -e "DEPS=$(tree_deps)" --entrypoint node "$1" -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const deps = JSON.parse(process.env.DEPS);
+    const dirOf = (p) => (p === "master" ? "/app/master" : fs.realpathSync(`/app/master/node_modules/@vibem/${p}`));
+    const found = (dir, dep) => {
+      for (let d = dir; ; d = path.dirname(d)) {
+        if (fs.existsSync(path.join(d, "node_modules", dep, "package.json"))) return true;
+        if (d === path.dirname(d)) return false;
+      }
+    };
+    const miss = [];
+    for (const [p, list] of Object.entries(deps)) {
+      let dir;
+      try { dir = dirOf(p); } catch { miss.push(`${p}: (package missing)`); continue; }
+      for (const dep of list) if (!found(dir, dep)) miss.push(`${p}: ${dep}`);
+    }
+    process.stdout.write(miss.join(", "));' 2>&1
+}
+missing="$(missing_deps "$image")"
+if [ -n "$missing" ]; then
+  # The newest other local VibeMachine image that has them, as a hint (runs cannot rebuild vibemachine:dev).
+  hint=""
+  for cand in $(docker images --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | sort -r | cut -f2 \
+    | grep -E '(^|/)vibemachine:' | grep -vx "$image" | head -10); do
+    if [ -z "$(missing_deps "$cand")" ]; then hint="$cand"; break; fi
+  done
+  echo "cluster-it: base image $image is older than this tree: its node_modules lack ${missing}." >&2
+  if [ -n "$hint" ]; then
+    echo "cluster-it: the newest local image that has them: VIBEM_IT_CLUSTER_IMAGE=$hint scripts/cluster-it.sh" >&2
+  else
+    echo "cluster-it: rebuild it on the host (docker build -f images/vibemachine/Dockerfile -t vibemachine:dev .) or set VIBEM_IT_CLUSTER_IMAGE" >&2
+  fi
+  exit 2
+fi
 suffix=""
 if it_in_run; then suffix="-$(printf '%s' "$VIBEM_RUN_ID" | tail -c 8 | tr '[:upper:]' '[:lower:]')"; fi
 net="vibem-test-cluster${suffix}"

@@ -1,5 +1,6 @@
 import type { SecretVault } from '../secrets/index.js';
-import { GiteaProvider, type FetchLike } from './gitea.js';
+import type { FetchLike } from './fetch.js';
+import { GiteaProvider } from './gitea.js';
 import { GitHubProvider } from './github.js';
 import { GitLabProvider } from './gitlab.js';
 import { NoGitProvider, type GitProvider } from './provider.js';

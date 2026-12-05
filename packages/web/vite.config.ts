@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
@@ -36,10 +37,58 @@ function buildStamp(id: string): Plugin {
   };
 }
 
+/**
+ * Licence notices for Settings › About (task VM-26): `dist/about/LICENSE.txt` and `THIRD_PARTY.txt` (the repo's files,
+ * served as plain text) and `dist/about/licenses.json` `{total, by_license}` — the production packages the build
+ * bundles per licence, from `pnpm licenses list --prod`. Missing files or no pnpm only leave them out (with a warning):
+ * the page then shows the notice without counts.
+ */
+function aboutFiles(): Plugin {
+  let outDir = 'dist';
+  let root = '.';
+  return {
+    name: 'vibem-about-files',
+    apply: 'build',
+    configResolved(config) {
+      root = join(config.root, '..', '..');
+      outDir = join(config.root, config.build.outDir);
+    },
+    writeBundle() {
+      const dir = join(outDir, 'about');
+      mkdirSync(dir, { recursive: true });
+      for (const [from, to] of [
+        ['LICENSE', 'LICENSE.txt'],
+        ['THIRD_PARTY.md', 'THIRD_PARTY.txt'],
+      ] as const) {
+        if (existsSync(join(root, from))) copyFileSync(join(root, from), join(dir, to));
+        else console.warn(`vibem-about-files: ${from} not found, left out`);
+      }
+      try {
+        const out = execFileSync('pnpm', ['licenses', 'list', '--json', '-r', '--prod'], {
+          cwd: root,
+          encoding: 'utf8',
+          maxBuffer: 64 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        const groups = JSON.parse(out || '{}') as Record<string, { name: string; license?: string }[]>;
+        const counts = new Map<string, number>();
+        for (const [license, pkgs] of Object.entries(groups)) {
+          for (const p of pkgs) counts.set(p.license ?? license, (counts.get(p.license ?? license) ?? 0) + 1);
+        }
+        const by_license = Object.fromEntries([...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)));
+        const total = [...counts.values()].reduce((a, b) => a + b, 0);
+        writeFileSync(join(dir, 'licenses.json'), `${JSON.stringify({ total, by_license })}\n`);
+      } catch (err) {
+        console.warn(`vibem-about-files: no licence summary (${(err as Error).message.split('\n')[0]})`);
+      }
+    },
+  };
+}
+
 export default defineConfig(({ command }) => {
   const id = command === 'build' ? buildId() : 'dev';
   return {
-    plugins: [react(), tailwindcss(), buildStamp(id)],
+    plugins: [react(), tailwindcss(), buildStamp(id), aboutFiles()],
     define: { 'import.meta.env.VIBEM_WEB_BUILD': JSON.stringify(id) },
     resolve: { conditions: ['@vibem/source'] },
     // Dev server proxies the API (and its WebSocket) to a master on :3100 (VIBEM_DEV_MASTER to change).
