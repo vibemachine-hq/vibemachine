@@ -48,6 +48,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   deleteRepo: { operationId: 'deleteRepo', method: 'DELETE', path: '/projects/:id/repos/:repo', body: false },
   listGitLinks: { operationId: 'listGitLinks', method: 'GET', path: '/projects/:id/git-links', body: false },
   syncGitLinks: { operationId: 'syncGitLinks', method: 'POST', path: '/projects/:id/git/sync', body: false },
+  installGitWebhooks: { operationId: 'installGitWebhooks', method: 'POST', path: '/projects/:id/git/webhooks', body: true },
   pushRepoMirror: { operationId: 'pushRepoMirror', method: 'POST', path: '/projects/:id/repos/:repo/mirrors/:mirror/push', body: true },
   createRepoPushToken: { operationId: 'createRepoPushToken', method: 'POST', path: '/projects/:id/repos/:repo/push-token', body: false },
   deleteRepoPushToken: { operationId: 'deleteRepoPushToken', method: 'DELETE', path: '/projects/:id/repos/:repo/push-token', body: false },

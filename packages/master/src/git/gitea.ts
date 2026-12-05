@@ -9,6 +9,7 @@ import {
   type GitProviderStatus,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
+  type EnsureWebhookInput,
   type MergeBranchInput,
   type MergeBranchResult,
   type OpenPullRequestInput,
@@ -435,6 +436,44 @@ export class GiteaProvider implements GitProvider {
     const repo = await this.repoPath(name);
     if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
     if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  /**
+   * The repo's webhook to the master (task VM-14): one hook per URL, JSON, signed with the secret. Gitea refuses event
+   * names it does not know (`workflow_job` before 1.23, `status` before 1.22): those are dropped and it is retried.
+   */
+  async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
+    const repo = await this.repoPath(input.repo);
+    const hooks = await this.pages<{ id: number; config?: { url?: string } }>(`${repo}/hooks`);
+    const existing = hooks.find((h) => h.config?.url === input.url);
+    let events = [...input.events];
+    for (;;) {
+      const body = {
+        type: 'gitea',
+        active: true,
+        branch_filter: '*',
+        events,
+        config: { url: input.url, content_type: 'json', secret: input.secret },
+      };
+      const r = existing
+        ? await this.request('PATCH', `${repo}/hooks/${existing.id}`, { body, allow: [422] })
+        : await this.request('POST', `${repo}/hooks`, { body, allow: [422] });
+      if (r.status < 300) return { status: existing ? 'updated' : 'created', events };
+      const message = giteaMessage(r.body);
+      const unknown = events.find((e) => message.includes(e));
+      if (!unknown || events.length <= 1) {
+        throw new GitProviderError('invalid', `Gitea refused the webhook${message}`, 422);
+      }
+      events = events.filter((e) => e !== unknown);
+    }
+  }
+
+  async branchHead(name: string, branch: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(branch)}`, {
+      allow: [404],
+    });
+    return r.status === 404 ? null : (r.body?.commit?.id ?? null);
   }
 
   private async repoPath(name: string): Promise<string> {

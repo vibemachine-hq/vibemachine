@@ -65,6 +65,16 @@ export interface OpenPullRequestInput {
   body: string;
 }
 
+/** `ensureWebhook` (task VM-14): a repo webhook to the master, signed with `secret` (HMAC-SHA256 of the body). */
+export interface EnsureWebhookInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  url: string;
+  secret: string;
+  /** Provider event names (Gitea: `issues`, `issue_comment`, `pull_request`, `status`, …). */
+  events: string[];
+}
+
 /** A pull request as the git server reports it. */
 export interface PullRequestInfo {
   number: number;
@@ -292,6 +302,13 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   listIssues?(repo: string, opts?: { since?: string }): Promise<ProviderIssue[]>;
   /** Comments on an issue or pull request, then closes it when `close` is set. */
   commentIssue?(repo: string, number: number, body: string, opts?: { close?: boolean }): Promise<void>;
+  /**
+   * Creates the repo's webhook to `url`, or updates the one already pointing there (secret and events); returns which
+   * events the server accepted (older servers lack some, e.g. `workflow_job`).
+   */
+  /** Head commit of a branch; null when it does not exist (task VM-14: which branch a commit status is about). */
+  branchHead?(repo: string, branch: string): Promise<string | null>;
+  ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
 }
 
 /** Provider used when none is configured: every operation fails with `not_configured`. */

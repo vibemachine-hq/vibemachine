@@ -47,6 +47,8 @@ APP_DATA_PATH = $work/data
 DISABLE_REGISTRATION = true
 [mailer]
 ENABLED = false
+[webhook]
+ALLOWED_HOST_LIST = *
 [log]
 LEVEL = Warn
 ROOT_PATH = $work/log
@@ -75,6 +77,8 @@ else
     -e GITEA__service__DISABLE_REGISTRATION=true \
     -e GITEA__mailer__ENABLED=false \
     -e GITEA__log__LEVEL=Warn \
+    -e GITEA__webhook__ALLOWED_HOST_LIST='*' \
+    -e GITEA__webhook__DELIVER_TIMEOUT=10 \
     "$image" >/dev/null
   gitea() { docker exec -u git "$name" gitea "$@"; }
 fi
@@ -97,6 +101,16 @@ gitea admin user create --username vibem-user --password "$admin_pw" \
   --email user@vibemachine.invalid --must-change-password=false >/dev/null
 user_token=$(gitea admin user generate-access-token --username vibem-user --token-name it --raw \
   --scopes write:repository,write:user,write:issue)
+# Where Gitea delivers webhooks to the test's master (task VM-14): this container's address on the service network
+# in a run, 127.0.0.1 with the binary; empty on the host with Docker (the webhook scenario is skipped there).
+callback=""
+if [ -n "$bin" ]; then
+  callback=127.0.0.1
+elif [ -n "${it_net:-}" ]; then
+  callback=$(docker network inspect "$it_net" \
+    -f '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{"\n"}}{{end}}' | awk -v n="$name" '$1 != n && $2 != "" {sub(/\/.*/, "", $2); print $2; exit}')
+fi
+VIBEM_IT_GITEA_CALLBACK_HOST="$callback" \
 VIBEM_IT_GITEA_URL="$url" VIBEM_IT_GITEA_TOKEN="$token" VIBEM_IT_GITEA_OWNER=vibem-it \
   VIBEM_IT_GITEA_USER_TOKEN="$user_token" \
   pnpm vitest run packages/master/test/gitea.it.test.ts "$@"

@@ -7,6 +7,7 @@ export {
   type CreateRepoInput,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
+  type EnsureWebhookInput,
   type GitProvider,
   type GitProviderCapabilities,
   type GitProviderErrorCode,

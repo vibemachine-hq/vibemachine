@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { pino } from 'pino';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
@@ -830,6 +830,93 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       await git.deleteRepo('it-pr-lib');
     }
   }, 120_000);
+
+  it.skipIf(!process.env.VIBEM_IT_GITEA_CALLBACK_HOST)(
+    'webhooks (task VM-14): installed on the repos; a new issue arrives as a task at once, a failed status as a bug task',
+    async () => {
+      const mdb = memoryDb();
+      const tokens = new TokenService({ repos: mdb.repos });
+      const ownerToken = tokens.create({ scope: 'owner' }).secret;
+      const port = await freeTestPort();
+      const app = await buildApp({
+        env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_MASTER_KEY: 'w'.repeat(64) }),
+        logger: pino({ level: 'silent' }),
+        db: mdb,
+        tokens,
+        git,
+      });
+      const inject = async (method: 'POST' | 'PATCH', path: string, payload: object) => {
+        const res = await app.inject({
+          method,
+          url: `/api/v1${path}`,
+          headers: { authorization: `Bearer ${ownerToken}` },
+          payload,
+        });
+        return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+      };
+      try {
+        await app.listen({ host: '0.0.0.0', port });
+        const created = await inject('POST', '/projects', {
+          name: 'IT Hooks',
+          repos: [{ name: 'code', issue_sync: true }],
+        });
+        expect(created.status).toBe(201);
+        const projectId = created.body.id as string;
+        const installed = await inject('POST', '/projects/it-hooks/git/webhooks', {
+          base_url: `http://${process.env.VIBEM_IT_GITEA_CALLBACK_HOST}:${port}`,
+        });
+        expect(installed.status).toBe(200);
+        const repos = installed.body.repos as { repo: string; status: string; events: string[] }[];
+        expect(repos.map((r) => [r.repo, r.status])).toEqual([
+          ['workspace', 'created'],
+          ['code', 'created'],
+        ]);
+        const events = repos[1]!.events;
+        expect(events).toContain('issues');
+        const gitea = async (method: string, path: string, body?: unknown) => {
+          const res = await fetch(`${url}/api/v1/repos/${owner}/it-hooks-code${path}`, {
+            method,
+            headers: { authorization: `token ${token}`, 'content-type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          return (await res.json()) as Record<string, unknown>;
+        };
+        // No polling here (git.poll_minutes is never reached): only the webhook can bring the issue in.
+        await gitea('POST', '/issues', { title: 'Hooked issue', body: 'from a webhook' });
+        await vi.waitFor(
+          () => expect(mdb.repos.tasks.list(projectId).some((t) => t.title === 'Hooked issue')).toBe(true),
+          { timeout: 30_000, interval: 250 },
+        );
+        // Gitea sends commit-status webhooks from 1.23 on (1.22 accepts the event name and never delivers it).
+        const version = ((await (await fetch(`${url}/api/v1/version`)).json()) as { version: string }).version;
+        const [major, minor] = version.split('.').map(Number);
+        if (events.includes('status') && (major! > 1 || minor! >= 23)) {
+          await git.seedFiles({ repo: 'it-hooks-code', files: [{ path: 'a.txt', content: 'a' }], message: 'init' });
+          const branch = await gitea('GET', '/branches/main');
+          const sha = (branch.commit as { id: string }).id;
+          await gitea('POST', `/statuses/${sha}`, {
+            state: 'failure',
+            context: 'ci/it',
+            target_url: 'https://ci.example.com/run/1',
+            description: 'tests failed',
+          });
+          await vi.waitFor(
+            () =>
+              expect(
+                mdb.repos.tasks.list(projectId).find((t) => t.title === 'CI failed: ci/it on main (code)')?.type,
+              ).toBe('bug'),
+            { timeout: 30_000, interval: 250 },
+          );
+        }
+      } finally {
+        await app.close();
+        mdb.close();
+        await git.deleteRepo('it-hooks-workspace');
+        await git.deleteRepo('it-hooks-code');
+      }
+    },
+    90_000,
+  );
 
   it('rejects a wrong admin token', async () => {
     const bad = new GiteaProvider({ url: baseUrl, owner, token: () => 'not-a-token' });

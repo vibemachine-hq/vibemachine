@@ -747,6 +747,30 @@ export const adminCommands: Command[] = [
     },
   },
   {
+    path: ['git', 'webhooks', 'install'],
+    summary:
+      "install the project's webhooks on its git provider repos: issues and reviews sync at once, CI failures become tasks (owner)",
+    write: true,
+    options: {
+      project: projectOpt,
+      'base-url': {
+        type: 'string',
+        value: '<url>',
+        description: 'URL the git server reaches the master at (default VIBEM_GIT_BASE_URL)',
+      },
+    },
+    async run(ctx) {
+      const r = await ctx.call('installGitWebhooks', {
+        params: { id: ctx.project() },
+        body: (ctx.str('base-url') ? { base_url: ctx.str('base-url') } : {}) as never,
+      });
+      ctx.print(r, () => [
+        `webhook URL ${r.url}`,
+        ...r.repos.map((x) => `${x.repo}: ${x.status}${x.message ? ` — ${x.message}` : ''}`),
+      ]);
+    },
+  },
+  {
     path: ['git', 'key', 'show'],
     summary: "the project's SSH deploy key: add the public key on every SSH remote (generated on first use)",
     options: { project: projectOpt },

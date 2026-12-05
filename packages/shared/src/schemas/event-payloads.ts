@@ -400,6 +400,20 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // A pull request VibeMachine opened was merged (its tasks are done) or closed without a merge (VM-21).
   .define(v1('git.pr_merged', GitLinkChange))
   .define(v1('git.pr_closed', GitLinkChange))
+  // A CI check failed on a pull request's branch (note on its tasks) or a merge branch (a bug task; VM-14 webhooks).
+  .define(
+    v1(
+      'git.ci_failed',
+      loose({
+        repo: z.string(),
+        branch: z.string(),
+        sha: z.string(),
+        context: z.string(),
+        url: z.string().nullable(),
+        task_ids: z.array(Ulid),
+      }),
+    ),
+  )
   // Issue sync (VM-21): an issue became a task, closed its task, or the task closed the issue.
   .define(v1('git.issue_synced', GitLinkChange.extend({ action: z.string(), task_id: Ulid.optional() })))
   // A lane run changed paths outside its lane (SPEC §17.35, task 475).

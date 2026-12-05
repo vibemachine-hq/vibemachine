@@ -113,6 +113,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerGitRoutes } from './api/git.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
+import { GiteaWebhooks } from './webhooks/gitea.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
@@ -2515,8 +2516,24 @@ export async function buildApp({
         registerGitLinkRoutes(
           api,
           { repos: db.repos },
-          { repos: db.repos, ...(providerSync ? { sync: providerSync } : {}) },
+          {
+            repos: db.repos,
+            ...(providerSync ? { sync: providerSync } : {}),
+            ...(secretVault ? { webhooks: { vault: secretVault, gitFor: projectGit, baseUrl: env.gitBaseUrl } } : {}),
+          },
         );
+        // Gitea webhooks (task VM-14): public, authenticated by the delivery's signature.
+        if (secretVault) {
+          new GiteaWebhooks({
+            repos: db.repos,
+            vault: secretVault,
+            ...(providerSync ? { sync: providerSync } : {}),
+            gitFor: projectGit,
+            tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+            ...(bus ? { events: bus } : {}),
+            log: (msg, data) => app.log.warn(data ?? {}, msg),
+          }).register(api);
+        }
         registerGitRoutes(
           api,
           { repos: db.repos },

@@ -2610,7 +2610,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   says the in-process node shares that process. `GET /system/history` serves them; Settings › About charts "Master
   heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
-- **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
+- **External triggers** (task VM-14, §17.13): Gitea webhooks — issues/reviews trigger the provider sync at once, CI failures become tasks or notes.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand
   (create by name, link repos, `vibem task bulk` for backlogs). Generic imports stay: plain folders (§17.34), project
   export/import between installations (§17.16).
@@ -2929,6 +2929,20 @@ issue cancels a task still in backlog/ready/blocked (started work is kept); reop
 synced task that is done or cancelled closes its issue with a comment carrying the handoff (`git.issue_synced`
 `{action: task_created | issue_closed | issue_reopened | task_closed}`). Issues closed before the sync saw them are
 not imported.
+**Webhooks** (task VM-14): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs or updates
+one hook per provider repo of the project to `<base>/api/v1/webhooks/gitea/<slug>` (`base` = `VIBEM_GIT_BASE_URL`
+or `base_url`), events issues, issue_comment, pull_request, the review events, status and workflow_job (event names
+the server refuses are dropped), signed with a per-project secret generated into the vault (`VIBEM_WEBHOOK_<project
+id>`, not scoped to the project: runs never see it). The receiver is public and authenticates each delivery by its
+HMAC-SHA256 (`X-Gitea-Signature`, or `X-Hub-Signature-256: sha256=…`); bad or missing signature → 401, unknown
+project or no secret → 404, otherwise 202 at once. Issue/comment/PR/review events start a sync pass after 2 s
+(deliveries in that window share it). CI failures — `status` with state failure/error (Gitea sends no branch: the
+branch is the watched one whose head is the sha — open pull-request heads, `merge_to`, the default branch) or
+`workflow_job`/`workflow_run` completed with conclusion failure — on the head branch of an open pull request
+VibeMachine opened add a `## CI failed on pull request #n` note to its tasks; on `merge_to`/the default branch they file
+one open bug task per repo, branch and check (`CI failed: <check> on <branch> (<repo>)`, priority 1, label `ci`; a
+repeat adds a note); other branches are ignored. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+Gitea delivers commit-status webhooks from 1.23 on; with 1.22 the hook carries the event but never fires it.
 
 ### 17.14 Project templates
 Template = bundle {workspace files (rules.md, .vibemachine/Dockerfile, setup.sh), repos layout, config overrides,

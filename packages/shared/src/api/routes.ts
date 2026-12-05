@@ -236,6 +236,8 @@ import {
   GitRemoteTestResult,
   GitLink,
   GitSyncReport,
+  GitWebhookInstall,
+  GitWebhookInstallResult,
   KnownHost,
   Repo,
   RepoCreate,
@@ -784,6 +786,18 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     response: GitSyncReport,
+  },
+
+  installGitWebhooks: {
+    method: 'POST',
+    path: '/projects/:id/git/webhooks',
+    summary:
+      "Install (or update) the project's webhooks on its git provider repos (task VM-14): issue/PR events trigger a sync at once, CI failures become tasks",
+    tags: ['repos'],
+    scopes: [O],
+    params: ProjectParams,
+    body: GitWebhookInstall,
+    response: GitWebhookInstallResult,
   },
 
   pushRepoMirror: {

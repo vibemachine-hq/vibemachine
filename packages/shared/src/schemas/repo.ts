@@ -275,6 +275,39 @@ export const GitSyncReport = named(
 );
 export type GitSyncReport = z.infer<typeof GitSyncReport>;
 
+/** `POST /projects/:id/git/webhooks` (task VM-14): install the project's Gitea webhooks. */
+export const GitWebhookInstall = named(
+  'GitWebhookInstall',
+  z.object({
+    /**
+     * Base URL the git server reaches the master at (default: the master's git base URL, `VIBEM_GIT_BASE_URL`); the
+     * hook URL is `<base>/api/v1/webhooks/gitea/<project slug>`.
+     */
+    base_url: z
+      .string()
+      .max(500)
+      .regex(/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/, 'expected an http(s) URL without credentials')
+      .optional(),
+  }),
+);
+export type GitWebhookInstall = z.infer<typeof GitWebhookInstall>;
+
+export const GitWebhookInstallResult = named(
+  'GitWebhookInstallResult',
+  z.object({
+    url: z.string(),
+    repos: z.array(
+      z.object({
+        repo: z.string(),
+        status: z.enum(['created', 'updated', 'failed', 'skipped']),
+        events: z.array(z.string()),
+        message: z.string().nullable(),
+      }),
+    ),
+  }),
+);
+export type GitWebhookInstallResult = z.infer<typeof GitWebhookInstallResult>;
+
 /** A project's SSH deploy key (SPEC §17.33, task 323): add `public_key` on the remote; the private key stays in the vault. */
 export const DeployKey = named(
   'DeployKey',

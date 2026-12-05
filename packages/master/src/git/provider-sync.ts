@@ -41,6 +41,8 @@ export interface ProviderSyncOptions {
   tasks: Pick<TaskService, 'act' | 'handoff' | 'create'>;
   events?: EventBus;
   now?: () => number;
+  /** How long a webhook-requested pass waits for more deliveries (default 2 s). */
+  webhookDelayMs?: number;
   /** How often the sync checks whether a pass is due (default 30 s). */
   tickMs?: number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -81,6 +83,8 @@ export class ProviderSync {
   private running: Promise<unknown> | undefined;
   /** One pass per project at a time (the timer and the API may overlap). */
   private readonly projects = new Map<string, Promise<ProviderSyncReport>>();
+  /** Passes requested by webhooks that have not started yet. */
+  private readonly pending = new Map<string, Promise<ProviderSyncReport>>();
 
   constructor(private readonly opts: ProviderSyncOptions) {}
 
@@ -107,6 +111,24 @@ export class ProviderSync {
     })().finally(() => (this.running = undefined));
     this.running = running;
     return running;
+  }
+
+  /**
+   * A pass soon (webhooks, task VM-14): deliveries within `delayMs` share one pass, which starts after the delay so a
+   * burst (issue + label + comment) is read once.
+   */
+  soon(projectId: string, delayMs = this.opts.webhookDelayMs ?? 2_000): Promise<ProviderSyncReport> {
+    const pending = this.pending.get(projectId);
+    if (pending) return pending;
+    const next = new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, delayMs);
+      t.unref?.();
+    }).then(() => {
+      this.pending.delete(projectId);
+      return this.syncProject(projectId);
+    });
+    this.pending.set(projectId, next);
+    return next;
   }
 
   /** One pass over a project's pull requests and synced issues (queued behind a pass already running). */

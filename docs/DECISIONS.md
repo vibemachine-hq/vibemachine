@@ -2747,3 +2747,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   pushing onto the old branch. Issues closed in the provider cancel only tasks nobody started. The
   `IntegrationStrategy` extension point stays unimplemented as a class: the strategy is a repo field the merge service
   reads, which keeps one merge queue per project.
+- **2026-12-05 — Gitea webhooks (task VM-14).** The receiver lives outside the route contract (a plain Fastify route
+  with its own raw-body parser) because the HMAC covers the exact bytes Gitea sent; it is public and trusts only the
+  signature. Webhooks do not carry the work themselves: issue and review events just schedule the VM-21 sync pass (2 s
+  coalescing), so polling and webhooks share one code path and a missed delivery is healed by the next poll. CI
+  failures file tasks only for merge branches (one open task per repo, branch and check) and become notes on pull
+  requests VibeMachine opened; failures on other branches are ignored rather than flooding the backlog. Hooks are
+  installed explicitly (`vibem git webhooks install`), not on every repo change, because the URL Gitea must reach is
+  installation-specific. Gitea's `status` payload names no branch, so the branch is the watched one whose head is
+  the commit; Gitea 1.22 never sends status webhooks (1.23+ does; the IT checks it with `VIBEM_TEST_GITEA_IMAGE`).

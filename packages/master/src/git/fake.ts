@@ -8,6 +8,7 @@ import {
   type GitProviderStatus,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
+  type EnsureWebhookInput,
   type MergeBranchInput,
   type MergeBranchResult,
   type OpenPullRequestInput,
@@ -58,6 +59,10 @@ export class FakeGitProvider implements GitProvider {
   /** Comments by `repo#number` (pull requests and issues share numbers, as in Gitea). */
   readonly comments = new Map<string, ProviderComment[]>();
   readonly issues = new Map<string, ProviderIssue[]>();
+  /** Branch heads by `repo:branch` (task VM-14). */
+  readonly heads = new Map<string, string>();
+  /** Webhooks by repo name (task VM-14). */
+  readonly webhooks = new Map<string, EnsureWebhookInput[]>();
   /** `commentIssue` calls. */
   readonly posted: { repo: string; number: number; body: string; close: boolean }[] = [];
   private numbers = 0;
@@ -247,6 +252,22 @@ export class FakeGitProvider implements GitProvider {
     if (pr && pr.state === 'open') pr.state = 'closed';
     const issue = this.issues.get(repo)?.find((i) => i.number === number);
     if (issue) issue.state = 'closed';
+  }
+
+  async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
+    this.guard(`ensureWebhook:${input.repo}`);
+    if (!this.repos.has(input.repo)) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
+    const list = this.webhooks.get(input.repo) ?? [];
+    const i = list.findIndex((h) => h.url === input.url);
+    if (i >= 0) list[i] = { ...input };
+    else list.push({ ...input });
+    this.webhooks.set(input.repo, list);
+    return { status: i >= 0 ? 'updated' : 'created', events: [...input.events] };
+  }
+
+  async branchHead(repo: string, branch: string): Promise<string | null> {
+    this.guard(`branchHead:${repo}:${branch}`);
+    return this.heads.get(`${repo}:${branch}`) ?? null;
   }
 
   /** Test helper: a new issue (numbers shared with pull requests). */
