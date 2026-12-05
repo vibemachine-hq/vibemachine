@@ -66,10 +66,14 @@ COPY --chmod=755 images/vibemachine-run/chromium /usr/local/bin/chromium
 # MCP servers are installed per node into `tools/mcp-<name>/<version>/` (npm/PyPI packages, task 257; release
 # binaries such as gitea-mcp, checksum-verified, task 291).
 # Runs as any uid (task 207): the node starts containers as its own uid:gid; the entrypoint gives an unknown uid a
-# passwd entry (nss_wrapper) and a writable HOME. Dead push URLs end in a readable message (git-remote-vibem-push-denied).
+# passwd entry and a writable HOME. Dead push URLs end in a readable message (git-remote-vibem-push-denied).
+# /etc/passwd and /etc/group are writable for any uid (task VM-752): the entrypoint appends the run user there instead
+# of preloading nss_wrapper, under which full Chromium builds hang. Runs have no-new-privileges and no capabilities
+# (setuid bits do nothing), so an entry gains nothing. nss_wrapper stays as the fallback when they are not writable.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libnss-wrapper \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && chmod 0666 /etc/passwd /etc/group
 COPY --chmod=755 images/vibemachine-run/entrypoint.sh /usr/local/bin/vibem-run-entrypoint
 COPY --chmod=755 images/vibemachine-run/git-remote-vibem-push-denied /usr/local/bin/git-remote-vibem-push-denied
 # vibem CLI (talks to the master with the run token).

@@ -2716,3 +2716,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   still stops), and `resources.requests.pids` 1024 (it used to fall back to the limit), so placement still fits 8 runs
   on a default node (allocatable 8192) instead of 2. Runs now report their pids peak and limit hits, so the value can be
   re-based on data like memory. The project-layer 4096 the controller set on 2026-12-05 matches the new default.
+- 2026-12-05 (task VM-752): **run image: `/etc/passwd` and `/etc/group` writable, nss_wrapper only as a fallback.**
+  Runs execute as the node's uid, which has no passwd entry in the image; the entrypoint used to give it one by
+  preloading libnss_wrapper into every process. Under that preload every full Chromium build hangs at launch (its
+  crashpad handler deadlocks on a futex; reproduced in a run, also with `NSS_WRAPPER_DISABLE_DEEPBIND=1` and with
+  nss_wrapper 1.1.16 built on bookworm, so no upgrade fixes it), so a project's own `chromium.launch({executablePath})`
+  hung where the browser MCPs' wrapper (VM-478) did not. The image now leaves both files writable (0666) and the
+  entrypoint appends the run user there; nothing is preloaded. A forged entry gains nothing: runs have
+  `no-new-privileges` and no capabilities (setuid bits are ignored), and a run can already start root sibling
+  containers through its Docker proxy. When the files are not writable (an older image, a read-only rootfs) the
+  entrypoint falls back to nss_wrapper as before.

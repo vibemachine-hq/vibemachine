@@ -3,8 +3,8 @@
 # /vibem/tools/playwright/<version>/bin (with a `chromium` link into its browsers) on the session PATH when the run
 # needs it (browser MCP servers, config `tools.require`).
 #
-# Without nss_wrapper (task VM-478): the entrypoint preloads libnss_wrapper for a uid without a passwd entry, and with
-# it the full Chromium build hangs at launch — its crashpad handler deadlocks on a futex and the browser waits on its
+# Without nss_wrapper (task VM-478): the entrypoint may preload libnss_wrapper for a uid without a passwd entry (only
+# as a fallback since VM-752, when /etc/passwd is not writable), and with it the full Chromium build hangs at launch — its crashpad handler deadlocks on a futex and the browser waits on its
 # socket forever (Playwright MCP: "Timeout 180000ms"). Chromium needs no passwd entry (HOME is set). No core dumps
 # either: the run container's core ulimit is 0 already (VM-678); this keeps an older node's run out of the checkout.
 pre=

@@ -1,21 +1,34 @@
 #!/bin/sh
 # Entrypoint of run containers (task 207). The node starts runs as its own uid:gid so the run can write its session
-# repos; that uid usually has no entry in /etc/passwd here. Give it one through nss_wrapper (ssh, whoami and
-# getpwuid() need it) and a writable HOME, then exec the command.
+# repos; that uid usually has no entry in /etc/passwd here. Give it one (ssh, whoami, getpwuid() and Node's
+# os.userInfo() need it) and a writable HOME, then exec the command.
+# The entry is appended to /etc/passwd and /etc/group, which the image leaves writable (task VM-752): runs have
+# no-new-privileges and no capabilities, so a forged entry gains nothing. nss_wrapper (an LD_PRELOAD) is only the
+# fallback for an image or container where they are not writable: with it preloaded, every full Chromium build hangs at
+# launch (its crashpad handler deadlocks on a futex; nss_wrapper 1.1.16 does too).
 uid=$(id -u)
 gid=$(id -g)
-if ! getent passwd "$uid" >/dev/null 2>&1; then
+entry=$(getent passwd "$uid" 2>/dev/null)
+# Also for the run user added by an earlier start (a terminal shell execs through here again with a fresh env).
+if [ -z "$entry" ] || [ "${entry%%:*}" = vibem-run ]; then
   if [ -z "$HOME" ] || [ "$HOME" = / ] || ! [ -w "$HOME" ]; then
     HOME=/home/vibem
     [ -w "$HOME" ] || HOME=/tmp/vibem-home
   fi
   mkdir -p "$HOME" 2>/dev/null
-  nss=$(mktemp -d /tmp/vibem-nss.XXXXXX)
-  { cat /etc/passwd; echo "vibem-run:x:${uid}:${gid}:VibeMachine run:${HOME}:/bin/bash"; } >"$nss/passwd"
-  { cat /etc/group; getent group "$gid" >/dev/null 2>&1 || echo "vibem-run:x:${gid}:"; } >"$nss/group"
-  lib=$(find /usr/lib -name libnss_wrapper.so -print -quit 2>/dev/null)
-  if [ -n "$lib" ]; then
-    export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$lib" NSS_WRAPPER_PASSWD="$nss/passwd" NSS_WRAPPER_GROUP="$nss/group"
+  if [ -n "$entry" ]; then
+    :
+  elif [ -w /etc/passwd ] && [ -w /etc/group ]; then
+    echo "vibem-run:x:${uid}:${gid}:VibeMachine run:${HOME}:/bin/bash" >>/etc/passwd
+    getent group "$gid" >/dev/null 2>&1 || echo "vibem-run:x:${gid}:" >>/etc/group
+  else
+    nss=$(mktemp -d /tmp/vibem-nss.XXXXXX)
+    { cat /etc/passwd; echo "vibem-run:x:${uid}:${gid}:VibeMachine run:${HOME}:/bin/bash"; } >"$nss/passwd"
+    { cat /etc/group; getent group "$gid" >/dev/null 2>&1 || echo "vibem-run:x:${gid}:"; } >"$nss/group"
+    lib=$(find /usr/lib -name libnss_wrapper.so -print -quit 2>/dev/null)
+    if [ -n "$lib" ]; then
+      export LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$lib" NSS_WRAPPER_PASSWD="$nss/passwd" NSS_WRAPPER_GROUP="$nss/group"
+    fi
   fi
   export HOME USER=vibem-run LOGNAME=vibem-run
 fi
