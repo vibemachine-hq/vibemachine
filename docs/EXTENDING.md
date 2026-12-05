@@ -13,7 +13,7 @@ implementation by name or capability; concrete implementations are registered at
 | `trigger` | `TriggerSource` — fires automations | `cron`, `webhook` (later) | `FakeTriggerSource` |
 | `artifacts` | `ArtifactStore` — put/get/delete run outputs | `local` (later) | `MemoryArtifactStore` |
 | `context` | `ContextProvider` — prompt snippets within a token budget | memory search, repo map, code search (later) | `FakeContextProvider` |
-| `integration` | `IntegrationStrategy` — branch → `merge_to` (merge or PR) | `direct`, `pull_request` (later) | `FakeIntegrationStrategy` |
+| `integration` | `IntegrationStrategy` — branch → `merge_to` (merge or PR) | `direct`, `pull_request` (repo field `integration`, task VM-21: the merge service and `ProviderSync` over the provider's optional `openPullRequest`/`getPullRequest`/`listComments`/`listIssues`/`commentIssue`) | `FakeIntegrationStrategy`; `FakeGitProvider` pulls/issues |
 
 Fakes (except the git one) are exported from `@vibem/shared/testing`; they never touch Docker, the network or
 provider limits.

@@ -125,6 +125,10 @@ describe('integration pull_request (task VM-21)', () => {
       sha: 'abc123',
       number: pr.number,
     });
+    expect(mdb.repos.events.list({ type: 'run.integrated' })[0]).toMatchObject({
+      run_id: run.id,
+      data: { mode: 'pull_request', repos: [{ repo: 'lib', base: 'main', status: 'merged', sha: 'abc123' }] },
+    });
     // A merged link is not looked at again.
     git.calls.length = 0;
     await sync.syncProject(projectId);

@@ -2904,6 +2904,31 @@ Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) 
 provider with the task summary, artifacts links and test results; the owner reviews/merges in Gitea or in the
 VibeMachine UI; review comments come back as task notes/inbox items; merged PR closes the task). Optional issue sync
 with the git provider (issue ⇄ task, labels/status mapping).
+Implemented (task VM-21): repo fields `integration: direct | pull_request` (default `direct`) and `issue_sync` (default
+false); both need a provider with `pull_requests` (Gitea) and a repo on it (not a generic remote with its own
+credential), else 400. **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
+branch into `merge_to` instead of merging (an open one for the same branches is reused): title `<KEY>: <task title>`,
+body with a link to the run (`notifications.ui_url`), the run summary, each task's acceptance and handoff (how it was
+verified, test results) and links to the run's artifacts. Event `run.pr_opened` (run log step `merge`); the link is a
+`GitLink {kind: pull_request, number, url, state, run_id, task_ids, head, base, seen}`. The run's finished tasks go
+to `waiting` with `waiting_on` = the pull request URL (a test run would test `merge_to` without the work). An open
+pull request of the same tasks in the repo from an earlier run is closed with "Superseded by #n". Workspace
+terminals keep merging directly. **Sync** (`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`;
+webhooks, VM-14, will call the same pass): new conversation comments, reviews and inline review comments of open
+pull requests are appended to the tasks' handoffs as a `## Review comments on pull request #n` section (what the
+next run reads) and published as `git.comment` per task (the task's activity); comments VibeMachine wrote itself
+start with `<!-- vibemachine -->` and are skipped. A `REQUEST_CHANGES` review sends tasks waiting on the pull
+request back to `ready` (a dev run reworks them; its pull request supersedes the old one); merged → the tasks are
+`done` (`git.pr_merged`, merge sha); closed unmerged → back to `ready` (`git.pr_closed`). No inbox item: the owner
+wrote the comments; the review view in the UI is VM-775. **Issue sync**: a new open issue becomes a task (`source`
+`external:<provider>`, label `issue`, description = body + link); labels map to fields — `p0`…`p3` or
+`priority/<0-3|urgent|critical|high|medium|normal|low>` → priority (default 2), `bug` → bug, `enhancement`/`feature`
+→ feature, `question`/`research` → research, `chore` → chore (also as `type/…`), `ready`/`status/ready` → status
+`ready` (default `backlog`), the rest are task labels. Issue comments become notes like review comments; closing the
+issue cancels a task still in backlog/ready/blocked (started work is kept); reopening it reopens a cancelled task; a
+synced task that is done or cancelled closes its issue with a comment carrying the handoff (`git.issue_synced`
+`{action: task_created | issue_closed | issue_reopened | task_closed}`). Issues closed before the sync saw them are
+not imported.
 
 ### 17.14 Project templates
 Template = bundle {workspace files (rules.md, .vibemachine/Dockerfile, setup.sh), repos layout, config overrides,

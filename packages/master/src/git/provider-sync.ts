@@ -193,6 +193,21 @@ export class ProviderSync {
       this.publishLink('git.pr_merged', current, repo, `pull request #${link.number} (${repo.name}) merged`, {
         sha: pr.mergeSha,
       });
+      // The run's work reached its merge branch now: the trigger of "deploy after merges" (VM-27) in PR mode too.
+      if (link.run_id) {
+        const base = link.base ?? repo.merge_to;
+        this.opts.events?.publish({
+          type: 'run.integrated',
+          actor: 'system',
+          project_id: repo.project_id,
+          run_id: link.run_id,
+          summary: `pull request #${link.number} merged: ${repo.name} → ${base}`,
+          data: {
+            mode: 'pull_request',
+            repos: [{ repo: repo.name, base, status: 'merged', ...(pr.mergeSha ? { sha: pr.mergeSha } : {}) }],
+          },
+        });
+      }
     } else {
       report.closed++;
       report.tasks_reopened += this.reopenWaiting(link, `Pull request #${link.number} was closed without a merge`);

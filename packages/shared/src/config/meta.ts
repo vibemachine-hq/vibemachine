@@ -1836,7 +1836,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     'git.poll_minutes': {
       label: 'Poll remotes every',
-      description: 'Minutes between checks of generic git remotes for pushes made outside VibeMachine. 0 = never poll.',
+      description:
+        'Minutes between checks of generic git remotes for pushes made outside VibeMachine, and between syncs of pull ' +
+        'requests and issues with the git provider (repos with pull-request integration or issue sync). 0 = never poll.',
       control: minutes,
       effect: 'immediate',
       unit: 'min',
