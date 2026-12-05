@@ -14,6 +14,9 @@ native `vibemachine` image of that architecture:
 scripts/native-bundle.sh --image vibemachine:dev --out dist-native
 ```
 
+`<version>` is the image's build identity (`0.4.0+3ecb144f`: its version label, else the build stamp it carries), the
+same build its master and nodes report; `--version` overrides it.
+
 ## Install
 
 ```sh
