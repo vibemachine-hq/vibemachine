@@ -25,6 +25,7 @@ import {
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { listInboxAll, type InboxList } from '../lib/inbox.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
@@ -70,8 +71,14 @@ export const INBOX_TYPE_CHIPS = [
 export type ProjectFilter = string | null;
 
 /** Query keys (all under `['inbox', …]` so answers and live events invalidate them). */
-export const inboxListKey = (view: InboxView, type: InboxType | null, project: ProjectFilter) =>
-  ['inbox', 'list', view, type ?? 'all', project ?? 'all'] as const;
+export const inboxListKey = (view: InboxView, type: InboxType | null, project: ProjectFilter, pages = 1) =>
+  ['inbox', 'list', view, type ?? 'all', project ?? 'all', pages] as const;
+
+/**
+ * Items per status and "Load more" step of the Answered and Archive views (task VM-690). The Open view loads every
+ * open item: its counts are the real totals and nothing that needs the owner is out of reach.
+ */
+export const INBOX_HISTORY_PAGE = 200;
 export const inboxItemKey = (id: string) => ['inbox', 'item', id] as const;
 
 export function parseView(v: string | null): InboxView {
@@ -322,20 +329,20 @@ export function showsAnswerButton(
   return item.options.length === 0 || option !== null || text.trim() !== '';
 }
 
-async function fetchList(view: InboxView, type: InboxType | null, project: ProjectFilter): Promise<InboxItem[]> {
-  const pages = await Promise.all(
+/** The list of a view (task VM-690): every page of each status (`pages` × 200 per status in Answered / Archive). */
+export async function fetchList(
+  view: InboxView,
+  type: InboxType | null,
+  project: ProjectFilter,
+  pages = 1,
+): Promise<InboxList<InboxItem>> {
+  const max = view === 'open' ? undefined : pages * INBOX_HISTORY_PAGE;
+  const lists = await Promise.all(
     INBOX_VIEWS[view].statuses.map((status) =>
-      api.ops.listInbox({
-        query: {
-          status,
-          limit: 200,
-          ...(type ? { type } : {}),
-          ...(project ? { project } : {}),
-        } as never,
-      }),
+      listInboxAll<InboxItem>({ status, ...(type ? { type } : {}), ...(project ? { project } : {}) }, max),
     ),
   );
-  return pages.flatMap((p) => p.items as InboxItem[]).sort(inboxOrder);
+  return { items: lists.flatMap((l) => l.items).sort(inboxOrder), more: lists.some((l) => l.more) };
 }
 
 function useInboxMutations() {
@@ -552,10 +559,19 @@ export function InboxPage() {
       { replace: key !== 'item' },
     );
 
+  // Load more of Answered / Archive (task VM-690); back to one page when the view or a filter changes.
+  const [more, setMore] = useState({ at: '', pages: 1 });
+  const listAt = `${view}|${type ?? ''}|${project ?? ''}`;
+  const pages = more.at === listAt ? more.pages : 1;
   const list = useQuery({
-    queryKey: inboxListKey(view, type, project),
-    queryFn: () => fetchList(view, type, project),
+    queryKey: inboxListKey(view, type, project, pages),
+    queryFn: () => fetchList(view, type, project, pages),
     staleTime: 15_000,
+    // Load more keeps the loaded rows on screen while the longer list loads; another view starts empty.
+    placeholderData: (prev, prevQuery) =>
+      prevQuery && prevQuery.queryKey.slice(0, 5).join('|') === inboxListKey(view, type, project).slice(0, 5).join('|')
+        ? prev
+        : undefined,
   });
   const projects = useProjects();
   // Names of every live project, the master's internal one too (its items are not "deleted").
@@ -570,7 +586,8 @@ export function InboxPage() {
   };
   const mutations = useInboxMutations();
 
-  const loaded = list.data ?? [];
+  const loaded = list.data?.items ?? [];
+  const hasMore = list.data?.more ?? false;
   const urgent = loaded.filter((i) => i.urgency === 'urgent').length;
   const blocking = loaded.filter((i) => i.blocking).length;
   const items = loaded.filter((i) => matchesFocus(i, focus));
@@ -583,7 +600,7 @@ export function InboxPage() {
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <p className="text-[12px] text-tx2" aria-live="polite">
-            <span className="font-mono">{loaded.length}</span>
+            <span className="font-mono">{`${loaded.length}${hasMore ? '+' : ''}`}</span>
             {` ${INBOX_VIEWS[view].counter}`}
             {view === 'open' ? (
               <>
@@ -754,6 +771,13 @@ export function InboxPage() {
                 />
               ))
             )}
+            {hasMore ? (
+              <div className="flex justify-center py-1">
+                <Button onClick={() => setMore({ at: listAt, pages: pages + 1 })} disabled={list.isPlaceholderData}>
+                  {list.isPlaceholderData ? 'Loading…' : 'Load more'}
+                </Button>
+              </div>
+            ) : null}
           </section>
           <div className={`min-w-0 ${selectedId ? '' : 'max-md:hidden'}`}>
             {selectedId ? (

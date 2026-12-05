@@ -3,11 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { InboxItem } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../lib/api.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { PROVISION_KEYS } from './provisions/ProvisionPages.js';
 import {
   InboxPage,
+  INBOX_HISTORY_PAGE,
+  fetchList,
   answerDestination,
   controllersMayApprove,
   edgeTone,
@@ -93,7 +96,7 @@ const proposal = item({
 function render(path: string, items: InboxItem[] | null, extra?: (c: QueryClient) => void) {
   const client = new QueryClient();
   client.setQueryData(PROJECTS_KEY, [{ id: P1, slug: 'shop', name: 'Shop' }]);
-  if (items) client.setQueryData(inboxListKey('open', null, null), items);
+  if (items) client.setQueryData(inboxListKey('open', null, null), { items, more: false });
   extra?.(client);
   return renderToString(
     <QueryClientProvider client={client}>
@@ -141,7 +144,7 @@ describe('inbox screen (task 67)', () => {
       <QueryClientProvider
         client={(() => {
           const c = new QueryClient();
-          c.setQueryData(inboxListKey('archive', 'limit', null), []);
+          c.setQueryData(inboxListKey('archive', 'limit', null), { items: [], more: false });
           return c;
         })()}
       >
@@ -474,7 +477,7 @@ describe('system health items (VM-145)', () => {
   it('archive cards say "recovered after …"; the health chip and pill carry the icon', () => {
     const client = new QueryClient();
     client.setQueryData(PROJECTS_KEY, []);
-    client.setQueryData(inboxListKey('archive', 'health', null), [recovered]);
+    client.setQueryData(inboxListKey('archive', 'health', null), { items: [recovered], more: false });
     const html = renderToString(
       <QueryClientProvider client={client}>
         <StaticRouter location="/inbox?view=archive&type=health">
@@ -619,5 +622,65 @@ describe('design review context (VM-572)', () => {
     expect(withoutScreenshotLinks('No screenshots were attached to the task.')).toBe(
       'No screenshots were attached to the task.',
     );
+  });
+});
+
+describe('lists longer than one page (VM-690)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** A fake `listInbox` with `n` items per status, newest first, paged by an index cursor. */
+  function fake(n: number, urgentEvery = 4) {
+    return vi.spyOn(api.ops, 'listInbox').mockImplementation((async (args: {
+      query: { status: InboxItem['status']; limit: number; cursor?: string };
+    }) => {
+      const { status, limit, cursor } = args.query;
+      const start = cursor ? Number(cursor) : 0;
+      const end = Math.min(n, start + limit);
+      const items = Array.from({ length: end - start }, (_, i) =>
+        item({
+          id: `${status}-${String(start + i).padStart(4, '0')}`,
+          status,
+          urgency: (start + i) % urgentEvery === 0 ? 'urgent' : 'normal',
+          created_at: new Date(Date.UTC(2026, 0, 1) - (start + i) * 60_000).toISOString(),
+        }),
+      );
+      return { items, next_cursor: end < n ? String(end) : null };
+    }) as never);
+  }
+
+  it('the Open view loads every open item, its header counts the real totals', async () => {
+    fake(1271);
+    const open = await fetchList('open', null, null);
+    expect(open.items).toHaveLength(1271);
+    expect(open.more).toBe(false);
+    // The oldest item (past the first page) is in the list.
+    expect(open.items.some((i) => i.id === 'open-1270')).toBe(true);
+    const html = render('/inbox', open.items);
+    expect(html).toContain('1271</span> open');
+    expect(html).toContain(`${open.items.filter((i) => i.urgency === 'urgent').length}</span> urgent`);
+    expect(html).not.toContain('Load more');
+  });
+
+  it('Answered / Archive load 200 per status and offer Load more', async () => {
+    fake(271);
+    const first = await fetchList('archive', null, null);
+    expect(first.items).toHaveLength(2 * INBOX_HISTORY_PAGE);
+    expect(first.more).toBe(true);
+    const second = await fetchList('archive', null, null, 2);
+    expect(second).toMatchObject({ more: false });
+    expect(second.items).toHaveLength(2 * 271);
+
+    const client = new QueryClient();
+    client.setQueryData(PROJECTS_KEY, []);
+    client.setQueryData(inboxListKey('archive', null, null), first);
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <StaticRouter location="/inbox?view=archive">
+          <InboxPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('400+</span> archived');
+    expect(html).toContain('Load more');
   });
 });
