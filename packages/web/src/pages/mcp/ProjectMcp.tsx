@@ -66,7 +66,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
               <tr className="border-b border-bd text-left text-[12px] text-tx3">
                 <th className="sticky left-0 z-[1] bg-s1 px-4 py-2 font-normal">Server</th>
                 {MCP_MODES.map((m) => (
-                  <th key={m} className="w-24 px-2 py-2 text-center font-normal max-md:w-14 max-md:px-0">
+                  <th key={m} className="w-20 px-1 py-2 text-center font-normal max-md:w-14 max-md:px-0">
                     <span className="flex flex-col items-center gap-0.5">
                       <span className="font-semibold text-tx">
                         {m === 'controller' ? (
@@ -93,7 +93,8 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                   <tr key={s.name} className={s.enabled ? '' : 'text-tx3'}>
                     <td className="sticky left-0 z-[1] bg-s1 px-4 py-1.5 max-md:pr-1">
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="font-mono">{s.name}</span>
+                        {/* One line (VM-731: 'chrome-devtools' wrapped at 1280). */}
+                        <span className="font-mono whitespace-nowrap">{s.name}</span>
                         <Pill tone={kind.tone}>{kind.label}</Pill>
                         {s.enabled ? null : <Pill tone="tx3">disabled</Pill>}
                       </span>
@@ -126,9 +127,16 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                     <td key={m} className="px-2 py-2 text-center align-top">
                       {v ? (
                         <span className="flex flex-col items-center gap-0.5">
-                          <span className="font-mono" style={{ color: toneVar(tokenTone(v.schema_tokens)) }}>
-                            {`~${tokensShort(v.schema_tokens)}`}
-                          </span>
+                          {/* Every server on unchecked: the total is unknown, not a green ~0 (VM-731). */}
+                          {v.servers.length > 0 && v.unchecked.length >= v.servers.length ? (
+                            <span className="font-mono text-tx3" title="No server of this mode has been checked yet">
+                              ?
+                            </span>
+                          ) : (
+                            <span className="font-mono" style={{ color: toneVar(tokenTone(v.schema_tokens)) }}>
+                              {`~${tokensShort(v.schema_tokens)}`}
+                            </span>
+                          )}
                           {v.unchecked.length ? (
                             <span
                               className="text-tx3"

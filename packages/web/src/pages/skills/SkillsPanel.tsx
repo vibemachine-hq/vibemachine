@@ -100,7 +100,8 @@ export function SkillsPanel({
       void qc.invalidateQueries({ queryKey: ['skills'] });
     },
   });
-  const scopeLabel = project ? project.slug : 'global';
+  // The project's name, not its slug (VM-731).
+  const scopeLabel = project ? project.name : 'global';
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -347,7 +348,7 @@ function SkillEditor({
               onClick={() => create.mutate({ content: skill.content, files: { ...skill.files } })}
               title={`A copy of ${skill.name} in this scope replaces it here`}
             >
-              {project ? `Override in ${scopeLabel}` : 'Override globally'}
+              {project ? 'Override in this project' : 'Override globally'}
             </Button>
           ) : null}
           {skill && editable && skill.overrides_builtin ? (

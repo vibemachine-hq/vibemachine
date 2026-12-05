@@ -3178,6 +3178,67 @@ test('live inbox items wait while the pointer is over the list, then fade in (VM
   }
 });
 
+test('project settings cosmetics: danger zone, risk pills, settings search, MCP names, Skills override (VM-731)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+
+    // Danger zone: a bold red warning on a 7 % red tint.
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    const card = page.locator('section').filter({ hasText: 'Danger zone (this project)' }).first();
+    await expect(card).toBeVisible();
+    expect(await card.getAttribute('class')).toContain('_7%');
+    const warning = card.locator('p.text-red').first();
+    expect(Number(await warning.evaluate((e) => getComputedStyle(e).fontWeight))).toBeGreaterThanOrEqual(600);
+    await check(page, w, info, `vm731-danger-${theme}`);
+
+    // Risk pills sit at the same place in every row, whatever the label length.
+    await page.goto(`${base()}/projects/shop/settings`);
+    await settle(page);
+    const offsets: number[] = [];
+    for (const mode of ['dev', 'test', 'merge', 'research']) {
+      const row = page.locator(`[data-setting="network.${mode}.policy"]`);
+      const pill = row.getByText('dangerous', { exact: true });
+      await expect(pill).toBeVisible();
+      offsets.push((await pill.boundingBox())!.y - (await row.boundingBox())!.y);
+    }
+    expect(Math.max(...offsets) - Math.min(...offsets), `pill offsets ${offsets.join(', ')}`).toBeLessThan(2);
+    await check(page, w, info, `vm731-rows-${theme}`);
+
+    // Settings search: a short placeholder; no 'Advanced · Advanced'.
+    const search = page.getByLabel('Search settings');
+    await expect(search).toHaveAttribute('placeholder', 'Search settings…');
+    await search.fill('Dynamic context budget');
+    const results = page.getByRole('list', { name: 'Settings search results' });
+    await expect(results.getByText('Dynamic context budget').first()).toBeVisible();
+    await expect(results).not.toContainText('Advanced · Advanced');
+    await check(page, w, info, `vm731-search-${theme}`);
+    await search.fill('');
+
+    // MCP matrix: server names on one line.
+    await page.goto(`${base()}/projects/shop/settings?section=mcp`);
+    await settle(page);
+    const matrix = page.getByRole('table', { name: 'MCP servers per mode' });
+    const name = matrix.locator('td span.font-mono', { hasText: 'chrome-devtools' }).first();
+    await expect(name).toBeVisible();
+    expect((await name.boundingBox())!.height, 'chrome-devtools on one line').toBeLessThan(24);
+    await check(page, w, info, `vm731-mcp-${theme}`);
+
+    // Skills: the project's override button does not name the slug.
+    await page.goto(`${base()}/projects/shop/settings?section=skills`);
+    await settle(page);
+    const editor = page.locator('section[aria-label^="Skill "]').first();
+    await expect(editor).toBeVisible();
+    await expect(editor.getByText(/^Enabled for · Shop$/)).toBeVisible();
+    await expect(page.getByText(/Override in shop\b/)).toHaveCount(0);
+    await check(page, w, info, `vm731-skills-${theme}`);
+  }
+});
+
 test('composer hint matches what Enter does on the device (VM-403)', async ({ page }, info) => {
   const w = watch(page);
   const phone = info.project.name === 'phone';

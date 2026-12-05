@@ -134,7 +134,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
     onSettled: () => void qc.invalidateQueries({ queryKey: ['config'] }),
   });
   return (
-    <Card className="border-red bg-[color-mix(in_srgb,var(--red)_4%,var(--s1))]">
+    <Card className="border-red bg-[color-mix(in_srgb,var(--red)_7%,var(--s1))]">
       <CardHeader
         title={projectId ? 'Danger zone (this project)' : 'Danger zone (all projects)'}
         right={(() => {
@@ -142,7 +142,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
           return count ? <span className="text-red">{count}</span> : undefined;
         })()}
       />
-      <p className="px-4 pt-3 text-[13px] text-red">{danger.data?.warning ?? ''}</p>
+      <p className="px-4 pt-3 text-[13px] font-semibold text-red">{danger.data?.warning ?? ''}</p>
       <ul className="divide-y divide-bd">
         {switchesOf(projectId).map((s) => {
           const st = layerSwitchState(doc, s.key, projectId);

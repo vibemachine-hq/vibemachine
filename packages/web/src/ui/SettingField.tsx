@@ -1546,8 +1546,7 @@ export function SettingField({
         <div className="flex min-w-0 flex-col @2xl:pt-1">
           <span className="min-w-0 leading-5 [&>*]:align-middle">
             {labelHead ? <>{labelText(labelHead, true)} </> : null}
-            {/* The last word, the help icon and the risk pill never break apart (VM-734: a lone '?' on its own line;
-                'dangerous' inline on one row and wrapped on the next). */}
+            {/* The last word and the help icon never break apart (VM-734: a lone '?' on its own line). */}
             <span className="whitespace-nowrap [&>*]:align-middle">
               {labelText(labelTail, !labelHead)}
               <button
@@ -1559,11 +1558,6 @@ export function SettingField({
               >
                 <CircleHelp size={13} aria-hidden="true" />
               </button>
-              {danger || meta.risk === 'careful' ? (
-                <span className="ml-1.5 inline-flex">
-                  <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
-                </span>
-              ) : null}
             </span>
           </span>
           {/* Wraps at the dots instead of an ellipsis in the label column (VM-734). */}
@@ -1591,6 +1585,11 @@ export function SettingField({
           ) : null}
         </div>
         <span className="flex shrink-0 items-center gap-1.5 @2xl:col-start-3 @2xl:row-start-1 @2xl:min-h-8">
+          {/* The risk pill sits with the badges, so every risky row has the same shape whatever its label length
+              (VM-731: 'dangerous' was inline after short labels and wrapped under long ones). */}
+          {danger || meta.risk === 'careful' ? (
+            <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
+          ) : null}
           {row.env_override ? <Pill tone="yellow">env</Pill> : null}
           <ProvenanceBadge source={source} />
           {edit ? (

@@ -66,9 +66,27 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
     mcp('linear', { builtin: false, transport: 'http' }),
     mcp('other-project', { builtin: false, scope: 'project', project_id: 'P2' }),
   ] as never);
-  c.setQueryData(projectMcpKey(P, 'dev'), { schema_tokens: 9100, unchecked: ['linear'], failing: [] } as never);
-  c.setQueryData(projectMcpKey(P, 'test'), { schema_tokens: 2400, unchecked: [], failing: ['playwright'] } as never);
-  c.setQueryData(projectMcpKey(P, 'merge'), { schema_tokens: 0, unchecked: [], failing: [] } as never);
+  const on = (...names: string[]) => names.map((name) => ({ name }));
+  c.setQueryData(projectMcpKey(P, 'dev'), {
+    servers: on('context7', 'linear'),
+    schema_tokens: 9100,
+    unchecked: ['linear'],
+    failing: [],
+  } as never);
+  c.setQueryData(projectMcpKey(P, 'test'), {
+    servers: on('context7'),
+    schema_tokens: 2400,
+    unchecked: [],
+    failing: ['playwright'],
+  } as never);
+  c.setQueryData(projectMcpKey(P, 'merge'), { servers: [], schema_tokens: 0, unchecked: [], failing: [] } as never);
+  // Every server on unchecked: the total is unknown (VM-731), not a green ~0.
+  c.setQueryData(projectMcpKey(P, 'research'), {
+    servers: on('linear'),
+    schema_tokens: 0,
+    unchecked: ['linear'],
+    failing: [],
+  } as never);
   extra(c);
   return renderToString(
     <QueryClientProvider client={c}>
@@ -138,6 +156,7 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('~9.1k');
     expect(html).toContain('1 unchecked');
     expect(html).toContain('1 failing');
+    expect(html).toContain('title="No server of this mode has been checked yet">?</span>'); // research (VM-731)
     expect(html).toContain('>Reset</button>'); // dev is a project override
     expect(html).not.toContain('coming soon');
   });

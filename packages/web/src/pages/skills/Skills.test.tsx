@@ -128,7 +128,7 @@ describe('SkillsPanel', () => {
     expect(html).toContain('overrides built-in ui-testing');
     expect(html).toMatch(/<textarea aria-label="SKILL.md"[^>]*spellCheck="false"/);
     expect(html).toContain('viewports.md');
-    expect(html).toContain('Enabled for · shop');
+    expect(html).toContain('Enabled for · Shop'); // the name, not the slug (VM-731)
     expect(html).toContain('/history?entity=skill&amp;id=01IDui-testing');
   });
 });

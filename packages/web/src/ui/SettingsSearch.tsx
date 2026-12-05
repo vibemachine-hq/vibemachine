@@ -29,7 +29,8 @@ export function SettingsSearch({
         <input
           type="search"
           aria-label="Search settings"
-          placeholder={project ? `Search settings of ${project.name} and the platform…` : 'Search settings…'}
+          // Short on every width (VM-731: the project name made it cut mid-word on phones); the results say where.
+          placeholder="Search settings…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === 'Escape' && done()}
@@ -64,7 +65,8 @@ export function SettingsSearch({
                         {h.label}
                         <span className="ml-2 text-[11px] text-tx3">
                           {h.where}
-                          {h.advanced && h.kind === 'setting' ? ' · Advanced' : ''}
+                          {/* No 'Advanced · Advanced' for keys of the Advanced group (VM-731). */}
+                          {h.advanced && h.kind === 'setting' && h.where !== 'Advanced' ? ' · Advanced' : ''}
                         </span>
                       </span>
                       {h.kind === 'setting' ? (
