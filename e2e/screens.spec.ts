@@ -11016,7 +11016,7 @@ test('no node runs design tasks: health item in the Inbox, warning on the ready 
     dedup_key: `placement:${shop.id}:design`,
     title: 'Design runs cannot start in Shop',
     context: [
-      `Since ${at} no design run of Shop could start, though design tasks are ready:`,
+      `Since ${at.slice(0, 10)} ${at.slice(11, 16)} UTC no design run of Shop could start, though design tasks are ready:`,
       '',
       `> ${reason}`,
       '',
