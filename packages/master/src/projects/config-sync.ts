@@ -197,14 +197,21 @@ export function configProblems(config: Record<string, unknown>): string[] {
   return errors;
 }
 
+/**
+ * The project's own automations. `automations.list({project_id})` also returns global rules (project_id null); those
+ * never belong in project.yaml or a template, and syncing must never patch or delete them (VM-789).
+ */
+function ownAutomations(repos: Pick<MasterDatabase['repos'], 'automations'>, projectId: string) {
+  return repos.automations.list({ project_id: projectId }).filter((a) => a.project_id === projectId);
+}
+
 /** A project's automations and environments in the file's shapes (sorted by name). */
 export function projectSections(
   repos: Pick<MasterDatabase['repos'], 'automations' | 'environments'>,
   projectId: string,
 ): Pick<Doc, 'automations' | 'environments'> {
   return {
-    automations: repos.automations
-      .list({ project_id: projectId })
+    automations: ownAutomations(repos, projectId)
       .sort(byName)
       .map((a) => ({ name: a.name, enabled: a.enabled, when: a.when, then: a.then, max_per_hour: a.max_per_hour })),
     environments: repos.environments
@@ -693,7 +700,7 @@ export class ConfigSync {
   private applyAutomations(project: Project, doc: Doc, actor: string): void {
     // Matched by name; duplicate names pair up in order.
     const existing = new Map<string, { id: string; rule: Doc['automations'][number] }[]>();
-    for (const a of this.repos.automations.list({ project_id: project.id }).sort(byName)) {
+    for (const a of ownAutomations(this.repos, project.id).sort(byName)) {
       const list = existing.get(a.name) ?? [];
       list.push({
         id: a.id,

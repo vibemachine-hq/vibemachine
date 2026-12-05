@@ -164,6 +164,16 @@ describe('project templates', () => {
         })
       ).status,
     ).toBe(201);
+    // A global rule (no project) is never part of a project's template (VM-789).
+    expect(
+      (
+        await call('POST', '/automations', {
+          name: 'tell me about failed runs',
+          when: { events: ['run.finished'] },
+          then: { kind: 'inbox', title: 'A run failed' },
+        })
+      ).status,
+    ).toBe(201);
     expect((await call('PUT', '/projects/source/prompts/rules', { body: 'Be brief.\n' })).status).toBe(200);
     // A workspace file edited in git is taken from the repo.
     workspaceFiles(src).set('.vibemachine/setup.sh', 'set -e\nmake deps\n');
@@ -183,6 +193,7 @@ describe('project templates', () => {
       '.vibemachine/rules.md',
       '.vibemachine/setup.sh',
     ]);
+    expect(saved.body.bundle.automations.map((a) => a.name)).toEqual(['deploy after merge']);
     expect((await call('POST', '/projects/source/template', { name: 'mine' })).status).toBe(409);
     expect((await call('POST', '/projects/source/template', { name: 'mine', replace: true })).status).toBe(201);
 
@@ -194,9 +205,12 @@ describe('project templates', () => {
     expect(dstCfg).toEqual(expected);
     expect(db.repos.milestones.list(dst.body.id).map((m) => [m.title, m.acceptance])).toEqual([['Beta', ['works']]]);
     expect(db.repos.skills.list({ project_id: dst.body.id }).map((s) => s.name)).toEqual(['release-notes']);
-    expect(db.repos.automations.list({ project_id: dst.body.id }).map((a) => [a.name, a.then])).toEqual([
-      ['deploy after merge', { kind: 'deploy', environment: 'prod' }],
-    ]);
+    expect(
+      db.repos.automations
+        .list({ project_id: dst.body.id })
+        .filter((a) => a.project_id === dst.body.id)
+        .map((a) => [a.name, a.then]),
+    ).toEqual([['deploy after merge', { kind: 'deploy', environment: 'prod' }]]);
     expect(db.repos.environments.list(dst.body.id).map((e) => [e.name, e.url, e.deploy])).toEqual([
       ['prod', 'https://source.example', { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 }],
     ]);
