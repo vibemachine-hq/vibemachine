@@ -1532,6 +1532,16 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   only while one of its tasks has `allow_tasks` (`--allow-tasks`, set by the owner, a controller or the filing run;
   a side run cannot set it, no run can change it later), and then always as `backlog` whatever status it asked for.
   Without it the master answers 403 — the work goes into the proposal's phased plan instead.
+- **Retrospectives (VM-15).** With `retrospective.every_tasks` set (global or per project; default off, each one is a
+  research run), the master files one research task `Retrospective: the last N done tasks` (label `retrospective`,
+  priority 3, `allow_tasks`) once that many tasks reached `done` since the previous retrospective was created —
+  counted from the event log, not clocks; the first one after turning it on looks back one period only. One is open per
+  project at a time; tasks done meanwhile count for the next period, which may be filed as soon as it closes. Its
+  description is built by code from stored state (no provider usage): the period's done tasks, test-run and owner
+  rejections with their notes, tasks done only after more than one attempt, failed/lost/limited work runs with their
+  reasons, bugs filed by runs. The research run groups failures by cause (only recurring or costly ones count) and files
+  one proposal per cause: a task labelled `retro-proposal` (backlog, through the task gate) or a `vibem controller
+  request` for prompt, rule or setting changes; it never edits those itself. Code: `packages/master/src/tasks/retrospective.ts`.
 - Open research tasks need no migration: routing is by task type, so `ready` tasks of type `research` already go to
   research runs while the mode is enabled; audits that file tasks get `allow_tasks`.
 

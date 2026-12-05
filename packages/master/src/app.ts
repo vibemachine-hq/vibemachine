@@ -117,6 +117,7 @@ import { registerGitRoutes } from './api/git.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
+import { RetrospectiveService } from './tasks/retrospective.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
@@ -1589,6 +1590,16 @@ export async function buildApp({
   if (db && runLog && bus) {
     const drift = new LimitDrift({ repos: db.repos, runLog, now });
     const off = bus.subscribe((event) => drift.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
+  // Retrospectives (task VM-15): every `retrospective.every_tasks` done tasks a research task looks back at failures.
+  if (db && bus) {
+    const retrospectives = new RetrospectiveService({
+      repos: db.repos,
+      tasks: new TaskService({ db, events: bus }),
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    const off = bus.subscribe((event) => retrospectives.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
   // Repeated identical setup failures hold the project's loop (task VM-49).
