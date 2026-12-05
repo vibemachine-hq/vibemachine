@@ -22,7 +22,7 @@ class NamedFake extends FakeGitProvider {
   }
 }
 
-const TOKEN = 'ghp_paste0123456789abcdefghij';
+const TOKEN = 'fake-github-token-for-tests'; // no ghp_ shape: secret scan and GitHub push protection (VM-59)
 
 describe('GitHub/GitLab providers over the API (VM-16)', () => {
   let db: MasterDatabase;
