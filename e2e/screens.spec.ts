@@ -47,7 +47,18 @@ async function settle(page: Page): Promise<void> {
   await expect(page.getByText('Loading…', { exact: true })).toHaveCount(0);
 }
 
-async function check(page: Page, w: Watch, info: TestInfo, name: string): Promise<void> {
+/**
+ * `keepLayout` (VM-769): screenshot the viewport as it is, without the full-page override. The override and the
+ * full-page capture change the layout under a stationary pointer, so Chromium re-hit-tests it and fires
+ * pointerleave/pointerenter: a test that holds hover state (a live list holding items) must not lose it to the check.
+ */
+async function check(
+  page: Page,
+  w: Watch,
+  info: TestInfo,
+  name: string,
+  { keepLayout = false }: { keepLayout?: boolean } = {},
+): Promise<void> {
   await settle(page);
   const overflow = await page.evaluate(() => {
     const els = [document.documentElement, document.getElementById('main')].filter(Boolean) as HTMLElement[];
@@ -61,16 +72,18 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
   mkdirSync(dir, { recursive: true });
   // The shell scrolls inside #main; when the screen is taller than the viewport, let it grow so the full-page
   // screenshot shows all of it (short screens keep the real layout: the override would shorten the sidebar).
-  const tall = await page.evaluate(() => {
-    const m = document.getElementById('main');
-    return !!m && m.scrollHeight > m.clientHeight + 1;
-  });
+  const tall = keepLayout
+    ? false
+    : await page.evaluate(() => {
+        const m = document.getElementById('main');
+        return !!m && m.scrollHeight > m.clientHeight + 1;
+      });
   const grow = tall
     ? await page.addStyleTag({
         content: 'html,body,#root{height:auto!important;overflow:visible!important} #main{overflow:visible!important}',
       })
     : null;
-  await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: join(dir, `${name}.png`), fullPage: !keepLayout });
   // Back to the real layout: with the override left in, the window scrolls instead of #main and the phone's sticky
   // Save bars (offset onto the tab bar inside #main) end up under the tab bar for the clicks that follow (VM-518).
   if (grow) await grow.evaluate((el) => (el as Element).remove());
@@ -3158,7 +3171,10 @@ test('live inbox items wait while the pointer is over the list, then fade in (VM
     await expect(list.getByText('Live item 1 (VM-691)')).toHaveCount(0);
     expect((await cards.nth(2).locator('button').first().innerText()) === title).toBe(true);
     expect(Math.abs((await cards.nth(2).boundingBox())!.y - before.y)).toBeLessThan(1); // the button floats
-    await check(page, w, info, 'vm691-inbox-held');
+    // keepLayout: the full-page screenshot moved the list under the pointer, which left it and released the held
+    // items before the click below (VM-769).
+    await check(page, w, info, 'vm691-inbox-held', { keepLayout: true });
+    await expect(more, 'still held after the check').toBeVisible();
     // The button shows them, fading in.
     await more.click();
     const fresh = list.locator('article.vm-fade-in');
