@@ -3574,7 +3574,7 @@ test('node update packages (VM-489): the button, the steps dialog, the running j
   await dialog.getByRole('button', { name: 'Update', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(posted).toEqual({ tools: true, nix: false });
-  await expect(card.getByTestId('packages-running')).toContainText('Updating… 40 %');
+  await expect(card.getByTestId('packages-running')).toContainText('Updating… 40%');
   await expect(card.getByRole('button', { name: 'Update packages…' })).toBeDisabled();
   await check(page, w, info, 'node-packages-running');
   current = job('succeeded', { result, ended_at: new Date().toISOString(), progress: { percent: 100, message: '' } });
@@ -4754,7 +4754,7 @@ test("node detail: the node agent's own memory — a problem near its limit and 
       {
         code: 'agent_memory_high',
         severity: 'warning',
-        title: 'Node agent memory high — 86 %',
+        title: 'Node agent memory high — 86%',
         message:
           `The node agent uses ${used} MB of its 256 MB memory limit, file cache excluded (its process: RSS 142 MB): ` +
           "at the limit the kernel kills it and every run on the node is lost. Raise the node container's memory " +
@@ -4769,11 +4769,11 @@ test("node detail: the node agent's own memory — a problem near its limit and 
   await page.goto(`${base()}/nodes/${id}`);
   await settle(page);
   const card = page.getByRole('list', { name: 'Problems' });
-  await expect(card.getByRole('listitem').first()).toContainText('Node agent memory high — 86 %');
+  await expect(card.getByRole('listitem').first()).toContainText('Node agent memory high — 86%');
   await check(page, w, info, 'node-agent-memory-problem');
   await page.goto(`${base()}/nodes/${id}/system`);
   await settle(page);
-  await expect(page.getByText('142 MB RSS · 221 of 256 MB limit (86 %) · peak 249 MB')).toBeVisible();
+  await expect(page.getByText('142 MB RSS · 221 of 256 MB limit (86%) · peak 249 MB')).toBeVisible();
   await page.getByText('Node agent', { exact: true }).scrollIntoViewIfNeeded();
   await check(page, w, info, 'node-agent-memory-system');
   expect(w.problems).toEqual([]);
@@ -4903,7 +4903,7 @@ test('node detail: the in-process node of master+node — the problem names the 
       {
         code: 'agent_memory_high',
         severity: 'warning',
-        title: 'Master + node memory high — 83 %',
+        title: 'Master + node memory high — 83%',
         message:
           'The master container (master + node agent, VIBEM_ROLE=master+node) uses 640 MB of its 768 MB memory ' +
           'limit, file cache excluded (VibeMachine process: RSS 330 MB · heap 150 of 576 MB): at the limit the kernel ' +
@@ -4918,13 +4918,13 @@ test('node detail: the in-process node of master+node — the problem names the 
   await page.goto(`${base()}/nodes/${id}`);
   await settle(page);
   const card = page.getByRole('list', { name: 'Problems' });
-  await expect(card.getByRole('listitem').first()).toContainText('Master + node memory high — 83 %');
+  await expect(card.getByRole('listitem').first()).toContainText('Master + node memory high — 83%');
   await expect(card.getByRole('listitem').first()).toContainText('VIBEM_MEM_LIMIT');
   await check(page, w, info, 'node-master-memory-problem');
   await page.goto(`${base()}/nodes/${id}/system`);
   await settle(page);
   await page.getByText('Master + node', { exact: true }).scrollIntoViewIfNeeded();
-  await expect(page.getByText('330 MB RSS · 640 of 768 MB limit (83 %) · peak 760 MB')).toBeVisible();
+  await expect(page.getByText('330 MB RSS · 640 of 768 MB limit (83%) · peak 760 MB')).toBeVisible();
   await check(page, w, info, 'node-master-memory-system');
   expect(w.problems).toEqual([]);
 });
@@ -5031,7 +5031,7 @@ test('node detail: devices — discovered list and the settings dialog (tasks 51
   const card = page.locator('section', { hasText: 'Devices' }).filter({ hasText: 'backup stick' });
   await expect(card.getByText('unplugged', { exact: true })).toBeVisible();
   // Task VM-191: the GPU's live use from the node's last heartbeat.
-  await expect(card.getByTestId('gpu-usage')).toHaveText('in use 64 % · 6.0 GB / 16.0 GB VRAM');
+  await expect(card.getByTestId('gpu-usage')).toHaveText('in use 64% · 6.0 GB / 16.0 GB VRAM');
   await card.screenshot({ path: join(SHOTS, info.project.name, 'node-devices-gpu-usage.png') });
   await card.getByRole('button', { name: 'Edit FTDI FT232R USB UART' }).click();
   const dialog = page.getByRole('dialog');

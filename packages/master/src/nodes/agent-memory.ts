@@ -74,9 +74,9 @@ export class NodeAgentMemoryMonitor {
         key,
         title: `Node ${node.name}: ${who} is near its ${heap ? 'heap' : 'memory'} limit`,
         context:
-          `On ${node.name} (${pct} %${peak}, at least ${Math.round(AGENT_MEMORY_WARN * 100)} % for ${minutes} min): ` +
+          `On ${node.name} (${pct}%${peak}, at least ${Math.round(AGENT_MEMORY_WARN * 100)}% for ${minutes} min): ` +
           agentMemoryMessage(mem, m) +
-          `\n\nThis item resolves itself when ${who} stays below ${Math.round(AGENT_MEMORY_CLEAR * 100)} % for ` +
+          `\n\nThis item resolves itself when ${who} stays below ${Math.round(AGENT_MEMORY_CLEAR * 100)}% for ` +
           `${Math.round(AGENT_MEMORY_CLEAR_AFTER_MS / 60_000)} min.`,
         urgency: 'normal',
         node_id: node.id,

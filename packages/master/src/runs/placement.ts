@@ -252,7 +252,7 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
       const bonus = Math.round(3 * share * 10) / 10;
       if (bonus > 0) {
         score += bonus;
-        why.push(`fit ${Math.round(share * 100)} % of free +${bonus}`);
+        why.push(`fit ${Math.round(share * 100)}% of free +${bonus}`);
       }
     }
     const gpus = input.spareGpus?.(node) ?? 0;

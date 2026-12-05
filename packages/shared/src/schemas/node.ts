@@ -407,7 +407,7 @@ export const NodeResourceSettings = named(
       .partial()
       .optional(),
     /**
-     * Kept for the host (default 0 CPU, memory {@link nodeReserveMemoryMb} = max(768 MB, 10 % of RAM) up to 4 GB,
+     * Kept for the host (default 0 CPU, memory {@link nodeReserveMemoryMb} = max(768 MB, 10% of RAM) up to 4 GB,
      * 20 GB disk; task VM-130).
      */
     reserve: z

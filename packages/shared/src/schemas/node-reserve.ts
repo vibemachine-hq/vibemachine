@@ -33,7 +33,7 @@ export function reserveExplanation(settings: {
   const parts: string[] = [];
   if (settings.reserve?.memory_mb === undefined) {
     parts.push(
-      `memory adaptive: max(${NODE_RESERVE_MEMORY_MIN_MB} MB, ${NODE_RESERVE_MEMORY_SHARE * 100} % of RAM), at most ` +
+      `memory adaptive: max(${NODE_RESERVE_MEMORY_MIN_MB} MB, ${NODE_RESERVE_MEMORY_SHARE * 100}% of RAM), at most ` +
         `${NODE_RESERVE_MEMORY_MAX_MB / 1024} GB`,
     );
   }

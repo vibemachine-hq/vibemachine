@@ -93,7 +93,7 @@ describe('nodeProblems (task VM-469)', () => {
     ]);
     const all = nodeProblems(many, { now: NOW });
     expect(all.find((p) => p.code === 'disk_low')).toMatchObject({ title: 'Disk full — no new runs' });
-    expect(all.find((p) => p.code === 'disk_low')!.message).toMatch(/^Only 4 % of the host disk is free/);
+    expect(all.find((p) => p.code === 'disk_low')!.message).toMatch(/^Only 4% of the host disk is free/);
     expect(all.find((p) => p.code === 'too_hot')!.title).toBe('Too hot — 85 °C');
     expect(all.find((p) => p.code === 'node_image_outdated')!.message).toBe('0.4.1 is available on stable');
   });

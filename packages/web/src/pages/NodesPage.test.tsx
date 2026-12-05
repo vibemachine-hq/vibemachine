@@ -474,7 +474,7 @@ describe('NodesPage (task 71)', () => {
     expect(gpuUsageOf(n, { match: { vendor: '10de', path: '0000:01:00.0' } })).toBe(use);
     expect(gpuUsageOf(n, { match: { vendor: '10de', path: '0000:02:00.0' } })).toBeUndefined();
     expect(gpuUsageOf({ last_heartbeat: null } as Node, { match: { path: '0000:01:00.0' } })).toBeUndefined();
-    expect(gpuUsageText(use)).toBe('in use 64 % · 6.0 GB / 8.0 GB VRAM');
+    expect(gpuUsageText(use)).toBe('in use 64% · 6.0 GB / 8.0 GB VRAM');
     expect(gpuUsageText({ ...use, utilization_pct: null, vram_total_mb: null, vram_used_mb: 512 })).toBe(
       'in use 512 MB VRAM used',
     );

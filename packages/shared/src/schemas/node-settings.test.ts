@@ -145,7 +145,7 @@ describe('node settings catalog (task VM-134)', () => {
     // A named default reads as itself, not '—' (VM-706).
     expect(formatNodeSetting(nodeSettingMeta('max_runs_per_mode.dev')!, null)).toBe('no limit');
     expect(nodeSettingMeta('max_runs_per_mode.terminal')!.label).toBe('Max terminals');
-    expect(nodeSettingDefaultText(nodeSettingMeta('reserve.memory_mb')!)).toContain('10 % of RAM');
+    expect(nodeSettingDefaultText(nodeSettingMeta('reserve.memory_mb')!)).toContain('10% of RAM');
   });
 
   it('disk thresholds and image/cache budgets shape disk pressure', () => {

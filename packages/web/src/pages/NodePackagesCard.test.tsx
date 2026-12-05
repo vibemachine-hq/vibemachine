@@ -52,7 +52,7 @@ describe('Update packages card (VM-489)', () => {
     expect(render(null)).toContain('in one go');
     const base = { id: '01JJ0B00000000000000000001', kind: 'packages_update', node_id: NODE.id } as unknown as Job;
     const running = render({ ...base, status: 'running', progress: { percent: 42, message: 'tools: codex' } } as Job);
-    expect(running).toContain('Updating… 42 %');
+    expect(running).toContain('Updating… 42%');
     expect(running).toMatch(/<button[^>]*disabled[^>]*>Update packages…/);
     const done = render({ ...base, status: 'succeeded', ended_at: new Date().toISOString(), result } as unknown as Job);
     expect(done).toContain('done with failures');

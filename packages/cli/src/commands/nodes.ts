@@ -865,7 +865,7 @@ export const nodeCommands: Command[] = [
       'target-mb': {
         type: 'string',
         value: '<mb>',
-        description: 'free down to this usage (default 80 % of the budget)',
+        description: 'free down to this usage (default 80% of the budget)',
       },
     },
     async run(ctx) {
@@ -1588,7 +1588,7 @@ function requestedLine(n: Node): string | undefined {
   );
 }
 
-/** Per active run: `<id> running  req 1 CPU/2048 MB  limit 2 CPUs/3072 MB  now 35 % CPU, 812 MB, disk 120 MB`. */
+/** Per active run: `<id> running  req 1 CPU/2048 MB  limit 2 CPUs/3072 MB  now 35% CPU, 812 MB, disk 120 MB`. */
 function runLines(n: Node): string[] | undefined {
   const runs = n.runs_resources?.runs;
   if (!runs?.length) return undefined;
@@ -1597,7 +1597,7 @@ function runLines(n: Node): string[] | undefined {
     const lim = r.limits ? `limit ${r.limits.cpus} CPU/${r.limits.memory_mb} MB` : 'limit n/a';
     const u = r.usage;
     const now = u
-      ? `now ${u.cpu_pct !== null ? `${u.cpu_pct} % CPU` : 'CPU n/a'}, ${u.memory_mb !== null ? `${u.memory_mb} MB` : 'memory n/a'}${u.disk_mb !== null ? `, disk ${u.disk_mb} MB` : ''}`
+      ? `now ${u.cpu_pct !== null ? `${u.cpu_pct}% CPU` : 'CPU n/a'}, ${u.memory_mb !== null ? `${u.memory_mb} MB` : 'memory n/a'}${u.disk_mb !== null ? `, disk ${u.disk_mb} MB` : ''}`
       : 'not measured yet';
     return `${r.run_id} ${r.status}  ${req}  ${lim}  ${now}`;
   });

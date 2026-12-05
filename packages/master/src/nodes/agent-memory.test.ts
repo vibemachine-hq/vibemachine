@@ -56,11 +56,11 @@ describe('node agent memory (VM-551)', () => {
     expect(open()).toHaveLength(1);
     expect(item).toMatchObject({ type: 'health', node_id: node.id });
     expect(item!.title).toBe('Node deck: the node agent is near its memory limit');
-    expect(item!.context).toContain('On deck (82 %, peak 240 MB with file cache, at least 80 % for 3 min)');
+    expect(item!.context).toContain('On deck (82%, peak 240 MB with file cache, at least 80% for 3 min)');
     expect(item!.context).toContain(
       'The node agent uses 210 MB of its 256 MB memory limit, file cache excluded (its process: RSS 80 MB)',
     );
-    expect(item!.context).toContain('stays below 70 % for 15 min');
+    expect(item!.context).toContain('stays below 70% for 15 min');
     expect(item!.context).toContain('VIBEM_NODE_MEM_LIMIT');
     expect(item!.context).not.toContain('VIBEM_MEM_LIMIT');
     monitor.onHeartbeat(node, hb(190));
@@ -111,7 +111,7 @@ describe('node agent memory (VM-551)', () => {
       last_heartbeat: { at: new Date().toISOString(), ...hb(230) },
     } as unknown as Node;
     const [p] = nodeProblems(n, { now: Date.now() });
-    expect(p).toMatchObject({ code: 'agent_memory_high', severity: 'warning', title: 'Node agent memory high — 90 %' });
+    expect(p).toMatchObject({ code: 'agent_memory_high', severity: 'warning', title: 'Node agent memory high — 90%' });
     expect(
       nodeProblems({ ...n, last_heartbeat: { at: n.last_heartbeat!.at, ...hb(100) } } as Node, { now: Date.now() }),
     ).toEqual([]);
@@ -147,7 +147,7 @@ describe('node agent memory (VM-551)', () => {
       last_heartbeat: { at: new Date().toISOString(), ...heap(360, 340) },
     } as unknown as Node;
     const [p] = nodeProblems(n, { now: Date.now() });
-    expect(p).toMatchObject({ code: 'agent_memory_high', title: 'Node agent heap high — 88 %' });
+    expect(p).toMatchObject({ code: 'agent_memory_high', title: 'Node agent heap high — 88%' });
     expect(p!.message).toContain(
       'holds 340 MB after garbage collection of its 387 MB heap limit (RSS 400 MB · heap 360 of 387 MB, 340 MB live)',
     );
@@ -186,7 +186,7 @@ describe('node agent memory (VM-551)', () => {
     } as unknown as Node;
     expect(nodeProblems(n, { now: Date.now() })[0]).toMatchObject({
       code: 'agent_memory_high',
-      title: 'Node agent heap high — 93 %',
+      title: 'Node agent heap high — 93%',
     });
   });
 
@@ -233,7 +233,7 @@ describe('node agent memory (VM-551)', () => {
       last_heartbeat: { at: new Date().toISOString(), ...shared(700) },
     } as unknown as Node;
     const [p] = nodeProblems(n, { now: Date.now() });
-    expect(p).toMatchObject({ code: 'agent_memory_high', title: 'Master + node memory high — 91 %' });
+    expect(p).toMatchObject({ code: 'agent_memory_high', title: 'Master + node memory high — 91%' });
     expect(p!.message).toContain('VIBEM_MEM_LIMIT');
     expect(p!.message).not.toContain('VIBEM_NODE_MEM_LIMIT');
   });

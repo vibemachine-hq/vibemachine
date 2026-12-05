@@ -120,7 +120,7 @@ describe('vibem node', () => {
       // Adaptive reserve (task VM-130): max(768 MB, 10 % of 8000) = 800 MB, explained next to the amounts.
       expect(show.out).toContain('allocatable: memory 7200 MB, pids 8192');
       expect(show.out.find((l) => l.startsWith('reserve: '))).toMatch(
-        /^reserve: cpus 0, memory 800 MB, disk 20 GB \(memory adaptive: max\(768 MB, 10 % of RAM\), at most 4 GB; CPU 0/,
+        /^reserve: cpus 0, memory 800 MB, disk 20 GB \(memory adaptive: max\(768 MB, 10% of RAM\), at most 4 GB; CPU 0/,
       );
       expect(show.out).toContain('per-run max: memory 7200 MB (runs without a set limit get it)');
       const set = await vibem([

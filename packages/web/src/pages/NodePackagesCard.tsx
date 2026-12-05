@@ -215,7 +215,7 @@ export function NodePackagesCard({ node: n }: { node: Pick<Node, 'id' | 'name' |
         </p>
       ) : running ? (
         <p className="px-4 py-3 text-[13px] text-tx2" data-testid="packages-running">
-          {`Updating… ${Math.round(job.progress.percent)} %`}
+          {`Updating… ${Math.round(job.progress.percent)}%`}
           {job.progress.message ? (
             <span className="block truncate text-[12px] text-tx3">{job.progress.message}</span>
           ) : null}

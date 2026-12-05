@@ -87,7 +87,7 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     min: 0,
     max: k === 'cpus' ? 1024 : 16 * 1024 * 1024,
     default: k === 'cpus' ? 0 : k === 'disk_gb' ? 20 : null,
-    ...(k === 'memory_mb' ? { defaultText: 'max(768 MB, 10 % of RAM), at most 4 GB' } : {}),
+    ...(k === 'memory_mb' ? { defaultText: 'max(768 MB, 10% of RAM), at most 4 GB' } : {}),
     storage: 'resource',
     applies: 'placement',
   })),
