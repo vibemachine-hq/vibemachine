@@ -443,6 +443,18 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(await readFile(join(second.dir, 'tools/debloat/list.txt'), 'utf8')).toBe('com.tcl.ads\ncom.tcl.tracker\n');
     expect(second.repos[1]).toMatchObject({ readonly: true, branch: null });
     expect(second.repos[1]!.base).not.toBe(first.repos[1]!.base);
+    // What the fetch brought (task VM-772): the first session cloned (no "before"), the second got one new commit;
+    // the workspace repo is not reported.
+    expect(first.fetched).toEqual([
+      { repo: 'debloat', branch: 'main', before: null, after: first.repos[1]!.base, new_commits: null },
+    ]);
+    expect(second.fetched).toEqual([
+      { repo: 'debloat', branch: 'main', before: first.repos[1]!.base, after: second.repos[1]!.base, new_commits: 1 },
+    ]);
+    const third = await wm.prepare({ projectSlug: 'tv', sessionId: 'C3', branch: 'vibem/chat-C3', repos });
+    expect(third.fetched).toEqual([
+      { repo: 'debloat', branch: 'main', before: second.repos[1]!.base, after: second.repos[1]!.base, new_commits: 0 },
+    ]);
   });
 
   it('rejects unsafe names and paths', async () => {

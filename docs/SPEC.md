@@ -30,8 +30,9 @@ sessions) execute tasks in Docker containers on **nodes**. Everything an agent n
    must be permissive and attributed in `THIRD_PARTY.md`.
 
 ### 1.2 Out of scope for v1
-Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code and Codex CLI, TLS termination
-(added later; v1 = LAN + VPN), parallel runs within one project.
+Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code and Codex CLI, TLS termination in the
+master itself (v1 = LAN + VPN; an optional Caddy proxy in front is bundled since task VM-13, §3), parallel runs within
+one project.
 
 ## 2. Glossary
 
@@ -88,7 +89,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   downloaded, reached through the image's `/usr/local/bin/chromium` wrapper — serves Playwright and both browser MCPs
   (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
-  `proxy` (later: Caddy/TLS). Bundled Gitea (task VM-10): `--profile master --profile gitea` adds `gitea`
+  and the TLS proxy (task VM-13: the override file `docker-compose.proxy.yml` adds Caddy `caddy:2.8.4-alpine` to the
+  `master` profile — HTTPS with `tls internal` or Let's Encrypt, HSTS, HTTP → HTTPS, WebSockets and streams passed
+  through, 64 MB — at a fixed address on a network of its own that the master trusts via `VIBEM_TRUSTED_PROXIES`, so
+  the session cookie is `Secure` and the client address is the browser's; `scripts/proxy-it.sh`). Bundled Gitea (task VM-10): `--profile master --profile gitea` adds `gitea`
   (`gitea/gitea:1.22`, sqlite, install locked, registration off, SSH off, Packages on, 512 MB, port
   `VIBEM_GITEA_PORT` 3120; `VIBEM_GITEA_ROOT_URL` = the address nodes and browsers use for its UI and clone URLs) and
   the one-shot `gitea-init`: after Gitea is healthy it creates the admin `VIBEM_GITEA_ADMIN` (default `vibem-admin`)
@@ -1391,11 +1395,13 @@ scheduler's reason then reads "the project is paused — pause point reached: <l
 controller has the `projects` group).
 `merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,
 VM-506) → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
-since task 532), or `test_max_hours` since
-last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →
-otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`). Task 47: counters come from the run
-history (dev runs started since the last test run, its start time); count/time-based tests need a dev run since the
-last test; a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
+since task 532), or `test_max_hours` after the oldest untested dev run ended, or ≥ `test_review_threshold` tasks in
+`review`, or no dev task available but review tasks exist → otherwise `dev`. Owner can force a mode once (`vibem run
+start --mode test`). Task 47: counters come from the run history; count/time-based tests need a dev run since the
+last test. VM-771: only dev runs that **ended** after the last test run started count (a running one has produced
+nothing to test), and the time trigger counts from the end of the oldest of them (`inputs.untested_since`), not from
+the last test — "untested work is never older than `test_max_hours`", so after an idle gap the first dev run does not
+make a test due at once and hold the other streams (reason `oldest untested run ended 2 h ago (max 2 h)`); a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
 reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
@@ -3661,6 +3667,12 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
 - **Attached repos**: a workshop may list existing git repos (any provider/URL, §17.33 — e.g. an upstream debloat
   tool) with a target path and ref; they are cloned or fetched (fast-forward) **before every chat session and runbook
   run starts**, so the agent always works with current code; local changes in them are kept on a workshop branch.
+  What the fetch brought (task VM-772): the node reports, on the run log's `workspace` step, each non-workspace repo's
+  tracked branch (reference: `default_branch`, else `merge_to`), its head before and after and the new commits; the
+  master records event `run.repos_fetched {workshop, repos[]}`. The chat transcript shows it as a system tool row
+  (`✓ wake  workspace restored · fetched uad (main → 4f1a2c9, 6 new commits)`; `fetch` outside workshops; never folded
+  into a group of the agent's tool calls) and the workshop's right column shows each attached repo's head and fetch
+  time from the newest such event.
 - **Promote** a workshop to a product (adds repos, backlog, loop) with one action; **import** a plain folder (e.g.
   `debloatTV`, `LenovoTabTweaks`) as a workshop — files copied/linked, memory summary generated from README/notes.
 - *Implementation (task 328):* `Project.kind` (`product` default | `workshop`, set at `POST /projects`); the folder of

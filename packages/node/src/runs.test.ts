@@ -126,6 +126,7 @@ beforeEach(async () => {
   reports = [];
   steps = [];
   wsWarnings = undefined;
+  wsFetched = undefined;
   closed = [];
   secretsAsked = [];
   executor = new RunExecutor(executorOptions());
@@ -148,6 +149,7 @@ function executorOptions(extra: Partial<RunExecutorOptions> = {}): RunExecutorOp
           repos: [],
           env: { GIT_CONFIG_GLOBAL: '/meta/gitconfig' },
           ...(wsWarnings ? { warnings: wsWarnings } : {}),
+          ...(wsFetched ? { fetched: wsFetched } : {}),
         };
         return Promise.resolve(ws);
       },
@@ -170,6 +172,7 @@ afterEach(async () => {
 
 /** Notes the fake workspace reports (task VM-69). */
 let wsWarnings: string[] | undefined;
+let wsFetched: PreparedWorkspace['fetched'];
 
 describe('RunExecutor', () => {
   it('runtime host (task 467): runs on the host runtime, reports image host, no manual control; refused without one', async () => {
@@ -1326,6 +1329,16 @@ describe('RunExecutor', () => {
     expect(ws.output).toContain('the remote has no main branch yet');
     expect(runtime.started[0]!.stdin).toContain('## Workspace notes\n- code: the remote has no main branch yet');
     expect(exitReport()?.outcome).toBe('succeeded');
+  });
+
+  it('the workspace step carries what fetching the other repos brought (VM-772)', async () => {
+    wsFetched = [{ repo: 'uad', branch: 'main', before: 'a'.repeat(40), after: 'b'.repeat(40), new_commits: 6 }];
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run());
+    await until(() => exitReport() !== undefined);
+    const ws = steps.find((s) => s.step === 'workspace' && s.state !== 'started')!;
+    expect(ws).toMatchObject({ state: 'ok', fetched: wsFetched });
+    expect(steps.find((s) => s.step === 'workspace' && s.state === 'started')).not.toHaveProperty('fetched');
   });
 
   it('system log (task VM-54): a workspace failure closes the step failed with the git error, secrets masked', async () => {

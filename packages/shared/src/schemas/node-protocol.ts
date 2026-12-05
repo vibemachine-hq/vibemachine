@@ -1617,6 +1617,17 @@ export const NodeRunStatusMessage = z.object({
 });
 export type NodeRunStatusMessage = z.infer<typeof NodeRunStatusMessage>;
 
+/** One repo fetched before a session (task VM-772); `before` null = first clone on this node. */
+export const RepoFetch = z.object({
+  repo: z.string().max(64),
+  branch: z.string().max(200),
+  before: z.string().max(64).nullable(),
+  after: z.string().max(64).nullable(),
+  /** Commits `after` has that `before` had not; null when unknown (first clone, history rewritten). */
+  new_commits: z.int().min(0).nullable(),
+});
+export type RepoFetch = z.infer<typeof RepoFetch>;
+
 /**
  * Node → master (protocol 24, task VM-54): a step of the run's system log — secrets, workspace, tools, image, container,
  * session, push — with the step's output (stderr tail, redacted on the node). Sent only to masters on protocol ≥ 24.
@@ -1637,6 +1648,12 @@ export const NodeRunStepMessage = z.object({
   root_setup: z
     .object({ sha256: z.string().regex(/^[0-9a-f]{64}$/), ok: z.boolean(), exit_code: z.int().nullable() })
     .optional(),
+  /**
+   * On the `workspace` step (task VM-772): what fetching the session's other repos (a workshop's attached repos, code
+   * and reference repos) brought — the tracked branch's head before and after and the new commits. The master
+   * publishes it as `run.repos_fetched`. Older masters drop the field.
+   */
+  fetched: z.array(RepoFetch).max(50).optional(),
 });
 export type NodeRunStepMessage = z.infer<typeof NodeRunStepMessage>;
 /** First protocol with `run.step`. */

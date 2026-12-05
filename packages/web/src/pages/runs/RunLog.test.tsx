@@ -158,6 +158,20 @@ describe('step details and sessions (VM-623)', () => {
     expect(markIdentifiers('run `git push origin main` again')).toBe('run `git push origin main` again');
   });
 
+  it('the merge step links its pull request (VM-775)', async () => {
+    const { splitUrls } = await import('./RunLog.js');
+    expect(
+      splitUrls(
+        'vibem/run-01 (code) pull request #12 opened into main: https://gitea.example.com/vibem/code/pulls/12.',
+      ),
+    ).toEqual([
+      'vibem/run-01 (code) pull request #12 opened into main: ',
+      { url: 'https://gitea.example.com/vibem/code/pulls/12' },
+      '.',
+    ]);
+    expect(splitUrls('merged into main')).toEqual(['merged into main']);
+  });
+
   it('chat and controller runs are sessions in the empty text whatever their status', async () => {
     const { emptyLogText } = await import('./RunLog.js');
     expect(emptyLogText({ status: 'stopped', mode: 'chat' })).toBe('No system log for this session.');

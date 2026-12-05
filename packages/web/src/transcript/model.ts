@@ -95,6 +95,8 @@ export type Block =
       id?: string;
       result?: ToolResult;
       diff?: DiffFile[];
+      /** A step of VibeMachine, not the agent's (the workshop wake, VM-772): its own row, never in a tool group. */
+      system?: boolean;
     }
   | { type: 'todos'; key: string; seq: number; at: string; todos: Todo[] }
   | { type: 'usage'; key: string; seq: number; at: string; model: string; usage: AgentUsage }
@@ -775,7 +777,7 @@ export function groupTools(blocks: readonly Block[]): ViewItem[] {
     run = [];
   };
   for (const b of blocks) {
-    if (b.type === 'tool') run.push(b);
+    if (b.type === 'tool' && !b.system) run.push(b);
     else {
       flush();
       out.push(b);

@@ -1,8 +1,8 @@
 /**
  * Mode choice at run start (SPEC §6.2, task 47): `merge` when a merge task is actionable → the owner's forced mode
  * (`vibem run start --mode …`, once) → `test` when it is due (≥ `test_review_threshold` tasks in review, every
- * `test_every_runs` dev runs when that count trigger is set, or `test_max_hours` since the last test with dev runs
- * since) or when there is only test
+ * `test_every_runs` dev runs when that count trigger is set, or `test_max_hours` after the oldest untested dev run ended —
+ * VM-771: untested work is never older than that, not "a test every n hours of wall clock") or when there is only test
  * work → `dev` when a dev task is actionable → nothing (no work in any mode). The counters come from the run history;
  * nothing extra is stored.
  */
@@ -27,10 +27,15 @@ export interface ModeInput {
   test: boolean;
   /** Tasks in `review`. */
   review: number;
-  /** Dev runs that started after the last test run started (all of them when no test ran yet). */
+  /**
+   * Dev runs that ended after the last test run started (all ended ones when no test ran yet). A dev run still running
+   * has produced nothing to test yet and does not count (VM-771).
+   */
   devRunsSinceTest: number;
   /** Start of the last test run (else of the first dev run since; null without either). */
   lastTestAt: string | null;
+  /** When the oldest of those dev runs ended: the age of the oldest untested work (VM-771); null without one. */
+  untestedSince: string | null;
   now: number;
   alternation: Config['alternation'];
   /**
@@ -96,12 +101,14 @@ function chooseOpen(i: ModeInput): ModeChoice {
         reason: `${i.devRunsSinceTest} dev runs since the last test (every ${a.test_every_runs})`,
       };
     }
-    if (i.devRunsSinceTest > 0 && i.lastTestAt) {
-      const hours = (i.now - Date.parse(i.lastTestAt)) / 3_600_000;
+    // Counted from the oldest untested work, not the last test (VM-771): after an idle gap the first dev run does not
+    // make a test due at once.
+    if (i.devRunsSinceTest > 0 && i.untestedSince) {
+      const hours = (i.now - Date.parse(i.untestedSince)) / 3_600_000;
       if (hours >= a.test_max_hours) {
         return {
           mode: 'test',
-          reason: `${Math.floor(hours)} h since the last test (max ${a.test_max_hours} h)`,
+          reason: `oldest untested run ended ${Math.floor(hours)} h ago (max ${a.test_max_hours} h)`,
         };
       }
     }
@@ -121,16 +128,20 @@ function chooseOpen(i: ModeInput): ModeChoice {
 export function runCounters(
   repos: Pick<Repositories, 'runs'>,
   projectId: string,
-): Pick<ModeInput, 'devRunsSinceTest' | 'lastTestAt'> & { tested: boolean } {
+): Pick<ModeInput, 'devRunsSinceTest' | 'lastTestAt' | 'untestedSince'> & { tested: boolean } {
   const started = (r: { started_at: string | null }) => r.started_at !== null;
   const lastTest = repos.runs.list({ project_id: projectId, mode: 'test' }).find(started);
-  const dev = repos.runs
+  const since = repos.runs
     .list({ project_id: projectId, mode: 'dev', ...(lastTest ? { since: lastTest.created_at } : {}) })
-    .filter((r) => started(r) && (!lastTest || r.started_at! > lastTest.started_at!));
-  const firstDev = dev.at(-1);
+    .filter(started);
+  // Untested work: dev runs that ended after the last test started (VM-771); running ones have nothing to test yet.
+  const ended = since.filter((r) => r.ended_at !== null && (!lastTest || r.ended_at > lastTest.started_at!));
+  const firstDev = since.filter((r) => !lastTest || r.started_at! > lastTest.started_at!).at(-1);
+  const oldest = ended.reduce<string | null>((m, r) => (m === null || r.ended_at! < m ? r.ended_at : m), null);
   return {
-    devRunsSinceTest: dev.length,
+    devRunsSinceTest: ended.length,
     lastTestAt: lastTest?.started_at ?? firstDev?.started_at ?? null,
+    untestedSince: oldest,
     tested: lastTest !== undefined,
   };
 }
@@ -176,6 +187,7 @@ export function selectMode(
       review: input.review,
       dev_runs_since_test: input.devRunsSinceTest,
       last_test_at: input.lastTestAt,
+      untested_since: input.untestedSince,
       ever_tested: tested,
       alternation: config.alternation,
     },

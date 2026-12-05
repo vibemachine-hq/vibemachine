@@ -141,8 +141,45 @@ export function markIdentifiers(text: string): string {
     .join('');
 }
 
-/** A step's detail: plain text with its identifiers in mono, each kept whole on a line where it fits (VM-623). */
+/** http(s) URLs in a step's detail (the merge step's pull request, VM-775); a trailing `.`/`,`/`)` is not part of it. */
+const URL_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)]/g;
+
+/** A detail split into plain text and URLs. */
+export function splitUrls(text: string): (string | { url: string })[] {
+  const out: (string | { url: string })[] = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push({ url: m[0] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/**
+ * A step's detail: plain text with its identifiers in mono, each kept whole on a line where it fits (VM-623); URLs are
+ * links (the merge step's "pull request #n opened into main: <url>", VM-775).
+ */
 function StepDetail({ text }: { text: string }) {
+  return splitUrls(text).map((part, i) =>
+    typeof part === 'string' ? (
+      <PlainDetail key={i} text={part} />
+    ) : (
+      <a
+        key={i}
+        href={part.url}
+        target="_blank"
+        rel="noreferrer"
+        className="font-mono text-[0.92em] text-blue [overflow-wrap:anywhere] hover:underline"
+      >
+        {part.url}
+      </a>
+    ),
+  );
+}
+
+function PlainDetail({ text }: { text: string }) {
   return splitInlineCode(markIdentifiers(text)).map((p, i) =>
     typeof p === 'string' ? (
       p

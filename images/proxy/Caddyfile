@@ -1,0 +1,26 @@
+# TLS proxy in front of the master (task VM-13, docker-compose.proxy.yml): HTTPS with HSTS, HTTP → HTTPS redirects,
+# WebSockets and streaming passed through. The master honours X-Forwarded-For/-Proto only from VIBEM_TRUSTED_PROXIES
+# (the proxy's fixed address), so its session cookie gets `Secure` and logins see the real client address.
+#
+#   VIBEM_PROXY_DOMAIN    site address(es), comma-separated: a host name, an IP or both (default localhost)
+#   VIBEM_PROXY_TLS       "internal" (Caddy's own CA: LAN/VPN, trust its root once per device) or an e-mail address
+#                         (a public name: certificates from Let's Encrypt, ports 80/443 reachable from the internet)
+#   VIBEM_PROXY_UPSTREAM  the master (default master:3100)
+{
+	admin off
+	persist_config off
+}
+
+{$VIBEM_PROXY_DOMAIN:localhost} {
+	tls {$VIBEM_PROXY_TLS:internal}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	reverse_proxy {$VIBEM_PROXY_UPSTREAM:master:3100} {
+		# Event streams and live transcripts: no buffering.
+		flush_interval -1
+	}
+}

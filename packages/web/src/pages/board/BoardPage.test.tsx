@@ -11,6 +11,7 @@ import { BoardPage, modeNowhereIndex } from './BoardPage.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { boardKey, taskKey } from './model.js';
 import { taskInboxKey, taskRunsKey } from './TaskDrawer.js';
+import { gitLinksKey } from '../repos/Reviews.js';
 import { TaskFormDialog } from './TaskForm.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -330,6 +331,25 @@ describe('task board (task 63)', () => {
     ]) {
       expect(html).toContain(s);
     }
+  });
+
+  it('VM-775: a task waiting on its pull request links it and lists its PR with the state', () => {
+    const url = 'https://gitea.example.com/vibem/shop/pulls/12';
+    const t3 = task(3, { status: 'waiting', waiting_on: url });
+    const html = render(
+      '/projects/shop/board?task=SH-3',
+      client((c) => {
+        c.setQueryData(boardKey(P), [...tasks.filter((t) => t.key !== 'SH-3'), t3]);
+        c.setQueryData(taskKey('SH-3'), t3);
+        c.setQueryData(gitLinksKey(P, t3.id), [
+          { id: 'L1', kind: 'pull_request', number: 12, url, title: 'SH-3: Task 3', state: 'open', task_ids: [t3.id] },
+        ]);
+      }),
+    );
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain('data-testid="task-git-links"');
+    expect(html).toContain('SH-3: Task 3');
+    expect(html).toContain('>open</span>');
   });
 
   it('drawer for a blocked task offers reopen, done and cancel; deep link by key works before the fetch', () => {

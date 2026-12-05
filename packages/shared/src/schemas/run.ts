@@ -763,10 +763,12 @@ export const NextModeView = named(
         test_work: z.boolean(),
         /** Tasks in review. */
         review: z.int().min(0),
-        /** Dev runs started since the last test run started. */
+        /** Dev runs that ended since the last test run started (running ones do not count, VM-771). */
         dev_runs_since_test: z.int().min(0),
-        /** The last test run's start; without one (`ever_tested` false) the first dev run's start (the counter base). */
+        /** The last test run's start; without one (`ever_tested` false) the first dev run's start. */
         last_test_at: Timestamp.nullable(),
+        /** When the oldest untested dev run ended: `test_max_hours` counts from here (VM-771). */
+        untested_since: Timestamp.nullable().optional(),
         ever_tested: z.boolean().optional(),
         alternation: z.object({
           test_every_runs: z.int().nullable(),

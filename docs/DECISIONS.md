@@ -2790,3 +2790,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Since the owner's machines are arm64, the CI smoke is where amd64 images get their regular check. `GITHUB_TOKEN`
   cannot change a package's visibility: the owner makes each package public once in its GitHub settings (the
   workflow warns while an anonymous pull fails). Deploying from these images is VM-62.
+- **2026-12-05 — `test_max_hours` counts from the oldest untested work (task VM-771).** The owner's "test every 2 h"
+  means untested work is never older than 2 h, not a test every 2 h of wall clock. The time trigger now counts from
+  the end of the oldest dev run that ended after the last test run started, and only ended dev runs count as work to
+  test (`devRunsSinceTest`, also for `test_every_runs`): a running dev run has produced nothing yet. Before, after an
+  idle gap longer than `test_max_hours` the first dev run that merely started made a test due at once, and with
+  `concurrent_test` off every other stream waited for that run and then for a test with one run to verify. A dev run
+  that started before the last test and ended after it now counts too (its work was not in the tested tree).
+- **2026-12-05 — The TLS proxy is an override file, not a profile in `docker-compose.yml` (task VM-13).** Caddy has
+  to sit at an address the master trusts for `X-Forwarded-*`, which needs a network with a fixed subnet that the
+  master joins; a profile cannot make the master's network membership conditional, so with a profile every install
+  would create that subnet (and could collide with the host's networks) even without the proxy.
+  `docker-compose.proxy.yml` adds the network, the master's membership and `VIBEM_TRUSTED_PROXIES` only when it is
+  used, and the proxy service joins the `master` profile. TLS stays out of the master: Caddy terminates it (internal
+  CA by default, Let's Encrypt with an e-mail), the master keeps deriving the cookie's `Secure` flag from
+  `request.protocol`, and login rules are unchanged (password always, trusted networks by the real client address).

@@ -84,10 +84,14 @@ describe('CLI polish (task 303)', () => {
       model: 'm',
       effort: 'low',
     } as never);
-    m.db.repos.runs.update(run.id, { started_at: '2026-11-26T02:27:10.807Z', status: 'succeeded' } as never);
+    m.db.repos.runs.update(run.id, {
+      started_at: '2026-11-26T02:27:10.807Z',
+      ended_at: '2026-11-26T03:01:00.000Z',
+      status: 'succeeded',
+    } as never);
     const res = await vibem(['run', 'mode', '-p', 'never']);
     expect(res.code).toBe(0);
-    expect(res.out[1]).toContain('last test: never (counting from the first dev run 02:27 UTC) (max 4 h)');
+    expect(res.out[1]).toContain('last test: never  oldest untested: 2026-11-26T03:01:00.000Z (max 4 h)');
   });
 
   it('empty listings say so, with the unmanaged count and the inventory age', async () => {

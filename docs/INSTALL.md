@@ -101,6 +101,30 @@ docker exec vibem-master-1 vibem doctor     # self-test of the master and its no
 Settings › Diagnostics shows the same report. The node `master` should be `ready` (`vibem node ls`, or Nodes in the
 UI) with the run image present.
 
+## 7. HTTPS (optional)
+
+The master speaks plain HTTP on `VIBEM_PORT` (fine on a LAN or behind a VPN). For HTTPS, start the bundled Caddy proxy
+with the override file `docker-compose.proxy.yml` (task VM-13):
+
+```sh
+VIBEM_PROXY_DOMAIN=10.0.1.140 docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile master up -d
+```
+
+- `VIBEM_PROXY_DOMAIN` — the host name or IP browsers use (several: comma-separated; default `localhost`).
+- `VIBEM_PROXY_TLS` — `internal` (default): Caddy's own CA, for LAN/VPN names and IPs. Install its root certificate
+  once per device: `docker compose -f docker-compose.yml -f docker-compose.proxy.yml cp
+  proxy:/data/caddy/pki/authorities/local/root.crt .`. An e-mail address instead gets Let's Encrypt certificates for a
+  public name (ports 80 and 443 must be reachable from the internet).
+- `VIBEM_PROXY_HTTPS_PORT` / `VIBEM_PROXY_HTTP_PORT` — host ports (`443` / `80`; HTTP only redirects to HTTPS).
+
+The proxy sends HSTS, passes WebSockets and live streams through, and sits at a fixed address on a network of its own
+(`VIBEM_PROXY_SUBNET` `172.30.250.0/29`, `VIBEM_PROXY_IP` `172.30.250.6`; change both if the subnet is taken). The
+override sets `VIBEM_TRUSTED_PROXIES` to that address, so the master takes the client address and `https` from the
+proxy: the session cookie is `Secure`, and trusted networks (`VIBEM_TRUSTED_CIDRS`) see the browser's real address.
+Outside them the owner password is required as always. If you set `VIBEM_TRUSTED_PROXIES` yourself, include the
+proxy's address. Nodes and run containers may keep using `VIBEM_PORT` (nodes speak the master's internal TLS there),
+and app previews stay on the master's port. `scripts/proxy-it.sh` checks this setup in throwaway containers.
+
 ## Environment variables
 
 Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. Settings that
@@ -119,7 +143,8 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_NODE_NAME` | `master` | Name of the master's own node. |
 | `VIBEM_PUBLIC_HOSTS` | — | Host names / IPs the master is reached by (e.g. `myagent.local,192.0.2.10`); they go into the node TLS certificate and allow trusted-network sign-in. |
 | `VIBEM_TRUSTED_CIDRS` | — | Networks whose browsers are signed in as the owner without a password (e.g. `10.0.1.0/24`); empty = always ask. |
-| `VIBEM_TRUSTED_PROXIES` | — | Reverse proxies whose `X-Forwarded-For`/`-Proto` are honoured (a TLS proxy's address). |
+| `VIBEM_TRUSTED_PROXIES` | — | Reverse proxies whose `X-Forwarded-For`/`-Proto` are honoured (a TLS proxy's address; the proxy override sets the bundled one's). |
+| `VIBEM_PROXY_DOMAIN`, `VIBEM_PROXY_TLS` | `localhost`, `internal` | HTTPS proxy (`docker-compose.proxy.yml`, section 7): the site name/IP and `internal` or a Let's Encrypt e-mail. |
 | `VIBEM_ALLOWED_ORIGINS` | — | Extra browser origins allowed to use the API with cookies (a UI dev server). |
 | `VIBEM_PREVIEW_HOST` | — | Wildcard DNS name for app previews ([`PREVIEW-DNS.md`](PREVIEW-DNS.md)); empty = `<master ip>.sslip.io`. |
 | `VIBEM_MASTER_KEY_FILE` | `/data/master.key` | Secrets vault key file (generated on first start); keep a copy when you supply your own. |

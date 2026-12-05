@@ -107,6 +107,14 @@ describe('repo integration and issue sync (task VM-21)', () => {
     expect(links.body.items[0]).toMatchObject({ kind: 'issue', state: 'open', repo_id: code.id });
     const task = mdb.repos.tasks.get(links.body.items[0]!.task_ids[0]!)!;
     expect(task).toMatchObject({ title: 'Broken checkout', type: 'bug' });
+    // The task page asks for the links of one task (VM-775).
+    const ofTask = await call<{ items: GitLink[] }>('GET', `/projects/shop/git-links?filter[task_ids]=${task.id}`);
+    expect(ofTask.body.items.map((l) => l.number)).toEqual([links.body.items[0]!.number]);
+    const other = await call<{ items: GitLink[] }>(
+      'GET',
+      '/projects/shop/git-links?filter[task_ids]=01ARZ3NDEKTSV4RRFFQ69G5FAV',
+    );
+    expect(other.body.items).toEqual([]);
     expect(
       (await call<{ items: GitLink[] }>('GET', '/projects/shop/git-links?filter[kind]=pull_request')).body.items,
     ).toEqual([]);

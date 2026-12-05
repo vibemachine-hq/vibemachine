@@ -28,6 +28,7 @@ import {
   type Compaction,
 } from '../../transcript/model.js';
 import { deliveryKey, inputsKey, mergeByTime, ownerBlocks, useRunDelivery } from '../../transcript/owner.js';
+import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
 import { Note, Pill, StatusPill } from '../../ui/kit.js';
@@ -910,6 +911,9 @@ export function useChatScroll(count: number, sessionKey: string | null) {
   };
 }
 
+/** A session's `run.repos_fetched` events (VM-772); under `activity`, so run events refresh it. */
+export const reposFetchedKey = (runId: string) => ['activity', 'repos-fetched', runId] as const;
+
 function ChatTranscript({
   run,
   onCount,
@@ -934,14 +938,24 @@ function ChatTranscript({
   });
   // Delivery state (task VM-173): queued messages wait in the Queued block, delivered ones sit where the agent got them.
   const delivery = useRunDelivery(run.id, live);
-  const blocks = useMemo(
-    () =>
-      withCompactionState(
-        mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [], delivery.data?.items)),
-        live,
-      ),
-    [snap, inputs.data, delivery.data, live],
-  );
+  // The wake step (VM-772): what fetching the session's other repos brought, as a system row of its own.
+  const fetched = useQuery({
+    queryKey: reposFetchedKey(run.id),
+    queryFn: async () =>
+      (await api.ops.listActivity({ query: { run: run.id, type: 'run.repos_fetched', limit: 5 } }))
+        .items as ActivityEvent[],
+  });
+  const blocks = useMemo(() => {
+    const wake = (fetched.data ?? [])
+      .map(reposFetchedOf)
+      .filter((w): w is ReposFetched => w !== null && w.repos.length > 0)
+      .sort((a, b) => a.ts.localeCompare(b.ts))
+      .map(wakeBlock);
+    const owner = [...ownerBlocks(inputs.data ?? [], delivery.data?.items), ...wake].sort((a, b) =>
+      a.at.localeCompare(b.at),
+    );
+    return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
+  }, [snap, inputs.data, delivery.data, fetched.data, live]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);
