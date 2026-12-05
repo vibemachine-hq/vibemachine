@@ -58,6 +58,8 @@ const repoDetail = (r: Repo) =>
     ['remote', r.remote],
     ['default branch', r.default_branch],
     ['merge to', r.merge_to],
+    ['integration', r.integration === 'pull_request' ? 'pull request' : 'direct merge'],
+    ['issue sync', r.issue_sync ? 'on' : ''],
     ['credential', r.credential ? `vault ${r.credential}` : ''],
     [
       'mirrors',
@@ -665,9 +667,17 @@ export const adminCommands: Command[] = [
         description: 'push-only mirror remote (replaces the list; owner only)',
       },
       'no-mirrors': { type: 'boolean', description: 'remove every mirror remote' },
+      integration: {
+        type: 'string',
+        value: '<direct|pull_request>',
+        description: 'merge run branches directly or open a pull request (needs a provider with pull requests)',
+      },
+      'issue-sync': { type: 'boolean', description: "turn the repo's provider issues into tasks" },
+      'no-issue-sync': { type: 'boolean', description: 'stop syncing issues' },
     },
     async run(ctx) {
       const body: Record<string, unknown> = pick(ctx, {
+        integration: 'string',
         name: 'string',
         remote: 'string',
         path: 'string',
@@ -685,12 +695,79 @@ export const adminCommands: Command[] = [
       const mirrors = ctx.strs('mirror');
       if (mirrors.length) body.mirrors = mirrors.map((m) => parseMirror(m, ctx.command));
       if (ctx.flag('no-mirrors')) body.mirrors = [];
+      if (ctx.flag('issue-sync')) body.issue_sync = true;
+      if (ctx.flag('no-issue-sync')) body.issue_sync = false;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const r = await ctx.call('updateRepo', {
         params: { id: ctx.project(), repo: ctx.arg('repo') as string },
         body: body as never,
       });
       ctx.print(r, () => [repoLine(r)]);
+    },
+  },
+  {
+    path: ['git', 'links'],
+    summary: 'pull requests VibeMachine opened and issues it synced into tasks (SPEC §17.13)',
+    options: {
+      project: projectOpt,
+      kind: { type: 'string', value: '<pull_request|issue>', description: 'only this kind' },
+      state: { type: 'string', value: '<open|merged|closed>', description: 'only this state' },
+    },
+    async run(ctx) {
+      const filter: Record<string, string> = {};
+      if (ctx.str('kind')) filter.kind = ctx.str('kind')!;
+      if (ctx.str('state')) filter.state = ctx.str('state')!;
+      const res = await ctx.call('listGitLinks', {
+        params: { id: ctx.project() },
+        query: (Object.keys(filter).length ? { filter } : {}) as never,
+      });
+      ctx.print(res, () =>
+        res.items.length
+          ? res.items.map(
+              (l) =>
+                `${l.kind === 'pull_request' ? 'PR' : 'issue'} #${l.number}  ${l.state.padEnd(6)}  ${oneLine(l.title, 60)}  ${l.url}`,
+            )
+          : ['no pull requests or synced issues'],
+      );
+    },
+  },
+  {
+    path: ['git', 'sync'],
+    summary: 'sync pull requests and issues with the git provider now (comments → task notes, merged → done)',
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const r = await ctx.call('syncGitLinks', { params: { id: ctx.project() } });
+      ctx.print(r, () => [
+        `${r.pull_requests} pull requests, ${r.issues} issues: ${r.comments} new comments, ${r.merged} merged, ` +
+          `${r.closed} closed; tasks ${r.tasks_created} created, ${r.tasks_done} done, ${r.tasks_reopened} reopened, ` +
+          `${r.tasks_cancelled} cancelled; ${r.issues_closed} issues closed`,
+        ...r.errors.map((e) => `error: ${e}`),
+      ]);
+    },
+  },
+  {
+    path: ['git', 'webhooks', 'install'],
+    summary:
+      "install the project's webhooks on its git provider repos: issues and reviews sync at once, CI failures become tasks (owner)",
+    write: true,
+    options: {
+      project: projectOpt,
+      'base-url': {
+        type: 'string',
+        value: '<url>',
+        description: 'URL the git server reaches the master at (default VIBEM_GIT_BASE_URL)',
+      },
+    },
+    async run(ctx) {
+      const r = await ctx.call('installGitWebhooks', {
+        params: { id: ctx.project() },
+        body: (ctx.str('base-url') ? { base_url: ctx.str('base-url') } : {}) as never,
+      });
+      ctx.print(r, () => [
+        `webhook URL ${r.url}`,
+        ...r.repos.map((x) => `${x.repo}: ${x.status}${x.message ? ` — ${x.message}` : ''}`),
+      ]);
     },
   },
   {

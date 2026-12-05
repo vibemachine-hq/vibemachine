@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { pino } from 'pino';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
@@ -19,6 +19,10 @@ import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
 import type { Run } from '@vibem/shared';
 import { NodeRunDispatcher } from '../src/runs/dispatch.js';
+import { MergeService } from '../src/runs/merge.js';
+import { EventBus } from '../src/events/bus.js';
+import { TaskService } from '../src/tasks/service.js';
+import { ProviderSync } from '../src/git/provider-sync.js';
 import Fastify from 'fastify';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from '../src/git/read-proxy.js';
 import { freeTestPort } from './ports.js';
@@ -682,6 +686,236 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       }
     },
     120_000,
+  );
+
+  it('integration pull_request and issue sync (task VM-21): run → PR, comments → task notes, merge → done, issue ⇄ task', async () => {
+    const db = memoryDb();
+    const events = new EventBus({ repos: db.repos, transaction: db.transaction });
+    const tasks = new TaskService({ db, events });
+    const gitFor = { forProject: () => git };
+    const merges = new MergeService({ repos: db.repos, git, gitFor, tasks, events, uiUrl: () => null });
+    const sync = new ProviderSync({ repos: db.repos, gitFor, tasks, events });
+    const auth = (t: string) => ({ authorization: `token ${t}`, 'content-type': 'application/json' });
+    const call = async (method: string, path: string, body?: unknown, t = token!) => {
+      const res = await fetch(`${url}/api/v1/repos/${owner}/it-pr-lib${path}`, {
+        method,
+        headers: auth(t),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const text = await res.text();
+      return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> };
+    };
+    try {
+      await git.createRepo({ name: 'it-pr-lib' });
+      await git.seedFiles({ repo: 'it-pr-lib', files: [{ path: 'a.txt', content: 'a\n' }], message: 'init' });
+      const project = db.repos.projects.create({ slug: 'itpr', name: 'IT PR' });
+      const repo = db.repos.repos.create({
+        project_id: project.id,
+        name: 'lib',
+        role: 'code',
+        remote: `${url}/${owner}/it-pr-lib.git`,
+        provider_access: true,
+        integration: 'pull_request',
+        issue_sync: true,
+      });
+      const created = db.repos.tasks.create({
+        project_id: project.id,
+        title: 'Parser',
+        acceptance: ['parses'],
+      } as never);
+      const task = db.repos.tasks.update(created.id, { status: 'review', handoff: 'vitest: 3 passed' })!;
+      const r = db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        task_ids: [task.id],
+      } as never);
+      const branch = `vibem/run-${r.id}`;
+      // The run's branch with one commit, pushed as the node would.
+      const me = (await (await fetch(`${url}/api/v1/user`, { headers: auth(token!) })).json()) as { login: string };
+      const dir = await mkdtemp(join(tmpdir(), 'vibem-gitea-pr-'));
+      tmp.push(dir);
+      const remote = new URL(`${url}/${owner}/it-pr-lib.git`);
+      remote.username = me.login;
+      remote.password = token!;
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+      const g = (...args: string[]) =>
+        run('git', ['-c', 'user.name=it', '-c', 'user.email=it@vibemachine.invalid', ...args], { cwd: dir, env });
+      await g('clone', '-q', remote.toString(), '.');
+      await g('checkout', '-q', '-b', branch);
+      await writeFile(join(dir, 'parser.txt'), 'parser\n');
+      await g('add', 'parser.txt');
+      await g('commit', '-qm', `feat: parser (${task.key})`);
+      await g('push', '-q', 'origin', `${branch}:${branch}`);
+      const ended = db.repos.runs.update(r.id, {
+        status: 'succeeded',
+        branches: { lib: branch },
+        commits: [{ repo: 'lib', sha: 'x', message: 'feat' }],
+      } as never) as Run;
+
+      // The run's result opens a pull request; main is untouched and the task waits for it.
+      const [m] = await merges.afterRun(ended);
+      expect(m?.result.status).toBe('pr_opened');
+      const number = (m!.result as { number: number }).number;
+      const pr = await call('GET', `/pulls/${number}`);
+      expect(pr.body).toMatchObject({ state: 'open', title: `${task.key}: Parser` });
+      expect(String(pr.body.body)).toContain('vitest: 3 passed');
+      expect(db.repos.tasks.get(task.id)?.status).toBe('waiting');
+      const raw = await fetch(`${url}/api/v1/repos/${owner}/it-pr-lib/raw/parser.txt?ref=main`, {
+        headers: auth(token!),
+      });
+      expect(raw.status).toBe(404);
+
+      // A conversation comment and a review by another user come back as task notes.
+      expect((await call('POST', `/issues/${number}/comments`, { body: 'Looks good, one nit' })).status).toBe(201);
+      if (userToken) {
+        await call('PUT', '/collaborators/vibem-user', { permission: 'write' });
+        const review = await call(
+          'POST',
+          `/pulls/${number}/reviews`,
+          { body: 'Name it parse()', event: 'COMMENT' },
+          userToken,
+        );
+        expect(review.status).toBe(200);
+      }
+      const first = await sync.syncProject(project.id);
+      expect(first.errors).toEqual([]);
+      expect(first.comments).toBe(userToken ? 2 : 1);
+      const noted = db.repos.tasks.get(task.id)!;
+      expect(noted.handoff).toContain(`## Review comments on pull request #${number}`);
+      expect(noted.handoff).toContain(`**${me.login}**: Looks good, one nit`);
+      if (userToken) expect(noted.handoff).toContain('**vibem-user**: Name it parse()');
+      expect(db.repos.events.list({ type: 'git.comment' }).every((e) => e.task_id === task.id)).toBe(true);
+
+      // Merging the pull request in Gitea closes the task.
+      const deadline = Date.now() + 30_000;
+      let merged = 0;
+      while (Date.now() < deadline) {
+        merged = (await call('POST', `/pulls/${number}/merge`, { Do: 'merge' })).status;
+        if (merged < 300) break;
+        await new Promise((res) => setTimeout(res, 500));
+      }
+      expect(merged).toBeLessThan(300);
+      const after = await sync.syncProject(project.id);
+      expect(after).toMatchObject({ merged: 1, tasks_done: 1, errors: [] });
+      expect(db.repos.tasks.get(task.id)?.status).toBe('done');
+      expect(db.repos.gitLinks.find(repo.id, 'pull_request', number)?.state).toBe('merged');
+
+      // An issue created in Gitea becomes a task (labels mapped); finishing the task closes the issue.
+      const label = await call('POST', '/labels', { name: 'bug', color: '#ee0701' });
+      const issue = await call('POST', '/issues', {
+        title: 'Crash on empty input',
+        body: 'Steps: run it with ""',
+        labels: [label.body.id],
+      });
+      expect(issue.status).toBe(201);
+      const synced = await sync.syncProject(project.id);
+      expect(synced).toMatchObject({ tasks_created: 1, errors: [] });
+      const link = db.repos.gitLinks.find(repo.id, 'issue', issue.body.number as number)!;
+      const fromIssue = db.repos.tasks.get(link.task_ids[0]!)!;
+      expect(fromIssue).toMatchObject({ title: 'Crash on empty input', type: 'bug', source: 'external:gitea' });
+      expect(fromIssue.description).toContain(String(issue.body.html_url));
+      db.repos.tasks.update(fromIssue.id, { status: 'done', handoff: 'Fixed.' });
+      expect((await sync.syncProject(project.id)).issues_closed).toBe(1);
+      const closed = await call('GET', `/issues/${issue.body.number as number}`);
+      expect(closed.body.state).toBe('closed');
+      const comments = await call('GET', `/issues/${issue.body.number as number}/comments`);
+      expect(JSON.stringify(comments.body)).toContain(`${fromIssue.key} is done in VibeMachine`);
+      // VibeMachine's own comment is never read back as a note.
+      expect((await sync.syncProject(project.id)).comments).toBe(0);
+    } finally {
+      db.close();
+      await git.deleteRepo('it-pr-lib');
+    }
+  }, 120_000);
+
+  it.skipIf(!process.env.VIBEM_IT_GITEA_CALLBACK_HOST)(
+    'webhooks (task VM-14): installed on the repos; a new issue arrives as a task at once, a failed status as a bug task',
+    async () => {
+      const mdb = memoryDb();
+      const tokens = new TokenService({ repos: mdb.repos });
+      const ownerToken = tokens.create({ scope: 'owner' }).secret;
+      const port = await freeTestPort();
+      const app = await buildApp({
+        env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_MASTER_KEY: 'w'.repeat(64) }),
+        logger: pino({ level: 'silent' }),
+        db: mdb,
+        tokens,
+        git,
+      });
+      const inject = async (method: 'POST' | 'PATCH', path: string, payload: object) => {
+        const res = await app.inject({
+          method,
+          url: `/api/v1${path}`,
+          headers: { authorization: `Bearer ${ownerToken}` },
+          payload,
+        });
+        return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+      };
+      try {
+        await app.listen({ host: '0.0.0.0', port });
+        const created = await inject('POST', '/projects', {
+          name: 'IT Hooks',
+          repos: [{ name: 'code', issue_sync: true }],
+        });
+        expect(created.status).toBe(201);
+        const projectId = created.body.id as string;
+        const installed = await inject('POST', '/projects/it-hooks/git/webhooks', {
+          base_url: `http://${process.env.VIBEM_IT_GITEA_CALLBACK_HOST}:${port}`,
+        });
+        expect(installed.status).toBe(200);
+        const repos = installed.body.repos as { repo: string; status: string; events: string[] }[];
+        expect(repos.map((r) => [r.repo, r.status])).toEqual([
+          ['workspace', 'created'],
+          ['code', 'created'],
+        ]);
+        const events = repos[1]!.events;
+        expect(events).toContain('issues');
+        const gitea = async (method: string, path: string, body?: unknown) => {
+          const res = await fetch(`${url}/api/v1/repos/${owner}/it-hooks-code${path}`, {
+            method,
+            headers: { authorization: `token ${token}`, 'content-type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          return (await res.json()) as Record<string, unknown>;
+        };
+        // No polling here (git.poll_minutes is never reached): only the webhook can bring the issue in.
+        await gitea('POST', '/issues', { title: 'Hooked issue', body: 'from a webhook' });
+        await vi.waitFor(
+          () => expect(mdb.repos.tasks.list(projectId).some((t) => t.title === 'Hooked issue')).toBe(true),
+          { timeout: 30_000, interval: 250 },
+        );
+        // Gitea sends commit-status webhooks from 1.23 on (1.22 accepts the event name and never delivers it).
+        const version = ((await (await fetch(`${url}/api/v1/version`)).json()) as { version: string }).version;
+        const [major, minor] = version.split('.').map(Number);
+        if (events.includes('status') && (major! > 1 || minor! >= 23)) {
+          await git.seedFiles({ repo: 'it-hooks-code', files: [{ path: 'a.txt', content: 'a' }], message: 'init' });
+          const branch = await gitea('GET', '/branches/main');
+          const sha = (branch.commit as { id: string }).id;
+          await gitea('POST', `/statuses/${sha}`, {
+            state: 'failure',
+            context: 'ci/it',
+            target_url: 'https://ci.example.com/run/1',
+            description: 'tests failed',
+          });
+          await vi.waitFor(
+            () =>
+              expect(
+                mdb.repos.tasks.list(projectId).find((t) => t.title === 'CI failed: ci/it on main (code)')?.type,
+              ).toBe('bug'),
+            { timeout: 30_000, interval: 250 },
+          );
+        }
+      } finally {
+        await app.close();
+        mdb.close();
+        await git.deleteRepo('it-hooks-workspace');
+        await git.deleteRepo('it-hooks-code');
+      }
+    },
+    90_000,
   );
 
   it('rejects a wrong admin token', async () => {

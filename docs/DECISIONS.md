@@ -2745,3 +2745,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   git data: a repo the source's provider hosted is provisioned empty on the target (`--remote repo=url` links one the
   owner pushed instead) — repo history can be large and is moved with git itself. Live state (in-progress and waiting
   tasks, inbox, events, deployments, usage, sessions) stays on the source, and the imported project arrives paused.
+- **2026-12-05 — Pull-request integration and issue sync (task VM-21).** Polled, not webhook-driven: the sync runs
+  every `git.poll_minutes` (the existing remote-poll knob) and on `POST /projects/:id/git/sync`, so it works before
+  Gitea webhooks (VM-14) exist; webhooks will trigger the same pass. Review comments become task **notes in the
+  handoff** (plus a `git.comment` event per task), not inbox items: the owner wrote them, and the handoff is what the
+  next run reads. Tasks behind an open pull request wait (`waiting`, `waiting_on` = PR URL) instead of sitting in
+  `review`, where a test run would verify `merge_to` without the work; "request changes" or an unmerged close sends
+  them back to `ready`, and the reworking run's pull request supersedes the old one (closed with a comment) rather than
+  pushing onto the old branch. Issues closed in the provider cancel only tasks nobody started. The
+  `IntegrationStrategy` extension point stays unimplemented as a class: the strategy is a repo field the merge service
+  reads, which keeps one merge queue per project.
+- **2026-12-05 — Gitea webhooks (task VM-14).** The receiver lives outside the route contract (a plain Fastify route
+  with its own raw-body parser) because the HMAC covers the exact bytes Gitea sent; it is public and trusts only the
+  signature. Webhooks do not carry the work themselves: issue and review events just schedule the VM-21 sync pass (2 s
+  coalescing), so polling and webhooks share one code path and a missed delivery is healed by the next poll. CI
+  failures file tasks only for merge branches (one open task per repo, branch and check) and become notes on pull
+  requests VibeMachine opened; failures on other branches are ignored rather than flooding the backlog. Hooks are
+  installed explicitly (`vibem git webhooks install`), not on every repo change, because the URL Gitea must reach is
+  installation-specific. Gitea's `status` payload names no branch, so the branch is the watched one whose head is
+  the commit; Gitea 1.22 never sends status webhooks (1.23+ does; the IT checks it with `VIBEM_TEST_GITEA_IMAGE`).

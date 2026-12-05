@@ -72,6 +72,8 @@ const repo = {
   credential: null,
   mirrors: [],
   provider_access: true,
+  integration: 'direct',
+  issue_sync: false,
 };
 
 const task = {

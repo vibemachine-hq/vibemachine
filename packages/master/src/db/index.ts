@@ -29,6 +29,7 @@ import { projectRepository } from './repositories/projects.js';
 import { promptRepository } from './repositories/prompts.js';
 import { ownerRepository, sessionRepository } from './repositories/auth.js';
 import { repoRepository } from './repositories/repos.js';
+import { gitLinkRepository } from './repositories/git-links.js';
 import { runRepository } from './repositories/runs.js';
 import { mcpCatalogRepository, mcpCheckRepository, scheduleRepository } from './repositories/schedules.js';
 import { pausePointRepository } from './repositories/pause-points.js';
@@ -80,6 +81,7 @@ export type * from './repositories/projects.js';
 export type * from './repositories/prompts.js';
 export type * from './repositories/search.js';
 export type * from './repositories/repos.js';
+export type * from './repositories/git-links.js';
 export type * from './repositories/runs.js';
 export type * from './repositories/schedules.js';
 export type * from './repositories/system.js';
@@ -93,6 +95,7 @@ export function createRepositories(base: RepoContext) {
     history,
     projects: projectRepository(ctx),
     repos: repoRepository(ctx),
+    gitLinks: gitLinkRepository(ctx),
     milestones: milestoneRepository(ctx),
     lanes: laneRepository(ctx),
     tasks: taskRepository(ctx),

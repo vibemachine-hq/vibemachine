@@ -10,6 +10,14 @@ export type RepoRole = z.infer<typeof RepoRole>;
 
 export const DEFAULT_AGENT_BRANCH_PATTERN = 'vibem/run-{run}';
 
+/**
+ * How a run's branch reaches `merge_to` (SPEC §17.13, task VM-21): `direct` merges it after the run; `pull_request`
+ * opens a pull request in the git provider instead, which the owner reviews and merges (needs `pull_requests`).
+ */
+export const REPO_INTEGRATIONS = ['direct', 'pull_request'] as const;
+export const RepoIntegration = named('RepoIntegration', z.enum(REPO_INTEGRATIONS));
+export type RepoIntegration = z.infer<typeof RepoIntegration>;
+
 const noControl = (max: number) =>
   z
     .string()
@@ -144,6 +152,10 @@ export const Repo = named(
     credential: z.string().nullable(),
     /** Push-only mirror remotes (task 335). */
     mirrors: z.array(RepoMirror),
+    /** `direct` (merge after the run) or `pull_request` (open a pull request; SPEC §17.13, task VM-21). */
+    integration: RepoIntegration,
+    /** Issues of this repo on the git provider become tasks, and closing a synced task closes its issue (VM-21). */
+    issue_sync: z.boolean(),
     /**
      * Read-only. Whether the project's runs get git-provider access to this repo (scoped tokens, provider merges,
      * branch protection, task 414): true when the provider provisioned the repo for the project or the owner set its
@@ -177,6 +189,8 @@ export const RepoCreate = named(
     /** A vault secret name, or `{"value"}` / `{"secret"}` (inline secrets, task VM-68; owner only). */
     credential: SecretInput.nullable().optional(),
     mirrors: RepoMirrors.optional(),
+    integration: RepoIntegration.optional(),
+    issue_sync: z.boolean().optional(),
   }),
 );
 export type RepoCreate = z.input<typeof RepoCreate>;
@@ -196,10 +210,103 @@ export const RepoPatch = named(
       merge_to: BranchName,
       credential: SecretInput.nullable(),
       mirrors: RepoMirrors,
+      integration: RepoIntegration,
+      issue_sync: z.boolean(),
     })
     .partial(),
 );
 export type RepoPatch = z.input<typeof RepoPatch>;
+
+export const GIT_LINK_KINDS = ['pull_request', 'issue'] as const;
+export const GitLinkKind = named('GitLinkKind', z.enum(GIT_LINK_KINDS));
+export type GitLinkKind = z.infer<typeof GitLinkKind>;
+export const GIT_LINK_STATES = ['open', 'merged', 'closed'] as const;
+export const GitLinkState = named('GitLinkState', z.enum(GIT_LINK_STATES));
+export type GitLinkState = z.infer<typeof GitLinkState>;
+
+/**
+ * A pull request VibeMachine opened for a run (integration `pull_request`) or an issue it synced into a task (SPEC
+ * §17.13, task VM-21).
+ */
+export const GitLink = named(
+  'GitLink',
+  z.object({
+    id: Ulid,
+    version: Version,
+    project_id: Ulid,
+    repo_id: Ulid,
+    kind: GitLinkKind,
+    /** Number on the git provider. */
+    number: z.int(),
+    url: z.string(),
+    title: z.string(),
+    /** `merged` only for pull requests. */
+    state: GitLinkState,
+    /** The run whose branch the pull request carries (null for issues). */
+    run_id: Ulid.nullable(),
+    /** Tasks the object belongs to: the run's tasks, or the task an issue became. */
+    task_ids: z.array(Ulid),
+    head: z.string().nullable(),
+    base: z.string().nullable(),
+    /** Highest comment / review id already turned into task notes. */
+    seen: z.object({ comment: z.int(), review: z.int() }),
+    created_at: z.string(),
+    updated_at: z.string(),
+  }),
+);
+export type GitLink = z.infer<typeof GitLink>;
+
+/** What one sync pass did (`POST /projects/:id/git/sync`, task VM-21). */
+export const GitSyncReport = named(
+  'GitSyncReport',
+  z.object({
+    pull_requests: z.int(),
+    issues: z.int(),
+    comments: z.int(),
+    merged: z.int(),
+    closed: z.int(),
+    tasks_created: z.int(),
+    tasks_done: z.int(),
+    tasks_reopened: z.int(),
+    tasks_cancelled: z.int(),
+    issues_closed: z.int(),
+    errors: z.array(z.string()),
+  }),
+);
+export type GitSyncReport = z.infer<typeof GitSyncReport>;
+
+/** `POST /projects/:id/git/webhooks` (task VM-14): install the project's Gitea webhooks. */
+export const GitWebhookInstall = named(
+  'GitWebhookInstall',
+  z.object({
+    /**
+     * Base URL the git server reaches the master at (default: the master's git base URL, `VIBEM_GIT_BASE_URL`); the
+     * hook URL is `<base>/api/v1/webhooks/gitea/<project slug>`.
+     */
+    base_url: z
+      .string()
+      .max(500)
+      .regex(/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/, 'expected an http(s) URL without credentials')
+      .optional(),
+  }),
+);
+export type GitWebhookInstall = z.infer<typeof GitWebhookInstall>;
+
+export const GitWebhookInstallResult = named(
+  'GitWebhookInstallResult',
+  z.object({
+    url: z.string(),
+    repos: z.array(
+      z.object({
+        repo: z.string(),
+        status: z.enum(['created', 'updated', 'failed', 'skipped']),
+        events: z.array(z.string()),
+        message: z.string().nullable(),
+      }),
+    ),
+  }),
+);
+export type GitWebhookInstallResult = z.infer<typeof GitWebhookInstallResult>;
 
 /** A project's SSH deploy key (SPEC §17.33, task 323): add `public_key` on the remote; the private key stays in the vault. */
 export const DeployKey = named(

@@ -111,6 +111,15 @@ const RepoMerge = loose({
   result: loose({ status: z.string() }),
   task: z.string().optional(),
 });
+const GitLinkChange = loose({
+  link_id: Ulid,
+  repo: z.string(),
+  kind: z.string(),
+  number: z.number().int(),
+  url: z.string(),
+  task_ids: z.array(Ulid),
+  sha: z.string().nullable().optional(),
+});
 const TokenMeta = loose({ id: Ulid, name: z.string(), scope: z.string() });
 
 /** Payload schemas of every event type the master emits. */
@@ -376,6 +385,45 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     ),
   )
   .define(v1('run.merge_conflict', RepoMerge))
+  // Integration `pull_request` (SPEC §17.13, task VM-21): the run's branch went to a pull request, not to merge_to.
+  .define(v1('run.pr_opened', RepoMerge))
+  // A new comment or review on a pull request VibeMachine opened, or on a synced issue: a task note (VM-21).
+  .define(
+    v1(
+      'git.comment',
+      loose({
+        link_id: Ulid,
+        repo: z.string(),
+        kind: z.string(),
+        number: z.number().int(),
+        url: z.string(),
+        author: z.string(),
+        body: z.string(),
+        path: z.string().nullable(),
+        review_state: z.string().nullable(),
+        task_ids: z.array(Ulid),
+      }),
+    ),
+  )
+  // A pull request VibeMachine opened was merged (its tasks are done) or closed without a merge (VM-21).
+  .define(v1('git.pr_merged', GitLinkChange))
+  .define(v1('git.pr_closed', GitLinkChange))
+  // A CI check failed on a pull request's branch (note on its tasks) or a merge branch (a bug task; VM-14 webhooks).
+  .define(
+    v1(
+      'git.ci_failed',
+      loose({
+        repo: z.string(),
+        branch: z.string(),
+        sha: z.string(),
+        context: z.string(),
+        url: z.string().nullable(),
+        task_ids: z.array(Ulid),
+      }),
+    ),
+  )
+  // Issue sync (VM-21): an issue became a task, closed its task, or the task closed the issue.
+  .define(v1('git.issue_synced', GitLinkChange.extend({ action: z.string(), task_id: Ulid.optional() })))
   // A lane run changed paths outside its lane (SPEC §17.35, task 475).
   .define(
     v1(

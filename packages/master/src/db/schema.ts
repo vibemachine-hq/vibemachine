@@ -73,6 +73,9 @@ import type {
   ProvisionSmoke,
   PromptScope,
   Provider,
+  GitLinkKind,
+  GitLinkState,
+  RepoIntegration,
   RepoMirror,
   RepoRole,
   RunCommit,
@@ -165,6 +168,10 @@ export const repos = sqliteTable(
      * set when the provider provisioned it for the project or the owner set its remote; never by controllers.
      */
     provider_access: bool('provider_access').notNull().default(false),
+    /** `direct` or `pull_request` (SPEC §17.13, task VM-21). */
+    integration: text('integration').$type<RepoIntegration>().notNull().default('direct'),
+    /** Issues of the repo on the git provider become tasks (task VM-21). */
+    issue_sync: bool('issue_sync').notNull().default(false),
   },
   (t) => [
     uniqueIndex('repos_project_name_uq').on(t.project_id, t.name),
@@ -172,6 +179,41 @@ export const repos = sqliteTable(
     uniqueIndex('repos_one_workspace_uq')
       .on(t.project_id)
       .where(sql`role = 'workspace'`),
+  ],
+);
+
+/**
+ * Pull requests VibeMachine opened and issues it synced (SPEC §17.13, task VM-21): one row per provider object; the
+ * sync reads new comments after `seen` and moves the linked tasks when the object is merged or closed.
+ */
+export const gitLinks = sqliteTable(
+  'git_links',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    repo_id: text('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<GitLinkKind>().notNull(),
+    number: integer('number').notNull(),
+    url: text('url').notNull(),
+    title: text('title').notNull(),
+    state: text('state').$type<GitLinkState>().notNull(),
+    run_id: text('run_id'),
+    task_ids: json<string[]>('task_ids').notNull().default([]),
+    head: text('head'),
+    base: text('base'),
+    /** Highest comment / review id already turned into task notes. */
+    seen: json<{ comment: number; review: number }>('seen').notNull().default({ comment: 0, review: 0 }),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('git_links_repo_kind_number_uq').on(t.repo_id, t.kind, t.number),
+    index('git_links_project_idx').on(t.project_id, t.state),
   ],
 );
 

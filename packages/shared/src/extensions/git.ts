@@ -54,6 +54,68 @@ export interface DeleteMergedBranchInput {
 /** `deleted`; `not_merged` = `branch` has commits `base` lacks (kept); `missing` = repo or a branch does not exist. */
 export type DeleteMergedBranchResult = 'deleted' | 'not_merged' | 'missing';
 
+/** `openPullRequest` (SPEC §17.13, task VM-21): a pull request of `head` into `base`; an open one for them is reused. */
+export interface OpenPullRequestInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  head: string;
+  base: string;
+  title: string;
+  /** Markdown body: task summary, artifact links, test results. */
+  body: string;
+}
+
+/** `ensureWebhook` (task VM-14): a repo webhook to the master, signed with `secret` (HMAC-SHA256 of the body). */
+export interface EnsureWebhookInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  url: string;
+  secret: string;
+  /** Provider event names (Gitea: `issues`, `issue_comment`, `pull_request`, `status`, …). */
+  events: string[];
+}
+
+/** A pull request as the git server reports it. */
+export interface PullRequestInfo {
+  number: number;
+  /** Web page of the pull request. */
+  url: string;
+  title: string;
+  /** `merged` = closed by a merge; `closed` = closed without one. */
+  state: 'open' | 'merged' | 'closed';
+  head: string;
+  base: string;
+  /** Merge commit (or the fast-forwarded head) once merged. */
+  mergeSha: string | null;
+}
+
+/** A conversation or review comment of a pull request or issue. */
+export interface ProviderComment {
+  /** Unique per repo and kind (`comment` and `review` ids are separate sequences). */
+  id: number;
+  kind: 'comment' | 'review';
+  author: string;
+  body: string;
+  /** File a review comment is on (null for conversation comments). */
+  path: string | null;
+  /** Review verdict for `review` entries (`APPROVED`, `REQUEST_CHANGES`, `COMMENT`). */
+  state: string | null;
+  url: string | null;
+  createdAt: string;
+}
+
+/** An issue as the git server reports it (pull requests excluded). */
+export interface ProviderIssue {
+  number: number;
+  title: string;
+  body: string;
+  state: 'open' | 'closed';
+  labels: string[];
+  url: string;
+  author: string;
+  updatedAt: string;
+}
+
 export interface ProtectBranchesInput {
   /** Repo name under the provider owner. */
   repo: string;
@@ -227,6 +289,26 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * it); a branch with commits of its own is kept. Only with `capabilities.merge`.
    */
   deleteMergedBranch?(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult>;
+  /**
+   * Opens a pull request of `head` into `base` (integration strategy `pull_request`, SPEC §17.13, task VM-21); an open
+   * one for the same branches is reused (its body updated). Only with `capabilities.pullRequests`.
+   */
+  openPullRequest?(input: OpenPullRequestInput): Promise<PullRequestInfo>;
+  /** A pull request by number; null when it does not exist. */
+  getPullRequest?(repo: string, number: number): Promise<PullRequestInfo | null>;
+  /** Conversation comments and review comments of a pull request or issue, oldest first. */
+  listComments?(repo: string, number: number, opts?: { pullRequest?: boolean }): Promise<ProviderComment[]>;
+  /** Issues of a repo (no pull requests), open and closed, most recently updated first. */
+  listIssues?(repo: string, opts?: { since?: string }): Promise<ProviderIssue[]>;
+  /** Comments on an issue or pull request, then closes it when `close` is set. */
+  commentIssue?(repo: string, number: number, body: string, opts?: { close?: boolean }): Promise<void>;
+  /**
+   * Creates the repo's webhook to `url`, or updates the one already pointing there (secret and events); returns which
+   * events the server accepted (older servers lack some, e.g. `workflow_job`).
+   */
+  /** Head commit of a branch; null when it does not exist (task VM-14: which branch a commit status is about). */
+  branchHead?(repo: string, branch: string): Promise<string | null>;
+  ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
 }
 
 /** Provider used when none is configured: every operation fails with `not_configured`. */

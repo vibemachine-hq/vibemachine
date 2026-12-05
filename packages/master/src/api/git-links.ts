@@ -1,0 +1,79 @@
+/**
+ * `GET /projects/:id/git-links` and `POST /projects/:id/git/sync` (SPEC §17.13, task VM-21): the pull requests
+ * VibeMachine opened and the issues it synced, and a sync pass on demand (the timer runs every `git.poll_minutes`).
+ */
+import { filtersOf, routes } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import { remoteName, type ProviderSync } from '../git/provider-sync.js';
+import type { ProjectGit } from '../git/providers.js';
+import { ensureWebhookSecret, GITEA_WEBHOOK_EVENTS, type WebhookVault } from '../webhooks/gitea.js';
+import { pageList } from './list.js';
+import { registerRoute, type RegisterDeps } from './register.js';
+
+export function registerGitLinkRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  opts: {
+    repos: Pick<Repositories, 'projects' | 'gitLinks' | 'repos'>;
+    sync?: ProviderSync;
+    /** Webhook installation (task VM-14): the vault for the secret, the providers and the default base URL. */
+    webhooks?: { vault: WebhookVault; gitFor: Pick<ProjectGit, 'forProject'>; baseUrl: string };
+  },
+): void {
+  const project = (ref: string) => {
+    const p = opts.repos.projects.resolve(ref);
+    if (!p) throw HttpError.notFound('project not found');
+    return p;
+  };
+  registerRoute(api, routes.listGitLinks, deps, ({ params, query, principal }) =>
+    pageList(opts.repos.gitLinks.list({ project_id: project(params.id).id }), query, principal, {
+      filters: filtersOf(routes.listGitLinks),
+      sort: (l) => [l.created_at, l.id],
+      order: 'desc',
+    }),
+  );
+  registerRoute(api, routes.syncGitLinks, deps, async ({ params }) => {
+    const p = project(params.id);
+    if (!opts.sync) throw new HttpError(409, 'conflict', 'git provider sync is not available on this master');
+    return opts.sync.syncProject(p.id);
+  });
+  registerRoute(api, routes.installGitWebhooks, deps, async ({ params, body }) => {
+    const p = project(params.id);
+    const hooks = opts.webhooks;
+    if (!hooks) throw new HttpError(503, 'unavailable', 'the secrets vault is not available');
+    const git = hooks.gitFor.forProject(p.id);
+    if (!git.ensureWebhook) {
+      throw new HttpError(409, 'conflict', `the git provider ${git.name} cannot install webhooks`);
+    }
+    const base = (body.base_url ?? hooks.baseUrl).replace(/\/+$/, '');
+    const url = `${base}/api/v1/webhooks/gitea/${encodeURIComponent(p.slug)}`;
+    const secret = ensureWebhookSecret(hooks.vault, p.id);
+    const out: {
+      repo: string;
+      status: 'created' | 'updated' | 'failed' | 'skipped';
+      events: string[];
+      message: string | null;
+    }[] = [];
+    for (const repo of opts.repos.repos.list(p.id)) {
+      const remote = repo.provider_access && repo.role !== 'reference' ? remoteName(repo) : null;
+      if (!remote) {
+        out.push({ repo: repo.name, status: 'skipped', events: [], message: 'not a repo on the git provider' });
+        continue;
+      }
+      try {
+        const r = await git.ensureWebhook({ repo: remote, url, secret, events: GITEA_WEBHOOK_EVENTS });
+        out.push({ repo: repo.name, status: r.status, events: r.events, message: null });
+      } catch (err) {
+        out.push({
+          repo: repo.name,
+          status: 'failed',
+          events: [],
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return { url, repos: out };
+  });
+}
