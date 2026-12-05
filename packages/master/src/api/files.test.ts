@@ -66,3 +66,18 @@ describe('file browser remote head (task 325)', () => {
     expect(lsRemote).toHaveBeenCalledWith('https://gitlab.com/o/r.git', { username: 'bot', password: 'secret-pass' });
   });
 });
+
+describe('file browser default repo (VM-694)', () => {
+  it('falls back to the first repo when the project has no workspace repo', async () => {
+    const code = { ...repo, id: 'R2', name: 'storefront', role: 'code', path: 'storefront' } as unknown as Repo;
+    const f = fakes();
+    (f.repos as unknown as { repos: { list: () => Repo[] } }).repos.list = () => [code];
+    await browseFiles(f.repos, f.nodes, 'shop', 'tree', {});
+    expect(f.files).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ repo: { name: 'storefront', path: 'storefront' } }),
+    );
+    (f.repos as unknown as { repos: { list: () => Repo[] } }).repos.list = () => [];
+    await expect(browseFiles(f.repos, f.nodes, 'shop', 'tree', {})).rejects.toThrow('the project has no repos');
+  });
+});

@@ -25,6 +25,7 @@ import {
   filesParams,
   filterFiles,
   parseFilesState,
+  shownRepo,
   sourceQuery,
   uncommitted,
   type FilesState,
@@ -58,12 +59,9 @@ export function FilesPane({ project }: { project: Project }) {
       ).items as Run[],
     refetchInterval: 30_000,
   });
-  const repo =
-    repos.data?.find((r) => r.name === state.repo) ??
-    repos.data?.find((r) => r.role === 'workspace') ??
-    repos.data?.[0] ??
-    null;
-  const source = sourceQuery({ ...state, repo: state.repo });
+  const repo = shownRepo(repos.data ?? [], state.repo);
+  // VM-694: the request names the repo the select shows, never the API's own default.
+  const source = sourceQuery({ ...state, repo: repo?.name ?? state.repo });
   // Files come from a node's copy: with no node connected the master answers 409, which the browser logs as a failed
   // request — skip it and say so instead (task 526).
   const nodes = useQuery({

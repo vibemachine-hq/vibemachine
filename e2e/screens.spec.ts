@@ -14318,3 +14318,69 @@ test('wide screens: one 1240 px page column on every page at 1920 (VM-386)', asy
     expect(e.x, `${name}: column left edge`).toBe(edges.dashboard!.x);
   }
 });
+
+test('workbench files in a project with only a code repo: the tree of the repo the select shows (VM-694)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // A ready node and one code repo, no workspace repo; the tree answers only when the request names that repo.
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) } });
+  });
+  await page.route('**/api/v1/projects/*/repos?*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: 'storefront',
+            role: 'code',
+            remote: 'https://gitea.example.com/shop/storefront.git',
+            path: 'storefront',
+            default_branch: 'main',
+            readonly: false,
+            push_allow: [],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            merge_to: 'main',
+            credential: null,
+            mirrors: [],
+            provider_access: false,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  const asked: (string | null)[] = [];
+  await page.route('**/api/v1/projects/*/files/tree*', (r) => {
+    const repo = new URL(r.request().url()).searchParams.get('repo');
+    asked.push(repo);
+    return repo === 'storefront'
+      ? r.fulfill({
+          json: {
+            commit: 'abcdef0123456789abcdef0123456789abcdef01',
+            truncated: false,
+            entries: [{ path: 'README.md', type: 'file', size: 10 }],
+          },
+        })
+      : r.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'the project has no repos' } } });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/workbench/files`);
+    await settle(page);
+    await expect(page.getByLabel('Repository')).toContainText('storefront (code)');
+    await expect(page.getByRole('tree').filter({ visible: true })).toContainText('README.md');
+    await expect(page.locator('#main')).not.toContainText('The project has no repos');
+    await check(page, w, info, `vm694-files-code-repo-${theme}`);
+  }
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.every((r) => r === 'storefront')).toBe(true);
+});
