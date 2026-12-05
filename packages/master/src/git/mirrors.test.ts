@@ -11,7 +11,8 @@ import { memoryDb } from '../../test/db.js';
 import { listenOnTestPort } from '../../test/ports.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
-import { MIRROR_PUSH_JOB, mirrorPushRunner, MirrorTriggers } from './mirrors.js';
+import { HealthItems } from '../inbox/health.js';
+import { MIRROR_PUSH_JOB, mirrorHealthKey, mirrorPushHint, mirrorPushRunner, MirrorTriggers } from './mirrors.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -89,6 +90,36 @@ describe('mirror_push job (task 335)', () => {
         `code main pushed to mirror gh (${head.slice(0, 12)})`,
       );
       expect(logs.join('\n')).not.toContain('pw');
+      // Task VM-59: failures name the step, keep git's message and hint at the cause; no secret in the error.
+      const other = join(tmp, 'o');
+      git('clone', '--quiet', join(dstRoot, 'mirror.git'), other);
+      git('-C', other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'x');
+      git('-C', other, 'push', '--quiet', 'origin', 'main'); // the mirror is ahead now
+      git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'two');
+      git('-C', work, 'push', '--quiet', join(srcRoot, 'code.git'), 'main');
+      const nonFf = await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' })).then(
+        () => null,
+        (e: Error) => e.message,
+      );
+      expect(nonFf).toMatch(/^push of main to mirror gh \(http:\/\/[^)]+\) failed: git push failed: /);
+      expect(nonFf).toMatch(/rejected/);
+      expect(nonFf).toMatch(
+        /Hint: The mirror's main has commits the source does not have, and mirror pushes never force/,
+      );
+      secrets.DST = 'dst:wrong-pw';
+      const denied = await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' })).then(
+        () => null,
+        (e: Error) => e.message,
+      );
+      expect(denied).toMatch(/Hint: The mirror refused the credential/);
+      expect(denied).not.toContain('wrong-pw');
+      secrets.SRC = 'src:bad';
+      await expect(run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' }))).rejects.toThrow(
+        /^fetch of main from http:\/\/\S+ failed: git fetch failed: /,
+      );
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).not.toBe(
+        git('-C', work, 'rev-parse', 'HEAD'),
+      );
       await expect(run(ctx({ repo_id: repo.id, mirror: 'nope' }))).rejects.toThrow(/no mirror nope/);
       await expect(run(ctx({ repo_id: repo.id, mirror: 'gh', branch: '--force' }))).rejects.toThrow(/invalid branch/);
     } finally {
@@ -164,5 +195,84 @@ describe('MirrorTriggers (task 335)', () => {
     expect(asked).toEqual([]);
     expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gh', branch: 'main' }]);
     expect(MIRROR_PUSH_JOB).toBe('mirror_push');
+  });
+});
+
+describe('mirror push failures (task VM-59)', () => {
+  it('hints at the usual causes from GitHub/generic git messages', () => {
+    const hint = (m: string) => mirrorPushHint(m, 'main') ?? '';
+    expect(
+      hint(
+        'remote: error: GH013: Repository rule violations found for refs/heads/main.\nremote: - GITHUB PUSH PROTECTION\n' +
+          'remote:   Push cannot contain secrets',
+      ),
+    ).toMatch(/push protection/);
+    expect(hint('remote: error: GH006: Protected branch update failed for refs/heads/main.')).toMatch(
+      /branch protection rule or ruleset.*push to main/,
+    );
+    expect(hint(' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs')).toMatch(
+      /never force/,
+    );
+    expect(hint("fatal: Authentication failed for 'https://github.com/o/r.git/'")).toMatch(/refused the credential/);
+    expect(hint("fatal: could not read Username for 'https://github.com': terminal prompts disabled")).toMatch(
+      /refused the credential/,
+    );
+    expect(
+      hint(
+        'remote: Permission to o/r.git denied to someone.\nfatal: unable to access ' +
+          "'https://github.com/o/r.git/': The requested URL returned error: 403",
+      ),
+    ).toMatch(/Contents: read and write/);
+    expect(hint('remote: Repository not found.\nfatal: repository not found')).toMatch(/does not exist/);
+    expect(mirrorPushHint('fatal: the remote end hung up unexpectedly', 'main')).toBeNull();
+  });
+
+  it('a mirror push that failed for good raises a health item; the next push resolves it', () => {
+    const health = new HealthItems({ repos: mdb.repos, events });
+    const triggers = new MirrorTriggers({
+      repos: mdb.repos,
+      jobs: { enqueue: () => ({ job: { id: 'J' } as never, created: true }) },
+      ask: () => undefined,
+      health,
+    });
+    const repo = mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'code',
+      remote: 'https://h/o/code.git',
+      mirrors: [{ name: 'GH', url: 'https://github.com/o/code.git', auto: true }],
+    });
+    const job = (status: string) =>
+      triggers.onEvent({
+        type: 'job.finished',
+        data: {
+          job: {
+            id: 'J1',
+            kind: MIRROR_PUSH_JOB,
+            status,
+            params: { repo_id: repo.id, mirror: 'GH', branch: 'main' },
+            error: 'push of main to mirror GH failed: git push failed: ! [rejected]\n\nHint: never force',
+          },
+        },
+      } as never);
+    job('succeeded');
+    job('cancelled');
+    expect(health.open(mirrorHealthKey(repo.id, 'GH'))).toBeUndefined();
+    job('failed');
+    job('failed'); // same episode: one item
+    const open = mdb.repos.inbox.list({ status: 'open', type: 'health' });
+    expect(open).toHaveLength(1);
+    expect(open[0]!.title).toBe('P: push of code main to mirror GH failed');
+    expect(open[0]!.context).toContain('! [rejected]');
+    expect(open[0]!.context).toContain('vibem repo push-mirror code GH');
+    expect(open[0]!.project_id).toBe(projectId);
+    triggers.onEvent({
+      type: 'activity',
+      data: {
+        type: 'repo.mirrored',
+        project_id: projectId,
+        data: { repo_id: repo.id, mirror: 'GH', branch: 'main', sha: 'b'.repeat(40) },
+      },
+    } as never);
+    expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
   });
 });

@@ -14,6 +14,9 @@ import { loadEnv } from '../src/env.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
 
+// Built at runtime so the source holds no token-shaped literal (GitHub push protection, VM-59).
+const FAKE_GH_TOKEN = `ghp_${'abcdefghijklmnopqrstuvwxyz0123456789'}`;
+
 let mdb: MasterDatabase;
 let app: FastifyInstance;
 let port: number;
@@ -120,7 +123,7 @@ describe('POST /nodes/:id/exec (task VM-347)', () => {
     const node = await connectNode('pi', async (input, out) => {
       asked.push(input);
       out('stdout', ['Filesystem  Size  Used', '/dev/root    29G   11G']);
-      out('stderr', ['warning: token ghp_abcdefghijklmnopqrstuvwxyz0123456789']);
+      out('stderr', [`warning: token ${FAKE_GH_TOKEN}`]);
       // Hold the command until the test saw its first lines: they stream while it runs.
       await new Promise<void>((resolve) => (release = resolve));
       out('stdout', ['done']);

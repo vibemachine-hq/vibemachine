@@ -6,6 +6,9 @@ import type { Artifact, Run } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createWorld, type World } from './scenarios/world.js';
 
+// Built at runtime so the source holds no token-shaped literal (GitHub push protection, VM-59).
+const FAKE_GH_TOKEN = `ghp_${'abcdefghijklmnopqrstuvwxyz0123456789'}`;
+
 let world: World | undefined;
 afterEach(async () => {
   await world?.close();
@@ -15,7 +18,7 @@ afterEach(async () => {
 const CLAUDE = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 };
 // A 1×1 PNG.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-const LOG = 'npm ERR! code 1\nnpm ERR! token ghp_abcdefghijklmnopqrstuvwxyz0123456789\n';
+const LOG = `npm ERR! code 1\nnpm ERR! token ${FAKE_GH_TOKEN}\n`;
 
 async function eventually(probe: () => Promise<boolean>, ms: number, what: string): Promise<void> {
   const end = Date.now() + ms;

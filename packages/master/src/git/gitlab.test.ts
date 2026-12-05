@@ -4,7 +4,7 @@ import type { FetchLike } from './gitea.js';
 import { GitLabProvider } from './gitlab.js';
 import { blobSha } from './provider-http.js';
 
-const TOKEN = 'glpat-test0123456789abcdef';
+const TOKEN = 'fake-gitlab-token-for-tests'; // not a glpat- format: GitHub push protection (VM-59)
 const P = '/api/v4/projects/acme%2Fteam%2Fapp';
 
 interface Call {

@@ -22,7 +22,7 @@ class NamedFake extends FakeGitProvider {
   }
 }
 
-const TOKEN = 'ghp_paste0123456789abcdefghij';
+const TOKEN = 'fake-github-token-for-tests'; // no ghp_ shape: secret scan and GitHub push protection (VM-59)
 
 describe('GitHub/GitLab providers over the API (VM-16)', () => {
   let db: MasterDatabase;
@@ -95,7 +95,7 @@ describe('GitHub/GitLab providers over the API (VM-16)', () => {
       kind: 'gitlab',
       url: 'https://gitlab.example.com/',
       owner: 'team/sub',
-      token_secret: { value: 'glpat-0123456789abcdefghij' },
+      token_secret: { value: 'fake-gitlab-token-for-tests' },
     });
     expect(gl.statusCode, gl.body).toBe(201);
     expect(gl.json()).toMatchObject({ kind: 'gitlab', token_secret: 'GITLAB_TOKEN_GITLAB_EXAMPLE_COM', error: null });
