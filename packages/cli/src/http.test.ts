@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenServerOnTestPort } from '../../master/test/ports.js';
 import { nodeFetch } from './http.js';
 
 let server: Server | undefined;
@@ -8,8 +8,7 @@ afterEach(() => new Promise<void>((r) => (server ? server.close(() => r()) : r()
 
 async function serve(handler: Parameters<typeof createServer>[1]): Promise<string> {
   server = createServer(handler);
-  const port = await freeTestPort();
-  await new Promise<void>((r) => server!.listen(port, '127.0.0.1', r));
+  const port = await listenServerOnTestPort(server);
   return `http://127.0.0.1:${port}`;
 }
 
@@ -47,9 +46,8 @@ describe('nodeFetch (task 227)', () => {
     const res = await nodeFetch(url, { method: 'GET', headers: {} });
     expect(res.ok).toBe(false);
     expect(res.status).toBe(404);
-    await new Promise<void>((r) => server!.close(() => r()));
-    server = undefined;
-    await expect(nodeFetch(url, { method: 'GET', headers: {} })).rejects.toThrow(/ECONNREFUSED/);
+    // Not the freed test port: another worker may bind it at once (VM-759). Port 1 needs root to listen on.
+    await expect(nodeFetch('http://127.0.0.1:1/', { method: 'GET', headers: {} })).rejects.toThrow(/ECONNREFUSED/);
     await expect(nodeFetch('ftp://x', { method: 'GET', headers: {} })).rejects.toThrow(/unsupported/);
   });
 });

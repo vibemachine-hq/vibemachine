@@ -5,7 +5,7 @@
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { freeTestPort } from './ports.js';
+import { listenServerOnTestPort } from './ports.js';
 
 export interface FakeGitea {
   url: string;
@@ -67,8 +67,17 @@ export async function startFakeGitea(opts: { token: string; port?: number; admin
       return req.method === 'GET' ? send(404, { message: 'not found' }) : send(201, {});
     });
   });
-  const port = opts.port ?? (await freeTestPort());
-  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  // A given port is the caller's; else a free test port, retried when another worker takes it first (VM-759).
+  if (opts.port !== undefined) {
+    const port = opts.port;
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+  } else await listenServerOnTestPort(server);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     url: base,

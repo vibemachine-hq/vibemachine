@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { afterAll, describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenServerOnTestPort } from '../../master/test/ports.js';
 import { DockerRuntime, runContainerName } from '../src/docker/runtime.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
@@ -225,9 +225,8 @@ describe.skipIf(!enabled)('DockerRuntime against Docker (task 36)', () => {
   it('restricted egress: only allowed hosts through the sidecar, no direct route, all removed after the run (task 178)', async () => {
     const gateway = JSON.parse(execFileSync('docker', ['network', 'inspect', 'bridge'], { encoding: 'utf8' }))[0].IPAM
       .Config[0].Gateway as string;
-    const port = await freeTestPort();
     const server = createServer((_req, res) => res.end('allowed-upstream'));
-    await new Promise<void>((r) => server.listen(port, '0.0.0.0', r));
+    const port = await listenServerOnTestPort(server, '0.0.0.0');
     try {
       const egressRt = new DockerRuntime({
         defaultLimits: { memoryMb: 64, cpus: 0.5, pids: 64 },

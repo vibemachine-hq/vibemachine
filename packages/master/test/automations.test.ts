@@ -16,7 +16,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/index.js';
 import { memoryDb } from './db.js';
-import { freeTestPort } from './ports.js';
+import { listenServerOnTestPort } from './ports.js';
 
 let db: MasterDatabase;
 let t: number;
@@ -242,8 +242,7 @@ describe('AutomationService', () => {
         res.end(status === 204 ? '' : 'nope');
       });
     });
-    const port = await freeTestPort();
-    await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+    const port = await listenServerOnTestPort(server);
     try {
       const fake = fakeActions();
       const service = new AutomationService({
@@ -393,8 +392,7 @@ describe('automations API + outbox (task 159)', () => {
       res.statusCode = status;
       res.end(status === 200 ? 'ok' : 'down');
     });
-    const port = await freeTestPort();
-    await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+    const port = await listenServerOnTestPort(server);
     try {
       // Credentials in the URL are refused (they would be stored and shown in plain text).
       const withCreds = await api('POST', '/automations', {

@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { freeTestPort } from '../../master/test/ports.js';
+import { listenServerOnTestPort } from '../../master/test/ports.js';
 import { createCa, issueCert } from '../../master/src/tls/x509.js';
 import { nodeFetch, pinnedFetch, pinnedRawFetch, readPinnedCa } from './http.js';
 
@@ -25,8 +25,7 @@ async function serve(): Promise<string> {
       res.end(JSON.stringify({ method: req.method, body }));
     });
   });
-  const port = await freeTestPort();
-  await new Promise<void>((r) => server!.listen(port, '127.0.0.1', r));
+  const port = await listenServerOnTestPort(server);
   return `https://127.0.0.1:${port}`;
 }
 

@@ -13,7 +13,7 @@ import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
 import { SecretVault } from '../src/secrets/vault.js';
 import { memoryDb } from './db.js';
-import { freeTestPort } from './ports.js';
+import { listenServerOnTestPort } from './ports.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -29,7 +29,6 @@ const received: { headers: Record<string, string | string[] | undefined>; body: 
 beforeEach(async () => {
   received.length = 0;
   hookStatus = 200;
-  const port = await freeTestPort();
   hook = createServer((req, res) => {
     let body = '';
     req.on('data', (c: Buffer) => (body += c.toString()));
@@ -38,7 +37,7 @@ beforeEach(async () => {
       res.writeHead(hookStatus, { 'content-type': 'text/plain' }).end(hookStatus === 200 ? 'deployed v1.2' : 'boom');
     });
   });
-  await new Promise<void>((r) => hook.listen(port, '127.0.0.1', r));
+  const port = await listenServerOnTestPort(hook);
   hookUrl = `http://127.0.0.1:${port}/hooks/deploy`;
 
   mdb = memoryDb();
