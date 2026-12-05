@@ -45,6 +45,7 @@ for pkg in shared node agent-adapters; do
   dest="$work/ctx/root$(real "$pkg")"
   mkdir -p "$dest"
   cp -r "packages/$pkg/dist" "$dest/"
+  cp "packages/$pkg/package.json" "$dest/" # its exports map may have changed (VM-762)
 done
 tar -C "$work/ctx/root" -cf "$work/ctx/overlay.tar" .
 

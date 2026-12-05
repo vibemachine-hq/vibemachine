@@ -62,6 +62,7 @@ chmod 755 "$app/master/dist/main.js"
 for pkg in shared node agent-adapters; do
   dest="$(readlink -f "$app/master/node_modules/@vibem/$pkg")"
   rm -rf "$dest/dist" && cp -r "packages/$pkg/dist" "$dest/"
+  cp "packages/$pkg/package.json" "$dest/" # its exports map may have changed (VM-762)
 done
 cp images/native/install.sh "$work/tree/$name/install.sh"
 bundle="$work/bundle-tree.tar.gz"

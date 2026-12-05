@@ -138,6 +138,7 @@ for pkg in shared node agent-adapters; do
   dest="$work/root$(real "$pkg")"
   mkdir -p "$dest"
   cp -r "packages/$pkg/dist" "$dest/"
+  cp "packages/$pkg/package.json" "$dest/" # its exports map may have changed (VM-762)
 done
 cp images/vibemachine/entrypoint.sh "$work/root/usr/local/bin/vibem-entrypoint"
 # The role-aware healthcheck (task VM-454); the nodes run it with a short interval (cluster.it.test.ts).
