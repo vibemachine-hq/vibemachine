@@ -1704,12 +1704,24 @@ export const routes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/files/read',
     summary:
-      'One file (`path`): text as utf8, images/PDF as base64, larger than 2 MB or other binaries only a download hint',
+      'One file (`path`): text as utf8, images/PDF as base64, larger than 2 MB or other binaries only a hint (download them with `/files/raw`)',
     tags: ['files'],
     scopes: [O, C],
     params: ProjectParams,
     query: FilesQuery,
     response: FilesRead,
+  },
+  getFilesRaw: {
+    method: 'GET',
+    path: '/projects/:id/files/raw',
+    summary:
+      'Download one file (`path`) as is, as an attachment (any kind, up to 32 MB; 413 above, 409 when the node is ' +
+      'older than VM-692)',
+    tags: ['files'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: FilesQuery,
+    response: z.string().describe('binary content'),
   },
   getFilesSearch: {
     method: 'GET',

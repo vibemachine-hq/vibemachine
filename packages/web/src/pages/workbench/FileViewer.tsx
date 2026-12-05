@@ -2,10 +2,11 @@
  * File viewer of Workbench · Files (task 168, DESIGN `CodeViewer` / `ImageCompare`): one header pattern (path, size,
  * mime, Copy path, Download) over the body for the file's kind — highlighted code with line numbers, rendered
  * Markdown (with a Source toggle), images with zoom and a side-by-side compare, SVG (as an image, never inline), PDF in
- * the browser's viewer, binaries and too-large files as info. `FileView` takes a `FilesRead`, so artifacts can reuse it.
+ * the browser's viewer, binaries and too-large files as info with a Download link to `GET /files/raw` (VM-692).
+ * `FileView` takes a `FilesRead`, so artifacts can reuse it.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { FilesRead } from '@vibem/shared';
+import { FILES_DOWNLOAD_MAX_BYTES, type FilesRead } from '@vibem/shared';
 import { Columns2, Copy, Download, Minus, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -87,11 +88,13 @@ export function FileViewer({
     );
   }
   const kind = viewerKind(file.data);
+  const raw = `/api/v1/projects/${encodeURIComponent(projectId)}/files/raw?${new URLSearchParams({ ...source, path })}`;
   const status = images.find((e) => e.path === path)?.status ?? null;
   const candidates = images.filter((e) => e.type === 'file' && e.path !== path && isImagePath(e.path));
   return (
     <FileView
       file={file.data}
+      rawUrl={raw}
       status={status}
       line={line}
       compare={
@@ -120,11 +123,17 @@ interface CompareProps {
 /** A read file with its header and the body for its kind. */
 export function FileView({
   file,
+  rawUrl = null,
   status = null,
   line = null,
   compare,
 }: {
   file: FilesRead;
+  /**
+   * Download of the file's bytes from the node (`GET /files/raw`, VM-692): the Download of binaries and too-large
+   * files, whose content the read does not carry. Without it they have no Download.
+   */
+  rawUrl?: string | null;
   /** The file's git status letter in the tree (`M`, `A`, …): a pill in the header (VM-710). */
   status?: string | null;
   line?: number | null;
@@ -142,7 +151,13 @@ export function FileView({
         path={file.path}
         status={status}
         meta={fileMeta(file, kind)}
-        download={kind === 'too_large' || kind === 'binary' ? null : file}
+        download={
+          kind !== 'too_large' && kind !== 'binary'
+            ? file
+            : rawUrl && file.size <= FILES_DOWNLOAD_MAX_BYTES
+              ? { href: rawUrl, name: baseName(file.path) }
+              : null
+        }
         extra={
           kind === 'markdown' ? (
             <Segmented
@@ -199,7 +214,8 @@ function ViewerHeader({
   path: string;
   status?: string | null;
   meta?: string;
-  download?: FilesRead | null;
+  /** The read file (its content becomes the download), or a link to the raw download (VM-692). */
+  download?: FilesRead | { href: string; name: string } | null;
   extra?: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
@@ -220,7 +236,11 @@ function ViewerHeader({
           <Copy size={14} aria-hidden="true" />
           <span className="max-md:hidden">{copied ? 'Copied' : 'Path'}</span>
         </Button>
-        {download ? <DownloadButton file={download} /> : null}
+        {download && 'href' in download ? (
+          <DownloadLink href={download.href} name={download.name} />
+        ) : download ? (
+          <DownloadButton file={download} />
+        ) : null}
       </span>
     </header>
   );
@@ -244,6 +264,21 @@ function DownloadButton({ file }: { file: FilesRead }) {
     >
       <Download size={14} aria-hidden="true" />
     </Button>
+  );
+}
+
+/** The Download of files without content in the read: a plain link to the attachment, the browser saves it. */
+function DownloadLink({ href, name }: { href: string; name: string }) {
+  return (
+    <a
+      href={href}
+      download={name}
+      aria-label={`Download ${name}`}
+      title="Download"
+      className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+    >
+      <Download size={14} aria-hidden="true" />
+    </a>
   );
 }
 

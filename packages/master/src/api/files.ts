@@ -5,6 +5,7 @@
  * latest run first, then any other connected node of protocol ≥ 13 that has a copy.
  */
 import {
+  FILES_DOWNLOAD_MAX_BYTES,
   FilesDiff,
   FilesRead,
   FilesSearch,
@@ -90,6 +91,8 @@ export async function browseFiles(
   op: FilesOp,
   query: FilesQuery,
   heads?: RemoteHeadCache,
+  /** read: the file's bytes for `GET /files/raw` (VM-692). */
+  download = false,
 ): Promise<unknown> {
   const project = repos.projects.resolve(projectRef) as Project | undefined;
   if (!project) throw HttpError.notFound('project not found');
@@ -109,6 +112,7 @@ export async function browseFiles(
     repo: { name: repo.name, path: repo.path },
     ...(query.path !== undefined ? { path: query.path } : {}),
     ...(query.q !== undefined ? { query: query.q } : {}),
+    ...(download && op === 'read' ? { download: true } : {}),
   };
   const parse = (result: unknown) => {
     const parsed = SCHEMA[op].safeParse(result);
@@ -178,6 +182,39 @@ export async function browseFiles(
   throw missing ?? HttpError.notFound('no node has a copy of the repo');
 }
 
+/**
+ * `GET /files/raw` (VM-692): the file's bytes, from a `download` read on the node. A node before VM-692 answers a
+ * normal read — its text and images still download; a binary or too-large file then has no content (409, update the
+ * node). Files above the download limit: 413.
+ */
+export async function downloadFile(
+  repos: Repos,
+  nodes: Nodes,
+  projectRef: string,
+  query: FilesQuery,
+): Promise<{ name: string; mime: string; bytes: Buffer }> {
+  const file = (await browseFiles(repos, nodes, projectRef, 'read', query, undefined, true)) as FilesRead;
+  const name = file.path.split('/').pop() || 'file';
+  if (file.content === null) {
+    if (file.size > FILES_DOWNLOAD_MAX_BYTES) {
+      throw new HttpError(413, 'bad_request', file.hint ?? `${name} is too large to download`, {
+        reason: 'too_large',
+      });
+    }
+    throw HttpError.conflict(`the node holding ${name} is too old to download files: update it`, {
+      reason: 'node_unsupported',
+    });
+  }
+  const bytes = Buffer.from(file.content, file.encoding === 'base64' ? 'base64' : 'utf8');
+  return { name, mime: file.mime, bytes };
+}
+
+/** `attachment; filename="…"` with an ASCII fallback and the UTF-8 name (RFC 6266). */
+export function attachmentHeader(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
 export function registerFileRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & { repos: Repos },
@@ -199,4 +236,16 @@ export function registerFileRoutes(
       ({ params, query }) => browseFiles(deps.repos, nodes, params.id, op, query as FilesQuery, heads) as never,
     );
   }
+  registerRoute(api, routes.getFilesRaw, deps, async ({ params, query, reply }) => {
+    const file = await downloadFile(deps.repos, nodes, params.id, query as FilesQuery);
+    // Always an attachment, never rendered on the master's origin (repo HTML/SVG could carry scripts).
+    reply
+      .type(file.mime)
+      .header('content-length', file.bytes.length)
+      .header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "sandbox; default-src 'none'")
+      .header('cache-control', 'private, no-store')
+      .header('content-disposition', attachmentHeader(file.name));
+    return reply.send(file.bytes) as never;
+  });
 }

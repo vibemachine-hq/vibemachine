@@ -36,6 +36,7 @@ beforeAll(() => {
   writeFileSync(join(src, 'src', 'cart.ts'), 'export function computeTotals() {\n  return 1;\n}\n');
   writeFileSync(join(src, 'logo.png'), PNG);
   writeFileSync(join(src, 'big.bin'), Buffer.alloc(3 * 1024 * 1024, 1));
+  writeFileSync(join(src, 'font.woff2'), Buffer.from([0, 1, 2, 3, 255]));
   git(src, 'init', '-q', '-b', 'main');
   git(src, 'add', '-A');
   git(src, 'commit', '-q', '-m', 'init');
@@ -87,6 +88,21 @@ describe('FileBrowser at a ref (mirror)', () => {
     expect(feature.entries.map((e) => e.path)).toContain('NEW.md');
   });
 
+  it('download: any file as base64 up to the download limit, binaries without a viewer too (VM-692)', async () => {
+    const big = (await browser().handle(ref({ op: 'read', path: 'big.bin', download: true }))) as FilesRead;
+    expect(big).toMatchObject({ too_large: false, encoding: 'base64', size: 3 * 1024 * 1024 });
+    expect(Buffer.from(big.content!, 'base64').equals(Buffer.alloc(3 * 1024 * 1024, 1))).toBe(true);
+    const font = (await browser().handle(ref({ op: 'read', path: 'font.woff2' }))) as FilesRead;
+    expect(font).toMatchObject({ content: null, hint: 'Binary file (5 B): use Download to open it.' });
+    const raw = (await browser().handle(ref({ op: 'read', path: 'font.woff2', download: true }))) as FilesRead;
+    expect(Buffer.from(raw.content!, 'base64')).toEqual(Buffer.from([0, 1, 2, 3, 255]));
+    const md = (await browser().handle(live({ op: 'read', path: 'README.md', download: true }))) as FilesRead;
+    expect(Buffer.from(md.content!, 'base64').toString()).toContain('UNCOMMITTED line');
+    await expect(browser().handle(live({ op: 'read', path: 'leak.txt', download: true }))).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+  });
+
   it('resolves names like the real mirror: remote branches, session branches, origin/<b>, shas (test session 28)', async () => {
     const tree = (r: string) => browser().handle(ref({ source: { ref: r } })) as Promise<FilesTree>;
     expect((await tree('main')).commit).toBe(mainSha);
@@ -110,7 +126,7 @@ describe('FileBrowser at a ref (mirror)', () => {
     expect(png).toMatchObject({ mime: 'image/png', encoding: 'base64', content: PNG.toString('base64') });
     const big = (await browser().handle(ref({ op: 'read', path: 'big.bin' }))) as FilesRead;
     expect(big).toMatchObject({ too_large: true, content: null, encoding: null });
-    expect(big.hint).toMatch(/download it instead/);
+    expect(big.hint).toBe('3.0 MB is more than the 2.0 MB the viewer shows: use Download to get it.');
     await expect(browser().handle(ref({ op: 'read', path: 'nope.txt' }))).rejects.toMatchObject({ code: 'not_found' });
     await expect(browser().handle(ref({ source: { ref: 'no-such-branch' } }))).rejects.toMatchObject({
       code: 'not_found',

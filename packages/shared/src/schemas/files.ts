@@ -9,6 +9,11 @@ import { named } from './registry.js';
 
 /** Inline file content limit: larger files answer `too_large` with a download hint. */
 export const FILES_READ_MAX_BYTES = 2 * 1024 * 1024;
+/**
+ * Largest file `GET /files/raw` downloads (VM-692): the node sends it base64 in one `files` answer, so it stays well
+ * under the node connection's message limit. Larger files are only shown as a hint (clone the repo for them).
+ */
+export const FILES_DOWNLOAD_MAX_BYTES = 32 * 1024 * 1024;
 /** Most tree entries / search matches / diff files one answer carries. */
 export const FILES_TREE_MAX = 5000;
 export const FILES_SEARCH_MAX = 500;
@@ -55,6 +60,11 @@ export const FilesRequest = z.object({
   query: z.string().min(1).max(200).optional(),
   /** diff: compare against this ref (default: the repo's `merge_to`). */
   base: GitRefName.optional(),
+  /**
+   * read: the file's bytes for a download (VM-692) — base64 whatever the kind, up to {@link FILES_DOWNLOAD_MAX_BYTES}
+   * (larger: `too_large` without content). Nodes before VM-692 ignore it and answer a normal read.
+   */
+  download: z.boolean().optional(),
 });
 export type FilesRequest = z.infer<typeof FilesRequest>;
 

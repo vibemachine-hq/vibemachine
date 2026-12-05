@@ -138,6 +138,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   previewProjectHarness: { operationId: 'previewProjectHarness', method: 'POST', path: '/projects/:id/harness/preview', body: true },
   getFilesTree: { operationId: 'getFilesTree', method: 'GET', path: '/projects/:id/files/tree', body: false },
   getFilesRead: { operationId: 'getFilesRead', method: 'GET', path: '/projects/:id/files/read', body: false },
+  getFilesRaw: { operationId: 'getFilesRaw', method: 'GET', path: '/projects/:id/files/raw', body: false },
   getFilesSearch: { operationId: 'getFilesSearch', method: 'GET', path: '/projects/:id/files/search', body: false },
   getFilesDiff: { operationId: 'getFilesDiff', method: 'GET', path: '/projects/:id/files/diff', body: false },
   getHarness: { operationId: 'getHarness', method: 'GET', path: '/harness', body: false },

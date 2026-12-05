@@ -157,23 +157,39 @@ describe('workbench files (task 168)', () => {
     expect(html).not.toContain('<svg onload');
   });
 
-  it('too large files show the hint', () => {
+  it('too large and binary files: the hint and a Download link to the raw file (VM-692)', () => {
     const q = { repo: 'workspace', path: 'README.md' };
-    const html = render('/projects/shop/workbench/files?path=README.md', (c) =>
+    const big = (size: number, hint: string) =>
+      render('/projects/shop/workbench/files?path=README.md', (c) =>
+        c.setQueryData(
+          filesKey(P, 'read', q),
+          read('README.md', { encoding: null, content: null, too_large: true, size, hint }),
+        ),
+      );
+    const html = big(3_900_000, '3.7 MB is more than the 2.0 MB the viewer shows: use Download to get it.');
+    expect(html).toContain('Too large to show here.');
+    expect(html).toContain('use Download to get it.');
+    expect(html).toContain('aria-label="Download README.md"');
+    expect(html).toContain(`href="/api/v1/projects/${P}/files/raw?repo=workspace&amp;path=README.md"`);
+    // Above the download limit: only the hint, no Download.
+    const huge = big(40 * 1024 * 1024, 'Clone the repo to get it.');
+    expect(huge).toContain('Clone the repo to get it.');
+    expect(huge).not.toContain('aria-label="Download');
+    const font = render('/projects/shop/workbench/files?path=shots/a.png', (c) =>
       c.setQueryData(
-        filesKey(P, 'read', q),
-        read('README.md', {
+        filesKey(P, 'read', { repo: 'workspace', path: 'shots/a.png' }),
+        read('shots/a.png', {
+          mime: 'font/woff2',
           encoding: null,
           content: null,
-          too_large: true,
-          size: 3_900_000,
-          hint: 'Clone the repo to get it.',
+          size: 2048,
+          hint: 'Binary file (2 KB): use Download to open it.',
         }),
       ),
     );
-    expect(html).toContain('Too large to show here.');
-    expect(html).toContain('Clone the repo to get it.');
-    expect(html).not.toContain('aria-label="Download');
+    expect(font).toContain('Binary file — no preview.');
+    expect(font).toContain('aria-label="Download a.png"');
+    expect(font).toContain('files/raw?repo=workspace&amp;path=shots%2Fa.png');
   });
 
   it('diff against the merge target', () => {

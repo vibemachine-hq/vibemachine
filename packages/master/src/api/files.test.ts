@@ -1,7 +1,7 @@
 // Staleness hint of the file browser's ref mode (task 325): the master adds the remote's branch head to tree answers.
 import type { FilesTree, Repo } from '@vibem/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { browseFiles, RemoteHeadCache } from './files.js';
+import { attachmentHeader, browseFiles, downloadFile, RemoteHeadCache } from './files.js';
 
 const repo = {
   id: 'R1',
@@ -79,5 +79,52 @@ describe('file browser default repo (VM-694)', () => {
     );
     (f.repos as unknown as { repos: { list: () => Repo[] } }).repos.list = () => [];
     await expect(browseFiles(f.repos, f.nodes, 'shop', 'tree', {})).rejects.toThrow('the project has no repos');
+  });
+});
+
+describe('file download (VM-692)', () => {
+  const answer = (over: Record<string, unknown>) => {
+    const f = fakes();
+    f.files.mockImplementation((async () => ({
+      path: 'assets/big.bin',
+      size: 5,
+      mime: 'application/octet-stream',
+      encoding: null,
+      content: null,
+      too_large: false,
+      hint: null,
+      ...over,
+    })) as never);
+    return f;
+  };
+
+  it('asks the node for a download read and decodes base64 and utf8 answers', async () => {
+    const f = answer({ encoding: 'base64', content: Buffer.from([1, 2, 255]).toString('base64') });
+    const out = await downloadFile(f.repos, f.nodes, 'shop', { path: 'assets/big.bin' });
+    expect(out).toMatchObject({ name: 'big.bin', mime: 'application/octet-stream' });
+    expect(out.bytes).toEqual(Buffer.from([1, 2, 255]));
+    expect(f.files).toHaveBeenCalledWith('N1', expect.objectContaining({ op: 'read', download: true }));
+    // A node before VM-692 answers a normal read: text still downloads.
+    const old = answer({ path: 'a.txt', encoding: 'utf8', content: 'héllo' });
+    expect((await downloadFile(old.repos, old.nodes, 'shop', { path: 'a.txt' })).bytes.toString()).toBe('héllo');
+  });
+
+  it('409 when an old node sends no bytes, 413 above the download limit', async () => {
+    const old = answer({});
+    await expect(downloadFile(old.repos, old.nodes, 'shop', { path: 'assets/big.bin' })).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    const huge = answer({ size: 40 * 1024 * 1024, too_large: true, hint: 'clone the repo to get it.' });
+    await expect(downloadFile(huge.repos, huge.nodes, 'shop', { path: 'assets/big.bin' })).rejects.toMatchObject({
+      statusCode: 413,
+      message: 'clone the repo to get it.',
+    });
+  });
+
+  it('names the attachment safely, with the UTF-8 name too', () => {
+    expect(attachmentHeader('a"b.bin')).toBe(`attachment; filename="a_b.bin"; filename*=UTF-8''a%22b.bin`);
+    expect(attachmentHeader('шрифт.woff2')).toBe(
+      `attachment; filename="_____.woff2"; filename*=UTF-8''%D1%88%D1%80%D0%B8%D1%84%D1%82.woff2`,
+    );
   });
 });

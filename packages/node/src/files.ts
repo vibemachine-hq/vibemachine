@@ -5,13 +5,15 @@
  *
  * Git runs with hooks and fsmonitor off and `safe.directory=*` (session repos may belong to the session owner).
  * Worktree reads resolve symlinks and refuse anything outside the repo, so a run cannot point the browser at node
- * files. Content above {@link FILES_READ_MAX_BYTES} is not sent (`too_large` + a download hint).
+ * files. Content above {@link FILES_READ_MAX_BYTES} is not sent (`too_large` + a download hint); a `download` read
+ * (VM-692, `GET /files/raw`) sends any file up to {@link FILES_DOWNLOAD_MAX_BYTES} as base64.
  */
 import { execFile } from 'node:child_process';
 import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import {
   FILES_DIFF_MAX_FILES,
+  FILES_DOWNLOAD_MAX_BYTES,
   FILES_PATCH_MAX_BYTES,
   FILES_READ_MAX_BYTES,
   FILES_SEARCH_MAX,
@@ -141,7 +143,7 @@ export class FileBrowser {
         return this.tree(at, req.path ?? '');
       case 'read':
         if (!req.path) throw new FilesError('invalid', 'read needs a path');
-        return this.read(at, req.path);
+        return req.download ? this.download(at, req.path) : this.read(at, req.path);
       case 'search':
         if (!req.query) throw new FilesError('invalid', 'search needs a query');
         return this.search(at, req.query, req.path ?? '');
@@ -252,7 +254,62 @@ export class FileBrowser {
     return { commit: head, ...cap(entries, FILES_TREE_MAX) };
   }
 
+  /** The file's bytes for `GET /files/raw` (VM-692): base64 whatever the kind; above the download limit no content. */
+  private async download(at: Located, path: string): Promise<FilesRead> {
+    const { size, load } = await this.locateFile(at, path);
+    if (size > FILES_DOWNLOAD_MAX_BYTES) {
+      const mime = MIME[extname(path).toLowerCase()] ?? 'application/octet-stream';
+      return { path, size, mime, encoding: null, content: null, too_large: true, hint: tooLargeHint(size) };
+    }
+    const bytes = await load();
+    return {
+      path,
+      size,
+      mime: sniff(path, bytes).mime,
+      encoding: 'base64',
+      content: bytes.toString('base64'),
+      too_large: false,
+      hint: null,
+    };
+  }
+
   private async read(at: Located, path: string): Promise<FilesRead> {
+    const { size, load, head } = await this.locateFile(at, path);
+    if (size > FILES_READ_MAX_BYTES) {
+      const first = await head().catch(() => null);
+      return {
+        path,
+        size,
+        mime: first ? sniffHead(path, first) : (MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'),
+        encoding: null,
+        content: null,
+        too_large: true,
+        hint: tooLargeHint(size),
+      };
+    }
+    const bytes = await load();
+    const { mime, text } = sniff(path, bytes);
+    if (text)
+      return { path, size, mime, encoding: 'utf8', content: bytes.toString('utf8'), too_large: false, hint: null };
+    if (VIEWABLE_BINARY.test(mime)) {
+      return { path, size, mime, encoding: 'base64', content: bytes.toString('base64'), too_large: false, hint: null };
+    }
+    return {
+      path,
+      size,
+      mime,
+      encoding: null,
+      content: null,
+      too_large: false,
+      hint: `Binary file (${formatBytes(size)}): use Download to open it.`,
+    };
+  }
+
+  /** Size and loaders of a file at a commit or in the worktree (symlinks out of the repo refused). */
+  private async locateFile(
+    at: Located,
+    path: string,
+  ): Promise<{ size: number; load: () => Promise<Buffer>; head: () => Promise<Buffer | null> }> {
     let size: number;
     let load: () => Promise<Buffer>;
     /** First bytes for MIME sniffing of files too large to load (worktree only; blobs fall back to the extension). */
@@ -285,34 +342,7 @@ export class FileBrowser {
         }
       };
     }
-    if (size > FILES_READ_MAX_BYTES) {
-      const first = await head().catch(() => null);
-      return {
-        path,
-        size,
-        mime: first ? sniffHead(path, first) : (MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'),
-        encoding: null,
-        content: null,
-        too_large: true,
-        hint: `${formatBytes(size)} is more than the ${formatBytes(FILES_READ_MAX_BYTES)} the viewer shows: download it instead`,
-      };
-    }
-    const bytes = await load();
-    const { mime, text } = sniff(path, bytes);
-    if (text)
-      return { path, size, mime, encoding: 'utf8', content: bytes.toString('utf8'), too_large: false, hint: null };
-    if (VIEWABLE_BINARY.test(mime)) {
-      return { path, size, mime, encoding: 'base64', content: bytes.toString('base64'), too_large: false, hint: null };
-    }
-    return {
-      path,
-      size,
-      mime,
-      encoding: null,
-      content: null,
-      too_large: false,
-      hint: `binary file (${formatBytes(size)}): download it to open`,
-    };
+    return { size, load, head };
   }
 
   private async search(at: Located, query: string, path: string): Promise<FilesSearch> {
@@ -401,6 +431,14 @@ export class FileBrowser {
 
 function cap<T>(entries: T[], max: number): { entries: T[]; truncated: boolean } {
   return { entries: entries.slice(0, max), truncated: entries.length > max };
+}
+
+/** What a file the viewer does not show offers (VM-692): the Download button up to the download limit. */
+function tooLargeHint(size: number): string {
+  const shown = `${formatBytes(size)} is more than the ${formatBytes(FILES_READ_MAX_BYTES)} the viewer shows`;
+  return size > FILES_DOWNLOAD_MAX_BYTES
+    ? `${shown} and more than the ${formatBytes(FILES_DOWNLOAD_MAX_BYTES)} a download carries: clone the repo to get it.`
+    : `${shown}: use Download to get it.`;
 }
 
 function formatBytes(n: number): string {

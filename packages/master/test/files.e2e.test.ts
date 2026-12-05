@@ -72,6 +72,8 @@ beforeAll(async () => {
   mkdirSync(join(src, 'src'), { recursive: true });
   writeFileSync(join(src, 'README.md'), '# Shop\n');
   writeFileSync(join(src, 'src', 'cart.ts'), 'export const tax = 1;\n');
+  mkdirSync(join(src, 'assets'));
+  writeFileSync(join(src, 'assets', 'inter.woff2'), Buffer.from([0x77, 0x4f, 0x46, 0x32, 0, 1, 2, 255]));
   git(src, 'init', '-q', '-b', 'main');
   git(src, 'add', '-A');
   git(src, 'commit', '-q', '-m', 'init');
@@ -127,11 +129,37 @@ describe('file browser API (task 167)', () => {
     const tree = await get<FilesTree>('/projects/shop/files/tree');
     expect(tree.status).toBe(200);
     expect(tree.body.commit).toBe(mainSha);
-    expect(tree.body.entries.map((e) => e.path)).toEqual(['README.md', 'src', 'src/cart.ts']);
+    expect(tree.body.entries.map((e) => e.path)).toEqual([
+      'README.md',
+      'assets',
+      'assets/inter.woff2',
+      'src',
+      'src/cart.ts',
+    ]);
     const read = await get<FilesRead>('/projects/shop/files/read?path=src/cart.ts');
     expect(read.body).toMatchObject({ mime: 'text/typescript', encoding: 'utf8', content: 'export const tax = 1;\n' });
     const search = await get<FilesSearch>('/projects/shop/files/search?q=tax');
     expect(search.body.matches).toEqual([{ path: 'src/cart.ts', line: 1, text: 'export const tax = 1;' }]);
+  });
+
+  it('raw downloads a binary the viewer cannot show, as an attachment (VM-692)', async () => {
+    const read = await get<FilesRead>('/projects/shop/files/read?path=assets/inter.woff2');
+    expect(read.body).toMatchObject({ content: null, hint: 'Binary file (8 B): use Download to open it.' });
+    const res = await fetch(`${url}/api/v1/projects/shop/files/raw?path=assets/inter.woff2`, {
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toBe(
+      `attachment; filename="inter.woff2"; filename*=UTF-8''inter.woff2`,
+    );
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(Buffer.from([0x77, 0x4f, 0x46, 0x32, 0, 1, 2, 255]));
+    const live = await fetch(`${url}/api/v1/projects/shop/files/raw?run=${runId}&path=src/cart.ts`, {
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(await live.text()).toContain('live edit');
+    expect((await get('/projects/shop/files/raw?path=missing.bin')).status).toBe(404);
+    expect((await get('/projects/shop/files/raw?path=assets/inter.woff2', ctlOther)).status).toBe(403);
   });
 
   it('a live run worktree shows uncommitted changes; diff against the session base', async () => {
