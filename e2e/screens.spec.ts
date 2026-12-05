@@ -13740,7 +13740,6 @@ test('workbench files: binary and too-large files offer Download of the raw file
   const font = 'assets/fonts/inter.woff2';
   const video = 'assets/big-video.bin';
   const huge = 'assets/dataset.tar';
-  const bytes = Buffer.from([0x77, 0x4f, 0x46, 0x32, 0, 1, 2, 255]);
   const files: Record<string, { size: number; mime: string; too_large: boolean; hint: string }> = {
     [font]: { size: 2048, mime: 'font/woff2', too_large: false, hint: 'Binary file (2 KB): use Download to open it.' },
     [video]: {
@@ -13756,7 +13755,7 @@ test('workbench files: binary and too-large files offer Download of the raw file
       hint: '40.0 MB is more than the 2.0 MB the viewer shows and more than the 32.0 MB a download carries: clone the repo to get it.',
     },
   };
-  // A ready node, a workspace repo and its tree (file APIs mocked; the raw download answers the font's bytes).
+  // A ready node, a workspace repo and its tree (file APIs mocked).
   await page.route('**/api/v1/nodes?*', async (r) => {
     const res = await r.fetch();
     const body = (await res.json()) as { items: { status: string }[] };
@@ -13807,17 +13806,6 @@ test('workbench files: binary and too-large files offer Download of the raw file
     const path = new URL(r.request().url()).searchParams.get('path')!;
     return r.fulfill({ json: { path, encoding: null, content: null, ...files[path]! } });
   });
-  const raws: string[] = [];
-  await page.route('**/api/v1/projects/*/files/raw*', (r) => {
-    raws.push(new URL(r.request().url()).searchParams.get('path')!);
-    return r.fulfill({
-      body: bytes,
-      headers: {
-        'content-type': 'font/woff2',
-        'content-disposition': `attachment; filename="inter.woff2"`,
-      },
-    });
-  });
   for (const theme of ['light', 'dark'] as const) {
     await page.goto(`${base()}/`);
     await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
@@ -13830,9 +13818,10 @@ test('workbench files: binary and too-large files offer Download of the raw file
     await expect(download).toBeVisible();
     const [saved] = await Promise.all([page.waitForEvent('download'), download.click()]);
     expect(saved.suggestedFilename()).toBe('inter.woff2');
-    const file = await saved.path();
-    expect(readFileSync(file)).toEqual(bytes);
-    expect(raws.at(-1)).toBe(font);
+    // Routes do not see download requests (no node here, so no bytes): the bytes are checked in
+    // packages/master/test/files.e2e (a real master and node); here the click downloads the shown path's raw file.
+    expect(new URL(saved.url()).pathname).toMatch(/\/files\/raw$/);
+    expect(new URL(saved.url()).searchParams.get('path')).toBe(font);
     await check(page, w, info, `vm692-binary-${theme}`);
 
     // Too large to show: Download links to the raw file of the shown repo.
