@@ -2,6 +2,7 @@
 // token becomes GITHUB_TOKEN_<host> / GITLAB_TOKEN_<host>, the list shows kind and capabilities, projects use them.
 import { ExtensionRegistry, type GitProvider, type GitProviderEntry } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { buildApp } from '../app.js';
@@ -39,7 +40,7 @@ describe('GitHub/GitLab providers over the API (VM-16)', () => {
     vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 7), redactor });
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_GIT_PROVIDER: 'builtin' }),
-      logger: false,
+      logger: pino({ level: 'silent' }),
       redactor,
       vault,
       db,
@@ -84,7 +85,7 @@ describe('GitHub/GitLab providers over the API (VM-16)', () => {
         pull_requests: true,
         branch_protection: true,
         merge: true,
-        push_events: false,
+        push_events: true,
       },
     });
     expect(vault.reveal('GITHUB_TOKEN_GITHUB_COM')).toBe(TOKEN);

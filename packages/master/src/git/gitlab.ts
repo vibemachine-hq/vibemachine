@@ -24,6 +24,7 @@ import {
   type CreateRepoInput,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
+  type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
   type MergeBranchInput,
@@ -57,7 +58,24 @@ export const GITLAB_DEGRADED = [
   "No per-run tokens: nodes clone and push with this token; runs fetch through the master's read-only git proxy.",
   "Merges follow the project's merge method in GitLab (default: a merge commit; choose fast-forward there for a " +
     'linear history).',
-  'No webhooks yet: merge requests and issues are polled every git.poll_minutes.',
+  'Webhooks need Maintainer access to the project; without them merge requests and issues are polled every ' +
+    'git.poll_minutes.',
+];
+
+/** Trigger flags of GitLab's project hook API (`POST /projects/:id/hooks`). */
+const HOOK_FLAGS = [
+  'push_events',
+  'tag_push_events',
+  'issues_events',
+  'confidential_issues_events',
+  'note_events',
+  'confidential_note_events',
+  'merge_requests_events',
+  'pipeline_events',
+  'job_events',
+  'wiki_page_events',
+  'deployment_events',
+  'releases_events',
 ];
 
 /** GitLab's "Maintainer" access level: pushes and merges to protected branches. */
@@ -422,6 +440,25 @@ export class GitLabProvider implements GitProvider {
     const kind = issue.status === 404 ? 'merge_requests' : 'issues';
     if (body) await this.request('POST', `${project}/${kind}/${number}/notes`, { body: { body } });
     if (opts.close) await this.request('PUT', `${project}/${kind}/${number}`, { body: { state_event: 'close' } });
+  }
+
+  /**
+   * The project's webhook to the master (task VM-781): one hook per URL with the secret as its token
+   * (`X-Gitlab-Token`); `events` are the hook API's `*_events` flags to turn on, every other trigger is off (pushes and
+   * tags included). An existing hook with the same URL is updated.
+   */
+  async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
+    const project = await this.projectPath(input.repo);
+    const hooks = await this.pages<{ id: number; url?: string }>(`${project}/hooks`);
+    const existing = hooks.find((h) => h.url === input.url);
+    const flags = Object.fromEntries(HOOK_FLAGS.map((f) => [f, input.events.includes(f)]));
+    const body = { url: input.url, token: input.secret, enable_ssl_verification: true, ...flags };
+    const r = existing
+      ? await this.request('PUT', `${project}/hooks/${existing.id}`, { body, allow: [400, 422] })
+      : await this.request('POST', `${project}/hooks`, { body, allow: [400, 422] });
+    if (r.status >= 300)
+      throw new GitProviderError('invalid', `GitLab refused the webhook${serverMessage(r.body)}`, 422);
+    return { status: existing ? 'updated' : 'created', events: input.events.filter((e) => HOOK_FLAGS.includes(e)) };
   }
 
   async branchHead(name: string, branch: string): Promise<string | null> {

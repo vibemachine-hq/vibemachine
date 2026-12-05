@@ -444,4 +444,48 @@ describe('GitHubProvider (VM-16)', () => {
     expect(() => provider(scripted({}).fetchFn, { url: 'ssh://github.com' })).toThrow(/http/);
     expect(() => provider(scripted({}).fetchFn, { url: 'https://u:p@github.com' })).toThrow(/credentials/);
   });
+
+  it('ensureWebhook creates a signed JSON web hook, updates the one with the same URL, reports refusals (VM-781)', async () => {
+    const hooks: { id: number; config: { url: string } }[] = [];
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/hooks': () => [200, hooks],
+      'POST /repos/octo/app/hooks': () => [201, { id: 9 }],
+      'PATCH /repos/octo/app/hooks/9': () => [200, { id: 9 }],
+    });
+    const gh = provider(s.fetchFn);
+    const input = {
+      repo: 'app',
+      url: 'https://vm.example.com/api/v1/webhooks/github/shop',
+      secret: 'x1',
+      events: ['issues'],
+    };
+    expect(await gh.ensureWebhook(input)).toEqual({ status: 'created', events: ['issues'] });
+    expect(s.calls.at(-1)).toMatchObject({
+      method: 'POST',
+      body: {
+        name: 'web',
+        active: true,
+        events: ['issues'],
+        config: { url: input.url, content_type: 'json', secret: 'x1', insecure_ssl: '0' },
+      },
+    });
+    hooks.push({ id: 9, config: { url: input.url } });
+    expect(await gh.ensureWebhook({ ...input, events: ['issues', 'status'] })).toEqual({
+      status: 'updated',
+      events: ['issues', 'status'],
+    });
+    expect(s.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { events: ['issues', 'status'] } });
+    expect((s.calls.at(-1)!.body as Record<string, unknown>).name).toBeUndefined();
+
+    const refused = scripted({
+      ...me,
+      'GET /repos/octo/app/hooks': () => [200, []],
+      'POST /repos/octo/app/hooks': () => [422, { message: 'Validation Failed' }],
+    });
+    await expect(provider(refused.fetchFn).ensureWebhook(input)).rejects.toMatchObject({
+      code: 'invalid',
+      message: expect.stringMatching(/GitHub refused the webhook.*Validation Failed/),
+    });
+  });
 });

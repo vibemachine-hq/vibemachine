@@ -1,16 +1,18 @@
 /**
- * External triggers from Gitea (SPEC §17.13, task VM-14): `POST /api/v1/webhooks/gitea/:project` receives the repo
- * webhooks `POST /projects/:id/git/webhooks` installs. The body is authenticated by its HMAC-SHA256 signature
- * (`X-Gitea-Signature`, or `X-Hub-Signature-256: sha256=…`) with the project's webhook secret from the vault — no
- * bearer token, no session. Answered at once (202), handled afterwards:
+ * External triggers from the git server (SPEC §17.13, tasks VM-14, VM-781): `POST /api/v1/webhooks/<kind>/:project`
+ * (`gitea`, `github`, `gitlab`) receives the repo webhooks `POST /projects/:id/git/webhooks` installs. Deliveries are
+ * authenticated with the project's webhook secret from the vault — no bearer token, no session: Gitea and GitHub sign
+ * the body (HMAC-SHA256, `X-Gitea-Signature` or `X-Hub-Signature-256: sha256=…`), GitLab sends the secret itself
+ * (`X-Gitlab-Token`, compared in constant time). Answered at once (202), handled afterwards:
  * - issue, comment, pull request and review events → a provider sync pass of the project soon (coalesced), so issues
  *   become tasks and review comments task notes without waiting for `git.poll_minutes` (VM-21);
- * - CI failures (`status` failure/error, `workflow_job`/`workflow_run` completed with conclusion failure) → on the head
+ * - CI failures (`status` failure/error, `workflow_job`/`workflow_run` completed with conclusion failure, a GitLab
+ *   `pipeline` that failed) → on the head
  *   branch of an open pull request VibeMachine opened: a note on its tasks; on `merge_to`/the default branch: one open
  *   bug task per repo, branch and check (`git.ci_failed`);
  * - anything else is acknowledged and ignored.
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { JsonObject, Project, Repo, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
@@ -35,7 +37,45 @@ export const GITEA_WEBHOOK_EVENTS = [
   'workflow_job',
 ];
 
+/** GitHub events the installed hooks send (`ping` arrives once on creation and is ignored). */
+export const GITHUB_WEBHOOK_EVENTS = [
+  'issues',
+  'issue_comment',
+  'pull_request',
+  'pull_request_review',
+  'pull_request_review_comment',
+  'status',
+  'workflow_job',
+];
+
+/** GitLab hook triggers the installed hooks turn on (the `*_events` flags of the project hook API). */
+export const GITLAB_WEBHOOK_EVENTS = [
+  'issues_events',
+  'confidential_issues_events',
+  'note_events',
+  'confidential_note_events',
+  'merge_requests_events',
+  'pipeline_events',
+];
+
+/** Git servers that deliver webhooks to the master. */
+export type WebhookKind = 'gitea' | 'github' | 'gitlab';
+export const WEBHOOK_KINDS: readonly WebhookKind[] = ['gitea', 'github', 'gitlab'];
+
+/** The webhook kind and events of a provider (`github`/`gitlab` by name; Gitea and test fakes speak Gitea). */
+export function webhookKindOf(providerName: string): { kind: WebhookKind; events: string[] } {
+  if (providerName === 'github') return { kind: 'github', events: GITHUB_WEBHOOK_EVENTS };
+  if (providerName === 'gitlab') return { kind: 'gitlab', events: GITLAB_WEBHOOK_EVENTS };
+  return { kind: 'gitea', events: GITEA_WEBHOOK_EVENTS };
+}
+
+/** Events (Gitea/GitHub names; GitLab's `object_kind` mapped onto them) that ask for a provider sync pass. */
 const SYNC_EVENTS = /^(?:issues|issue_comment|pull_request.*)$/;
+const GITLAB_SYNC_KINDS: Record<string, string> = {
+  issue: 'issues',
+  note: 'issue_comment',
+  merge_request: 'pull_request',
+};
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
 export interface WebhookVault {
@@ -44,7 +84,7 @@ export interface WebhookVault {
   reveal(name: string): string;
 }
 
-export interface GiteaWebhookOptions {
+export interface GitWebhookOptions {
   repos: Pick<Repositories, 'projects' | 'repos' | 'tasks' | 'gitLinks'>;
   vault: Pick<WebhookVault, 'get' | 'reveal'>;
   sync?: Pick<ProviderSync, 'soon'>;
@@ -68,6 +108,13 @@ export function validSignature(body: string, secret: string, signature: string |
   const given = Buffer.from(signature.replace(/^sha256=/i, '').trim(), 'hex');
   const expected = createHmac('sha256', secret).update(body).digest();
   return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+/** Whether GitLab's `X-Gitlab-Token` is the secret (constant time: both sides hashed to the same length). */
+export function validToken(secret: string, token: string | undefined): boolean {
+  if (!token) return false;
+  const digest = (v: string) => createHash('sha256').update(v).digest();
+  return timingSafeEqual(digest(token), digest(secret));
 }
 
 /** What a CI failure is about. */
@@ -112,32 +159,92 @@ export function ciFailureOf(event: string, payload: Record<string, unknown>): Ci
   return null;
 }
 
+/** The CI failure a GitLab `pipeline` hook reports (status `failed` on a branch, not a tag), or null. */
+export function gitlabCiFailureOf(payload: Record<string, unknown>): CiFailure | null {
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  if (str(payload.object_kind) !== 'pipeline') return null;
+  const attrs = (payload.object_attributes ?? {}) as Record<string, unknown>;
+  if (str(attrs.status) !== 'failed' || attrs.tag === true) return null;
+  const branch = str(attrs.ref);
+  if (!branch) return null;
+  const project = (payload.project ?? {}) as Record<string, unknown>;
+  const id = typeof attrs.id === 'number' || typeof attrs.id === 'string' ? String(attrs.id) : '';
+  const url = str(attrs.url) || (str(project.web_url) && id ? `${str(project.web_url)}/-/pipelines/${id}` : '');
+  const failed = (Array.isArray(payload.builds) ? (payload.builds as Record<string, unknown>[]) : [])
+    .filter((b) => str(b.status) === 'failed' && b.allow_failure !== true)
+    .map((b) => str(b.name))
+    .filter(Boolean);
+  return {
+    branch,
+    sha: str(attrs.sha),
+    context: str(attrs.name) || 'pipeline',
+    url: url || null,
+    description: failed.length ? `failed jobs: ${failed.slice(0, 10).join(', ')}` : '',
+  };
+}
+
+/** The repo name a delivery is about: `repository.name` (Gitea, GitHub), the last part of GitLab's project path. */
+export function payloadRepoName(kind: WebhookKind, payload: Record<string, unknown>): string | null {
+  if (kind === 'gitlab') {
+    const path = (payload.project as { path_with_namespace?: unknown } | undefined)?.path_with_namespace;
+    return typeof path === 'string' ? (path.split('/').pop() ?? null) : null;
+  }
+  const name = (payload.repository as { name?: unknown } | undefined)?.name;
+  return typeof name === 'string' ? name : null;
+}
+
 /** Title of the task of a CI failure on a merge branch (one open task per repo, branch and check). */
 export const ciTaskTitle = (f: Pick<CiFailure, 'context' | 'branch'>, repo: string) =>
   `CI failed: ${f.context} on ${f.branch} (${repo})`.slice(0, 200);
 
-export class GiteaWebhooks {
-  constructor(private readonly opts: GiteaWebhookOptions) {}
+/** What the headers of a delivery say. */
+export interface DeliveryMeta {
+  event: string;
+  /** Body signature (Gitea, GitHub). */
+  signature?: string | undefined;
+  /** The secret itself (GitLab's `X-Gitlab-Token`). */
+  token?: string | undefined;
+  delivery: string | null;
+}
 
-  /** Registers the public route on `api` (the `/api/v1` scope) with a raw-body JSON parser of its own. */
+export class GitWebhooks {
+  constructor(private readonly opts: GitWebhookOptions) {}
+
+  /** Registers the public routes on `api` (the `/api/v1` scope) with a raw-body JSON parser of their own. */
   register(api: FastifyInstance): void {
     void api.register(async (scope) => {
       scope.addContentTypeParser(['application/json', 'text/plain'], { parseAs: 'string' }, (_req, body, done) =>
         done(null, body),
       );
-      scope.post<{ Params: { project: string } }>('/webhooks/gitea/:project', async (request, reply) => {
-        const raw = typeof request.body === 'string' ? request.body : '';
-        const header = (h: string) => {
-          const v = request.headers[h];
-          return Array.isArray(v) ? v[0] : v;
-        };
-        const res = await this.receive(request.params.project, raw, {
-          event: header('x-gitea-event') ?? header('x-gogs-event') ?? '',
-          signature: header('x-gitea-signature') ?? header('x-hub-signature-256'),
-          delivery: header('x-gitea-delivery') ?? null,
+      for (const kind of WEBHOOK_KINDS) {
+        scope.post<{ Params: { project: string } }>(`/webhooks/${kind}/:project`, async (request, reply) => {
+          const raw = typeof request.body === 'string' ? request.body : '';
+          const header = (h: string) => {
+            const v = request.headers[h];
+            return Array.isArray(v) ? v[0] : v;
+          };
+          const meta: DeliveryMeta =
+            kind === 'github'
+              ? {
+                  event: header('x-github-event') ?? '',
+                  signature: header('x-hub-signature-256'),
+                  delivery: header('x-github-delivery') ?? null,
+                }
+              : kind === 'gitlab'
+                ? {
+                    event: header('x-gitlab-event') ?? '',
+                    token: header('x-gitlab-token'),
+                    delivery: header('x-gitlab-event-uuid') ?? header('x-gitlab-webhook-uuid') ?? null,
+                  }
+                : {
+                    event: header('x-gitea-event') ?? header('x-gogs-event') ?? '',
+                    signature: header('x-gitea-signature') ?? header('x-hub-signature-256'),
+                    delivery: header('x-gitea-delivery') ?? null,
+                  };
+          const res = await this.receive(request.params.project, raw, meta, kind);
+          return reply.code(res.status).send(res.body);
         });
-        return reply.code(res.status).send(res.body);
-      });
+      }
     });
   }
 
@@ -145,7 +252,8 @@ export class GiteaWebhooks {
   async receive(
     projectRef: string,
     raw: string,
-    meta: { event: string; signature: string | undefined; delivery: string | null },
+    meta: DeliveryMeta,
+    kind: WebhookKind = 'gitea',
   ): Promise<{ status: number; body: JsonObject }> {
     const notFound = { status: 404, body: { error: { code: 'not_found', message: 'no webhook here' } } };
     const project = this.opts.repos.projects.resolve(projectRef);
@@ -157,8 +265,10 @@ export class GiteaWebhooks {
     } catch {
       return notFound;
     }
-    if (!validSignature(raw, secret, meta.signature)) {
-      return { status: 401, body: { error: { code: 'unauthorized', message: 'bad or missing signature' } } };
+    const authentic = kind === 'gitlab' ? validToken(secret, meta.token) : validSignature(raw, secret, meta.signature);
+    if (!authentic) {
+      const what = kind === 'gitlab' ? 'token' : 'signature';
+      return { status: 401, body: { error: { code: 'unauthorized', message: `bad or missing ${what}` } } };
     }
     let payload: Record<string, unknown>;
     try {
@@ -166,15 +276,20 @@ export class GiteaWebhooks {
     } catch {
       return { status: 400, body: { error: { code: 'validation_failed', message: 'body is not JSON' } } };
     }
-    const repoName = (payload.repository as { name?: unknown } | undefined)?.name;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return { status: 400, body: { error: { code: 'validation_failed', message: 'body is not a JSON object' } } };
+    }
+    const repoName = payloadRepoName(kind, payload);
     const repo =
-      typeof repoName === 'string'
+      repoName !== null
         ? this.opts.repos.repos
             .list(project.id)
             .find((r) => r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase())
         : undefined;
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
-    const event = meta.event;
+    // GitLab names its hooks ("Issue Hook"); the payload's `object_kind` says what happened.
+    const objectKind = typeof payload.object_kind === 'string' ? payload.object_kind : '';
+    const event = kind === 'gitlab' ? (GITLAB_SYNC_KINDS[objectKind] ?? (objectKind || meta.event)) : meta.event;
     if (SYNC_EVENTS.test(event)) {
       if (!this.opts.sync) return { status: 202, body: { accepted: false, reason: 'sync unavailable' } };
       void this.opts.sync
@@ -184,13 +299,13 @@ export class GiteaWebhooks {
         );
       return { status: 202, body: { accepted: true, action: 'sync' } };
     }
-    const failure = ciFailureOf(event, payload);
+    const failure = kind === 'gitlab' ? gitlabCiFailureOf(payload) : ciFailureOf(event, payload);
     if (failure) {
       try {
         if (!failure.branch) failure.branch = (await this.branchOf(project, repo, failure.sha)) ?? '';
         if (!failure.branch)
           return { status: 202, body: { accepted: false, reason: 'commit is no branch head we watch' } };
-        const action = this.ciFailed(project, repo, failure);
+        const action = this.ciFailed(project, repo, failure, kind);
         return { status: 202, body: { accepted: true, action } };
       } catch (err) {
         this.opts.log?.('webhook CI failure handling failed', { project_id: project.id, error: String(err) });
@@ -223,7 +338,12 @@ export class GiteaWebhooks {
   }
 
   /** A CI failure: a note on the tasks of the pull request on that branch, or a bug task for a merge branch. */
-  private ciFailed(project: Project, repo: Repo, f: CiFailure): 'noted' | 'task_created' | 'task_noted' | 'ignored' {
+  private ciFailed(
+    project: Project,
+    repo: Repo,
+    f: CiFailure,
+    kind: WebhookKind,
+  ): 'noted' | 'task_created' | 'task_noted' | 'ignored' {
     const { repos } = this.opts;
     const line =
       `CI check \`${f.context}\` failed on \`${f.branch}\`${f.sha ? ` at ${f.sha.slice(0, 12)}` : ''}` +
@@ -256,7 +376,7 @@ export class GiteaWebhooks {
         type: 'bug',
         priority: 1,
         labels: ['ci'],
-        source: 'external:gitea',
+        source: `external:${kind}`,
         description:
           `${line}\n\nRepo \`${repo.name}\`, branch \`${f.branch}\`. Find the cause from the CI log, fix it and ` +
           `make the check pass again.`,

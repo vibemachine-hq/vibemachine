@@ -1,0 +1,276 @@
+// GitHub and GitLab webhooks (task VM-781): installation at the kind's URL with its events, GitHub's
+// X-Hub-Signature-256, GitLab's X-Gitlab-Token, issue/MR events → a sync pass, failed checks/pipelines → tasks.
+import { createHmac } from 'node:crypto';
+import type { GitWebhookInstallResult, Project } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/fake.js';
+import {
+  GITHUB_WEBHOOK_EVENTS,
+  GITLAB_WEBHOOK_EVENTS,
+  gitlabCiFailureOf,
+  payloadRepoName,
+  validToken,
+  webhookKindOf,
+} from './git.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let git: FakeGitProvider;
+let owner: string;
+let project: Project;
+let remote: string;
+
+/** A master whose provider calls itself `kind` (the fake stands in for the GitHub/GitLab API). */
+async function setup(kind: 'github' | 'gitlab') {
+  mdb = memoryDb();
+  const tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  git = new FakeGitProvider();
+  (git as { name: string }).name = kind;
+  git.capabilities.pullRequests = true;
+  app = await buildApp({
+    env: loadEnv({
+      VIBEM_ROLE: 'master',
+      VIBEM_MASTER_KEY: 'k'.repeat(64),
+      VIBEM_GIT_BASE_URL: 'http://10.0.1.5:3100',
+    }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git,
+  });
+  const res = await call<Project>('POST', '/projects', {
+    name: 'Shop',
+    repos: [
+      { name: 'ws', role: 'workspace' },
+      { name: 'code', role: 'code', issue_sync: true },
+    ],
+  });
+  expect(res.status).toBe(201);
+  project = res.body;
+  remote = mdb.repos.repos
+    .getByName(project.id, 'code')!
+    .remote.split('/')
+    .pop()!
+    .replace(/\.git$/, '');
+}
+
+afterEach(async () => {
+  await app?.close();
+  mdb?.close();
+});
+
+async function call<T = Record<string, unknown>>(method: 'GET' | 'POST', url: string, payload?: object) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${owner}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+async function install(): Promise<{ url: string; secret: string; events: string[] }> {
+  const res = await call<GitWebhookInstallResult>('POST', '/projects/shop/git/webhooks', {});
+  expect(res.status).toBe(200);
+  expect(res.body.repos.find((r) => r.repo === 'code')?.status).toBe('created');
+  const hook = git.webhooks.get(remote)![0]!;
+  return { url: res.body.url, secret: hook.secret, events: hook.events };
+}
+
+/** A delivery as GitHub sends it: `X-GitHub-Event`, the body signed into `X-Hub-Signature-256`. */
+async function github(event: string, payload: object, secret: string | null) {
+  const body = JSON.stringify(payload);
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/webhooks/github/shop',
+    headers: {
+      'content-type': 'application/json',
+      'x-github-event': event,
+      'x-github-delivery': '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+      ...(secret ? { 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` } : {}),
+    },
+    payload: body,
+  });
+  return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+}
+
+/** A delivery as GitLab sends it: `X-Gitlab-Event` names the hook, `X-Gitlab-Token` carries the secret. */
+async function gitlab(event: string, payload: object, token: string | null) {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/webhooks/gitlab/shop',
+    headers: {
+      'content-type': 'application/json',
+      'x-gitlab-event': event,
+      ...(token ? { 'x-gitlab-token': token } : {}),
+    },
+    payload: JSON.stringify(payload),
+  });
+  return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+}
+
+describe('GitHub webhooks (task VM-781)', () => {
+  it('installs hooks at /webhooks/github with the GitHub events', async () => {
+    await setup('github');
+    const hook = await install();
+    expect(hook.url).toBe('http://10.0.1.5:3100/api/v1/webhooks/github/shop');
+    expect(hook.events).toEqual(GITHUB_WEBHOOK_EVENTS);
+    expect(hook.secret).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('checks X-Hub-Signature-256; an issue event syncs; ping is ignored', async () => {
+    await setup('github');
+    const { secret } = await install();
+    const payload = { action: 'opened', repository: { name: remote, full_name: `octo/${remote}` } };
+    expect((await github('issues', payload, null)).status).toBe(401);
+    expect((await github('issues', payload, 'wrong')).status).toBe(401);
+    expect((await github('ping', { zen: 'Keep it simple.', repository: { name: remote } }, secret)).body).toMatchObject(
+      { accepted: false, reason: 'event ping ignored' },
+    );
+    git.addIssue(remote, { title: 'Login fails', labels: ['bug'] });
+    expect(await github('issues', payload, secret)).toMatchObject({
+      status: 202,
+      body: { accepted: true, action: 'sync' },
+    });
+    await vi.waitFor(() => expect(mdb.repos.tasks.list(project.id).some((t) => t.title === 'Login fails')).toBe(true), {
+      timeout: 8_000,
+      interval: 100,
+    });
+    expect((await github('pull_request_review', payload, secret)).body).toMatchObject({ action: 'sync' });
+  });
+
+  it('a failed workflow job on the merge branch files a bug task from external:github', async () => {
+    await setup('github');
+    const { secret } = await install();
+    const job = {
+      action: 'completed',
+      workflow_job: {
+        name: 'test',
+        conclusion: 'failure',
+        head_branch: 'main',
+        head_sha: 'e'.repeat(40),
+        html_url: 'https://github.com/octo/code/actions/runs/1/job/2',
+      },
+      repository: { name: remote },
+    };
+    expect((await github('workflow_job', job, secret)).body).toMatchObject({ action: 'task_created' });
+    const task = mdb.repos.tasks.list(project.id).find((t) => t.title === 'CI failed: test on main (code)')!;
+    expect(task).toMatchObject({ type: 'bug', source: 'external:github' });
+    expect(task.description).toContain('https://github.com/octo/code/actions/runs/1/job/2');
+  });
+});
+
+describe('GitLab webhooks (task VM-781)', () => {
+  it('installs hooks at /webhooks/gitlab with the GitLab trigger flags', async () => {
+    await setup('gitlab');
+    const hook = await install();
+    expect(hook.url).toBe('http://10.0.1.5:3100/api/v1/webhooks/gitlab/shop');
+    expect(hook.events).toEqual(GITLAB_WEBHOOK_EVENTS);
+  });
+
+  it('checks X-Gitlab-Token; issue, note and merge request hooks sync', async () => {
+    await setup('gitlab');
+    const { secret } = await install();
+    const proj = { path_with_namespace: `acme/team/${remote}`, web_url: `https://gitlab.com/acme/team/${remote}` };
+    const issue = { object_kind: 'issue', project: proj, object_attributes: { iid: 1, action: 'open' } };
+    expect((await gitlab('Issue Hook', issue, null)).status).toBe(401);
+    expect((await gitlab('Issue Hook', issue, 'wrong')).status).toBe(401);
+    // A signature is no GitLab token: the secret itself must be sent.
+    expect((await gitlab('Issue Hook', issue, createHmac('sha256', secret).update('x').digest('hex'))).status).toBe(
+      401,
+    );
+    git.addIssue(remote, { title: 'Search is slow' });
+    expect(await gitlab('Issue Hook', issue, secret)).toMatchObject({
+      status: 202,
+      body: { accepted: true, action: 'sync' },
+    });
+    await vi.waitFor(
+      () => expect(mdb.repos.tasks.list(project.id).some((t) => t.title === 'Search is slow')).toBe(true),
+      { timeout: 8_000, interval: 100 },
+    );
+    for (const [event, kind] of [
+      ['Note Hook', 'note'],
+      ['Merge Request Hook', 'merge_request'],
+      ['Confidential Issue Hook', 'issue'],
+    ]) {
+      expect((await gitlab(event!, { object_kind: kind, project: proj }, secret)).body).toMatchObject({
+        action: 'sync',
+      });
+    }
+    const other = { object_kind: 'issue', project: { path_with_namespace: 'acme/other' } };
+    expect((await gitlab('Issue Hook', other, secret)).body).toMatchObject({ accepted: false });
+    expect((await gitlab('Push Hook', { object_kind: 'push', project: proj }, secret)).body).toMatchObject({
+      accepted: false,
+      reason: 'event push ignored',
+    });
+  });
+
+  it('a failed pipeline on the merge branch files a bug task; again → a note; tags and successes are ignored', async () => {
+    await setup('gitlab');
+    const { secret } = await install();
+    const pipeline = {
+      object_kind: 'pipeline',
+      object_attributes: { id: 31, ref: 'main', tag: false, sha: 'f'.repeat(40), status: 'failed' },
+      project: { path_with_namespace: `acme/${remote}`, web_url: `https://gitlab.com/acme/${remote}` },
+      builds: [
+        { name: 'unit', status: 'failed', allow_failure: false },
+        { name: 'lint', status: 'failed', allow_failure: true },
+        { name: 'build', status: 'success' },
+      ],
+    };
+    expect((await gitlab('Pipeline Hook', pipeline, secret)).body).toMatchObject({ action: 'task_created' });
+    const task = mdb.repos.tasks.list(project.id).find((t) => t.title === 'CI failed: pipeline on main (code)')!;
+    expect(task).toMatchObject({ type: 'bug', source: 'external:gitlab' });
+    expect(task.description).toContain(`failed jobs: unit (https://gitlab.com/acme/${remote}/-/pipelines/31)`);
+    expect((await gitlab('Pipeline Hook', pipeline, secret)).body).toMatchObject({ action: 'task_noted' });
+    const attrs = pipeline.object_attributes;
+    for (const object_attributes of [
+      { ...attrs, status: 'success' },
+      { ...attrs, tag: true, ref: 'v1.0' },
+    ]) {
+      expect((await gitlab('Pipeline Hook', { ...pipeline, object_attributes }, secret)).body).toMatchObject({
+        accepted: false,
+      });
+    }
+  });
+});
+
+describe('helpers (task VM-781)', () => {
+  it('webhookKindOf maps providers to a route kind and its events', () => {
+    expect(webhookKindOf('github')).toEqual({ kind: 'github', events: GITHUB_WEBHOOK_EVENTS });
+    expect(webhookKindOf('gitlab')).toEqual({ kind: 'gitlab', events: GITLAB_WEBHOOK_EVENTS });
+    expect(webhookKindOf('gitea').kind).toBe('gitea');
+    expect(webhookKindOf('fake').kind).toBe('gitea');
+  });
+
+  it('validToken compares the whole secret', () => {
+    expect(validToken('s3cret', 's3cret')).toBe(true);
+    expect(validToken('s3cret', 's3cre')).toBe(false);
+    expect(validToken('s3cret', undefined)).toBe(false);
+    expect(validToken('s3cret', '')).toBe(false);
+  });
+
+  it('payloadRepoName reads repository.name or the last part of the GitLab project path', () => {
+    expect(payloadRepoName('github', { repository: { name: 'app' } })).toBe('app');
+    expect(payloadRepoName('gitlab', { project: { path_with_namespace: 'a/b/app' } })).toBe('app');
+    expect(payloadRepoName('gitlab', { repository: { name: 'App' } })).toBeNull();
+  });
+
+  it('gitlabCiFailureOf names the pipeline and prefers its own URL', () => {
+    expect(
+      gitlabCiFailureOf({
+        object_kind: 'pipeline',
+        object_attributes: { status: 'failed', ref: 'dev', name: 'nightly', url: 'https://gl.example.com/p/1' },
+      }),
+    ).toEqual({ branch: 'dev', sha: '', context: 'nightly', url: 'https://gl.example.com/p/1', description: '' });
+    expect(gitlabCiFailureOf({ object_kind: 'build', object_attributes: { status: 'failed', ref: 'x' } })).toBeNull();
+  });
+});

@@ -340,4 +340,48 @@ describe('GitLabProvider (VM-16)', () => {
     await expect(gl.issueScopedToken()).rejects.toMatchObject({ code: 'unauthorized' });
     expect(await provider(scripted(ns).fetchFn, { token: null }).gitCredential()).toBeNull();
   });
+
+  it('ensureWebhook sets the token and exactly the asked trigger flags; same URL → update (VM-781)', async () => {
+    const hooks: { id: number; url: string }[] = [];
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/hooks`]: () => [200, hooks],
+      [`POST ${P}/hooks`]: () => [201, { id: 5 }],
+      [`PUT ${P}/hooks/5`]: () => [200, { id: 5 }],
+    });
+    const gl = provider(s.fetchFn);
+    const input = {
+      repo: 'app',
+      url: 'https://vm.example.com/api/v1/webhooks/gitlab/shop',
+      secret: 'tok',
+      events: ['issues_events', 'pipeline_events', 'not_a_flag'],
+    };
+    expect(await gl.ensureWebhook(input)).toEqual({ status: 'created', events: ['issues_events', 'pipeline_events'] });
+    expect(s.calls.at(-1)).toMatchObject({
+      method: 'POST',
+      body: {
+        url: input.url,
+        token: 'tok',
+        enable_ssl_verification: true,
+        issues_events: true,
+        pipeline_events: true,
+        push_events: false,
+        tag_push_events: false,
+        note_events: false,
+      },
+    });
+    hooks.push({ id: 5, url: input.url });
+    expect((await gl.ensureWebhook(input)).status).toBe('updated');
+    expect(s.calls.at(-1)).toMatchObject({ method: 'PUT', body: { token: 'tok' } });
+
+    const refused = scripted({
+      ...ns,
+      [`GET ${P}/hooks`]: () => [200, []],
+      [`POST ${P}/hooks`]: () => [422, { message: { url: ['is blocked'] } }],
+    });
+    await expect(provider(refused.fetchFn).ensureWebhook(input)).rejects.toMatchObject({
+      code: 'invalid',
+      message: expect.stringMatching(/GitLab refused the webhook/),
+    });
+  });
 });

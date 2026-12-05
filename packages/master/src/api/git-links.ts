@@ -8,7 +8,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { ProjectGit } from '../git/providers.js';
-import { ensureWebhookSecret, GITEA_WEBHOOK_EVENTS, type WebhookVault } from '../webhooks/gitea.js';
+import { ensureWebhookSecret, webhookKindOf, type WebhookVault } from '../webhooks/git.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -48,7 +48,8 @@ export function registerGitLinkRoutes(
       throw new HttpError(409, 'conflict', `the git provider ${git.name} cannot install webhooks`);
     }
     const base = (body.base_url ?? hooks.baseUrl).replace(/\/+$/, '');
-    const url = `${base}/api/v1/webhooks/gitea/${encodeURIComponent(p.slug)}`;
+    const { kind, events } = webhookKindOf(git.name);
+    const url = `${base}/api/v1/webhooks/${kind}/${encodeURIComponent(p.slug)}`;
     const secret = ensureWebhookSecret(hooks.vault, p.id);
     const out: {
       repo: string;
@@ -63,7 +64,7 @@ export function registerGitLinkRoutes(
         continue;
       }
       try {
-        const r = await git.ensureWebhook({ repo: remote, url, secret, events: GITEA_WEBHOOK_EVENTS });
+        const r = await git.ensureWebhook({ repo: remote, url, secret, events });
         out.push({ repo: repo.name, status: r.status, events: r.events, message: null });
       } catch (err) {
         out.push({

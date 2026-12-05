@@ -2942,19 +2942,28 @@ issue cancels a task still in backlog/ready/blocked (started work is kept); reop
 synced task that is done or cancelled closes its issue with a comment carrying the handoff (`git.issue_synced`
 `{action: task_created | issue_closed | issue_reopened | task_closed}`). Issues closed before the sync saw them are
 not imported.
-**Webhooks** (task VM-14): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs or updates
-one hook per provider repo of the project to `<base>/api/v1/webhooks/gitea/<slug>` (`base` = `VIBEM_GIT_BASE_URL`
-or `base_url`), events issues, issue_comment, pull_request, the review events, status and workflow_job (event names
-the server refuses are dropped), signed with a per-project secret generated into the vault (`VIBEM_WEBHOOK_<project
-id>`, not scoped to the project: runs never see it). The receiver is public and authenticates each delivery by its
-HMAC-SHA256 (`X-Gitea-Signature`, or `X-Hub-Signature-256: sha256=…`); bad or missing signature → 401, unknown
-project or no secret → 404, otherwise 202 at once. Issue/comment/PR/review events start a sync pass after 2 s
+**Webhooks** (tasks VM-14, VM-781): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
+or updates one hook per provider repo of the project to `<base>/api/v1/webhooks/<kind>/<slug>` (`kind` = `gitea`,
+`github` or `gitlab` after the project's provider; `base` = `VIBEM_GIT_BASE_URL` or `base_url`) with a per-project
+secret generated into the vault (`VIBEM_WEBHOOK_<project id>`, not scoped to the project: runs never see it). Events:
+Gitea issues, issue_comment, pull_request, the review events, status and workflow_job (event names the server refuses
+are dropped); GitHub issues, issue_comment, pull_request, pull_request_review, pull_request_review_comment, status and
+workflow_job (a `web` hook, JSON); GitLab the issue, confidential issue, note, confidential note, merge request and
+pipeline triggers (every other trigger off, pushes included). The receiver is public and authenticates each delivery:
+Gitea and GitHub by the body's HMAC-SHA256 (`X-Gitea-Signature`, or `X-Hub-Signature-256: sha256=…`), GitLab by
+`X-Gitlab-Token` equal to the secret (constant-time compare); bad or missing signature/token → 401, unknown project or
+no secret → 404, otherwise 202 at once. GitLab deliveries are classified by `object_kind` (`issue` → issues, `note` →
+issue_comment, `merge_request` → pull_request) and name the repo by the last part of `project.path_with_namespace`;
+Gitea and GitHub by `repository.name`. GitHub's `ping` (sent once on creation) and every other event are acknowledged
+and ignored. Issue/comment/PR/review events start a sync pass after 2 s
 (deliveries in that window share it). CI failures — `status` with state failure/error (Gitea sends no branch: the
 branch is the watched one whose head is the sha — open pull-request heads, `merge_to`, the default branch) or
-`workflow_job`/`workflow_run` completed with conclusion failure — on the head branch of an open pull request
+`workflow_job`/`workflow_run` completed with conclusion failure, or a GitLab `pipeline` with status failed on a
+branch (not a tag; check `pipeline` or the pipeline's name, the failed jobs not allowed to fail in the description) — on
+the head branch of an open pull request
 VibeMachine opened add a `## CI failed on pull request #n` note to its tasks; on `merge_to`/the default branch they file
 one open bug task per repo, branch and check (`CI failed: <check> on <branch> (<repo>)`, priority 1, label `ci`; a
-repeat adds a note); other branches are ignored. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+repeat adds a note; `source` `external:<kind>`); other branches are ignored. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
 Gitea delivers commit-status webhooks from 1.23 on; with 1.22 the hook carries the event but never fires it.
 
 ### 17.14 Project templates
@@ -3591,7 +3600,9 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     force push; private repos need a paid plan), GitLab protected branches (Maintainers push/merge, no force push).
     PR mode and issue sync (§17.13) poll them like Gitea; GitHub inline review comments are folded into their review
     (their own id sequence), GitLab "approved"/"requested changes" system notes are review verdicts. Webhooks
-    (`push_events`) stay Gitea-only for now.
+    (§17.13, task VM-781) make sync immediate: GitHub hooks are signed (`X-Hub-Signature-256`; the token must manage
+    repo hooks — classic `admin:repo_hook`, fine-grained Webhooks), GitLab hooks carry the secret as `X-Gitlab-Token`
+    (Maintainer access); `push_events` is true for both.
   - **Several at once** (decision 59, task 411): the `git_providers` table lists `none`, `builtin` (with a data dir),
     the env-configured Gitea and plugin providers (seeded at start, `env`) plus Gitea instances the owner adds
     (owner-only API, `GET /git/providers`). One is the **default for new projects** (`VIBEM_GIT_PROVIDER` on a fresh

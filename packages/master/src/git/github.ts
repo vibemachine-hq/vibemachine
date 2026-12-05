@@ -25,6 +25,7 @@ import {
   type CreateRepoInput,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
+  type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
   type MergeBranchInput,
@@ -57,7 +58,8 @@ export const GITHUB_DEGRADED = [
   'No per-run tokens (GitHub mints no repo-scoped tokens from a personal token): nodes clone and push with this ' +
     "token; runs fetch through the master's read-only git proxy.",
   'Branch protection uses repository rulesets: private repos need GitHub Pro, Team or Enterprise.',
-  'No webhooks yet: pull requests and issues are polled every git.poll_minutes.',
+  'Webhooks need a token that may manage repo hooks (classic: admin:repo_hook; fine-grained: Webhooks read/write); ' +
+    'without them pull requests and issues are polled every git.poll_minutes.',
 ];
 
 const RULESET_NAME = 'VibeMachine protected branches';
@@ -570,6 +572,28 @@ export class GitHubProvider implements GitProvider {
     const repo = await this.repoPath(name);
     if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
     if (opts.close) await this.request('PATCH', `${repo}/issues/${number}`, { body: { state: 'closed' } });
+  }
+
+  /**
+   * The repo's webhook to the master (task VM-781): one `web` hook per URL, JSON, signed with the secret
+   * (`X-Hub-Signature-256`); an existing hook with the same URL is updated (events, secret, active).
+   */
+  async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
+    const repo = await this.repoPath(input.repo);
+    const hooks = await this.pages<{ id: number; config?: { url?: string } }>(`${repo}/hooks`);
+    const existing = hooks.find((h) => h.config?.url === input.url);
+    const body = {
+      ...(existing ? {} : { name: 'web' }),
+      active: true,
+      events: input.events,
+      config: { url: input.url, content_type: 'json', secret: input.secret, insecure_ssl: '0' },
+    };
+    const r = existing
+      ? await this.request('PATCH', `${repo}/hooks/${existing.id}`, { body, allow: [422] })
+      : await this.request('POST', `${repo}/hooks`, { body, allow: [422] });
+    if (r.status >= 300)
+      throw new GitProviderError('invalid', `GitHub refused the webhook${serverMessage(r.body)}`, 422);
+    return { status: existing ? 'updated' : 'created', events: [...input.events] };
   }
 
   async branchHead(name: string, branch: string): Promise<string | null> {
