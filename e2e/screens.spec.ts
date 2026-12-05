@@ -7289,7 +7289,10 @@ test('activity: config rows link to History with "undo"; job, node, milestone an
   });
   await page.goto(`${base()}/activity`);
   await settle(page);
-  const row = (text: string) => page.getByRole('listitem').filter({ hasText: text });
+  // Tests that ran earlier on this worker's master leave real rows with the same text (project settings saves, the
+  // timezone change in History): the injected rows lead the first page, the seeded global one is the newest of its
+  // kind or links the same, so the first match is the one under test (VM-736: strict mode found 3).
+  const row = (text: string) => page.getByRole('listitem').filter({ hasText: text }).first();
   const global = row('global config changed: schedule.timezone');
   await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/history');
   await expect(row('config of Shop changed').getByRole('link', { name: 'undo →' })).toHaveAttribute(
