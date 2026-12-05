@@ -10481,18 +10481,25 @@ test('board: long columns never overlap cards; only the columns scroll', async (
   await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
     r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
   );
-  // The seeded node gets no heartbeats: once it is unreachable the project header adds a "node … unreachable" line,
-  // and on a phone the board then falls below its minimum height and the page scrolls 17 px (VM-743). The node list
-  // is kept fresh, as the other node tests do.
+  // The node of the shop's live run is unreachable (VM-753): the project header gains a "node … unreachable" line
+  // once the node list arrives, after the board measured its height; the board re-measures, the page still does not
+  // scroll (it scrolled 17 px on a phone). Stubbed rather than waited for, so the case is always covered.
   await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const res = await r.fetch();
     const body = (await res.json()) as { items: Record<string, unknown>[] };
-    await r.fulfill({ response: res, json: { ...body, items: body.items.map(freshNode) } });
+    const stale = (n: Record<string, unknown>) => {
+      const hb = n.last_heartbeat as Record<string, unknown> | null | undefined;
+      const at = new Date(Date.now() - 600_000).toISOString();
+      return { ...n, status: 'unreachable', last_heartbeat: hb ? { ...hb, at } : hb };
+    };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map(stale) } });
   });
   await page.goto(`${base()}/projects/shop/board`);
   const todo = page.locator('section[data-column="todo"]');
   await expect(todo.getByText('VM-100', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('project-node-down')).toBeVisible();
+  await quiet(page);
   const overlaps = () =>
     todo.evaluate((col) => {
       const boxes = [...col.querySelectorAll('article')].map((a) => a.getBoundingClientRect());
