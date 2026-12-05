@@ -12,7 +12,7 @@ beforeAll(async () => {
     ['shop', 'Shop'],
     ['blog', 'Blog'],
     ['docs', 'Docs'],
-  ])
+  ] as const)
     m.db.repos.projects.create({ slug, name });
 });
 afterAll(async () => {
