@@ -3039,6 +3039,24 @@ Per project, optional two-way sync between the DB and `.vibemachine/project.yaml
 overrides, prompt-builder options/free text, MCP/skills selection, automations, environments, milestones optional).
 DB remains the source of truth; changes from git are applied as a new version (history + audit) after validation;
 DB changes are committed by the master to the workspace repo; conflicts → inbox item. Secrets never synced.
+Implementation (task VM-24): opt-in per project with `config_sync.enabled` (`config_sync.milestones` adds the
+milestones; `config_sync` itself is never in the file). The file lives on the workspace repo's `merge_to` branch of the
+project's git provider (read with the provider's `readFile`, written with `commitFiles` as the master's identity) and
+holds `version: 1`, `config` (the project's config overrides — prompt-builder options, MCP/skills selection and every
+other project setting), `automations` (by name: `enabled`, `when`, `then`, `max_per_hour`; a webhook `secret` is a
+secret name), `environments` (by name: `url`, `gate`, `deploy`, `health`, `vars`, `runs_may_deploy`) and, with
+milestones on, `milestones` (by key: `title`, `acceptance`, `order`; removing one from the file does not delete it, the
+next commit writes it back). The master keeps the last document both sides agreed on (`config_sync.base`, canonical
+JSON) and syncs every `git.poll_minutes`, a few seconds after a DB edit of these entities, after a run's merge and on
+`POST /projects/:id/config-sync`: only the file changed → validated (YAML, document schema, config validation) and
+applied in one transaction as new versions (config patch, entity changes; history and events with actor
+`config-sync`, plus `config.synced`), then the normalised document is committed back if it differs; only the DB changed
+→ committed; both changed → a `decision` inbox item (keep VibeMachine's / apply the file / leave it). Runs commit to the
+workspace repo, so a file edit carries a project controller's rights: changes to automations, environments or owner-only
+settings wait for an inbox item the **owner** answers (a controller's answer applies nothing owner-only). An invalid file
+raises an item and blocks both directions until it is fixed or overwritten. Secrets: a secret setting in the file must
+be a secret name (a value is refused), other fields use `{{secret:NAME}}`; a rendered file in which the vault's redactor
+finds a registered secret value is never committed (status `error`).
 
 ### 17.26 Run network policy
 Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs (package registries, git provider,

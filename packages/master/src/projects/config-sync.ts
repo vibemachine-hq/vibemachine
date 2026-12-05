@@ -158,7 +158,10 @@ export function parseProjectYaml(text: string, milestones: boolean): ParsedYaml 
   try {
     raw = YAML.parse(text);
   } catch (err) {
-    return { ok: false, errors: [`not valid YAML: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`] };
+    return {
+      ok: false,
+      errors: [`not valid YAML: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`],
+    };
   }
   if (raw === null || raw === undefined) return { ok: false, errors: ['the file is empty'] };
   const parsed = ProjectYaml.safeParse(raw);
@@ -174,7 +177,9 @@ export function parseProjectYaml(text: string, milestones: boolean): ParsedYaml 
   if (!config.ok) errors.push(...config.errors.slice(0, 20).map((e) => `config.${e.path}: ${e.message}`));
   if (Object.hasOwn(doc.config, 'config_sync')) errors.push('config.config_sync: set in VibeMachine only, not synced');
   for (const path of secretSettingPaths(doc.config)) {
-    const value = path.split('.').reduce<unknown>((n, k) => (n as Record<string, unknown> | undefined)?.[k], doc.config);
+    const value = path
+      .split('.')
+      .reduce<unknown>((n, k) => (n as Record<string, unknown> | undefined)?.[k], doc.config);
     if (value !== null && typeof value !== 'string') {
       errors.push(`config.${path}: secret values are never synced — give the secret's name`);
     }
@@ -569,7 +574,8 @@ export class ConfigSync {
     }
     if (expectedSha) {
       const now = await target.git.readFile!({ repo: target.repo, path: CONFIG_SYNC_PATH, branch: target.branch });
-      if (now && now.sha !== expectedSha) throw new SyncError('the file changed in git during the sync; retrying later');
+      if (now && now.sha !== expectedSha)
+        throw new SyncError('the file changed in git during the sync; retrying later');
     }
     const res = await target.git.commitFiles({
       repo: target.repo,
@@ -705,7 +711,12 @@ export class ConfigSync {
       if (!have) {
         this.deps.milestones.create(
           project,
-          { key: m.key, title: m.title, acceptance: m.acceptance, ...(m.order !== undefined ? { order: m.order } : {}) } as never,
+          {
+            key: m.key,
+            title: m.title,
+            acceptance: m.acceptance,
+            ...(m.order !== undefined ? { order: m.order } : {}),
+          } as never,
           actor,
         );
         continue;
@@ -749,7 +760,12 @@ export class ConfigSync {
         const file = await target.git.readFile!({ repo: target.repo, path: CONFIG_SYNC_PATH, branch: target.branch });
         const parsed = file ? parseProjectYaml(file.content, settings.milestones) : null;
         if (!file || !parsed?.ok) {
-          this.save(projectId, { item_id: null, item_git: null, status: 'error', error: 'the file is gone or invalid now' });
+          this.save(projectId, {
+            item_id: null,
+            item_git: null,
+            status: 'error',
+            error: 'the file is gone or invalid now',
+          });
           return;
         }
         const state = this.save(projectId, { item_id: null, item_git: null });

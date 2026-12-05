@@ -2745,3 +2745,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   git data: a repo the source's provider hosted is provisioned empty on the target (`--remote repo=url` links one the
   owner pushed instead) — repo history can be large and is moved with git itself. Live state (in-progress and waiting
   tasks, inbox, events, deployments, usage, sessions) stays on the source, and the imported project arrives paused.
+- 2026-12-05 (task VM-24): **config as code: git edits carry a controller's rights; owner-only parts need the owner's
+  answer.** Runs commit to the workspace repo and their branches are merged automatically, so whoever can steer a run
+  could otherwise edit `.vibemachine/project.yaml` to add a script automation, change a deploy action or lift a
+  security setting — all owner-only through the API. A file edit is therefore applied with a project controller's
+  rights; one that touches automations, environments or owner-only settings raises an inbox item and is applied only
+  when the owner answers it. Conflicts are three-way against the last document both sides agreed on (stored per
+  project), so formatting-only edits change nothing and a sync never loops. The sync needs a provider that can read a
+  file: `GitProvider.readFile` was added (Gitea contents API, built-in `git cat-file`); projects whose workspace repo is
+  an external remote do not sync (status `error`). Milestones removed from the file are not deleted (deleting
+  milestones re-files tasks; the next commit restores them in the file).

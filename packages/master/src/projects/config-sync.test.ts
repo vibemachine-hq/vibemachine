@@ -1,14 +1,9 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the YAML documents are edited loosely in assertions */
 // Config as code (SPEC §17.25, task VM-24): a project with config_sync on keeps `.vibemachine/project.yaml` in its
 // workspace repo in step with the DB — an edit pushed to the file is applied as a new version with an audit event,
 // a change made through the API is committed to the repo, edits on both sides open an inbox conflict item, and
 // owner-only parts, invalid files and secret values never get through on their own.
-import {
-  CONFIG_SYNC_PATH,
-  type ConfigSyncStatus,
-  type InboxItem,
-  type Project,
-  type ProjectYaml,
-} from '@vibem/shared';
+import { CONFIG_SYNC_PATH, type ConfigSyncStatus, type InboxItem, type Project, type ProjectYaml } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -83,7 +78,10 @@ beforeEach(async () => {
   project = created.body;
   controller = tokens.create({ scope: `controller:${project.id}` }).secret;
   const ws = db.repos.repos.list(project.id).find((r) => r.role === 'workspace')!;
-  repo = ws.remote.split('/').at(-1)!.replace(/\.git$/, '');
+  repo = ws.remote
+    .split('/')
+    .at(-1)!
+    .replace(/\.git$/, '');
   expect(
     (
       await call('POST', '/projects/shop/environments', {
@@ -134,7 +132,11 @@ describe('config as code', () => {
     expect(doc.version).toBe(1);
     expect(doc.config).toEqual({ prompt_builder: { dev: { targeted_tests: false } } });
     expect(doc.automations).toEqual([
-      expect.objectContaining({ name: 'follow up', enabled: true, then: expect.objectContaining({ kind: 'create_task' }) }),
+      expect.objectContaining({
+        name: 'follow up',
+        enabled: true,
+        then: expect.objectContaining({ kind: 'create_task' }),
+      }),
     ]);
     expect(doc.environments).toEqual([expect.objectContaining({ name: 'dev', url: 'https://dev.shop.example' })]);
     expect(doc.milestones).toBeUndefined();
@@ -174,9 +176,9 @@ describe('config as code', () => {
 
   it('commits a change made in VibeMachine to the repo', async () => {
     await enable();
-    expect(
-      (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 4 } } })).status,
-    ).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 4 } } })).status).toBe(
+      200,
+    );
     const res = await sync();
     expect(res.body).toMatchObject({ status: 'ok', action: 'committed' });
     expect((fileDoc().config as any).prompt_builder.dev).toEqual({ targeted_tests: false, max_tasks: 4 });
@@ -192,9 +194,9 @@ describe('config as code', () => {
     push((doc) => {
       (doc.config as any).prompt_builder.dev.max_tasks = 2;
     });
-    expect(
-      (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } })).status,
-    ).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } })).status).toBe(
+      200,
+    );
     const res = await sync();
     expect(res.body).toMatchObject({ status: 'conflict', action: 'waiting' });
     const items = openItems();
@@ -288,17 +290,15 @@ describe('config as code', () => {
     expect(file()).toBe('config: [unclosed\n');
     expect(openItems()).toHaveLength(1);
     // A secret value at a secret setting is refused.
-    git.files
-      .get(repo)!
-      .set(
-        CONFIG_SYNC_PATH,
-        renderProjectYaml({
-          version: 1,
-          config: { registry: { secret: { value: SECRET_VALUE } } },
-          automations: [],
-          environments: [],
-        }),
-      );
+    git.files.get(repo)!.set(
+      CONFIG_SYNC_PATH,
+      renderProjectYaml({
+        version: 1,
+        config: { registry: { secret: { value: SECRET_VALUE } } },
+        automations: [],
+        environments: [],
+      }),
+    );
     const secret = await sync();
     expect(secret.body.status).toBe('invalid');
     expect(secret.body.error).toMatch(/secret values are never synced/);
