@@ -292,7 +292,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
   with the master's clock, `at`) without bumping the node's concurrency `version`, and are published as the
   ephemeral `node.heartbeat` event. A sweep every 10 s marks `ready`/`draining` nodes `unreachable` (no heartbeat
-  for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. The node reconnects with
+  for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. Like heartbeats, the state
+  changes the master makes on its own keep `version` (task VM-729): the sweep, coming back, the hello's arch and
+  version, the protocol cordon and its lift, update cordons and their lift and a drain that ends — an owner's open
+  edit (`If-Match`) does not turn stale; owner actions (cordon, drain, uncordon, `PATCH`) bump it. The node reconnects with
   exponential backoff (1 s doubling to 30 s, ±20 % jitter), reset only by a connection that stayed up 30 s (VM-630: a
   master that closes the channel right after the welcome is not hammered every second; the node logs the streak once).
   A node message the master fails on closes the channel (4400 "internal error") and raises one `health` item per node

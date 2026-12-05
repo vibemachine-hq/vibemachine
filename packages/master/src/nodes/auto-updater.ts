@@ -163,7 +163,7 @@ export class NodeAutoUpdater {
       );
       return;
     }
-    this.deps.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'auto_update' });
+    this.deps.repos.nodes.setState(node.id, { status: 'cordoned', cordon_reason: 'auto_update' });
     this.publish('node.auto_update.started', node, `node ${node.name} auto-updates to ${label(p)} (${state.channel})`, {
       channel: state.channel,
       from: state.current,
@@ -189,7 +189,7 @@ export class NodeAutoUpdater {
   private uncordon(node: Node): void {
     const current = this.deps.repos.nodes.get(node.id);
     if (current?.status === 'cordoned' && current.cordon_reason === 'auto_update') {
-      this.deps.repos.nodes.update(node.id, { status: 'ready' });
+      this.deps.repos.nodes.setState(node.id, { status: 'ready' });
     }
   }
 

@@ -45,6 +45,8 @@ export interface NodeInput {
 
 /** Devices are managed through `DeviceRepository`; `effective_resources` is computed. */
 export type NodeUpdate = Partial<Omit<Node, 'id' | 'devices' | 'effective_resources' | 'effective_settings'>>;
+/** The fields the master changes on its own (task VM-729): see `setState`. */
+export type NodeStatePatch = Pick<NodeUpdate, 'status' | 'cordon_reason' | 'arch' | 'vibem_version'>;
 
 export interface DeviceInput {
   node_id: string;
@@ -81,6 +83,24 @@ export function nodeRepository({ db, newId }: RepoContext) {
   const withDevices = (row: NodeRow): Node =>
     toNode(row, db.select().from(devices).where(eq(devices.node_id, row.id)).orderBy(asc(devices.id)).all());
 
+  const write = (id: string, patch: NodeUpdate, bumpVersion: boolean): Node | undefined => {
+    const values = defined(
+      patch.status && patch.status !== 'cordoned' && patch.cordon_reason === undefined
+        ? { ...patch, cordon_reason: null }
+        : patch,
+    );
+    if (!hasKeys(values)) {
+      const row = db.select().from(nodes).where(eq(nodes.id, id)).get();
+      return row && withDevices(row);
+    }
+    const row = db
+      .update(nodes)
+      .set(bumpVersion ? { ...values, ...bump() } : values)
+      .where(eq(nodes.id, id))
+      .returning()
+      .get();
+    return row && withDevices(row);
+  };
   return {
     create(input: NodeInput): Node {
       const row = db
@@ -126,19 +146,16 @@ export function nodeRepository({ db, newId }: RepoContext) {
 
     /** A status other than `cordoned` clears `cordon_reason` (task VM-450). */
     update(id: string, patch: NodeUpdate): Node | undefined {
-      const values = defined(
-        patch.status && patch.status !== 'cordoned' && patch.cordon_reason === undefined
-          ? { ...patch, cordon_reason: null }
-          : patch,
-      );
-      if (!hasKeys(values)) return this.get(id);
-      const row = db
-        .update(nodes)
-        .set({ ...values, ...bump() })
-        .where(eq(nodes.id, id))
-        .returning()
-        .get();
-      return row && withDevices(row);
+      return write(id, patch, true);
+    },
+
+    /**
+     * A state change the master makes on its own (task VM-729): status and cordon reason (sweep, back online, protocol
+     * and update cordons, drain end) and the arch/version a node reports on hello. Like heartbeats, these are not
+     * edits: `version` stays, so an owner's open edit (`If-Match`) does not turn stale. Owner actions use `update`.
+     */
+    setState(id: string, patch: NodeStatePatch): Node | undefined {
+      return write(id, patch, false);
     },
 
     /**
