@@ -2402,10 +2402,18 @@ export class RunExecutor {
           this.opts.log?.(`run ${run.id}: ${exit.reason}`);
           return;
         }
-        ws = await this.opts.workspace.afterClone(prepInput, ws, {
-          repos: tracker.repos,
-          warnings: tracker.warnings,
-        });
+        if (!tracker.started) {
+          // A run image older than the clone step (VM-951) ran `true` without cloning: the node prepares the repos.
+          this.opts.log?.(
+            `run ${run.id}: the run image ${resolvedBase ?? run.image ?? this.opts.image} has no clone step; the node prepares the repos`,
+          );
+          ws = await this.opts.workspace.prepare({ ...prepInput, clone: false });
+        } else {
+          ws = await this.opts.workspace.afterClone(prepInput, ws, {
+            repos: tracker.repos,
+            warnings: tracker.warnings,
+          });
+        }
       }
       done(ws.warnings?.length ? 'warn' : 'ok', {
         detail: ws.repos.map((r) => `${r.name}${r.branch ? ` → ${r.branch}` : ' (read-only)'}`).join(', '),
