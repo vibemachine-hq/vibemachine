@@ -1,0 +1,100 @@
+{
+ "ops": [
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "task": {
+    "title": "vibem:file-bug skill and a 'Finding and filing VibeMachine bugs' section in the global controller harness (VM-802)",
+    "type": "feature",
+    "priority": 2,
+    "labels": [
+     "controller"
+    ],
+    "description": "Proposal: docs/proposals/VM-802-global-controller-bugs.md (VM-802, research run 01M94X575XEHP2XDGPEN43E414). Gap G7/G12. The owner uses the global controller to investigate VibeMachine problems and file precise bugs, and it repeats the same workflow by hand every time: reproduce, collect evidence (run/job ids, log lines, diag inspect, node exec), dedup, file in vibe-machine with symptom, repro, evidence, likely cause and acceptance, then a short owner summary (run 01M94SP0BYQGRH9ZEA91A9KN2D; troubleshoot-runs covers runs only, packages/master/src/skills/builtin.ts:302). The global controller harness (packages/master/src/runs/global-controller.ts) has no such section. Its 'The owner's' list also names 'join and provision tokens', although since VM-437 the global controller creates them by its standing scope and the value goes to the owner's inbox (DECISIONS 2026-12-02).\n\nBuild: (1) a built-in skill `file-bug` (draft text in the proposal §4.1) for the global controller and project controllers (GLOBAL_CONTROLLER_SKILLS and the controller skill set); (2) a short harness section 'Finding and filing VibeMachine bugs' that names the skill, source reading through VM-804 (`vibem repo clone -p vibe-machine`, read-only), the duplicate search (VM-802 dedup task), `-d @file` for long bodies and `vibem task attach -p <project>` for cross-project files; (3) the tokens line corrected (yours to create, the value goes to the owner's inbox). Update the prompt snapshots and the skills token budget.",
+    "acceptance": [
+     "A built-in file-bug skill (reproduce, evidence, dedup, file, summarise) is listed for the global controller and project controllers (test)",
+     "The global controller harness has a 'Finding and filing VibeMachine bugs' section naming the skill, read-only source access (VM-804), duplicate search, -d @file and task attach -p; snapshots updated",
+     "The harness says join/provision tokens are the global controller's to create with the value going to the owner's inbox (VM-437), matching the API"
+    ],
+    "status": "backlog"
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "task": {
+    "title": "Duplicate search for a draft bug: search open tasks only, any-words ranking (vibem search --open --any / vibem task similar) (VM-802)",
+    "type": "feature",
+    "priority": 2,
+    "labels": [
+     "controller",
+     "cli"
+    ],
+    "description": "Proposal: docs/proposals/VM-802-global-controller-bugs.md (VM-802, research run 01M94X575XEHP2XDGPEN43E414). Gap G5. Before filing, a controller checks for duplicates. GET /search ANDs every word (packages/shared/src/schemas/search.ts:12: 'all must occur') and has no status filter, so a whole draft title rarely matches and done tasks crowd the hits. task ls -q only searches one page unless --all (VM-854 fixes paging and multi-status). Evidence: global controller run 01M94SP0BYQGRH9ZEA91A9KN2D grepped paged task ls output for duplicates and missed tasks (VM-854 description).\n\nBuild: GET /search gains `status` (comma list) and `open=true` (every task status except done/cancelled; inbox open), and `match=any` (OR of the words, bm25-ranked, minimum should-match of about half the words). CLI `vibem search <text> --open [--any]` and `vibem task similar \"<draft title>\" [-d @draft.md]` (top 10 open tasks of the project with key, status, title and score), MCP twin. The file-bug skill uses it.",
+    "acceptance": [
+     "GET /search accepts status, open=true and match=any; any-words results are ranked and include tasks that share most words with the query (tests)",
+     "vibem task similar prints the top open tasks for a draft title/description; done and cancelled tasks are excluded unless asked (tests)",
+     "MCP has the same search options"
+    ],
+    "status": "backlog"
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "task": {
+    "title": "Master observability for controllers: vibem system history, master process stats and the master's own log (VM-802)",
+    "type": "feature",
+    "priority": 2,
+    "labels": [
+     "controller",
+     "cli"
+    ],
+    "description": "Proposal: docs/proposals/VM-802-global-controller-bugs.md (VM-802, research run 01M94X575XEHP2XDGPEN43E414). Gap G6/G8. GET /system/history (VM-723: master RSS, heap, working set, file cache) has no CLI command or MCP tool, so controllers read master memory with `vibem node exec master -- ps/proc` loops (global controller run 01M8Z2E33CZ3728HTRN47JB9QP: four sampling loops over /proc VmRSS and cgroup files). The master's own log (pino) has no endpoint at all: GET /nodes/:id/logs is the node agent's log. Event-loop delay and active handles of the master are not sampled anywhere.\n\nBuild: `vibem system history [--by 1m|15m] [--since]` and an MCP tool over GET /system/history; sample the master's event-loop delay (p50/p99) and active handle count into the same history; GET /system/logs (O, CG; last N lines of the master's own log from an in-memory ring, redacted, `follow=true` like node logs) with `vibem system logs [-n] [-f]`. Link VM-684 and VM-723 instead of duplicating their memory work.",
+    "acceptance": [
+     "vibem system history and an MCP tool print the master history; event-loop delay and handle count are sampled into it (tests)",
+     "GET /system/logs returns the master's recent log lines redacted (owner and global controller only; others 403) and can follow (tests)",
+     "vibem system logs prints and follows them"
+    ],
+    "status": "backlog"
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "task": {
+    "title": "Chats of the global controller's project act with a run token: no global reads (node image ls 403) (VM-802)",
+    "type": "bug",
+    "priority": 3,
+    "labels": [
+     "controller",
+     "rights"
+    ],
+    "description": "Proposal: docs/proposals/VM-802-global-controller-bugs.md (VM-802, research run 01M94X575XEHP2XDGPEN43E414). Gap G10. The dispatcher gives `controller:global` only to the internal project's controller session; every chat of that project (`vibem chat new -p global-controller`, the node provisioning agent) gets `run:<id>` confined to the internal project (packages/master/src/runs/dispatch.ts sessionEnv, ~line 784). Evidence: provisioning chat 01M8SECQ3S43GQMJ9B9B0KWFJ0 `vibem node image ls` -> 'forbidden: this endpoint is not available to run tokens'; such a chat cannot read other projects' tasks either, so 'ask the global controller in a chat' (VM-802 scope 1) does not reach a session with global rights.\n\nDecide and implement per the VM-803 matrix / VM-864 roles: either chats of the internal project get a read-only global grant (projects, tasks, nodes, images, runs of every project; no writes beyond the chat's own work) or the UI/CLI says that such a chat has run rights only. Provisioning chats keep their least-privilege session rules.",
+    "acceptance": [
+     "The rights of chats in the global controller's project are decided (VM-864 role) and enforced; a test covers node and cross-project reads for such a chat",
+     "The chat start (UI/CLI) shows which rights the chat has"
+    ],
+    "status": "backlog"
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "task": {
+    "title": "Global controller: vibem artifact add --task <other project's KEY> fails ('task not found in the run's project') (VM-802)",
+    "type": "bug",
+    "priority": 3,
+    "labels": [
+     "controller",
+     "cli"
+    ],
+    "description": "Proposal: docs/proposals/VM-802-global-controller-bugs.md (VM-802, research run 01M94X575XEHP2XDGPEN43E414). Gap G11. Evidence: VM-855 (global controller, 2026-12-06): 'vibem artifact add --task VM-801 -p vibe-machine' from the global controller fails with 'task not found in the run's project'; 'vibem task attach -p' works. The artifact belongs to the global controller's run in the internal project and may link only tasks of that project (POST /runs/:id/artifacts). The global controller works on every project's tasks.\n\nFix: for controller:global, POST /runs/:id/artifacts may link tasks of any project (the artifact stays the run's, linked across projects) — or the CLI, when `--task` names a task of another project, uploads through POST /tasks/:id/attachments and says so. Either way the command works or names the working alternative.",
+    "acceptance": [
+     "From the global controller, vibem artifact add <file> --task <KEY of another project> -p <project> links the file to that task, or fails with a hint to vibem task attach (test)"
+    ],
+    "status": "backlog"
+   }
+  }
+ ]
+}
