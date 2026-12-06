@@ -2331,7 +2331,11 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   caller's own project (the global controller: the target project). A layer's explicit `allow` opens the route even
   where its scope did not list the caller (the owner may grant anyone anything, up to `{"*": "allow"}`), an explicit
   `deny` refuses it with 403 `details.reason: permission_denied` (capability, role, value, source layer, key), and
-  `ask` refuses it the same way until approval cards exist (VM-899). The shipped default keeps the existing check, and
+  `ask` asks the owner (VM-899). The call answers 409 `confirmation_required` and raises an owner-only approval card
+  (gate `confirm`, title `Allow once: …`) naming the caller, role, capability, layer and the exact call. After
+  approval the caller repeats exactly that call with `X-Vibem-Confirm` (CLI `--confirm`, MCP `confirm`) and it runs
+  once, within 24 h. A reject answers 403 `confirmation_rejected`. A capability that a service resolves asks the same
+  way: the guard runs the approved repeat in a request context that the service checks. The shipped default keeps the existing check, and
   a unit test proves that default ⇔ route scope for every mapped route and role; the VM-803 rights probe measures the
   same matrix before and after. The finer rules resolve their capability in the services: task actions
   (`tasks.start`, `tasks.review` for review/block, `tasks.verify` for verify/done/reject, `tasks.set_status` for
@@ -2344,7 +2348,7 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
   standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted. Still to
-  come: `ask` approval cards (VM-899), danger warnings, audit, expiry and the per-run snapshot (VM-900), the Settings
+  come: danger warnings, audit, expiry and the per-run snapshot (VM-900), the Settings
   matrix (VM-901) and the generated rights summary in prompts (VM-902).
 
 ## 13. MCP and skills

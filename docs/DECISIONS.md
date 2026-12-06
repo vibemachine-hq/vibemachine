@@ -2954,6 +2954,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   automations, schedules, skills, tools, project management, system). An explicit deny beats `controllers.allow_all`,
   the standing rights and the security switch, because the owner's most specific statement wins. Confirmations of
   destructive calls, the other run-locked task fields and `permissions.*` stay outside any grant.
+- **2026-12-06 — Permissions 'ask' is the confirmation flow, not a deferred replay (task VM-899, part of
+  VM-864).** The task text suggested answering 202 and having the master carry the call out once the owner approves.
+  A replay by the master would act with a run token that may have expired by then, and the caller would never see the
+  result or the error. Instead `ask` reuses the destructive-call confirmation (task 147): 409 `confirmation_required`,
+  an owner-only `confirm` approval card, then the exact repeat with `X-Vibem-Confirm` runs once. Runs and controllers
+  already handle this flow (CLI `--confirm`, MCP `confirm`), and its fingerprint, one-use and 24 h expiry rules carry
+  over. Capabilities resolved inside services cannot be seen by the guard before the handler runs. So the guard lets
+  a header with a valid approval of exactly this call mark the request as approved (AsyncLocalStorage), and a
+  service's unapproved `ask` throws an error the guard turns into the card. `controllers.allow_approvals` does not
+  skip an `ask`: it opens destructive confirmations, and `ask` is the owner's explicit per-capability choice.
 - **2026-12-06 — CLI list flags, paging and the controllers' MCP default (task VM-854; follows the VM-801 decision).**
   Repeated single-value options used to keep the last value silently (`task ls --status ready --status backlog` listed
   backlog only). The list shorthands (`--status`, `--mode`, `--type`, `--urgency`, `--kind`, `--tag`) of task, run,
