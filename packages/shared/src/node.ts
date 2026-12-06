@@ -58,7 +58,13 @@ export {
   splitNodeLogLine,
 } from './schemas/node-log-rules.js';
 export { BROWSER_CDP_PORT, browserTarget } from './schemas/browser.js';
-export { PUSH_FILE_LIMIT_BYTES, PUSH_REFUSED, RUN_LOG_OUTPUT_MAX, isCoreDumpPath } from './schemas/run.js';
+export {
+  PUSH_FILE_LIMIT_BYTES,
+  PUSH_REFUSED,
+  RUN_GIT_STATUS_MAX_SHAS,
+  RUN_LOG_OUTPUT_MAX,
+  isCoreDumpPath,
+} from './schemas/run.js';
 export {
   FILES_DIFF_MAX_FILES,
   FILES_DOWNLOAD_MAX_BYTES,

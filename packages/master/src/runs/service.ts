@@ -27,7 +27,10 @@ import {
   type RunControlAction,
   type RunControlState,
   type RunPushResult,
+  type RunGitStatus,
+  type RunGitStatusRepo,
   RUN_PUSH_MIN_INTERVAL_S,
+  RUN_GIT_STATUS_MIN_INTERVAL_S,
   type RunListQuery,
   type RunMcpStamp,
   type RunResources,
@@ -70,6 +73,7 @@ import {
   runResources,
   type WantedResources,
 } from './resources.js';
+import { gitStatusFromNode, gitStatusFromRun, recordPushedTip, type PushedRuns } from './git-status.js';
 import { measuredMemory, memorySetBy, withMeasuredMemory } from './memory-stats.js';
 import { groupRuns, stampHash } from './stamps.js';
 import { settledByRuns } from './test-continuation.js';
@@ -140,6 +144,8 @@ export interface RunDispatcher {
   control?(run: Run, action: RunControlAction): Promise<RunControlState>;
   /** Push on demand on the run's node (task VM-154). */
   push?(run: Run): Promise<RunPushResult['repos']>;
+  /** The run branch's local commits on the run's node (task VM-944). */
+  gitStatus?(run: Run): Promise<RunGitStatusRepo[]>;
   /** A steer message into the running session (task 316). */
   steer?(run: Run, text: string, by: string, attachments?: NodeAttachment[]): Promise<void>;
 }
@@ -317,6 +323,11 @@ export class RunService {
 
   /** When each run last asked for a push on demand (task VM-154; in memory: a master restart forgets it). */
   private readonly lastPush = new Map<string, number>();
+  /** `GET /runs/:id/git` (task VM-944): the node is asked at most every RUN_GIT_STATUS_MIN_INTERVAL_S per run. */
+  private readonly gitStatusAsked = new Map<
+    string,
+    { at: number; answer: Promise<{ repos: RunGitStatusRepo[]; at: string }> }
+  >();
 
   constructor(private readonly opts: RunServiceOptions) {
     this.dispatcher = opts.dispatcher;
@@ -956,6 +967,18 @@ export class RunService {
       throw err;
     }
     const at = new Date(this.now()).toISOString();
+    this.forgetGitStatus(run.id);
+    // The remote has these tips now (task VM-944); the git proxy records node pushes over it too.
+    for (const r of repos) {
+      if ((r.status === 'pushed' || r.status === 'up_to_date') && r.sha) {
+        recordPushedTip(this.opts.repos.runs as unknown as PushedRuns, run.id, r.repo, {
+          branch: r.branch,
+          sha: r.sha,
+          at,
+          by: 'node',
+        });
+      }
+    }
     this.opts.events?.publish({
       type: 'run.pushed',
       actor,
@@ -968,6 +991,46 @@ export class RunService {
       data: { repos } as unknown as JsonObject,
     });
     return { run_id: run.id, at, repos };
+  }
+
+  /**
+   * A push of the run was recorded (task VM-944): the next `GET /runs/:id/git` asks the node again instead of serving
+   * the last answer, so the card shows commits made since together with the new pushed tip.
+   */
+  forgetGitStatus(runId: string): void {
+    this.gitStatusAsked.delete(runId);
+  }
+
+  /**
+   * `GET /runs/:id/git` (task VM-944): per writable repo the run branch, its local commits and the pushed tip. A
+   * running run's node reads them from the session (frozen briefly; asked at most every
+   * {@link RUN_GIT_STATUS_MIN_INTERVAL_S} s per run, concurrent callers share one request, the answer is reused); other
+   * runs answer from what they recorded (post-run git, pushed tips). A node that cannot answer (outdated, offline, a
+   * push in progress) yields the recorded state with `error`.
+   */
+  async gitStatus(run: Run): Promise<RunGitStatus> {
+    if (run.status !== 'running' || !run.node_id) return gitStatusFromRun(run);
+    const dispatcher = this.dispatcher;
+    if (!dispatcher?.gitStatus) return gitStatusFromRun(run, 'this master cannot reach the run on its node');
+    const now = this.now();
+    const ttl = RUN_GIT_STATUS_MIN_INTERVAL_S * 1000;
+    for (const [id, asked] of this.gitStatusAsked) if (now - asked.at >= ttl) this.gitStatusAsked.delete(id);
+    let asked = this.gitStatusAsked.get(run.id);
+    if (!asked) {
+      const at = new Date(now).toISOString();
+      const answer = dispatcher.gitStatus(run).then((repos: RunGitStatusRepo[]) => ({ repos, at }));
+      answer.catch(() => undefined);
+      asked = { at: now, answer };
+      this.gitStatusAsked.set(run.id, asked);
+    }
+    try {
+      const { repos, at } = await asked.answer;
+      // Pushes recorded meanwhile count: the run is read again.
+      return gitStatusFromNode((this.opts.repos.runs.get(run.id) as Run | undefined) ?? run, repos, at);
+    } catch (err) {
+      const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+      return gitStatusFromRun(fresh, (err instanceof Error ? err.message : String(err)).slice(0, 2000));
+    }
   }
 
   /**

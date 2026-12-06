@@ -2,7 +2,7 @@
  * Runs of a project (task 66): list filters as URL params, the list query, and small run helpers shared by the runs
  * list and the run page (short label, duration, which actions a run allows).
  */
-import type { Run, RunMonitor } from '@vibem/shared';
+import type { Run, RunGitStatus, RunMonitor } from '@vibem/shared';
 
 /**
  * Failed-like statuses (VM-400): a run that failed or was lost with its node. Both are failures the owner has to
@@ -251,4 +251,45 @@ export function peakMemoryText(run: Pick<Run, 'status' | 'resources' | 'resource
   const peak = used?.peak_memory_mb ?? null;
   if (peak === null && limit === null) return null;
   return `peak ${peak === null ? '—' : memoryText(peak)}${limit === null ? '' : ` of ${memoryText(limit)}`}`;
+}
+
+/** One line of the run page's Branches card (task VM-944). */
+export interface BranchLine {
+  repo: string;
+  branch: string;
+  /** What the remote has, then the local commits: `3 local commits, not pushed yet`, `pushed abc1234`, … */
+  parts: { text: string; sha?: string; tone?: 'ok' | 'warn' | 'muted' }[];
+  error: string | null;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * The Branches card (task VM-944) from `GET /runs/:id/git`: per repo the run branch, then before the first push
+ * `3 local commits, not pushed yet · abc1234`, after it `pushed abc1234` and any newer local commits.
+ */
+export function branchLines(status: Pick<RunGitStatus, 'repos'>): BranchLine[] {
+  return status.repos.map((r) => {
+    const parts: BranchLine['parts'] = [];
+    const short = (sha: string) => sha.slice(0, 7);
+    if (!r.pushed) {
+      if (r.commits === 0) parts.push({ text: r.error ? 'local commits unknown' : 'no commits yet', tone: 'muted' });
+      else {
+        parts.push({ text: `${plural(r.commits, 'local commit')}, not pushed yet`, tone: 'warn' });
+        if (r.sha) parts.push({ text: short(r.sha), sha: r.sha });
+      }
+    } else {
+      parts.push({ text: `pushed ${short(r.pushed.sha)}`, sha: r.pushed.sha, tone: 'ok' });
+      if (r.unpushed === null) {
+        if (!r.error) {
+          parts.push({ text: 'local branch differs', tone: 'warn' });
+          if (r.sha) parts.push({ text: short(r.sha), sha: r.sha });
+        }
+      } else if (r.unpushed > 0) {
+        parts.push({ text: `${plural(r.unpushed, 'newer local commit')}`, tone: 'warn' });
+        if (r.sha) parts.push({ text: short(r.sha), sha: r.sha });
+      }
+    }
+    return { repo: r.repo, branch: r.branch, parts, error: r.error };
+  });
 }

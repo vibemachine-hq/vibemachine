@@ -4,7 +4,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Run, RunPushResult } from '@vibem/shared';
+import type { Run, RunGitStatus, RunPushResult } from '@vibem/shared';
+import { writeFileSync } from 'node:fs';
 import type { RunControl } from '@vibem/node';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TokenService } from '../src/auth/tokens.js';
@@ -119,6 +120,110 @@ describe('push on demand (VM-154)', () => {
       const late = await w.api<{ error: { details: { reason: string } } }>('POST', `/runs/${runId}/push`);
       expect(late.status).toBe(409);
       expect(late.body.error.details.reason).toBe('not_running');
+    },
+  );
+});
+
+describe('run branch status while it runs (VM-944)', () => {
+  it(
+    'GET /runs/:id/git: local commits before the first push; after an agent push and a push on demand the pushed sha and newer local commits',
+    { timeout: 90_000 },
+    async () => {
+      const calls: string[] = [];
+      out = await mkdtemp(join(tmpdir(), 'vibem-gitstatus-'));
+      world = await createWorld({ runControl: recordingControl(calls) });
+      const w = world;
+      const wait = (f: string) => `while [ ! -f ${out}/${f} ]; do sleep 0.1; done`;
+      w.queue = [
+        JSON.stringify({
+          turns: [
+            {
+              steps: [
+                { write: { path: 'a.txt', content: 'a\n' } },
+                { commit: 'feat: a' },
+                { write: { path: 'b.txt', content: 'b\n' } },
+                { commit: 'feat: b' },
+                { shell: `touch ${out}/ready1; ${wait('go1')}` },
+                // The agent's own push of the run branch through the master's git proxy (VM-806), then one more commit.
+                {
+                  shell:
+                    `git push origin "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD)" > ${out}/agent-push.txt 2>&1; ` +
+                    `echo $? > ${out}/agent-push.code`,
+                },
+                { write: { path: 'c.txt', content: 'c\n' } },
+                { commit: 'feat: c' },
+                { shell: `touch ${out}/ready2; ${wait('go2')}` },
+                { shell: `vibem run push --json > ${out}/push.json 2>&1; touch ${out}/ready3` },
+                { hang: true },
+              ],
+            },
+          ],
+        }),
+      ];
+      const res = await w.api<Run>('POST', '/projects/demo/runs', { mode: 'dev' });
+      expect(res.status).toBe(201);
+      const runId = res.body.id;
+      const branch = `vibem/run-${runId}`;
+      const status = async () => {
+        const r = await w.api<RunGitStatus>('GET', `/runs/${runId}/git`);
+        expect(r.status).toBe(200);
+        return r.body;
+      };
+
+      // Before the first push: the run branch with 2 local commits, nothing pushed; read frozen, then thawed.
+      await until(() => existsSync(join(out!, 'ready1')) || null, 60_000);
+      const before = await status();
+      expect(before).toMatchObject({ run_id: runId, source: 'node', error: null });
+      expect(before.repos).toEqual([
+        {
+          repo: 'workspace',
+          branch,
+          commits: 2,
+          sha: expect.stringMatching(/^[0-9a-f]{40}$/),
+          message: 'feat: b',
+          pushed: null,
+          unpushed: 2,
+          error: null,
+        },
+      ]);
+      expect(calls).toEqual([`pause ${runId}`, `resume ${runId}`]);
+      // The page polls: within the interval the master answers from its last read without freezing the run again.
+      expect((await status()).repos[0]!.sha).toBe(before.repos[0]!.sha);
+      expect(calls).toHaveLength(2);
+      expect(git(w.bare, 'branch', '--format=%(refname:short)')).not.toContain(branch);
+
+      writeFileSync(join(out, 'go1'), '');
+      await until(() => existsSync(join(out!, 'ready2')) || null, 60_000);
+      expect(readFileSync(join(out, 'agent-push.code'), 'utf8').trim()).toBe('0');
+      // Past the node's own coalescing window (the recorded push already dropped the master's last answer).
+      await new Promise((r) => setTimeout(r, 3_100));
+      const mid = await status();
+      // The agent's push went through the proxy: recorded as pushed by the agent; one newer local commit.
+      expect(git(w.bare, 'rev-parse', branch)).toBe(before.repos[0]!.sha);
+      expect(mid.repos[0]).toMatchObject({
+        commits: 3,
+        message: 'feat: c',
+        pushed: { branch, sha: before.repos[0]!.sha, by: 'agent' },
+        unpushed: 1,
+      });
+      const tipC = mid.repos[0]!.sha;
+
+      // Push on demand: recorded on the run (Run.pushed), the card shows the pushed sha and no newer local commits.
+      writeFileSync(join(out, 'go2'), '');
+      await until(() => existsSync(join(out!, 'ready3')) || null, 60_000);
+      const pushed = JSON.parse(readFileSync(join(out, 'push.json'), 'utf8')) as RunPushResult;
+      expect(pushed.repos[0]).toMatchObject({ status: 'pushed', sha: tipC });
+      const run = w.db.repos.runs.get(runId) as Run;
+      expect(run.pushed?.workspace).toMatchObject({ branch, sha: tipC, by: 'node' });
+      const after = await status();
+      expect(after.repos[0]).toMatchObject({ commits: 3, sha: tipC, pushed: { sha: tipC }, unpushed: 0 });
+
+      // Ended: answered from the run's post-run git without the node.
+      await w.api('POST', `/runs/${runId}/stop`, { kill: true });
+      await w.waitEnded(runId);
+      const ended = await status();
+      expect(ended.source).toBe('run');
+      expect(ended.repos[0]).toMatchObject({ branch, commits: 3, sha: tipC, pushed: { sha: tipC }, unpushed: 0 });
     },
   );
 });

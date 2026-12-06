@@ -346,6 +346,83 @@ export const RunPushResult = named(
 );
 export type RunPushResult = z.infer<typeof RunPushResult>;
 
+/**
+ * The run branch tip a repo's remote has (task VM-944): recorded when a push of the run's own branch went through the
+ * master's git proxy (`agent`: the session's own `git push`, VM-806; `node`: push on demand, post-run push, salvage)
+ * or the node answered a push on demand with `pushed`/`up_to_date`.
+ */
+export const RunPushedTip = named(
+  'RunPushedTip',
+  z.object({
+    branch: z.string(),
+    sha: z.string(),
+    at: Timestamp,
+    by: z.enum(['agent', 'node']),
+  }),
+);
+export type RunPushedTip = z.infer<typeof RunPushedTip>;
+
+/**
+ * One writable repo of a running run's session, read by its node (task VM-944, protocol 39 `run.git_status`): the run
+ * branch, its commits since the session base and the newest one. `shas` = the commit ids, newest first (at most
+ * {@link RUN_GIT_STATUS_MAX_SHAS}); `error` = the node could not read the repo (the other fields are then empty).
+ */
+export const RunGitStatusRepo = named(
+  'RunGitStatusRepo',
+  z.object({
+    repo: z.string(),
+    branch: z.string(),
+    commits: z.int().min(0),
+    sha: z.string().nullable(),
+    message: z.string().max(1000).nullable(),
+    shas: z.array(z.string()).max(500),
+    error: z.string().max(2000).nullable(),
+  }),
+);
+export type RunGitStatusRepo = z.infer<typeof RunGitStatusRepo>;
+/** Commit ids a node sends per repo in `run.git_status` (enough to place the pushed tip among them). */
+export const RUN_GIT_STATUS_MAX_SHAS = 500;
+
+/**
+ * `GET /runs/:id/git` (task VM-944): per writable repo the run branch, its local commits (count, newest sha) and the
+ * pushed state. `source`: `node` = read from the running session now (at most every
+ * {@link RUN_GIT_STATUS_MIN_INTERVAL_S} s per run; `at` says when), `run` = the run's recorded post-run git (ended runs),
+ * `none` = nothing known (queued, no node, an outdated or unreachable node: `error` says why).
+ */
+export const RunGitStatus = named(
+  'RunGitStatus',
+  z.object({
+    run_id: Ulid,
+    at: Timestamp.nullable(),
+    source: z.enum(['node', 'run', 'none']),
+    error: z.string().max(2000).nullable(),
+    repos: z
+      .array(
+        z.object({
+          repo: z.string(),
+          branch: z.string(),
+          /** Commits of the run on the branch since the session base. */
+          commits: z.int().min(0),
+          /** The newest local commit; null = none yet. */
+          sha: z.string().nullable(),
+          message: z.string().nullable(),
+          /** The tip the remote has, when a push was recorded (`Run.pushed`). */
+          pushed: RunPushedTip.nullable(),
+          /**
+           * Local commits newer than the pushed tip (all of them before the first push); null = unknown (the pushed tip
+           * is not among the branch's commits, e.g. the run rewrote its branch).
+           */
+          unpushed: z.int().min(0).nullable(),
+          error: z.string().max(2000).nullable(),
+        }),
+      )
+      .max(100),
+  }),
+);
+export type RunGitStatus = z.infer<typeof RunGitStatus>;
+/** The page polls `GET /runs/:id/git`: the node is asked at most this often per run, else the last answer is served. */
+export const RUN_GIT_STATUS_MIN_INTERVAL_S = 20;
+
 /** A message is text, attachments (task 537) or both. */
 function hasContent(b: { text: string; attachments?: readonly unknown[] | undefined }): boolean {
   return b.text.length > 0 || (b.attachments?.length ?? 0) > 0;
@@ -538,6 +615,11 @@ export const Run = named(
     control: RunControlState.nullable(),
     /** What the run used, from its node's `run.exit` (task VM-441); null while it runs and from older nodes. */
     resources_used: RunResourcesUsed.nullable(),
+    /**
+     * repo name → the run branch tip its remote has (task VM-944), recorded at each push through the master's git proxy
+     * and each push on demand; null/absent = no push recorded.
+     */
+    pushed: z.record(z.string(), RunPushedTip).nullable().optional(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );

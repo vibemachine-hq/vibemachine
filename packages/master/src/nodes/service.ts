@@ -80,6 +80,8 @@ import {
   TASK_ATTACHMENTS_PROTOCOL,
   WATCHDOG_PROTOCOL,
   RUN_PUSH_PROTOCOL,
+  RUN_GIT_STATUS_PROTOCOL,
+  RunGitStatusRepo,
   RunPushRepoResult,
   type NodeRunSalvagedMessage,
   type NodeWatchdogConfigMessage,
@@ -365,6 +367,8 @@ export const ATTACHMENTS_PROTOCOL = 22;
 export const RUN_CONTROL_TIMEOUT_MS = 150_000;
 /** Push on demand (task VM-154): the node's freeze + import and one bounded git push per repo. */
 export const RUN_PUSH_TIMEOUT_MS = 120_000;
+/** `run.git_status` (task VM-944): a freeze + import per writable repo, no network. */
+export const RUN_GIT_STATUS_TIMEOUT_MS = 60_000;
 /** A converge may bootstrap Nix and download large closures on a Pi. */
 export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 
@@ -1506,6 +1510,31 @@ export class NodeService {
       .max(100)
       .safeParse((res.result as { repos?: unknown } | undefined)?.repos);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid push result');
+    return parsed.data;
+  }
+
+  /**
+   * `run.git_status` on the run's node (protocol 39, task VM-944): the run branch's local commits per writable repo
+   * (the node freezes the run briefly to read its untrusted repos and caches the answer). Node errors become 409s; an
+   * older node 409 `node_outdated`.
+   */
+  async runGitStatus(nodeId: string, runId: string): Promise<RunGitStatusRepo[]> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      RUN_GIT_STATUS_PROTOCOL,
+      'the run branch status',
+      RUN_GIT_STATUS_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.git_status', request_id, run_id: runId }),
+    );
+    if (!res.ok) {
+      throw HttpError.conflict(res.error?.message ?? 'the node could not read the run branches', {
+        reason: res.error?.code === 'unsupported' ? 'node_unsupported' : (res.error?.code ?? 'failed'),
+      });
+    }
+    const parsed = RunGitStatusRepo.array()
+      .max(100)
+      .safeParse((res.result as { repos?: unknown } | undefined)?.repos);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid run branch status');
     return parsed.data;
   }
 

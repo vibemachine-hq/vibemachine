@@ -1543,6 +1543,23 @@ export const NodeRunPushMessage = z.object({
 });
 export type NodeRunPushMessage = z.infer<typeof NodeRunPushMessage>;
 
+/** First protocol with `run.git_status` (the run branch's local commits while it runs, task VM-944). */
+export const RUN_GIT_STATUS_PROTOCOL = 39;
+
+/**
+ * Master → node (protocol 39, task VM-944): the run's own branch of every writable code repo of its session — commits
+ * since the session base, the newest one. The session repos are untrusted (task 220): the node freezes the run
+ * container while it imports the branch into the node-owned staging repo (as for `run.push`), then thaws it; it
+ * answers from a cache when asked again within a few seconds. `command.result` (`result`: `{ repos:
+ * RunGitStatusRepo[] }`).
+ */
+export const NodeRunGitStatusMessage = z.object({
+  type: z.literal('run.git_status'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+});
+export type NodeRunGitStatusMessage = z.infer<typeof NodeRunGitStatusMessage>;
+
 /** Master → node (protocol 13, task 167): a read-only file browser request, answered by `command.result`. */
 export const NodeFilesMessage = z.object({
   type: z.literal('files'),
@@ -2041,6 +2058,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRunStopMessage,
   NodeRunControlMessage,
   NodeRunPushMessage,
+  NodeRunGitStatusMessage,
   NodeRunSteerMessage,
   NodeScriptRunMessage,
   NodeToolsListMessage,

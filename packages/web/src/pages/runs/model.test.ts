@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Run } from '@vibem/shared';
+import type { Run, RunGitStatus } from '@vibem/shared';
 import {
   activeTestSessions,
+  branchLines,
   canSteer,
   canStop,
   isFailedLike,
@@ -125,5 +126,54 @@ describe('run page status texts (VM-391, VM-392, VM-393)', () => {
     expect(canShorten(120, 107)).toBe(true); // lowers to the minutes run + 5
     expect(canShorten(180, 107)).toBe(true);
     expect(canShorten(null, 10)).toBe(true);
+  });
+});
+
+describe('branchLines (VM-944)', () => {
+  const SHA1 = 'a'.repeat(40);
+  const SHA2 = 'b'.repeat(40);
+  const SHA3 = 'c'.repeat(40);
+  const repo = (over: Partial<RunGitStatus['repos'][number]> = {}): RunGitStatus['repos'][number] => ({
+    repo: 'workspace',
+    branch: 'vibem/run-01',
+    commits: 0,
+    sha: null,
+    message: null,
+    pushed: null,
+    unpushed: 0,
+    error: null,
+    ...over,
+  });
+  const text = (r: RunGitStatus['repos'][number]) =>
+    branchLines({ repos: [r] })[0]!
+      .parts.map((p) => p.text)
+      .join(' · ');
+
+  it('before the first push: the local commits, not pushed yet, and the newest sha', () => {
+    expect(text(repo())).toBe('no commits yet');
+    expect(text(repo({ commits: 3, sha: SHA3, unpushed: 3 }))).toBe('3 local commits, not pushed yet · ccccccc');
+    expect(text(repo({ commits: 1, sha: SHA1, unpushed: 1 }))).toBe('1 local commit, not pushed yet · aaaaaaa');
+    const [line] = branchLines({ repos: [repo({ commits: 3, sha: SHA3, unpushed: 3 })] });
+    expect(line).toMatchObject({ repo: 'workspace', branch: 'vibem/run-01', error: null });
+    expect(line!.parts[1]).toEqual({ text: 'ccccccc', sha: SHA3 });
+  });
+
+  it('after a push: the pushed sha, then newer local commits', () => {
+    const pushed = { branch: 'vibem/run-01', sha: SHA1, at: '2026-12-06T10:00:00.000Z', by: 'agent' as const };
+    expect(text(repo({ commits: 1, sha: SHA1, pushed, unpushed: 0 }))).toBe('pushed aaaaaaa');
+    expect(text(repo({ commits: 3, sha: SHA3, pushed, unpushed: 2 }))).toBe(
+      'pushed aaaaaaa · 2 newer local commits · ccccccc',
+    );
+    expect(text(repo({ commits: 2, sha: SHA2, pushed, unpushed: null }))).toBe(
+      'pushed aaaaaaa · local branch differs · bbbbbbb',
+    );
+  });
+
+  it('a repo the node could not read keeps its error and the pushed sha', () => {
+    const pushed = { branch: 'vibem/run-01', sha: SHA1, at: '2026-12-06T10:00:00.000Z', by: 'node' as const };
+    const [line] = branchLines({ repos: [repo({ pushed, unpushed: null, error: 'session repo rejected' })] });
+    expect(line!.parts.map((p) => p.text)).toEqual(['pushed aaaaaaa']);
+    expect(line!.error).toBe('session repo rejected');
+    expect(text(repo({ error: 'x', unpushed: null }))).toBe('local commits unknown');
   });
 });

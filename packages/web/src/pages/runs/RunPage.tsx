@@ -6,7 +6,7 @@
  * for failed runs); tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
 import { useQuery } from '@tanstack/react-query';
-import type { MessageAttachment, PermissionsView, Project, Run, Task } from '@vibem/shared';
+import type { MessageAttachment, PermissionsView, Project, Run, RunGitStatus, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
@@ -20,6 +20,7 @@ import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
 import {
+  branchLines,
   canSteer,
   canStop,
   deadlineText,
@@ -540,8 +541,6 @@ export function noTaskText(mode: Run['mode']): string {
 /** Right column of the transcript tab (task 382): linked tasks and the run's branches per repo. */
 function RunSide({ run, project }: { run: Run; project: Project }) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
-  const branches = Object.entries(run.branches ?? {});
-  const commits = (repo: string) => run.commits.filter((c) => c.repo === repo).length;
   return (
     <aside className="flex min-w-0 flex-col gap-3 max-lg:hidden" aria-label="Run context">
       <Card>
@@ -558,25 +557,72 @@ function RunSide({ run, project }: { run: Run; project: Project }) {
           </ul>
         )}
       </Card>
-      <Card>
-        <CardHeader title="Branches" />
-        {branches.length === 0 ? (
-          <p className="px-4 py-3 text-[12px] text-tx3">No branch yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-1 px-4 py-2.5 text-[12px]">
-            {branches.map(([repo, branch]) => (
-              <li key={repo} className="flex min-w-0 items-baseline gap-1.5">
-                <span className="shrink-0 text-tx3">{repo}</span>
-                <span className="min-w-0 truncate font-mono text-tx2" title={branch}>
-                  {branch}
-                </span>
-                {commits(repo) ? <span className="shrink-0 font-mono text-green">{`+${commits(repo)}`}</span> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <RunBranches run={run} />
     </aside>
+  );
+}
+
+/**
+ * The Branches card (task VM-944): per writable repo the run branch, its local commits before the first push and the
+ * pushed sha with newer local commits after it. A running run's node is asked through `GET /runs/:id/git` (it freezes
+ * the run briefly, so the card polls slowly: the master answers from its last read within 20 s).
+ */
+function RunBranches({ run }: { run: Run }) {
+  const running = run.status === 'running';
+  const q = useQuery({
+    queryKey: ['run', run.id, 'git', run.status],
+    queryFn: () => api.ops.getRunGit({ params: { id: run.id } }) as Promise<RunGitStatus>,
+    refetchInterval: running ? 30_000 : false,
+    staleTime: 20_000,
+  });
+  const lines = q.data ? branchLines(q.data) : [];
+  const tone = { ok: 'text-green', warn: 'text-yellow', muted: 'text-tx3' } as const;
+  return (
+    <Card>
+      <CardHeader title="Branches" />
+      {q.isPending ? (
+        <p className="px-4 py-3 text-[12px] text-tx3">…</p>
+      ) : lines.length === 0 ? (
+        <p className="px-4 py-3 text-[12px] text-tx3" title={q.data?.error ?? undefined}>
+          {q.error ? errorMessage(q.error) : q.data?.error && running ? 'Local commits unknown.' : 'No branch yet.'}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-2 px-4 py-2.5 text-[12px]" data-testid="run-branches">
+          {lines.map((l) => (
+            <li key={l.repo} className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex min-w-0 items-baseline gap-1.5">
+                <span className="shrink-0 text-tx3">{l.repo}</span>
+                <span className="min-w-0 truncate font-mono text-tx2" title={l.branch}>
+                  {l.branch}
+                </span>
+              </span>
+              <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[11.5px]">
+                {l.parts.map((p, i) => (
+                  <span
+                    key={i}
+                    className={`${p.sha ? 'font-mono' : ''} ${p.tone ? tone[p.tone] : 'text-tx2'}`}
+                    title={p.sha}
+                  >
+                    {i > 0 ? <span className="mr-1.5 text-tx3">·</span> : null}
+                    {p.text}
+                  </span>
+                ))}
+              </span>
+              {l.error ? (
+                <span className="min-w-0 truncate text-[11px] text-tx3" title={l.error}>
+                  {l.error}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {q.data?.source === 'node' && q.data.at ? (
+        <p className="px-4 pb-2 text-[11px] text-tx3" title={fullTime(q.data.at)}>
+          {`Read from the session ${ago(q.data.at)}`}
+        </p>
+      ) : null}
+    </Card>
   );
 }
 
