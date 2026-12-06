@@ -3634,9 +3634,10 @@ System-level packages (what one would `apt install`) are installed **without roo
   a run gets shared + its project profile. Package lists are **declarative and replicated**: global list and per-project
   lists (with the nixpkgs revision = lock) live in the master; every node converges to them (install/remove as jobs),
   so a new node or a project moved to another node gets the same packages.
-- **Who installs**: owner (UI/CLI), controllers (vibem-mcp), and agents during a run via `vibem pkg install <attr>`
-  (the run waits for the job). **Policy for agents** (config `packages.agent_policy`): `catalog` (packages from the
-  tool catalog install automatically, others need approval — default), `ask` (everything needs approval), `allow`.
+- **Who installs**: owner (UI/CLI), controllers (vibem-mcp), and agents during a run via `vibem tool add <attr>`
+  (since VM-874; `vibem pkg install` is its deprecated alias; the run waits for the job). **Policy for agents**
+  (config `packages.agent_policy`): `catalog` (packages from the tool catalog install automatically, others need
+  approval — default), `ask` (everything needs approval), `allow`.
   Approvals are inbox items with package name, version, size, and the requesting task.
 - **Visibility and control** — **Packages UI** (global Settings → Packages, Project → Settings → Packages, node page):
   search nixpkgs (name, description, version), installed packages per scope with version, size, who installed it and
@@ -3670,9 +3671,10 @@ System-level packages (what one would `apt install`) are installed **without roo
   package. `package_gc` jobs collect the store. API `/packages` (API.md), CLI `vibem pkg ls|install|rm|pin|sync|gc`.
   Sessions list both profiles on PATH from the start and see `/nix` live, so a package installed during a run is
   usable at once.
-- Agent requests (task 305): `vibem pkg install <attr>` inside a run (`VIBEM_RUN_ID` set) calls `POST /packages/requests`
-  and waits (default 30 min) until the packages are on the run's node — the session already has the project profile
-  on PATH and `/nix` live, so the run continues with them. `packages.agent_policy`: `catalog` (default; packages in
+- Agent requests (task 305; since VM-874 `vibem tool add <attr>`, `POST /tools/requests`): `vibem pkg install <attr>`
+  inside a run (`VIBEM_RUN_ID` set) calls `POST /packages/requests` and waits (default 30 min) until the packages are
+  on the run's node — the session already has the project profile on PATH and `/nix` live, so the run continues
+  with them. `packages.agent_policy`: `catalog` (default; packages in
   `packages.catalog` are added at once), `ask`, `allow`; everything else becomes an `approval` inbox item (gate
   `package_install`) whose approval adds the packages to the project list (audited as the answering owner); a
   rejection ends the wait with exit 1. The vibem-mcp tools (`pkg_search`, `pkg_list`, `pkg_install`) come with the
