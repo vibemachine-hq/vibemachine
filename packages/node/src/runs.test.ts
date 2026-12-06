@@ -2878,7 +2878,13 @@ describe('RunExecutor docker-in-run (task 97)', () => {
     const socket = join(tmp, 'sessions', RUN, 'docker.sock');
     const spec = runtime.started[0]!;
     expect(spec.mounts).toContainEqual({ source: socket, target: '/var/run/docker.sock', readonly: false });
-    expect(spec.env).toMatchObject({ DOCKER_HOST: 'unix:///var/run/docker.sock', DOCKER_BUILDKIT: '0' });
+    expect(spec.env).toMatchObject({
+      DOCKER_HOST: 'unix:///var/run/docker.sock',
+      DOCKER_BUILDKIT: '0',
+      // The siblings' budget for scripts/it-services.mjs (VM-860).
+      VIBEM_DOCKER_MEM_MB: '512',
+      VIBEM_DOCKER_MAX_PIDS: '1024',
+    });
     expect(existsSync(socket)).toBe(true);
     await ex.stop(RUN, 'test over');
     await until(() => exitReport() !== undefined);

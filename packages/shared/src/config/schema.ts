@@ -907,6 +907,15 @@ function build() {
       /** Minutes between health checks of enabled integrations (§17.44.3); 0 = off. Owner-only. */
       health_minutes: z.number().int().min(0).max(1440),
       /**
+       * Spend caps (USD) of the paid APIs' live smoke test accounts (task VM-861, SPEC §17.44.9): a smoke run skips the
+       * provider as `capped` once its test account has spent this much (the provider's own meter, else the master's
+       * ledger of smoke costs this month). 0 = never call it. Owner-only.
+       */
+      smoke_spend_cap_usd: obj({
+        gemini: z.number().min(0).max(1000),
+        openrouter: z.number().min(0).max(1000),
+      }),
+      /**
        * Project roles (SPEC §17.44.5, task VM-818): the integration (by name) a project uses per role; global default →
        * project override. Owner-only. Null/empty = not set (the platform's behaviour without integrations).
        */
@@ -1495,6 +1504,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   integrations: {
     health_minutes: 15,
+    smoke_spend_cap_usd: { gemini: 1, openrouter: 1 },
     roles: { repo_host: null, registry: null, issue_sources: [], notify: [], ai: [], deploy: null },
   },
   mirrors: {

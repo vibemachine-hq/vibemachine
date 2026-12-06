@@ -228,10 +228,17 @@ function IntegrationCard({
     onError: (err) => setResult(errorMessage(err)),
     onSettled: refresh,
   });
+  // The switch shows the requested state at once (a controlled checkbox would otherwise snap back until the refetch
+  // lands) and falls back to the server's state once the list is fresh again, also after a refused PATCH.
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  const enabled = wanted ?? i.enabled;
   const toggle = useMutation({
-    mutationFn: (enabled: boolean) =>
-      api.ops.patchIntegration({ params: { ref: i.id }, body: { enabled } }, { ifVersion: i.version }),
-    onSettled: refresh,
+    mutationFn: (next: boolean) =>
+      api.ops.patchIntegration({ params: { ref: i.id }, body: { enabled: next } }, { ifVersion: i.version }),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      setWanted(null);
+    },
   });
   const fixed = managedElsewhere(i);
   const caps = i.capabilities.items;
@@ -328,9 +335,12 @@ function IntegrationCard({
         <label className="flex items-center gap-2 text-[12px] text-tx2 max-md:min-h-11">
           <input
             type="checkbox"
-            checked={i.enabled}
+            checked={enabled}
             disabled={fixed !== null || toggle.isPending}
-            onChange={(e) => toggle.mutate(e.target.checked)}
+            onChange={(e) => {
+              setWanted(e.target.checked);
+              toggle.mutate(e.target.checked);
+            }}
             aria-label={`${i.name} enabled`}
           />
           Enabled

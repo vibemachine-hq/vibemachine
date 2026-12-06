@@ -231,6 +231,11 @@ export const RunResources = named(
      */
     limit_source: z.enum(['oom_retry']).optional(),
     oom_retry_of: Ulid.optional(),
+    /**
+     * Sibling containers' share of `requests` (task VM-860): a runbook's `requires.resources` for heavy test services.
+     * Included in `requests` (placement reserves it) but not in `limits`: the services run beside the run container.
+     */
+    services: z.object({ cpus: z.number(), memory_mb: z.number(), pids: z.number() }).optional(),
   }),
 );
 export type RunResources = z.infer<typeof RunResources>;

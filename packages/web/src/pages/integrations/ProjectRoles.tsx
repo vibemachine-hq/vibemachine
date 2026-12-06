@@ -12,7 +12,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
-import { configValue, stageValue } from '../settings/GeneralSettings.js';
+import { configValue } from '../settings/GeneralSettings.js';
 import { useIntegrations } from './IntegrationsPage.js';
 import { INTEGRATION_TABS, projectRolesKey, providerLabel, roleLabel } from './model.js';
 
@@ -49,6 +49,15 @@ export function candidates(
 export function namesOf(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
   return typeof value === 'string' && value ? [value] : [];
+}
+
+/**
+ * Whether picking `value` stages a project override. Only a value the project already stores makes the edit a no-op:
+ * picking what the global default resolves to still pins it for this project (the generic `stageValue` compares with
+ * the effective value and dropped that edit, so the box did not check).
+ */
+export function stagesOverride(row: Pick<ConfigRow, 'source' | 'value'> | undefined, value: unknown): boolean {
+  return !(row?.source === 'project' && JSON.stringify(row.value) === JSON.stringify(value));
 }
 
 export function ProjectIntegrationRoles({
@@ -117,7 +126,9 @@ function RoleRow({
   };
   const set = (names: string[]) => {
     if (names.length === 0 && r.multiple) return useDefault();
-    stageValue(rows, editing, path, r.multiple ? names : (names[0] ?? null));
+    const value = r.multiple ? names : (names[0] ?? null);
+    if (stagesOverride(row, value)) editing.edit(path, { kind: 'set', value });
+    else editing.undo(path);
   };
   const tab = tabPathOf(r.kind);
   const label = roleLabel(r.role);

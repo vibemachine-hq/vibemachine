@@ -27,6 +27,31 @@ export type RunbookInput = z.infer<typeof RunbookInput>;
 export const RUNBOOK_POLICIES = ['ask', 'auto'] as const;
 
 /**
+ * What a run's sibling containers need on top of the run itself (task VM-860, SPEC §17.44.9): heavy integration test
+ * services (GitLab CE, Harbor) started through Docker-in-run. Placement adds it to the run's requests, so the run only
+ * lands on a node whose allocatable resources hold both; it also raises the run's Docker-in-run memory budget and the
+ * per-container pids cap to it. Each amount is optional (0 = none).
+ */
+export const ServiceReservation = named(
+  'ServiceReservation',
+  z.object({
+    memory_mb: z.int().min(0).max(1_048_576).optional(),
+    pids: z.int().min(0).max(1_048_576).optional(),
+    cpus: z.number().min(0).max(1024).optional(),
+  }),
+);
+export type ServiceReservation = z.infer<typeof ServiceReservation>;
+
+/** A reservation with every amount filled (0 for missing), or null when it reserves nothing. */
+export function serviceAmounts(
+  r: ServiceReservation | null | undefined,
+): { memory_mb: number; pids: number; cpus: number } | null {
+  if (!r) return null;
+  const out = { memory_mb: r.memory_mb ?? 0, pids: r.pids ?? 0, cpus: r.cpus ?? 0 };
+  return out.memory_mb > 0 || out.pids > 0 || out.cpus > 0 ? out : null;
+}
+
+/**
  * What starts a runbook on its own besides schedules (task VM-31): `device_online` fires when a device whose label,
  * discovered name or `vendor:product[:serial]` equals `device` (case-insensitive) comes online on a node and the
  * runbook's project may use it — through the runbook's ask/auto policy, at most once per online episode.
@@ -51,7 +76,12 @@ export const Runbook = named(
     prompt: BodyText,
     inputs: z.array(RunbookInput).max(20),
     /** Tools and devices it needs (informational; devices are matched once device discovery exists). */
-    requires: z.object({ tools: z.array(z.string().max(100)).max(20), devices: z.array(z.string().max(100)).max(20) }),
+    requires: z.object({
+      tools: z.array(z.string().max(100)).max(20),
+      devices: z.array(z.string().max(100)).max(20),
+      /** Sibling containers its run starts (heavy test services, task VM-860); absent = none. */
+      resources: ServiceReservation.optional(),
+    }),
     expected_result: z.string().max(4000),
     /** Scheduled and triggered runs (tasks 457, VM-31): `ask` = an inbox item first (default), `auto` = run and report. */
     policy: z.enum(RUNBOOK_POLICIES),
@@ -71,6 +101,8 @@ const Requires = z
   .object({
     tools: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
     devices: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+    /** null removes the reservation (patch). */
+    resources: ServiceReservation.nullable().optional(),
   })
   .optional();
 

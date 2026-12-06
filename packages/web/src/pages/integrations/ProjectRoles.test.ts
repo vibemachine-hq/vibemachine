@@ -1,8 +1,17 @@
 // Project roles helpers (task VM-1039).
 import { describe, expect, it } from 'vitest';
-import { candidates, namesOf, SOURCE_LABEL, tabPathOf } from './ProjectRoles.js';
+import { candidates, namesOf, SOURCE_LABEL, stagesOverride, tabPathOf } from './ProjectRoles.js';
 
 describe('project roles (VM-1039)', () => {
+  it('picking the inherited value still stages a project override; re-picking the stored one does not', () => {
+    // notify inherits ['webpush'] from the global role the legacy sync pins: checking webpush pins it here.
+    expect(stagesOverride({ source: 'global', value: ['webpush'] }, ['webpush'])).toBe(true);
+    expect(stagesOverride({ source: 'default', value: [] }, ['webpush'])).toBe(true);
+    expect(stagesOverride(undefined, 'gitea-lab')).toBe(true);
+    expect(stagesOverride({ source: 'project', value: ['webpush'] }, ['webpush'])).toBe(false);
+    expect(stagesOverride({ source: 'project', value: ['webpush'] }, ['webpush', 'ntfy'])).toBe(true);
+  });
+
   it('candidates: the kind, enabled and allowed for the project, by name', () => {
     const all = [
       { name: 'zeta', kinds: ['git' as const], enabled: true, allowed_projects: [] },

@@ -27,6 +27,11 @@ export interface WantedResources {
   requests: Record<Key, number>;
   /** Where values came from (e.g. measured per-mode memory, task VM-974); copied into `resources.notes`. */
   notes?: string[] | undefined;
+  /**
+   * Sibling containers' needs (task VM-860: a runbook's heavy test services): added to the requests after they are
+   * capped at the limits (the services run beside the run container, not under its limits).
+   */
+  services?: { cpus: number; memory_mb: number; pids: number } | undefined;
 }
 
 /**
@@ -86,7 +91,11 @@ type ActiveRun = Pick<Run, 'resources'> & Partial<Pick<Run, 'id' | 'mode'>>;
 export function effectiveMemory(run: ActiveRun, live: LiveMemory | undefined): number {
   const request = run.resources?.requests.memory_mb ?? 0;
   if (!live || !run.id || !run.mode) return request;
-  const base = live.idle({ id: run.id, mode: run.mode }) ? Math.min(request, IDLE_SESSION_BASELINE_MB) : request;
+  // Reserved test services (VM-860) may still be up while the session waits: they keep their share.
+  const services = Math.min(run.resources?.services?.memory_mb ?? 0, request);
+  const base = live.idle({ id: run.id, mode: run.mode })
+    ? Math.min(request - services, IDLE_SESSION_BASELINE_MB) + services
+    : request;
   const used = live.usedMb(run.id);
   return used === null ? base : Math.max(used, base);
 }
@@ -150,15 +159,17 @@ export function resolveRunResources(
     }
   }
   const resolved = limits as Record<Key, number>;
-  const requests = Object.fromEntries(KEYS.map((k) => [k, Math.min(wanted.requests[k], resolved[k])])) as Record<
-    Key,
-    number
-  >;
+  const services = wanted.services;
+  const extra = (k: Key) => (services && k !== 'disk_gb' ? services[k] : 0);
+  const requests = Object.fromEntries(
+    KEYS.map((k) => [k, Math.min(wanted.requests[k], resolved[k]) + extra(k)]),
+  ) as Record<Key, number>;
   return {
     limits: resolved,
     requests,
     ...(auto.length ? { auto } : {}),
     ...(notes.length ? { notes } : {}),
+    ...(services ? { services: { ...services } } : {}),
   };
 }
 

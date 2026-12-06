@@ -128,6 +128,43 @@ describe('vibem runbook --on-device (task VM-31)', () => {
   });
 });
 
+describe('runbook test-service reservation (VM-860)', () => {
+  it('add, show, set and drop --reserve-memory/--reserve-pids; tools stay', async () => {
+    m.db.repos.projects.create({ slug: 'heavy', name: 'Heavy' });
+    const add = await vibem([
+      'runbook',
+      'add',
+      'Heavy suites',
+      '-p',
+      'heavy',
+      '--steps',
+      'node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run x',
+      '--tool',
+      'docker',
+      '--reserve-memory',
+      '6144',
+      '--reserve-pids',
+      '4096',
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    const id = /^saved (\S+)/.exec(add.out[0]!)![1]!;
+    expect(m.db.repos.runbooks.get(id)!.requires).toEqual({
+      tools: ['docker'],
+      devices: [],
+      resources: { memory_mb: 6144, pids: 4096 },
+    });
+    expect((await vibem(['runbook', 'show', id])).out).toContain('reserves: 6144 MB, 4096 pids');
+    expect((await vibem(['runbook', 'set', id, '--reserve-cpus', '2'])).code).toBe(0);
+    expect(m.db.repos.runbooks.get(id)!.requires).toEqual({ tools: ['docker'], devices: [], resources: { cpus: 2 } });
+    const bad = await vibem(['runbook', 'set', id, '--reserve-pids', 'lots']);
+    expect(bad.err.join('\n')).toContain('--reserve-pids: expected a whole number, got lots');
+    expect((await vibem(['runbook', 'set', id, '--reserve-pids', '1', '--no-reserve'])).code).not.toBe(0);
+    expect((await vibem(['runbook', 'set', id, '--no-reserve'])).code).toBe(0);
+    expect(m.db.repos.runbooks.get(id)!.requires).toEqual({ tools: ['docker'], devices: [] });
+    expect((await vibem(['runbook', 'show', id])).out).toContain('reserves: —');
+  });
+});
+
 describe('runbook --input parsing (task 465)', () => {
   it('keeps colons in defaults unless a space follows', async () => {
     const { parseRunbookInput } = await import('../src/commands/runbooks.js');

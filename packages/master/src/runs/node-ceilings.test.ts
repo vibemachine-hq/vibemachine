@@ -30,7 +30,7 @@ describe('applyNodeCeilings (task VM-134)', () => {
   it('narrows the network, drops or caps Docker-in-run and passes image, DNS and hosts', () => {
     const p = payload({
       network: { policy: 'allowlist', allow: ['registry.npmjs.org'] },
-      docker_in_run: { mem_limit_mb: 4096 },
+      docker_in_run: { mem_limit_mb: 4096, max_pids: 4096 },
     });
     const notes = applyNodeCeilings(
       {
@@ -53,7 +53,8 @@ describe('applyNodeCeilings (task VM-134)', () => {
     ]);
     expect(p).toMatchObject({
       network: { policy: 'none', allow: [] },
-      docker_in_run: { mem_limit_mb: 1024 },
+      // The pids cap of reserved test services (VM-860) survives the memory cap.
+      docker_in_run: { mem_limit_mb: 1024, max_pids: 4096 },
       image: 'vibemachine-run:gpu',
       dns: ['10.0.1.53'],
       extra_hosts: ['gitea.example.com:10.0.1.5'],

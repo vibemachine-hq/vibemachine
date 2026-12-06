@@ -196,3 +196,27 @@ describe('live memory in placement (VM-973, VM-947)', () => {
     expect(resourceRefusal(master, wanted, ctl, true, live)).toBeNull();
   });
 });
+
+describe('test services in the requests (VM-860)', () => {
+  it('are added after the requests are capped at the limits, and recorded apart', () => {
+    const wanted = { ...runResources(DEFAULT_CONFIG), services: { cpus: 0, memory_mb: 6144, pids: 4096 } };
+    const r = resolveRunResources(pi, wanted);
+    expect(r.limits).toMatchObject({ memory_mb: 7256, pids: 4096 });
+    expect(r.requests).toEqual({ cpus: 1, memory_mb: 2048 + 6144, pids: 1024 + 4096, disk_gb: 20 });
+    expect(r.services).toEqual({ cpus: 0, memory_mb: 6144, pids: 4096 });
+  });
+
+  it('an idle session keeps its services share on top of the baseline', () => {
+    const live: LiveMemory = { usedMb: () => 100, idle: () => true, freeMb: null, minFreeMb: 0 };
+    const run = {
+      id: 'R',
+      mode: 'chat' as const,
+      resources: {
+        limits: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 1 },
+        requests: { cpus: 1, memory_mb: 2048 + 6144, pids: 5120, disk_gb: 1 },
+        services: { cpus: 0, memory_mb: 6144, pids: 4096 },
+      },
+    };
+    expect(effectiveMemory(run, live)).toBe(IDLE_SESSION_BASELINE_MB + 6144);
+  });
+});

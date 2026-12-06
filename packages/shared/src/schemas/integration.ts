@@ -480,6 +480,12 @@ export const LIVE_SMOKE_PROVIDERS = {
 } as const satisfies Record<string, { label: string; secrets: readonly string[]; optional: readonly string[] }>;
 export type LiveSmokeProvider = keyof typeof LIVE_SMOKE_PROVIDERS;
 export const LIVE_SMOKE_PROVIDER_IDS = Object.keys(LIVE_SMOKE_PROVIDERS) as LiveSmokeProvider[];
+/**
+ * Paid APIs (task VM-861): their smoke check runs only while the test account's spend stays below
+ * `integrations.smoke_spend_cap_usd.<provider>`.
+ */
+export const LIVE_SMOKE_PAID = ['gemini', 'openrouter'] as const satisfies readonly LiveSmokeProvider[];
+export type LiveSmokePaidProvider = (typeof LIVE_SMOKE_PAID)[number];
 
 export const LiveSmokeRequest = named(
   'LiveSmokeRequest',
@@ -499,14 +505,24 @@ export const LiveSmokeResult = named(
   z.object({
     provider: z.enum(LIVE_SMOKE_PROVIDER_IDS as [LiveSmokeProvider, ...LiveSmokeProvider[]]),
     label: z.string(),
-    /** `skipped` = a secret is missing (listed); `refused` = a smoke secret holds a main-account credential. */
-    status: z.enum(['ok', 'failed', 'skipped', 'refused']),
+    /**
+     * `skipped` = a secret is missing (listed); `refused` = a smoke secret holds a main-account credential; `capped` =
+     * a paid API whose test account reached its spend cap (task VM-861), not called.
+     */
+    status: z.enum(['ok', 'failed', 'skipped', 'refused', 'capped']),
     missing_secrets: z.array(SecretName),
     /** Who the token belongs to (login, bot name, key label), when the provider says. */
     identity: z.string().nullable(),
     detail: z.string().nullable(),
     error: z.string().nullable(),
     ms: z.int().min(0),
+    /**
+     * Paid APIs (task VM-861): what the test account has spent (USD; the provider's meter, else this master's ledger
+     * of smoke costs this month) and its cap; null = unknown.
+     */
+    spend: z.object({ spent_usd: z.number().min(0).nullable(), cap_usd: z.number().min(0) }).optional(),
+    /** What this check cost (USD), counted in the ledger; absent = nothing. */
+    cost_usd: z.number().min(0).optional(),
   }),
 );
 export type LiveSmokeResult = z.infer<typeof LiveSmokeResult>;
@@ -521,6 +537,8 @@ export const LiveSmokeReport = named(
     failed: z.int().min(0),
     skipped: z.int().min(0),
     refused: z.int().min(0),
+    /** Paid APIs not called because their spend cap is reached (task VM-861). */
+    capped: z.int().min(0),
     results: z.array(LiveSmokeResult),
   }),
   'Live smoke run over cloud providers with test-account tokens (SPEC §17.44.9): never part of the gate',
