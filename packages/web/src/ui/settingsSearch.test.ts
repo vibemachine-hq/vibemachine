@@ -29,11 +29,11 @@ describe('searchSettings', () => {
     const key = { kind: 'setting' as const, id: 'alternation.test_review_threshold' };
     expect(platformHref(key)).toBe('/settings?setting=alternation.test_review_threshold');
     expect(projectHref(key, 'shop')).toBe('/projects/shop/settings?setting=alternation.test_review_threshold');
-    expect(platformHref({ kind: 'setting', id: 'mcp.dev' })).toBe('/settings/mcp');
+    expect(platformHref({ kind: 'setting', id: 'mcp.dev' })).toBe('/integrations/mcp');
     expect(projectHref({ kind: 'setting', id: 'prompt_builder.dev.max_tasks' }, 'shop')).toBe(
       '/projects/shop/settings?section=prompts',
     );
-    expect(platformHref({ kind: 'section', id: 'git' })).toBe('/settings/git');
+    expect(platformHref({ kind: 'section', id: 'git' })).toBe('/integrations/git');
     expect(projectHref({ kind: 'section', id: 'git' }, 'shop')).toBeNull();
     expect(projectHref({ kind: 'section', id: 'secrets' }, 'shop')).toBe('/projects/shop/settings?section=secrets');
   });

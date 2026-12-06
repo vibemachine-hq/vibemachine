@@ -8,6 +8,7 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { INTEGRATIONS_KEY, IntegrationsPage } from './IntegrationsPage.js';
 import {
   allowedText,
+  cardsFor,
   globalRoles,
   healthText,
   managedElsewhere,
@@ -73,6 +74,30 @@ const list: Integration[] = [
     source: 'migrated',
     migrated_from: { table: 'config', key: 'notifications.ntfy' },
   },
+  {
+    ...base,
+    id: '01JINT00000000000000000004',
+    name: 'prod-ssh',
+    provider: 'ssh',
+    kinds: ['deploy'],
+    url: null,
+    capabilities: { items: [], detected_at: null },
+    mcp: { enabled: false },
+    source: 'env',
+    migrated_from: null,
+  },
+  {
+    ...base,
+    id: '01JINT00000000000000000005',
+    name: 'team-discord',
+    provider: 'discord',
+    kinds: ['notify'],
+    url: null,
+    capabilities: { items: [], detected_at: null },
+    mcp: { enabled: false },
+    source: 'owner',
+    migrated_from: null,
+  },
 ];
 const projects = [
   { id: '01JPRJ00000000000000000001', slug: 'shop', name: 'Shop' },
@@ -97,13 +122,12 @@ function render(path: string, data: Integration[] | null = list) {
 
 describe('integrations page (VM-1037)', () => {
   it('lists the tab kind as cards with health, capabilities, missing scopes, roles and Test', () => {
-    const html = render('/integrations/git');
+    const html = render('/integrations/trackers');
     expect(html).toContain('aria-label="Integration kinds"');
     for (const t of ['Git', 'Registry', 'Notifications', 'AI', 'Trackers', 'Deploy', 'Secrets', 'MCP']) {
       expect(html).toContain(`>${t}<`);
     }
     expect(html).toContain('gitea-lab');
-    expect(html).toContain('builtin');
     expect(html).not.toContain('ntfy.example.com');
     expect(html).toContain('Missing scopes: write:repository');
     expect(html).toContain('MCP for agents');
@@ -111,22 +135,40 @@ describe('integrations page (VM-1037)', () => {
     expect(html).toContain('all projects');
     expect(html).toContain('aria-label="Test gitea-lab"');
     expect(html).toContain('aria-label="Edit gitea-lab"');
-    // Built-in rows: no Edit/Remove, but a note.
-    expect(html).not.toContain('aria-label="Edit builtin"');
-    expect(html).toContain('Built in: cannot be changed or removed.');
-    expect(html).toContain('no adapter yet');
+    // A tab without a legacy panel has no "Other integrations" heading.
+    expect(html).not.toContain('Other integrations');
+    // Env rows: no Edit/Remove, but a note.
+    const deploy = render('/integrations/deploy');
+    expect(deploy).toContain('prod-ssh');
+    expect(deploy).not.toContain('aria-label="Edit prod-ssh"');
+    expect(deploy).toContain('Configured by the master&#x27;s environment');
   });
 
-  it('settings-mirrored rows point to Settings; empty tabs and loading say so', () => {
+  it('panel tabs (VM-1038) host the legacy page and list only integrations not mirrored from it', () => {
+    const git = render('/integrations/git');
+    // gitea-lab (git_providers) and builtin are shown by the Git providers panel, not as cards.
+    expect(git).not.toContain('aria-label="Test gitea-lab"');
+    expect(git).not.toContain('aria-label="Test builtin"');
+    expect(git).not.toContain('No git integrations yet');
     const notif = render('/integrations/notifications');
-    expect(notif).toContain('Mirrors Settings › Notifications');
-    expect(notif).not.toContain('aria-label="Edit ntfy"');
-    expect(render('/integrations/deploy')).toContain('No deploy integrations yet');
-    expect(render('/integrations/git', null)).toContain('Loading…');
+    expect(notif).toContain('Other integrations');
+    expect(notif).toContain('aria-label="Test team-discord"');
+    expect(notif).not.toContain('aria-label="Test ntfy"');
+  });
+
+  it('empty tabs and loading say so', () => {
+    expect(render('/integrations/secrets')).toContain('No secrets integrations yet');
+    expect(render('/integrations/trackers', null)).toContain('Loading…');
   });
 });
 
 describe('integrations model (VM-1037)', () => {
+  it('cards of a tab: its kind, without mirrored rows on panel tabs', () => {
+    expect(cardsFor({ path: 'git', kind: 'git' }, list).map((i) => i.name)).toEqual([]);
+    expect(cardsFor({ path: 'trackers', kind: 'tracker' }, list).map((i) => i.name)).toEqual(['gitea-lab']);
+    expect(cardsFor({ path: 'notifications', kind: 'notify' }, list).map((i) => i.name)).toEqual(['team-discord']);
+  });
+
   it('tabs by URL segment', () => {
     expect(tabOf('notifications')?.kind).toBe('notify');
     expect(tabOf('nope')).toBeNull();

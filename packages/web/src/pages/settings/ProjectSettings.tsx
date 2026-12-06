@@ -179,7 +179,7 @@ export function ProjectSettings({ project }: { project: Project }) {
                 editing={editing}
                 layer="project"
                 project={project.id}
-                inheritHref={(path) => `/settings/registry?setting=${encodeURIComponent(path)}`}
+                inheritHref={(path) => `/integrations/registry?setting=${encodeURIComponent(path)}`}
               />
             )
           ) : section === 'secrets' ? (

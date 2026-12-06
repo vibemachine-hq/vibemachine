@@ -5320,9 +5320,14 @@ dialog per provider (presets first: Codeberg = Forgejo at codeberg.org, GitHub, 
 presets; auth token/basic/none with a vault secret field; allowed projects) and remove (optionally with its secret).
 Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
 reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
-test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`. Moving
-Accounts, the MCP catalog, git providers, registry and channels into the tabs with redirects: VM-1038; the project
-roles section: VM-1039.
+test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`.
+VM-1038: the tabs host the pages of the legacy records, which stay the source of truth until M14–M17 — Git: git
+providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting, usage and node images;
+Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
+integrations not mirrored from those records ("Other integrations"). Settings lost Git, Registry and MCP (old URLs
+redirect, query kept); Settings › Notifications keeps routing, approvals and the link target and links to the tab;
+`/accounts` redirects to `/integrations/ai`; the sidebar's Accounts entry became Integrations. The project roles
+section: VM-1039.
 
 #### 17.44.8 Migration and compatibility
 The safety procedure is implemented in VM-858: data migrations in code (`data_migrations`, `vibem-master migrate

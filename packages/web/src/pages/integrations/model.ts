@@ -36,6 +36,22 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
   { path: 'mcp', label: 'MCP', kind: 'mcp', blurb: 'MCP servers that agents can use.' },
 ];
 
+/**
+ * Tabs that host the page editing their legacy records (VM-1038): Git, Registry, Notifications, AI, MCP. Their cards
+ * leave out the rows mirrored from those records (shown by the panel), so nothing is listed twice.
+ */
+export const PANEL_TABS: ReadonlySet<string> = new Set(['git', 'registry', 'notifications', 'ai', 'mcp']);
+
+/** The cards a tab lists: the integrations of its kind, without the panel's mirrored rows; sorted by name. */
+export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrated_from'>>(
+  tab: Pick<IntegrationTab, 'path' | 'kind'>,
+  rows: readonly I[],
+): I[] {
+  return rows
+    .filter((i) => i.kinds.includes(tab.kind) && !(PANEL_TABS.has(tab.path) && i.migrated_from !== null))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The tab of a URL segment; null = unknown (the page redirects to Git). */
 export function tabOf(segment: string | undefined): IntegrationTab | null {
   return INTEGRATION_TABS.find((t) => t.path === segment) ?? null;

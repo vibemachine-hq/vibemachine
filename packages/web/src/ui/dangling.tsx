@@ -65,9 +65,9 @@ export function fixHref(kind: string): string | null {
   return (
     (
       {
-        account: '/accounts',
+        account: '/integrations/ai',
         secret: '/settings/secrets',
-        mcp: '/settings/mcp',
+        mcp: '/integrations/mcp',
         skill: '/settings/skills',
         project: '/projects',
       } as Record<string, string>

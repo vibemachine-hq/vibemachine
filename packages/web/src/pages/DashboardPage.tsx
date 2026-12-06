@@ -676,7 +676,7 @@ function AccountsCard({
       <CardHeader
         title="Accounts · 5 h window"
         right={
-          <Link to="/accounts" className="hover:underline">
+          <Link to="/integrations/ai" className="hover:underline">
             all
           </Link>
         }

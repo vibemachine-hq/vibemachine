@@ -150,8 +150,8 @@ test('an MCP env var and the Telegram bot token pasted inline become vault secre
   const mcp = (await (await page.request.get(`${base()}/api/v1/mcp/${server}`)).json()) as { env: object };
   expect(mcp.env).toEqual({ API_KEY: `{{secret:${secretName}}}` });
 
-  // Telegram: paste the bot token, save, and see where it is stored.
-  await page.goto(`${base()}/settings?section=notifications`);
+  // Telegram: paste the bot token, save, and see where it is stored (Integrations › Notifications since VM-1038).
+  await page.goto(`${base()}/integrations/notifications`);
   await page.getByLabel('Bot token value').fill(bot);
   await shot(page, info, 'inline-secret-telegram-pasted');
   await page.getByRole('button', { name: 'Save', exact: true }).click();

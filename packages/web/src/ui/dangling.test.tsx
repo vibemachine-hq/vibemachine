@@ -57,7 +57,7 @@ describe('dangling references in settings (VM-235)', () => {
     const mcp = render(field(row('mcp.dev', ['context7', 'ghost-mcp'])));
     expect(missing(mcp)).toContain('missing MCP server');
     expect(missing(mcp)).toContain('aria-label="Remove ghost-mcp"');
-    expect(missing(mcp)).toContain('href="/settings/mcp"');
+    expect(missing(mcp)).toContain('href="/integrations/mcp"');
     expect(missing(mcp)).not.toContain('context7');
     const skill = render(field(row('skills.dev', ['old-skill'])));
     expect(skill).toContain('missing skill');
@@ -67,7 +67,7 @@ describe('dangling references in settings (VM-235)', () => {
     expect(secret).toContain('href="/settings/secrets"');
     const account = render(field(row('limits.account_order', ['claude-old', 'claude-main'])));
     expect(account).toContain('missing account');
-    expect(account).toContain('href="/accounts"');
+    expect(account).toContain('href="/integrations/ai"');
   });
 
   it('shows only the layer of the page and only names the (pending) value still holds', () => {

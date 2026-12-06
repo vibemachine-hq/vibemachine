@@ -7,7 +7,15 @@ import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
-import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, SETTINGS_NAV, TOKENS_KEY } from './GlobalSettings.js';
+import {
+  GLOBAL_CONFIG_KEY,
+  GlobalSettings,
+  MOVED_TO_INTEGRATIONS,
+  SECRETS_KEY,
+  SETTINGS_NAV,
+  TOKENS_KEY,
+} from './GlobalSettings.js';
+import { INTEGRATIONS_KEY, IntegrationsPage } from '../integrations/IntegrationsPage.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
 import { nodeToolsKey, sizeLabel, TOOL_CATALOG_KEY } from '../tools/model.js';
@@ -330,12 +338,14 @@ function render(path: string, gitProvider?: Record<string, unknown>) {
       changed_at: new Date().toISOString(),
     },
   ]);
+  c.setQueryData(INTEGRATIONS_KEY, []);
   if (gitProvider) c.setQueryData(GIT_PROVIDER_KEY, { ...c.getQueryData<object>(GIT_PROVIDER_KEY), ...gitProvider });
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
         <Routes>
           <Route path="/settings/*" element={<GlobalSettings />} />
+          <Route path="/integrations/:tab" element={<IntegrationsPage />} />
         </Routes>
       </StaticRouter>
     </QueryClientProvider>,
@@ -348,10 +358,7 @@ describe('global settings (task 326)', () => {
       'General',
       'Security',
       'Permissions',
-      'Git',
-      'Registry',
       'Tools',
-      'MCP',
       'Automations',
       'Skills',
       'Prompt builder',
@@ -364,6 +371,12 @@ describe('global settings (task 326)', () => {
       'Diagnostics',
       'About',
     ]);
+    // Git, Registry and MCP moved to Integrations (VM-1038): their old URLs redirect to the tab.
+    expect(MOVED_TO_INTEGRATIONS).toEqual({
+      git: '/integrations/git',
+      registry: '/integrations/registry',
+      mcp: '/integrations/mcp',
+    });
   });
 
   it('General: Basic settings in intent groups, Advanced behind the toggle, account order, scheduler (task 548)', () => {
@@ -501,8 +514,8 @@ describe('global settings (task 326)', () => {
     expect(html).not.toContain(`aria-label="Delete VIBEM_DEPLOY_KEY_`);
   });
 
-  it('git: provider with capability badges, remote test, pinned hosts with a pending key (task 324)', () => {
-    const html = render('/settings?section=git');
+  it('git: provider with capability badges, remote test, pinned hosts with a pending key (task 324; Integrations › Git, VM-1038)', () => {
+    const html = render('/integrations/git');
     expect(html).toContain('Built-in git (hosted by the master)');
     // Providers (task 413): the default and env badges, actions only where they apply.
     expect(html).toContain('Git providers');
@@ -529,7 +542,7 @@ describe('global settings (task 326)', () => {
   });
 
   it('Git: a Gitea regular (non-admin) token shows its mode and what is degraded (VM-64)', () => {
-    const html = render('/settings?section=git', {
+    const html = render('/integrations/git', {
       kind: 'gitea',
       url: 'http://gitea.example.com',
       owner: 'dev',
@@ -548,13 +561,13 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Regular mode: the token&#x27;s user is not a Gitea site admin');
     expect(html).toContain('No per-run Gitea tokens: runs cannot clone or push repos of this provider.');
     expect(html).toContain('Scoped tokens<span class="sr-only">(no)</span>');
-    const admin = render('/settings?section=git', { kind: 'gitea', mode: 'admin', degraded: [] });
+    const admin = render('/integrations/git', { kind: 'gitea', mode: 'admin', degraded: [] });
     expect(admin).toContain('admin token');
     expect(admin).not.toContain('Regular mode');
   });
 
-  it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138)', () => {
-    const html = render('/settings?section=mcp');
+  it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138; Integrations › MCP, VM-1038)', () => {
+    const html = render('/integrations/mcp');
     expect(html).toContain('aria-label="MCP servers"');
     expect(html).toContain('>built-in</span>');
     expect(html).toContain('>custom</span>');

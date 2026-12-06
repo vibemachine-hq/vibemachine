@@ -48,9 +48,8 @@ test('integrations: tabs, add/test/edit/remove a fake integration (VM-1037)', as
     await tabs.getByRole('link', { name: new RegExp(`^${t}`) }).click();
     await expect(tabs.getByRole('link', { name: new RegExp(`^${t}`) })).toHaveAttribute('aria-current', 'page');
   }
-  // The migrated built-in host is listed and fixed.
-  const git = page.getByRole('list', { name: 'Git integrations' });
-  await expect(git.getByText('Built in: cannot be changed or removed.').first()).toBeVisible();
+  // The Git tab hosts the git providers panel (VM-1038): the migrated built-in host is listed there, not as a card.
+  await expect(page.getByRole('list', { name: 'Git providers' }).getByText('builtin', { exact: true })).toBeVisible();
   await shot(page, info, 'integrations-git');
 
   // Add the fake provider with a pasted token; the card shows it tested ok.
@@ -62,6 +61,7 @@ test('integrations: tabs, add/test/edit/remove a fake integration (VM-1037)', as
   await shot(page, info, 'integrations-add');
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  const git = page.getByRole('list', { name: 'Git integrations' });
   const card = git.getByRole('listitem').filter({ hasText: name });
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: `Test ${name}` }).click();
@@ -96,5 +96,44 @@ test('integrations: tabs, add/test/edit/remove a fake integration (VM-1037)', as
   await expect(git.getByRole('listitem').filter({ hasText: `${name}-2` })).toHaveCount(0);
 
   expect(responses.join('\n')).not.toContain(token);
+  expect(problems).toEqual([]);
+});
+
+test('old URLs land on the Integrations tabs; Settings keeps notification routing (VM-1038)', async ({
+  page,
+}, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  for (const [from, to] of [
+    ['/accounts?view=logins', /\/integrations\/ai\?view=logins$/],
+    ['/settings?section=git', /\/integrations\/git$/],
+    ['/settings/registry', /\/integrations\/registry$/],
+    ['/settings?section=mcp', /\/integrations\/mcp$/],
+  ] as const) {
+    await page.goto(`${base()}${from}`);
+    await expect(page, from).toHaveURL(to);
+  }
+  // AI hosts the accounts page, MCP the catalog.
+  await page.goto(`${base()}/integrations/ai`);
+  await expect(page.getByText('claude-max').first()).toBeVisible();
+  await shot(page, info, 'integrations-ai');
+  await page.goto(`${base()}/integrations/mcp`);
+  await expect(
+    page.getByRole('list', { name: 'MCP servers' }).or(page.getByLabel('MCP servers')).first(),
+  ).toBeVisible();
+  await shot(page, info, 'integrations-mcp');
+  // Notifications: channels here, routing in Settings with a link back.
+  await page.goto(`${base()}/integrations/notifications`);
+  await expect(page.getByLabel('Bot token value')).toBeVisible();
+  await shot(page, info, 'integrations-notifications');
+  await page.goto(`${base()}/settings?section=notifications`);
+  await expect(page.getByLabel('Bot token value')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Integrations › Notifications' }).click();
+  await expect(page).toHaveURL(/\/integrations\/notifications$/);
+  // Settings no longer lists Git, Registry or MCP; the sidebar has no Accounts entry.
+  await page.goto(`${base()}/settings`);
+  const sub = page.getByRole('navigation', { name: 'Settings sections' });
+  for (const gone of ['Git', 'Registry', 'MCP']) await expect(sub.getByText(gone, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Accounts', exact: true })).toHaveCount(0);
   expect(problems).toEqual([]);
 });

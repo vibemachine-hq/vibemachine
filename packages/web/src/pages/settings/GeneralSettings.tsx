@@ -150,7 +150,7 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
         <CardHeader
           title="Account order"
           right={
-            <Link className="text-[12px] text-blue hover:underline" to="/accounts">
+            <Link className="text-[12px] text-blue hover:underline" to="/integrations/ai">
               manage accounts →
             </Link>
           }
@@ -161,7 +161,7 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           unknown.length === 0 && (
             <p className="px-4 py-3 text-[13px] text-tx3">
               No accounts yet.{' '}
-              <Link className="text-blue hover:underline" to="/accounts">
+              <Link className="text-blue hover:underline" to="/integrations/ai">
                 Add an account
               </Link>{' '}
               to let runs start.

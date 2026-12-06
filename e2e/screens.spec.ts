@@ -434,8 +434,8 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
     await expect(page.getByText('(coming later)')).toBeVisible();
     await expect(page.getByText('(M9)')).toHaveCount(0);
     await check(page, w, info, `vm732-preview-${theme}`);
-    // Notifications: the Telegram inputs line up (desktop: side by side).
-    await page.goto(`${base()}/settings?section=notifications`);
+    // Notifications: the Telegram inputs line up (desktop: side by side; Integrations › Notifications, VM-1038).
+    await page.goto(`${base()}/integrations/notifications`);
     await settle(page);
     if (!phone) {
       const token = await page.getByLabel('Bot token value').boundingBox();

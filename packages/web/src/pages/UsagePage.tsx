@@ -576,7 +576,7 @@ function Breakdown({
       return {
         text: k.account_id ? (a?.name ?? k.account_id.slice(-6)) : 'No account',
         sub: a?.provider ?? null,
-        href: k.account_id ? '/accounts' : null,
+        href: k.account_id ? '/integrations/ai' : null,
         color: a?.color,
       };
     }

@@ -4,6 +4,10 @@
  * cards — provider, URL, health, capabilities with missing scopes, allowed projects, the global roles and the projects
  * using it, an enabled switch, the MCP-for-agents state and Test — and adds, edits and removes them. Built-in,
  * env-configured and settings-mirrored rows say where they are changed instead of offering Edit/Remove.
+ *
+ * Git, Registry, Notifications, AI and MCP also host the page that edits their legacy records (task VM-1038,
+ * `LegacyPanels.tsx`): git providers, the registry setting, notification channels, accounts and the MCP catalog moved
+ * here from Settings and `/accounts`; their cards then list only the integrations not mirrored from those records.
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
@@ -27,14 +31,17 @@ import { useProjects } from '../../ui/projects.js';
 import { SecretField } from '../../ui/SecretField.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import { LegacyPanel } from './LegacyPanels.js';
 import {
   allowedText,
+  cardsFor,
   globalRoles,
   HEALTH_TONE,
   healthText,
   INTEGRATION_TABS,
   managedElsewhere,
   nameProblem,
+  PANEL_TABS,
   providerChoices,
   providerLabel,
   suggestName,
@@ -90,7 +97,8 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   });
   const [editing, setEditing] = useState<{ entry: Integration | null } | null>(null);
   const all = q.data ?? [];
-  const shown = all.filter((i) => i.kinds.includes(tab.kind)).sort((a, b) => a.name.localeCompare(b.name));
+  const shown = cardsFor(tab, all);
+  const panel = PANEL_TABS.has(tab.path);
   const counts = Object.fromEntries(
     INTEGRATION_TABS.map((t) => [t.path, all.filter((i) => i.kinds.includes(t.kind)).length]),
   );
@@ -111,28 +119,34 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           <Plus size={14} aria-hidden="true" /> Add
         </Button>
       </div>
+      {panel ? <LegacyPanel tab={tab.path} /> : null}
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : shown.length === 0 ? (
-        <EmptyState title={`No ${tab.label.toLowerCase()} integrations yet`} wide>
-          {`Add one to connect VibeMachine to a ${tab.label.toLowerCase()} service.`}
-        </EmptyState>
+        panel ? null : (
+          <EmptyState title={`No ${tab.label.toLowerCase()} integrations yet`} wide>
+            {`Add one to connect VibeMachine to a ${tab.label.toLowerCase()} service.`}
+          </EmptyState>
+        )
       ) : (
-        <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
-          {shown.map((i) => (
-            <li key={i.id} className="min-w-0">
-              <IntegrationCard
-                entry={i}
-                projects={projects}
-                usedBy={usedBy(i.id, withRoles)}
-                globalRoles={globalRoles(i.name, roles)}
-                onEdit={() => setEditing({ entry: i })}
-              />
-            </li>
-          ))}
-        </ul>
+        <>
+          {panel ? <h2 className="mt-2 text-[13px] font-[650] text-tx2">Other integrations</h2> : null}
+          <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
+            {shown.map((i) => (
+              <li key={i.id} className="min-w-0">
+                <IntegrationCard
+                  entry={i}
+                  projects={projects}
+                  usedBy={usedBy(i.id, withRoles)}
+                  globalRoles={globalRoles(i.name, roles)}
+                  onEdit={() => setEditing({ entry: i })}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {editing ? (
         <IntegrationDialog
