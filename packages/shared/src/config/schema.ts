@@ -1057,6 +1057,10 @@ function build() {
       slice_hours: z.number().positive(),
       /** The scheduler starts runs on its own (SPEC §7, task 48); `off` = manual starts only. */
       scheduler: z.enum(['on', 'off']),
+      /**
+       * Ready work no node takes for this long raises a health item per mode/lane with each node's reason (VM-948).
+       */
+      placement_wait_minutes: z.number().int().min(1).max(1440),
     }),
     guards: obj({
       /** Work runs by mode. */
@@ -1526,7 +1530,7 @@ export const DEFAULT_CONFIG: Config = {
     global_controller: {},
   },
   parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },
-  cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
+  cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   guards: {
     run: {
       dev: {

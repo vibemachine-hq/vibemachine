@@ -179,7 +179,7 @@ describe('defaults', () => {
         digest: ['webpush'],
       },
     });
-    expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' });
+    expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 });
   });
 
   it('resolve to the defaults with no layers, all from `default`', () => {

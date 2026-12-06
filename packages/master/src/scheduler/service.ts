@@ -40,6 +40,7 @@ import type { DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
 import { closedModes, type ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
+import { NO_PLACEMENT, placementWaitKey, type WaitStream } from './placement-wait.js';
 
 /** What a paused project waits for (VM-939): only the automatic starts are stopped. */
 export const PAUSED_REASON = 'the project is paused: automatic runs stopped; manual runs and active runs continue';
@@ -143,6 +144,17 @@ export interface SchedulerOptions {
   ) => { parent: string; subtasks: { key: string; mode: string }[] }[];
   /** Why no node could run a mode at all, e.g. "no node allows design runs"; null when one could (task VM-770). */
   modeNowhere?: (mode: string) => string | null;
+  /**
+   * Stuck placement (task VM-948): ready work of a mode/lane that no node took for `cluster.placement_wait_minutes`,
+   * for a reason the VM-117/VM-770 items do not cover — `raise` once per episode with the last refusal; `resolve`
+   * when a run of it starts or it no longer waits for a node; `sweep` once after start resolves items of episodes
+   * that ended while the master was down (every open one whose key is not in `live`).
+   */
+  placementWait?: {
+    raise(project: Project, stream: WaitStream, reason: string, since: number, forceNode: string | null): void;
+    resolve(project: Project, stream: WaitStream, why: string): void;
+    sweep?(live: ReadonlySet<string>): void;
+  };
 }
 
 export interface SchedulerPass {
@@ -157,6 +169,8 @@ export interface SchedulerPass {
 
 interface Candidate {
   project: Project;
+  /** The chosen mode, for starts without one. */
+  mode: string;
   lastRunAt: number;
   yields: boolean;
   /** Runs to start for the project this pass, in order (one without lanes). */
@@ -179,6 +193,12 @@ export class Scheduler {
   private readonly sideStuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
   /** `<project id>:<mode>` checked once since start for a stale side item (raised before a restart, VM-770). */
   private readonly sideChecked = new Set<string>();
+  /** Stuck placement episodes (VM-948) by item key; `touched` = refused in the current pass. */
+  private readonly waits = new Map<
+    string,
+    { project: Project; stream: WaitStream; since: number; reason: string; raised: boolean; touched: boolean }
+  >();
+  private waitsSwept = false;
 
   constructor(private readonly opts: SchedulerOptions) {}
 
@@ -307,6 +327,7 @@ export class Scheduler {
         const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
         candidates.push({
           project,
+          mode: 'test',
           lastRunAt: lastRunAt(runs),
           yields: streakMs(runs, now) >= config.cluster.slice_hours * 3_600_000,
           starts: this.testStarts(more, lanes),
@@ -349,12 +370,16 @@ export class Scheduler {
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({
         project,
+        mode,
         lastRunAt: lastRunAt(runs),
         yields: streakMs(runs, now) >= config.cluster.slice_hours * 3_600_000,
         starts,
       });
     }
-    if (candidates.length === 0) return result;
+    if (candidates.length === 0) {
+      this.settleWaits(false);
+      return result;
+    }
     // A project that used its slice goes last only when someone else is waiting.
     const others = candidates.filter((c) => !c.yields).length > 0;
     candidates.sort(
@@ -367,8 +392,9 @@ export class Scheduler {
     for (const c of candidates) {
       // Refusals per stream (VM-184) are the last pass's: a candidate's are re-recorded below.
       this.streamRefused.delete(c.project.id);
-      for (const st of c.starts) {
+      for (const [i, st] of c.starts.entries()) {
         if (free <= 0) break;
+        const stream = streamOf(c.mode, st);
         try {
           const run = await this.opts.runs.start(c.project, st.body, 'scheduler', {
             nodeCaps: true,
@@ -378,6 +404,7 @@ export class Scheduler {
           free -= 1;
           this.reported.delete(c.project.id);
           this.unstuck(c.project);
+          this.waitEnded(c.project, streamOf(run.mode, st), `a ${run.mode} run started`);
           result.started.push({ project: c.project.slug, run: run.id, mode: run.mode });
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
@@ -389,12 +416,84 @@ export class Scheduler {
             refused.set(st.lane?.id ?? 'main', reason);
             this.streamRefused.set(c.project.id, refused);
           }
-          this.refuse(result, c.project, reason, laneStream && RUN_LIMIT.test(reason));
-          break; // the project's next streams would most likely be refused for the same reason
+          const limit = laneStream && RUN_LIMIT.test(reason);
+          this.refuse(result, c.project, reason, limit);
+          this.noteWait(c.project, stream, err, limit);
+          // The project's next streams would be refused for the same reason (placement does not depend on the lane):
+          // they wait for a node too.
+          for (const next of c.starts.slice(i + 1)) this.noteWait(c.project, streamOf(c.mode, next), err, limit);
+          break;
         }
       }
     }
+    this.settleWaits(false);
     return result;
+  }
+
+  /**
+   * A refusal of a stream's run (VM-948): a placement refusal (`no node can take the run`) that the VM-117/VM-770
+   * items do not report opens or continues its episode; past `cluster.placement_wait_minutes` the item is raised.
+   */
+  private noteWait(project: Project, stream: WaitStream, err: unknown, coveredByStuck = false): void {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!NO_PLACEMENT.test(message) || ownerFixable(message) || coveredByStuck) return;
+    const key = placementWaitKey(project.id, stream);
+    const now = this.now;
+    const cur = this.waits.get(key) ?? { project, stream, since: now, reason: message, raised: false, touched: true };
+    cur.reason = message;
+    cur.touched = true;
+    cur.project = project;
+    this.waits.set(key, cur);
+    const after = this.projectConfig(project).cluster.placement_wait_minutes * 60_000;
+    if (cur.raised || now - cur.since < after) return;
+    cur.raised = true;
+    const details = (err as { details?: { force_node?: unknown } }).details;
+    const forceNode = typeof details?.force_node === 'string' ? details.force_node : null;
+    try {
+      this.opts.placementWait?.raise(project, stream, message, cur.since, forceNode);
+    } catch (e) {
+      this.opts.log?.('raising the placement-wait item failed', { project: project.slug, error: String(e) });
+    }
+  }
+
+  /** The owner applied a fix of the item (VM-948): a stream still stuck starts a new episode and raises again. */
+  forgetWait(key: string): void {
+    this.waits.delete(key);
+  }
+
+  /** A run of the stream started (VM-948): its episode ends; the item resolves (also one raised before a restart). */
+  private waitEnded(project: Project, stream: WaitStream, why: string): void {
+    const key = placementWaitKey(project.id, stream);
+    this.waits.delete(key);
+    try {
+      this.opts.placementWait?.resolve(project, stream, why);
+    } catch (e) {
+      this.opts.log?.('resolving the placement-wait item failed', { project: project.slug, error: String(e) });
+    }
+  }
+
+  /**
+   * End of a pass (VM-948): episodes of the pass's slot (work or side modes) that were not refused in it end — their
+   * work is gone, it waits for something else than a node now, or a run of it is active; a raised item resolves.
+   */
+  private settleWaits(side: boolean): void {
+    for (const [key, w] of this.waits) {
+      if (isSideMode(w.stream.mode) !== side) continue;
+      if (w.touched) {
+        w.touched = false;
+        continue;
+      }
+      this.waits.delete(key);
+      if (w.raised) this.waitEnded(w.project, w.stream, 'the work no longer waits for a node');
+    }
+    if (side || this.waitsSwept || !this.opts.placementWait?.sweep) return;
+    // Once after start: items whose episode ended while the master was down.
+    this.waitsSwept = true;
+    try {
+      this.opts.placementWait.sweep(new Set(this.waits.keys()));
+    } catch (e) {
+      this.opts.log?.('sweeping placement-wait items failed', { error: String(e) });
+    }
   }
 
   /**
@@ -450,6 +549,7 @@ export class Scheduler {
         await this.startSide(result, project, mode, { mode }, null);
       }
     }
+    this.settleWaits(true);
   }
 
   /** Starts one side run; a refusal is reported once per reason. Whether it started. */
@@ -469,11 +569,13 @@ export class Scheduler {
       result.started.push({ project: project.slug, run: run.id, mode: run.mode });
       this.reported.delete(`${project.id}:${mode}`);
       this.sideUnstuck(project, mode, `a ${mode} run started`, true);
+      this.waitEnded(project, { mode }, `a ${mode} run started`);
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const reason = `${mode} run${body.task ? ` for ${body.task}` : ''}: ${message}`;
       result.refused.push({ project: project.slug, reason });
+      this.noteWait(project, { mode }, err);
       const key = `${project.id}:${mode}`;
       if (ownerFixable(message)) {
         const now = this.now;
@@ -1053,6 +1155,12 @@ export function streakMs(runs: readonly Pick<Run, 'started_at' | 'created_at' | 
 
 /** A node refused a run for its run limit (placement): `capacity.max_runs` or `max_runs_per_mode` (VM-184). */
 const RUN_LIMIT = /run limit \((capacity\.max_runs|max_runs_per_mode)/;
+
+/** The stream of a start (VM-948): its mode and, for a lane's dev run, the lane. */
+function streamOf(mode: string, st: { body: RunStart; lane?: Lane | null }): WaitStream {
+  const m = st.body.mode ?? mode;
+  return m === 'dev' && st.lane ? { mode: m, lane: { id: st.lane.id, key: st.lane.key } } : { mode: m };
+}
 
 const runRef = (r: Pick<Run, 'id' | 'mode'>) => `${r.mode} run ${r.id.slice(-6).toUpperCase()}`;
 

@@ -1309,6 +1309,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       effect: 'immediate',
     },
+    'cluster.placement_wait_minutes': {
+      label: 'Stuck placement alert',
+      description:
+        'Ready work that no node takes for this long (allowed modes, resources reserved, cordoned nodes, accounts) ' +
+        "raises a health item per mode or lane that names each node's reason and offers fixes.",
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+    },
     'parallel.max_lanes': {
       label: 'Parallel lanes',
       description:

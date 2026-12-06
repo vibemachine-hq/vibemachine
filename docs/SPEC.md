@@ -1996,6 +1996,19 @@ the run page's message box, `vibem run say`) resume the same provider session in
   start is `waiting` with that reason, not "no work in any mode". `GET /scheduler` side slots carry `nowhere {reason,
   types}` when no node allows the mode at all; the board marks ready cards of those types "no node runs design tasks"
   with a link to the nodes.
+- **Work waiting for a node** (task VM-948): ready work of a mode or lane whose runs no node takes (`no node can take
+  the run`) for `cluster.placement_wait_minutes` (default 15) raises one urgent `health` item per project and
+  mode/lane and episode (`placement-wait:<project id>:<mode>[:<lane id>]`, "Design runs wait for a node in <project>",
+  "Dev runs of lane web wait …") — also when no single reason is the owner's (one node cordoned or full of
+  reservations, another refusing the mode), which the VM-117/VM-770 items above leave out; refusals they report raise
+  none of these. The item lists every node with its reason classified (mode not allowed, resources — with the node's
+  free RAM now beside the reserved requests —, run limit, cordoned, accounts, offline), the waiting side-mode tasks and
+  fixes as options: "Allow <mode> runs on <node>" (adds the mode to the node's `runtime.allowed_modes`) and "Start a
+  <mode> run now on <node>" (the node `force` would take, VM-177, or one held only by `capacity.max_runs`, which a
+  manual start does not count). Only the owner's answer applies a fix; a fix that worked resolves the item (a stream
+  still stuck starts a new episode), one that failed reopens it with the error in its thread. The item resolves itself
+  when a run of its mode/lane starts or its work stops waiting for a node (gone, or a run of it is active); open
+  items of episodes that ended while the master was down are resolved on the first pass after start.
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
@@ -4603,7 +4616,7 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   stored on the item), `raise` returns the open one instead of a duplicate, `resolve` closes it with "Recovered after
   <duration>". The self-test raises one urgent item per failing check (`doctor:<check>[@<node>]`) and resolves it when
   the check passes again; "Runs cannot start" (VM-117) uses `placement:<project id>`, a side mode's (VM-770)
-  `placement:<project id>:<mode>`. Parts B–E (tick with flapping
+  `placement:<project id>:<mode>`, work waiting for a node (VM-948) `placement-wait:<project id>:<mode>[:<lane id>]`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145 (the watchdog: VM-144, below).
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
