@@ -48,7 +48,7 @@ export interface CardControls {
   controls: AnswerControl[];
 }
 
-type ControlsItem = Pick<
+export type ControlsItem = Pick<
   InboxItem,
   'status' | 'type' | 'options' | 'default_option' | 'has_owner_value' | 'account_id' | 'gate'
 > &

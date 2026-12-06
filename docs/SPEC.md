@@ -703,6 +703,15 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   agent decisions, health, node, updates, digest. View, type, project, status and sort live in the URL
   (`?view=needs|fyi&type=…&project=<slug>&status=answered|archive&sort=oldest|newest`); `?item=<id>` opens its groups
   with the card expanded, lifting a filter that hides it.
+- **One-click answers** (task VM-930): every open card in the web list carries its answer controls — lettered option
+  buttons (the recommended option, else the default, marked ★; the default gets its own badge when it differs),
+  Approve / Reject…, Done / Failed…, OK / Change…, Done / Declined… — and a foot line with what applies on its own and
+  when ("default A · auto-answers in 38 min", yellow under an hour). A click answers at once in the UI; the browser
+  holds the answer for a 5 s undo window (Undo on the card and in a toast) and only then sends `POST
+  /inbox/:id/answer`, so a taken-back answer never reaches the master or a run (leaving the page sends what is held).
+  "Add note" adds a text to the next click; "…" options ask for a reason in the card first. Keys on desktop (no text
+  field focused): `j`/`k` move between cards, `1`–`9` pick an option of the focused card, `r` the recommended one, `a`
+  Approve / Done / OK (twice within 2 s on gated approvals and owner checks), `u` undo.
 - **Stale items** (task VM-934): an open item nobody needs any more is marked by the inbox sweep (`stale_reason`,
   `stale_at`): every linked task is done or cancelled; no linked task and the run that asked ended (not idle
   controller/chat sessions, not controller requests); or a question/decision repeats one answered in the project.
