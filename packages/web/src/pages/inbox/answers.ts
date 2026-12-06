@@ -3,7 +3,7 @@
  * answer controls a card carries, which option is recommended, the auto-answer line and the keyboard rules. Pure, so
  * the card, the keyboard handler and the tests share them.
  */
-import type { InboxItem } from '@vibem/shared';
+import { isNegativeOption, type InboxItem } from '@vibem/shared';
 import { inText } from './grouping.js';
 
 /** How long an answer is held before it is sent (design VM-928, open question 3: undo = delayed send). */
@@ -11,14 +11,10 @@ export const UNDO_MS = 5_000;
 /** Gated approvals and owner checks answered by keyboard need the key twice within this time. */
 export const DOUBLE_KEY_MS = 2_000;
 
-/** Options that say no: they ask for a reason first (the "…" on the button; VM-931 brings the full dialog). */
-const NEGATIVE = new Set(['reject', 'failed', 'declined', 'change', 'discard', 'changes']);
 /** Options that say yes on two-way cards (approvals, owner checks, agent decisions, controller requests). */
 const POSITIVE = new Set(['approve', 'done', 'ok', 'accept', 'read']);
 
-export function isNegativeOption(key: string): boolean {
-  return NEGATIVE.has(key) || key.startsWith('changes:');
-}
+export { isNegativeOption };
 export function isPositiveOption(key: string): boolean {
   return POSITIVE.has(key);
 }
@@ -30,7 +26,7 @@ export function letterOf(index: number): string {
 
 export interface AnswerControl {
   key: string;
-  /** The label on the button; negative options end in "…" (they open the reason form). */
+  /** The label on the button; negative options end in "…" (they open the ReasonDialog). */
   label: string;
   /** The option's own label (for the answered row and the toast). */
   plain: string;

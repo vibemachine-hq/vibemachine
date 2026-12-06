@@ -16,6 +16,7 @@ import {
   ownerTimeZone,
   resolveConfig,
   dangerActive,
+  isNegativeOption,
   multipleQuestions,
   multipleQuestionsMessage,
   SINGLE_QUESTION_TYPES,
@@ -751,8 +752,15 @@ export class InboxService {
   /** Records an answer and lets linked tasks continue; `auto` = applied by auto-resolve (status `expired`). */
   private apply(item: InboxItem, answer: InboxAnswer, who: TaskActor, auto: boolean, via?: string): InboxItem {
     const text = answer.text;
-    let updated = this.repos.inbox.update(item.id, { status: auto ? 'expired' : 'answered', answer }) ?? item;
     const shown = answerSummary(item, answer);
+    // A negative answer's reason (task VM-931): into the item's thread, so whoever opens the item reads why.
+    const reason = !auto && text && isNegativeOption(answer.option) ? shown : null;
+    let updated =
+      this.repos.inbox.update(item.id, {
+        status: auto ? 'expired' : 'answered',
+        answer,
+        ...(reason ? { thread: [...item.thread, { by: who.actor, text: reason, at: answer.at }] } : {}),
+      }) ?? item;
     this.publish(
       'inbox.answered',
       updated,
@@ -761,6 +769,7 @@ export class InboxService {
     );
     const system: TaskActor = { kind: 'controller', actor: who.actor };
     const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
+    const statusBefore = new Map(linked.map((t) => [t.id, t.status]));
 
     if (isDesignReview(item)) {
       // A design's review (VM-218): Approve → done (dependants may start); Request changes, or a text without an
@@ -825,6 +834,13 @@ export class InboxService {
         updated = this.resolveSilently(updated, who.actor, 'answer confirms the default');
       } else {
         this.answerAssumptions(item, answer, linked, system, false, this.revisit(item, answer, linked, system));
+      }
+    }
+    // …and a note on each linked task the answer did not move (a move already carries the text as its note).
+    if (reason) {
+      for (const t of linked) {
+        const now = this.repos.tasks.get(t.id);
+        if (now && now.status === statusBefore.get(t.id)) this.opts.tasks.answerNoted(now, item, reason, system);
       }
     }
     return this.repos.inbox.get(item.id) ?? updated;
