@@ -6,7 +6,14 @@ import type { OperationId, RouteOutput, RouteParamsInput, Routes } from '@vibem/
  * route schemas (filter templates, the config patch) made TypeScript give up with TS2590 once the registry grew.
  */
 type CallInput<R> = RouteParamsInput<R> & { query?: object; body?: object };
-import { ApiError, createClient, type RequestOptions, type VibemClient } from '@vibem/shared/light';
+import {
+  ApiError,
+  createClient,
+  deprecationNotice,
+  ROUTE_MANIFEST,
+  type RequestOptions,
+  type VibemClient,
+} from '@vibem/shared/light';
 import { UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
 import { json, oneLine } from './output.js';
@@ -32,6 +39,8 @@ export class Context {
   readonly invocation = randomUUID();
   private readonly traceId = randomBytes(16).toString('hex');
   private calls = 0;
+  /** Deprecated routes already warned about in this invocation (task VM-862). */
+  private readonly warned = new Set<string>();
 
   constructor(
     readonly io: CliIO,
@@ -170,6 +179,11 @@ export class Context {
   ): Promise<RouteOutput<Routes[K]>>;
   // The implementation is untyped; the overload above gives callers the per-operation types.
   async call(operationId: OperationId, input?: unknown, options: RequestOptions = {}): Promise<unknown> {
+    const meta = ROUTE_MANIFEST[operationId];
+    if (meta.deprecated && !this.warned.has(operationId)) {
+      this.warned.add(operationId);
+      this.io.err(`warning: ${deprecationNotice(`${meta.method} ${meta.path}`, meta.deprecated)}`);
+    }
     const ifVersion = this.command.write ? this.int('if-version', { min: 1 }) : undefined;
     const req: RequestOptions = {
       ...options,

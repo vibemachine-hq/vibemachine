@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { API_PREFIX, PRODUCT_NAME, VERSION } from '../constants.js';
 import { routeList } from '../api/routes.js';
 import { toOpenApiPath, type RouteDef } from '../api/route.js';
+import type { Deprecation } from '../deprecation.js';
 import { ApiErrorBody } from '../schemas/error.js';
 import { schemaRegistry } from '../schemas/registry.js';
 // Load every schema module so all entities are registered as components.
@@ -27,6 +28,9 @@ export interface OpenApiOperation {
   tags: string[];
   /** Allowed token scopes (vendor extension). */
   'x-scopes': string[];
+  /** Deprecated route (task VM-862) and its removal (vendor extension). */
+  deprecated?: true;
+  'x-deprecation'?: Deprecation;
   security?: Array<Record<string, string[]>>;
   parameters?: OpenApiParameter[];
   requestBody?: { required: boolean; content: { 'application/json': { schema: JsonSchema } } };
@@ -165,6 +169,7 @@ export function buildOpenApi(options: BuildOpenApiOptions = {}): OpenApiDocument
       summary: route.summary,
       tags: [...route.tags],
       'x-scopes': [...route.scopes],
+      ...(route.deprecated ? { deprecated: true as const, 'x-deprecation': route.deprecated } : {}),
       responses: {
         [String(route.status ?? 200)]: {
           description: 'Success',

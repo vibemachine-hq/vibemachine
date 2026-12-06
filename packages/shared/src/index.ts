@@ -12,3 +12,4 @@ export * from './redact.js';
 export * from './rules.js';
 export * from './lanes.js';
 export * from './mcp/index.js';
+export * from './deprecation.js';

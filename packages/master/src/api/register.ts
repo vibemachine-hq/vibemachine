@@ -1,4 +1,4 @@
-import { API_PREFIX, CONFIRM_HEADER, sentToInbox, type RouteDef } from '@vibem/shared';
+import { API_PREFIX, CONFIRM_HEADER, deprecationHeaders, sentToInbox, type RouteDef } from '@vibem/shared';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -124,6 +124,8 @@ export function registerRoute<R extends RouteDef>(
     url: route.path,
     ...(route.bodyLimit ? { bodyLimit: route.bodyLimit } : {}),
     handler: async (request, reply) => {
+      // Deprecated routes say so on every answer (task VM-862): `Deprecation` + `Sunset`.
+      if (route.deprecated) reply.headers(deprecationHeaders(route.deprecated));
       const raw = { params: request.params, query: request.query, body: request.body };
       let target: AccessTarget | undefined;
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));

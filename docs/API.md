@@ -44,6 +44,11 @@ error.
 - Route definitions (method, path, scopes, zod schemas) live in `packages/shared/src/api/routes.ts`; the master
   registers routes from them, `buildOpenApi()` generates the OpenAPI 3.1 document and `createClient()` (typed client,
   used by CLI and web) is derived from them. Paths use `:param`, relative to `/api/v1`.
+- Compatibility (task VM-862, `docs/COMPATIBILITY.md`): additive changes (new fields, enum values, routes) need no
+  notice; a breaking change goes through a deprecation of at least two releases and 60 days. A deprecated route
+  (`RouteDef.deprecated`) answers with `Deprecation: @<unix time>` and `Sunset: <date>` headers, is `deprecated: true`
+  with `x-deprecation` in OpenAPI, says so in its MCP tool description, and the CLI warns on stderr before calling it.
+  The `--json` output of the main CLI commands is a versioned contract (`packages/cli/contracts/`).
 - Lists (SPEC §17.21, `packages/shared/src/api/list.ts`) return `{items: [...], next_cursor}` and all take:
   - `?limit=` 1–500 (default 100 for the owner, **25** for run and controller tokens) and `?cursor=` (the previous
     page's `next_cursor`; `null` on the last page). Pagination is keyset over a stable sort (tasks by key number,

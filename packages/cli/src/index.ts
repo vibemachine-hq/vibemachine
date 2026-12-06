@@ -1,5 +1,14 @@
 import { ApiError } from '@vibem/shared/light';
-import { findCommand, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
+import {
+  deprecationWarnings,
+  findCommand,
+  helpOf,
+  overview,
+  parseCommand,
+  UsageError,
+  usageOf,
+  type Command,
+} from './command.js';
 import { COMMANDS } from './commands/index.js';
 import { Context, describeError } from './context.js';
 import type { CliIO } from './io.js';
@@ -40,6 +49,8 @@ export async function main(
       for (const l of helpOf(command)) io.out(l);
       return 0;
     }
+    // Deprecated commands and options warn on stderr (task VM-862): stdout and --json stay clean for scripts.
+    for (const w of deprecationWarnings(parsed)) io.err(w);
     const api = typeof parsed.values.api === 'string' ? parsed.values.api : undefined;
     const settings = await loadSettings(io, api);
     const ctx = new Context(io, settings, command, parsed.values, parsed.args);
