@@ -1,0 +1,150 @@
+/**
+ * Enforcement of `permissions.<role>` (task VM-898, part of VM-864; SPEC §12 "Permissions"). Every run type and both
+ * controllers get a role; the API resolves a capability for the caller (shipped default → global → project layer) and
+ * the value decides:
+ *
+ * - a layer's explicit `allow` opens the capability even where the route's scope or a service rule would refuse it
+ *   (the owner may grant anyone anything, up to everything);
+ * - a layer's explicit `deny` (or `ask`, until VM-899 adds approval cards) refuses it even where the scope allows it;
+ * - the shipped default keeps the existing check. The defaults equal today's rights — the route map test
+ *   (`permission-routes.test.ts`) proves default ⇔ route scope for every mapped route, and the service tests prove it
+ *   for the finer rules — so an upgrade changes nothing until the owner edits.
+ *
+ * The owner, nodes and join tokens are not governed. `permissions.*` itself stays a strict owner key (config service):
+ * no grant here lets a run or controller widen any role's rights.
+ */
+import {
+  capability as capabilityOf,
+  permissionRoleOf,
+  resolvePermission,
+  type PermissionEntry,
+  type PermissionRole,
+  type PermissionsDoc,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import { projectConfigOf } from '../runs/side-modes.js';
+import type { Grant } from './tokens.js';
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+
+/** Who is asking, as a role and the project whose layer applies (null = the global layer only). */
+export interface PermissionSubject {
+  role: PermissionRole;
+  /** The caller's own project (runs, project controllers); null for the global controller. */
+  project: string | null;
+}
+
+export type PermissionRepos = Pick<Repositories, 'config' | 'projects' | 'runs'>;
+
+export class PermissionService {
+  constructor(private readonly repos: PermissionRepos) {}
+
+  /** The role of a grant; null for the owner, nodes, join tokens and runs of an unknown mode. */
+  subjectOf(grant: Grant | null | undefined): PermissionSubject | null {
+    if (!grant) return null;
+    if (grant.kind === 'controller') {
+      return {
+        role: permissionRoleOf({ kind: 'controller', global: grant.project === null })!,
+        project: grant.project,
+      };
+    }
+    if (grant.kind === 'run') return this.runSubject(grant.run, grant.project);
+    return null;
+  }
+
+  /** The role behind an audit actor (`run:<id>`, `controller:global`, `controller:<project>`); null otherwise. */
+  subjectOfActor(actor: string): PermissionSubject | null {
+    const [kind, id] = actor.split(':', 2) as [string, string | undefined];
+    if (kind === 'controller' && id === 'global') return { role: 'global_controller', project: null };
+    if (kind === 'controller' && id && ULID.test(id)) return { role: 'project_controller', project: id };
+    if (kind === 'run' && id && ULID.test(id)) {
+      const run = this.repos.runs.get(id.toUpperCase());
+      return run ? this.runSubject(run.id, run.project_id) : null;
+    }
+    return null;
+  }
+
+  private runSubject(runId: string, projectId: string): PermissionSubject | null {
+    const run = this.repos.runs.get(runId);
+    if (!run) return null;
+    let parallelTest = false;
+    if (run.mode === 'test') {
+      try {
+        parallelTest = projectConfigOf(this.repos, projectId).parallel.max_test_sessions > 1;
+      } catch {
+        parallelTest = false;
+      }
+    }
+    const workshop = this.repos.projects.get(projectId)?.kind === 'workshop';
+    const role = permissionRoleOf({ kind: 'run', mode: run.mode, parallelTest, workshop });
+    return role ? { role, project: projectId } : null;
+  }
+
+  /**
+   * The effective entry of `capability` for a subject. `targetProject` supplies the project layer when the subject has
+   * no project of its own (the global controller acting on a project).
+   */
+  resolve(subject: PermissionSubject, capability: string, targetProject?: string | null): PermissionEntry {
+    const project = subject.project ?? targetProject ?? null;
+    const global = (this.repos.config.get()?.data as { permissions?: PermissionsDoc } | undefined)?.permissions;
+    const projectDoc = project
+      ? (this.repos.projects.get(project)?.config_overrides as { permissions?: PermissionsDoc } | undefined)
+          ?.permissions
+      : undefined;
+    return resolvePermission({ global, project: projectDoc }, subject.role, capability);
+  }
+
+  /**
+   * An explicit decision of a config layer: true = allowed, false = denied (or `ask`), undefined = the shipped default
+   * (the caller keeps its existing check, which equals the default). Null subjects (owner, nodes) are undefined.
+   */
+  override(
+    subject: PermissionSubject | null,
+    capability: string,
+    targetProject?: string | null,
+  ): { allowed: boolean; entry: PermissionEntry } | undefined {
+    if (!subject) return undefined;
+    const entry = this.resolve(subject, capability, targetProject);
+    if (entry.source === 'default') return undefined;
+    return { allowed: entry.value === 'allow', entry };
+  }
+
+  /** `override` for an audit actor; undefined when nothing explicit applies. */
+  overrideForActor(actor: string, capability: string, targetProject?: string | null): boolean | undefined {
+    const hit = this.override(this.subjectOfActor(actor), capability, targetProject);
+    if (hit && !hit.allowed) throw permissionDenied(hit.entry);
+    return hit?.allowed;
+  }
+
+  /**
+   * The finer service rules in one call: an explicit allow → true, an explicit deny → 403, else `legacy` (the existing
+   * rule, equal to the shipped default).
+   */
+  check(actor: string, capability: string, targetProject: string | null, legacy: () => boolean): boolean {
+    return this.overrideForActor(actor, capability, targetProject) ?? legacy();
+  }
+}
+
+/** The 403 of a capability a config layer denies (or sets to `ask`). */
+export function permissionDenied(entry: PermissionEntry): HttpError {
+  const cap = capabilityOf(entry.capability);
+  const how =
+    entry.value === 'ask'
+      ? 'needs the owner’s approval (ask), which is not available yet; ask the owner to allow it'
+      : 'is denied';
+  return new HttpError(
+    403,
+    'forbidden',
+    `${cap?.label ?? entry.capability}: permissions.${entry.role} ${entry.key ?? entry.capability} ${how} ` +
+      `(${entry.source} layer)`,
+    {
+      reason: 'permission_denied',
+      capability: entry.capability,
+      role: entry.role,
+      value: entry.value,
+      source: entry.source,
+      key: entry.key,
+    },
+  );
+}

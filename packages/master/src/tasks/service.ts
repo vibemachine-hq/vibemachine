@@ -55,6 +55,7 @@ import {
   type DesignVariant,
 } from './design-variants.js';
 import type { EventBus } from '../events/bus.js';
+import { PermissionService } from '../auth/permissions.js';
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
@@ -130,6 +131,27 @@ const RUN_ACTIONS: Record<'dev' | 'test', readonly TaskAction[]> = {
   test: ['verify', 'done', 'reject'],
 };
 
+/** The capability (`permissions.<role>`, task VM-898) behind each action. */
+const ACTION_CAPABILITY: Record<TaskAction, string> = {
+  start: 'tasks.start',
+  review: 'tasks.review',
+  block: 'tasks.review',
+  verify: 'tasks.verify',
+  done: 'tasks.verify',
+  reject: 'tasks.verify',
+  reopen: 'tasks.set_status',
+  unready: 'tasks.set_status',
+  cancel: 'tasks.cancel',
+};
+
+/** Task fields with a capability of their own (VM-898); the other run-locked fields stay owner/controller-only. */
+const FIELD_CAPABILITY = {
+  status: 'tasks.set_status',
+  allow_tasks: 'tasks.allow_tasks',
+  priority: 'tasks.priority',
+  depends_on: 'tasks.depends_on',
+} as const;
+
 /** Source statuses each action accepts (SPEC §4.3 status machine). */
 const FROM: Record<TaskAction, readonly TaskStatus[]> = {
   start: ['ready'],
@@ -201,6 +223,29 @@ const RUN_LOCKED_FIELDS = [
  */
 export class TaskService {
   constructor(private readonly opts: TaskServiceOptions) {}
+
+  private permissionService: PermissionService | undefined;
+
+  /** `permissions.<role>` (task VM-898); undefined without a config repository (unit fixtures). */
+  private get permissions(): PermissionService | undefined {
+    const { config } = this.repos;
+    if (!config) return undefined;
+    return (this.permissionService ??= new PermissionService({ ...this.repos, config }));
+  }
+
+  /**
+   * Whether the actor may use `capability` on a task of `projectId`: a config layer's explicit allow → true, its deny →
+   * 403, else `legacy` (the rule before VM-898, equal to the shipped default).
+   */
+  private permitted(who: TaskActor, capability: string, projectId: string, legacy: boolean): boolean {
+    return this.permissions?.check(who.actor, capability, projectId, () => legacy) ?? legacy;
+  }
+
+  /** Whether a config layer explicitly allows `capability` to the actor (never throws). */
+  private granted(who: TaskActor, capability: string, projectId: string): boolean {
+    const p = this.permissions;
+    return p?.override(p.subjectOfActor(who.actor), capability, projectId)?.allowed === true;
+  }
 
   private get repos(): Repos {
     return this.opts.db.repos;
@@ -1202,8 +1247,16 @@ export class TaskService {
   }
 
   private doUpdate(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
+    // Fields with a capability (VM-898): an explicit deny refuses them to anyone governed, an explicit allow opens the
+    // run-locked ones to a run.
+    const opened = new Set<string>();
+    for (const [field, cap] of Object.entries(FIELD_CAPABILITY)) {
+      if (patch[field as keyof TaskPatch] === undefined) continue;
+      const legacy = who.kind !== 'run' || !(RUN_LOCKED_FIELDS as readonly string[]).includes(field);
+      if (this.permitted(who, cap, task.project_id, legacy)) opened.add(field);
+    }
     if (who.kind === 'run') {
-      const locked = RUN_LOCKED_FIELDS.filter((k) => patch[k] !== undefined);
+      const locked = RUN_LOCKED_FIELDS.filter((k) => patch[k] !== undefined && !opened.has(k));
       if (locked.length > 0) {
         throw new HttpError(403, 'forbidden', `a run cannot change ${locked.join(', ')}`, { fields: locked });
       }
@@ -1470,11 +1523,11 @@ export class TaskService {
   }
 
   private checkAction(task: Task, action: TaskAction, who: TaskActor): void {
-    if (who.kind === 'run') {
-      const allowed = RUN_ACTIONS[who.mode === 'test' ? 'test' : 'dev'];
-      if (!allowed.includes(action)) {
-        throw new HttpError(403, 'forbidden', `a ${who.mode} run cannot ${action} a task`, { action, mode: who.mode });
-      }
+    // permissions.<role> (VM-898): an explicit layer value decides, else the run's mode list (= the shipped default).
+    const legacy = who.kind !== 'run' || RUN_ACTIONS[who.mode === 'test' ? 'test' : 'dev'].includes(action);
+    if (!this.permitted(who, ACTION_CAPABILITY[action], task.project_id, legacy)) {
+      if (who.kind !== 'run') throw new HttpError(403, 'forbidden', `you cannot ${action} a task`, { action });
+      throw new HttpError(403, 'forbidden', `a ${who.mode} run cannot ${action} a task`, { action, mode: who.mode });
     }
     const from = task.status;
     const privileged = who.kind !== 'run';
@@ -1601,7 +1654,13 @@ export class TaskService {
     opts: { blockedBy?: InboxItem; force?: boolean; duplicateOf?: string } = {},
   ): Task {
     // A run cancels only a duplicate a run of the project created (task VM-243); the note records what it duplicates.
-    if (!opts.force && who.kind === 'run' && action === 'cancel') {
+    if (
+      !opts.force &&
+      who.kind === 'run' &&
+      action === 'cancel' &&
+      !this.granted(who, 'tasks.cancel', task.project_id)
+    ) {
+      this.permitted(who, 'tasks.cancel_duplicate', task.project_id, true);
       const original = this.checkRunCancel(task, who, note, opts.duplicateOf);
       note = `Duplicate of ${original.key}: ${note!.trim()}`;
     } else if (!opts.force) this.checkAction(task, action, who);

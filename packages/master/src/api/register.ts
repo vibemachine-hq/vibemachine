@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
+import { routeCapability } from '../auth/permission-routes.js';
 import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
 import { isSecretMarker, SECRET_NOT_STORED } from '../db/repositories/idempotency.js';
@@ -131,9 +132,28 @@ export function registerRoute<R extends RouteDef>(
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
       const grant = request.principal?.grant ?? null;
       const allowAll = request.server.allowAll;
+      const permissions = request.server.permissions;
+      const capability = routeCapability(route.operationId);
+      const targetProject = () => {
+        const t = lazyTarget();
+        return t.kind === 'project' ? t.id : null;
+      };
       const viaAllowAll = authorize(grant, route, lazyTarget, {
         invalidToken: request.invalidToken,
         allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
+        // permissions.<role> (task VM-898): a layer's explicit value of the route's capability decides.
+        ...(permissions && capability
+          ? { permission: () => permissions.override(permissions.subjectOf(grant), capability, targetProject()) }
+          : {}),
+        ...(permissions
+          ? {
+              crossProject: () =>
+                permissions.override(
+                  permissions.subjectOf(grant),
+                  route.method === 'GET' ? 'projects.read_other' : 'projects.write_other',
+                )?.allowed === true,
+            }
+          : {}),
       });
       annotateRequest(request.principal, lazyTarget());
       // Idempotency lookup first, so a replay (or a key reused for another request) is not counted against the run's

@@ -1,6 +1,8 @@
 import type { RouteDef } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { permissionDenied } from './permissions.js';
+import type { PermissionEntry } from '@vibem/shared';
 import type { Grant } from './tokens.js';
 
 /**
@@ -109,7 +111,17 @@ export function authorize(
   grant: Grant | null,
   route: Pick<RouteDef, 'scopes'>,
   target: () => AccessTarget,
-  opts: { invalidToken?: boolean; allowAll?: () => boolean } = {},
+  opts: {
+    invalidToken?: boolean;
+    allowAll?: () => boolean;
+    /**
+     * A config layer's explicit value of the route's capability for the caller (task VM-898): allowed opens the route
+     * past its scope, denied refuses it; undefined = the shipped default, which equals the scope.
+     */
+    permission?: () => { allowed: boolean; entry: PermissionEntry } | undefined;
+    /** Whether a layer explicitly lets a project-confined caller reach another project (`projects.*_other`). */
+    crossProject?: () => boolean;
+  } = {},
 ): boolean {
   if (route.scopes.includes('public')) return false;
   if (!grant) {
@@ -119,8 +131,10 @@ export function authorize(
       opts.invalidToken ? 'invalid or expired API token' : 'authentication required',
     );
   }
+  const permission = opts.permission?.();
+  if (permission && !permission.allowed) throw permissionDenied(permission.entry);
   let viaAllowAll = false;
-  if (!scopeAllows(grant, route.scopes)) {
+  if (!permission && !scopeAllows(grant, route.scopes)) {
     viaAllowAll = grant.kind === 'controller' && route.scopes.includes('owner') && (opts.allowAll?.() ?? false);
     if (!viaAllowAll) {
       throw new HttpError(403, 'forbidden', `this endpoint is not available to ${grant.kind} tokens`);
@@ -132,6 +146,7 @@ export function authorize(
   if (t.kind === 'none') return viaAllowAll;
   if (t.kind === 'missing') throw HttpError.notFound();
   if (t.kind === 'global' || t.id !== own) {
+    if (t.kind === 'project' && opts.crossProject?.()) return viaAllowAll;
     throw new HttpError(403, 'forbidden', 'this token is confined to another project');
   }
   return viaAllowAll;
