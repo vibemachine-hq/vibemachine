@@ -388,6 +388,18 @@ export function describeError(err: ApiError): string[] {
       }
       lines.push('  hint: add --yes to delete them');
     }
+    // A duplicate task (task VM-1021): the open tasks it looks like; the owner/controllers may create it anyway.
+    const dup = details as { candidates?: unknown };
+    if ((err.code === 'duplicate_task' || err.code === 'possible_duplicate') && Array.isArray(dup.candidates)) {
+      for (const c of dup.candidates as { key?: string; status?: string; score?: number; title?: string }[]) {
+        lines.push(`  ${c.key ?? ''}  ${c.status ?? ''}  ${String(c.score ?? '')}  ${c.title ?? ''}`);
+      }
+      lines.push(
+        err.code === 'possible_duplicate'
+          ? '  hint: add --allow-duplicate to create it anyway'
+          : '  hint: work on that task (or add to it) instead of filing a new one',
+      );
+    }
     // Only the node's allocatable resources are taken (task VM-177): the owner may start it anyway.
     const d = details as { forceable?: unknown; force_node?: unknown };
     if (d.forceable === true) {

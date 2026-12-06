@@ -55,6 +55,16 @@ export const ERROR_CODES = [
    * (`ui` = why it is a UI task); check it in a browser and attach one, or verify with `no_browser` and a reason.
    */
   'browser_check_missing',
+  /**
+   * A run created a task that duplicates an open task of the project (409, task VM-1021): `details {duplicate_of,
+   * task_id, candidates[{id, key, title, status, score, exact}]}`; work on (or hand over to) that task instead.
+   */
+  'duplicate_task',
+  /**
+   * The owner or a controller created a task like an open one (409, task VM-1021): `details {candidates[…]}` as above;
+   * repeat with `allow_duplicate: true` (CLI `--allow-duplicate`) to create it anyway.
+   */
+  'possible_duplicate',
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
 ] as const;

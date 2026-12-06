@@ -42,6 +42,7 @@ test('pause after cycle: Pause dropdown, draining line with what still runs and 
   // A task in review is the cycle's work: the drain waits for its test run.
   const task = await post<{ key: string }>(page, `/projects/${slug}/tasks`, {
     title: 'Ship the drain — длинное название задачи, чтобы проверить перенос строки',
+    allow_duplicate: true,
   });
   await post(page, `/tasks/${task.key}/start`);
   await post(page, `/tasks/${task.key}/review`);

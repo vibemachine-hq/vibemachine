@@ -88,7 +88,10 @@ test('inbox on the phone: swipe right answers, swipe left asks for a reason, lon
     if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
   });
   const project = await post<{ id: string; slug: string }>(page, '/projects', { name: 'Swipe shop' });
-  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, { title: 'Payment retries' });
+  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
+    title: 'Payment retries',
+    allow_duplicate: true,
+  });
   const item = (extra: object) =>
     post<Item>(page, '/inbox', { project_id: project.id, task_ids: [task.key], ...extra });
   const question = await item({
@@ -182,7 +185,10 @@ test('inbox on the phone: swipe right answers, swipe left asks for a reason, lon
 test('inbox: a notification tap opens the card in its group without a reload (VM-935)', async ({ page }, info) => {
   const tag = info.project.name;
   const project = await post<{ id: string; slug: string }>(page, '/projects', { name: `Notify shop ${tag}` });
-  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, { title: 'Refund flow' });
+  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
+    title: 'Refund flow',
+    allow_duplicate: true,
+  });
   const it = await post<Item>(page, '/inbox', {
     project_id: project.id,
     type: 'question',

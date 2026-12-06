@@ -246,7 +246,12 @@ describe('modes', () => {
     const token = runToken('merge');
     // Strictly later than the run's created_at (ISO timestamps with ms).
     await new Promise((r) => setTimeout(r, 5));
-    const late = await create({ title: 'Merge vibem/run-b into main (workspace)', type: 'merge', priority: 0 });
+    const late = await create({
+      title: 'Merge vibem/run-b into main (workspace)',
+      type: 'merge',
+      priority: 0,
+      allow_duplicate: true,
+    });
     expect(await nextKey('', token)).toBe(early.key);
     await call('POST', `/tasks/${early.key}/start`, undefined, token);
     await call('POST', `/tasks/${early.key}/review`, undefined, token);

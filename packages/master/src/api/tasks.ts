@@ -125,7 +125,7 @@ export function registerTaskRoutes(
     return withNotes;
   });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
-    service.create(project(params.id).id, body, who(principal)),
+    service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true }),
   );
   registerRoute(api, routes.createRequest, deps, ({ params, body, principal }) =>
     service.request(project(params.id).id, body, who(principal)),
@@ -219,6 +219,6 @@ export function registerTaskRoutes(
       : service.addAssumption(task, body.text, who(principal));
   });
   registerRoute(api, routes.bulkTasks, deps, ({ body, principal }) =>
-    service.bulk(body.ops, principal?.grant ?? null, who(principal)),
+    service.bulk(body.ops, principal?.grant ?? null, who(principal), { checkDuplicates: true }),
   );
 }

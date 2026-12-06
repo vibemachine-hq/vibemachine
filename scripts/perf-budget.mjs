@@ -254,7 +254,11 @@ async function measureServers({ loadMs, tasks }) {
       Array.from({ length: 8 }, async () => {
         while (next < tasks) {
           const n = next++;
-          await api('POST', `/projects/${slug}/tasks`, { title: `Perf task ${n}`, priority: n % 3 });
+          await api('POST', `/projects/${slug}/tasks`, {
+            title: `Perf task ${n}`,
+            priority: n % 3,
+            allow_duplicate: true,
+          });
         }
       }),
     );

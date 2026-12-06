@@ -67,7 +67,10 @@ test('inbox: one-click answers with a note, keys and the Failed reason of an own
   const tag = info.project.name;
   const desktop = tag === 'desktop';
   const shop = await post<{ id: string; slug: string }>(page, '/projects', { name: `Answers shop ${tag}` });
-  const task = await post<{ key: string }>(page, `/projects/${shop.slug}/tasks`, { title: 'Checkout: webhooks' });
+  const task = await post<{ key: string }>(page, `/projects/${shop.slug}/tasks`, {
+    title: 'Checkout: webhooks',
+    allow_duplicate: true,
+  });
   const ask = (title: string, extra: object = {}) =>
     post<Item>(page, '/inbox', { project_id: shop.id, type: 'question', title, task_ids: [task.key], ...extra });
   const secret = await ask(`Which webhook signing secret should checkout use? (${tag})`, {

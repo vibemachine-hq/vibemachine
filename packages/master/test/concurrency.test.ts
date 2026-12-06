@@ -51,7 +51,9 @@ async function call<T = Record<string, unknown>>(
   return { status: res.statusCode, body: res.json() as T, etag: res.headers.etag };
 }
 type Conflict = { error: { code: string; details: { current: { version: number } & Record<string, unknown> } } };
-const newTask = async () => (await call<Task>('POST', '/projects/sync-music/tasks', { title: 't' })).body;
+// Same title on purpose: the duplicate check (VM-1021) is confirmed with allow_duplicate.
+const newTask = async () =>
+  (await call<Task>('POST', '/projects/sync-music/tasks', { title: 't', allow_duplicate: true })).body;
 
 describe('versions and ETags', () => {
   it('new entities start at version 1 and every change increments it', async () => {

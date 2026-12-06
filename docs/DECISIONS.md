@@ -3477,3 +3477,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the route; SPEC §12.1). VM-225's handoff copy of research findings stays as it is. The run protocol line now says:
   notes on any task with `vibem task note`, edit only tasks you work on or filed, controller requests only for what a
   run may not do. The dev/test/merge harness token budgets in `harness.test.ts` grew by 25–30 tokens for that line.
+- **2026-12-06 — Duplicate tasks are caught on create by a lexical check, not by agents (task VM-1021).** Creates through
+  the API (`POST /projects/:id/tasks`, bulk create ops; CLI and MCP use them) compare the new title/description with the
+  project's open tasks (not `done`/`cancelled`): a normalised exact title (case, accents, punctuation, whitespace) always
+  matches; otherwise the Sørensen–Dice score of the title trigrams, raised (never lowered) by the word overlap of two
+  descriptions of ≥ 5 words (`max(t, 0.6 t + 0.4 d)`), from `duplicates.threshold` (default 0.85, null = exact titles
+  only). No LLM, no embeddings, no index: a few hundred open tasks are compared in memory per create. Runs get 409
+  `duplicate_task` with `details.duplicate_of` (no override); the owner and controllers get 409 `possible_duplicate` with
+  `details.candidates` and repeat with `allow_duplicate` (`--allow-duplicate`, the board's "Create anyway"). A run
+  repeating a create of the same normalised title within `duplicates.window_minutes` (default 10) gets its first task
+  back (201) — keyed on `created_by` so retries never file twice. Internal creates (merge/salvage, retrospectives,
+  automations, schedules, webhooks, provider sync) skip the check: their titles are generated and their own dedup
+  rules apply.

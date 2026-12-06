@@ -23,6 +23,7 @@ import {
   TASK_LOOKUP_MAX,
 } from '@vibem/shared';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
+import { DEFAULT_DUPLICATE_SETTINGS, findDuplicates, repeatedCreate, type DuplicateSettings } from './duplicates.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -71,7 +72,7 @@ type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | '
   Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes'>>;
 
 export interface TaskServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
+  db: Pick<MasterDatabase, 'transaction' | 'clock'> & { repos: Repos };
   events?: EventBus;
   /**
    * Placement hook for next-task selection (SPEC §4.3): whether a task's requirements can be met where the run is
@@ -122,6 +123,8 @@ export interface TaskServiceOptions {
    * path, so the run leaves the task properly instead of being orphaned. Called after the change, fire and forget.
    */
   steerRun?: (runId: string, text: string) => void;
+  /** Clock for the duplicate window (task VM-1021); default the database's clock, else `Date.now`. */
+  now?: () => number;
 }
 
 /** Modes for next-task selection: the work modes and the side modes (VM-112). */
@@ -827,8 +830,70 @@ export class TaskService {
     return task;
   }
 
-  create(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
-    return this.atomic(() => this.doCreate(projectId, input, who, aliases));
+  /**
+   * `checkDuplicates` (task VM-1021): creates through the API (single and bulk) are compared with the project's open
+   * tasks first — see {@link duplicateGate}. Internal creates (merge, retrospective, automations, webhooks) skip it.
+   */
+  create(
+    projectId: string,
+    input: ParsedCreate,
+    who: TaskActor,
+    aliases?: Map<string, string>,
+    opts: { checkDuplicates?: boolean } = {},
+  ): Task {
+    return this.atomic(
+      () =>
+        (opts.checkDuplicates ? this.duplicateGate(projectId, input, who) : undefined) ??
+        this.doCreate(projectId, input, who, aliases),
+    );
+  }
+
+  /** The project's effective `duplicates.*` (task VM-1021); the defaults without a config repository. */
+  private duplicateSettings(projectId: string): DuplicateSettings {
+    const config = this.repos.config;
+    if (!config) return DEFAULT_DUPLICATE_SETTINGS;
+    const d = projectConfigOf({ config, projects: this.repos.projects }, projectId).duplicates;
+    return { enabled: d.enabled, threshold: d.threshold, window_seconds: d.window_minutes * 60 };
+  }
+
+  /**
+   * Duplicate control on create (task VM-1021), no LLM: a run repeating a create of the same title within the window
+   * gets its first task back (returned here); a run creating a task like an open one is refused with `duplicate_task`
+   * naming it; the owner and controllers get `possible_duplicate` with the candidates unless `allow_duplicate`.
+   * Earlier creates of a bulk request are open tasks by now, so bulk creates are checked against each other too.
+   */
+  private duplicateGate(projectId: string, input: ParsedCreate, who: TaskActor): Task | undefined {
+    const settings = this.duplicateSettings(projectId);
+    if (!settings.enabled) return undefined;
+    const tasks = this.repos.tasks.list(projectId);
+    if (who.kind === 'run') {
+      const prior = repeatedCreate(tasks, who.actor, input.title, settings.window_seconds, this.now());
+      if (prior) return prior;
+    } else if (input.allow_duplicate) {
+      return undefined;
+    }
+    const candidates = findDuplicates(tasks, input.title, input.description, settings.threshold);
+    const first = candidates[0];
+    if (!first) return undefined;
+    const how = first.exact ? 'the same title' : `similarity ${first.score}`;
+    if (who.kind === 'run') {
+      throw new HttpError(409, 'duplicate_task', `duplicate of ${first.key} (${how}): ${first.title}`, {
+        duplicate_of: first.key,
+        task_id: first.id,
+        candidates,
+      });
+    }
+    throw new HttpError(
+      409,
+      'possible_duplicate',
+      `possible duplicate of ${candidates.map((c) => c.key).join(', ')} (${how} as ${first.key}: ${first.title}); ` +
+        'repeat with allow_duplicate (--allow-duplicate) to create it anyway',
+      { candidates },
+    );
+  }
+
+  private now(): number {
+    return this.opts.now?.() ?? this.opts.db.clock?.() ?? Date.now();
   }
 
   private doCreate(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
@@ -1964,11 +2029,21 @@ export class TaskService {
    * Bulk operations, applied in order and independently (one failing op does not undo the others). Create ops may
    * carry a `ref` alias; later ops can use it in `depends_on`, `parent_id` or `id` (imports of external backlogs).
    */
-  bulk(ops: (TaskBulkOp & { ref?: string })[], grant: Grant | null, who: TaskActor): TaskBulkResult {
-    return this.atomic(() => this.doBulk(ops, grant, who));
+  bulk(
+    ops: (TaskBulkOp & { ref?: string })[],
+    grant: Grant | null,
+    who: TaskActor,
+    opts: { checkDuplicates?: boolean } = {},
+  ): TaskBulkResult {
+    return this.atomic(() => this.doBulk(ops, grant, who, opts));
   }
 
-  private doBulk(ops: (TaskBulkOp & { ref?: string })[], grant: Grant | null, who: TaskActor): TaskBulkResult {
+  private doBulk(
+    ops: (TaskBulkOp & { ref?: string })[],
+    grant: Grant | null,
+    who: TaskActor,
+    opts: { checkDuplicates?: boolean },
+  ): TaskBulkResult {
     const own = grant ? projectRestriction(grant) : null;
     const aliases = new Map<string, string>();
     const results: TaskBulkResult['results'] = [];
@@ -2006,7 +2081,7 @@ export class TaskService {
             const deps = op.task.depends_on ?? [];
             const later = deps.filter((d) => pending.has(d) && !aliases.has(d));
             const input = { ...op.task, depends_on: deps.filter((d) => !later.includes(d)) } as ParsedCreate;
-            task = this.create(project.id, input, who, aliases);
+            task = this.create(project.id, input, who, aliases, opts);
             if (op.ref) {
               aliases.set(op.ref, task.id);
               pending.delete(op.ref);

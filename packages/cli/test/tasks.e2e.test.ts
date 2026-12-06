@@ -142,8 +142,17 @@ describe('vibem task', () => {
     expect(show.out).toContain(`depends on: ${k1}`);
     expect((await vibem(['task', 'show', k2.toLowerCase()])).out[0]).toBe(`task: ${k2} Second`);
     // Bug 208: lower-case keys in --dep/--parent.
+    // A second "Third" (VM-1021): warned with the candidate, created with --allow-duplicate.
+    const dup = await vibem(['task', 'add', 'Third'], { env });
+    expect(dup.code).toBe(1);
+    expect(dup.err.join('\n')).toMatch(/possible_duplicate[\s\S]*--allow-duplicate/);
     const k3 = keyOf(
-      (await vibem(['task', 'add', 'Third', '--dep', k1.toLowerCase(), '--parent', k2.toLowerCase()], { env })).out,
+      (
+        await vibem(
+          ['task', 'add', 'Third', '--dep', k1.toLowerCase(), '--parent', k2.toLowerCase(), '--allow-duplicate'],
+          { env },
+        )
+      ).out,
     );
     const third = (await vibem(['task', 'show', k3])).out;
     expect(third).toContain(`depends on: ${k1}`);

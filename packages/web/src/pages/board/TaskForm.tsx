@@ -9,10 +9,12 @@ import type { MilestoneView, Project, Task } from '@vibem/shared';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, errorMessage } from '../../lib/api.js';
+import { taskHref } from '../../ui/TaskRef.js';
 import { Button, Segmented } from '../controls.js';
 import {
   boardKey,
   createTask,
+  duplicateCandidates,
   editTask,
   EMPTY_FORM,
   formOf,
@@ -100,7 +102,8 @@ export function TaskFormDialog({
   }, [onClose]);
 
   const save = useMutation({
-    mutationFn: (f: TaskForm) => (base.task ? editTask(base.task, base.form, f) : createTask(project.id, f)),
+    mutationFn: ({ form: f, allowDuplicate }: { form: TaskForm; allowDuplicate?: boolean }) =>
+      base.task ? editTask(base.task, base.form, f) : createTask(project.id, f, undefined, allowDuplicate),
     onSuccess: (t) => {
       client.setQueryData<Task[]>(boardKey(project.id), (l) => upsert(l, t));
       client.setQueryData(taskKey(t.key), t);
@@ -110,6 +113,8 @@ export function TaskFormDialog({
     },
   });
   const conflict = save.error instanceof ApiError && save.error.code === 'version_conflict';
+  // Open tasks the new one looks like (task VM-1021): listed, and "Create anyway" repeats with allow_duplicate.
+  const duplicates = duplicateCandidates(save.error);
   const reload = () => {
     // Take the current task from the conflict answer when the master sent it, else from the board list.
     const details = (save.error as ApiError).details as { current?: Task } | undefined;
@@ -125,7 +130,7 @@ export function TaskFormDialog({
     const problem = formProblem(form);
     setInvalid(problem);
     if (!problem) {
-      save.mutate(form);
+      save.mutate({ form });
       return;
     }
     // Move to the field at fault: focus it and bring it into view (on phones the form is taller than the screen).
@@ -319,7 +324,32 @@ export function TaskFormDialog({
               />
             </div>
           ) : null}
-          {save.error ? (
+          {duplicates ? (
+            <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
+              <p className="text-yellow">This looks like an open task. Create it anyway?</p>
+              <ul className="flex flex-col gap-1">
+                {duplicates.map((c) => (
+                  <li key={c.key} className="flex min-w-0 gap-2">
+                    <a
+                      href={taskHref({ project_slug: project.slug, key: c.key })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 font-mono text-blue hover:underline"
+                    >
+                      {c.key}
+                    </a>
+                    <span className="min-w-0 break-words">{c.title}</span>
+                    <span className="shrink-0 text-tx3">{c.status}</span>
+                  </li>
+                ))}
+              </ul>
+              <div>
+                <Button onClick={() => save.mutate({ form, allowDuplicate: true })} disabled={save.isPending}>
+                  Create anyway
+                </Button>
+              </div>
+            </div>
+          ) : save.error ? (
             <p role="alert" className="text-[13px] text-red">
               {conflict ? 'The task changed while you were editing. ' : errorMessage(save.error)}
               {conflict ? (
