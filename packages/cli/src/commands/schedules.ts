@@ -6,7 +6,7 @@ import type { Context } from '../context.js';
 import { idOrName } from './by-name.js';
 import { detail, line } from '../output.js';
 
-const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'runbook', 'event'] as const;
+const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'runbook', 'event', 'integration_smoke'] as const;
 
 function actionText(a: ScheduleAction, runbooks: ReadonlyMap<string, string> = new Map()): string {
   switch (a.kind) {
@@ -20,6 +20,8 @@ function actionText(a: ScheduleAction, runbooks: ReadonlyMap<string, string> = n
       return `deploy to ${a.environment}`;
     case 'event':
       return 'event only';
+    case 'integration_smoke':
+      return `live smoke ${a.providers?.join(', ') ?? 'of every provider'}`;
     case 'runbook': {
       const name = runbooks.get(a.runbook_id);
       return name ? `runbook "${name}"` : `runbook ${a.runbook_id}`;
@@ -48,6 +50,12 @@ const ACTION_OPTIONS: Record<string, OptionSpec> = {
     description: "runbook: the runbook to run (its policy: ask first or run; 'vibem runbook ls')",
   },
   input: { type: 'string', multiple: true, value: '<name=value>', description: 'runbook: an input value (repeatable)' },
+  provider: {
+    type: 'string',
+    multiple: true,
+    value: '<id>',
+    description: 'integration_smoke (global): a provider to check (repeatable; default all)',
+  },
 };
 
 function action(ctx: Context, required: boolean): ScheduleAction | undefined {
@@ -95,6 +103,10 @@ function action(ctx: Context, required: boolean): ScheduleAction | undefined {
         inputs[r.slice(0, eq)] = r.slice(eq + 1);
       }
       return { kind, runbook_id, ...(Object.keys(inputs).length ? { inputs } : {}) };
+    }
+    case 'integration_smoke': {
+      const providers = ctx.strs('provider');
+      return { kind, ...(providers.length ? { providers } : {}) };
     }
     default:
       return { kind: 'event' };
@@ -198,7 +210,10 @@ export const scheduleCommands: Command[] = [
     write: true,
     options: {
       project: projectOpt,
-      global: { type: 'boolean', description: 'a global schedule (owner only; inbox or event actions)' },
+      global: {
+        type: 'boolean',
+        description: 'a global schedule (owner only; inbox, event or integration_smoke actions)',
+      },
       cron: { type: 'string', value: '<expr>', description: "e.g. '0 3 * * *' (every night at 3), '@weekly'" },
       disabled: { type: 'boolean', description: 'create it disabled' },
       ...ACTION_OPTIONS,

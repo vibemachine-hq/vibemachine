@@ -11,6 +11,9 @@
  */
 import {
   DEFAULT_CONFIG,
+  LIVE_SMOKE_PROVIDER_IDS,
+  type LiveSmokeProvider,
+  type LiveSmokeReport,
   nextCronTime,
   ownerTimeZone,
   resolveConfig,
@@ -63,6 +66,8 @@ export interface ScheduleServiceDeps {
     AutomationActions,
     'createTask' | 'createInbox' | 'startRun' | 'deploy' | 'reportFailure' | 'resolveFailure'
   >;
+  /** Live smoke tests of cloud providers (task VM-822), for `integration_smoke` actions. */
+  smoke?: { run(providers: LiveSmokeProvider[] | undefined, actor: string): Promise<LiveSmokeReport> };
   events?: EventBus;
   now?: () => number;
 }
@@ -128,6 +133,20 @@ export class ScheduleService {
   }
 
   private checkAction(project: Project | null, action: ScheduleAction): void {
+    if (action.kind === 'integration_smoke') {
+      if (project) {
+        throw new HttpError(400, 'validation_failed', 'an integration_smoke schedule is global (no project)', [
+          { path: 'body.project', message: 'leave the project out' },
+        ]);
+      }
+      const unknown = (action.providers ?? []).filter((p) => !(LIVE_SMOKE_PROVIDER_IDS as string[]).includes(p));
+      if (unknown.length) {
+        throw new HttpError(400, 'validation_failed', `unknown live smoke provider(s): ${unknown.join(', ')}`, [
+          { path: 'body.action.providers', message: `one of ${LIVE_SMOKE_PROVIDER_IDS.join(', ')}` },
+        ]);
+      }
+      return;
+    }
     if (!project) {
       if (PROJECT_ACTIONS.has(action.kind)) {
         throw new HttpError(400, 'validation_failed', `a ${action.kind} schedule belongs to a project`, [
@@ -355,6 +374,11 @@ export class ScheduleService {
         return {};
       case 'runbook':
         return this.runbook(s, a, actor);
+      case 'integration_smoke': {
+        if (!this.deps.smoke) throw new Error('live smoke tests are not available on this master (no secrets vault)');
+        const r = await this.deps.smoke.run(a.providers as LiveSmokeProvider[] | undefined, actor);
+        return { ok: r.ok, failed: r.failed, skipped: r.skipped, refused: r.refused };
+      }
     }
   }
 
@@ -484,5 +508,7 @@ function describe(action: ScheduleAction, result: Record<string, unknown>): stri
       return 'fired';
     case 'runbook':
       return result.run_id ? `runbook ${String(result.runbook ?? '')} started` : 'asked whether to run the runbook';
+    case 'integration_smoke':
+      return `live smoke: ${String(result.ok)} ok, ${String(result.failed)} failed, ${String(result.skipped)} skipped`;
   }
 }

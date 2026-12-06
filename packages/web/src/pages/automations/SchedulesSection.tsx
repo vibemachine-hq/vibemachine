@@ -34,7 +34,10 @@ const KIND_LABELS: Record<Kind, string> = {
   deploy: 'Deploy',
   runbook: 'Run a runbook (asks first unless the runbook is auto)',
   event: 'Only fire the event (for automation rules)',
+  integration_smoke: 'Live smoke tests of cloud integrations',
 };
+/** Kinds only a global schedule may have. */
+const GLOBAL_KINDS: readonly Kind[] = ['integration_smoke'];
 const PROJECT_KINDS: readonly Kind[] = ['create_task', 'start_run', 'deploy', 'runbook'];
 
 /** "start a test run", "create task “Update deps”", "run runbook “Debloat TV”" (with its name when known). */
@@ -52,6 +55,8 @@ export function scheduleActionText(a: ScheduleAction, runbookName?: string): str
       return 'fire schedule.fired';
     case 'runbook':
       return runbookName ? `run runbook “${runbookName}”` : 'run a runbook';
+    case 'integration_smoke':
+      return a.providers?.length ? `live smoke of ${a.providers.join(', ')}` : 'live smoke of every cloud provider';
   }
 }
 
@@ -359,7 +364,9 @@ function ScheduleDialog({
               ? picked && !inputs.error
                 ? { kind, runbook_id: runbookId, ...(inputs.value ? { inputs: inputs.value } : {}) }
                 : null
-              : { kind: 'event' };
+              : kind === 'integration_smoke'
+                ? { kind, ...(a?.kind === 'integration_smoke' && a.providers ? { providers: a.providers } : {}) }
+                : { kind: 'event' };
   const problem = !name.trim()
     ? 'Give the schedule a name.'
     : cronError
@@ -385,7 +392,9 @@ function ScheduleDialog({
       onClose();
     },
   });
-  const kinds = (Object.keys(KIND_LABELS) as Kind[]).filter((k) => project || !PROJECT_KINDS.includes(k));
+  const kinds = (Object.keys(KIND_LABELS) as Kind[]).filter((k) =>
+    project ? !GLOBAL_KINDS.includes(k) : !PROJECT_KINDS.includes(k),
+  );
   const words = cronError ? null : cronInWords(cron);
   return (
     <Dialog
@@ -528,13 +537,21 @@ function ScheduleDialog({
               A runbook that asks first opens an inbox question — Run now, Skip, or ask again in 24 hours.
             </p>
           </>
+        ) : kind === 'integration_smoke' ? (
+          <p className="text-tx3">
+            The master checks each cloud provider (GitHub, GitLab, Slack, Gemini, …) with one read-only call, using the
+            test-account tokens stored as <span className="font-mono">SMOKE_*</span> secrets. Providers without tokens
+            are skipped and listed in one owner check; failures raise a health item.
+          </p>
         ) : (
           <p className="text-tx3">
             Fires <span className="font-mono">schedule.fired</span> only — add an automation rule on it for a script or
             a webhook.
           </p>
         )}
-        {!project ? <p className="text-tx3">Global schedules can ask in the inbox or fire the event.</p> : null}
+        {!project ? (
+          <p className="text-tx3">Global schedules can ask in the inbox, fire the event or run the live smoke tests.</p>
+        ) : null}
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (

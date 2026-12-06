@@ -1,6 +1,14 @@
-// Integration commands (SPEC §17.44, task VM-817): ls|add|show|set|test|rm. `use` is VM-818, `ops`/`call` VM-821.
+// Integration commands (SPEC §17.44, task VM-817): ls|add|show|set|test|rm; smoke (live smoke tests, VM-822). `use` is VM-818, `ops`/`call` VM-821.
 // Credentials never go on the command line: --token reads stdin (-) or a file (@path), --token-secret names a vault secret.
-import type { Integration, IntegrationTestResult, ProjectIntegrations, SecretInput } from '@vibem/shared';
+import {
+  LIVE_SMOKE_PROVIDER_IDS,
+  LIVE_SMOKE_PROVIDERS,
+  type Integration,
+  type IntegrationTestResult,
+  type LiveSmokeReport,
+  type ProjectIntegrations,
+  type SecretInput,
+} from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -299,6 +307,54 @@ export const integrationCommands: Command[] = [
     },
   },
   {
+    path: ['integration', 'smoke'],
+    summary:
+      'live smoke tests of cloud providers with test-account tokens (SMOKE_* vault secrets; missing ones skip with ' +
+      'one owner check); --last shows the newest report, --secrets the secret names',
+    args: [{ name: 'provider', rest: true }],
+    write: true,
+    options: {
+      last: { type: 'boolean', description: 'show the newest report instead of running' },
+      secrets: { type: 'boolean', description: 'list each provider with its secret names (no call)' },
+    },
+    async run(ctx) {
+      const providers = (ctx.args.provider as string[] | undefined) ?? [];
+      const unknown = providers.filter((p) => !(LIVE_SMOKE_PROVIDER_IDS as string[]).includes(p));
+      if (unknown.length) {
+        throw new UsageError(
+          `unknown provider ${unknown.join(', ')} (${LIVE_SMOKE_PROVIDER_IDS.join(', ')})`,
+          ctx.command,
+        );
+      }
+      if (ctx.flag('secrets')) {
+        const rows = LIVE_SMOKE_PROVIDER_IDS.filter((p) => !providers.length || providers.includes(p)).map((p) => ({
+          provider: p,
+          label: LIVE_SMOKE_PROVIDERS[p].label,
+          secrets: [...LIVE_SMOKE_PROVIDERS[p].secrets],
+          optional: [...LIVE_SMOKE_PROVIDERS[p].optional],
+        }));
+        ctx.print(rows, () =>
+          rows.map(
+            (r) =>
+              `${r.provider.padEnd(11)} ${r.secrets.join(' ')}${r.optional.length ? ` [${r.optional.join(' ')}]` : ''}`,
+          ),
+        );
+        return undefined;
+      }
+      const r = ctx.flag('last')
+        ? await ctx.call('getIntegrationSmoke', {})
+        : await ctx.call('runIntegrationSmoke', {
+            body: (providers.length ? { providers } : {}) as never,
+          });
+      if (!r) {
+        ctx.print(r, () => ['no live smoke run since the master started: vibem integration smoke']);
+        return undefined;
+      }
+      ctx.print(r, () => smokeLines(r));
+      return r.failed || r.refused ? 1 : undefined;
+    },
+  },
+  {
     path: ['integration', 'rm'],
     summary: 'remove an integration (not built-in or env-seeded ones)',
     args: [{ name: 'integration', required: true }],
@@ -392,3 +448,21 @@ export const integrationCommands: Command[] = [
     },
   },
 ];
+
+/** One line per provider, then the totals and what to do about skipped ones. */
+export function smokeLines(r: LiveSmokeReport): string[] {
+  const mark = { ok: 'ok     ', failed: 'FAILED ', skipped: 'skipped', refused: 'REFUSED' } as const;
+  const lines = r.results.map((x) => {
+    const what =
+      x.status === 'skipped'
+        ? `missing ${x.missing_secrets.join(', ')}`
+        : x.status === 'ok'
+          ? [x.identity, x.detail].filter(Boolean).join(' · ')
+          : (x.error ?? '');
+    return `${mark[x.status]} ${x.provider.padEnd(11)} ${what}${x.status === 'ok' || x.status === 'failed' ? ` (${x.ms} ms)` : ''}`;
+  });
+  lines.push('', `${r.ok} ok, ${r.failed} failed, ${r.skipped} skipped, ${r.refused} refused`);
+  if (r.skipped)
+    lines.push('store test-account tokens with: vibem secret set <NAME> (see the owner check in the inbox)');
+  return lines;
+}
