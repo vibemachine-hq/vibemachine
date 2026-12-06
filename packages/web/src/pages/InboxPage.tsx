@@ -21,6 +21,7 @@ import {
   Send,
   ShieldAlert,
   ChevronUp,
+  Filter,
   X,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -918,19 +919,64 @@ export function InboxPage() {
         ))}
       </div>
 
-      {/* Old links' quick focus and question groups (VM-927, digest links): removable tags. */}
-      {focus || group ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Active filters">
+      {/* The filter line (design VM-928 artboard 02): what is filtered, each removable, and Clear filters. */}
+      {filtered || view !== 'open' ? (
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx3"
+          role="group"
+          aria-label="Active filters"
+        >
+          <Filter size={13} aria-hidden className="shrink-0" />
+          <span>Showing</span>
+          {show !== 'all' ? (
+            <FilterTag label="Clear the view filter" onClick={() => set('view', null)}>
+              {show === 'fyi' ? 'FYI' : 'Needs me'}
+            </FilterTag>
+          ) : null}
+          {type ? (
+            <FilterTag label={`Clear the ${typeChipLabel(type)} filter`} onClick={() => set('type', null)}>
+              {typeChipLabel(type)}
+            </FilterTag>
+          ) : null}
+          {project ? (
+            <FilterTag label="Clear the project filter" onClick={() => set('project', null)}>
+              {project === 'global'
+                ? 'Platform'
+                : ((projects.data ?? []).find((p) => p.slug === project || p.id === project)?.name ?? project)}
+            </FilterTag>
+          ) : null}
+          {view !== 'open' ? (
+            <FilterTag label="Clear the status filter" onClick={() => set('status', null)}>
+              {INBOX_VIEWS[view].label}
+            </FilterTag>
+          ) : null}
           {focus ? (
-            <Chip active label={`Clear the ${focus} filter`} onClick={() => set('focus', null)}>
-              {`${focus} ✕`}
-            </Chip>
+            <FilterTag label={`Clear the ${focus} filter`} onClick={() => set('focus', null)}>
+              {focus}
+            </FilterTag>
           ) : null}
           {group ? (
-            <Chip active label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
-              <span className="min-w-0 truncate">{`group ${group} ✕`}</span>
-            </Chip>
+            <FilterTag label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
+              {`group ${group}`}
+            </FilterTag>
           ) : null}
+          <button
+            type="button"
+            className="ml-1 text-blue hover:underline max-md:min-h-11"
+            onClick={() =>
+              setParams(
+                (prev) => {
+                  const next = new URLSearchParams();
+                  const sorted = prev.get('sort');
+                  if (sorted) next.set('sort', sorted);
+                  return next;
+                },
+                { replace: true },
+              )
+            }
+          >
+            Clear filters
+          </button>
         </div>
       ) : null}
 
@@ -1063,6 +1109,21 @@ export function InboxPage() {
         </section>
       )}
     </div>
+  );
+}
+
+/** A removable filter tag of the filter line. */
+function FilterTag({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded border border-bd bg-s2 px-1.5 font-mono text-[11px] text-tx2 hover:text-tx max-md:h-9"
+    >
+      <span className="min-w-0 truncate">{children}</span>
+      <X size={11} aria-hidden className="shrink-0" />
+    </button>
   );
 }
 

@@ -173,6 +173,9 @@ test('inbox: grouped by project and task, filters in the URL, deep links open th
   await expect(page).toHaveURL(/[?&]project=shop(&|$)/);
   await expect(page.getByTestId('inbox-project')).toHaveCount(1);
   await expect(replay.locator('article')).toHaveCount(3);
+  const line = page.getByRole('group', { name: 'Active filters' });
+  await expect(line).toContainText('FYI');
+  await expect(line).toContainText('Agent decisions');
   await shot(page, info, 'vm929-inbox-fyi-filtered');
   await page.reload();
   await expect(page.getByRole('radio', { name: /^FYI/ })).toHaveAttribute('aria-checked', 'true');
