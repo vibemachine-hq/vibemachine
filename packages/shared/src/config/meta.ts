@@ -1564,6 +1564,24 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       effect: 'immediate',
     },
+    'inbox.stale': {
+      label: 'Stale items',
+      description:
+        'Items nobody needs any more — their tasks are done or cancelled, the run that asked ended, or the same ' +
+        'question was answered elsewhere. Resolve them = they close themselves with a note after the delay below; ' +
+        'Only mark = they stay, marked stale, until you clear them.',
+      control: sel(['auto', 'mark'], { auto: 'Resolve them', mark: 'Only mark' }),
+      effect: 'immediate',
+      related: ['inbox.stale_resolve_minutes'],
+    },
+    'inbox.stale_resolve_minutes': {
+      label: 'Resolve stale items after',
+      description: 'How long a stale item stays in the inbox, marked, before it resolves itself. 0 = right away.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+      related: ['inbox.stale'],
+    },
   }),
 
   ...group('notifications', {

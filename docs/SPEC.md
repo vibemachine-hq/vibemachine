@@ -675,6 +675,12 @@ title, context (markdown), options [{key,label,description}], default_option, re
 urgency (low|normal|urgent), blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired),
 answer {option,text,by,at}, thread (messages), created_by, created_at
 ```
+- **Stale items** (task VM-934): an open item nobody needs any more is marked by the inbox sweep (`stale_reason`,
+  `stale_at`): every linked task is done or cancelled; no linked task and the run that asked ended (not idle
+  controller/chat sessions, not controller requests); or a question/decision repeats one answered in the project.
+  The mark goes away with the reason (a task reopened). `inbox.stale: auto` (default) resolves them with a note
+  `inbox.stale_resolve_minutes` (default 60) after the mark, `mark` keeps them; the inbox header shows "N stale ·
+  Clear" (`POST /inbox/stale/clear`), cards are dashed with the reason. System items never go stale.
 - **One question per card** (owner request, task VM-927): a `question`/`decision` holds exactly one question with its
   own options (that answer that question), default and recommendation (`recommended_option`). `POST /inbox` refuses
   items that pack several (Q1/Q2 markers, numbered questions, options keyed per question) with a message to split

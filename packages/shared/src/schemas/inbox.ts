@@ -148,6 +148,13 @@ export const InboxItem = named(
     group_key: z.string().nullable().optional(),
     /** The option the asker recommends (task VM-927); absent/null = none (the default stands for it). */
     recommended_option: z.string().nullable().optional(),
+    /**
+     * Stale (task VM-934): why nobody needs this open item any more (its tasks are done or cancelled, the run that asked
+     * ended, the same question was answered elsewhere) and since when; absent/null = not stale. With `inbox.stale:
+     * auto` it resolves itself `inbox.stale_resolve_minutes` after `stale_at`.
+     */
+    stale_reason: z.string().nullable().optional(),
+    stale_at: Timestamp.nullable().optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the
@@ -308,6 +315,13 @@ export const InboxAcknowledgeRequest = named(
 export type InboxAcknowledgeRequest = z.infer<typeof InboxAcknowledgeRequest>;
 export const InboxAcknowledged = named('InboxAcknowledged', z.object({ items: z.array(InboxItem) }));
 export type InboxAcknowledged = z.infer<typeof InboxAcknowledged>;
+
+/** `POST /inbox/stale/clear` (task VM-934): one project (slug, ULID or `global`) or, omitted, every project. */
+export const InboxClearStaleRequest = named(
+  'InboxClearStaleRequest',
+  z.object({ project: z.string().max(200).optional() }),
+);
+export type InboxClearStaleRequest = z.input<typeof InboxClearStaleRequest>;
 
 /** Longest mute of a health check (task VM-145): 30 days. */
 export const HEALTH_MUTE_MAX_MINUTES = 43_200;

@@ -680,6 +680,13 @@
       "when": 1796570053284,
       "tag": "0096_inbox_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1796572901632,
+      "tag": "0097_inbox_stale",
+      "breakpoints": true
     }
   ]
 }

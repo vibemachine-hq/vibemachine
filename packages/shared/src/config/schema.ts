@@ -731,6 +731,14 @@ function build() {
       }),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
+      /**
+       * Stale items (task VM-934): an open item whose linked tasks are all done or cancelled, whose asking run ended
+       * with nothing left that waits for it, or that repeats an answered item is marked stale. `auto` resolves it with a
+       * note after `stale_resolve_minutes`; `mark` only marks it (the owner clears it from the inbox header).
+       */
+      stale: z.enum(['auto', 'mark']),
+      /** Minutes a stale item stays visible (marked) before `stale: auto` resolves it; 0 = at the next sweep. */
+      stale_resolve_minutes: z.int().min(0).max(AUTO_RESOLVE_MAX_MINUTES),
     }),
     notifications: obj({
       channels: z.array(z.enum(NOTIFICATION_CHANNELS)),
@@ -1391,6 +1399,8 @@ export const DEFAULT_CONFIG: Config = {
       assumption: 2880,
     },
     pause_in_quiet_hours: false,
+    stale: 'auto',
+    stale_resolve_minutes: 60,
   },
   notifications: {
     channels: ['webpush'],

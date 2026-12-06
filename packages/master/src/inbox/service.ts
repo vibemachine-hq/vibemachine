@@ -29,6 +29,7 @@ import {
   type InboxSecretEntry,
   type InboxType,
   type JsonObject,
+  type Run,
   type Task,
 } from '@vibem/shared';
 import { projectRestriction } from '../auth/authorize.js';
@@ -47,6 +48,7 @@ import {
   VARIANT_PICK,
 } from '../tasks/design-review.js';
 import { durationText } from './health.js';
+import { staleReason, twinTitle } from './stale.js';
 import { PermissionService } from '../auth/permissions.js';
 
 export interface InboxServiceOptions {
@@ -155,6 +157,11 @@ export class InboxService {
       } catch (err) {
         this.opts.onError?.(err);
       }
+      try {
+        this.sweepStale();
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
     }, this.opts.sweepMs ?? 60_000);
     this.timer.unref();
   }
@@ -162,6 +169,92 @@ export class InboxService {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+  }
+
+  /**
+   * Stale items (task VM-934): marks open items nobody needs any more (`stale.ts`), clears the mark when the reason is
+   * gone, and with `inbox.stale: auto` resolves those marked at least `inbox.stale_resolve_minutes` ago, with a note.
+   * Returns the number marked and resolved.
+   */
+  sweepStale(): { marked: number; resolved: number } {
+    const open = this.repos.inbox.list({ status: 'open' });
+    // Answered twins (VM-934): one pass over the answered items of each project, keyed by type and title.
+    const answered = new Map<string, string>();
+    for (const status of ['answered', 'expired', 'resolved'] as const) {
+      for (const i of this.repos.inbox.list({ status })) {
+        if ((i.type !== 'question' && i.type !== 'decision') || !i.answer) continue;
+        const key = `${i.project_id ?? ''}|${i.type}|${twinTitle(i.title)}`;
+        if (!answered.has(key)) answered.set(key, i.id);
+      }
+    }
+    const look = {
+      task: (id: string) => this.repos.tasks.get(id),
+      run: (id: string) => this.repos.runs.get(id) as { status: Run['status'] } | undefined,
+      answeredTwin: (item: InboxItem) => {
+        const id = answered.get(`${item.project_id ?? ''}|${item.type}|${twinTitle(item.title)}`);
+        return id && id !== item.id ? { id } : undefined;
+      },
+    };
+    let marked = 0;
+    let resolved = 0;
+    const now = this.now();
+    for (const item of open) {
+      const reason = staleReason(item, look);
+      if (reason !== (item.stale_reason ?? null)) {
+        const updated = this.atomic(() => {
+          const current = this.repos.inbox.get(item.id);
+          if (!current || current.status !== 'open') return undefined;
+          return this.repos.inbox.update(item.id, {
+            stale_reason: reason,
+            // A changed reason keeps the first mark's time: the item has been unneeded since then.
+            stale_at: reason ? (current.stale_at ?? this.iso()) : null,
+          });
+        });
+        if (!updated) continue;
+        this.publish(
+          'inbox.updated',
+          updated,
+          'system',
+          `${item.title} (${reason ? `stale: ${reason}` : 'not stale'})`,
+        );
+        if (reason) marked++;
+        item.stale_reason = updated.stale_reason ?? null;
+        item.stale_at = updated.stale_at ?? null;
+      }
+      if (!item.stale_reason || !item.stale_at) continue;
+      const cfg = this.config(item.project_id).inbox;
+      if (cfg.stale !== 'auto') continue;
+      if (Date.parse(item.stale_at) + cfg.stale_resolve_minutes * 60_000 > now) continue;
+      this.closeWithNote(item, AUTO_ACTOR, `Resolved as stale: ${item.stale_reason}.`, `stale: ${item.stale_reason}`);
+      resolved++;
+    }
+    return { marked, resolved };
+  }
+
+  /**
+   * "Clear stale" (task VM-934): resolves every open stale item the caller may see — of one project, or all — with
+   * the note, now, whatever `inbox.stale` says. Returns the resolved items.
+   */
+  clearStale(projectId: string | null | undefined, grant: Grant | null, actor: string): InboxItem[] {
+    this.sweepStale();
+    const own = grant ? projectRestriction(grant) : null;
+    const scope = own ?? projectId;
+    const out: InboxItem[] = [];
+    for (const item of this.repos.inbox.list({
+      status: 'open',
+      ...(scope !== undefined ? { project_id: scope } : {}),
+    })) {
+      if (!item.stale_reason) continue;
+      this.closeWithNote(
+        item,
+        actor,
+        `Resolved as stale by ${actor}: ${item.stale_reason}.`,
+        `stale: ${item.stale_reason}`,
+      );
+      const done = this.repos.inbox.get(item.id);
+      if (done) out.push(done);
+    }
+    return out;
   }
 
   /** Effective config for a project (or the global layer); an invalid stored layer falls back to the defaults. */
@@ -260,6 +353,15 @@ export class InboxService {
     const mine = grant?.kind === 'run' ? item.run_id === grant.run : true;
     if (!mine && !this.seesProject(grant, item.project_id)) throw HttpError.notFound('inbox item not found');
     return item;
+  }
+
+  /** A project filter (`global`, slug or ULID) as a project id (null = global items), undefined = all. */
+  projectRef(ref: string | undefined): string | null | undefined {
+    if (!ref) return undefined;
+    if (ref === 'global') return null;
+    const p = this.repos.projects.resolve(ref);
+    if (!p) throw HttpError.notFound('project not found');
+    return p.id;
   }
 
   list(

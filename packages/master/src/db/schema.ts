@@ -518,6 +518,12 @@ export const inboxItems = sqliteTable(
     group_key: text('group_key'),
     /** The option the asker recommends (task VM-927); null = none (the default is drawn as recommended). */
     recommended_option: text('recommended_option'),
+    /**
+     * Stale items (task VM-934): why nobody needs the open item any more (`VM-12 is done`, `the run that asked ended`,
+     * `answered in <id>`) and since when; null = not stale. Set and cleared by the inbox sweep.
+     */
+    stale_reason: text('stale_reason'),
+    stale_at: text('stale_at'),
     /** The item has an owner-only value in `inbox_secrets` (task VM-437). */
     has_owner_value: bool('has_owner_value').notNull().default(false),
     status: text('status').$type<InboxStatus>().notNull().default('open'),

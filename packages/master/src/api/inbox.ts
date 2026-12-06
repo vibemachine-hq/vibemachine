@@ -67,6 +67,10 @@ export function registerInboxRoutes(
       actorOf(principal),
     ),
   }));
+  // Task VM-934: "Clear stale" in the inbox header.
+  registerRoute(api, routes.clearStaleInboxItems, deps, ({ body, principal }) => ({
+    items: inbox.clearStale(inbox.projectRef(body.project), grantOf(principal), actorOf(principal)),
+  }));
   registerRoute(api, routes.muteInboxItem, deps, ({ params, body, principal, expectVersion }) =>
     inbox.mute(expectVersion(inbox.load(params.id, grantOf(principal))), body.minutes, actorOf(principal)),
   );

@@ -390,3 +390,25 @@ describe('question groups (VM-927)', () => {
     expect((await vibem(['inbox', 'wait'])).code).not.toBe(0);
   });
 });
+
+describe('stale items (VM-934)', () => {
+  it('inbox clear-stale resolves the stale items and ls marks them', async () => {
+    const key = await newTask('inbox-proj', 'Soon cancelled');
+    const id = idOf((await vibem(['ask', 'Still needed?', '-p', 'inbox-proj', '--task', key])).out);
+    await fetch(`${m.url}/api/v1/tasks/${key}/cancel`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${m.owner}`, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    m.app.inbox!.sweepStale();
+    const ls = await vibem(['inbox', 'ls', '-p', 'inbox-proj', '--status', 'open']);
+    expect(ls.out.find((l) => l.startsWith(id))).toContain('  stale  ');
+    expect(
+      (await vibem(['inbox', 'show', id])).out.some((l) => l.startsWith(`stale: ${key} is cancelled (since `)),
+    ).toBe(true);
+    const cleared = await vibem(['inbox', 'clear-stale', '-p', 'inbox-proj']);
+    expect(cleared.code).toBe(0);
+    expect(cleared.out).toEqual([expect.stringMatching(new RegExp(`^resolved ${id} .*\\(${key} is cancelled\\)$`))]);
+    expect((await vibem(['inbox', 'clear-stale'])).out).toEqual(['no stale items']);
+  });
+});

@@ -157,6 +157,7 @@ import {
   InboxMessageCreate,
   InboxMuteRequest,
   InboxAcknowledgeRequest,
+  InboxClearStaleRequest,
   InboxAcknowledged,
 } from '../schemas/inbox.js';
 import {
@@ -1567,6 +1568,17 @@ export const routes = defineRoutes({
     tags: ['inbox'],
     scopes: [O, CG],
     body: InboxAcknowledgeRequest,
+    response: InboxAcknowledged,
+  },
+  clearStaleInboxItems: {
+    method: 'POST',
+    path: '/inbox/stale/clear',
+    summary:
+      'Clear stale items (task VM-934): resolves every open item marked stale (its tasks done or cancelled, its run ' +
+      'ended, answered elsewhere) — of one project or all — with a note',
+    tags: ['inbox'],
+    scopes: [O, C, CG],
+    body: InboxClearStaleRequest,
     response: InboxAcknowledged,
   },
   muteInboxItem: {

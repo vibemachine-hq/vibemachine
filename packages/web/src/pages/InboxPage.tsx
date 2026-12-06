@@ -405,7 +405,16 @@ function useInboxMutations() {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
     },
   });
-  return { answer, message, resolve, discuss, take, mute, ack };
+  // "Clear stale" (task VM-934): every stale item of the project filter (or all).
+  const clearStale = useMutation({
+    mutationFn: async (project: string | null) =>
+      (await api.ops.clearStaleInboxItems({ body: project ? { project } : {} })).items as InboxItem[],
+    onSuccess: (items) => {
+      for (const item of items) qc.setQueryData(inboxItemKey(item.id), item);
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+    },
+  });
+  return { answer, message, resolve, discuss, take, mute, ack, clearStale };
 }
 
 /** "Got it" on a health item, and "Got it for all N like this" when its check family has more open items (VM-447). */
@@ -598,6 +607,8 @@ export function InboxPage() {
   const hasMore = list.data?.more ?? false;
   const urgent = loaded.filter((i) => i.urgency === 'urgent').length;
   const blocking = loaded.filter((i) => i.blocking).length;
+  // Stale items (task VM-934): nobody needs them any more; one click clears them.
+  const stale = view === 'open' ? loaded.filter((i) => i.status === 'open' && i.stale_reason).length : 0;
   // New items wait while the pointer is over the list and fade in (VM-691).
   const live = useLiveList(
     list.data ? loaded.filter((i) => matchesFocus(i, focus) && (!group || i.group_key === group)) : undefined,
@@ -628,6 +639,7 @@ export function InboxPage() {
               </>
             ) : null}
           </p>
+          {stale > 0 ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
         </div>
         <nav aria-label="Inbox view" className={`flex gap-1.5 ${filtersOpen ? '' : 'max-md:hidden'}`}>
           {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
@@ -859,6 +871,11 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
       {item.urgency === 'low' ? <Pill tone="gray">low</Pill> : null}
       {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
+      {item.status === 'open' && item.stale_reason ? (
+        <Pill tone="gray" title={`Stale: ${item.stale_reason}`}>
+          stale
+        </Pill>
+      ) : null}
       {outcome?.kind === 'recovered' ? (
         <Pill tone="green" title="The check passed again and the item resolved itself">
           {`recovered after ${outcome.after}`}
@@ -925,7 +942,7 @@ function InboxCard({
       {...rowProps()}
       className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
         selected ? 'border-tx3 bg-s2' : 'border-bd'
-      }`}
+      }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}`}
       style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
     >
       <RowButton
@@ -935,6 +952,11 @@ function InboxCard({
       >
         <Pills item={item} project={project} />
         <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
+        {item.status === 'open' && item.stale_reason ? (
+          <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
+            {`Stale: ${item.stale_reason}`}
+          </span>
+        ) : null}
         {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
         {item.options.length > 0 && !infoActions ? (
           <span
@@ -996,6 +1018,30 @@ function InboxCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** Header pill of stale items (task VM-934, design VM-928 `StalePill`): the count and a one-click Clear. */
+function StalePill({ count, project, mutations }: { count: number; project: string | null; mutations: Mutations }) {
+  const clear = mutations.clearStale;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px]" data-testid="stale-pill">
+      <span
+        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-tx3 px-2.5 text-tx2 max-md:h-11 max-md:px-3.5"
+        title="Items nobody needs any more: their tasks are done or cancelled, the run that asked ended, or the same question was answered elsewhere"
+      >
+        <span className="font-mono">{count}</span> stale
+        <button
+          type="button"
+          disabled={clear.isPending}
+          onClick={() => clear.mutate(project)}
+          className="ml-1 font-semibold text-ac hover:underline disabled:opacity-60"
+        >
+          {clear.isPending ? 'Clearing…' : 'Clear'}
+        </button>
+      </span>
+      {clear.isError ? <span className="text-red">{errorMessage(clear.error)}</span> : null}
+    </div>
   );
 }
 

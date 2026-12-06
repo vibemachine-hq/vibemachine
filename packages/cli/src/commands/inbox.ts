@@ -38,6 +38,7 @@ export const inboxLine = (i: InboxItem) =>
     i.blocking && 'blocking',
     i.gate && `gate:${i.gate}`,
     i.group_key && `group:${i.group_key}`,
+    i.status === 'open' && i.stale_reason && 'stale',
     oneLine(i.title, 80),
     i.status === 'open' && i.auto_resolve_at && `auto ${i.default_option ?? ''} at ${i.auto_resolve_at}`,
     i.muted_until && Date.parse(i.muted_until) > Date.now() && `muted until ${i.muted_until}`,
@@ -67,6 +68,7 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
       ['run', i.run_id],
       ['created', `${i.created_at} by ${i.created_by}`],
       ['group', i.group_key],
+      ['stale', i.stale_reason && `${i.stale_reason} (since ${i.stale_at ?? '?'})`],
       ['default', i.default_option],
       ['recommended', i.recommended_option],
       ['auto resolve at', i.auto_resolve_at],
@@ -371,6 +373,23 @@ export const inboxCommands: Command[] = [
       const ids = ctx.args.id as string[];
       const res = await ctx.call('acknowledgeInboxItems', { body: { ids } });
       ctx.print(res, () => res.items.map((i) => `acknowledged ${inboxLine(i)}`));
+    },
+  },
+  {
+    path: ['inbox', 'clear-stale'],
+    summary:
+      'resolve every open stale item (tasks done or cancelled, the asking run ended, answered elsewhere; VM-934) with ' +
+      'a note',
+    options: { project: { ...projectOpt, value: '<slug|global>', description: 'only this project (default all)' } },
+    write: true,
+    async run(ctx) {
+      const project = ctx.str('project');
+      const res = await ctx.call('clearStaleInboxItems', { body: project ? { project } : {} });
+      ctx.print(res, () =>
+        res.items.length === 0
+          ? ['no stale items']
+          : res.items.map((i) => `resolved ${inboxLine(i)}  (${i.stale_reason ?? 'stale'})`),
+      );
     },
   },
   {

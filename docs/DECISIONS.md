@@ -3136,3 +3136,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   polls the group like `approve-request` does, and each live answer tells the run what of its group is still open.
   Notifications stay per item: an item is now one question, so counting items counts questions. The full card look
   (★ recommended, Accept n recommended, discuss the group) is VM-930's and later tasks' of the VM-928 design.
+
+- **2026-12-06 — Stale inbox items are marked, then resolve themselves (owner request, task VM-934).** Stale is stored
+  (`stale_reason`, `stale_at`), not computed per read: the auto-resolve delay counts from the first mark, and the
+  list, CLI and digest read it without extra lookups. The minute sweep that already applies defaults marks, unmarks
+  and resolves. Rules: all linked tasks done/cancelled; no linked task and the asking run ended (`idle` sessions
+  resume, and controller requests stay because the controller acts on them); a question/decision whose normalised
+  title repeats an answered one in the same project. Default `inbox.stale: auto` with 60 minutes, so a stale card is
+  visible (dashed, with the reason) for an hour before it closes; `mark` leaves clearing to the owner. Clearing is a
+  resolve with a note, never an answer: no default or revisit task follows. The per-project "Resolve n stale" of the
+  VM-928 design comes with the project grouping (VM-929); the header pill clears the current project filter or all.
