@@ -3091,3 +3091,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   ref advertisement (a failed POST is just "RPC failed; HTTP 503"), so a full queue already refuses there with 503,
   and a pack request is refused with git's own `ERR` packet (HTTP 200, like VM-806's push refusals), which git prints
   as `remote error: …` in protocol v0 and v2.
+
+- **2026-12-06 — The run clones its repos in its own container, from a plan, with full clones (task VM-951, VM-805).**
+  The clone step is a plain-Node script in the run image, run by the entrypoint before the command. It is not node
+  code that runs git in the session dir: the owner wants each run to clone with its own read credentials (VM-805),
+  and the node's git would use the node's. The node only writes a plan into the read-only meta dir, so the run cannot
+  change what is cloned or which credentials are asked for. Progress comes back as stderr markers, like the OOM and
+  pids reports (VM-368, VM-758), so no protocol change: the master sees the existing `workspace` step. Full clones,
+  because the measured cost is small (29 MiB / 2–3 s for the largest repo), and partial clones would make later
+  `git log`/merge-base fetch blobs through the proxy one by one. A failed clone has its own exit code (86) and the run
+  fails at start with git's whole error and a hint, not later at the first git command.

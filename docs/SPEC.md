@@ -1380,6 +1380,20 @@ of all settings plus the settings sections, and jump to the platform or project 
    commits/changed paths count from nothing, and the merge creates `merge_to` at the run branch (node merge, built-in
    server, Gitea: branch created from the head). A reference repo whose branch is missing leaves its directory empty.
    Both are `warn` workspace steps in the run log (output = the notes) and a "Workspace notes" section of the prompt.
+   *Clone in the container (task VM-951, owner decision 2026-12-06 in VM-805; wired up for every run by VM-952):* the
+   run clones its repos itself, fresh from the remote. The node writes a clone plan (`clone-plan.json`, version 1:
+   session branch; per repo name, role, absolute dir, record remote, tracked branch, optional start commit/branch/tag,
+   `pushurl`, `.git/info/exclude` lines; workspace first) into the read-only meta dir and passes `VIBEM_CLONE_PLAN`.
+   The run image's entrypoint runs `vibem-clone.mjs` (plain Node + git) after the session secrets and before the
+   command (terminal shells skip it). Credentials come only from the session git config (proxy rewrite + helper
+   reading the token from the env), never from disk or a URL. It does a full `git clone --no-checkout`, then the start
+   (start ref, else the session branch on the remote = continued, else the tracked branch; reference repos detached,
+   left empty when the branch is missing; an empty remote leaves the branch unborn). A directory that already holds
+   a repo is kept (resumed sessions). Markers on stderr (`vibem: clone: started|repo|warning|ok|failed …`) become the
+   run's `workspace` step (started, then ok/warn with the repos and durations, or failed with git's error and a fix
+   hint). A failed clone exits 86 without running the command, and the run fails with `clone failed (<repo>): <git
+   error>`. Full clones, not partial ones: the vibe-machine repo is 29 MiB (about 2–3 s), internal 21 MiB (VM-805
+   measurements).
 3. Node builds/pulls the project run image (cached by Dockerfile hash, built natively for the node arch). Task 34:
    the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
