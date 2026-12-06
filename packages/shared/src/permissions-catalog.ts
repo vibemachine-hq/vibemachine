@@ -1,12 +1,12 @@
 /**
  * Permissions per run type and controller (task VM-864, foundation VM-897): the capability catalog, the shipped
- * defaults (today's rights, as measured by the VM-803 rights probe), presets, the `permissions.<role>` override document
- * and its resolver. A capability is `group.action` (`tasks.note`); a role's document sets exact capabilities, a group
- * wildcard (`tasks.*`) or everything (`*`) to allow / deny / ask. Layers: shipped default → global → project; the
- * highest layer that says anything about a capability wins, and inside a layer the most specific key. Only the owner
- * changes `permissions.*` (a strict owner key: no controller or run, not even under a danger switch). Enforcement by the
- * API is VM-898; `ask` approval cards VM-899. Zod-free (`@vibem/shared/light`, the CLI); the schemas are in
- * `permissions.ts`.
+ * defaults (today's rights, asserted by packages/master/test/rights.e2e.test.ts, VM-878), presets, the
+ * `permissions.<role>` override document and its resolver. A capability is `group.action` (`tasks.note`); a role's
+ * document sets exact capabilities, a group wildcard (`tasks.*`) or everything (`*`) to allow / deny / ask. Layers:
+ * shipped default → global → project; the highest layer that says anything about a capability wins, and inside a
+ * layer the most specific key. Only the owner changes `permissions.*` (a strict owner key: no controller or run, not
+ * even under a danger switch). Enforcement by the API is VM-898; `ask` approval cards VM-899. Zod-free
+ * (`@vibem/shared/light`, the CLI); the schemas are in `permissions.ts`.
  */
 /** Who a permission applies to: every run type and both controllers (SPEC §12). */
 export const PERMISSION_ROLES = [
@@ -92,8 +92,9 @@ const gc = (label: string, extra: Partial<Spec> = {}): Spec => ({
 const TEST_ROLES = { test: A, parallel_test: A } as const;
 
 /**
- * The catalog with today's rights (VM-803 §2.2, measured by its rights probe) as shipped defaults. VM-878..888 change
- * single rights; each lands here as a new default. Every capability the API checks is listed (VM-898 wires them).
+ * The catalog with today's rights (SPEC §12 "Rights of run types and controllers", asserted by
+ * packages/master/test/rights.e2e.test.ts) as shipped defaults. VM-879..888 change single rights; each lands here as a
+ * new default and flips its rows in that test. Every capability the API checks is listed (VM-898 wires them).
  */
 const CATALOG: Record<string, Record<string, Spec>> = {
   tasks: {

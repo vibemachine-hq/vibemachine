@@ -2,7 +2,7 @@
 // Per role an explicit deny closes a route the role reaches by default and an explicit allow opens one it does not;
 // the finer service rules (task actions and fields, inbox visibility and approvals, other runs, other projects, config
 // security keys, Docker images) follow the setting too. Shipped defaults keep today's rights: the route map test
-// (src/auth/permission-routes.test.ts) and the VM-803 rights probe prove that.
+// (src/auth/permission-routes.test.ts) and the rights test (test/rights.e2e.test.ts, VM-878) prove that.
 import type { PermissionRole, PermissionRoleDoc, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
