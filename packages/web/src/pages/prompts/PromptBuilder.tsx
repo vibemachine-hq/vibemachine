@@ -12,6 +12,7 @@ import { STICKY_SAVE_BAR } from '../../ui/phoneBars.js';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf, type ConfigRow } from '../../ui/config.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
@@ -276,6 +277,37 @@ export function PromptBuilder({
                     </section>
                   );
                 })}
+                {preview.data.permissions ? (
+                  <section
+                    data-generated="permissions"
+                    className="min-w-0 rounded-md border border-dashed px-2.5 py-2"
+                    style={{ borderColor: 'var(--teal)' }}
+                    aria-label="Block permissions (generated)"
+                  >
+                    <header className="mb-1 flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">
+                        {`## permissions · ${preview.data.permissions.role} · ${preview.data.permissions.tokens} tokens`}
+                      </span>
+                      <Pill tone="teal">generated</Pill>
+                    </header>
+                    <p className="mb-1.5 text-[12px] text-tx3">
+                      {'Added after the harness from the role’s permissions as they are now; each run fixes them at ' +
+                        'its start. Change them in '}
+                      <Link
+                        className="text-ac hover:underline"
+                        to={
+                          project ? `/projects/${project.slug}/settings?section=permissions` : '/settings/permissions'
+                        }
+                      >
+                        Permissions
+                      </Link>
+                      .
+                    </p>
+                    <pre className="font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap [overflow-wrap:anywhere] text-tx2">
+                      {reflow(preview.data.permissions.text)}
+                    </pre>
+                  </section>
+                ) : null}
                 <p className="text-[12px] text-tx3">
                   {`Then per run: ${(preview.data.context ?? [])
                     .map((c) => `${c.name.replace('_', ' ')} ≤ ${c.budget_tokens} tokens`)

@@ -146,6 +146,18 @@ export const PromptPreview = named(
         }),
       )
       .optional(),
+    /**
+     * The generated "Your permissions" section a run of this mode gets right after the harness (VM-902, task VM-922):
+     * the role's effective permissions of the previewed layer (global; project = global + project), live — a run fixes
+     * them at its start. Not part of `text`/`tokens`, which stay the harness alone.
+     */
+    permissions: z
+      .object({
+        role: z.string(),
+        text: z.string(),
+        tokens: z.int().min(0),
+      })
+      .optional(),
   }),
 );
 export type PromptPreview = z.infer<typeof PromptPreview>;

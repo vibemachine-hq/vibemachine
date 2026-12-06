@@ -220,6 +220,7 @@ describe('project settings (task 70)', () => {
         context: [
           { name: 'repo_map', budget_tokens: 1500, where: 'node', path: 'context.repo_map_tokens', source: 'default' },
         ],
+        permissions: { role: 'dev', text: '## Your permissions (Dev runs)\n- May: tasks (all).', tokens: 40 },
       });
       c.setQueryData(
         ['history', 'project', P],
@@ -246,6 +247,11 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('aria-label="Block dev.steps (changed)"');
     expect(html).toContain('aria-label="Block dev.intro"');
     expect(html).toContain('repo map ≤ 1500 tokens');
+    // The generated permissions section after the harness (VM-922), linked to this project's Permissions.
+    expect(html).toContain('aria-label="Block permissions (generated)"');
+    expect(html).toContain('## permissions · dev · 40 tokens');
+    expect(html).toContain('- May: tasks (all).');
+    expect(html).toContain('href="/projects/shop/settings?section=permissions"');
     expect(html).toContain('aria-label="Prompt builder versions"');
     expect(html).toContain('>v2</span>');
     expect(html).not.toContain('Save new version'); // the save bar shows only with pending changes

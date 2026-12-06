@@ -1611,7 +1611,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   prompt edited in the prompt store (hash not a known default) replaces the built-in blocks, the adding blocks (not
   allowed, subagents, focus, additional instructions global → project → mode) are still appended. The task layer is
   the task's own description in the run context (§6.3). Preview: `GET /projects/:id/harness?mode=` / `GET
-  /harness?mode=` (`vibem prompt preview [-m mode] [--blocks]`) with tokens and each block's option sources.
+  /harness?mode=` (`vibem prompt preview [-m mode] [--blocks]`) with tokens and each block's option sources, plus
+  the generated permissions section of the mode's role (`permissions {role, text, tokens}`, task VM-922: live, from
+  the previewed layer; not part of `text`), which the Prompt builder shows after the blocks, marked generated.
   Runtime mapping (task 309): `forbid: network` turns a `full` run network into the `allowlist` policy (registries +
   the hosts the node adds); `forbid: sudo|system_packages` keeps the run non-root whatever `run_as` says. `docker`,
   `hardware` and `real_provider_calls` are prompt-only until docker-in-run and device exposure exist. Because they feed

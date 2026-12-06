@@ -4,6 +4,8 @@
  * by the run dispatcher (task 46) and `GET …/prompts/preview`.
  */
 import {
+  effectivePermissions,
+  permissionRoleOf,
   resolveConfig,
   runsMayDeploy,
   withFullAccess,
@@ -11,7 +13,9 @@ import {
   type Project,
   type PromptPreview,
 } from '@vibem/shared';
+import { layersOf } from '../auth/permissions.js';
 import type { Repositories } from '../db/index.js';
+import { permissionsSummary } from '../runs/permissions-summary.js';
 import { renderHarness, type BuilderMode } from './builder.js';
 import { estimateTokens, HARNESS_PREVIOUS, harnessHash } from './harness.js';
 
@@ -81,9 +85,23 @@ export function effectiveHarness(
     const source = (explainOf.get(path)?.source ?? 'default') as 'default' | 'global' | 'project';
     return { name, budget_tokens: ctx[key], where: name === 'dynamic' ? 'master' : 'node', path, source } as const;
   };
+  // The generated permissions section of the mode's role (VM-922): live permissions of the previewed layer.
+  const role = permissionRoleOf({
+    kind: 'run',
+    mode,
+    parallelTest: mode === 'test' && resolved.config.parallel.max_test_sessions > 1,
+  });
+  const permissions = role
+    ? (() => {
+        const layers = layersOf(global, project?.config_overrides);
+        const text = permissionsSummary(role, effectivePermissions(layers, role));
+        return { role, text, tokens: estimateTokens(text) };
+      })()
+    : undefined;
   return {
     mode,
     project_id: project?.id ?? null,
+    ...(permissions ? { permissions } : {}),
     context: [
       provider('dynamic', 'dynamic_budget_tokens'),
       provider('repo_map', 'repo_map_tokens'),

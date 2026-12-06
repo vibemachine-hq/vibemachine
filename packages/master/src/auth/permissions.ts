@@ -205,8 +205,13 @@ export function liveLayers(
   repos: Pick<PermissionRepos, 'config' | 'projects'>,
   project: string | null,
 ): PermissionLayers {
-  const g = repos.config.get()?.data as LayerDocs;
-  const p = project ? (repos.projects.get(project)?.config_overrides as LayerDocs) : undefined;
+  return layersOf(repos.config.get()?.data, project ? repos.projects.get(project)?.config_overrides : undefined);
+}
+
+/** The permission layers of a global config document and a project's overrides (none = global only; VM-922). */
+export function layersOf(global: unknown, project: unknown): PermissionLayers {
+  const g = global as LayerDocs;
+  const p = project as LayerDocs;
   return {
     global: g?.permissions,
     project: p?.permissions,

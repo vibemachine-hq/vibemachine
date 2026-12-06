@@ -62,4 +62,37 @@ describe('harness draft preview routes (task 143)', () => {
     const global = await post('/harness/preview', { mode: 'merge', prompt_builder: { merge: { ask_owner: 'never' } } });
     expect(global.status).toBe(200);
   });
+
+  it('shows the generated permissions section of the mode’s role from the previewed layer, live (VM-922)', async () => {
+    mdb.repos.config.put({ permissions: { dev: { memory: { read: 'deny' } } } } as never);
+    const shop = mdb.repos.projects.resolve('shop')!;
+    mdb.repos.projects.update(shop.id, {
+      config_overrides: { permissions: { dev: { memory: { read: 'ask' } } } },
+    } as never);
+    type Perm = { role: string; text: string; tokens: number };
+    const global = (await post('/harness/preview', { mode: 'dev', prompt_builder: null })).body.permissions as Perm;
+    expect(global.role).toBe('dev');
+    expect(global.text).toMatch(/^## Your permissions \(Dev runs\)/);
+    expect(global.text).toContain('memory.read allow → deny (global)');
+    // The global layer does not see the project's change.
+    expect(global.text).not.toContain('memory.read allow → ask');
+    expect(global.tokens).toBeGreaterThan(0);
+    const projectRes = await post('/projects/shop/harness/preview', { mode: 'dev', prompt_builder: null });
+    const project = projectRes.body.permissions as Perm;
+    expect(project.text).toContain('memory.read allow → ask (project)');
+    expect(project.text).toContain('- Must ask: memory (read)');
+    // Not part of the harness text a run gets from the builder.
+    const harness = await app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/shop/harness?mode=dev',
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(harness.json().text).not.toContain('Your permissions');
+    expect(harness.json().permissions.role).toBe('dev');
+    // A test run among parallel test sessions has its own role.
+    mdb.repos.projects.update(shop.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+    const test = (await post('/projects/shop/harness/preview', { mode: 'test', prompt_builder: null })).body
+      .permissions as Perm;
+    expect(test.role).toBe('parallel_test');
+  });
 });
