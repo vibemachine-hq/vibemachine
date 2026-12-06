@@ -6,7 +6,7 @@
  * for failed runs); tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
 import { useQuery } from '@tanstack/react-query';
-import type { MessageAttachment, Project, Run, Task } from '@vibem/shared';
+import type { MessageAttachment, PermissionsView, Project, Run, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
@@ -583,6 +583,52 @@ function RunSide({ run, project }: { run: Run; project: Project }) {
   );
 }
 
+/**
+ * The run's permissions as fixed at its start (task VM-900): its role, when they were fixed and what differs from the
+ * shipped defaults, with the layer that set it; dangerous grants marked.
+ */
+function RunPermissions({ run }: { run: Run }) {
+  const stamp = run.stamps.permissions!;
+  const q = useQuery({
+    queryKey: ['permissions', 'run', run.id],
+    queryFn: () => api.ops.getPermissions({ query: { run: run.id, changed: '1' } }) as Promise<PermissionsView>,
+    staleTime: 60_000,
+  });
+  const role = q.data?.roles[0];
+  const changed = role?.entries ?? [];
+  return (
+    <Card>
+      <CardHeader title="Permissions" />
+      <dl className="py-2">
+        <Row label="Role">{role?.label ?? stamp.role}</Row>
+        <Row label="Fixed at start">
+          <span title={stamp.at}>{fullTime(stamp.at)}</span>
+        </Row>
+        <Row label="Changed">
+          {q.isPending ? (
+            '…'
+          ) : q.error ? (
+            <span className="text-red">{errorMessage(q.error)}</span>
+          ) : changed.length === 0 ? (
+            'Shipped defaults'
+          ) : (
+            <ul className="flex min-w-0 flex-col gap-0.5">
+              {changed.map((e) => (
+                <li key={e.capability} className="min-w-0" title={e.label}>
+                  <span className={mono}>{e.capability}</span>
+                  {` ${e.value}`}
+                  <span className="text-tx3">{` · ${e.source}${e.until ? ` until ${fullTime(e.until)}` : ''}`}</span>
+                  {e.danger && e.value !== 'deny' ? <span className="ml-1 text-red">dangerous</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Row>
+      </dl>
+    </Card>
+  );
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[140px_minmax(0,1fr)] gap-2 px-4 py-1.5 text-[13px] max-md:grid-cols-[136px_minmax(0,1fr)]">
@@ -738,6 +784,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
           ) : null}
         </dl>
       </Card>
+      {s?.permissions ? <RunPermissions run={run} /> : null}
       {/* What the run was given rather than which versions it ran (VM-623): model choice, GPUs, a raised limit. */}
       {runGpusText(run) || s?.model_reason || s?.guard_raise ? (
         <Card>

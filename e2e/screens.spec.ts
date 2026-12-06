@@ -13206,6 +13206,15 @@ test('run details: a research run that raised its task limit shows "Task limit r
   await row.scrollIntoViewIfNeeded();
   await expect(row).toBeVisible();
   await check(page, w, info, 'run-guard-raise');
+  // Its permissions as fixed at its start (VM-900): role, what differs from the defaults, layer, expiry, danger.
+  const perms = page.locator('dl').filter({ has: page.getByText('Fixed at start') });
+  await page.getByText('Fixed at start').scrollIntoViewIfNeeded();
+  await expect(perms).toContainText('Research runs');
+  await expect(perms).toContainText('nodes.host_exec allow');
+  await expect(perms).toContainText('dangerous');
+  await expect(perms).toContainText('memory.write deny');
+  await expect(perms).toContainText('runs.read allow · global');
+  await check(page, w, info, 'run-permissions');
 });
 
 test('board: Start run on a task — drawer button, confirm with the preview, errors in place, card and list ⋮ (VM-499)', async ({
