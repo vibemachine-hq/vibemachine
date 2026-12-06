@@ -594,14 +594,20 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
     // A stop the owner asked for keeps its reason (`stopped by owner`); the node's text is the fallback.
     const reason = msg.outcome === 'stopped' && run.reason ? run.reason : msg.reason;
-    // What the run used (task VM-441): nodes before it send no peak, the run keeps null.
+    // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
+    // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
+    const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;
+    const peakMb = msg.peak_memory_mb ?? null;
     const used =
       msg.peak_memory_mb !== undefined || msg.limit_mb !== undefined || msg.pids_peak !== undefined
         ? {
             resources_used: {
-              peak_memory_mb: msg.peak_memory_mb ?? null,
+              peak_memory_mb:
+                prev?.peak_memory_mb !== null && prev?.peak_memory_mb !== undefined
+                  ? Math.max(prev.peak_memory_mb, peakMb ?? 0)
+                  : peakMb,
               limit_mb: msg.limit_mb ?? run.resources?.limits.memory_mb ?? null,
-              oom: msg.oom,
+              oom: msg.oom || (prev?.oom ?? false),
               // Processes/threads (VM-758): nodes before it send none.
               ...(msg.pids_peak !== undefined ? { pids_peak: msg.pids_peak } : {}),
               ...(msg.pids_limit !== undefined ? { pids_limit: msg.pids_limit } : {}),

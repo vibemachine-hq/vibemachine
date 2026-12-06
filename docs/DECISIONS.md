@@ -3195,3 +3195,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   spelling and its `ssh://`/scp-like equivalents: tools often rewrite one form into the other, and hosted forges take
   both. The deploy key still reaches the node (never a container) for post-run pushes, merges and salvage; moving those
   to the master is the proposal's phase 4, pushes from runs are VM-962.
+- **2026-12-06 — Per-mode memory defaults from measured peaks (task VM-974, part 2 of VM-947).** Config resources are
+  project-wide, not per mode, and the shipped default request is 2048 MB, so "unset" cannot mean null: a key counts as
+  set when the project or global layer gives it (config explain source ≠ `default`, explicit null included). Unset →
+  the run's mode's p50/p95 × 1.25 of its newest 50 measured runs (≥ 5), per mode so idle controllers (a few hundred MB)
+  stop reserving what dev runs need and dev runs reserve what they really use. Session peaks are merged across
+  idle/resume segments (max, OOM sticky) and idle sessions count in the stats; no protocol change was needed — nodes
+  already report a peak on every session exit. Stats rows became per-mode windows so rare modes are not crowded out by
+  work runs in the `last` window; the overall suggestion keeps the old window.

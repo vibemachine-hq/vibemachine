@@ -269,15 +269,16 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     const mem = await vibem(['run', 'memory', '-p', 'mem-cli']);
     expect(mem.code).toBe(0);
     expect(mem.out).toEqual([
-      'mode  measured  p50 MB  p95 MB  max MB  oom',
-      'test  5  1200  1600  1600  -',
+      'mode  measured  p50 MB  p95 MB  max MB  oom  default req/limit MB',
+      'test  5  1200  1600  1600  -  1536/2048',
       'all  5  1200  1600  1600  -',
       'suggested: request 1536 MB (p50 × 1.25), limit 2048 MB (p95 × 1.25)',
       'apply: vibem config set resources.requests.memory_mb 1536 -p mem-cli',
       '       vibem config set resources.limits.memory_mb 2048 -p mem-cli',
+      'per-mode defaults apply while resources.requests/limits.memory_mb are unset; a set value wins',
     ]);
     const few = await vibem(['run', 'memory', '-p', 'mem-cli', '--last', '2']);
-    expect(few.out.at(-1)).toBe(
+    expect(few.out.at(-2)).toBe(
       'no suggestion: 2 of the last 2 ended runs measured their peak memory; a suggestion needs 5',
     );
     const stats = await vibem(['run', 'stats', '--by', 'mode', '-p', 'mem-cli']);

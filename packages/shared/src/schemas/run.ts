@@ -687,7 +687,16 @@ export const ProjectMemoryStats = named(
   z.object({
     /** How many of the newest ended runs were looked at. */
     last: z.int(),
-    modes: z.array(PeakMemoryStats.extend({ mode: z.string() })),
+    /**
+     * Per mode: the newest `last` runs of that mode (ended, or idle controller/chat sessions) and the measured default
+     * request/limit its runs get when the config leaves `resources.*.memory_mb` unset (task VM-974; null = too few).
+     */
+    modes: z.array(
+      PeakMemoryStats.extend({
+        mode: z.string(),
+        suggestion: z.object({ request_mb: z.int(), limit_mb: z.int() }).nullable().optional(),
+      }),
+    ),
     overall: PeakMemoryStats.nullable(),
     suggestion: z.object({ request_mb: z.int(), limit_mb: z.int() }).nullable(),
     /** Why there is no suggestion (too few measured runs). */

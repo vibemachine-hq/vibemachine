@@ -68,6 +68,7 @@ import {
   runResources,
   type WantedResources,
 } from './resources.js';
+import { measuredMemory, memorySetBy, withMeasuredMemory } from './memory-stats.js';
 import { groupRuns, stampHash } from './stamps.js';
 import { settledByRuns } from './test-continuation.js';
 import { gateSuccessor, gateTakeoverMessage, testRoleFor } from './test-gate.js';
@@ -464,10 +465,11 @@ export class RunService {
     const attached = interactive?.attachments?.length ? this.validate(project, interactive.attachments) : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
-    const resolved = resolveConfig({
+    const effective = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
-    }).config;
+    });
+    const resolved = effective.config;
     // Danger mode (task VM-473): the global controller's session runs on the host runtime of the mode's node with full
     // machine access; the node must still allow full access and the host runtime (placement says which it refuses).
     const danger = interactive?.mode === 'controller' ? this.dangerSession(project, resolved) : null;
@@ -532,13 +534,19 @@ export class RunService {
         { reason: 'repo_unresolved_ref', repos: unresolved.map((x) => x.name) },
       );
     }
-    const fromConfig = runResources(config);
+    // Memory from measured history (task VM-974): the mode's p50/p95 × 1.25 where the config leaves memory unset.
+    const sessionMode: Run['mode'] = interactive?.mode ?? mode;
+    const fromConfig = withMeasuredMemory(
+      runResources(config),
+      memorySetBy(effective.explain),
+      measuredMemory(this.opts.repos.runs.list({ project_id: project.id, mode: sessionMode }) as Run[], sessionMode),
+    );
     const configured: WantedResources = opts.oomRetry
       ? { ...fromConfig, limits: { ...fromConfig.limits, memory_mb: opts.oomRetry.memoryMb } }
       : fromConfig;
     const wantedResources: WantedResources = opts.requests
       ? {
-          limits: configured.limits,
+          ...configured,
           requests: {
             ...configured.requests,
             ...Object.fromEntries(

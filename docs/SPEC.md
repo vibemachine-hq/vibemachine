@@ -1066,6 +1066,17 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   per mode (p50/p95/max, OOM kills) and suggests a memory request (p50 × 1.25) and limit (p95 × 1.25), rounded up to
   128 MB, from 5 measured runs on; project Settings › General shows it with an Apply button (a project config patch),
   `vibem run memory` prints it with the `vibem config set` lines, and `vibem run stats` groups carry `peak_memory`.
+  *Per-mode memory from data (task VM-974, part 2 of VM-947):* a run's memory request defaults to p50 × 1.25 and its
+  limit to p95 × 1.25 of the newest 50 measured runs of the **same mode** in the project (controllers and chats are
+  modes of their own), rounded like the suggestion, from 5 measured runs on — but only where neither the project nor the
+  global config layer sets `resources.requests.memory_mb` / `resources.limits.memory_mb` (a set value wins, explicit
+  null included; a measured request never exceeds a set limit, a measured limit never cuts a set request). The measured
+  limit is capped at the node's per-run max like any limit, an OOM retry still raises it, and the run's
+  `resources.notes` say `memory request X MB, limit Y MB measured from N <mode> runs (p50 … / p95 … MB × 1.25)`.
+  Controller/chat sessions report a peak on every segment's `run.exit` (idle → resumed); the master keeps the highest
+  peak and any OOM, and idle sessions count in the stats with the peak so far. `GET /projects/:id/memory-stats` rows are
+  per mode over that mode's newest `last` runs with the mode's `suggestion` (the default its runs get); `vibem run
+  memory` shows it as `default req/limit MB`.
 - **Pids per run** (task VM-758): the cgroup pids controller counts threads too, and at `resources.limits.pids` a new
   process or thread fails — Node aborts (exit 134, `Assertion failed: (0) == (uv_thread_create(...))`, confirmed in
   Docker). After the command the run image's entrypoint prints `vibem: pids: peak=<pids.peak|-> limit=<pids.max>
