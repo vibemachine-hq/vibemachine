@@ -16,6 +16,7 @@ import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
 import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
+import type { Principal } from '../auth/routes.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -139,8 +140,9 @@ export function registerRunRoutes(
       return projectMemoryStats(deps.repos.runs.list({ project_id: project.id }) as Run[], query.last);
     });
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
-      // A run token reads only its own run (project confinement alone would show its siblings).
-      if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {
+      // A run token reads only its own run (project confinement alone would show its siblings), unless a config
+      // layer grants its role `runs.read` (VM-898).
+      if (principal?.grant.kind === 'run' && principal.grant.run !== params.id && !readsOtherRuns(api, principal)) {
         throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
       }
       return runs.load(params.id);
@@ -273,8 +275,8 @@ export function registerRunRoutes(
     return guards.raise(params.id, body.key, body.to, body.reason.trim());
   });
   registerRoute(api, routes.getRunActivity, deps, ({ params, principal }) => {
-    // A run token reads only its own run (task VM-240).
-    if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {
+    // A run token reads only its own run (task VM-240), unless its role has `runs.read` (VM-898).
+    if (principal?.grant.kind === 'run' && principal.grant.run !== params.id && !readsOtherRuns(api, principal)) {
       throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
     }
     const run = deps.repos.runs.get(params.id);
@@ -302,4 +304,10 @@ export function registerRunRoutes(
 /** `GET /usage` (SPEC §17.8, task 157). */
 export function registerUsageRoutes(api: FastifyInstance, deps: RegisterDeps, usage: UsageService): void {
   registerRoute(api, routes.getUsage, deps, ({ query }) => usage.report(query));
+}
+
+/** Whether a config layer explicitly grants the caller's role `runs.read` (other runs of the project; VM-898). */
+function readsOtherRuns(api: FastifyInstance, principal: Principal): boolean {
+  const p = api.permissions;
+  return p?.override(p.subjectOf(principal.grant), 'runs.read')?.allowed === true;
 }

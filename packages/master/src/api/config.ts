@@ -1,6 +1,7 @@
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ConfigService } from '../config/index.js';
+import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import { actorOf } from './actor.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -12,11 +13,22 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
     if (!p) throw HttpError.notFound('project not found');
     return p;
   };
-  const writer = (principal: { grant?: { kind: string; project?: string | null } } | null) => ({
-    owner: principal?.grant?.kind === 'owner',
-  });
+  /** A config layer's explicit `config.write_security` / `safety.gates_edit` for the caller (task VM-898). */
+  const explicit = (principal: { grant?: Grant } | null, cap: string, projectId: string | null) => {
+    const p = api.permissions;
+    return p?.override(p.subjectOf(principal?.grant), cap, projectId)?.allowed;
+  };
+  const writer = (principal: { grant?: Grant } | null, projectId: string | null = null) => {
+    const security = explicit(principal, 'config.write_security', projectId);
+    const gates = explicit(principal, 'safety.gates_edit', projectId);
+    return {
+      owner: principal?.grant?.kind === 'owner',
+      ...(security !== undefined ? { security } : {}),
+      ...(gates !== undefined ? { gates } : {}),
+    };
+  };
   // The global controller has standing rights on the global layer (task VM-346); project layers keep the rules.
-  const globalWriter = (principal: { grant?: { kind: string; project?: string | null } } | null) => ({
+  const globalWriter = (principal: { grant?: Grant } | null) => ({
     ...writer(principal),
     globalController: principal?.grant?.kind === 'controller' && principal.grant.project === null,
   });
@@ -34,8 +46,17 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
   );
   registerRoute(api, routes.getProjectConfig, deps, ({ params, query }) => config.project(project(params.id), query));
   registerRoute(api, routes.patchProjectConfig, deps, ({ params, body, query, principal, ifMatch }) =>
-    config.patchProject(project(params.id), body, actorOf(principal), ifMatch, {}, writer(principal), undefined, {
-      force: query.force === true,
-    }),
+    config.patchProject(
+      project(params.id),
+      body,
+      actorOf(principal),
+      ifMatch,
+      {},
+      writer(principal, project(params.id).id),
+      undefined,
+      {
+        force: query.force === true,
+      },
+    ),
   );
 }

@@ -836,6 +836,10 @@ export async function buildApp({
       app,
       gitReadProxy,
       projectReadProxyUpstream(db.repos, (id) => projectGit.forProject(id)),
+      (runId) => {
+        const subject = permissionService?.subjectOfActor(`run:${runId}`) ?? null;
+        return ['git.clone', 'git.fetch'].every((cap) => permissionService?.override(subject, cap)?.allowed !== false);
+      },
     );
   }
   const outbox =

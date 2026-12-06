@@ -44,6 +44,7 @@ import {
   VARIANT_PICK,
 } from '../tasks/design-review.js';
 import { durationText } from './health.js';
+import { PermissionService } from '../auth/permissions.js';
 
 export interface InboxServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
@@ -121,6 +122,19 @@ export class InboxService {
 
   constructor(private readonly opts: InboxServiceOptions) {
     this.now = opts.now ?? Date.now;
+    this.permissions = new PermissionService(opts.db.repos);
+  }
+
+  /** `permissions.<role>` (task VM-898). */
+  private readonly permissions: PermissionService;
+
+  /**
+   * Whether a grant sees every item of its project (`inbox.read_project`): a config layer's explicit value, else the
+   * rule before VM-898 (runs see their own items and task-linked ones, everyone else all).
+   */
+  private seesProject(grant: Grant | null, projectId: string | null): boolean {
+    const hit = this.permissions.override(this.permissions.subjectOf(grant), 'inbox.read_project', projectId);
+    return hit?.allowed ?? grant?.kind !== 'run';
   }
 
   /** Starts the periodic auto-resolve sweep (SPEC §17.24). */
@@ -239,7 +253,9 @@ export class InboxService {
   /** Loads an item the caller may see (runs: only their own items). */
   load(id: string, grant: Grant | null): InboxItem {
     const item = this.repos.inbox.get(id);
-    if (!item || (grant?.kind === 'run' && item.run_id !== grant.run)) throw HttpError.notFound('inbox item not found');
+    if (!item) throw HttpError.notFound('inbox item not found');
+    const mine = grant?.kind === 'run' ? item.run_id === grant.run : true;
+    if (!mine && !this.seesProject(grant, item.project_id)) throw HttpError.notFound('inbox item not found');
     return item;
   }
 
@@ -265,7 +281,10 @@ export class InboxService {
     });
     // Runs see their own items, and (task VM-140) items linked to tasks of their project — the owner's answers on the
     // backlog (`vibem task show`); answering stays limited to their own items (`load`).
-    if (grant?.kind === 'run') items = items.filter((i) => i.run_id === grant.run || i.task_ids.length > 0);
+    // A config layer may widen this to the whole project (`inbox.read_project`, VM-898).
+    if (grant?.kind === 'run' && !this.seesProject(grant, own)) {
+      items = items.filter((i) => i.run_id === grant.run || i.task_ids.length > 0);
+    }
     if (query.mine) items = items.filter((i) => i.created_by === actor);
     return items;
   }
@@ -515,14 +534,19 @@ export class InboxService {
     // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
     // A confirmation of a destructive controller call (task 147) is never answered by a controller, danger switch or not.
     // A design review (VM-218) is the controller's too with `modes.design.approval: controller`.
+    // `inbox.approve` (VM-898): a config layer's explicit value decides for the other gates; confirmations never open.
     if (
       item.type === 'approval' &&
       who.kind !== 'owner' &&
       (OWNER_ONLY_GATES.has(item.gate ?? '') ||
-        !(
-          who.kind === 'controller' &&
-          (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||
-            (isDesignReview(item) && this.config(item.project_id).modes.design.approval === 'controller'))
+        !this.permissions.check(
+          who.actor,
+          'inbox.approve',
+          item.project_id,
+          () =>
+            who.kind === 'controller' &&
+            (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||
+              (isDesignReview(item) && this.config(item.project_id).modes.design.approval === 'controller')),
         ))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);

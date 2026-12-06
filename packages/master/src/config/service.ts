@@ -157,7 +157,17 @@ export interface ConfigWriter {
    * without a switch, except those {@link GLOBAL_CONTROLLER_KEPT} keeps for the owner; the strict keys stay closed.
    */
   globalController?: boolean;
+  /**
+   * A config layer's explicit `config.write_security` for the writer's role (task VM-898): true opens the security
+   * keys (not gates or approval channels), false closes them even under standing rights or a danger switch.
+   */
+  security?: boolean;
+  /** Explicit `safety.gates_edit` (VM-898): true opens `gates`/`gate_hooks`, false closes them. */
+  gates?: boolean;
 }
+
+/** Config paths behind `safety.gates_edit` (task VM-898). */
+const GATE_PATHS = ['gates', 'gate_hooks'] as const;
 
 /**
  * Security keys the global controller's standing rights leave to the owner (task VM-346): which actions need the
@@ -236,12 +246,27 @@ function checkOwnerOnly(
   const opened = paths.filter((p) => underAny(p, ALLOW_ALL_PATHS));
   const guarded = [...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS))];
   if (paths.some((p) => underAny(p, ['prompt_builder']))) guarded.push(...liftedRuntimeForbids(before, after));
+  // permissions.<role> (VM-898): an explicit false closes its keys whatever standing right or switch would open them.
+  const closed = guarded.filter((p) =>
+    underAny(p, GATE_PATHS)
+      ? writer.gates === false
+      : !underAny(p, GLOBAL_CONTROLLER_KEPT) && writer.security === false,
+  );
   if (writer.globalController) {
     // Standing rights (task VM-346): only the approval keys stay guarded; switches still widen them as before.
     const kept = guarded.filter((p) => underAny(p, GLOBAL_CONTROLLER_KEPT));
     guarded.splice(0, guarded.length, ...kept);
   }
-  const denied = [...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))), ...(security || all ? [] : guarded)];
+  // An explicit true opens its keys like the owner's write.
+  const grantedPaths = guarded.filter((p) =>
+    underAny(p, GATE_PATHS) ? writer.gates === true : !underAny(p, GLOBAL_CONTROLLER_KEPT) && writer.security === true,
+  );
+  guarded.splice(0, guarded.length, ...guarded.filter((p) => !grantedPaths.includes(p)));
+  const denied = [
+    ...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))),
+    ...(security || all ? [] : guarded),
+    ...closed.filter((p) => !guarded.includes(p) || security || all),
+  ];
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
       paths: denied,
