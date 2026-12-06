@@ -3156,3 +3156,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   exact from the first report on instead of after one more window. The estimate needs 10 % utilization; below that
   rounding of the provider's share makes it noise. Shown as "holds about $X" per window (the Accounts card, `vibem
   account show`), not as a limit: it is VibeMachine's view of a plan whose real size the provider does not publish.
+
+- **2026-12-06 — Sleeping sessions keep their wake-ups; running background jobs keep them awake (task VM-958, part
+  of VM-950).** Sleep (VM-957) stops the container, which kills its background jobs and dropped the wake-up the agent
+  had scheduled: a controller that said "I'll check the gate in 20 min" never came back. The wake-up is already in the
+  transcript (activity `wake`), so the master, not the node, owns it: a 30 s tick resumes a sleeping session whose
+  wake-up is due, which also works after a node or master restart. Background jobs cannot survive a sleep, so the node
+  keeps such a session awake instead of killing the job, bounded (2 h past the auto-sleep time) because a job whose end
+  is never reported would otherwise pin a node forever; a manual Sleep is refused with the job named rather than
+  silently killing a build. The wake message tells the agent its jobs from before the sleep are gone.
