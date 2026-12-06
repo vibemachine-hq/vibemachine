@@ -39,7 +39,9 @@ async function sessionConfig(names: string[]): Promise<string> {
   await writeFile(helper, credentialHelperScript([], undefined, stand.proxyUrl));
   await chmod(helper, 0o755);
   const repos = names.map((n) => ({ name: n, remote: REMOTE(n) }));
-  const creds = Object.fromEntries(names.map((n) => [n, { username: 'x', password: 'node-only' }]));
+  const creds = Object.fromEntries(
+    names.map((n) => [n, { username: 'x', token: 'node-only', origin: 'http://git.example.invalid' }]),
+  );
   const path = join(meta, 'gitconfig');
   await writeFile(path, sessionGitConfig(helper, [], [], readProxyRewrites(stand.proxyUrl, repos, creds)));
   return path;
