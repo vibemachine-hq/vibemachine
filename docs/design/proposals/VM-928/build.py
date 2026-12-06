@@ -460,7 +460,8 @@ def a02():
     g = pgroup('Shop', 'green', '<span><b>12</b> agent decisions</span>', ub('2 stale', 'blue', 'clock'), inner, right=btn('OK all 10', 'sm', icon='check') + btn('Resolve 2 stale', 'sm'))
     closed = (pgroup(KB, 'gray', '<span><b>2</b> agent decisions</span>', '', '', closed=True, right=btn('OK all 2', 'sm', icon='check'))
               + pgroup('Sync Music', 'green', '<span><b>3</b> agent decisions</span>', '', '', closed=True, right=btn('OK all 3', 'sm', icon='check')))
-    note = '<p class="tx3 s12" style="margin:12px 2px 0">The project filter is on, so the other projects are collapsed and only counted. Group open/closed state is remembered per browser; a group with something urgent always opens.</p>'
+    note = ('<p class="tx3 s12" style="margin:12px 2px 0">Hidden by the project filter: 2 more projects have agent decisions. '
+            'A click on one switches the filter to it. Groups remember open/closed per browser; a group with something urgent always opens.</p>')
     body = header() + toolbar('FYI', 'Agent decisions', 'Shop') + fl + f'<div class="igroups">{g}</div>' + note + '<div class="igroups" style="margin-top:12px;opacity:.75">' + closed + '</div>'
     return shell('FYI filter, type filter, collapsed groups, stale items', body)
 
@@ -672,7 +673,7 @@ def a08():
     left = header() + toolbar() + f'<div class="igroups">{shop_group(suggest=True, answered_row=False, focus=True)}</div>'
     panel = f'''<aside class="dpanel" aria-label="Discuss with controller">
 <header>{ic("bot")}<h2>Discuss</h2>{pill("Shop controller", "blue")}<span class="sp">{btn("", "ghost sm", icon="ext", sq=True, title="Open in the controller tab")}{btn("", "ghost sm", icon="x", sq=True, title="Close (Esc)")}</span></header>
-<div class="scope">{ic("link")}About this card · the controller sees its context, options and thread <span class="mono s11" style="margin-left:auto">claude · opus 5.5</span></div>
+<div class="scope">{ic("link")}<span style="flex:1 1 200px">About this card · the controller sees its context, options and thread</span><span class="mono s11" style="margin-left:auto">claude · opus 5.5</span></div>
 <div class="pinned">{tpill("question")} <span class="tx3 s11 mono">SH-214 · 5 h</span><div class="tt">Which webhook signing secret should checkout use in prod?</div>
 <div class="o rec"><b>A</b>Vault secret per environment ★</div><div class="o"><b>B</b>One shared secret for all environments</div><div class="o"><b>C</b>Ask me at deploy time</div></div>
 <div class="msgs"><div class="sysl">Card sent to the Shop controller · 14:02:11</div>
@@ -686,13 +687,13 @@ def a08():
 <div class="hint">The controller answers the card only when you say so (or Apply) · Enter sends</div>
 </aside>'''
     body = f'<div class="withpanel"><div>{left}</div>{panel}</div>'
-    return shell('Discuss with controller', body)
+    return shell('Discuss with controller', body, body_cls='sheet-open')
 
 
 # ---------------------------------------------------------------- 09/10 bulk
 def a09():
     sm = {'q1': 'on', 'q2': 'on', 'b1': 'on', 'g1': 'on', 'o1': 'on', 'g3': 'on', 'b2': 'on', 'g4': 'mix', 'h1': 'on', 'pg': 'mix'}
-    menu = ('<div class="menu" style="right:36px;top:306px">'
+    menu = ('<div class="menu hide-m" style="right:36px;top:306px">'
             '<div class="lbl">Select</div><a>All visible<span class="n">64</span></a><a>All FYI<span class="n">41</span></a>'
             '<a class="hl">With a recommended option<span class="n">16</span></a><a>Stale<span class="n">6</span></a><hr>'
             '<div class="lbl">By type</div><a>Questions<span class="n">14</span></a><a>Agent decisions<span class="n">30</span></a><a>Health<span class="n">4</span></a><hr>'
@@ -840,12 +841,12 @@ def a13():
              f'<span>{kbd("c")} discuss</span><span>{kbd("u")} undo</span><span style="margin-left:auto">{kbd("?")} all shortcuts</span></div>')
 
     def kr(label, *keys, alt=None):
-        k = ''.join(kbd(x) if x not in ('/', 'then', '–') else f'<i>{x}</i>' for x in keys)
+        k = ''.join(kbd('/') if x == 'slash' else kbd(x) if x not in ('/', 'then', '–') else f'<i>{x}</i>' for x in keys)
         return f'<div class="kr"><span>{label}</span><span>{k}</span></div>'
 
     col1 = ('<h3>Move</h3>' + kr('Next / previous card', 'j', '/', 'k') + kr('Next / previous group', 'J', '/', 'K')
             + kr('Expand / collapse the card', 'o') + kr('Collapse / expand the group', 'h', '/', 'l')
-            + kr('Collapse all groups', 'Shift', 'h') + kr('Search the inbox', '/') + kr('Open the linked task', 't'))
+            + kr('Collapse all groups', 'Shift', 'h') + kr('Search the inbox', 'slash') + kr('Open the linked task', 't'))
     col2 = ('<h3>Answer</h3>' + kr('Pick option 1–9', '1', '–', '9') + kr('Accept the recommended option', 'r') + kr('Decline / Reject / Failed…', 'd')
             + kr('Approve / Done / Got it / OK', 'a') + kr('Acknowledge (FYI)', 'e') + kr('Add a note first', 'n')
             + kr('Discuss with controller', 'c') + kr('Snooze', 's') + kr('Undo the last answer', 'u'))
@@ -857,7 +858,7 @@ def a13():
          f'<p class="s12 tx3" style="margin:12px 0 0">Keys work when no text field has focus. Shortcuts act on the focused card (accent ring) or, with a selection, on the selection (Shift + key). '
          f'Gated approvals and owner checks need {kbd("a")} twice within 2 s, or a click. Phones have no shortcuts; they use swipes.</p></div>'
          f'<footer><span class="left">Shortcuts on/off: Settings › General › Keyboard</span>{btn("Close")}</footer></div>')
-    overlay = f'<div class="scrim" style="padding-top:330px">{d}</div>'
+    overlay = f'<div class="scrim" style="padding-top:640px">{d}</div>'
     return shell('Keyboard shortcuts', page, overlay)
 
 
