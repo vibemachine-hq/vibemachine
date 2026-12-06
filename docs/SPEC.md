@@ -549,7 +549,18 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
   push is audited (`run.agent_push` event and a master log line: run, repo, ref, old→new, bytes, result). Post-run git
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
-  session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror. The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
+  session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
+  **Proxy load (task VM-857).** Fetch requests and answers are piped both ways with backpressure (never a whole pack in
+  memory; pushes alone are held, as above). Pack transfers (`POST …/git-upload-pack|git-receive-pack`) take a slot:
+  at most `git.proxy_max_active` (default 4) at once, the next `git.proxy_max_queued` (50) wait in arrival order for at
+  most `git.proxy_queue_wait_s` (600), a slot ends after `git.proxy_op_timeout_min` (30); master-wide, read from the
+  global layer, owner-only, applied to the next operation. Beyond the queue, or after the wait, the proxy refuses with
+  "VibeMachine git proxy is busy: N git operations running (…), M waiting (…). Try again in a minute."
+  (`Retry-After: 60`): a ref advertisement while the queue is full as 503 `text/plain` (git prints `remote: …`), a
+  pack request as git's error packet `ERR …` with HTTP 200 (git prints `remote error: …`; for a failed POST it would
+  only say "RPC failed; HTTP 503"). `GET /system/git-proxy` (Settings › Diagnostics › Git proxy) shows running and waiting operations
+  (run, project, repo, clone/fetch or push, time, bytes), peaks, counters and bytes since the master started;
+  `scripts/git-proxy-load.mjs` measures N parallel clones. The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
   the run, which only an admin token can mint; the dispatcher leaves it out of such runs (not installed, not given to
   the provider CLI; the run log's dispatch step says why) — use an admin token for it. `check()` is ok
   in both modes and reports `mode` and the degraded features; Settings › Git shows them.
@@ -1294,7 +1305,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
-git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only)
+git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only

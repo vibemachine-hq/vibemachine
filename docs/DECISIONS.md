@@ -3075,3 +3075,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   buffered in memory up to `git.push_max_mb` (200 MiB default) to check it before anything reaches the upstream.
   The token is the VM-804 proxy token (same lifetime, revoked at run end), not a second one: one secret in the
   session, and the grant names the one branch it may push.
+
+- **2026-12-06 — The git proxy limits pack transfers, not requests or runs (task VM-857).** Measured on the run node
+  (amd64, `scripts/git-proxy-load.mjs`, the vibe-machine repo: 29.8 MiB pack, 2375 commits; 1/4/8 parallel full
+  clones): the proxy process grows by 36–56 MiB however much it moves (8 clones = 240 MiB through it) and uses 10–13 %
+  of one core, because fetches were already piped with backpressure; only pushes are held in memory (VM-806, ≤
+  `git.push_max_mb`). The cost is upstream: with the built-in provider (git on the master) 8 unlimited clones peaked at
+  485 MiB in `git` processes, 303 MiB with 4 slots, and the 8 clones finished sooner (8.0 s against 10.3 s). So the
+  limit is on pack transfers (`POST …/git-upload-pack|git-receive-pack`, default 4 at once, 50 waiting, 10 minutes
+  of waiting, 30 minutes per operation); ref advertisements stay free (cheap, and a slot cannot be held across git's
+  separate requests). It is master-wide (global layer only): the master's memory is one budget, whichever project
+  asks. Per-run caps were left out: runs clone their few repos one after another, and the queue is fair in arrival
+  order. Git's smart HTTP has no way to show progress before the pack, so a waiting clone just waits; the clear
+  message comes once the queue is full or the wait is over. Git prints a `text/plain` error body only for a failed
+  ref advertisement (a failed POST is just "RPC failed; HTTP 503"), so a full queue already refuses there with 503,
+  and a pack request is refused with git's own `ERR` packet (HTTP 200, like VM-806's push refusals), which git prints
+  as `remote error: …` in protocol v0 and v2.

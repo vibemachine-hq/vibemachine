@@ -51,6 +51,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `vibem-test-vibemachine:<run id>` instead of the node's shared `vibemachine:dev`; give that tag to the ITs
   (`VIBEM_IT_CLUSTER_IMAGE`, `VIBEM_IT_BACKUP_IMAGE`, `VIBEM_IT_PROXY_IMAGE`, `VIBEM_IT_BUNDLE_IMAGE`,
   `native-bundle.sh --image`).
+- Git proxy load (task VM-857): `node scripts/git-proxy-load.mjs [--clones 1,4,8] [--limits 0,4] [--json f]` (after
+  `pnpm typecheck` or a build: it imports `packages/master/dist`) clones this repo N times in parallel through the
+  proxy and prints the proxy's RSS/CPU, the upstream's and the durations.
 - Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master
   profile as `vibem-test-compose` on port 3119, checks `/api/v1/health` and tears it down.
 - Published images (task VM-61): `.github/workflows/images.yml` builds both images natively on GitHub amd64/arm64

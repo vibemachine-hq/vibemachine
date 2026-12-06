@@ -11,8 +11,8 @@
  *
  * Load (task VM-857): fetch requests and answers are piped both ways with backpressure, never buffered, so a clone of
  * any size costs the master a few socket buffers; pushes alone are held in memory (≤ `git.push_max_mb`) to be checked.
- * Pack transfers (`POST`) take a slot of the {@link GitProxyLimiter} (`git.proxy_*`): a full queue answers 503 with a
- * plain-text message git prints, and a slot ends after `git.proxy_op_timeout_min`.
+ * Pack transfers (`POST`) take a slot of the {@link GitProxyLimiter} (`git.proxy_*`): a full queue or a too long wait
+ * gets a busy message git prints ({@link busyReply}), and a slot ends after `git.proxy_op_timeout_min`.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
@@ -242,7 +242,7 @@ async function serve(
     } catch (err) {
       if (err instanceof GitProxyBusyError) {
         request.log.warn({ git_proxy: { run_id: grant.runId, repo, reason: err.reason } }, 'git proxy busy');
-        return busyReply(reply, err.message);
+        return busyReply(reply, err.message, isPush ? 'git-receive-pack' : 'git-upload-pack');
       }
       return; // the client is gone
     } finally {
@@ -255,9 +255,23 @@ async function serve(
   forward(request, reply, target, found.authorization, undefined, undefined, slot);
 }
 
-/** 503 with a plain-text body (git shows it) and a hint when to retry. */
-function busyReply(reply: FastifyReply, message: string): void {
-  void reply.code(503).header('retry-after', '60').type('text/plain; charset=utf-8').send(`${message}\n`);
+/**
+ * The busy answer. A ref advertisement gets 503 with a plain-text body, which git prints as `remote: …`. A pack
+ * request (`service`) gets git's own error packet (`ERR …`, HTTP 200 like a push refusal): git prints that as
+ * `remote error: …`, while for a failed POST it only says "RPC failed; HTTP 503".
+ */
+function busyReply(reply: FastifyReply, message: string, service?: string): void {
+  if (!service) {
+    return void reply.code(503).header('retry-after', '60').type('text/plain; charset=utf-8').send(`${message}\n`);
+  }
+  const line = `ERR ${message}\n`;
+  const pkt = `${(Buffer.byteLength(line) + 4).toString(16).padStart(4, '0')}${line}`;
+  void reply
+    .code(200)
+    .header('retry-after', '60')
+    .header('cache-control', 'no-cache')
+    .type(`application/x-${service}-result`)
+    .send(pkt);
 }
 
 /**

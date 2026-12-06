@@ -1,6 +1,6 @@
 // Git proxy load (task VM-857): pack transfers are streamed both ways (the client gets the first bytes of an answer
 // while the upstream still holds the rest, and the upstream gets the first bytes of a request body before the client
-// sent all of it), take a slot of the limiter (more wait in order, a full queue answers 503 with a message git prints)
+// sent all of it), take a slot of the limiter (more wait in order, a full queue or a too long wait gets a busy message git prints)
 // and are cut after the operation timeout. A scripted plain-HTTP upstream stands in for the git server; one test runs
 // real `git clone`s against the built-in provider's server.
 import { execFile } from 'node:child_process';
@@ -235,17 +235,21 @@ describe('git proxy concurrency limit (VM-857)', () => {
     await until(() => upstreamPosts.length === 1);
     const b = post('b');
     await until(() => limiter.stats().queued === 1);
+    // A pack request gets git's error packet (git prints "remote error: …").
     const c = await post('c');
-    expect(c.status).toBe(503);
+    expect(c.status).toBe(200);
     expect(c.res.headers['retry-after']).toBe('60');
-    expect(c.res.headers['content-type']).toMatch(/^text\/plain/);
+    expect(c.res.headers['content-type']).toBe('application/x-git-upload-pack-result');
     const text = (await readAll(c.res)).toString();
-    expect(text).toContain('VibeMachine git proxy is busy');
+    expect(text).toMatch(/^[0-9a-f]{4}ERR VibeMachine git proxy is busy/);
+    expect(parseInt(text.slice(0, 4), 16)).toBe(Buffer.byteLength(text));
     expect(text).toContain('1 git operation running (git.proxy_max_active = 1), 1 waiting');
+    // The ref advertisement: 503 with a plain-text body (git prints "remote: …").
     const refs = await fetch(`${front}/c.git/info/refs?service=git-upload-pack`, {
       headers: { authorization: auth() },
     });
     expect(refs.status).toBe(503);
+    expect(refs.headers.get('content-type')).toMatch(/^text\/plain/);
     expect(await refs.text()).toContain('VibeMachine git proxy is busy');
     expect(limiter.stats().totals.rejected_full).toBe(1);
     upstreamPosts[0]!.release(1);
@@ -261,7 +265,7 @@ describe('git proxy concurrency limit (VM-857)', () => {
     const a = post('a');
     await until(() => upstreamPosts.length === 1);
     const b = await post('b');
-    expect(b.status).toBe(503);
+    expect(b.status).toBe(200);
     expect((await readAll(b.res)).toString()).toContain('waited 0 s for a free slot (git.proxy_queue_wait_s)');
     expect(limiter.stats().totals.wait_timeouts).toBe(1);
     upstreamPosts[0]!.release(1);
@@ -365,15 +369,21 @@ describe('git proxy limit with real git (VM-857)', () => {
     expect(stats.totals.served).toBeGreaterThanOrEqual(4);
     expect(stats.totals.errors).toBe(0);
 
-    // A full queue: git shows the proxy's message.
+    // Busy: git shows the proxy's message, from a full queue (ref advertisement) and after a too long wait (pack
+    // request; protocol v2 and v0).
     limits.maxActive = 1;
     limits.maxQueued = 0;
     const held = await limiter.acquire({ run_id: 'other', project: 'shop', repo: 'code', service: 'upload-pack' });
-    const failed = await run('git', ['clone', '-q', url, join(tmp, 'busy')], { env: gitEnv }).then(
-      () => '',
-      (err: { stderr?: string }) => err.stderr ?? '',
-    );
+    const clone = (dir: string, ...config: string[]) =>
+      run('git', [...config, 'clone', '-q', url, join(tmp, dir)], { env: gitEnv }).then(
+        () => '',
+        (err: { stderr?: string }) => err.stderr ?? '',
+      );
+    expect(await clone('busy1')).toContain('remote: VibeMachine git proxy is busy');
+    limits.maxQueued = 5;
+    limits.queueWaitMs = 200;
+    expect(await clone('busy2')).toContain('remote error: VibeMachine git proxy is busy: waited 0 s');
+    expect(await clone('busy3', '-c', 'protocol.version=0')).toContain('remote error: VibeMachine git proxy is busy');
     held.release();
-    expect(failed).toContain('VibeMachine git proxy is busy');
   });
 });
