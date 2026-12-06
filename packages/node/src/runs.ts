@@ -3544,13 +3544,21 @@ export interface CloneStepRequest {
 }
 
 /**
- * The clone step script on this node for host runs (task VM-952): the run image's copy is not on the host, the source
- * tree's is (`images/vibemachine-run/vibem-clone.mjs`, from `src/` and `dist/` alike); undefined when missing.
+ * The clone step script on this node for host runs (task VM-952): the run image's copy is not on the host. The node's
+ * build ships a copy beside its code (`dist/vibem-clone.mjs`, task VM-972), so installs without the source tree — the
+ * vibemachine image's `/app/master` deploy and the native bundle built from it — have it; a source checkout (vitest on
+ * `src/`) falls back to `images/vibemachine-run/vibem-clone.mjs`, the one source file. Undefined when neither exists.
  */
-export function hostCloneScript(): string | undefined {
-  const path = fileURLToPath(new URL('../../../images/vibemachine-run/vibem-clone.mjs', import.meta.url));
-  return existsSync(path) ? path : undefined;
+export function hostCloneScript(moduleUrl: string = import.meta.url): string | undefined {
+  for (const rel of [`./${CLONE_SCRIPT_NAME}`, `../../../images/vibemachine-run/${CLONE_SCRIPT_NAME}`]) {
+    const path = fileURLToPath(new URL(rel, moduleUrl));
+    if (existsSync(path)) return path;
+  }
+  return undefined;
 }
+
+/** File name of the clone step script (images/vibemachine-run, copied into the node's `dist/` by its build). */
+export const CLONE_SCRIPT_NAME = 'vibem-clone.mjs';
 
 /** A workspace terminal's checkout + container (task 481). */
 export interface WorkspaceShellSpec {

@@ -19,6 +19,9 @@ COPY packages/web/package.json packages/web/
 RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
 COPY tsconfig.base.json tsconfig.json ./
 COPY packages packages
+# The clone step script: the node's build ships it in its dist/ for host runs (task VM-972), so /app/master and the
+# native bundle carry it.
+COPY images/vibemachine-run/vibem-clone.mjs images/vibemachine-run/
 # Build stamp of the master (task 371): there is no .git in the context, so the commit comes as build args.
 COPY scripts/build-info.mjs scripts/
 # Licence notices the web build copies into Settings › About (task VM-26).
