@@ -69,7 +69,7 @@ describe('GET /permissions', () => {
     const plain = await call('GET', '/permissions', owner);
     expect(plain.status, JSON.stringify(plain.body)).toBe(200);
     expect(plain.body.roles.map((r) => r.role)).toContain('global_controller');
-    expect(entry(plain.body, 'dev', 'tasks.note')).toMatchObject({
+    expect(entry(plain.body, 'dev', 'tasks.create_bulk')).toMatchObject({
       value: 'deny',
       source: 'default',
       key: null,
@@ -78,19 +78,23 @@ describe('GET /permissions', () => {
     });
     expect(plain.body.roles.every((r) => r.changed === 0)).toBe(true);
 
-    const g = await call('PATCH', '/config', owner, { permissions: { dev: { tasks: { note: 'allow' } } } });
+    const g = await call('PATCH', '/config', owner, { permissions: { dev: { tasks: { create_bulk: 'allow' } } } });
     expect(g.status, JSON.stringify(g.body)).toBe(200);
     const p = await call('PATCH', '/projects/demo/config', owner, { permissions: { dev: { git: { '*': 'deny' } } } });
     expect(p.status, JSON.stringify(p.body)).toBe(200);
     const view = (await call('GET', '/permissions?project=demo&role=dev', owner)).body;
     expect(view.project_id).toBe(project.id);
     expect(view.roles).toHaveLength(1);
-    expect(entry(view, 'dev', 'tasks.note')).toMatchObject({ value: 'allow', source: 'global', key: 'tasks.note' });
+    expect(entry(view, 'dev', 'tasks.create_bulk')).toMatchObject({
+      value: 'allow',
+      source: 'global',
+      key: 'tasks.create_bulk',
+    });
     expect(entry(view, 'dev', 'git.push_own')).toMatchObject({ value: 'deny', source: 'project', key: 'git.*' });
-    expect(view.roles[0]!.changed).toBe(5); // tasks.note + git.clone/fetch/commit/push_own (push_other, force: deny)
+    expect(view.roles[0]!.changed).toBe(5); // tasks.create_bulk + git.clone/fetch/commit/push_own (push_other, force: deny)
     const changed = (await call('GET', '/permissions?project=demo&role=dev&changed=1', owner)).body;
     expect(changed.roles[0]!.entries.map((e) => e.capability).sort()).toEqual(
-      ['git.clone', 'git.commit', 'git.fetch', 'git.push_own', 'tasks.note'].sort(),
+      ['git.clone', 'git.commit', 'git.fetch', 'git.push_own', 'tasks.create_bulk'].sort(),
     );
     // The other project sees only the global layer.
     expect(entry((await call('GET', '/permissions?project=other', owner)).body, 'dev', 'git.push_own').value).toBe(

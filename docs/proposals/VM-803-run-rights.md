@@ -2,7 +2,7 @@
 
 Research run `01M94X575XEHP2XDGPEN43E414`, 2026-12-06. Task: VM-803 (M5, P1, owner request 2026-12-06, lane R).
 Tools and raw results: [`docs/research/vm-803/`](../research/vm-803/) — the rights probe
-([`rights-probe.test.ts`](../research/vm-803/rights-probe.test.ts), output
+(moved by VM-878 into the gate as `packages/master/test/rights.e2e.test.ts`, output
 [`rights-probe.out.md`](../research/vm-803/rights-probe.out.md)) and the classification of every Run request
 ([`run-requests.md`](../research/vm-803/run-requests.md)).
 

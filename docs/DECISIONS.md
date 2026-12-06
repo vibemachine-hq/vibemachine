@@ -3452,3 +3452,28 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   answer); secret, questions and apply-as-owner are further kinds (VM-995, VM-996, VM-998). Expiry (7 days) and an
   ended chat are applied when a request is read; a refreshed controller's requests stay answerable and go to its
   current session.
+- **2026-12-06 — The rights matrix of run types and controllers is the contract (task VM-878, VM-803 T-spec).** SPEC
+  §12.1 "Rights of run types and controllers" holds the VM-803 matrix (proposal §4.1): run type × capability for dev,
+  test (incl. parallel test), merge, research, design, chat and both controllers, today's value and the target, each
+  change with its reason and task (VM-879..888). It is the shipped default of `permissions.<role>` (VM-864): the
+  capability ids are the catalog's (`packages/shared/src/permissions-catalog.ts`; the proposal's singular `task.*`,
+  `node.*`, `search.project` became `tasks.*`, `nodes.*`, `activity.search`; `tasks.revert_own`, `notices.create`
+  and `followups.create` are new ids their tasks add). Since VM-864 landed first, "today" is what the catalog ships
+  now; VM-804/VM-806 (git) and VM-815 (project controllers read nodes) are already in. The research probe moved into
+  the gate as `packages/master/test/rights.e2e.test.ts`: tokens minted by `NodeRunDispatcher.sessionEnv`, one call
+  per row asserted for nine roles, and an owner-only block (secrets, tokens, inbox secret answers, danger switches,
+  `controllers.*`, `permissions.*`, gates, gate approvals, host exec, node runtime switches) that must stay refused for
+  all of them. Host exec is called on a connected node (a real `NodeAgent` on a test port): without one the global
+  controller, which the route admits, was stopped by "node not connected" (409) and the probe could not show that the
+  owner-only setting `runtime.allow_host_exec` refuses it. A task that changes a right changes the catalog default,
+  its test rows and the SPEC cell in one commit.
+- **2026-12-06 — Tasks get append-only notes; runs note others' tasks instead of asking the controller (task VM-879,
+  VM-803 T-notes).** Six of 47 Run requests were notes or evidence for another task: tasks had no comment thread
+  (VM-225 copies research findings into the handoff for that reason) and the protocol line sent "others' tasks" to
+  `vibem controller request`. Notes live in a table of their own (`task_notes`), not in a task column: appending one
+  does not bump the task's version (no conflict with the holder's edits), task history and its revert never touch them,
+  and only `tasks/next` carries a capped slice (newest 10 + total). They are signed (actor, run, mode, time), redacted,
+  never edited or deleted, audited as `task.note`, and allowed to every role (`tasks.note` in the catalog, enforced by
+  the route; SPEC §12.1). VM-225's handoff copy of research findings stays as it is. The run protocol line now says:
+  notes on any task with `vibem task note`, edit only tasks you work on or filed, controller requests only for what a
+  run may not do. The dev/test/merge harness token budgets in `harness.test.ts` grew by 25–30 tokens for that line.

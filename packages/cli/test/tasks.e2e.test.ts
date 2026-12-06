@@ -321,6 +321,48 @@ describe('vibem next / handoff / assume', () => {
   });
 });
 
+describe('vibem task note (VM-879)', () => {
+  it('any run of the project notes a task; task show and next list the notes, newest first', async () => {
+    const p = await project('Note Proj');
+    const env = { VIBEM_PROJECT: 'note-proj' };
+    const k = keyOf((await vibem(['task', 'add', 'Fix the parser', '--mode', 'dev'], { env })).out);
+    const tester = runToken(p, 'test');
+    const add = await vibem(['task', 'note', k, 'flaky on arm64: see run 01ABC'], {
+      env: { ...env, VIBEM_TOKEN: tester },
+    });
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect(add.out[0]).toMatch(new RegExp(`^note added to ${k} {2}\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d$`));
+    const fromFile = await vibem(['task', 'note', k, '@/tmp/n.md', '--json'], {
+      env: { ...env, VIBEM_TOKEN: runToken(p, 'design') },
+      files: { '/tmp/n.md': 'Mockup in designs/parser' },
+    });
+    expect(parse<{ text: string; run_mode: string }>(fromFile.out)).toMatchObject({
+      text: 'Mockup in designs/parser',
+      run_mode: 'design',
+    });
+    expect((await vibem(['task', 'note', k, '  '], { env: { ...env, VIBEM_TOKEN: tester } })).code).toBe(2);
+
+    const show = await vibem(['task', 'show', k], { env });
+    expect(show.code, show.err.join('\n')).toBe(0);
+    const at = show.out.indexOf('notes (2, newest first):');
+    expect(at).toBeGreaterThan(0);
+    expect(show.out[at + 1]).toMatch(/^- design run run:\S+ \d{4}-\d\d-\d\d \d\d:\d\d: Mockup in designs\/parser$/);
+    expect(show.out[at + 2]).toMatch(/^- test run run:\S+ .*: flaky on arm64: see run 01ABC$/);
+    expect(parse<{ notes: unknown[] }>((await vibem(['task', 'show', k, '--json'], { env })).out).notes).toHaveLength(
+      2,
+    );
+
+    const next = await vibem(['next'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(next.code, next.err.join('\n')).toBe(0);
+    const n = next.out.indexOf('Notes (newest first):');
+    expect(n).toBeGreaterThan(0);
+    expect(next.out[n + 1]).toContain('Mockup in designs/parser');
+    // Another project's run: refused.
+    const stranger = runToken(await project('Other Note Proj'));
+    expect((await vibem(['task', 'note', k, 'x'], { env: { VIBEM_TOKEN: stranger } })).code).toBe(1);
+  });
+});
+
 describe('design review (VM-218)', () => {
   it('a design run sends its design to review; changes reopen it with the feedback, approve unblocks the page', async () => {
     const p = await project('Design Review Proj');

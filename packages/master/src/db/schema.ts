@@ -329,6 +329,26 @@ export const tasks = sqliteTable(
   ],
 );
 
+/** Task notes (task VM-879): append-only, signed; they go with their task. */
+export const taskNotes = sqliteTable(
+  'task_notes',
+  {
+    id: text('id').primaryKey(),
+    task_id: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    actor: text('actor').notNull(),
+    run_id: text('run_id'),
+    run_mode: text('run_mode'),
+    text: text('text').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [index('task_notes_task_idx').on(t.task_id, t.created_at)],
+);
+
 /** SPEC §4.7 */
 export const nodes = sqliteTable('nodes', {
   id: text('id').primaryKey(),

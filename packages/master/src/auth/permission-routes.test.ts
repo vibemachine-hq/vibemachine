@@ -136,7 +136,6 @@ describe('route capabilities (VM-898)', () => {
       'safety.gate_approve',
       'secrets.read_value',
       'secrets.use',
-      'tasks.note',
       'tasks.release',
     ]);
     const missing = CAPABILITIES.map((c) => c.id).filter(

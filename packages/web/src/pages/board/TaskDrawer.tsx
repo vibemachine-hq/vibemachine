@@ -1,7 +1,7 @@
 /**
  * Task drawer (task 63, DESIGN §4 `TaskDrawer`): 380 px right panel (full screen on phones) with key + status, title,
  * the status actions the owner may take now, Start run (task VM-499), a fields grid, description, acceptance checklist, handoff (mono block),
- * assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
+ * notes (VM-879), assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -26,6 +26,7 @@ import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
 import { StartRunAction } from './StartRun.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
@@ -383,6 +384,14 @@ function DrawerBody({
           <p className="text-[13px] text-tx3">No handoff yet.</p>
         )}
       </Section>
+      <TaskNotes
+        task={task}
+        section={(title, right, body) => (
+          <Section title={title} right={right}>
+            {body}
+          </Section>
+        )}
+      />
       {task.assumptions.length ? (
         <Section title="Assumptions" right={<span className="font-mono normal-case">{task.assumptions.length}</span>}>
           <Assumptions task={task} />

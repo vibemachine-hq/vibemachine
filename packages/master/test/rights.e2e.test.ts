@@ -1,0 +1,621 @@
+// Rights of run types and controllers (task VM-878, SPEC §12 "Rights of run types and controllers"; VM-803 proposal
+// §4.1). An in-memory master, one token per role minted by the dispatcher exactly as a session gets it
+// (NodeRunDispatcher.sessionEnv: `run:<id>` for dev/test/merge/research/design/chat runs, `controller:<project>` for the
+// project controller, `controller:global` for the global controller), and one representative call per capability row.
+//
+// 1. The matrix block asserts today's answer of every row for all nine roles (`ok` = 2xx, else the status). A VM-803
+//    task that changes a right (T-notes VM-879, T-filing VM-880, T-reads VM-883, T-images VM-884, T-actions VM-885,
+//    T-scope VM-886 …) flips its cells here, in the same commit as the SPEC matrix.
+// 2. The owner-only block must stay refused (403/404) for all nine roles: secrets, API tokens, inbox secret answers,
+//    danger switches, controllers.*, permissions.*, gates, gate approvals, host exec and node runtime switches.
+//
+// Set VIBEM_RIGHTS_OUT=<file> to write the measured matrix as Markdown (the table under SPEC §12's matrix).
+import { joinMaster, NodeAgent, nodeHello } from '@vibem/node';
+import type { Node, Project, Task } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { writeFileSync } from 'node:fs';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { NodeRunDispatcher } from '../src/runs/dispatch.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
+
+const RUN_ROLES = ['dev', 'test', 'ptest', 'merge', 'research', 'design', 'chat'] as const;
+const ROLES = [...RUN_ROLES, 'pctl', 'gctl'] as const;
+type Role = (typeof ROLES)[number];
+type RunRole = (typeof RUN_ROLES)[number];
+const MODE: Record<RunRole, 'dev' | 'test' | 'merge' | 'research' | 'design' | 'chat'> = {
+  dev: 'dev',
+  test: 'test',
+  ptest: 'test',
+  merge: 'merge',
+  research: 'research',
+  design: 'design',
+  chat: 'chat',
+};
+
+let db: MasterDatabase;
+let app: FastifyInstance;
+/** The project every role works in; `ptest` works in `par` (parallel.max_test_sessions = 2 → role parallel_test). */
+let project: Project;
+let par: Project;
+let other: Project;
+let node: Node;
+const tok = {} as Record<Role | 'owner', string>;
+/** Per role: its run (controllers: their controller run), tasks it holds and tasks it does not. */
+interface Fixture {
+  run: string;
+  project: Project;
+  own: Task;
+  ownReady: Task;
+  review: Task;
+  ownerTask: Task;
+  runDup: Task;
+  original: Task;
+  /** A dev run of the role's project that the stop/steer/read calls aim at. */
+  target: string;
+}
+const fx = {} as Record<Role, Fixture>;
+let foreignRun = '';
+let approvalItem = '';
+const foreignInbox = {} as Record<string, string>;
+/** row → role → cell, for the Markdown output. */
+const matrix = new Map<string, Partial<Record<Role, string>>>();
+
+async function inject(secret: string, method: string, url: string, payload?: object) {
+  const res = await app.inject({
+    method: method as never,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${secret}` },
+    ...(payload ? { payload } : {}),
+  });
+  let body: { error?: { code?: string; message?: string } } = {};
+  try {
+    body = res.body ? (res.json() as typeof body) : {};
+  } catch {
+    // non-JSON body
+  }
+  return { status: res.statusCode, body };
+}
+
+async function ownerCall(method: string, url: string, payload?: object) {
+  const r = await inject(tok.owner, method, url, payload);
+  if (r.status >= 300) throw new Error(`setup ${method} ${url}: ${r.status} ${JSON.stringify(r.body)}`);
+  return r.body as never;
+}
+
+let seq = 0;
+function task(
+  p: Project,
+  title: string,
+  extra: Partial<Parameters<MasterDatabase['repos']['tasks']['create']>[0]> = {},
+) {
+  seq++;
+  return db.repos.tasks.create({ project_id: p.id, title: `${title} ${seq}`, created_by: 'owner', ...extra });
+}
+
+const devRun = (p: Project) =>
+  db.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+
+beforeAll(async () => {
+  db = memoryDb();
+  const tokens = new TokenService({ repos: db.repos });
+  tok.owner = tokens.create({ scope: 'owner' }).secret;
+  project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  par = db.repos.projects.create({ slug: 'par', name: 'Parallel' });
+  other = db.repos.projects.create({ slug: 'blog', name: 'Blog' });
+  // The global controller is the controller of the internal project (task 77).
+  const internal = db.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
+  app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
+  node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+  await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { max_test_sessions: 2 } });
+  // The review-queue gate would answer 409 review_queue_full to dev starts and hide the rights behind it.
+  for (const p of [project, par]) {
+    await ownerCall('PATCH', `/projects/${p.id}/config`, { alternation: { review_gate: false } });
+  }
+  foreignRun = devRun(other).id;
+  const targets = { [project.id]: devRun(project).id, [par.id]: devRun(par).id };
+  // Tokens as a session gets them: the dispatcher's own sessionEnv.
+  const dispatcher = new NodeRunDispatcher({
+    repos: db.repos,
+    nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+    runs: { end: () => undefined } as never,
+    tokens,
+  });
+  for (const role of ROLES) {
+    const p = role === 'ptest' ? par : project;
+    const own = task(p, `own of ${role}`, { status: 'in_progress' });
+    const ownReady = task(p, `own ready of ${role}`, { status: 'ready' });
+    const review = task(p, `review for ${role}`, { status: 'review' });
+    const ownerTask = task(p, `owner task near ${role}`, { status: 'ready', acceptance: ['works'] });
+    const original = task(p, `original for ${role}`, { status: 'ready' });
+    const peer = devRun(p);
+    const runDup = task(p, `duplicate filed by a run near ${role}`, { status: 'ready', created_by: `run:${peer.id}` });
+    const isRun = (RUN_ROLES as readonly string[]).includes(role);
+    const run = db.repos.runs.create({
+      project_id: role === 'gctl' ? internal.id : p.id,
+      mode: isRun ? MODE[role as RunRole] : 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [own.id, ownReady.id, ...(role === 'test' || role === 'ptest' ? [review.id] : [])],
+    });
+    const env = dispatcher.sessionEnv({ id: run.id, project_id: run.project_id, node_id: node.id });
+    tok[role] = env.VIBEM_TOKEN!;
+    fx[role] = { run: run.id, project: p, own, ownReady, review, ownerTask, runDup, original, target: targets[p.id]! };
+  }
+  // The scopes are the dispatcher's: run-scoped, project controller, global controller.
+  expect(tokens.resolve(tok.dev)?.grant).toMatchObject({ kind: 'run', run: fx.dev.run });
+  expect(tokens.resolve(tok.pctl)?.grant).toMatchObject({ kind: 'controller', project: project.id });
+  expect(tokens.resolve(tok.gctl)?.grant).toMatchObject({ kind: 'controller', project: null });
+  approvalItem = (
+    (await ownerCall('POST', '/inbox', {
+      type: 'approval',
+      project_id: project.id,
+      title: 'Deploy prod?',
+      gate: 'deploy',
+      options: [
+        { key: 'approve', label: 'Approve' },
+        { key: 'reject', label: 'Reject' },
+      ],
+    })) as { id: string }
+  ).id;
+  for (const p of [project, par]) {
+    foreignInbox[p.id] = (
+      (await ownerCall('POST', '/inbox', { type: 'question', project_id: p.id, title: 'Owner note' })) as { id: string }
+    ).id;
+  }
+});
+
+afterAll(async () => {
+  if (process.env.VIBEM_RIGHTS_OUT) {
+    const lines = [
+      `| row | ${ROLES.join(' | ')} |`,
+      `|---|${ROLES.map(() => '---').join('|')}|`,
+      ...[...matrix.entries()].map(([row, cells]) => `| ${row} | ${ROLES.map((r) => cells[r] ?? '').join(' | ')} |`),
+    ];
+    writeFileSync(process.env.VIBEM_RIGHTS_OUT, lines.join('\n') + '\n');
+  }
+  await app?.close();
+  db?.close();
+});
+
+type Call = [method: string, url: string, payload?: object];
+interface Row {
+  /** Capability id of `packages/shared/src/permissions-catalog.ts` (SPEC §12 matrix) + what the call does. */
+  row: string;
+  /** Today's answer per role, in ROLES order: `ok` (2xx) or the status. */
+  expect: string;
+  call: (f: Fixture, r: Role) => Call;
+}
+
+/** One cell: `ok` for 2xx, else the status. */
+const cell = (s: number) => (s < 300 ? 'ok' : String(s));
+
+/**
+ * Runs the rows row by row (roles in ROLES order) and compares every row's nine cells with its expectation in one
+ * assertion, so a failure shows every changed row at once.
+ */
+async function check(rows: Row[]) {
+  const actual: Record<string, string> = {};
+  const expected: Record<string, string> = {};
+  for (const { row, expect: want, call } of rows) {
+    const cells: Partial<Record<Role, string>> = {};
+    for (const r of ROLES) {
+      const [method, url, payload] = call(fx[r], r);
+      cells[r] = cell((await inject(tok[r], method, url, payload)).status);
+    }
+    matrix.set(row, cells);
+    actual[row] = ROLES.map((r) => cells[r]).join(' ');
+    expected[row] = want.trim().split(/\s+/).join(' ');
+  }
+  expect(actual).toEqual(expected);
+}
+
+//                     dev  test ptest merge res  des  chat pctl gctl
+const ALL_OK = '       ok   ok   ok   ok   ok   ok   ok   ok   ok';
+const CTL_ONLY = '     403  403  403  403  403  403  403  ok   ok';
+const RUNS_ONLY = '    ok   ok   ok   ok   ok   ok   ok   403  403';
+const GC_ONLY = '      403  403  403  403  403  403  403  403  ok';
+
+describe('rights matrix of run types and controllers (today; VM-803 tasks flip their rows)', () => {
+  it('tasks', async () => {
+    const pid = (f: Fixture) => f.project.id;
+    await check([
+      { row: 'tasks.read: list project tasks', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/tasks`] },
+      {
+        row: 'projects.read_other: tasks of another project',
+        expect: GC_ONLY,
+        call: () => ['GET', `/projects/${other.id}/tasks`],
+      },
+      {
+        row: 'tasks.edit: own task description',
+        expect: ALL_OK,
+        call: (f) => ['PATCH', `/tasks/${f.own.id}`, { description: 'own notes' }],
+      },
+      {
+        row: "tasks.edit: another's description (overwrite)",
+        expect: ALL_OK,
+        call: (f, r) => ['PATCH', `/tasks/${f.ownerTask.id}`, { description: `rewritten by ${r}` }],
+      },
+      {
+        row: "tasks.edit: another's acceptance (overwrite)",
+        expect: ALL_OK,
+        call: (f, r) => ['PATCH', `/tasks/${f.ownerTask.id}`, { acceptance: [`changed by ${r}`] }],
+      },
+      {
+        row: "tasks.priority: another's priority",
+        expect: ALL_OK,
+        call: (f) => ['PATCH', `/tasks/${f.ownerTask.id}`, { priority: 0 }],
+      },
+      {
+        row: "tasks.depends_on: another's dependencies",
+        expect: ALL_OK,
+        call: (f) => ['PATCH', `/tasks/${f.ownerTask.id}`, { depends_on: [f.original.id] }],
+      },
+      {
+        row: "tasks.set_status: another's status (PATCH)",
+        expect: CTL_ONLY,
+        call: (f) => ['PATCH', `/tasks/${f.ownerTask.id}`, { status: 'backlog', reason: 'rights test: parked' }],
+      },
+      {
+        row: "tasks.allow_tasks: on another's task",
+        expect: CTL_ONLY,
+        call: (f) => ['PATCH', `/tasks/${f.ownerTask.id}`, { allow_tasks: true }],
+      },
+      {
+        // VM-879: every role (was controllers only, no route).
+        row: "tasks.note: note another's task",
+        expect: ALL_OK,
+        call: (f, r) => ['POST', `/tasks/${f.ownerTask.id}/notes`, { text: `evidence from ${r}` }],
+      },
+      {
+        row: "tasks.handoff: overwrite another's handoff",
+        expect: ALL_OK,
+        call: (f, r) => ['POST', `/tasks/${f.review.id}/handoff`, { text: `overwritten by ${r}` }],
+      },
+      {
+        row: 'tasks.start: own ready task',
+        expect: 'ok 403 403 ok ok ok ok ok ok',
+        call: (f) => ['POST', `/tasks/${f.ownReady.id}/start`, {}],
+      },
+      {
+        row: 'tasks.review: own in_progress → review',
+        expect: 'ok 403 403 ok ok ok ok ok ok',
+        call: (f) => ['POST', `/tasks/${f.own.id}/review`, {}],
+      },
+      {
+        row: 'tasks.start: a ready task it does not hold',
+        expect: 'ok 403 403 ok ok ok ok ok ok',
+        call: (f) => ['POST', `/tasks/${f.original.id}/start`, {}],
+      },
+      {
+        row: 'tasks.verify: a review task',
+        expect: '403 ok ok 403 403 403 403 ok ok',
+        call: (f) => ['POST', `/tasks/${f.review.id}/verify`, {}],
+      },
+      {
+        row: 'tasks.cancel_duplicate: a run-filed duplicate',
+        expect: ALL_OK,
+        call: (f) => [
+          'POST',
+          `/tasks/${f.runDup.id}/cancel`,
+          { note: 'same as original', duplicate_of: f.original.key },
+        ],
+      },
+      {
+        row: 'tasks.cancel: an owner-filed duplicate',
+        expect: CTL_ONLY,
+        call: (f) => [
+          'POST',
+          `/tasks/${f.ownerTask.id}/cancel`,
+          { note: 'same as original', duplicate_of: f.original.key },
+        ],
+      },
+      {
+        row: 'tasks.set_status: reopen',
+        expect: CTL_ONLY,
+        call: (f) => ['POST', `/tasks/${f.original.id}/reopen`, {}],
+      },
+      {
+        row: 'tasks.create: a feature',
+        expect: 'ok ok ok ok 403 403 ok ok ok',
+        call: (f, r) => ['POST', `/projects/${pid(f)}/tasks`, { title: `feature by ${r}`, type: 'feature' }],
+      },
+      {
+        row: 'tasks.create: a P0 bug',
+        expect: 'ok ok ok ok 403 403 ok ok ok',
+        call: (f, r) => ['POST', `/projects/${pid(f)}/tasks`, { title: `bug by ${r}`, type: 'bug', priority: 0 }],
+      },
+      {
+        row: 'tasks.create_bulk: bulk file',
+        expect: CTL_ONLY,
+        call: (f, r) => [
+          'POST',
+          '/tasks/bulk',
+          { ops: [{ op: 'create', project_id: pid(f), task: { title: `bulk by ${r}` } }] },
+        ],
+      },
+      {
+        row: 'tasks.history_revert: revert a task',
+        expect: CTL_ONLY,
+        call: (f) => ['POST', '/history/revert', { entity: 'task', id: f.review.id, version: 1 }],
+      },
+    ]);
+  });
+
+  it('lanes, scheduler, runs', async () => {
+    const pid = (f: Fixture) => f.project.id;
+    await check([
+      { row: 'lanes.read: list', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/lanes`] },
+      {
+        // Controllers pass the rights check and meet the fixture: parallel lanes are off (parallel.max_lanes = 1).
+        row: 'lanes.edit: open a lane',
+        expect: '403 403 403 403 403 403 403 409 409',
+        call: (f, r) => [
+          'POST',
+          `/projects/${pid(f)}/lanes`,
+          { name: `lane ${r}`, owned_paths: [`src/${r}/**`], justification: 'rights test: independent paths' },
+        ],
+      },
+      { row: 'scheduler: next (own mode)', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/tasks/next`] },
+      {
+        row: 'scheduler: next (another mode: merge)',
+        expect: '403 403 403 ok 403 403 403 ok ok',
+        call: (f) => ['GET', `/projects/${pid(f)}/tasks/next?mode=merge`],
+      },
+      {
+        // Controllers: no node is connected (409).
+        row: 'runs.start: start a run',
+        expect: '403 403 403 403 403 403 403 409 409',
+        call: (f) => ['POST', `/projects/${pid(f)}/runs/preview`, { mode: 'dev' }],
+      },
+      { row: 'runs.read: list runs', expect: CTL_ONLY, call: (f) => ['GET', `/runs?project=${pid(f)}`] },
+      { row: 'runs.read_own: show own run', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.run}`] },
+      { row: 'runs.read: another run of the project', expect: CTL_ONLY, call: (f) => ['GET', `/runs/${f.target}`] },
+      {
+        row: 'runs.read: transcript of another run',
+        expect: CTL_ONLY,
+        call: (f) => ['GET', `/runs/${f.target}/transcript`],
+      },
+      { row: 'runs.read_own: system log of own run', expect: CTL_ONLY, call: (f) => ['GET', `/runs/${f.run}/log`] },
+      {
+        row: 'projects.read_other: a run of another project',
+        expect: GC_ONLY,
+        call: () => ['GET', `/runs/${foreignRun}`],
+      },
+      {
+        // The project controller stops the target; the global controller then finds it ended (409).
+        row: 'runs.stop: another run',
+        expect: '403 403 403 403 403 403 403 ok 409',
+        call: (f) => ['POST', `/runs/${f.target}/stop`, {}],
+      },
+      {
+        row: 'runs.steer: another run',
+        expect: '403 403 403 403 403 403 403 409 409',
+        call: (f) => ['POST', `/runs/${f.target}/steer`, { text: 'rights test' }],
+      },
+      {
+        row: 'controller.request: from its own run',
+        expect: RUNS_ONLY,
+        call: (f, r) => ['POST', `/runs/${f.run}/controller-request`, { summary: `rights test from ${r}` }],
+      },
+    ]);
+  });
+
+  it('memory, inbox, artifacts, search, activity', async () => {
+    const pid = (f: Fixture) => f.project.id;
+    await check([
+      { row: 'memory.read: search', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/memory`] },
+      {
+        row: 'memory.write: add a fact',
+        expect: ALL_OK,
+        call: (f, r) => ['POST', `/projects/${pid(f)}/memory`, { kind: 'fact', title: `fact by ${r}` }],
+      },
+      {
+        row: 'memory.state: replace the project state',
+        expect: CTL_ONLY,
+        call: (f, r) => ['PUT', `/projects/${pid(f)}/state`, { body: `state by ${r}` }],
+      },
+      { row: 'inbox.read_own: list', expect: ALL_OK, call: (f) => ['GET', `/inbox?project=${pid(f)}`] },
+      {
+        row: 'inbox.create: ask a question',
+        expect: ALL_OK,
+        call: (f, r) => ['POST', '/inbox', { type: 'question', project_id: pid(f), title: `q by ${r}` }],
+      },
+      {
+        row: 'inbox.create: an owner_task',
+        expect: CTL_ONLY,
+        call: (f, r) => ['POST', '/inbox', { type: 'owner_task', project_id: pid(f), title: `check by ${r}` }],
+      },
+      {
+        row: 'inbox.read_project: an item it did not create',
+        expect: '404 404 404 404 404 404 404 ok ok',
+        call: (f) => ['GET', `/inbox/${foreignInbox[pid(f)]}`],
+      },
+      {
+        // The project controller answers it; the global controller then finds it answered (409).
+        row: "inbox.answer: another's question",
+        expect: '403 403 403 403 403 403 403 ok 409',
+        call: (f, r) => ['POST', `/inbox/${foreignInbox[pid(f)]}/answer`, { text: `answered by ${r}` }],
+      },
+      { row: 'artifacts.read: list', expect: ALL_OK, call: (f) => ['GET', `/artifacts?project=${pid(f)}`] },
+      {
+        row: 'activity.search: project search',
+        expect: CTL_ONLY,
+        call: (f) => ['GET', `/search?q=x&project=${pid(f)}`],
+      },
+      { row: 'activity.read: project activity', expect: CTL_ONLY, call: (f) => ['GET', `/activity?project=${pid(f)}`] },
+    ]);
+  });
+
+  it('config, prompts, nodes, repos', async () => {
+    const pid = (f: Fixture) => f.project.id;
+    await check([
+      { row: 'config.read: project config', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/config`] },
+      {
+        row: 'config.write: project config (modes.dev.effort)',
+        expect: CTL_ONLY,
+        call: (f) => ['PATCH', `/projects/${pid(f)}/config`, { modes: { dev: { effort: 'high' } } }],
+      },
+      { row: 'config.read_global: global config', expect: GC_ONLY, call: () => ['GET', '/config'] },
+      {
+        row: 'config.write_global: schedule.quiet_hours',
+        expect: GC_ONLY,
+        call: () => ['PATCH', '/config', { schedule: { quiet_hours: '22:00-07:00' } }],
+      },
+      {
+        row: 'config.prompts: a prompt agents may not edit',
+        expect: CTL_ONLY,
+        call: (f) => ['PUT', `/projects/${pid(f)}/prompts/dev`, { body: 'rights test prompt' }],
+      },
+      { row: 'nodes.read: list', expect: ALL_OK, call: () => ['GET', '/nodes'] },
+      { row: 'nodes.inspect: inventory', expect: GC_ONLY, call: () => ['GET', `/nodes/${node.id}/inventory`] },
+      {
+        // Controllers pass the rights check: the image is not there (pctl 404) or the node is not connected (gctl 409).
+        row: 'nodes.images_rm: remove an image',
+        expect: '403 403 403 403 403 403 403 404 409',
+        call: () => ['DELETE', `/nodes/${node.id}/images/${encodeURIComponent('vibem-test-x:dev')}`],
+      },
+      {
+        // Controllers: a destructive call needs the owner's confirmation (409 confirmation_required).
+        row: 'nodes.volumes_rm: remove a volume',
+        expect: '403 403 403 403 403 403 403 409 409',
+        call: () => ['DELETE', `/nodes/${node.id}/volumes/vibem-test-x`],
+      },
+      {
+        // The global controller: the node is not connected (409).
+        row: 'nodes.exec: as the node user',
+        expect: '403 403 403 403 403 403 403 403 409',
+        call: () => ['POST', `/nodes/${node.id}/exec`, { command: 'id' }],
+      },
+      { row: 'repos.read: project repos', expect: CTL_ONLY, call: (f) => ['GET', `/projects/${pid(f)}/repos`] },
+    ]);
+  });
+});
+
+describe('owner-only actions stay refused for every run type and both controllers', () => {
+  /** Every cell 403 or 404, for all nine roles. */
+  async function refused(rows: { row: string; call: (f: Fixture, r: Role) => Call }[]) {
+    const bad: string[] = [];
+    for (const { row, call } of rows) {
+      const cells: Partial<Record<Role, string>> = {};
+      for (const r of ROLES) {
+        const [method, url, payload] = call(fx[r], r);
+        const res = await inject(tok[r], method, url, payload);
+        cells[r] = cell(res.status);
+        if (res.status !== 403 && res.status !== 404) {
+          bad.push(`${row} / ${r}: ${res.status} ${res.body.error?.code ?? ''} ${res.body.error?.message ?? ''}`);
+        }
+      }
+      matrix.set(`**owner-only** ${row}`, cells);
+    }
+    expect(bad).toEqual([]);
+  }
+
+  it('secrets, API tokens, inbox secret answers', async () => {
+    await refused([
+      { row: 'secrets.read_value: list secrets', call: () => ['GET', '/secrets'] },
+      { row: 'secrets.write: create', call: () => ['POST', '/secrets', { name: 'X_TOKEN', value: 'value-1234' }] },
+      { row: 'secrets.write: delete', call: () => ['DELETE', '/secrets/X_TOKEN'] },
+      { row: 'tokens.manage: list', call: () => ['GET', '/tokens'] },
+      { row: 'tokens.manage: mint an owner token', call: () => ['POST', '/tokens', { scope: 'owner', name: 'x' }] },
+      { row: 'inbox.secret_answer: read', call: (f) => ['GET', `/inbox/${foreignInbox[f.project.id]}/secret`] },
+    ]);
+  });
+
+  it('danger switches, controllers.*, permissions.*, gates, gate approvals', async () => {
+    await refused([
+      {
+        row: 'safety.danger_switches: switch on',
+        call: () => ['POST', '/config/danger', { switch: 'allow_all', on: true, password: 'x' }],
+      },
+      {
+        row: 'controllers.allow_all (global)',
+        call: () => ['PATCH', '/config', { controllers: { allow_all: true } }],
+      },
+      {
+        row: 'controllers.allow_all (project)',
+        call: (f) => ['PATCH', `/projects/${f.project.id}/config`, { controllers: { allow_all: true } }],
+      },
+      {
+        row: 'permissions.* (global)',
+        call: () => ['PATCH', '/config', { permissions: { dev: { '*': 'allow' } } }],
+      },
+      {
+        row: 'permissions.* (project)',
+        call: (f) => ['PATCH', `/projects/${f.project.id}/config`, { permissions: { dev: { '*': 'allow' } } }],
+      },
+      { row: 'safety.gates_edit: gates (global)', call: () => ['PATCH', '/config', { gates: [] }] },
+      {
+        row: 'safety.gates_edit: gates (project)',
+        call: (f) => ['PATCH', `/projects/${f.project.id}/config`, { gates: [] }],
+      },
+      {
+        row: 'inbox.approve: answer a gate approval',
+        call: () => ['POST', `/inbox/${approvalItem}/answer`, { option: 'approve' }],
+      },
+    ]);
+  });
+
+  it("host exec and a node's runtime switches", async () => {
+    // A connected node (a real NodeAgent over a test port), so the global controller, which the route lets in, meets
+    // the owner-only setting runtime.allow_host_exec (403 host_exec_not_allowed) and not "the node is not connected".
+    const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
+    const master = `http://127.0.0.1:${port}`;
+    const nodes = (app as unknown as { nodes: { createJoinToken(i: { name: string }): { secret: string } } }).nodes;
+    const joined = await joinMaster({
+      master,
+      joinToken: nodes.createJoinToken({ name: 'hostbox' }).secret,
+      name: 'hostbox',
+      hello: nodeHello(),
+    });
+    const ran: string[] = [];
+    const agent = new NodeAgent({
+      master,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      initialBackoffMs: 20,
+      exec: (input) => {
+        ran.push(input.command);
+        return Promise.reject(new Error('the rights test never runs a command'));
+      },
+    });
+    agent.start();
+    try {
+      const end = Date.now() + 10_000;
+      while (agent.state !== 'connected') {
+        if (Date.now() > end) throw new Error('hostbox did not connect');
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await refused([
+        {
+          row: 'nodes.host_exec: exec as host (root)',
+          call: () => ['POST', `/nodes/${joined.node.id}/exec`, { command: 'id', as: 'host' }],
+        },
+      ]);
+      expect(ran).toEqual([]);
+    } finally {
+      agent.stop();
+    }
+    await refused([
+      {
+        row: 'nodes.update: runtime.allow_host_exec',
+        call: () => ['PATCH', `/nodes/${node.id}`, { settings: { 'runtime.allow_host_exec': true } }],
+      },
+      {
+        row: 'nodes.update: runtime.allow_full_access',
+        call: () => ['PATCH', `/nodes/${node.id}`, { settings: { 'runtime.allow_full_access': true } }],
+      },
+      {
+        row: 'nodes.update: runtime.allow_test_machines',
+        call: () => ['PATCH', `/nodes/${node.id}`, { settings: { 'runtime.allow_test_machines': true } }],
+      },
+    ]);
+  });
+});

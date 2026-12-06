@@ -126,6 +126,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'be523f5a74b193677c0fafb7a136f23d14a0b3b703b04296c3ae8f0109153cca', // task VM-927 (one question per inbox card, question groups)
     'e63a0d9bc9a04367091c15f02ef6cbf3f6ea6934650095f130d7ba73908c145b', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
     'd9708d52b53e2bb5a02744dedb337932206f8be03107adc63ad852da1c702424', // task VM-1044 (one test command at a time, stop the last one first)
+    '39281114fbb01cd7638c6a5e25f5b2acd2f6fa63b3202545d2bb45cfd0281b6f', // task VM-879 (task notes; controller requests only for what runs may not do)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -148,6 +149,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '358de534844a51e2492332c2b496afd3bb873eb318428cbea0e57b42b888d0a9', // task VM-927 (one question per inbox card, question groups)
     '137660d7c36bd82615927bed7955eaa0183eedcb1439ded7d6708d613f556e4d', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
     '97778176a76b63849b8da6313329cf0394bc79a85df0a06e067c7003da44e49b', // task VM-1044 (one test command at a time, stop the last one first)
+    'd2ac55e0b8789b572b79b9617f4742d347b0656cd659f1cfe373895dfe660a23', // task VM-879 (task notes; controller requests only for what runs may not do)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -168,6 +170,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'a8b98ed23d417b52527edddcacecadd33f9de027c0522decee5810b9c82b94cd', // task VM-927 (one question per inbox card, question groups)
     'd45963a59cb7b798be61f70bc1dffc2ab2a53b7fbf186e89b76cf842d5d2b56f', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
     'b3e6c45db671fa9e8fcd098924687239359c5b4fe30f09b158bbc62b84dcf7d7', // task VM-1044 (one test command at a time, stop the last one first)
+    '72a8bd21a9fa8d7824ecf3dff222396d01dd081074a8560ff7e187b7138820ee', // task VM-879 (task notes; controller requests only for what runs may not do)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -178,6 +181,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '6a7ec66285b00fe417d047bbe75f220473ea9be99e34268b6267012277117136', // task VM-927 (one question per inbox card, question groups)
     '50b97460a1450b80a8475049f52891955e61013cb0fc9fea598426ba38ec3703', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
     '74433b3cc4b1f0704db1fcba54719da960d41456ee8d394ff22233447c5e5dc1', // task VM-1044 (one test command at a time, stop the last one first)
+    '8d7d358aaa8619d9f907f47ca564a4a7a0f9c8763179d343ccdaa389f171eb0f', // task VM-879 (task notes; controller requests only for what runs may not do)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -190,6 +194,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f5ae4dac93dc62da84828cf2400d5e8644f207befe4e8f53c2f84a0a46bf9795', // task VM-927 (one question per inbox card, question groups)
     'c4b1b5f32bc6625750242346c2104cd71ba410ef70bc72edb42200c42be4fa48', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
     'e1489aab8107d2d972998a6d238249acc620b8e15ffd1eb329c68d831e4e5e2e', // task VM-1044 (one test command at a time, stop the last one first)
+    '4f49d2b68a2e8a7176c8839238336f2a9776b37ce85d1a5e0f68a89f1c79039d', // task VM-879 (task notes; controller requests only for what runs may not do)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

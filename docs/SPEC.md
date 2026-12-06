@@ -656,6 +656,15 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   started yet loses it from its `task_ids`. Runs keep the action rules above. Deleting a task stays unconfirmed
   (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
+- **Task notes** (task VM-879, VM-803 §12.1 `tasks.note`): anyone who may read a task (every run type of its project,
+  controllers, the owner) appends a note — evidence, a finding, a remark — with `POST /tasks/:id/notes {text}`
+  (`vibem task note <KEY> "<text>"`, `-` for stdin or `@file`; MCP `add_task_note`). A note is signed with the actor,
+  the run and its mode and the time, redacted like other text, and never edited or deleted (it goes with its task);
+  it does not change the task (no version bump, no conflict with the holder's edits). `GET /tasks/:id/notes` lists
+  them newest first; `vibem task show` prints them all, `GET tasks/next` (`vibem next`, the run's next task) carries
+  the newest 10 and the total, and the task drawer shows them with an "Add note" box for the owner. Audited as
+  `task.note` (activity filter by actor). Runs write notes on others' tasks instead of editing them or asking the
+  controller; the run prompt says so.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
   task 532 — so work goes on and one test run verifies both — but a dependency in `review` counts only once its work
   is on the merge branch (VM-923): not while the run that did it is still active (its branch is merged when it ends;
@@ -2663,7 +2672,7 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   approval the caller repeats exactly that call with `X-Vibem-Confirm` (CLI `--confirm`, MCP `confirm`) and it runs
   once, within 24 h. A reject answers 403 `confirmation_rejected`. A capability that a service resolves asks the same
   way: the guard runs the approved repeat in a request context that the service checks. The shipped default keeps the existing check, and
-  a unit test proves that default ⇔ route scope for every mapped route and role; the VM-803 rights probe measures the
+  a unit test proves that default ⇔ route scope for every mapped route and role; the rights test (§12.1) asserts the
   same matrix before and after. The finer rules resolve their capability in the services: task actions
   (`tasks.start`, `tasks.review` for review/block, `tasks.verify` for verify/done/reject, `tasks.set_status` for
   reopen/unready and a status patch, `tasks.cancel` vs `tasks.cancel_duplicate`), task fields (`tasks.allow_tasks`,
@@ -2683,7 +2692,7 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   `allow_all`-opened checks — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields of a new
   project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`); there an
   explicit deny closes them under `allow_all` too. Capabilities that no API check can decide carry the reason in the
-  catalog (`unenforced`, shown in Settings › Permissions): `tasks.note` (a note goes with a change), `tasks.release`
+  catalog (`unenforced`, shown in Settings › Permissions): `tasks.release`
   (a status change), `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
   `accounts.use` and `secrets.use` (given to the session at start), `secrets.read_value` (no API returns a value) and
   `safety.gate_approve` (decided by `inbox.approve`).
@@ -2710,6 +2719,105 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   controller request for a missing right, controllers tell the owner; VM-924), grouped by
   capability group (a whole group once: `secrets (all)`), and what the owner changed from the defaults with the
   layer. Runs read it from the permissions fixed at their start; controllers get their live permissions.
+
+### 12.1 Rights of run types and controllers
+
+The contract for what every run type and both controllers may do (owner request 2026-12-06, task VM-803, proposal
+`docs/proposals/VM-803-run-rights.md` §4.1; written down by VM-878). It is the shipped default of `permissions.<role>`
+(`packages/shared/src/permissions-catalog.ts`, VM-864): a cell is the value of the capability id in the first column
+for that role. Today's cells are asserted by `packages/master/test/rights.e2e.test.ts` (in the gate): one token per
+role minted as the dispatcher mints it (`run:<id>`, `controller:<project>`, `controller:global`), one call per row for
+nine roles (dev, test, parallel test, merge, research, design, chat, project and global controller). Each VM-803 task
+below that changes a right changes the catalog default, its row(s) in that test and the cell here in the same commit
+(`a → b` becomes `b`).
+
+Notation: **✓** allowed, **✗** refused; **own** = the run's own objects (its run, its branch, the tasks it holds =
+`run.task_ids`, node objects labelled with its run); **related** = tasks it holds or filed, plus their parent,
+subtasks and asking task (`for_task_id`); **proj** = its own project; **all** = every project; **a → b** = today a,
+target b (the task that changes it in the reason). Columns: D dev · T test (a parallel test session, role
+`parallel_test`, has the same rights; it differs only in the claim rules) · M merge · R research · Ds design · Ch chat
+(a workshop chat, `workshop_chat`, has the same rights) · PC project controller · GC global controller.
+
+**Tasks**
+
+| capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
+|---|---|---|---|---|---|---|---|---|---|
+| `tasks.read` | proj | proj | proj | proj | proj | proj | proj | all | — |
+| `tasks.note` (append a note to any task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-879 (done): notes are append-only, signed and audited and destroy nothing; six Run requests were notes or evidence (§4.3 "Task notes"). |
+| `tasks.edit` (title, description, acceptance, type, labels) | proj → related | proj → related | proj → related | proj → related | proj → related | proj → related | ✓ | ✓ | VM-886: today a run can rewrite any task; a run edits what it works on and writes a note elsewhere. Owner-filed tasks keep their wording. |
+| `tasks.priority` | proj → filed by it | same | same | same | same | same | ✓ | ✓ | VM-880/VM-886: the finder triages its own find; reprioritising others' work is planning. |
+| `tasks.depends_on` | proj → related | same | same | same | same | same | ✓ | ✓ | VM-886: a run may make its own task wait, not change someone else's plan. |
+| `tasks.handoff` (replace) | proj → own, appends to another run's | same | same | same | same | same | ✓ | ✓ | VM-886: a test run overwrote a dev handoff (Run request #45). |
+| `tasks.revert_own` (new: undo its own last write on a task) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ (any) | ✓ (any) | VM-886: the run could have undone its own mistake. |
+| `tasks.start` | proj → its mode's tasks | ✗ | proj → merge tasks | proj → its types | proj → its types | proj | ✓ | ✓ | VM-885: a merge, research or design run must not claim dev work. |
+| `tasks.review` (review / block own) | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (a task the dev run filed counts as its own for the review gate, VM-881) |
+| `tasks.verify` (verify / done / reject) | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+| `tasks.release` (own `in_progress` → `ready`, with a note) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-885: today only the run's end releases its tasks (VM-128). |
+| `tasks.cancel_duplicate` | run-filed → backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (owner question Q1): extends VM-243; `duplicate_of` open or done; an owner notice with one-click reopen. |
+| `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` widens rights (VM-225). |
+| `tasks.create` | ✓ | ✓ | ✓ | own types (others with `allow_tasks`) → any type, always `backlog` | same as R | ✓ | ✓ | ✓ | VM-880: `backlog` is the real protection (VM-225); requiring `allow_tasks` first adds a round-trip and no safety. |
+| `tasks.create_bulk` (creates only, counted by `tasks_created`) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-880: the same per-task checks, one call. |
+| `tasks.history_revert` (others' writes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+
+**Runs, scheduler, lanes, search**
+
+| capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
+|---|---|---|---|---|---|---|---|---|---|
+| `runs.read_own` (its run and its system log) | run → run + log | same | same | same | same | same | proj | all | VM-883: a run debugging its own setup step cannot read its own log (`GET /runs/:id/log` is O/C). |
+| `runs.read` (show, transcript, log of other runs) | ✗ → related runs | ✗ → related runs | ✗ → related runs | ✗ → proj | ✗ → proj | ✗ → proj | proj | all | VM-883 (Q3): related runs = earlier runs of the tasks it holds. Transcripts are redacted on write; reads by another run are audited. |
+| `activity.search`, `activity.read` | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-883: read-only; the chat MCP allowlist promises search (VM-801 F-P3). |
+| scheduler `next` | own mode | own mode | own mode | own mode | own mode | own mode | any | any | — |
+| `runs.start` / `runs.stop` / `runs.steer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | The scheduler's and controllers' job. |
+| `lanes.read` / `lanes.edit` | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✓ | ✓ / ✓ | Subtasks join their lane automatically (VM-505). |
+
+**Memory, inbox, artifacts**
+
+| capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
+|---|---|---|---|---|---|---|---|---|---|
+| `memory.read` / `memory.write` (search, add) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `memory.state` / `memory.edit` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+| `inbox.create` (question, decision, approval, proposal, blocked; an owner check only via `tasks.wait_owner` on its own task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | own + task-linked → proj | same as R | own + task-linked → proj | proj | all | VM-883: research could not see 46 of the 49 items it classified. Secret answers stay hidden. |
+| `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |
+| `notices.create` (new: non-blocking, nobody answers) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-882: heads-ups are not requests. |
+| `followups.create` (new: when merged / deployed / answered) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-887: "do X after Y" without a controller turn now. |
+| `controller.request` | ✓ (→ with a cause) | same | same | same | same | same | — | — | VM-888: every request names its cause. |
+| `artifacts.create` (own run) / `artifacts.read` (proj) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+
+**Nodes, git, config**
+
+| capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
+|---|---|---|---|---|---|---|---|---|---|
+| `nodes.read` (list, show) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (project controllers since VM-815) |
+| `nodes.containers_own` (logs, stop, rm) | own | own | own | own | own | own | proj | all | — |
+| `nodes.images_rm` / `nodes.volumes_rm` | ✗ → own + ended runs of proj | same | same | same | same | ✗ → own | proj (volumes confirmed by the owner) | all (same) | VM-884 (Q4): the run's end removes what it built unless labelled `vibem.keep=true`; images of running runs stay. |
+| `nodes.exec` (node user) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | — |
+| `git.clone` / `git.fetch` (also branches pushed later) | proj | proj | proj | proj | proj | proj | proj | all | — (VM-804) |
+| `git.commit` (own run branch) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (VM-804; local to the checkout) |
+| `git.push_own` (own run branch, through the git proxy) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (VM-806) |
+| `git.push_other` / `git.force` (main, other branches, tags, force, deletes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | Platform merge only (VM-806). |
+| `config.read` | proj | proj | proj | proj | proj | proj | proj | all | — |
+| `config.write` / `config.write_global` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | proj (not owner keys) | all (not owner keys) | Configuration stays a request. |
+| `config.prompts` (prompts agents may not edit) | ✗ (agent-editable ones only) | same | same | same | same | same | ✓ | ✓ | — |
+| `repos.read` (project repos through the API) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+
+**Owner-only, for every role (unchanged):** secrets (`secrets.write`, `secrets.read_value`: list, write, delete,
+value), API tokens (`tokens.manage`), inbox secret answers (`inbox.secret_answer`), danger switches
+(`safety.danger_switches`, `POST /config/danger`), `controllers.*` (global and project), `permissions.*` (global and
+project, VM-864: no self-escalation), gates and gate hooks (`safety.gates_edit`, global and project), answering gate
+approvals (`inbox.approve`), root commands on a node (`nodes.host_exec`, decided by the owner-only node setting
+`runtime.allow_host_exec`), the node runtime switches (`nodes.update`: `runtime.allow_host_exec`,
+`allow_full_access`, `allow_test_machines`) and the strict owner keys (`parallel.*`, `test_machines.enabled`,
+`full_access`, backups). The rights test fails when any of these calls is not refused (403/404) for any of the nine
+roles; host exec is called on a connected node, so the global controller, which the route admits, meets the setting.
+
+**Rejected rights** (planning or owner decisions; a Run request stays the right tool): runs answering inbox items,
+changing project config or prompts that are not agent-editable, setting `allow_tasks`, `status` or `source` on others'
+tasks, reprioritising tasks they did not file, starting, stopping or steering other runs.
+
+**Audit.** Every widened right writes an event: `task.note`, `task.updated` (the run as actor, today),
+`task.released`, `task.cancelled` with `duplicate_of` and the notice id, `run.read` (transcripts read by another run,
+one per run pair), `docker.action` (also image and volume removals by runs), `notice.created`, `followup.fired`.
 
 ## 13. MCP and skills
 Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers

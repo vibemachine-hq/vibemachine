@@ -17,6 +17,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   bulkTasks: 'tasks.create_bulk',
   updateTask: 'tasks.edit',
   writeHandoff: 'tasks.handoff',
+  addTaskNote: 'tasks.note',
+  getTaskNotes: 'tasks.read',
   waitOwner: 'tasks.wait_owner',
   reopenTask: 'tasks.set_status',
   unreadyTask: 'tasks.set_status',

@@ -9,6 +9,7 @@ import { accountRepository } from './repositories/accounts.js';
 import { currentCorrelation } from '../observability/context.js';
 import type { RepoContext } from './repositories/context.js';
 import { historyRepository } from './repositories/history.js';
+import { taskNotesRepository } from './repositories/task-notes.js';
 import { runLogRepository } from './repositories/run-log.js';
 import { idempotencyRepository } from './repositories/idempotency.js';
 import { confirmationRepository } from './repositories/confirmations.js';
@@ -104,6 +105,7 @@ export function createRepositories(base: RepoContext) {
     inbox: inboxRepository(ctx),
     runs: runRepository(ctx),
     runLog: runLogRepository(ctx),
+    taskNotes: taskNotesRepository(ctx),
     nodes: nodeRepository(ctx),
     devices: deviceRepository(ctx),
     nodePurges: nodePurgeRepository(ctx),

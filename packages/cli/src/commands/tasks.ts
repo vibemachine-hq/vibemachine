@@ -10,7 +10,7 @@ import type {
   Task,
   TaskAction,
 } from '@vibem/shared';
-import { formatTaskNext, TASK_ACTIONS } from '@vibem/shared/light';
+import { formatTaskNext, formatTaskNote, TASK_ACTIONS } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import { drainLines, fixupsOpt } from './admin.js';
 import type { Context } from '../context.js';
@@ -533,8 +533,14 @@ export const taskCommands: Command[] = [
           .then((r) => r.items)
           .catch(() => [])
       ).filter((i) => i.answer);
-      ctx.print(answers.length ? { ...t, answers } : t, () => [
+      // Notes on the task (VM-879), newest first; an older master without notes shows none.
+      const notes = await ctx
+        .call('getTaskNotes', { params: { id: t.id } })
+        .then((r) => r.items)
+        .catch(() => []);
+      ctx.print({ ...t, ...(answers.length ? { answers } : {}), ...(notes.length ? { notes } : {}) }, () => [
         ...taskDetail(t, keys),
+        ...(notes.length ? ['', `notes (${notes.length}, newest first):`, ...notes.map((n) => formatTaskNote(n))] : []),
         ...(answers.length ? ['', 'owner answers:', ...answers.map(answerDetail)] : []),
       ]);
     },
@@ -707,6 +713,24 @@ export const taskCommands: Command[] = [
     },
   },
   textCommand('handoff', 'replace the latest handoff note of a task (text, - for stdin or @file)'),
+  {
+    path: ['task', 'note'],
+    summary:
+      'append a signed note to any task of the project: evidence, a finding, a remark (text, - for stdin or @file); ' +
+      'never edited or deleted, shown in task show and next',
+    args: [
+      { name: 'key', required: true },
+      { name: 'text', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const text = (await textArg(ctx, ctx.arg('text'))) as string;
+      if (!text.trim()) throw new UsageError('empty text', ctx.command);
+      const key = ctx.arg('key') as string;
+      const note = await ctx.call('addTaskNote', { params: { id: key }, body: { text } });
+      ctx.print(note, () => [`note added to ${key.toUpperCase()}  ${note.created_at.slice(0, 16).replace('T', ' ')}`]);
+    },
+  },
   {
     path: ['task', 'wait-owner'],
     summary:
