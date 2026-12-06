@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { DANGER_SWITCHES, SECURITY_CONFIG_PATHS } from './danger.js';
 import {
+  GATE_INFO,
   SETTING_GROUPS,
   SETTING_GROUP_IDS,
   SETTINGS_META,
@@ -96,7 +97,10 @@ describe('setting metadata (task 546)', () => {
       if (m.control.kind === 'provider') {
         expect([...(s as z.ZodEnum).options].sort(), path).toEqual([...providerOptions(m.control)].sort());
       }
-      if (m.control.kind === 'chips' && m.control.options) {
+      if (m.control.kind === 'chips' && m.control.descriptions) {
+        // Suggested values of a free list (VM-870: gates), each with its line.
+        expect(Object.keys(m.control.descriptions).sort(), path).toEqual([...(m.control.options ?? [])].sort());
+      } else if (m.control.kind === 'chips' && m.control.options) {
         const el = unwrap((s as z.ZodArray).element as z.ZodType) as z.ZodEnum;
         expect([...m.control.options].sort(), path).toEqual([...el.options].sort());
       }
@@ -158,6 +162,16 @@ describe('setting metadata (task 546)', () => {
       expect(e.default, e.path).toEqual(v);
       expect(e.default, e.path).not.toBeUndefined();
     }
+  });
+
+  it('gates are checkboxes over the shipped gates, each described (VM-870)', () => {
+    expect(Object.keys(GATE_INFO)).toEqual(DEFAULT_CONFIG.gates);
+    expect(settingMeta('gates')?.control).toMatchObject({
+      kind: 'chips',
+      options: DEFAULT_CONFIG.gates,
+      labels: { push_public: 'Push to public remotes' },
+      descriptions: { push_public: expect.stringContaining('mirrors') },
+    });
   });
 
   it('shows parallel.concurrent_test (VM-183): a switch, default off', () => {

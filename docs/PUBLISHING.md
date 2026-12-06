@@ -42,7 +42,7 @@ vibem repo set code --mirror github=https://github.com/<owner>/<repo>.git,creden
 vibem repo push-mirror code github          # first push: the whole history of merge_to
 ```
 
-`--mirror` replaces the repo's mirror list (repeat it for several mirrors; `--no-mirrors` removes them). Only the
+`--mirror` replaces the repo's mirror list (repeat it for several mirrors; `--no-mirrors` removes them). To change one mirror without retyping the list (e.g. turn auto pushes off), use `vibem repo mirror set code github --no-auto` (`repo mirror ls|add|set|rm`) or the repo's Mirrors section on the Repos page. Only the
 owner can change mirrors. The project's Repos page shows and edits them too.
 
 With `auto`, every merge VibeMachine makes into `merge_to` queues a push:

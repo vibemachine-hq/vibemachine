@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   integrationBlock,
   linkComments,
+  mirrorForm,
+  mirrorFormError,
+  mirrorsBody,
   mirrorStatus,
   repoBody,
   repoForm,
@@ -179,8 +182,62 @@ describe('mirrorStatus (VM-869)', () => {
       active: true,
       scan: { status: 'findings', text: '2 findings · 2 commits', at: '2026-12-06T04:00:00.000Z', job_id: '4' },
       push: { sha: 'd'.repeat(40), at: '2026-12-06T01:00:00.000Z' },
+      last: { result: 'blocked', at: '2026-12-06T04:00:00.000Z', job_id: '4', error: null },
     });
     expect(mirrorStatus(jobs.slice(2), 'R', 'gh').scan?.text).toBe('clean · 1 commit');
-    expect(mirrorStatus([], 'R', 'gh')).toEqual({ scan: null, push: null, active: false });
+    expect(mirrorStatus(jobs.slice(2), 'R', 'gh').last?.result).toBe('awaiting approval');
+    expect(mirrorStatus([], 'R', 'gh')).toEqual({ scan: null, push: null, last: null, active: false });
+  });
+  it('reports a failed push with its error (VM-870)', () => {
+    const failed = { ...job('6', 'failed', null), error: 'push of main to mirror gh failed: 403' };
+    expect(mirrorStatus([failed, job('1', 'succeeded', { sha: 'd'.repeat(40) })], 'R', 'gh').last).toEqual({
+      result: 'failed',
+      at: '2026-12-06T06:00:00.000Z',
+      job_id: '6',
+      error: 'push of main to mirror gh failed: 403',
+    });
+  });
+});
+
+describe('mirror form (VM-870)', () => {
+  const mirrors = [
+    { name: 'vbt', url: 'https://github.example.com/a/vbt.git', credential: 'VBT_TOKEN', auto: true },
+    { name: 'backup', url: 'https://git.example.com/b.git', credential: null, auto: false },
+  ];
+  it('toggles one mirror and sends the others unchanged, credentials by name', () => {
+    expect(mirrorsBody(mirrors, 'VBT', { ...mirrorForm(mirrors[0]!), auto: false })).toEqual([
+      { name: 'vbt', url: 'https://github.example.com/a/vbt.git', credential: 'VBT_TOKEN', auto: false },
+      mirrors[1],
+    ]);
+  });
+  it('adds with a pasted credential, removes, renames', () => {
+    const added = mirrorsBody(mirrors, null, {
+      name: ' gh ',
+      url: 'https://github.example.com/a/b.git ',
+      credential: 'X',
+      credentialValue: 'tok',
+      auto: false,
+    });
+    expect(added[2]).toEqual({
+      name: 'gh',
+      url: 'https://github.example.com/a/b.git',
+      credential: { value: 'tok' },
+      auto: false,
+    });
+    expect(mirrorsBody(mirrors, 'vbt', null)).toEqual([mirrors[1]]);
+    expect(mirrorsBody(mirrors, 'backup', { ...mirrorForm(mirrors[1]!), name: 'bk' })[1]).toMatchObject({ name: 'bk' });
+    expect(mirrorForm(null)).toEqual({ name: '', url: '', credential: '', credentialValue: '', auto: false });
+  });
+  it('explains what blocks a save', () => {
+    const f = mirrorForm(null);
+    expect(mirrorFormError(f, mirrors, null)).toBe('Give the mirror a name.');
+    expect(mirrorFormError({ ...f, name: 'a b' }, mirrors, null)).toMatch(/letters, digits/);
+    expect(mirrorFormError({ ...f, name: 'VBT' }, mirrors, null)).toBe('A mirror named VBT exists.');
+    expect(mirrorFormError({ ...f, name: 'VBT', url: 'https://x.example.com/y' }, mirrors, 'vbt')).toBeNull();
+    expect(mirrorFormError({ ...f, name: 'gh' }, mirrors, null)).toBe('Give the mirror URL.');
+    expect(mirrorFormError({ ...f, name: 'gh', url: 'https://u:p@x.example.com/y' }, mirrors, null)).toMatch(
+      /no password/,
+    );
+    expect(mirrorFormError({ ...f, name: 'gh', url: 'https://x.example.com/y' }, mirrors, null)).toBeNull();
   });
 });
