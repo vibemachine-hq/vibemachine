@@ -2877,3 +2877,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   regardless of the policy, since the next task builds on the merged branch. A container's subtasks take its place
   and filter matches follow the list, so filters and subtasks keep working in ordered lanes. Positions in order edits
   name a neighbour task (`before`/`after`) rather than an index, so concurrent edits do not shift each other.
+- **2026-12-06 — Permissions foundation: shipped defaults are today's rights; permissions.* is a strict owner key
+  (task VM-897, part of VM-864).** VM-864 says the defaults are the VM-803 target matrix and that the upgrade keeps
+  today's behaviour. The targets are not built yet (VM-878..888), so the catalog ships today's measured rights and each
+  of those tasks flips its own default as it lands — the two statements hold at every step. `permissions` joins the
+  strict owner keys (with `controllers.*`, `host_root_setup`, `full_access`): `allow_all` and danger mode do not open
+  it, so a prompt-injected controller cannot grant itself or a run anything. Inside a layer the most specific key wins,
+  across layers the higher layer wins even with a wildcard, so a project can narrow (or widen) everything for its runs
+  with one `*`. Presets are documents written into a layer (a version-checked merge patch that replaces the role's
+  document), not a separate field, so the stored config always shows what is in force. The catalog lives in a zod-free
+  module exported from `@vibem/shared/light` because the CLI must not load zod at startup.

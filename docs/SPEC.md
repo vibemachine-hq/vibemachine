@@ -2306,6 +2306,23 @@ event's `data.placement`.
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the
   trust boundary.
 
+- **Permissions** (owner 2026-12-06, task VM-864; foundation VM-897): what each run type and controller may do is a
+  setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `research`, `design`, `chat`, `workshop_chat`,
+  `project_controller`, `global_controller`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
+  activity, lanes, artifacts, git, nodes, config, accounts, integrations, secrets, tokens, safety, projects) are listed
+  with a label, a danger flag and a shipped value per role in `packages/shared/src/permissions-catalog.ts`; the
+  shipped values are today's rights (VM-803 §2.2), and each right that VM-878..888 change lands there as a new default.
+  `permissions.<role>` (global and project layers) is a document of allow / deny / ask per capability, per group
+  (`{"git": {"*": "deny"}}`) or for everything (`{"*": "allow"}`). Resolution: the highest layer that says anything
+  about a capability decides (project, then global, then the shipped default); inside a layer the exact key beats the
+  group wildcard, which beats `*`. Presets replace a role's document in one layer: `default` (none), `full`
+  (`{"*": "allow"}`), `read-only` (`*` denied, the reads the role has by default kept), `no-git-push`. **Only the
+  owner** changes `permissions.*`: it is a strict owner key (like `controllers.*`), so no controller or run can widen
+  or narrow any role, whatever config-write right or danger switch it holds. `GET /permissions` and `vibem permissions
+  show` explain each value and the layer and key that decided it. Still to come: API enforcement per role (VM-898),
+  `ask` approval cards (VM-899), danger warnings, audit, expiry and the per-run snapshot (VM-900), the Settings matrix
+  (VM-901) and the generated rights summary in prompts (VM-902).
+
 ## 13. MCP and skills
 - **MCP catalog** (global): name, transport, command/url, needs_secret, default modes. Preinstalled in
   `vibemachine-run` (no keys needed): `playwright`, `chrome-devtools`, `context7`, `deepwiki` (remote), `fetch`
