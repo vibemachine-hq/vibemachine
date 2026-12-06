@@ -4,13 +4,27 @@
  * done/verified/cancelled tasks and the other states offer nothing. An archived or done project shows why not; a paused
  * one still starts by hand (VM-939).
  *
+ * VM-956: the same dialog serves the project header's Run now (every mode, a task picker filtered to the mode, the node
+ * with the modes it takes and its memory, the owner's overcommit = `--force`); on a task the mode is preselected from
+ * the task (its type, or test for a task in review).
+ *
  * Before anything starts, the confirm dialog asks the master for a preview of exactly that start
  * (`POST /projects/:id/runs/preview`): the mode and why, provider/model/effort, the node (auto or an eligible one) and
  * the lane. Refusals are the start's own errors, shown in place; "Start anyway" (owner only) when only the nodes'
  * allocatable resources are taken.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { isTestNode, type Node, type Project, type Run, type RunPreview, type Task } from '@vibem/shared';
+import {
+  isTestNode,
+  NODE_RUN_MODES,
+  SCHEDULED_MODES,
+  type Node,
+  type Project,
+  type Run,
+  type RunPreview,
+  type ScheduledMode,
+  type Task,
+} from '@vibem/shared';
 import { Play } from 'lucide-react';
 import { createContext, useState } from 'react';
 import { Link } from 'react-router';
@@ -20,6 +34,8 @@ import { ModePill, StatusPill } from '../../ui/kit.js';
 import { ACTIVE_RUN } from '../../ui/slots.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Button, Dialog } from '../controls.js';
+import { gb } from '../NodeSystemCard.js';
+import { boardKey, loadBoard } from './model.js';
 import { LaneBadge } from './Lanes.js';
 
 /** Statuses a run is started for: ready (its work mode) and review (a test run). */
@@ -75,18 +91,64 @@ export function heldIndex(runs: readonly Run[] | undefined): Map<string, Run> {
   return out;
 }
 
-/** The body of the preview and of the start: the task, the chosen node (none = auto), `force` for Start anyway. */
-export function startRunBody(task: Pick<Task, 'key'>, node: string, force = false) {
-  return { task: task.key, ...(node ? { node } : {}), ...(force ? { force: true } : {}) };
+/** The modes a run is started in by hand (VM-956): auto (the master chooses) and every scheduled mode. */
+export const START_MODES = [
+  { mode: '', label: 'Auto', hint: 'merge → due test → dev' },
+  { mode: 'dev', label: 'Dev', hint: 'work on the next task' },
+  { mode: 'test', label: 'Test', hint: 'verify tasks in review' },
+  { mode: 'merge', label: 'Merge', hint: 'resolve a merge task' },
+  { mode: 'research', label: 'Research', hint: 'investigate a research task' },
+  { mode: 'design', label: 'Design', hint: 'mockups for a design task' },
+] as const satisfies readonly { mode: ScheduledMode | ''; label: string; hint: string }[];
+export type StartMode = (typeof START_MODES)[number]['mode'];
+
+/** The mode a run on this task gets by default (the master's `taskMode`, VM-956: preselected in the dialog). */
+export function taskStartMode(task: Pick<Task, 'type' | 'status'>): ScheduledMode {
+  if (task.type === 'merge') return 'merge';
+  if (task.status === 'review') return 'test';
+  if (task.type === 'research' || task.type === 'design') return task.type;
+  return 'dev';
 }
 
-/** `POST /projects/:id/runs {task, node?, force?}`: the same call as `vibem run start --task KEY`. */
-export function startTaskRun(project: Pick<Project, 'id'>, task: Pick<Task, 'key'>, node: string, force = false) {
-  return api.ops.startRun({ params: { id: project.id }, body: startRunBody(task, node, force) }) as Promise<Run>;
+/** Tasks a run in this mode can take now (VM-956 task picker): design tasks for design, review tasks for test, … */
+export function tasksForMode(tasks: readonly Task[], mode: StartMode): Task[] {
+  const special = new Set<Task['type']>(['merge', 'research', 'design']);
+  const fits = (t: Task) => {
+    if (mode === '') return t.status === 'ready' || t.status === 'review';
+    if (mode === 'test') return t.status === 'review';
+    if (t.status !== 'ready') return false;
+    return mode === 'dev' ? !special.has(t.type) : t.type === mode;
+  };
+  return tasks
+    .filter(fits)
+    .sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key, 'en', { numeric: true }));
 }
 
-export const runPreviewKey = (projectId: string, taskId: string, version: number, node: string) =>
-  ['run-preview', projectId, taskId, version, node] as const;
+/** What a start asks for (VM-956): an explicit mode (none = auto / the task's), a task, a node (none = auto), force. */
+export interface StartChoice {
+  mode?: ScheduledMode | '' | undefined;
+  task?: string | undefined;
+  node?: string | undefined;
+  force?: boolean | undefined;
+}
+
+/** The body of the preview and of the start — `vibem run start [--mode] [--task] [--node] [--force]`. */
+export function startRunBody(c: StartChoice) {
+  return {
+    ...(c.mode ? { mode: c.mode } : {}),
+    ...(c.task ? { task: c.task } : {}),
+    ...(c.node ? { node: c.node } : {}),
+    ...(c.force ? { force: true } : {}),
+  };
+}
+
+/** `POST /projects/:id/runs`: the same call as `vibem run start`. */
+export function startRun(project: Pick<Project, 'id'>, c: StartChoice) {
+  return api.ops.startRun({ params: { id: project.id }, body: startRunBody(c) }) as Promise<Run>;
+}
+
+export const runPreviewKey = (projectId: string, c: StartChoice, version = 0) =>
+  ['run-preview', projectId, startRunBody(c), version] as const;
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx hover:border-tx3 max-md:h-11';
@@ -104,31 +166,131 @@ function useReadyNodes() {
   });
 }
 
-/** The confirm dialog: the preview of this start, the node select and Start run. */
+/** The run modes a node takes (node setting `runtime.allowed_modes`, default all). */
+export function nodeModes(n: Pick<Node, 'settings' | 'effective_settings'>): string[] {
+  const v = n.effective_settings?.['runtime.allowed_modes'] ?? n.settings?.['runtime.allowed_modes'];
+  const modes = Array.isArray(v) ? v.filter((m): m is string => typeof m === 'string') : [...NODE_RUN_MODES];
+  // Only the modes a start can ask for; controller/chat/terminal are not started from here.
+  return modes.filter((m) => (SCHEDULED_MODES as readonly string[]).includes(m));
+}
+
+/** Memory for runs (requests against allocatable, what placement checks) and the host's RAM in use. */
+export function nodeMemory(n: Pick<Node, 'effective_resources' | 'runs_resources' | 'last_heartbeat'>): {
+  free: number | null;
+  allocatable: number | null;
+  ramUsed: number | null;
+  ramTotal: number | null;
+} {
+  const allocatable = n.effective_resources?.allocatable.memory_mb ?? null;
+  const requested = n.runs_resources?.requested.memory_mb ?? 0;
+  const ram = n.last_heartbeat?.ram;
+  return {
+    allocatable,
+    free: allocatable === null ? null : Math.max(0, allocatable - requested),
+    ramUsed: ram ? ram.total_mb - ram.free_mb : null,
+    ramTotal: ram ? ram.total_mb : null,
+  };
+}
+
+/** One line of the node picker: `steamdeck · 3.1 GB free of 12 GB` (and `design not allowed`). */
+export function nodeOption(n: Node, mode: StartMode): string {
+  const m = nodeMemory(n);
+  return [
+    n.name,
+    m.free !== null && m.allocatable !== null ? `${gb(m.free)} free of ${gb(m.allocatable)}` : null,
+    mode && !nodeModes(n).includes(mode) ? `${mode} not allowed` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** Per node: the modes it takes (the chosen one marked) and its memory — what the picker's choice is based on. */
+function NodeFacts({ nodes, mode, chosen }: { nodes: readonly Node[]; mode: StartMode; chosen: string }) {
+  if (nodes.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-1 text-[12px]" data-testid="start-run-nodes">
+      {nodes.map((n) => {
+        const modes = nodeModes(n);
+        const m = nodeMemory(n);
+        const refused = mode !== '' && !modes.includes(mode);
+        return (
+          <li
+            key={n.id}
+            data-node={n.name}
+            className={`flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1.5 py-0.5 ${chosen === n.id ? 'bg-s2' : ''}`}
+          >
+            <span className="font-mono text-tx">{n.name}</span>
+            <span className={`min-w-0 break-words ${refused ? 'text-red' : 'text-tx2'}`}>
+              {`${refused ? `${mode} not allowed · ` : ''}modes: ${modes.length ? modes.join(', ') : 'none'}`}
+            </span>
+            <span className="min-w-0 break-words text-tx3">
+              {[
+                m.free !== null && m.allocatable !== null
+                  ? `${gb(m.free)} free of ${gb(m.allocatable)} for runs`
+                  : 'memory not reported yet',
+                m.ramUsed !== null && m.ramTotal !== null ? `RAM ${gb(m.ramUsed)} / ${gb(m.ramTotal)} used` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The project's tasks for the task picker (the board's query: one fetch for both). */
+function useProjectTasks(projectId: string, enabled: boolean) {
+  return useQuery({ queryKey: boardKey(projectId), queryFn: () => loadBoard(projectId), enabled });
+}
+
+/**
+ * The start dialog (VM-499, VM-956): mode (preselected from the task, or the Run now item), the task (a picker
+ * filtered to the mode when the dialog is not opened on a task), the node with its modes and memory, the owner's
+ * overcommit, and the master's preview of exactly that start.
+ */
 export function StartRunDialog({
   project,
   task,
+  mode: initialMode,
   onClose,
   onStarted,
 }: {
   project: Project;
-  task: Task;
+  /** Opened on a task (drawer, card menu): fixed. Else the dialog offers a task picker. */
+  task?: Task | undefined;
+  /** The Run now item it was opened from. */
+  mode?: StartMode | undefined;
   onClose: () => void;
   onStarted: (run: Run) => void;
 }) {
   const client = useQueryClient();
   const owner = useMe().data?.scope === 'owner';
+  const taskMode = task ? taskStartMode(task) : null;
+  const [mode, setMode] = useState<StartMode>(initialMode ?? taskMode ?? '');
+  const [picked, setPicked] = useState('');
   const [node, setNode] = useState('');
+  const [force, setForce] = useState(false);
   const nodes = useReadyNodes();
+  const tasks = useProjectTasks(project.id, !task);
+  const offered = task ? [] : tasksForMode(tasks.data ?? [], mode);
+  const choice: StartChoice = {
+    // On a task, its own mode is left to the master (same choice, its reason); another one is forced.
+    mode: task && mode === taskMode ? '' : mode,
+    task: task?.key ?? picked,
+    node,
+    force: owner && force,
+  };
   const preview = useQuery({
-    queryKey: runPreviewKey(project.id, task.id, task.version, node),
+    queryKey: runPreviewKey(project.id, choice, task?.version ?? 0),
     queryFn: () =>
-      api.ops.previewRun({ params: { id: project.id }, body: startRunBody(task, node) }) as Promise<RunPreview>,
+      api.ops.previewRun({ params: { id: project.id }, body: startRunBody(choice) }) as Promise<RunPreview>,
     retry: false,
     staleTime: 0,
   });
   const start = useMutation({
-    mutationFn: (force: boolean) => startTaskRun(project, task, node, force),
+    mutationFn: (forced: boolean) => startRun(project, { ...choice, force: choice.force || forced }),
     onSuccess: (r) => {
       void client.invalidateQueries({ queryKey: ['runs'] });
       onStarted(r);
@@ -136,9 +298,10 @@ export function StartRunDialog({
   });
   const p = preview.data;
   const error = start.error ?? preview.error;
+  const changed = () => start.reset();
   return (
     <Dialog
-      title={`Start a run on ${task.key}`}
+      title={task ? `Start a run on ${task.key}` : 'Start a run'}
       onClose={onClose}
       actions={
         <>
@@ -150,19 +313,72 @@ export function StartRunDialog({
       }
     >
       <div className="flex flex-col gap-2.5" data-testid="start-run">
-        <p className="line-clamp-2 break-words text-tx">{task.title}</p>
+        {task ? <p className="line-clamp-2 break-words text-tx">{task.title}</p> : null}
         <dl className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
-          <dt className="text-tx3">Mode</dt>
-          <dd className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="start-run-mode">
-            {p ? (
-              <>
-                <ModePill mode={p.mode} />
-                <span className="min-w-0 break-words text-tx2">{p.mode_reason}</span>
-              </>
-            ) : (
-              <span className="text-tx3">{preview.isPending ? 'Checking…' : '—'}</span>
-            )}
+          <dt className="text-tx3">
+            <label htmlFor="start-run-mode-select">Mode</label>
+          </dt>
+          <dd className="flex min-w-0 flex-col gap-1">
+            <select
+              id="start-run-mode-select"
+              className={field}
+              value={mode}
+              onChange={(e) => {
+                const m = e.target.value as StartMode;
+                setMode(m);
+                // A picked task the new mode does not take is dropped.
+                if (picked && !tasksForMode(tasks.data ?? [], m).some((t) => t.key === picked)) setPicked('');
+                changed();
+              }}
+            >
+              {START_MODES.map((m) => (
+                <option key={m.label} value={m.mode}>
+                  {m.mode && m.mode === taskMode ? `${m.label} (from the task)` : m.label}
+                </option>
+              ))}
+            </select>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="start-run-mode">
+              {p ? (
+                <>
+                  <ModePill mode={p.mode} />
+                  <span className="min-w-0 break-words text-tx2">{p.mode_reason}</span>
+                </>
+              ) : (
+                <span className="text-tx3">{preview.isPending ? 'Checking…' : '—'}</span>
+              )}
+            </span>
           </dd>
+          {task ? null : (
+            <>
+              <dt className="text-tx3">
+                <label htmlFor="start-run-task">Task</label>
+              </dt>
+              <dd className="min-w-0">
+                <select
+                  id="start-run-task"
+                  className={field}
+                  value={picked}
+                  onChange={(e) => {
+                    setPicked(e.target.value);
+                    changed();
+                  }}
+                >
+                  <option value="">
+                    {tasks.isPending
+                      ? 'Loading tasks…'
+                      : offered.length
+                        ? 'Any (the agent picks the next one)'
+                        : `None ${mode ? `for ${mode}` : 'ready'} (the agent picks)`}
+                  </option>
+                  {offered.map((t) => (
+                    <option key={t.id} value={t.key}>
+                      {`${t.key} · ${t.title}`}
+                    </option>
+                  ))}
+                </select>
+              </dd>
+            </>
+          )}
           <dt className="text-tx3">Model</dt>
           <dd className="min-w-0" data-testid="start-run-model">
             {p ? (
@@ -186,16 +402,19 @@ export function StartRunDialog({
               value={node}
               onChange={(e) => {
                 setNode(e.target.value);
-                start.reset();
+                changed();
               }}
             >
               <option value="">{!node && p ? `Auto (${p.node.name})` : 'Auto'}</option>
               {(nodes.data ?? []).map((n) => (
                 <option key={n.id} value={n.id}>
-                  {n.name}
+                  {nodeOption(n, mode)}
                 </option>
               ))}
             </select>
+          </dd>
+          <dd className="col-span-2 min-w-0">
+            <NodeFacts nodes={nodes.data ?? []} mode={mode} chosen={node || (p?.node.id ?? '')} />
           </dd>
           <dt className="text-tx3">Lane</dt>
           <dd className="flex min-w-0 items-center gap-1.5" data-testid="start-run-lane">
@@ -216,6 +435,32 @@ export function StartRunDialog({
             )}
           </dd>
         </dl>
+        {owner ? (
+          // `--force` (task VM-177): placement skips only the allocatable requests sum; the API refuses it to others.
+          <div className="flex flex-col gap-1" data-testid="start-run-force">
+            <label className="flex min-w-0 items-start gap-2 text-[13px] text-tx">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={force}
+                onChange={(e) => {
+                  setForce(e.target.checked);
+                  changed();
+                }}
+              />
+              <span className="min-w-0 break-words">
+                Start anyway when allocatable resources are taken (overcommit)
+              </span>
+            </label>
+            {force ? (
+              <p role="note" className="text-[12px] break-words text-yellow">
+                {p?.overcommit
+                  ? `Overcommits ${p.node.name}: ${p.overcommit}. Runs on it may be OOM-killed.`
+                  : 'The node may be overcommitted: runs on it may be OOM-killed. Every other placement rule still applies.'}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         <StartError error={error} owner={owner} pending={start.isPending} onForce={() => start.mutate(true)} />
       </div>
     </Dialog>
@@ -261,7 +506,7 @@ export function StartedNote({ project, run }: { project: Project; run: Run }) {
   );
 }
 
-/** The drawer's row: Start run…, the run holding the task, or why not. */
+/** The drawer's row: Run this task now… (VM-956; Start run… before), the run holding the task, or why not. */
 export function StartRunAction({
   task,
   project,
@@ -282,13 +527,13 @@ export function StartRunAction({
       {offer?.kind === 'start' ? (
         <div>
           <Button kind="primary" onClick={() => setConfirm(true)}>
-            <Play size={13} aria-hidden="true" /> Start run…
+            <Play size={13} aria-hidden="true" /> Run this task now…
           </Button>
         </div>
       ) : offer?.kind === 'refused' ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button kind="primary" disabled title={offer.reason}>
-            <Play size={13} aria-hidden="true" /> Start run…
+            <Play size={13} aria-hidden="true" /> Run this task now…
           </Button>
           <span className="min-w-0 text-[12px] text-tx3">{offer.reason}</span>
         </div>

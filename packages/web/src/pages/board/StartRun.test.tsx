@@ -18,7 +18,12 @@ import {
   StartError,
   StartRunAction,
   StartRunDialog,
-  startTaskRun,
+  startRun,
+  START_MODES,
+  taskStartMode,
+  tasksForMode,
+  nodeModes,
+  nodeOption,
 } from './StartRun.js';
 import { taskRunsKey } from './TaskDrawer.js';
 
@@ -128,25 +133,28 @@ describe('Start run on a task (task VM-499)', () => {
   });
 
   it('starts with POST /projects/:id/runs {task}: node only when chosen, force only for Start anyway', async () => {
-    expect(startRunBody(task(1), '')).toEqual({ task: 'SH-1' });
-    expect(startRunBody(task(1), 'N1', true)).toEqual({ task: 'SH-1', node: 'N1', force: true });
+    expect(startRunBody({ task: 'SH-1', node: '' })).toEqual({ task: 'SH-1' });
+    expect(startRunBody({ task: 'SH-1', node: 'N1', force: true })).toEqual({ task: 'SH-1', node: 'N1', force: true });
+    // VM-956: the mode, like `vibem run start --mode design --task SH-1`; auto ('') sends none.
+    expect(startRunBody({ mode: 'design', task: 'SH-1' })).toEqual({ mode: 'design', task: 'SH-1' });
+    expect(startRunBody({ mode: '', force: false })).toEqual({});
     const spy = vi.spyOn(api.ops, 'startRun').mockResolvedValue(run({ status: 'queued' }) as never);
-    const r = await startTaskRun(project, task(1), '');
+    const r = await startRun(project, { task: 'SH-1', node: '' });
     expect(spy).toHaveBeenCalledWith({ params: { id: P }, body: { task: 'SH-1' } });
     expect(r.status).toBe('queued');
   });
 
-  it('the drawer row: Start run… for a ready task, the holding run as a link, offered in a paused project too', () => {
+  it('the drawer row: Run this task now… for a ready task, the holding run as a link, offered in a paused project too', () => {
     const ready = render(<StartRunAction task={task(1)} project={project} runs={[]} />);
-    expect(ready).toContain('Start run…');
+    expect(ready).toContain('Run this task now…');
     const held = render(<StartRunAction task={task(1, { status: 'in_progress' })} project={project} runs={[run()]} />);
-    expect(held).not.toContain('Start run…');
+    expect(held).not.toContain('Run this task now…');
     expect(held).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
     expect(held).toContain('Run on it');
     const paused = render(<StartRunAction task={task(1)} project={{ ...project, status: 'paused' }} runs={[]} />);
     // VM-939: paused stops only automatic starts; a start by hand stays offered.
-    expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Start run…/);
-    expect(paused).toContain('Start run…');
+    expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Run this task now…/);
+    expect(paused).toContain('Run this task now…');
     expect(render(<StartRunAction task={task(1, { status: 'done' })} project={project} runs={[]} />)).toBe('');
   });
 
@@ -163,7 +171,7 @@ describe('Start run on a task (task VM-499)', () => {
         '/projects/shop/board?task=SH-1',
       );
     expect(drawer([])).toContain('data-testid="task-start-run"');
-    expect(drawer([])).toContain('Start run…');
+    expect(drawer([])).toContain('Run this task now…');
     const held = drawer([run()]);
     expect(held).toContain('Run on it');
   });
@@ -171,7 +179,7 @@ describe('Start run on a task (task VM-499)', () => {
   it('the confirm dialog shows mode and why, provider/model/effort, auto node and lane from the preview', () => {
     const t = task(3, { status: 'review' });
     const html = render(<StartRunDialog project={project} task={t} onClose={() => {}} onStarted={() => {}} />, (c) =>
-      c.setQueryData(runPreviewKey(P, t.id, t.version, ''), preview),
+      c.setQueryData(runPreviewKey(P, { mode: '', task: t.key, node: '', force: false }, t.version), preview),
     );
     expect(html).toContain('Start a run on SH-3');
     expect(html).toContain('task in review');
@@ -181,7 +189,7 @@ describe('Start run on a task (task VM-499)', () => {
     expect(html).toMatch(/<button[^>]*>.*Start run<\/button>/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[^]*?Start run<\/button>/);
     const lane = render(<StartRunDialog project={project} task={t} onClose={() => {}} onStarted={() => {}} />, (c) =>
-      c.setQueryData(runPreviewKey(P, t.id, t.version, ''), {
+      c.setQueryData(runPreviewKey(P, { mode: '', task: t.key, node: '', force: false }, t.version), {
         ...preview,
         mode: 'dev',
         mode_reason: 'task',
@@ -214,5 +222,102 @@ describe('Start run on a task (task VM-499)', () => {
       'Only the owner starts a run anyway (force)',
     );
     expect(show(null, true)).toBe('');
+  });
+
+  it('Run now offers every mode; on a task the mode comes from its type (VM-956)', () => {
+    expect(START_MODES.map((m) => m.mode)).toEqual(['', 'dev', 'test', 'merge', 'research', 'design']);
+    expect(taskStartMode(task(1))).toBe('dev');
+    expect(taskStartMode(task(1, { type: 'design' }))).toBe('design');
+    expect(taskStartMode(task(1, { type: 'research' }))).toBe('research');
+    expect(taskStartMode(task(1, { type: 'merge' }))).toBe('merge');
+    expect(taskStartMode(task(1, { type: 'design', status: 'review' }))).toBe('test');
+  });
+
+  it('the task picker lists the tasks of the chosen mode (VM-956)', () => {
+    const all = [
+      task(1),
+      task(2, { type: 'design' }),
+      task(3, { type: 'research' }),
+      task(4, { status: 'review' }),
+      task(5, { type: 'merge' }),
+      task(6, { type: 'design', status: 'backlog' }),
+      task(7, { type: 'design', priority: 0 }),
+    ];
+    const keys = (m: Parameters<typeof tasksForMode>[1]) => tasksForMode(all, m).map((t) => t.key);
+    expect(keys('design')).toEqual(['SH-7', 'SH-2']);
+    expect(keys('research')).toEqual(['SH-3']);
+    expect(keys('test')).toEqual(['SH-4']);
+    expect(keys('merge')).toEqual(['SH-5']);
+    expect(keys('dev')).toEqual(['SH-1']);
+    expect(keys('')).toEqual(['SH-7', 'SH-1', 'SH-2', 'SH-3', 'SH-4', 'SH-5']);
+  });
+
+  it('a node line says its free memory and whether it takes the mode (VM-956)', () => {
+    const n = {
+      id: 'N1',
+      name: 'steamdeck',
+      status: 'ready',
+      effective_settings: { 'runtime.allowed_modes': ['dev', 'test', 'merge', 'chat', 'terminal'] },
+      effective_resources: { allocatable: { memory_mb: 12288 } },
+      runs_resources: { requested: { memory_mb: 4096 } },
+    } as never;
+    expect(nodeModes(n)).toEqual(['dev', 'test', 'merge']);
+    expect(nodeOption(n, 'design')).toBe('steamdeck · 8.0 GB free of 12 GB · design not allowed');
+    expect(nodeOption(n, 'dev')).toBe('steamdeck · 8.0 GB free of 12 GB');
+    // Older masters: no settings = every mode, no resources = no memory part.
+    expect(nodeModes({} as never)).toEqual(['dev', 'test', 'merge', 'research', 'design']);
+    expect(nodeOption({ name: 'pi' } as never, 'design')).toBe('pi');
+  });
+
+  it('the header dialog: mode select, task picker for the mode, nodes with modes and memory, owner overcommit (VM-956)', () => {
+    const nodes = [
+      {
+        id: 'N1',
+        name: 'steamdeck',
+        status: 'ready',
+        labels: {},
+        effective_settings: { 'runtime.allowed_modes': ['dev', 'test'] },
+        effective_resources: { allocatable: { memory_mb: 8192 } },
+        runs_resources: { requested: { memory_mb: 2048 } },
+        last_heartbeat: { ram: { total_mb: 16384, free_mb: 4096 } },
+      },
+    ];
+    const seed = (c: QueryClient) => {
+      c.setQueryData(boardKey(P), [task(1), task(2, { type: 'design', title: 'Inbox mockups' })]);
+      c.setQueryData(['nodes', 'start-run'], nodes);
+    };
+    const html = render(
+      <StartRunDialog project={project} mode="design" onClose={() => {}} onStarted={() => {}} />,
+      seed,
+    );
+    expect(html).toContain('Start a run');
+    for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Research', 'Design'])
+      expect(html).toContain(`>${label}</option>`);
+    expect(html).toMatch(/<option value="design" selected="">Design<\/option>/);
+    expect(html).toContain('SH-2 · Inbox mockups');
+    expect(html).not.toContain('SH-1 · Task 1');
+    expect(html).toContain('steamdeck · 6.0 GB free of 8.0 GB · design not allowed');
+    expect(html).toContain('design not allowed · modes: dev, test');
+    expect(html).toContain('RAM 12 GB / 16 GB used');
+    expect(html).toContain('data-testid="start-run-force"');
+    expect(html).toContain('(overcommit)');
+    const c = new QueryClient();
+    c.setQueryData(ME_KEY, { authenticated: true, scope: 'controller' });
+    seed(c);
+    const notOwner = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/projects/shop">
+          <StartRunDialog project={project} onClose={() => {}} onStarted={() => {}} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(notOwner).not.toContain('start-run-force');
+  });
+
+  it('on a task the mode is preselected from it (VM-956)', () => {
+    const t = task(5, { type: 'design' });
+    const html = render(<StartRunDialog project={project} task={t} onClose={() => {}} onStarted={() => {}} />);
+    expect(html).toMatch(/<option value="design" selected="">Design \(from the task\)<\/option>/);
+    expect(html).not.toContain('id="start-run-task"');
   });
 });
