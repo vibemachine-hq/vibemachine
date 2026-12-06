@@ -72,10 +72,15 @@ it('lists and loads items with their project and tasks', async () => {
   });
   expect(byId.get(loose.id)).toMatchObject({ project: ref, tasks: [] });
   expect(byId.get(global.id)).toMatchObject({ project: null, tasks: [] });
-  expect(await call('GET', `/inbox/${tied.id}`)).toMatchObject({ project: ref, tasks: [{ key: b.key }, { key: a.key }] });
+  expect(await call('GET', `/inbox/${tied.id}`)).toMatchObject({
+    project: ref,
+    tasks: [{ key: b.key }, { key: a.key }],
+  });
 
   // `?fields=` picks the context like any field.
-  const picked = (await call<{ items: object[] }>('GET', `/inbox?status=open&project=${p.slug}&type=question&fields=id,tasks`)).items;
+  const picked = (
+    await call<{ items: object[] }>('GET', `/inbox?status=open&project=${p.slug}&type=question&fields=id,tasks`)
+  ).items;
   expect(picked).toEqual([{ id: tied.id, tasks: expect.any(Array) }]);
 
   // The stored item keeps only its ids.

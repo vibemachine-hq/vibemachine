@@ -113,7 +113,7 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('Which database should the shop use?');
     expect(html).toContain('Deploy shop to production');
     expect(html).toContain('Добавить тёмную тему');
-    for (const s of ['question', 'approval', 'proposal', 'urgent', 'blocking', 'Shop', 'Global'])
+    for (const s of ['question', 'approval', 'proposal', 'urgent', 'blocking', 'Shop', 'Platform'])
       expect(html).toContain(s);
     expect(html).toContain('>default<');
     // Urgent item: red left edge; approval: orange.
@@ -122,19 +122,62 @@ describe('inbox screen (task 67)', () => {
     // Phone quick options: approvals get two equal buttons.
     expect(html).toContain('grid grid-cols-2');
     expect(html).toContain('max-md:min-h-12');
-    expect(html).toContain('Select an item');
+    // Grouped by project (VM-929): Shop first, global items under Platform last.
+    expect(html.indexOf('aria-label="Project Shop"')).toBeLessThan(html.indexOf('aria-label="Project Platform"'));
+    expect(html).toContain('Not tied to a task');
+    expect(html).toContain('Not tied to a project');
   });
 
-  it('header counters, view chips, type chips and the project filter are present', () => {
+  it('header counters, the toolbar, type chips of both sets and the project filter are present (VM-929)', () => {
     const html = render('/inbox', [question, approval]);
-    for (const s of ['Open', 'Answered', 'Archive', 'All types', 'owner task', 'limit', 'All projects']) {
+    for (const s of [
+      'Open',
+      'Answered',
+      'Archive',
+      'Needs me',
+      'FYI',
+      'Owner checks',
+      'Limits',
+      'Health',
+      'All projects',
+      'Most urgent first',
+    ]) {
       expect(html).toContain(s);
     }
-    expect(html).toContain('<option value="global">Global</option>');
-    expect(html).toContain(`<option value="${P1}">Shop</option>`);
-    expect(html).toMatch(/aria-pressed="true"[^>]*>Open</);
-    expect(html).toMatch(/>2<\/span> open/);
+    expect(html).toContain('<option value="global">Platform</option>');
+    expect(html).toContain('<option value="shop">Shop</option>');
+    expect(html).toMatch(/aria-checked="true"[^>]*><span[^>]*>All/);
+    expect(html).toMatch(/>2<\/span> need you/);
     expect(html).toMatch(/>1<\/span> urgent/);
+  });
+
+  it('Needs me / FYI and type filters come from the URL, old ?view=archive links still pick the status', () => {
+    const health = item({
+      id: '01JITEM0000000000000000009',
+      type: 'health',
+      title: 'Disk 92 % full',
+      project_id: null,
+    });
+    const fyi = render('/inbox?view=fyi', [question, health]);
+    expect(fyi).toContain('Disk 92 % full');
+    expect(fyi).not.toContain('Which database should the shop use?');
+    const needs = render('/inbox?view=needs', [question, health]);
+    expect(needs).not.toContain('Disk 92 % full');
+    expect(needs).toContain('Which database should the shop use?');
+    const archive = renderToString(
+      <QueryClientProvider
+        client={(() => {
+          const c = new QueryClient();
+          c.setQueryData(inboxListKey('archive', null, null), { items: [], more: false });
+          return c;
+        })()}
+      >
+        <StaticRouter location="/inbox?view=archive">
+          <InboxPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(archive).toMatch(/<option value="archive" selected="">Archive<\/option>/);
   });
 
   it('empty open inbox says agents need nothing; loading state while nothing is cached', () => {
@@ -174,7 +217,9 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('Dismiss');
     expect(html).toContain('unblocks the 1 linked task');
     expect(html).toContain('Thinking about it');
-    expect(html).toContain('Back to inbox');
+    // Expanded in place (VM-929): the ring and a Collapse button, no separate detail pane.
+    expect(html).toContain('data-testid="inbox-expanded"');
+    expect(html).toContain('Collapse the card');
   });
 
   it('an auto-resolve time on another day shows its date, today only the clock (VM-612)', () => {
@@ -609,7 +654,7 @@ describe('agent decisions (VM-97)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('Agent decisions');
-    expect(html).toContain('agent decisions');
+    expect(html).toMatch(/aria-pressed="true"[^>]*><span class="whitespace-nowrap">Agent decisions/);
   });
 });
 
@@ -660,7 +705,7 @@ describe('lists longer than one page (VM-690)', () => {
     // The oldest item (past the first page) is in the list.
     expect(open.items.some((i) => i.id === 'open-1270')).toBe(true);
     const html = render('/inbox', open.items);
-    expect(html).toContain('1271</span> open');
+    expect(html).toContain('1271</span> need you');
     expect(html).toContain(`${open.items.filter((i) => i.urgency === 'urgent').length}</span> urgent`);
     expect(html).not.toContain('Load more');
   });

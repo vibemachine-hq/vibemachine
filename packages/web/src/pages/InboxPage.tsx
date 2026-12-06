@@ -1,14 +1,15 @@
 /**
- * Inbox screen (task 67, DESIGN §4 InboxCard/ApprovalCard, §5 "Inbox desktop" + "Inbox phone"). Desktop: header with
- * counters and view chips (Open / Answered / Archive), type chips and a project filter, then two panes — the list
- * (440 px) and the detail of the selected item (deep link `?item=<id>`). Phone: the list first, urgent items and
- * approvals carry full-width 48 px option buttons where one tap answers; tapping a card opens the detail full-width
- * with a Back button. Answers invalidate `['inbox', …]` and `['tasks', …]`; live events invalidate `['inbox']` too.
+ * Inbox screen (task 67, reworked by task VM-929 after design VM-928). Header counts (need you / FYI / urgent) and the
+ * stale pill, a toolbar (All / Needs me / FYI, project, sort, status), type chips of the view, then the items grouped
+ * by project (global ones under *Platform*), then task (*Not tied to a task*), most urgent first; a task's agent
+ * decisions roll into one FYI bundle in the All view. Filters live in the URL. A click on a card (or a deep link
+ * `?item=<id>`) expands it in place, its groups open; a filter that hides a linked card is lifted with a note. Phone:
+ * urgent items and approvals carry full-width option buttons where one tap answers. Answers invalidate
+ * `['inbox', …]` and `['tasks', …]`; live events invalidate `['inbox']` too.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, InboxItem, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
 import {
-  ArrowLeft,
   BellOff,
   BellRing,
   Check,
@@ -19,7 +20,7 @@ import {
   Newspaper,
   Send,
   ShieldAlert,
-  SlidersHorizontal,
+  ChevronUp,
   X,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -37,12 +38,26 @@ import { useComposerKeys } from '../ui/composer.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
-import { Button } from './controls.js';
+import { Button, Segmented } from './controls.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
+import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
+import {
+  COLLAPSED_STORAGE,
+  fyiAck,
+  groupInbox,
+  INBOX_SORTS,
+  inboxCounts,
+  loadCollapsed,
+  matchesShow,
+  parseShow,
+  parseSort,
+  typesOf,
+  type InboxSort,
+} from './inbox/grouping.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -414,7 +429,28 @@ function useInboxMutations() {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
     },
   });
-  return { answer, message, resolve, discuss, take, mute, ack, clearStale };
+  // "OK all n" on FYI items (task VM-929): agent decisions confirmed, digests read, health acknowledged, the rest
+  // resolved; one request per item (health in one), every outcome invalidates the list.
+  const okAll = useMutation({
+    mutationFn: async (items: InboxItem[]) => {
+      const health = items.filter((i) => fyiAck(i)?.kind === 'acknowledge').map((i) => i.id);
+      const jobs: Promise<unknown>[] = health.length ? [api.ops.acknowledgeInboxItems({ body: { ids: health } })] : [];
+      for (const i of items) {
+        const how = fyiAck(i);
+        if (how?.kind === 'answer') {
+          jobs.push(api.ops.answerInboxItem({ params: { id: i.id }, body: { option: how.option } }));
+        } else if (how?.kind === 'resolve') jobs.push(api.ops.resolveInboxItem({ params: { id: i.id } }));
+      }
+      const results = await Promise.allSettled(jobs);
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      if (failed) throw new Error(`${failed} of ${items.length} could not be confirmed`);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+      void qc.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+  return { answer, message, resolve, discuss, take, mute, ack, clearStale, okAll };
 }
 
 /** "Got it" on a health item, and "Got it for all N like this" when its check family has more open items (VM-447). */
@@ -540,34 +576,73 @@ function UpdateAll() {
   );
 }
 
-/** Phone quick filter: sets `focus` (urgent/blocking) and keeps the type; "All" clears both. */
-function quickFilter(prev: URLSearchParams, focus: InboxFocus | null, type: InboxType | null): URLSearchParams {
-  const next = new URLSearchParams(prev);
-  if (focus) next.set('focus', focus);
-  else next.delete('focus');
-  if (type) next.set('type', type);
-  else next.delete('type');
-  next.delete('item');
-  return next;
+/** Every filter of the page, read from the URL (task VM-929). `?view=answered|archive` of old links is a status. */
+export function inboxParams(params: URLSearchParams) {
+  const legacy = params.get('view');
+  return {
+    status: parseView(params.get('status') ?? legacy),
+    show: parseShow(legacy),
+    type: parseType(params.get('type')),
+    project: params.get('project') || null,
+    sort: parseSort(params.get('sort')),
+    focus: parseFocus(params.get('focus')),
+    group: params.get('group') || null,
+    item: params.get('item') || null,
+  };
+}
+
+/** Whether an item passes the client-side filters (view, type, focus, question group). */
+export function passes(
+  item: InboxItem,
+  f: Pick<ReturnType<typeof inboxParams>, 'show' | 'type' | 'focus' | 'group'>,
+): boolean {
+  return (
+    matchesShow(item.type, f.show) &&
+    (f.type === null || item.type === f.type) &&
+    matchesFocus(item, f.focus) &&
+    (!f.group || item.group_key === f.group)
+  );
+}
+
+function useStoredCollapsed() {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() =>
+    loadCollapsed(typeof window === 'undefined' ? undefined : window.localStorage),
+  );
+  const toggle = (key: string, close: boolean) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (close) next.add(key);
+      else next.delete(key);
+      try {
+        window.localStorage.setItem(COLLAPSED_STORAGE, JSON.stringify([...next]));
+      } catch {
+        // Private mode: the choice lasts for this page only.
+      }
+      return next;
+    });
+  return { collapsed, toggle };
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function InboxPage() {
   const [params, setParams] = useSearchParams();
-  const view = parseView(params.get('view'));
-  const type = parseType(params.get('type'));
-  const project = params.get('project') || null;
-  const focus = parseFocus(params.get('focus'));
-  // A question group (task VM-927; the morning digest links `/inbox?group=<id>`).
-  const group = params.get('group') || null;
-  const selectedId = params.get('item');
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const f = inboxParams(params);
+  const { status: view, show, type, project, sort, focus, group } = f;
+  const selectedId = f.item;
 
   const set = (key: string, value: string | null) =>
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
+        if (key === 'status' || key === 'view') {
+          // The status and the Needs me / FYI view share nothing but old links' `view`.
+          const legacy = next.get('view');
+          if (legacy === 'answered' || legacy === 'archive') {
+            next.delete('view');
+            if (key === 'view' && !next.get('status')) next.set('status', legacy);
+          }
+        }
         if (value === null || value === '') next.delete(key);
         else next.set(key, value);
         if (key !== 'item') next.delete('item');
@@ -576,17 +651,20 @@ export function InboxPage() {
       { replace: key !== 'item' },
     );
 
-  // Load more of Answered / Archive (task VM-690); back to one page when the view or a filter changes.
+  // Load more of Answered / Archive (task VM-690); back to one page when the view or a filter changes. The Open
+  // status loads every open item and filters by type here, so the type chips can count.
   const [more, setMore] = useState({ at: '', pages: 1 });
-  const listAt = `${view}|${type ?? ''}|${project ?? ''}`;
+  const apiType = view === 'open' ? null : type;
+  const listAt = `${view}|${apiType ?? ''}|${project ?? ''}`;
   const pages = more.at === listAt ? more.pages : 1;
   const list = useQuery({
-    queryKey: inboxListKey(view, type, project, pages),
-    queryFn: () => fetchList(view, type, project, pages),
+    queryKey: inboxListKey(view, apiType, project, pages),
+    queryFn: () => fetchList(view, apiType, project, pages),
     staleTime: 15_000,
     // Load more keeps the loaded rows on screen while the longer list loads; another view starts empty.
     placeholderData: (prev, prevQuery) =>
-      prevQuery && prevQuery.queryKey.slice(0, 5).join('|') === inboxListKey(view, type, project).slice(0, 5).join('|')
+      prevQuery &&
+      prevQuery.queryKey.slice(0, 5).join('|') === inboxListKey(view, apiType, project).slice(0, 5).join('|')
         ? prev
         : undefined,
   });
@@ -595,174 +673,287 @@ export function InboxPage() {
   const allProjects = useAllProjects();
   const projectMap = new Map((allProjects.data ?? []).map((p) => [p.id, p]));
   // Items of a project in the trash or gone (task VM-677) stay visible and closable: the project shows as "(deleted)".
-  const projectName = (id: string | null) => {
-    if (!id) return 'Global';
+  const projectName = (id: string | null, ref?: InboxItem['project']) => {
+    if (!id) return 'Platform';
     const p = projectMap.get(id);
-    if (!p) return allProjects.data ? '(deleted)' : 'project';
+    if (!p) return ref?.name ?? (allProjects.data ? '(deleted)' : 'project');
     return p.status === 'archived' ? `${p.name} (archived)` : p.name;
   };
   const mutations = useInboxMutations();
+  const { collapsed, toggle } = useStoredCollapsed();
+  // Urgent groups open even when closed before; closing one again holds for this visit.
+  const [closedNow, setClosedNow] = useState<Set<string>>(() => new Set());
+  // FYI bundles the owner opened (Show).
+  const [bundles, setBundles] = useState<Set<string>>(() => new Set());
 
   const loaded = list.data?.items ?? [];
   const hasMore = list.data?.more ?? false;
-  const urgent = loaded.filter((i) => i.urgency === 'urgent').length;
-  const blocking = loaded.filter((i) => i.blocking).length;
+  const counts = inboxCounts(loaded);
   // Stale items (task VM-934): nobody needs them any more; one click clears them.
   const stale = view === 'open' ? loaded.filter((i) => i.status === 'open' && i.stale_reason).length : 0;
+  // Type chip counts: the loaded items of the view (Needs me / FYI) and the other filters.
+  const typeCount = (t: InboxType) =>
+    view === 'open' ? loaded.filter((i) => i.type === t && passes(i, { ...f, type: null })).length : undefined;
   // New items wait while the pointer is over the list and fade in (VM-691).
   const live = useLiveList(
-    list.data ? loaded.filter((i) => matchesFocus(i, focus) && (!group || i.group_key === group)) : undefined,
+    list.data ? loaded.filter((i) => passes(i, f)) : undefined,
     (i) => i.id,
-    `${listAt}|${focus ?? ''}|${group ?? ''}`,
+    `${listAt}|${show}|${type ?? ''}|${focus ?? ''}|${group ?? ''}`,
   );
-  const items = live.items;
-  const filtered = type !== null || project !== null || focus !== null || group !== null;
-  const advanced =
-    view !== 'open' || (type !== null && type !== 'approval' && type !== 'assumption') || project !== null;
+  // A deep link (`?item=`, notifications, digests) to a card the filters hide: shown anyway, with a note.
+  const linked = useQuery({
+    queryKey: inboxItemKey(selectedId ?? ''),
+    queryFn: () => api.ops.getInboxItem({ params: { id: selectedId ?? '' } }) as Promise<InboxItem>,
+    enabled: !!selectedId && !!list.data && !live.items.some((i) => i.id === selectedId),
+    staleTime: 15_000,
+  });
+  const lifted =
+    !!selectedId && !!list.data && !live.items.some((i) => i.id === selectedId) && linked.data?.id === selectedId;
+  const items = lifted && linked.data ? [...live.items, linked.data] : live.items;
+  const groups = groupInbox(items, sort);
+  const filtered = type !== null || project !== null || focus !== null || group !== null || show !== 'all';
+  const bundling = show === 'all' && view === 'open';
+
+  // The linked card scrolls into view once its group is drawn.
+  const scrolled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedId || scrolled.current === selectedId) return;
+    const el = document.getElementById(`inbox-item-${selectedId}`);
+    if (!el) return;
+    scrolled.current = selectedId;
+    el.scrollIntoView?.({ block: 'nearest' });
+  });
+
+  const has = (keys: readonly string[]) => (selectedId ? keys.includes(selectedId) : false);
+  const isOpen = (key: string, ids: readonly string[], urgent: boolean) =>
+    has(ids) || !collapsed.has(key) || (urgent && !closedNow.has(key));
+  const flip = (key: string, open: boolean) => {
+    toggle(key, open);
+    setClosedNow((prev) => {
+      const next = new Set(prev);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+  const okAllButton = (fyi: readonly InboxItem[], label: (n: number) => string, className?: string) => {
+    const todo = fyi.filter((i) => fyiAck(i) !== null);
+    if (!todo.length) return null;
+    const ids = todo.map((i) => i.id);
+    const pending = mutations.okAll.isPending && mutations.okAll.variables?.some((i) => ids.includes(i.id)) === true;
+    return (
+      <OkAll
+        count={todo.length}
+        label={label(todo.length)}
+        pending={pending}
+        onClick={() => mutations.okAll.mutate(todo)}
+        {...(className ? { className } : {})}
+      />
+    );
+  };
+
+  const card = (item: InboxItem) =>
+    item.id === selectedId ? (
+      <ExpandedCard
+        key={item.id}
+        item={item}
+        projectName={projectName}
+        projectSlug={(id) => (id ? (projectMap.get(id)?.slug ?? item.project?.slug) : undefined)}
+        onClose={() => set('item', null)}
+        mutations={mutations}
+        similar={(i) => similarOpen(loaded, i)}
+      />
+    ) : (
+      <InboxCard
+        key={item.id}
+        item={item}
+        selected={false}
+        onSelect={() => set('item', item.id)}
+        mutations={mutations}
+        similar={similarOpen(loaded, item)}
+        fresh={live.fresh(item.id)}
+      />
+    );
+  const cards = (list: readonly InboxItem[]) =>
+    groupRows(list).map((row) => {
+      if (row.kind === 'item') return card(row.item);
+      // Related questions of one run (task VM-927): one head, each question its own card.
+      const first = row.items[0] as InboxItem;
+      return (
+        <QuestionGroup
+          key={row.key}
+          group={row.group}
+          project={first.project_id}
+          projectName={projectName(first.project_id, first.project)}
+          items={row.items}
+        >
+          {row.items.map(card)}
+        </QuestionGroup>
+      );
+    });
 
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <p className="text-[12px] text-tx2" aria-live="polite">
-            <span className="font-mono">{`${loaded.length}${hasMore ? '+' : ''}`}</span>
-            {` ${INBOX_VIEWS[view].counter}`}
-            {view === 'open' ? (
-              <>
-                {' · '}
-                <span className="font-mono" style={{ color: urgent ? toneVar('red') : undefined }}>
-                  {urgent}
+        <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2" aria-live="polite">
+          {view === 'open' ? (
+            <>
+              <span data-testid="count-needs">
+                <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
+                  {counts.needs}
                 </span>
-                {' urgent · '}
-                <span className="font-mono">{blocking}</span>
-                {' blocking'}
-              </>
-            ) : null}
-          </p>
-          {stale > 0 ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
-        </div>
-        <nav aria-label="Inbox view" className={`flex gap-1.5 ${filtersOpen ? '' : 'max-md:hidden'}`}>
-          {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
-            <Chip key={v} active={view === v} onClick={() => set('view', v === 'open' ? null : v)}>
-              {INBOX_VIEWS[v].label}
-            </Chip>
-          ))}
-        </nav>
+                {' need you'}
+              </span>
+              <span data-testid="count-fyi">
+                <span className="font-mono text-[20px] font-semibold text-tx">{counts.fyi}</span>
+                {' FYI'}
+              </span>
+              <span data-testid="count-urgent">
+                <span
+                  className="font-mono text-[20px] font-semibold"
+                  style={{ color: counts.urgent ? toneVar('red') : undefined }}
+                >
+                  {counts.urgent}
+                </span>
+                {' urgent'}
+              </span>
+            </>
+          ) : (
+            <span>
+              <span className="font-mono text-[20px] font-semibold text-tx">{`${loaded.length}${hasMore ? '+' : ''}`}</span>
+              {` ${INBOX_VIEWS[view].counter}`}
+            </span>
+          )}
+        </p>
+        {stale > 0 ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
       </header>
 
-      {/* Phone (task 384): one scrolling row of quick filters; views, types and project behind "Filters". */}
-      <div className="flex min-w-0 items-center gap-2 md:hidden">
-        <div
-          className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 ${SCROLL_FADE}`}
-          role="group"
-          aria-label="Quick filters"
-        >
-          <Chip
-            active={focus === null && type === null}
-            onClick={() => setParams((prev) => quickFilter(prev, null, null), { replace: true })}
-            count={loaded.length}
-          >
-            All
-          </Chip>
-          <Chip
-            active={focus === 'urgent'}
-            onClick={() =>
-              setParams((prev) => quickFilter(prev, focus === 'urgent' ? null : 'urgent', type), { replace: true })
-            }
-            count={urgent}
-          >
-            Urgent
-          </Chip>
-          <Chip
-            active={focus === 'blocking'}
-            onClick={() =>
-              setParams((prev) => quickFilter(prev, focus === 'blocking' ? null : 'blocking', type), { replace: true })
-            }
-            count={blocking}
-          >
-            Blocking
-          </Chip>
-          <Chip active={type === 'approval'} onClick={() => set('type', type === 'approval' ? null : 'approval')}>
-            Approvals
-          </Chip>
-          <Chip active={type === 'assumption'} onClick={() => set('type', type === 'assumption' ? null : 'assumption')}>
-            Agent decisions
-          </Chip>
+      {/* Toolbar (design VM-928 `InboxToolbar`): view, project, sort, status, then the type chips of the view. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Inbox filters">
+        <div className="min-w-0 max-md:w-full">
+          <Segmented
+            label="Show"
+            value={show}
+            options={['all', 'needs', 'fyi'] as const}
+            onChange={(v) => set('view', v === 'all' ? null : v)}
+            fill
+            nowrap
+            labels={{
+              all: <ShowLabel text="All" count={view === 'open' ? counts.all : undefined} />,
+              needs: <ShowLabel text="Needs me" count={view === 'open' ? counts.needs : undefined} />,
+              fyi: <ShowLabel text="FYI" count={view === 'open' ? counts.fyi : undefined} />,
+            }}
+          />
         </div>
-        <button
-          type="button"
-          aria-expanded={filtersOpen}
-          aria-label="Filters"
-          onClick={() => setFiltersOpen((o) => !o)}
-          className={`relative inline-flex size-11 shrink-0 items-center justify-center rounded-md border ${
-            filtersOpen ? 'border-[var(--ac)] text-tx' : 'border-bd text-tx2'
-          } bg-s1`}
-        >
-          <SlidersHorizontal size={16} aria-hidden="true" />
-          {advanced ? (
-            <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-[var(--ac)]" aria-hidden="true" />
-          ) : null}
-        </button>
-      </div>
-
-      <div
-        className={`flex flex-wrap items-center gap-1.5 ${filtersOpen ? '' : 'max-md:hidden'}`}
-        role="group"
-        aria-label="Filters"
-      >
-        {/* "All" means no filter at all: inactive while a focus chip (urgent, …) filters too; it clears both (task 401). */}
-        <Chip
-          active={type === null && !focus}
-          onClick={() =>
-            setParams(
-              (prev) => {
-                const next = new URLSearchParams(prev);
-                for (const k of ['type', 'focus', 'item']) next.delete(k);
-                return next;
-              },
-              { replace: true },
-            )
-          }
-        >
-          All types
-        </Chip>
-        {focus ? (
-          <Chip active label={`Clear the ${focus} filter`} onClick={() => set('focus', null)}>
-            {`${focus} ✕`}
-          </Chip>
-        ) : null}
-        {INBOX_TYPE_CHIPS.map((t) => (
-          <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
-            {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
-            {t === 'update' ? <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
-            {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
-            {t === 'assumption' ? 'agent decisions' : typeLabel(t)}
-          </Chip>
-        ))}
-        <label className="ml-auto flex h-8 items-center gap-1.5 text-[12px] leading-none text-tx2 max-md:ml-0 max-md:h-11 max-md:w-full">
-          <span className="leading-none">Project</span>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2 max-md:ml-0 max-md:grid max-md:w-full max-md:grid-cols-2">
           <select
+            aria-label="Project"
             value={project ?? ''}
             onChange={(e) => set('project', e.target.value || null)}
-            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 max-md:flex-1 md:w-52"
+            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:w-48"
           >
             <option value="">All projects</option>
-            <option value="global">Global</option>
+            <option value="global">Platform</option>
             {(projects.data ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
+              <option key={p.id} value={p.slug}>
                 {p.name}
               </option>
             ))}
+            {/* An old link by id, or a project not in the list: keep it selectable. */}
+            {project && project !== 'global' && !(projects.data ?? []).some((p) => p.slug === project) ? (
+              <option value={project}>{projectMap.get(project)?.name ?? project}</option>
+            ) : null}
           </select>
-        </label>
+          <select
+            aria-label="Sort"
+            value={sort}
+            onChange={(e) => set('sort', e.target.value === 'urgent' ? null : e.target.value)}
+            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+          >
+            {(Object.keys(INBOX_SORTS) as InboxSort[]).map((s) => (
+              <option key={s} value={s}>
+                {INBOX_SORTS[s]}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Status"
+            value={view}
+            onChange={(e) => set('status', e.target.value === 'open' ? null : e.target.value)}
+            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:col-span-2 max-md:h-11"
+          >
+            {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
+              <option key={v} value={v}>
+                {INBOX_VIEWS[v].label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div
+        className={`flex min-w-0 items-center gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
+        role="group"
+        aria-label="Types"
+      >
+        {typesOf(show).map((set_, i) => (
+          <Fragment key={i}>
+            {i > 0 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden /> : null}
+            {set_.map((t) => (
+              <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)} count={typeCount(t)}>
+                {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
+                {t === 'update' ? (
+                  <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
+                ) : null}
+                {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
+                <span className="whitespace-nowrap">{typeChipLabel(t)}</span>
+              </Chip>
+            ))}
+          </Fragment>
+        ))}
       </div>
 
-      {/* A question group (VM-927, digest links): shown at every width, so phones can clear it too. */}
-      {group ? (
-        <div className="flex min-w-0 items-center gap-1.5" role="group" aria-label="Group filter">
-          <Chip active label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
-            <span className="min-w-0 truncate">{`group ${group} ✕`}</span>
-          </Chip>
+      {/* Old links' quick focus and question groups (VM-927, digest links): removable tags. */}
+      {focus || group ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Active filters">
+          {focus ? (
+            <Chip active label={`Clear the ${focus} filter`} onClick={() => set('focus', null)}>
+              {`${focus} ✕`}
+            </Chip>
+          ) : null}
+          {group ? (
+            <Chip active label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
+              <span className="min-w-0 truncate">{`group ${group} ✕`}</span>
+            </Chip>
+          ) : null}
+        </div>
+      ) : null}
+
+      {lifted ? (
+        <div
+          className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-bd bg-s2 px-3 py-2 text-[13px] text-tx2"
+          data-testid="filter-lifted"
+        >
+          <span className="min-w-0 break-words">Your filters hide this card; it is shown anyway.</span>
+          <button
+            type="button"
+            className="font-semibold text-ac hover:underline max-md:min-h-11"
+            onClick={() =>
+              setParams(
+                (prev) => {
+                  const next = new URLSearchParams();
+                  const item = prev.get('item');
+                  if (item) next.set('item', item);
+                  return next;
+                },
+                { replace: true },
+              )
+            }
+          >
+            Clear filters
+          </button>
+          <button type="button" className="text-blue hover:underline max-md:min-h-11" onClick={() => set('item', null)}>
+            Restore filter
+          </button>
         </div>
       ) : null}
 
@@ -784,81 +975,158 @@ export function InboxPage() {
           Questions, approvals, proposals, agent decisions and limits show up here as soon as an agent needs you.
         </EmptyState>
       ) : (
-        <div className="grid min-w-0 grid-cols-[440px_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-[360px_minmax(0,1fr)] max-md:grid-cols-1">
-          <section
-            aria-label="Inbox items"
-            className={`relative flex min-w-0 flex-col gap-2 ${selectedId ? 'max-md:hidden' : ''}`}
-            {...live.hoverProps}
-          >
-            <HeldItems count={live.held} onShow={live.release} />
-            {items.length === 0 ? (
-              <Card>
-                <Note>{`Nothing here${filtered ? ' with these filters' : ''}.`}</Note>
-              </Card>
-            ) : (
-              groupRows(items).map((row) => {
-                const card = (item: InboxItem) => (
-                  <InboxCard
-                    key={item.id}
-                    item={item}
-                    selected={item.id === selectedId}
-                    project={projectName(item.project_id)}
-                    onSelect={() => set('item', item.id)}
-                    mutations={mutations}
-                    similar={similarOpen(loaded, item)}
-                    fresh={live.fresh(item.id)}
-                  />
-                );
-                if (row.kind === 'item') return card(row.item);
-                // Related questions of one run (task VM-927): one head, each question its own card.
-                const first = row.items[0] as InboxItem;
-                return (
-                  <QuestionGroup
-                    key={row.key}
-                    group={row.group}
-                    project={first.project_id}
-                    projectName={projectName(first.project_id)}
-                    items={row.items}
-                  >
-                    {row.items.map(card)}
-                  </QuestionGroup>
-                );
-              })
-            )}
-            {hasMore ? (
-              <div className="flex justify-center py-1">
-                <Button onClick={() => setMore({ at: listAt, pages: pages + 1 })} disabled={list.isPlaceholderData}>
-                  {list.isPlaceholderData ? 'Loading…' : 'Load more'}
-                </Button>
-              </div>
-            ) : null}
-          </section>
-          <div className={`min-w-0 ${selectedId ? '' : 'max-md:hidden'}`}>
-            {selectedId ? (
-              <InboxDetail
-                id={selectedId}
-                fallback={items.find((i) => i.id === selectedId)}
-                projectName={projectName}
-                projectSlug={(id) => (id ? projectMap.get(id)?.slug : undefined)}
-                onBack={() => set('item', null)}
-                mutations={mutations}
-                similar={(item) => similarOpen(loaded, item)}
-              />
-            ) : (
-              <Card>
-                <Note>Select an item to see its context and answer it.</Note>
-              </Card>
-            )}
-          </div>
-        </div>
+        <section aria-label="Inbox items" className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
+          <HeldItems count={live.held} onShow={live.release} />
+          {items.length === 0 ? (
+            <Card>
+              <Note>
+                {show === 'needs' && view === 'open' && !type && !project && !focus && !group
+                  ? 'Nothing needs you right now.'
+                  : `Nothing here${filtered ? ' with these filters' : ''}.`}
+              </Note>
+            </Card>
+          ) : (
+            groups.map((pg) => {
+              const ids = pg.tasks.flatMap((t) => [...t.needs, ...t.fyi].map((i) => i.id));
+              const name = projectName(pg.projectId, pg.project);
+              const open = isOpen(pg.key, ids, pg.urgent > 0);
+              return (
+                <ProjectGroupView
+                  key={pg.key}
+                  group={pg}
+                  name={name}
+                  open={open}
+                  onToggle={() => flip(pg.key, open)}
+                  okAll={okAllButton(
+                    pg.tasks.flatMap((t) => t.fyi),
+                    (n) => `OK all ${n} FYI`,
+                  )}
+                >
+                  {pg.tasks.map((tg) => {
+                    const tIds = [...tg.needs, ...tg.fyi].map((i) => i.id);
+                    const tUrgent = tg.needs.some((i) => i.status === 'open' && i.urgency === 'urgent');
+                    const tOpen = isOpen(tg.key, tIds, tUrgent);
+                    const bundled = bundling ? tg.fyi.filter((i) => i.type === 'assumption') : [];
+                    const loose = tg.fyi.filter((i) => !bundled.includes(i));
+                    const shown = bundles.has(tg.key) || has(bundled.map((i) => i.id));
+                    return (
+                      <TaskGroupView
+                        key={tg.key}
+                        group={tg}
+                        platform={pg.projectId === null}
+                        open={tOpen}
+                        onToggle={() => flip(tg.key, tOpen)}
+                      >
+                        {cards(tg.needs)}
+                        {cards(loose)}
+                        {bundled.length > 1 ? (
+                          <>
+                            <FyiBundle
+                              items={bundled}
+                              task={tg.task?.key ?? null}
+                              shown={shown}
+                              onToggle={() =>
+                                setBundles((prev) => {
+                                  const next = new Set(prev);
+                                  if (shown) next.delete(tg.key);
+                                  else next.add(tg.key);
+                                  return next;
+                                })
+                              }
+                              okAll={okAllButton(bundled, (n) => `OK all ${n}`)}
+                            />
+                            {shown ? cards(bundled) : null}
+                          </>
+                        ) : (
+                          cards(bundled)
+                        )}
+                      </TaskGroupView>
+                    );
+                  })}
+                </ProjectGroupView>
+              );
+            })
+          )}
+          {hasMore ? (
+            <div className="flex justify-center py-1">
+              <Button onClick={() => setMore({ at: listAt, pages: pages + 1 })} disabled={list.isPlaceholderData}>
+                {list.isPlaceholderData ? 'Loading…' : 'Load more'}
+              </Button>
+            </div>
+          ) : null}
+        </section>
       )}
+    </div>
+  );
+}
+
+function ShowLabel({ text, count }: { text: string; count: number | undefined }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {text}
+      {count !== undefined ? <span className="font-mono text-tx3">{count}</span> : null}
+    </span>
+  );
+}
+
+/** Type chip labels (design VM-928): plural, sentence case. */
+export function typeChipLabel(t: InboxType): string {
+  switch (t) {
+    case 'owner_task':
+      return 'Owner checks';
+    case 'assumption':
+      return 'Agent decisions';
+    case 'health':
+      return 'Health';
+    case 'blocked':
+      return 'Blocked';
+    case 'update':
+      return 'Updates';
+    case 'digest':
+      return 'Digest';
+    default:
+      return `${t[0]!.toUpperCase()}${t.slice(1)}s`;
+  }
+}
+
+/** The selected card, expanded in place (design VM-928: no detail pane; deep links open it in its group). */
+function ExpandedCard({
+  item,
+  projectName,
+  projectSlug,
+  onClose,
+  mutations,
+  similar,
+}: {
+  item: InboxItem;
+  projectName: (id: string | null, ref?: InboxItem['project']) => string;
+  projectSlug: (id: string | null) => string | undefined;
+  onClose: () => void;
+  mutations: Mutations;
+  similar: (item: InboxItem) => InboxItem[];
+}) {
+  return (
+    <div
+      id={`inbox-item-${item.id}`}
+      data-testid="inbox-expanded"
+      className="min-w-0 rounded-lg ring-2 ring-[var(--ac)] ring-offset-2 ring-offset-[var(--s1)] max-md:rounded-xl"
+    >
+      <InboxDetail
+        id={item.id}
+        fallback={item}
+        projectName={(id) => projectName(id, item.project)}
+        projectSlug={projectSlug}
+        onBack={onClose}
+        mutations={mutations}
+        similar={similar}
+      />
     </div>
   );
 }
 
 // ── List card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function Pills({ item, project }: { item: InboxItem; project: string }) {
+function Pills({ item, project }: { item: InboxItem; project?: string }) {
   const outcome = healthOutcome(item);
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
@@ -897,11 +1165,26 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
       ) : item.status !== 'open' ? (
         <Pill tone="tx2">{item.status}</Pill>
       ) : null}
-      <span className="flex min-w-0 flex-1 basis-32 items-center gap-1">
-        <span className="min-w-0 truncate" title={project}>
-          {project}
+      {(item.tasks?.length ?? 0) > 1 ? (
+        <span
+          className="rounded border border-bd px-1 font-mono text-[11px] text-tx2"
+          title={item
+            .tasks!.slice(1)
+            .map((t) => `${t.key} ${t.title}`)
+            .join('\n')}
+        >
+          {`+${item.tasks!.length - 1} task${item.tasks!.length > 2 ? 's' : ''}`}
         </span>
-        <span aria-hidden>·</span>
+      ) : null}
+      <span className="flex min-w-0 flex-1 basis-32 items-center gap-1 md:justify-end">
+        {project ? (
+          <>
+            <span className="min-w-0 truncate" title={project}>
+              {project}
+            </span>
+            <span aria-hidden>·</span>
+          </>
+        ) : null}
         <time
           dateTime={item.created_at}
           title={new Date(item.created_at).toLocaleString()}
@@ -917,7 +1200,6 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
 function InboxCard({
   item,
   selected,
-  project,
   onSelect,
   mutations,
   similar = [],
@@ -925,7 +1207,6 @@ function InboxCard({
 }: {
   item: InboxItem;
   selected: boolean;
-  project: string;
   onSelect: () => void;
   mutations: Mutations;
   /** Open health items of the same check family (task VM-447). */
@@ -940,6 +1221,7 @@ function InboxCard({
   return (
     <article
       {...rowProps()}
+      id={`inbox-item-${item.id}`}
       className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
         selected ? 'border-tx3 bg-s2' : 'border-bd'
       }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}`}
@@ -950,7 +1232,7 @@ function InboxCard({
         aria-current={selected ? 'true' : undefined}
         className="flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12"
       >
-        <Pills item={item} project={project} />
+        <Pills item={item} />
         <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
         {item.status === 'open' && item.stale_reason ? (
           <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
@@ -1154,22 +1436,23 @@ function InboxDetail({
     <button
       type="button"
       onClick={onBack}
-      className="mb-2 hidden h-11 items-center gap-1.5 rounded-md px-1 text-[14px] text-tx2 max-md:inline-flex"
+      aria-label="Collapse the card"
+      className="absolute top-2 right-2 z-10 inline-flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s3 max-md:size-11"
     >
-      <ArrowLeft size={16} aria-hidden /> Back to inbox
+      <ChevronUp size={16} aria-hidden />
     </button>
   );
   const item = q.data;
   if (!item) {
     return (
-      <div>
+      <div className="relative">
         {back}
         <Card>{q.isError ? <Note tone="red">{errorMessage(q.error)}</Note> : <Note>Loading the item…</Note>}</Card>
       </div>
     );
   }
   return (
-    <div>
+    <div className="relative">
       {back}
       <DetailCard
         key={item.id}
