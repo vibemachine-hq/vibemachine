@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { overrideCount } from './GlobalSettings.js';
 import { sessionOrder } from './SecuritySettings.js';
-import { byCategory } from './ToolsSettings.js';
+import { byCategory } from '../tools/model.js';
 
 describe('settings cosmetics (VM-732)', () => {
   it('sessions: this device first, then the most recently active', () => {

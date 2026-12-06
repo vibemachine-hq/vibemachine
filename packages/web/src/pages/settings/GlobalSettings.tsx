@@ -1,7 +1,7 @@
 /**
  * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
  * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Permissions (roles × capabilities, VM-901), Git (provider, remote test, SSH
- * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (task 148), Prompt builder, Templates (VM-776), Notifications, Preview
+ * host keys), Tools (one tools section: catalog, projects, Advanced (Nix); VM-875 — the former Packages section redirects there), MCP, Skills (task 148), Prompt builder, Templates (VM-776), Notifications, Preview
  * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (backups, Back up now, restore; task VM-579), About — plus
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
  * one sticky Save bar (one versioned patch).
@@ -10,7 +10,7 @@ import { DanglingProvider } from '../../ui/dangling.js';
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
 import { Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows, type ConfigRow } from '../../ui/config.js';
@@ -37,13 +37,13 @@ import { RegistryUsageCard } from './RegistryUsageCard.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
-import { ToolsSettings } from './ToolsSettings.js';
+import { ToolsSection } from '../tools/ToolsSection.js';
+import { LEGACY_PACKAGES_VIEW, TOOLS_VIEW_LABEL, toolsView } from '../tools/model.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
-import { PackagesPanel } from '../packages/PackagesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { TemplatesSettings } from '../templates/Templates.js';
 
@@ -57,7 +57,6 @@ type SectionKey =
   | 'git'
   | 'registry'
   | 'tools'
-  | 'packages'
   | 'mcp'
   | 'automations'
   | 'skills'
@@ -79,7 +78,6 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'git', label: 'Git' },
   { key: 'registry', label: 'Registry' },
   { key: 'tools', label: 'Tools' },
-  { key: 'packages', label: 'Packages' },
   { key: 'mcp', label: 'MCP' },
   { key: 'automations', label: 'Automations' },
   { key: 'skills', label: 'Skills' },
@@ -100,6 +98,8 @@ const ALIASES: Record<string, SectionKey> = {
   danger: 'security',
   // "All keys" became General › Advanced (task 548).
   advanced: 'general',
+  // Settings › Packages became Tools › Advanced (Nix) (VM-875).
+  packages: 'tools',
   models: 'general',
   limits: 'general',
   other: 'general',
@@ -141,6 +141,16 @@ export function GlobalSettings() {
     pathname: '/settings',
     search: fixed.size ? `?${fixed.toString()}` : '',
   });
+  // `?section=packages` (the former Packages section) → `/settings/tools?view=nix` (VM-875).
+  const legacyPackages = raw === 'packages';
+  const view = legacyPackages ? LEGACY_PACKAGES_VIEW : toolsView(params.get('view'));
+  useEffect(() => {
+    if (!legacyPackages) return;
+    const next = new URLSearchParams(params);
+    next.delete('section');
+    next.set('view', LEGACY_PACKAGES_VIEW);
+    void navigate({ pathname: '/settings/tools', search: `?${next.toString()}` }, { replace: true });
+  }, [legacyPackages, navigate, params]);
   const doc = useGlobalConfigExplain();
   const editing = useConfigEditing(doc.data, (body, version, force) =>
     api.ops.patchConfig(
@@ -157,6 +167,8 @@ export function GlobalSettings() {
     next.delete('section');
     next.delete('setting');
     next.delete('advanced');
+    next.delete('view');
+    next.delete('tool');
     const search = next.toString();
     void navigate({ pathname: k === 'general' ? '/settings' : `/settings/${k}`, search: search ? `?${search}` : '' });
   };
@@ -200,7 +212,14 @@ export function GlobalSettings() {
         />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <SettingsSearch valueOf={(p) => configValue(rows, editing, p)} />
-          <SettingsHeader section={SETTINGS_NAV.find((n) => n.key === section)!.label} action={action} />
+          <SettingsHeader
+            section={
+              section === 'tools' && view !== 'tools'
+                ? `Tools / ${TOOLS_VIEW_LABEL[view]}`
+                : SETTINGS_NAV.find((n) => n.key === section)!.label
+            }
+            action={action}
+          />
           <UnknownSectionNote shown={SETTINGS_NAV.find((n) => n.key === section)!.label} />
           {NEEDS_CONFIG.includes(section) && doc.error ? (
             <Note tone="red">{errorMessage(doc.error)}</Note>
@@ -215,7 +234,7 @@ export function GlobalSettings() {
           ) : section === 'permissions' ? (
             <PermissionsSettings project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
           ) : section === 'tools' ? (
-            <ToolsSettings rows={rows} editing={editing} />
+            <ToolsSection rows={rows} editing={editing} view={view} />
           ) : section === 'preview' ? (
             <PreviewDnsSettings rows={rows} editing={editing} />
           ) : section === 'git' ? (
@@ -248,8 +267,6 @@ export function GlobalSettings() {
               <AutomationsPanel project={null} />
               <SchedulesSection project={null} />
             </div>
-          ) : section === 'packages' ? (
-            <PackagesPanel project={null} />
           ) : section === 'skills' ? (
             <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
           ) : section === 'prompts' ? (

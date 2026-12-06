@@ -1,6 +1,13 @@
 import type { InboxItem, PackagesOverview } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { approvalAttrs, approvalText, nodeStateLabel, packageApprovals, packageStatus, shortRev } from './model.js';
+import {
+  approvalAttrs,
+  approvalText,
+  nodeStateLabel,
+  packageApprovals,
+  packageStatus,
+  shortRev,
+} from './packages-model.js';
 
 const node = (o: Partial<PackagesOverview['nodes'][number]>) =>
   ({

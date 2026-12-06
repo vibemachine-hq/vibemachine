@@ -1,5 +1,5 @@
 /**
- * Project · Settings (task 70, DESIGN §5; task 550): `SettingsSubNav` (General, MCP, Skills, Prompts, Packages,
+ * Project · Settings (task 70, DESIGN §5; task 550): `SettingsSubNav` (General, MCP, Skills, Prompts, Tools (VM-875; `?section=packages` redirects there),
  * Registry (task VM-206), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts, then the project's effective config
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
  * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
@@ -11,7 +11,7 @@
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
@@ -35,7 +35,7 @@ import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PromptOverrides } from '../prompts/PromptOverrides.js';
 import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
-import { PackagesPanel } from '../packages/PackagesPanel.js';
+import { ProjectTools } from '../tools/ProjectTools.js';
 import { RegistrySettings } from './RegistrySettings.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
@@ -46,14 +46,14 @@ const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 type SectionKey =
-  'general' | 'mcp' | 'skills' | 'prompts' | 'packages' | 'registry' | 'secrets' | 'permissions' | 'danger';
+  'general' | 'mcp' | 'skills' | 'prompts' | 'tools' | 'registry' | 'secrets' | 'permissions' | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   { key: 'mcp', label: 'MCP' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompts' },
-  { key: 'packages', label: 'Packages' },
+  { key: 'tools', label: 'Tools' },
   { key: 'registry', label: 'Registry' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'permissions', label: 'Permissions' },
@@ -73,7 +73,9 @@ export function useProjectConfig(projectId: string) {
 
 export function ProjectSettings({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
-  const raw = params.get('section');
+  // The former Packages section is Tools now (VM-875).
+  const asked = params.get('section');
+  const raw = asked === 'packages' ? 'tools' : asked;
   const section: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   // The former config sections (Modes & models, Limits & budget, …) are General › Advanced now (task 550).
   const legacy = !!raw && PROJECT_CONFIG_SECTIONS.some((s) => s.key === raw);
@@ -85,6 +87,12 @@ export function ProjectSettings({ project }: { project: Project }) {
     pathname: location.pathname,
     search: fixed.size ? `?${fixed.toString()}` : '',
   });
+  useEffect(() => {
+    if (asked !== 'packages') return;
+    const next = new URLSearchParams(params);
+    next.set('section', 'tools');
+    setParams(next, { replace: true });
+  }, [asked, params, setParams]);
   const doc = useProjectConfig(project.id);
   const editing = useConfigEditing(doc.data, (body, version, force) =>
     api.ops.patchProjectConfig(
@@ -110,6 +118,11 @@ export function ProjectSettings({ project }: { project: Project }) {
   counts.set(
     'permissions',
     rows.filter((r) => r.source === 'project' && (r.path === 'permissions' || r.path.startsWith('permissions.')))
+      .length,
+  );
+  counts.set(
+    'tools',
+    rows.filter((r) => r.source === 'project' && (r.path === 'tools.project' || r.path === 'tools.agent_policy'))
       .length,
   );
   counts.set('prompts', rows.filter((r) => r.path.startsWith('prompt_builder.') && r.source === 'project').length);
@@ -142,8 +155,14 @@ export function ProjectSettings({ project }: { project: Project }) {
             <ProjectMcp project={project} doc={doc.data} />
           ) : section === 'skills' ? (
             <SkillsPanel project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-          ) : section === 'packages' ? (
-            <PackagesPanel project={project} />
+          ) : section === 'tools' ? (
+            doc.error ? (
+              <Note tone="red">{errorMessage(doc.error)}</Note>
+            ) : !doc.data ? (
+              <Note>Loading…</Note>
+            ) : (
+              <ProjectTools project={project} rows={rows} editing={editing} />
+            )
           ) : section === 'prompts' ? (
             <>
               <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
