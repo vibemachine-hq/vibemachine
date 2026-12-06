@@ -15,6 +15,7 @@
     "e2e/inbox-stale.spec.ts",
     "e2e/inbox-reasons.spec.ts",
     "e2e/inbox-discuss.spec.ts",
+    "e2e/inbox-bulk.spec.ts",
     "e2e/pause-after-cycle.spec.ts",
     "e2e/integrations.spec.ts"
   ],

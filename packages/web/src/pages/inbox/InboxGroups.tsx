@@ -76,6 +76,7 @@ export function ProjectGroupView({
   open,
   onToggle,
   okAll,
+  check = null,
   children,
 }: {
   group: ProjectGroup<InboxItem>;
@@ -84,6 +85,8 @@ export function ProjectGroupView({
   onToggle: () => void;
   /** The head's *OK all n FYI* (null: nothing to confirm). */
   okAll: ReactNode;
+  /** Selection mode (task VM-933): the head's checkbox. */
+  check?: ReactNode;
   children: ReactNode;
 }) {
   const bodyId = `inbox-project-${group.key}`;
@@ -97,6 +100,7 @@ export function ProjectGroupView({
       className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1 max-md:rounded-xl"
     >
       <div className="flex min-w-0 items-center gap-2 bg-s2 pr-2 max-md:pr-1">
+        {check ? <span className="-mr-2 pl-1">{check}</span> : null}
         <button
           type="button"
           aria-expanded={open}
@@ -165,12 +169,15 @@ export function TaskGroupView({
   platform,
   open,
   onToggle,
+  check = null,
   children,
 }: {
   group: TaskGroup<InboxItem>;
   platform: boolean;
   open: boolean;
   onToggle: () => void;
+  /** Selection mode (task VM-933): the head's checkbox. */
+  check?: ReactNode;
   children: ReactNode;
 }) {
   const count = group.needs.length + group.fyi.length;
@@ -183,41 +190,44 @@ export function TaskGroupView({
       data-group={group.key}
       className="min-w-0 border-t border-bd"
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={onToggle}
-        className="flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-s2 max-md:min-h-12 max-md:items-start max-md:py-2"
-      >
-        <Chevron open={open} />
-        <span className="flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-start max-md:gap-0.5">
-          <span className="flex max-w-full min-w-0 items-center gap-2">
-            {task ? (
-              <>
-                <span className="shrink-0 font-mono text-[12px] text-tx2">{task.key}</span>
-                <span
-                  className="min-w-0 text-[13px] font-semibold break-words md:truncate max-md:line-clamp-2"
-                  title={task.title}
-                >
-                  {task.title}
+      <div className="flex min-w-0 items-center">
+        {check ? <span className="pl-1">{check}</span> : null}
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+          className="flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-s2 max-md:min-h-12 max-md:items-start max-md:py-2"
+        >
+          <Chevron open={open} />
+          <span className="flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-start max-md:gap-0.5">
+            <span className="flex max-w-full min-w-0 items-center gap-2">
+              {task ? (
+                <>
+                  <span className="shrink-0 font-mono text-[12px] text-tx2">{task.key}</span>
+                  <span
+                    className="min-w-0 text-[13px] font-semibold break-words md:truncate max-md:line-clamp-2"
+                    title={task.title}
+                  >
+                    {task.title}
+                  </span>
+                  <span className="shrink-0">
+                    <StatusPill status={task.status} />
+                  </span>
+                </>
+              ) : (
+                <span className="text-[13px] text-tx2 italic">
+                  {platform ? 'Not tied to a project' : 'Not tied to a task'}
                 </span>
-                <span className="shrink-0">
-                  <StatusPill status={task.status} />
-                </span>
-              </>
-            ) : (
-              <span className="text-[13px] text-tx2 italic">
-                {platform ? 'Not tied to a project' : 'Not tied to a task'}
-              </span>
-            )}
+              )}
+            </span>
+            <span className="shrink-0 text-[12px] whitespace-nowrap text-tx3 md:ml-auto" data-testid="task-counts">
+              {`${count} ${count === 1 ? 'item' : 'items'}`}
+              <span className="font-mono">{` · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}</span>
+            </span>
           </span>
-          <span className="shrink-0 text-[12px] whitespace-nowrap text-tx3 md:ml-auto" data-testid="task-counts">
-            {`${count} ${count === 1 ? 'item' : 'items'}`}
-            <span className="font-mono">{` · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}</span>
-          </span>
-        </span>
-      </button>
+        </button>
+      </div>
       {open ? (
         <div id={bodyId} className="flex min-w-0 flex-col gap-2 px-3 pb-3 max-md:px-2">
           {children}
