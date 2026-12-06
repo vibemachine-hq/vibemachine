@@ -42,6 +42,7 @@ import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
+import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -404,7 +405,16 @@ function useInboxMutations() {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
     },
   });
-  return { answer, message, resolve, discuss, take, mute, ack };
+  // "Clear stale" (task VM-934): every stale item of the project filter (or all).
+  const clearStale = useMutation({
+    mutationFn: async (project: string | null) =>
+      (await api.ops.clearStaleInboxItems({ body: project ? { project } : {} })).items as InboxItem[],
+    onSuccess: (items) => {
+      for (const item of items) qc.setQueryData(inboxItemKey(item.id), item);
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+    },
+  });
+  return { answer, message, resolve, discuss, take, mute, ack, clearStale };
 }
 
 /** "Got it" on a health item, and "Got it for all N like this" when its check family has more open items (VM-447). */
@@ -549,6 +559,8 @@ export function InboxPage() {
   const type = parseType(params.get('type'));
   const project = params.get('project') || null;
   const focus = parseFocus(params.get('focus'));
+  // A question group (task VM-927; the morning digest links `/inbox?group=<id>`).
+  const group = params.get('group') || null;
   const selectedId = params.get('item');
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -595,14 +607,16 @@ export function InboxPage() {
   const hasMore = list.data?.more ?? false;
   const urgent = loaded.filter((i) => i.urgency === 'urgent').length;
   const blocking = loaded.filter((i) => i.blocking).length;
+  // Stale items (task VM-934): nobody needs them any more; one click clears them.
+  const stale = view === 'open' ? loaded.filter((i) => i.status === 'open' && i.stale_reason).length : 0;
   // New items wait while the pointer is over the list and fade in (VM-691).
   const live = useLiveList(
-    list.data ? loaded.filter((i) => matchesFocus(i, focus)) : undefined,
+    list.data ? loaded.filter((i) => matchesFocus(i, focus) && (!group || i.group_key === group)) : undefined,
     (i) => i.id,
-    `${listAt}|${focus ?? ''}`,
+    `${listAt}|${focus ?? ''}|${group ?? ''}`,
   );
   const items = live.items;
-  const filtered = type !== null || project !== null || focus !== null;
+  const filtered = type !== null || project !== null || focus !== null || group !== null;
   const advanced =
     view !== 'open' || (type !== null && type !== 'approval' && type !== 'assumption') || project !== null;
 
@@ -625,6 +639,7 @@ export function InboxPage() {
               </>
             ) : null}
           </p>
+          {stale > 0 ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
         </div>
         <nav aria-label="Inbox view" className={`flex gap-1.5 ${filtersOpen ? '' : 'max-md:hidden'}`}>
           {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
@@ -742,6 +757,15 @@ export function InboxPage() {
         </label>
       </div>
 
+      {/* A question group (VM-927, digest links): shown at every width, so phones can clear it too. */}
+      {group ? (
+        <div className="flex min-w-0 items-center gap-1.5" role="group" aria-label="Group filter">
+          <Chip active label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
+            <span className="min-w-0 truncate">{`group ${group} ✕`}</span>
+          </Chip>
+        </div>
+      ) : null}
+
       {list.isPending ? (
         <Card>
           <Note>Loading the inbox…</Note>
@@ -772,18 +796,34 @@ export function InboxPage() {
                 <Note>{`Nothing here${filtered ? ' with these filters' : ''}.`}</Note>
               </Card>
             ) : (
-              items.map((item) => (
-                <InboxCard
-                  key={item.id}
-                  item={item}
-                  selected={item.id === selectedId}
-                  project={projectName(item.project_id)}
-                  onSelect={() => set('item', item.id)}
-                  mutations={mutations}
-                  similar={similarOpen(loaded, item)}
-                  fresh={live.fresh(item.id)}
-                />
-              ))
+              groupRows(items).map((row) => {
+                const card = (item: InboxItem) => (
+                  <InboxCard
+                    key={item.id}
+                    item={item}
+                    selected={item.id === selectedId}
+                    project={projectName(item.project_id)}
+                    onSelect={() => set('item', item.id)}
+                    mutations={mutations}
+                    similar={similarOpen(loaded, item)}
+                    fresh={live.fresh(item.id)}
+                  />
+                );
+                if (row.kind === 'item') return card(row.item);
+                // Related questions of one run (task VM-927): one head, each question its own card.
+                const first = row.items[0] as InboxItem;
+                return (
+                  <QuestionGroup
+                    key={row.key}
+                    group={row.group}
+                    project={first.project_id}
+                    projectName={projectName(first.project_id)}
+                    items={row.items}
+                  >
+                    {row.items.map(card)}
+                  </QuestionGroup>
+                );
+              })
             )}
             {hasMore ? (
               <div className="flex justify-center py-1">
@@ -831,6 +871,11 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
       {item.urgency === 'low' ? <Pill tone="gray">low</Pill> : null}
       {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
+      {item.status === 'open' && item.stale_reason ? (
+        <Pill tone="gray" title={`Stale: ${item.stale_reason}`}>
+          stale
+        </Pill>
+      ) : null}
       {outcome?.kind === 'recovered' ? (
         <Pill tone="green" title="The check passed again and the item resolved itself">
           {`recovered after ${outcome.after}`}
@@ -897,7 +942,7 @@ function InboxCard({
       {...rowProps()}
       className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
         selected ? 'border-tx3 bg-s2' : 'border-bd'
-      }`}
+      }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}`}
       style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
     >
       <RowButton
@@ -907,6 +952,11 @@ function InboxCard({
       >
         <Pills item={item} project={project} />
         <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
+        {item.status === 'open' && item.stale_reason ? (
+          <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
+            {`Stale: ${item.stale_reason}`}
+          </span>
+        ) : null}
         {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
         {item.options.length > 0 && !infoActions ? (
           <span
@@ -921,6 +971,7 @@ function InboxCard({
                 {o.key === item.default_option ? (
                   <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
                 ) : null}
+                {o.key === item.recommended_option ? <RecommendedBadge /> : null}
               </span>
             ))}
           </span>
@@ -967,6 +1018,42 @@ function InboxCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** Header pill of stale items (task VM-934, design VM-928 `StalePill`): the count and a one-click Clear. */
+function StalePill({ count, project, mutations }: { count: number; project: string | null; mutations: Mutations }) {
+  const clear = mutations.clearStale;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px]" data-testid="stale-pill">
+      <span
+        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-tx3 px-2.5 text-tx2 max-md:h-11 max-md:px-3.5"
+        title="Items nobody needs any more: their tasks are done or cancelled, the run that asked ended, or the same question was answered elsewhere"
+      >
+        <span className="font-mono">{count}</span> stale
+        <button
+          type="button"
+          disabled={clear.isPending}
+          onClick={() => clear.mutate(project)}
+          className="ml-1 font-semibold text-ac hover:underline disabled:opacity-60"
+        >
+          {clear.isPending ? 'Clearing…' : 'Clear'}
+        </button>
+      </span>
+      {clear.isError ? <span className="text-red">{errorMessage(clear.error)}</span> : null}
+    </div>
+  );
+}
+
+/** The asker's recommended option (task VM-927; the full card look is VM-930's). */
+function RecommendedBadge() {
+  return (
+    <span
+      className="ml-1 shrink-0 rounded bg-ac px-1 text-[10px] font-bold whitespace-nowrap text-ac-tx"
+      title="The agent recommends this option"
+    >
+      ★ recommended
+    </span>
   );
 }
 
@@ -1028,6 +1115,7 @@ function OptionButtons({
                 {isDefault ? (
                   <span className="shrink-0 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
                 ) : null}
+                {o.key === item.recommended_option ? <RecommendedBadge /> : null}
               </>
             )}
           </button>
@@ -1274,6 +1362,15 @@ function DetailCard({
             <span>
               gate <span className="font-mono text-tx2">{item.gate}</span>
             </span>
+          ) : null}
+          {item.group_key ? (
+            <Link
+              to={`/inbox?group=${encodeURIComponent(item.group_key)}`}
+              className="min-w-0 break-all hover:underline"
+              title="The other questions of this group"
+            >
+              group <span className="font-mono text-tx2">{item.group_key}</span>
+            </Link>
           ) : null}
           {item.task_ids.length ? (
             <span>{item.task_ids.length === 1 ? '1 linked task' : `${item.task_ids.length} linked tasks`}</span>

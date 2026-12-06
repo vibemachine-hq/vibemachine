@@ -17,7 +17,7 @@ import type { Repositories } from '../db/index.js';
 import { answerSummary } from './service.js';
 
 export interface LiveAnswersDeps {
-  repos: Pick<Repositories, 'runs' | 'tasks' | 'projects'>;
+  repos: Pick<Repositories, 'runs' | 'tasks' | 'projects' | 'inbox'>;
   /** Steers a running work run (`RunService.steer`). */
   steer: (run: Run, text: string) => Promise<unknown>;
   /**
@@ -33,14 +33,28 @@ export interface LiveAnswersDeps {
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
 const OPEN_SESSION = new Set(['running', 'idle']);
 
-/** The message a session gets: which item, which tasks, what the owner said. */
-export function answerMessage(item: InboxItem, keys: readonly string[]): string {
+/**
+ * The message a session gets: which item, which tasks, what the owner said; for a question group (task VM-927) how
+ * many of its questions are answered and which are still open (`group`: every item of the group, this one included).
+ */
+export function answerMessage(item: InboxItem, keys: readonly string[], group: readonly InboxItem[] = []): string {
   const said = item.answer ? answerSummary(item, item.answer) : '';
-  return [
+  const lines = [
     `The owner answered inbox item ${item.id} "${item.title}"${keys.length ? ` (task ${keys.join(', ')})` : ''}:`,
     said || '(no text)',
     'Take it into account now; no need to ask again.',
-  ].join('\n');
+  ];
+  if (item.group_key && group.length > 1) {
+    const open = group.filter((i) => i.status === 'open');
+    lines.push(
+      open.length === 0
+        ? `That was the last open question of group ${item.group_key}: all ${group.length} are answered, continue.`
+        : `Group ${item.group_key}: ${group.length - open.length} of ${group.length} answered; still open: ` +
+            `${open.map((i) => `${i.id} "${i.title}"`).join(', ')}. Go on with what this answer settles; ` +
+            `\`vibem inbox wait --group ${item.group_key}\` waits for the rest.`,
+    );
+  }
+  return lines.join('\n');
 }
 
 export class LiveAnswers {
@@ -78,7 +92,10 @@ export class LiveAnswers {
     if (item.answer?.by !== 'owner') return { steered: [], told: null };
     const { steer, controller } = this.targets(item);
     const keys = item.task_ids.map((id) => this.deps.repos.tasks.get(id)?.key).filter((k): k is string => Boolean(k));
-    const text = answerMessage(item, keys);
+    const group = item.group_key
+      ? this.deps.repos.inbox.list({ project_id: item.project_id, group_key: item.group_key })
+      : [];
+    const text = answerMessage(item, keys, group);
     const steered: string[] = [];
     for (const run of steer) {
       try {

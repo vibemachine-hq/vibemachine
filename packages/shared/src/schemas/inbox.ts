@@ -141,6 +141,20 @@ export const InboxItem = named(
      * created): only the owner reads it, with `GET /inbox/:id/secret`, while the item is open. Absent/false = none.
      */
     has_owner_value: z.boolean().optional(),
+    /**
+     * Question groups (task VM-927): related one-question items share this id (e.g. `VM-823-ai-setup`); the inbox
+     * shows them together, each is answered, defaulted and auto-resolved on its own. Absent/null = no group.
+     */
+    group_key: z.string().nullable().optional(),
+    /** The option the asker recommends (task VM-927); absent/null = none (the default stands for it). */
+    recommended_option: z.string().nullable().optional(),
+    /**
+     * Stale (task VM-934): why nobody needs this open item any more (its tasks are done or cancelled, the run that asked
+     * ended, the same question was answered elsewhere) and since when; absent/null = not stale. With `inbox.stale:
+     * auto` it resolves itself `inbox.stale_resolve_minutes` after `stale_at`.
+     */
+    stale_reason: z.string().nullable().optional(),
+    stale_at: Timestamp.nullable().optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the
@@ -158,6 +172,16 @@ export const InboxItem = named(
 );
 export type InboxItem = z.infer<typeof InboxItem>;
 
+/** A question group id (task VM-927): `VM-823-ai-setup`. */
+export const InboxGroupKey = named(
+  'InboxGroupKey',
+  z
+    .string()
+    .min(1)
+    .max(80)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, 'letters, digits, ".", "_", "-" and ":" only'),
+);
+
 /** `POST /inbox` (`vibem ask`, `vibem propose`, `vibem approve-request`). */
 export const InboxCreate = named(
   'InboxCreate',
@@ -171,6 +195,13 @@ export const InboxCreate = named(
       options: z.array(InboxOptionInput).max(50).optional(),
       /** Key of the default option (stored as `default_option`). */
       default: LabelText.optional(),
+      /** Key of the option the asker recommends (stored as `recommended_option`, task VM-927). */
+      recommended: LabelText.optional(),
+      /**
+       * Question group (task VM-927, stored as `group_key`): related questions of one run share it, e.g. the task key
+       * plus a short topic (`VM-823-ai-setup`). Letters, digits, `.`, `_`, `-`, `:`; at most 80 characters.
+       */
+      group: InboxGroupKey.optional(),
       urgency: Urgency.optional(),
       blocking: z.boolean().optional(),
       task_ids: z.array(TaskRef).optional(),
@@ -185,6 +216,10 @@ export const InboxCreate = named(
     .refine((v) => v.default === undefined || (v.options ?? []).some((o) => o.key === v.default), {
       message: 'default must be the key of one of the options',
       path: ['default'],
+    })
+    .refine((v) => v.recommended === undefined || (v.options ?? []).some((o) => o.key === v.recommended), {
+      message: 'recommended must be the key of one of the options',
+      path: ['recommended'],
     })
     .refine((v) => v.type !== 'approval' || v.gate !== undefined, {
       message: 'approval items need a gate',
@@ -228,6 +263,7 @@ export const InboxListQuery = listQuery(
     run_id: 'string',
     created_by: 'string',
     created_at: 'time',
+    group_key: 'string',
   },
   {
     status: InboxStatus.optional(),
@@ -236,6 +272,8 @@ export const InboxListQuery = listQuery(
     urgency: Urgency.optional(),
     /** Only items created by the calling token (`vibem inbox mine`). */
     mine: QueryFlag.optional(),
+    /** Only the items of this question group (task VM-927). */
+    group: z.string().max(80).optional(),
   },
 );
 export type InboxListQuery = z.input<typeof InboxListQuery>;
@@ -277,6 +315,13 @@ export const InboxAcknowledgeRequest = named(
 export type InboxAcknowledgeRequest = z.infer<typeof InboxAcknowledgeRequest>;
 export const InboxAcknowledged = named('InboxAcknowledged', z.object({ items: z.array(InboxItem) }));
 export type InboxAcknowledged = z.infer<typeof InboxAcknowledged>;
+
+/** `POST /inbox/stale/clear` (task VM-934): one project (slug, ULID or `global`) or, omitted, every project. */
+export const InboxClearStaleRequest = named(
+  'InboxClearStaleRequest',
+  z.object({ project: z.string().max(200).optional() }),
+);
+export type InboxClearStaleRequest = z.input<typeof InboxClearStaleRequest>;
 
 /** Longest mute of a health check (task VM-145): 30 days. */
 export const HEALTH_MUTE_MAX_MINUTES = 43_200;

@@ -32,9 +32,10 @@ export function registerInboxRoutes(
   registerRoute(api, routes.getInboxItem, deps, ({ params, principal }) => inbox.load(params.id, grantOf(principal)));
   // Owner only by its scope and never opened by allow_all (task VM-437).
   registerRoute(api, routes.getInboxSecret, deps, ({ params }) => inbox.secret(params.id));
-  registerRoute(api, routes.createInboxItem, deps, ({ body, principal }) =>
-    inbox.create(body, grantOf(principal), who(principal)),
-  );
+  registerRoute(api, routes.createInboxItem, deps, ({ body, principal }) => {
+    inbox.checkOneQuestion(body);
+    return inbox.create(body, grantOf(principal), who(principal));
+  });
   if (requests) {
     // Task VM-244: a run asks the project controller for an action it cannot do; run tokens: their own run.
     registerRoute(api, routes.requestController, deps, async ({ params, body, principal }) => {
@@ -65,6 +66,10 @@ export function registerInboxRoutes(
       body.ids.map((id) => inbox.load(id, grantOf(principal))),
       actorOf(principal),
     ),
+  }));
+  // Task VM-934: "Clear stale" in the inbox header.
+  registerRoute(api, routes.clearStaleInboxItems, deps, ({ body, principal }) => ({
+    items: inbox.clearStale(inbox.projectRef(body.project), grantOf(principal), actorOf(principal)),
   }));
   registerRoute(api, routes.muteInboxItem, deps, ({ params, body, principal, expectVersion }) =>
     inbox.mute(expectVersion(inbox.load(params.id, grantOf(principal))), body.minutes, actorOf(principal)),

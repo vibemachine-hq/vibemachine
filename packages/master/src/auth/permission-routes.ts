@@ -39,6 +39,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   resolveInboxItem: 'inbox.answer',
   acknowledgeInboxItem: 'inbox.acknowledge',
   acknowledgeInboxItems: 'inbox.acknowledge',
+  clearStaleInboxItems: 'inbox.answer',
   getInboxSecret: 'inbox.secret_answer',
   createRequest: 'controller.request',
   // Runs and jobs

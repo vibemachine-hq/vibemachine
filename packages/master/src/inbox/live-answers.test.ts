@@ -136,4 +136,30 @@ describe('LiveAnswers (task VM-141)', () => {
       'The owner answered inbox item I1 "T":\n(no text)\nTake it into account now; no need to ask again.',
     );
   });
+
+  it('names the progress of a question group (VM-927)', async () => {
+    const r = run('dev', 'running');
+    const mk = (title: string) =>
+      db.repos.inbox.create({
+        project_id: projectId,
+        type: 'question',
+        title,
+        options: [{ key: 'a', label: 'A' }],
+        run_id: r.id,
+        group_key: 'VM-1-setup',
+        created_by: `run:${r.id}`,
+      });
+    const one = mk('First?');
+    const two = mk('Second?');
+    const answer = (id: string) =>
+      db.repos.inbox.update(id, {
+        status: 'answered',
+        answer: { option: 'a', text: null, by: 'owner', at: '2026-11-30T09:00:00.000Z' },
+      })!;
+    await live().onAnswered(answer(one.id));
+    expect(steered[0]?.[1]).toContain(`Group VM-1-setup: 1 of 2 answered; still open: ${two.id} "Second?"`);
+    expect(steered[0]?.[1]).toContain('vibem inbox wait --group VM-1-setup');
+    await live().onAnswered(answer(two.id));
+    expect(steered[1]?.[1]).toContain('the last open question of group VM-1-setup: all 2 are answered, continue');
+  });
 });

@@ -364,6 +364,7 @@ export class MorningDigest {
 
     const waiting: Record<string, number> = {};
     const waitingItems: DigestLine[] = [];
+    const groups = new Map<string, { line: DigestLine; count: number }>();
     let newItems = 0;
     const health: DigestLine[] = [];
     for (const item of repos.inbox.list({})) {
@@ -375,8 +376,19 @@ export class MorningDigest {
         else if (item.type !== 'update') newItems++;
       }
       if (item.status === 'open' && WAITING_TYPES.has(item.type)) {
+        // Counted per question (task VM-927): every item holds one; a question group is one line with its count.
         waiting[item.type] = (waiting[item.type] ?? 0) + 1;
-        waitingItems.push(line);
+        const key = item.group_key ? `${item.project_id ?? ''}\u0000${item.group_key}` : null;
+        const seen = key ? groups.get(key) : undefined;
+        if (seen) {
+          seen.count++;
+          seen.line.text = `${slug ? `${slug} · ` : ''}${item.group_key}: ${plural(seen.count, 'question')}`;
+          seen.line.url = `/inbox?group=${encodeURIComponent(item.group_key ?? '')}`;
+        } else {
+          const entry = { line: { ...line }, count: 1 };
+          if (key) groups.set(key, entry);
+          waitingItems.push(entry.line);
+        }
       }
     }
 

@@ -120,6 +120,8 @@ second; one root change per approval, saying what and why. Every command is audi
 
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
+- Owner questions: one per inbox card (own options, default, recommendation, proposal link); related ones share a
+  group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials and remotes stay with the owner.
 - Code of any project: \`vibem repo clone -p <slug> <repo> [dir]\` (read-only, every project's repos, all branches,

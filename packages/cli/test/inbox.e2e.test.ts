@@ -319,3 +319,96 @@ describe('system health items (VM-145)', () => {
     expect(res.out[0]).toMatch(new RegExp(`^acknowledged ${a.id} {2}health {2}resolved `));
   });
 });
+
+describe('question groups (VM-927)', () => {
+  it('ask refuses several questions in one item and tells the agent to split them', async () => {
+    const res = await vibem(['ask', 'Open points', '-p', 'inbox-proj', '-c', 'Q1: auth?\nQ2: host?']);
+    expect(res.code).not.toBe(0);
+    expect(res.err.join('\n')).toMatch(/asks 2 questions \(Q1, Q2\): file one question\/decision item per question/);
+  });
+
+  it('ask --group/--recommend; ls/show print them; inbox wait --group returns once every question is answered', async () => {
+    const ask = async (title: string) =>
+      idOf(
+        (
+          await vibem([
+            'ask',
+            title,
+            '-p',
+            'inbox-proj',
+            '--opt',
+            'a=Yes',
+            '--opt',
+            'b=No',
+            '--default',
+            'a',
+            '--recommend',
+            'b',
+            '--group',
+            'VM-1-setup',
+          ])
+        ).out,
+      );
+    const one = await ask('Gemini auth?');
+    const two = await ask('Ollama host?');
+    const ls = await vibem(['inbox', 'ls', '-p', 'inbox-proj', '--group', 'VM-1-setup']);
+    expect(ls.out).toHaveLength(2);
+    expect(ls.out.every((l) => l.includes('group:VM-1-setup'))).toBe(true);
+    const show = (await vibem(['inbox', 'show', one])).out;
+    expect(show).toContain('group: VM-1-setup');
+    expect(show).toContain('recommended: b');
+    expect(show).toContain('  b: No  (recommended)');
+
+    // The owner answers one question per poll; the wait ends when both are answered.
+    const pending = [one, two];
+    const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+    const sleep = io.sleep!;
+    io.sleep = async (ms) => {
+      const id = pending.shift();
+      if (id) {
+        await fetch(`${m.url}/api/v1/inbox/${id}/answer`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${m.owner}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ option: 'b' }),
+        });
+      }
+      await sleep(ms);
+    };
+    const code = await main(['inbox', 'wait', '--group', 'VM-1-setup', '-p', 'inbox-proj'], io);
+    expect(code).toBe(0);
+    expect(io.clock.slept).toHaveLength(2);
+    expect(io.stderr[0]).toBe('waiting for answers to 2 item(s) of group VM-1-setup…');
+    expect(io.stderr.filter((l) => l.startsWith('answered '))).toHaveLength(2);
+    expect(io.stdout).toHaveLength(2);
+    expect(io.stdout.every((l) => l.endsWith('→ b (No) by owner'))).toBe(true);
+
+    // Still open at the timeout: exit 1, the open ids named.
+    const three = await ask('Trials?');
+    const late = await vibem(['inbox', 'wait', three, '--timeout', '6']);
+    expect(late.code).toBe(1);
+    expect(late.err.at(-1)).toContain(`1 of 1 still open after the timeout (${three})`);
+    expect((await vibem(['inbox', 'wait'])).code).not.toBe(0);
+  });
+});
+
+describe('stale items (VM-934)', () => {
+  it('inbox clear-stale resolves the stale items and ls marks them', async () => {
+    const key = await newTask('inbox-proj', 'Soon cancelled');
+    const id = idOf((await vibem(['ask', 'Still needed?', '-p', 'inbox-proj', '--task', key])).out);
+    await fetch(`${m.url}/api/v1/tasks/${key}/cancel`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${m.owner}`, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    m.app.inbox!.sweepStale();
+    const ls = await vibem(['inbox', 'ls', '-p', 'inbox-proj', '--status', 'open']);
+    expect(ls.out.find((l) => l.startsWith(id))).toContain('  stale  ');
+    expect(
+      (await vibem(['inbox', 'show', id])).out.some((l) => l.startsWith(`stale: ${key} is cancelled (since `)),
+    ).toBe(true);
+    const cleared = await vibem(['inbox', 'clear-stale', '-p', 'inbox-proj']);
+    expect(cleared.code).toBe(0);
+    expect(cleared.out).toEqual([expect.stringMatching(new RegExp(`^resolved ${id} .*\\(${key} is cancelled\\)$`))]);
+    expect((await vibem(['inbox', 'clear-stale'])).out).toEqual(['no stale items']);
+  });
+});

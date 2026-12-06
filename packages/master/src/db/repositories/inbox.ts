@@ -21,6 +21,9 @@ export interface InboxInput {
   node_id?: string | null;
   /** Health items (task VM-125): one open item per key. */
   dedup_key?: string | null;
+  /** Question groups (task VM-927). */
+  group_key?: string | null;
+  recommended_option?: string | null;
   auto_resolve_after?: number | null;
   auto_resolve_at?: string | null;
   /**
@@ -40,6 +43,8 @@ export interface InboxListFilter {
   type?: InboxType;
   urgency?: Urgency;
   created_by?: string;
+  /** Items of one question group (task VM-927). */
+  group_key?: string;
 }
 
 export function inboxRepository({ db, newId, now }: RepoContext) {
@@ -63,6 +68,8 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           account_id: input.account_id ?? null,
           node_id: input.node_id ?? null,
           dedup_key: input.dedup_key ?? null,
+          group_key: input.group_key ?? null,
+          recommended_option: input.recommended_option ?? null,
           has_owner_value: input.secret !== undefined,
           status: 'open',
           auto_resolve_after: input.auto_resolve_after ?? null,
@@ -127,6 +134,7 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
             filter.type ? eq(inboxItems.type, filter.type) : undefined,
             filter.urgency ? eq(inboxItems.urgency, filter.urgency) : undefined,
             filter.created_by ? eq(inboxItems.created_by, filter.created_by) : undefined,
+            filter.group_key ? eq(inboxItems.group_key, filter.group_key) : undefined,
           ),
         )
         .orderBy(desc(inboxItems.created_at), desc(inboxItems.id))

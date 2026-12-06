@@ -41,7 +41,7 @@ ${repoLines}
   \`vibem handoff\`, \`vibem memory …\`). Task keys look like \`${ctx.keyPrefix}-1\`.
 - Commit after every meaningful step; reference the task key in the message.
 - Run the tests that cover your change before each commit.
-- Ask the owner with \`vibem ask\` when a decision is theirs; record assumptions with \`vibem assume\`.
+- Ask the owner with \`vibem ask\` when a decision is theirs (one question per ask, with options and a recommendation); record assumptions with \`vibem assume\`.
 `;
 }
 

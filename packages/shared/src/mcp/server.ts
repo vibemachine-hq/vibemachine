@@ -74,7 +74,7 @@ export const MCP_INSTRUCTIONS = [
     '`vibem <group> --help`). Use these tools for long structured writes, where quoting markdown in a shell ' +
     'breaks, and when there is no shell.',
   'Writes: create_task, update_task, bulk_tasks (many tasks in one call), add_task_attachments; create_memory, ' +
-    'update_memory; create_inbox_item (questions and approvals to the owner), answer_inbox_item, add_inbox_message. ' +
+    'update_memory; create_inbox_item (approvals and questions to the owner: one question per item, related ones share a group), answer_inbox_item, add_inbox_message. ' +
     'Runs: push_run (save committed work), raise_run_guard.',
   'Reads (when listed): get_task, list_tasks, get_next_task, list_memory, list_inbox, get_run, list_runs. ' +
     'Waits: wait_for {kind: run|node|provision|job|artifact} answers when reached or after timeout_s (≤ 120 s; ' +

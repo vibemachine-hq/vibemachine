@@ -7,7 +7,9 @@
     "e2e/switchers.spec.ts",
     "e2e/pwa.spec.ts",
     "e2e/fixtures.spec.ts",
-    "e2e/inbox-gone-project.spec.ts"
+    "e2e/inbox-gone-project.spec.ts",
+    "e2e/inbox-groups.spec.ts",
+    "e2e/inbox-stale.spec.ts"
   ],
   "rules": [
     {
@@ -26,6 +28,7 @@
     {
       "paths": [
         "packages/web/src/pages/InboxPage.tsx",
+        "packages/web/src/pages/inbox/",
         "packages/web/src/pages/OwnerCheck.tsx",
         "packages/web/src/pages/DesignScreens.tsx"
       ],
