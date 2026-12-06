@@ -154,7 +154,8 @@ export function registerRunRoutes(
       const trusted =
         body.force === true &&
         principal?.grant.kind === 'controller' &&
-        ownerOrAllowAll(request, 'run started anyway (force)');
+        // `runs.start` explicitly allowed opens it too, its deny closes it (VM-917).
+        ownerOrAllowAll(request, 'run started anyway (force)', 'runs.start', project.id);
       return runs.start(project, body, actorOf(principal), trusted ? { trusted } : {});
     });
     // What a start with this body would do (task VM-499: the task drawer's Start run confirm); same rules as the start.

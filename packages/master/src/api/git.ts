@@ -19,7 +19,7 @@ import { parseCredential } from '../git/remote-creds.js';
 import { isDeployKeySecret } from '../git/ssh.js';
 import { pushEvents, type GitProviderService } from '../git/providers.js';
 import { actorOf } from './actor.js';
-import { ownerOnlyFields } from './owner-only.js';
+import { ownerOnlyFields, permissionOpens } from './owner-only.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -56,16 +56,21 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     if (!git.providers) throw fixed();
     return git.providers.create(body, actorOf(principal));
   });
-  registerRoute(api, routes.patchGitProvider, deps, ({ params, body, ifMatch, principal }) => {
+  registerRoute(api, routes.patchGitProvider, deps, ({ params, body, ifMatch, principal, request }) => {
     if (!git.providers) throw fixed();
     // The global controller renames, re-owns, tests and picks the default (task VM-346); pointing the admin token at
-    // another URL or another secret could hand a credential to any host, so that stays the owner's.
-    if (principal?.grant.kind !== 'owner') ownerOnlyFields(body, ['url', 'token_secret']);
+    // another URL or another secret could hand a credential to any host, so that stays the owner's — unless a config
+    // layer explicitly allows the role `integrations.edit` (VM-917).
+    if (principal?.grant.kind !== 'owner') {
+      ownerOnlyFields(body, ['url', 'token_secret'], permissionOpens(request, 'integrations.edit'));
+    }
     return git.providers.patch(params.name, body, ifMatch, actorOf(principal));
   });
-  registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, principal }) => {
+  registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, principal, request }) => {
     if (!git.providers) throw fixed();
-    if (principal?.grant.kind !== 'owner' && query.delete_secret === true) ownerOnlyFields(query, ['delete_secret']);
+    if (principal?.grant.kind !== 'owner' && query.delete_secret === true) {
+      ownerOnlyFields(query, ['delete_secret'], permissionOpens(request, 'secrets.write'));
+    }
     return git.providers.delete(params.name, actorOf(principal), { deleteSecret: query.delete_secret === true });
   });
   registerRoute(api, routes.setDefaultGitProvider, deps, ({ params, principal }) => {

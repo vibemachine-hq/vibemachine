@@ -2350,7 +2350,19 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   volumes of the run's project (`nodes.images_rm`, `nodes.volumes_rm`), the git read proxy (`git.clone`/`git.fetch`
   denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
-  standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted.
+  standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted. The inline
+  owner checks inside handlers follow the same rule (task VM-917): an account's `secret`/`credential`/`enabled`
+  (`accounts.edit`), a git provider's `url`/`token_secret` (`integrations.edit`), deleting the secret with a provider
+  or automation and an automation's inline secret value (`secrets.write`), a node's owner-only runtime switches
+  (`nodes.update`), root commands on a node (`nodes.host_exec`: deny refuses them even to the global controller, allow
+  opens them to a role let onto the route by `nodes.exec`; the owner still confirms each controller call), and the
+  `allow_all`-opened checks — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields of a new
+  project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`); there an
+  explicit deny closes them under `allow_all` too. Capabilities that no API check can decide carry the reason in the
+  catalog (`unenforced`, shown in Settings › Permissions): `tasks.note` (a note goes with a change), `tasks.release`
+  (a status change), `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
+  `accounts.use` and `secrets.use` (given to the session at start), `secrets.read_value` (no API returns a value) and
+  `safety.gate_approve` (decided by `inbox.approve`).
   **Dangerous grants, audit, expiry, run snapshot** (task VM-900). A patch that makes a dangerous capability (catalog
   `danger`: host exec, secret values, push to main or force, danger switches, gates, node exec/manage, global config
   writes; `*: allow` covers them) newly `allow` for any role is refused with 409 `details.reason: dangerous_grant`

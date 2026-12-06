@@ -29,6 +29,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/bus.js';
 import type { Grant } from './tokens.js';
+import { explicitPermission, type PermissionService } from './permissions.js';
 
 export {
   ALLOW_ALL_NEVER_OPS,
@@ -143,11 +144,21 @@ const audited = new WeakSet<object>();
  * is on for it (audited once per request with `what`). Project confinement was checked by the route guard already.
  */
 export function ownerOrAllowAll(
-  request: { principal: { grant: Grant } | null; server: { allowAll?: AllowAll | undefined } },
+  request: {
+    principal: { grant: Grant } | null;
+    server: { allowAll?: AllowAll | undefined; permissions?: PermissionService | undefined };
+  },
   what: string,
+  /**
+   * The check's catalog capability (task VM-917): a config layer's explicit allow opens it for a run or controller,
+   * its deny closes it (403 `permission_denied`, also under `allow_all`); nothing explicit keeps the rule above.
+   */
+  capability?: string,
+  targetProject?: string | null,
 ): boolean {
   const grant = request.principal?.grant;
   if (grant?.kind === 'owner') return true;
+  if (capability && explicitPermission(request, capability, targetProject) === true) return true;
   if (!controllerUnderAllowAll(request)) return false;
   if (grant && !audited.has(request)) {
     audited.add(request);

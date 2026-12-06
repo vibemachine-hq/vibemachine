@@ -29,7 +29,8 @@ export function registerRepoRoutes(
     update: boolean,
   ) => {
     const restricted = body.mirrors !== undefined || Boolean(body.credential) || (update && body.remote !== undefined);
-    if (!restricted || ownerOrAllowAll(request, update ? 'repo updated' : 'repo added')) return;
+    // `repos.edit` explicitly allowed opens them too, its deny closes them (VM-917).
+    if (!restricted || ownerOrAllowAll(request, update ? 'repo updated' : 'repo added', 'repos.edit')) return;
     if (body.mirrors !== undefined) throw new HttpError(403, 'forbidden', 'only the owner changes mirror remotes');
     if (body.credential)
       throw new HttpError(403, 'forbidden', 'only the owner binds a vault secret as repo credential');

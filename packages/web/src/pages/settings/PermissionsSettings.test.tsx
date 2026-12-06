@@ -58,6 +58,8 @@ describe('PermissionsSettings (task VM-901)', () => {
     expect(html).toContain('1 changed');
     expect(html).toContain('inherit (deny)');
     expect(html).not.toContain('set globally');
+    // Capabilities no API check decides say why (VM-917).
+    expect(html).toContain('not checked by the API: no API returns a secret value');
   });
 
   it('project: marks cells set in the project and set globally; inherit shows the global value', () => {

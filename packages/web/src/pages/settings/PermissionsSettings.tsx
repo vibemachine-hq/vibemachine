@@ -462,6 +462,12 @@ function CapLabel({ cap }: { cap: (typeof CAPABILITIES)[number] }) {
         <span className="min-w-0 break-words">{cap.label}</span>
       </span>
       <span className="font-mono text-[11px] break-all text-tx3">{cap.id}</span>
+      {cap.unenforced ? (
+        // No API check decides it (VM-917): say why instead of implying enforcement.
+        <span className="text-[11px] text-tx3" title={cap.unenforced}>
+          {`not checked by the API: ${cap.unenforced}`}
+        </span>
+      ) : null}
     </span>
   );
 }
