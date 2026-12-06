@@ -12991,6 +12991,12 @@ test('settings: research runs — provider, model and effort rows; research in t
   await modes.getByRole('radio', { name: 'research' }).click();
   await expect(page.getByText('# Research run').first()).toBeVisible();
   await expect(page.getByText('research runs only')).toBeVisible();
+  // The generated permissions section of the mode's role after the harness blocks (VM-922).
+  const perms = page.getByLabel('Block permissions (generated)');
+  await expect(perms).toContainText('## Your permissions (Research runs)');
+  await expect(perms.getByRole('link', { name: 'Permissions' })).toHaveAttribute('href', '/settings/permissions');
+  await perms.scrollIntoViewIfNeeded();
+  await perms.screenshot({ path: join(SHOTS, info.project.name, 'prompts-research-permissions.png') });
   await check(page, w, info, 'prompts-research');
   // Per-mode lists (one shared list of session modes): research has its MCP and skills column in a project.
   await page.goto(`${base()}/projects/shop/settings?section=mcp`);
