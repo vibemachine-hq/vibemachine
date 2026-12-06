@@ -103,10 +103,14 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     create_bulk: ctl('File many tasks in one call'),
     // Every role since VM-879: notes are append-only, signed and audited and destroy nothing (SPEC §12.1).
     note: all('Append a note to any task of the project'),
-    edit: all('Edit title, description, acceptance, type and labels of tasks of the project'),
-    priority: all('Set the priority of tasks'),
-    depends_on: all('Change task dependencies'),
-    handoff: all('Write task handoffs'),
+    // Runs: related tasks only (held or filed, their parent, subtasks and asking task), priority only on tasks they
+    // filed, handoffs of others appended to (VM-886, SPEC §12.1; the scope is the service's, an explicit allow widens
+    // it to the project).
+    edit: all('Edit title, description, acceptance, type and labels (runs: related tasks)'),
+    priority: all('Set the priority of tasks (runs: tasks they filed)'),
+    depends_on: all('Change task dependencies (runs: related tasks)'),
+    handoff: all("Write task handoffs (runs: replace their own, append to another's)"),
+    revert_own: all('Undo its own last write on a task'),
     start: all('Start a ready task', { roles: { test: D, parallel_test: D } }),
     release: ctl('Put an in-progress task back to ready', {
       unenforced: 'in progress → ready is a status change, decided by tasks.set_status',

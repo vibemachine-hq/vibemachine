@@ -1480,6 +1480,16 @@ export const routes = defineRoutes({
     body: TextBody,
     response: Task,
   },
+  revertTask: {
+    method: 'POST',
+    path: '/tasks/:id/revert',
+    summary:
+      "Undo the caller's own last write on a task (restores the version before it; refused when someone wrote since; task VM-886)",
+    tags: ['tasks'],
+    scopes: [O, R, C],
+    params: TaskParams,
+    response: HistoryEntry,
+  },
   addTaskNote: {
     method: 'POST',
     path: '/tasks/:id/notes',

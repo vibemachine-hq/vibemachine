@@ -663,6 +663,17 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   started yet loses it from its `task_ids`. Runs keep the action rules above. Deleting a task stays unconfirmed
   (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
+- **Run edits are scoped** (task VM-886, §12.1): a run changes title, description, acceptance, type, labels and
+  `depends_on` only on related tasks (it holds or filed them, or they are their parent, a subtask or the asking task
+  `for_task_id`) and the priority only on tasks it filed; others answer 403 with the hint `vibem task note <KEY>`. A
+  layer's explicit `allow` of `tasks.edit` / `tasks.depends_on` / `tasks.priority` widens a role back to the project.
+  A run's handoff write replaces an empty handoff or one the same run wrote (its author is the actor of the newest
+  history version that changed it); a handoff anyone else wrote keeps its text and gets a section
+  `--- handoff by run:<id> (<mode> run, <time>) ---` appended, and the run's later writes replace only that section.
+  Owner and controllers replace as before. `POST /tasks/:id/revert` (`vibem task revert <KEY>`, `tasks.revert_own`)
+  restores the version before the caller's own last write as a new version (fields as a history revert; status only
+  through a legal action); 409 when the caller never wrote the task (`reason: none`), when someone else wrote since
+  (`changed_since`: theirs is a controller's history revert) or when its last write created the task (`created`).
 - **Task notes** (task VM-879, VM-803 §12.1 `tasks.note`): anyone who may read a task (every run type of its project,
   controllers, the owner) appends a note — evidence, a finding, a remark — with `POST /tasks/:id/notes {text}`
   (`vibem task note <KEY> "<text>"`, `-` for stdin or `@file`; MCP `add_task_note`). A note is signed with the actor,
@@ -2763,11 +2774,11 @@ target b (the task that changes it in the reason). Columns: D dev · T test (a p
 |---|---|---|---|---|---|---|---|---|---|
 | `tasks.read` | proj | proj | proj | proj | proj | proj | proj | all | — |
 | `tasks.note` (append a note to any task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-879 (done): notes are append-only, signed and audited and destroy nothing; six Run requests were notes or evidence (§4.3 "Task notes"). |
-| `tasks.edit` (title, description, acceptance, type, labels) | proj → related | proj → related | proj → related | proj → related | proj → related | proj → related | ✓ | ✓ | VM-886: today a run can rewrite any task; a run edits what it works on and writes a note elsewhere. Owner-filed tasks keep their wording. |
-| `tasks.priority` | proj → filed by it | same | same | same | same | same | ✓ | ✓ | VM-880/VM-886: the finder triages its own find; reprioritising others' work is planning. |
-| `tasks.depends_on` | proj → related | same | same | same | same | same | ✓ | ✓ | VM-886: a run may make its own task wait, not change someone else's plan. |
-| `tasks.handoff` (replace) | proj → own, appends to another run's | same | same | same | same | same | ✓ | ✓ | VM-886: a test run overwrote a dev handoff (Run request #45). |
-| `tasks.revert_own` (new: undo its own last write on a task) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ (any) | ✓ (any) | VM-886: the run could have undone its own mistake. |
+| `tasks.edit` (title, description, acceptance, type, labels) | related | related | related | related | related | related | ✓ | ✓ | VM-886 (done): a run edits what it works on and writes a note elsewhere (others: 403 with the `vibem task note` hint). Owner-filed tasks keep their wording. |
+| `tasks.priority` | filed by it | same | same | same | same | same | ✓ | ✓ | VM-880/VM-886 (done): the finder triages its own find; reprioritising others' work is planning. |
+| `tasks.depends_on` | related | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a run may make its own task wait, not change someone else's plan. |
+| `tasks.handoff` (replace) | own (or empty); appends a signed section to anyone else's | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a test run overwrote a dev handoff (Run request #45). |
+| `tasks.revert_own` (undo its own last write on a task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (any) | ✓ (any) | VM-886 (done): the run could have undone its own mistake (`vibem task revert`). |
 | `tasks.start` | proj → its mode's tasks | ✗ | proj → merge tasks | proj → its types | proj → its types | proj | ✓ | ✓ | VM-885: a merge, research or design run must not claim dev work. |
 | `tasks.review` (review / block own) | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (a task the dev run filed counts as its own for the review gate, VM-881) |
 | `tasks.verify` (verify / done / reject) | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |

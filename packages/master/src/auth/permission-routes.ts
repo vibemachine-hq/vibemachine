@@ -24,6 +24,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   unreadyTask: 'tasks.set_status',
   deleteTask: 'tasks.delete',
   revertHistory: 'tasks.history_revert',
+  revertTask: 'tasks.revert_own',
   // Memory
   listMemory: 'memory.read',
   getProjectState: 'memory.read',

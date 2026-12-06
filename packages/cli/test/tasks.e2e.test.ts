@@ -372,6 +372,32 @@ describe('vibem task note (VM-879)', () => {
   });
 });
 
+describe('vibem task revert and scoped run edits (VM-886)', () => {
+  it("a run undoes its own last write; others' writes are refused; unrelated tasks point at task note", async () => {
+    const p = await project('Revert Proj');
+    const env = { VIBEM_PROJECT: 'revert-proj' };
+    const k = keyOf((await vibem(['task', 'add', 'Fix the lexer', '--mode', 'dev'], { env })).out);
+    const other = keyOf((await vibem(['task', 'add', 'Owner wording', '--mode', 'dev'], { env })).out);
+    const dev = { ...env, VIBEM_TOKEN: runToken(p) };
+    expect((await vibem(['task', 'start', k], { env: dev })).code).toBe(0);
+    expect((await vibem(['task', 'set', k, '--acc', 'wrong acceptance'], { env: dev })).code).toBe(0);
+    const undo = await vibem(['task', 'revert', k], { env: dev });
+    expect(undo.code, undo.err.join('\n')).toBe(0);
+    expect(undo.out[0]).toMatch(new RegExp(`^reverted your last write on ${k} → now v\\d+$`));
+    expect(m.db.repos.tasks.getByKey(k)?.acceptance).toEqual([]);
+
+    expect((await vibem(['task', 'set', k, '--acc', 'again'], { env: dev })).code).toBe(0);
+    expect((await vibem(['task', 'set', k, '--acc', 'owner says'], { env })).code).toBe(0);
+    const refused = await vibem(['task', 'revert', k], { env: dev });
+    expect(refused.code).toBe(1);
+    expect(refused.err.join('\n')).toMatch(/changed by owner after your last write/);
+
+    const scoped = await vibem(['task', 'set', other, '--acc', 'mine now'], { env: dev });
+    expect(scoped.code).toBe(1);
+    expect(scoped.err.join('\n')).toContain(`vibem task note ${other}`);
+  });
+});
+
 describe('design review (VM-218)', () => {
   it('a design run sends its design to review; changes reopen it with the feedback, approve unblocks the page', async () => {
     const p = await project('Design Review Proj');

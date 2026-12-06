@@ -717,7 +717,10 @@ export const taskCommands: Command[] = [
       ]);
     },
   },
-  textCommand('handoff', 'replace the latest handoff note of a task (text, - for stdin or @file)'),
+  textCommand(
+    'handoff',
+    "write the handoff note of a task (text, - for stdin or @file); a run replaces its own handoff and appends a signed section to another's",
+  ),
   {
     path: ['task', 'note'],
     summary:
@@ -734,6 +737,19 @@ export const taskCommands: Command[] = [
       const key = ctx.arg('key') as string;
       const note = await ctx.call('addTaskNote', { params: { id: key }, body: { text } });
       ctx.print(note, () => [`note added to ${key.toUpperCase()}  ${note.created_at.slice(0, 16).replace('T', ' ')}`]);
+    },
+  },
+  {
+    path: ['task', 'revert'],
+    summary:
+      'undo your own last write on a task (restores the version before it as a new version); refused when someone ' +
+      "else wrote since — their changes are the project controller's to revert",
+    args: [{ name: 'key', required: true }],
+    write: true,
+    async run(ctx) {
+      const key = ctx.arg('key') as string;
+      const h = await ctx.call('revertTask', { params: { id: key } });
+      ctx.print(h, () => [`reverted your last write on ${key.toUpperCase()} → now v${h.version}`]);
     },
   },
   {

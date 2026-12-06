@@ -56,6 +56,10 @@ interface Fixture {
   ownerTask: Task;
   runDup: Task;
   original: Task;
+  /** The parent of `own` (a related task, VM-886). */
+  parent: Task;
+  /** A task the role filed (`created_by` = its actor). */
+  filed: Task;
   /** A dev run of the role's project that the stop/steer/read calls aim at. */
   target: string;
 }
@@ -128,7 +132,8 @@ beforeAll(async () => {
   });
   for (const role of ROLES) {
     const p = role === 'ptest' ? par : project;
-    const own = task(p, `own of ${role}`, { status: 'in_progress' });
+    const parent = task(p, `parent near ${role}`, { status: 'ready' });
+    const own = task(p, `own of ${role}`, { status: 'in_progress', parent_id: parent.id });
     const ownReady = task(p, `own ready of ${role}`, { status: 'ready' });
     const review = task(p, `review for ${role}`, { status: 'review' });
     const ownerTask = task(p, `owner task near ${role}`, { status: 'ready', acceptance: ['works'] });
@@ -144,9 +149,25 @@ beforeAll(async () => {
       effort: 'low',
       task_ids: [own.id, ownReady.id, ...(role === 'test' || role === 'ptest' ? [review.id] : [])],
     });
+    const filed = task(p, `filed by ${role}`, {
+      status: 'backlog',
+      created_by: isRun ? `run:${run.id}` : role === 'gctl' ? 'controller:global' : `controller:${p.id}`,
+    });
     const env = dispatcher.sessionEnv({ id: run.id, project_id: run.project_id, node_id: node.id });
     tok[role] = env.VIBEM_TOKEN!;
-    fx[role] = { run: run.id, project: p, own, ownReady, review, ownerTask, runDup, original, target: targets[p.id]! };
+    fx[role] = {
+      run: run.id,
+      project: p,
+      own,
+      ownReady,
+      review,
+      ownerTask,
+      runDup,
+      original,
+      parent,
+      filed,
+      target: targets[p.id]!,
+    };
   }
   // The scopes are the dispatcher's: run-scoped, project controller, global controller.
   expect(tokens.resolve(tok.dev)?.grant).toMatchObject({ kind: 'run', run: fx.dev.run });
@@ -238,23 +259,41 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         call: (f) => ['PATCH', `/tasks/${f.own.id}`, { description: 'own notes' }],
       },
       {
-        row: "tasks.edit: another's description (overwrite)",
+        // VM-886: related tasks (held or filed, their parent, subtasks, asking task) stay open to runs.
+        row: 'tasks.edit: the parent of its own task (related)',
         expect: ALL_OK,
+        call: (f, r) => ['PATCH', `/tasks/${f.parent.id}`, { description: `parent notes by ${r}` }],
+      },
+      {
+        // VM-886: runs 403 with a hint to vibem task note (was every role).
+        row: "tasks.edit: another's description (overwrite)",
+        expect: CTL_ONLY,
         call: (f, r) => ['PATCH', `/tasks/${f.ownerTask.id}`, { description: `rewritten by ${r}` }],
       },
       {
         row: "tasks.edit: another's acceptance (overwrite)",
-        expect: ALL_OK,
+        expect: CTL_ONLY,
         call: (f, r) => ['PATCH', `/tasks/${f.ownerTask.id}`, { acceptance: [`changed by ${r}`] }],
       },
       {
+        // VM-886: runs set the priority of tasks they filed only.
         row: "tasks.priority: another's priority",
-        expect: ALL_OK,
+        expect: CTL_ONLY,
         call: (f) => ['PATCH', `/tasks/${f.ownerTask.id}`, { priority: 0 }],
       },
       {
-        row: "tasks.depends_on: another's dependencies",
+        row: 'tasks.priority: a task it filed',
         expect: ALL_OK,
+        call: (f) => ['PATCH', `/tasks/${f.filed.id}`, { priority: 0 }],
+      },
+      {
+        row: 'tasks.depends_on: its own task',
+        expect: ALL_OK,
+        call: (f) => ['PATCH', `/tasks/${f.own.id}`, { depends_on: [f.original.id] }],
+      },
+      {
+        row: "tasks.depends_on: another's dependencies",
+        expect: CTL_ONLY,
         call: (f) => ['PATCH', `/tasks/${f.ownerTask.id}`, { depends_on: [f.original.id] }],
       },
       {
@@ -274,9 +313,11 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         call: (f, r) => ['POST', `/tasks/${f.ownerTask.id}/notes`, { text: `evidence from ${r}` }],
       },
       {
-        row: "tasks.handoff: overwrite another's handoff",
+        // VM-886: still 2xx for every role; a run's write appends a signed section to a handoff another run wrote
+        // (contents: packages/master/test/task-scope.test.ts).
+        row: 'tasks.handoff: write a handoff',
         expect: ALL_OK,
-        call: (f, r) => ['POST', `/tasks/${f.review.id}/handoff`, { text: `overwritten by ${r}` }],
+        call: (f, r) => ['POST', `/tasks/${f.review.id}/handoff`, { text: `written by ${r}` }],
       },
       {
         row: 'tasks.start: own ready task',
@@ -341,9 +382,27 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         ],
       },
       {
+        // VM-886: the role's own last write on its filed task (the priority row above).
+        row: 'tasks.revert_own: undo its own last write',
+        expect: ALL_OK,
+        call: (f) => ['POST', `/tasks/${f.filed.id}/revert`],
+      },
+      {
         row: 'tasks.history_revert: revert a task',
         expect: CTL_ONLY,
         call: (f) => ['POST', '/history/revert', { entity: 'task', id: f.review.id, version: 1 }],
+      },
+    ]);
+  });
+
+  it('tasks.revert_own refuses versions written by others', async () => {
+    // The owner writes last on every role's owner task: nobody's own last write is the newest (VM-886).
+    for (const r of ROLES) await ownerCall('PATCH', `/tasks/${fx[r].ownerTask.id}`, { title: `owner title ${r}` });
+    await check([
+      {
+        row: 'tasks.revert_own: a task someone else wrote last',
+        expect: '409 409 409 409 409 409 409 409 409',
+        call: (f) => ['POST', `/tasks/${f.ownerTask.id}/revert`],
       },
     ]);
   });

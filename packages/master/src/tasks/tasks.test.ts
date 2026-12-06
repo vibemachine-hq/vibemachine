@@ -44,8 +44,15 @@ const add = async (payload: object, bearer = owner, slug = 'sync-music') => {
 };
 const act = (key: string, action: string, bearer = owner, note?: string) =>
   call<Task & { error?: { code: string } }>('POST', `/tasks/${key}/${action}`, note ? { note } : {}, bearer);
-function runToken(mode: 'dev' | 'test' | 'merge', projectId = project.id) {
-  const run = mdb.repos.runs.create({ project_id: projectId, mode, provider: 'claude', model: 'm', effort: 'low' });
+function runToken(mode: 'dev' | 'test' | 'merge', projectId = project.id, taskIds: string[] = []) {
+  const run = mdb.repos.runs.create({
+    project_id: projectId,
+    mode,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    task_ids: taskIds,
+  });
   return tokens.create({ scope: `run:${run.id}` }).secret;
 }
 const events = () => mdb.repos.events.list({ order: 'asc' }) as ActivityEvent[];
@@ -568,8 +575,8 @@ describe('owner and controllers edit tasks freely (task VM-344)', () => {
     });
     const history = await call<{ items: { event_seq: number | null }[] }>('GET', `/history?entity=task&id=${t.id}`);
     expect(events().find((e) => e.seq === history.body.items[0]!.event_seq)?.summary).toBe(ev.summary);
-    // A run may give a note on its own field edit too; status stays closed to it.
-    const dev = runToken('dev');
+    // A run may give a note on its own field edit too (on a task it holds, VM-886); status stays closed to it.
+    const dev = runToken('dev', project.id, [t.id]);
     const byRun = await call<Task>('PATCH', `/tasks/${t.key}`, { title: 'Renamed', reason: 'clearer title' }, dev);
     expect(byRun.status, JSON.stringify(byRun.body)).toBe(200);
     expect(events().at(-1)?.summary).toBe(`${t.key} updated (title): clearer title`);

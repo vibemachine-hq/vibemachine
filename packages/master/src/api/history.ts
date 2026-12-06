@@ -35,6 +35,10 @@ export function registerHistoryRoutes(
       ifMatch,
     ),
   );
+  // A caller's own last write on a task (task VM-886): runs too, limited to versions they wrote.
+  registerRoute(api, routes.revertTask, deps, ({ params, principal }) =>
+    history.revertOwn(params.id, grantOf(principal), tasks.actorFor(grantOf(principal), actorOf(principal))),
+  );
   registerRoute(api, routes.undoHistory, deps, ({ body, principal }) =>
     history.undo(body, grantOf(principal), tasks.actorFor(grantOf(principal), actorOf(principal))),
   );
