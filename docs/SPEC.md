@@ -3731,7 +3731,9 @@ System-level packages (what one would `apt install`) are installed **without roo
   (config `packages.agent_policy`): `catalog` (packages from the tool catalog install automatically, others need
   approval — default), `ask` (everything needs approval), `allow`.
   Approvals are inbox items with package name, version, size, and the requesting task.
-- **Visibility and control** — **Packages UI** (global Settings → Packages, Project → Settings → Packages, node page):
+- **Visibility and control** — **Packages UI**, since VM-875 part of the one **Tools** section (§17.32.1: Settings →
+  Tools with Tools / Projects / Advanced (Nix), Project → Settings → Tools, the node page's Tools tab; the old Packages
+  links redirect there):
   search nixpkgs (name, description, version), installed packages per scope with version, size, who installed it and
   why (task/run), which nodes have it (status per node), install / remove / upgrade / pin, pending approvals, nixpkgs
   revision + "update" with diff preview, store disk usage + "collect garbage" (job). CLI `vibem pkg
