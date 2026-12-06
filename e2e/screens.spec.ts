@@ -622,6 +622,116 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer (VM-937)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (
+    await api<{ items: (Item & { mode: string; session_ref?: string | null })[] }>(
+      page,
+      `/runs?project=${shop.id}&limit=50`,
+    )
+  ).items;
+  const live = runs.find((r) => r.status === 'running' && r.mode === 'dev' && r.session_ref)!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
+  // A long run: 90 messages, one with an unbreakable path, and a long image reference in the header.
+  const at = (i: number) => new Date(Date.now() - (90 - i) * 20_000).toISOString();
+  const entries = Array.from({ length: 90 }, (_, i) => ({
+    seq: i + 1,
+    at: at(i),
+    events: [
+      {
+        kind: 'text',
+        text:
+          i === 40
+            ? `cd /var/lib/vibemachine/node/workspaces/vibe-machine/sessions/${'X'.repeat(80)}/ws && timeout 600 pnpm vitest`
+            : `Step ${i + 1}: must run vitest from the repo root (root config); then commit and go on with the next part.`,
+      },
+    ],
+  }));
+  await page.route(`**/api/v1/runs/${live.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    await r.fulfill({
+      json: {
+        run_id: live.id,
+        format: 'normalized',
+        items: entries.filter((e) => e.seq > after),
+        last_seq: entries.length,
+        next_after_seq: null,
+      },
+    });
+  });
+  await page.route(`**/api/v1/runs/${live.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const run = (await res.json()) as { stamps: Record<string, unknown>; image_digest: string | null };
+    run.stamps = {
+      ...run.stamps,
+      image: `vibemachine-run:prod-4250c6c459f1@10.0.1.140:3200/${'vibemachine/'.repeat(4)}run`,
+    };
+    run.image_digest = `sha256:${'4250c6c459f1'.repeat(5)}`;
+    await r.fulfill({ response: res, json: run });
+  });
+  const widths = info.project.name === 'phone' ? [390] : [1280, 1440, 2000];
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+    await settle(page);
+    const main = page.locator('#main');
+    const box = page.getByTestId('transcript-box');
+    const composer = page.getByTestId('composer-box');
+    await expect(page.getByText('Step 90: must run vitest')).toBeVisible();
+    // 1. No horizontal overflow; the header's actions and the right column end inside the main area.
+    const overflow = await page.evaluate(() => {
+      const els = [document.documentElement, document.getElementById('main')!];
+      return els.some((e) => e.scrollWidth > e.clientWidth + 1);
+    });
+    expect(overflow, `run page ${width}: horizontal scrolling`).toBe(false);
+    const right = await main.evaluate((m) => m.getBoundingClientRect().left + m.clientWidth);
+    const header = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
+    for (const name of ['Terminal', 'Take over', 'Stop']) {
+      const b = await header.getByRole(name === 'Terminal' ? 'link' : 'button', { name, exact: true }).boundingBox();
+      expect(b && b.x >= 0 && b.x + b.width <= right + 0.5, `${name} fully visible at ${width}`).toBe(true);
+    }
+    if (width >= 1024) {
+      const side = await page.getByRole('complementary', { name: 'Run context' }).boundingBox();
+      expect(side && side.x + side.width <= right + 0.5, `right column fully visible at ${width}`).toBe(true);
+    }
+    // 2. The box ends above the composer, the composer ends inside the main area, and the page does not scroll: no
+    // transcript row can show below the composer. Phones keep the 60vh box under a pinned composer: checked at the
+    // page's end, where the box has scrolled up above it.
+    if (width < 768) await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    const [b, c, m] = await Promise.all([
+      box.boundingBox(),
+      composer.boundingBox(),
+      main.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { bottom: r.top + el.clientHeight, scroll: el.scrollHeight - el.clientHeight };
+      }),
+    ]);
+    expect(b!.y + b!.height, `box above the composer at ${width}`).toBeLessThanOrEqual(c!.y + 0.5);
+    expect(c!.y + c!.height, `composer in view at ${width}`).toBeLessThanOrEqual(m.bottom + 0.5);
+    if (width >= 1024) expect(m.scroll, `the run page fits at ${width}`).toBeLessThan(2);
+    // The newest message sits inside the box, above the composer.
+    const newest = await page.getByText('Step 90: must run vitest').boundingBox();
+    expect(newest!.y + newest!.height).toBeLessThanOrEqual(b!.y + b!.height + 0.5);
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}.png`) });
+    // Scrolled into the middle: rows that pass the box's top fade out under a solid edge below the filter chips.
+    await box.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+    const fade = await box.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+    expect(fade).toContain('linear-gradient');
+    const chips = await page.getByRole('button', { name: /^All/ }).first().boundingBox();
+    expect(chips!.y + chips!.height, 'filter chips above the box').toBeLessThanOrEqual(b!.y);
+    // The page scrolled to its end (phones): the composer is still the last thing in view.
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(composer).toBeInViewport();
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}-scrolled.png`) });
+  }
+  expect(w.problems, 'run page layout: errors').toEqual([]);
+});
+
 test('run live: a failed monitor request keeps the cards under a framed notice with Retry (VM-617)', async ({
   page,
 }, info) => {

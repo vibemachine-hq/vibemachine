@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { buildBlocks, groupSummary, groupTools, withDays, type Block } from './model.js';
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { DayDivider } from '../ui/DayDivider.js';
-import { imageSrc, TranscriptView, usageParts } from './Transcript.js';
+import { FIT_MIN_PX, fitHeight, imageSrc, TranscriptView, usageParts } from './Transcript.js';
 import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
 const render = (blocks: Block[], opts: { live?: boolean; expanded?: string[] } = {}) =>
@@ -307,5 +307,17 @@ describe('message times and day separators (task VM-72)', () => {
     expect(label(at(22, 12))).toContain('>22 November<');
     expect(label(new Date(2025, 11, 25).toISOString())).toContain('>25 December 2025<');
     expect(label(at(30, 1))).toContain('role="separator"');
+  });
+});
+
+describe('fitHeight (VM-937)', () => {
+  it('ends the box above what follows it and the scroller padding', () => {
+    expect(fitHeight({ viewport: 900, top: 400, below: 140, padBottom: 20 })).toBe(340);
+  });
+  it('never goes below the minimum (the page scrolls instead)', () => {
+    expect(fitHeight({ viewport: 600, top: 450, below: 140, padBottom: 20 })).toBe(FIT_MIN_PX);
+  });
+  it('rounds down so the composer never overlaps by a fraction', () => {
+    expect(fitHeight({ viewport: 800.5, top: 300.2, below: 100.1, padBottom: 0 })).toBe(400);
   });
 });
