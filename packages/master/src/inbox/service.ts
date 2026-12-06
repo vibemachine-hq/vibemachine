@@ -27,6 +27,7 @@ import {
   type InboxItem,
   type InboxListQuery,
   type InboxSecret,
+  type InboxSuggestRequest,
   type InboxSecretEntry,
   type InboxType,
   type JsonObject,
@@ -759,6 +760,8 @@ export class InboxService {
       this.repos.inbox.update(item.id, {
         status: auto ? 'expired' : 'answered',
         answer,
+        // An answer settles a controller's suggestion too (task VM-932).
+        ...(item.suggestion ? { suggestion: null } : {}),
         ...(reason ? { thread: [...item.thread, { by: who.actor, text: reason, at: answer.at }] } : {}),
       }) ?? item;
     this.publish(
@@ -1130,6 +1133,69 @@ export class InboxService {
   }
 
   /**
+   * A message from the inbox's discuss panel (task VM-932): recorded like `message`; from the owner, on an item that is
+   * being discussed (its thread holds the discussion request), it also goes to the controller, which replies with
+   * `vibem inbox say`. A message the controller could not get is noted in the thread; the owner's text stays.
+   */
+  async say(item: InboxItem, text: string, actor: string): Promise<InboxItem> {
+    const updated = this.message(item, text, actor);
+    if (actor !== 'owner' || !this.opts.discussWith || !isDiscussed(item)) return updated;
+    try {
+      await this.opts.discussWith(updated, sayMessage(updated, text), actor);
+      return this.repos.inbox.get(item.id) ?? updated;
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return this.message(
+        this.repos.inbox.get(item.id) ?? updated,
+        `Not delivered to the controller: ${why.slice(0, 300)}`,
+        'system',
+      );
+    }
+  }
+
+  /**
+   * A controller's proposed answer (task VM-932): an option of the item and/or a note, shown on the card with Apply
+   * (the owner answers with it) and Ignore. Replaces an earlier suggestion; noted in the thread.
+   */
+  suggest(item: InboxItem, input: InboxSuggestRequest, actor: string): InboxItem {
+    if (item.status !== 'open') {
+      throw new HttpError(409, 'invalid_transition', `cannot suggest an answer for an item that is ${item.status}`, {
+        from: item.status,
+      });
+    }
+    if (input.option !== undefined && !item.options.some((o) => o.key === input.option)) {
+      throw new HttpError(400, 'validation_failed', `unknown option ${input.option.slice(0, 64)}`, {
+        options: item.options.map((o) => o.key),
+      });
+    }
+    const at = this.iso();
+    const suggestion = { option: input.option ?? null, text: input.text?.trim() || null, by: actor, at };
+    return this.atomic(() => {
+      const msg = { by: actor, text: `Suggested answer: ${answerSummary(item, suggestion)}`, at };
+      const updated = this.repos.inbox.update(item.id, { suggestion, thread: [...item.thread, msg] }) ?? item;
+      this.publish('inbox.message', updated, actor, messageSummary(item.title, msg.text), {
+        id: item.id,
+        message: msg,
+      });
+      return updated;
+    });
+  }
+
+  /** Ignore (task VM-932): clears the suggestion, noted in the thread. */
+  dismissSuggestion(item: InboxItem, actor: string): InboxItem {
+    if (!item.suggestion) return item;
+    return this.atomic(() => {
+      const msg = { by: actor, text: 'Suggested answer ignored.', at: this.iso() };
+      const updated = this.repos.inbox.update(item.id, { suggestion: null, thread: [...item.thread, msg] }) ?? item;
+      this.publish('inbox.message', updated, actor, messageSummary(item.title, msg.text), {
+        id: item.id,
+        message: msg,
+      });
+      return updated;
+    });
+  }
+
+  /**
    * "Discuss" (task 79): records the request in the thread, announces `inbox.discuss` and — when the owner asks and a
    * controller is wired — sends the item to the project controller (global items: the global controller), which
    * answers it only on the owner's instruction. Returns the controller session's run id when one got the item.
@@ -1348,6 +1414,22 @@ export function answerSummary(item: Pick<InboxItem, 'options'>, answer: InboxAns
   return [label, answer.text].filter(Boolean).join(': ');
 }
 
+/** Whether the owner asked a controller to discuss the item (its thread holds the request, task 79). */
+export function isDiscussed(item: Pick<InboxItem, 'thread'>): boolean {
+  return item.thread.some((m) => m.text.startsWith('Discussion requested with'));
+}
+
+/** What the controller gets when the owner writes in the discuss panel (task VM-932). */
+export function sayMessage(item: Pick<InboxItem, 'id' | 'title'>, text: string): string {
+  return [
+    `The owner wrote on inbox item ${item.id} "${item.title}" (you are discussing it):`,
+    text,
+    '',
+    `Reply in its thread with \`vibem inbox say ${item.id} "…"\` — the owner reads the thread in the inbox. Propose an ` +
+      `answer with \`vibem inbox suggest ${item.id} <option> -m "note"\`; answer it only when the owner tells you to.`,
+  ].join('\n');
+}
+
 /** The message a controller gets when the owner discusses an inbox item (task 79). */
 export function discussMessage(item: InboxItem): string {
   const lines = [
@@ -1377,9 +1459,10 @@ export function discussMessage(item: InboxItem): string {
   }
   lines.push(
     '',
-    `Help the owner decide: explain the trade-offs from the project's rules, decisions and memory. Answer the item ` +
-      `only when the owner tells you to (\`vibem inbox answer ${item.id} <option>\`, or \`vibem inbox say ${item.id} "…"\` ` +
-      `to add to its thread).`,
+    `Help the owner decide: explain the trade-offs from the project's rules, decisions and memory. The owner reads ` +
+      `this in the inbox's discuss panel: reply in the item's thread with \`vibem inbox say ${item.id} "…"\`, and ` +
+      `propose an answer with \`vibem inbox suggest ${item.id} <option> -m "note"\` (the owner applies it with one ` +
+      `click). Answer the item yourself only when the owner tells you to (\`vibem inbox answer ${item.id} <option>\`).`,
   );
   return lines.join('\n');
 }

@@ -52,6 +52,7 @@ import type {
   DeviceProtect,
   InboxAnswer,
   InboxMessage,
+  InboxSuggestion,
   InboxSecretEntry,
   InboxOption,
   InboxStatus,
@@ -534,6 +535,8 @@ export const inboxItems = sqliteTable(
      */
     stale_reason: text('stale_reason'),
     stale_at: text('stale_at'),
+    /** A controller's proposed answer (task VM-932); null = none. Cleared by Ignore and by any answer. */
+    suggestion: json<InboxSuggestion>('suggestion'),
     /** The item has an owner-only value in `inbox_secrets` (task VM-437). */
     has_owner_value: bool('has_owner_value').notNull().default(false),
     status: text('status').$type<InboxStatus>().notNull().default('open'),

@@ -353,6 +353,33 @@ export const inboxCommands: Command[] = [
     },
   },
   {
+    // Task VM-932: a controller's proposed answer, shown on the card with Apply / Ignore.
+    path: ['inbox', 'suggest'],
+    summary: 'suggest an answer for the owner to apply (an option key and/or a note); --clear removes it',
+    args: [{ name: 'id', required: true }, { name: 'option' }],
+    write: true,
+    options: {
+      text: { type: 'string', short: 'm', value: '<text|-|@file>', description: 'the note to answer with' },
+      clear: { type: 'boolean', description: 'remove the suggestion' },
+    },
+    async run(ctx) {
+      const id = ctx.arg('id') as string;
+      if (ctx.flag('clear')) {
+        const item = await ctx.call('dismissInboxSuggestion', { params: { id } });
+        ctx.print(item, () => [`suggestion cleared ${inboxLine(item)}`]);
+        return;
+      }
+      const text = await textArg(ctx, ctx.str('text'));
+      const option = ctx.arg('option');
+      if (option === undefined && !text?.trim()) throw new UsageError('give an option and/or --text', ctx.command);
+      const item = await ctx.call('suggestInboxAnswer', {
+        params: { id },
+        body: { ...(option !== undefined ? { option } : {}), ...(text?.trim() ? { text } : {}) },
+      });
+      ctx.print(item, () => [`suggested ${inboxLine(item)}`]);
+    },
+  },
+  {
     path: ['inbox', 'resolve'],
     summary: 'resolve an item without answering',
     args: [{ name: 'id', required: true }],

@@ -101,6 +101,32 @@ export const InboxMessage = named(
 );
 export type InboxMessage = z.infer<typeof InboxMessage>;
 
+/**
+ * A controller's proposed answer (task VM-932): what it suggests the owner pick after discussing the item, shown on
+ * the card and in the discuss panel with Apply (the owner's answer) and Ignore (clears it).
+ */
+export const InboxSuggestion = named(
+  'InboxSuggestion',
+  z.object({
+    /** An option key of the item; null = a text-only answer. */
+    option: z.string().nullable(),
+    /** The note to answer with (or the whole answer when `option` is null). */
+    text: z.string().nullable(),
+    by: z.string(),
+    at: Timestamp,
+  }),
+);
+export type InboxSuggestion = z.infer<typeof InboxSuggestion>;
+
+/** `POST /inbox/:id/suggestion` (task VM-932): an option, a text, or both. */
+export const InboxSuggestRequest = named(
+  'InboxSuggestRequest',
+  z
+    .object({ option: z.string().min(1).max(100).optional(), text: z.string().max(4000).optional() })
+    .refine((v) => v.option !== undefined || !!v.text?.trim(), { message: 'option or text is required' }),
+);
+export type InboxSuggestRequest = z.infer<typeof InboxSuggestRequest>;
+
 /** The project of an inbox item (task VM-929). */
 export const InboxProjectRef = z.object({ id: Ulid, slug: z.string(), name: z.string() });
 export type InboxProjectRef = z.infer<typeof InboxProjectRef>;
@@ -162,6 +188,8 @@ export const InboxItem = named(
      */
     stale_reason: z.string().nullable().optional(),
     stale_at: Timestamp.nullable().optional(),
+    /** The controller's proposed answer (task VM-932); absent/null = none. Cleared by Ignore and by any answer. */
+    suggestion: InboxSuggestion.nullable().optional(),
     /**
      * Grouping context (task VM-929), filled by `GET /inbox` and `GET /inbox/:id`: the item's project (null = a global
      * item or a project that is gone) and its linked tasks in `task_ids` order (tasks that are gone are left out). The

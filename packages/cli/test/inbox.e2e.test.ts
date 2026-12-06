@@ -411,4 +411,18 @@ describe('stale items (VM-934)', () => {
     expect(cleared.out).toEqual([expect.stringMatching(new RegExp(`^resolved ${id} .*\\(${key} is cancelled\\)$`))]);
     expect((await vibem(['inbox', 'clear-stale'])).out).toEqual(['no stale items']);
   });
+  it('inbox suggest proposes an answer, --clear removes it (VM-932)', async () => {
+    const id = idOf(
+      (await vibem(['ask', 'Secret per env?', '-p', 'inbox-proj', '--opt', 'a=Per env', '--opt', 'b=Shared'])).out,
+    );
+    expect((await vibem(['inbox', 'suggest', id])).code).toBe(2);
+    const s = await vibem(['inbox', 'suggest', id, 'a', '-m', 'Like deploy.yml', '--json']);
+    expect(s.code).toBe(0);
+    expect(parse<{ suggestion: { option: string; text: string } }>(s.out).suggestion).toMatchObject({
+      option: 'a',
+      text: 'Like deploy.yml',
+    });
+    const cleared = await vibem(['inbox', 'suggest', id, '--clear', '--json']);
+    expect(parse<{ suggestion: unknown }>(cleared.out).suggestion).toBeNull();
+  });
 });

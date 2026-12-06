@@ -708,6 +708,13 @@
       "when": 1796574477676,
       "tag": "0100_account_plan",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1796583849547,
+      "tag": "0101_inbox_suggestion",
+      "breakpoints": true
     }
   ]
 }
