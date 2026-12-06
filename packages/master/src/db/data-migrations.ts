@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { restoreBackup } from '../backups/snapshot.js';
+import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from '../integrations/legacy.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -54,8 +55,20 @@ export class DataMigrationError extends Error {
   }
 }
 
-/** The data migrations of this build, in order. VM-819 adds the integrations migration here. */
-export const DATA_MIGRATIONS: readonly DataMigration[] = [];
+/** The data migrations of this build, in order. */
+export const DATA_MIGRATIONS: readonly DataMigration[] = [
+  {
+    // VM-819 (SPEC §17.44.8): git providers, the registry setting, notification channels, accounts and the built-in
+    // gitea MCP entry become integrations; the legacy settings pin the project roles. Old tables stay.
+    id: INTEGRATIONS_MIGRATION_ID,
+    title: 'Git providers, registry, notification channels, accounts and the gitea MCP entry become integrations',
+    infrastructure: true,
+    tables: ['integrations', 'integration_legacy_state', 'config', 'projects'],
+    up: (db) => {
+      syncLegacyIntegrations(db);
+    },
+  },
+];
 
 export function dataMigrationRecords(sqlite: Database.Database): DataMigrationRecord[] {
   return (
