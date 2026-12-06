@@ -2368,8 +2368,11 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   project) and a mark when it differs from the shipped default; "Changed from default" lists the diff (default →
   value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
   grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
-  no git push) replace a role's document of the layer. Phones show one role at a time. Still to come: the generated
-  rights summary in prompts (VM-902).
+  no git push) replace a role's document of the layer. Phones show one role at a time. Every run's prompt carries a
+  generated "Your permissions" section (task VM-902) right after the harness (stable part, run context section
+  `permissions`): what its role may do, must ask for (with the 409 confirmation repeat) and may not do, grouped by
+  capability group (a whole group once: `secrets (all)`), and what the owner changed from the defaults with the
+  layer. Runs read it from the permissions fixed at their start; controllers get their live permissions.
 
 ## 13. MCP and skills
 Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers

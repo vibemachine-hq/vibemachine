@@ -106,7 +106,14 @@ describe('NodeRunDispatcher', () => {
     expect(msg.prompt).toMatch(/Time limit: 120 min — this run ends at \d{4}-\d\d-\d\dT\d\d:\d\dZ/);
     expect(msg.prompt).toContain('Take no new task with less than 30 min left');
     expect(mdb.repos.events.list({ type: 'run.context' })[0]?.data).toMatchObject({ dropped: [] });
-    expect(JSON.stringify({ ...msg, context: undefined })).not.toMatch(/vbm_|token/i);
+    // No token value; the permissions summary names the capability group `tokens (…)` (VM-902).
+    expect(JSON.stringify({ ...msg, context: undefined })).not.toMatch(/vbm_|token(?!s \()/i);
+    // What the run's role may do, ask for and may not do, from its stamp (VM-902).
+    expect(msg.prompt).toContain('## Your permissions (Dev runs)');
+    expect(msg.prompt).toContain(`vibem permissions show --run ${run.id}`);
+    expect(msg.prompt).toMatch(/- May: tasks \(read, create, edit, [^\n]*git \(clone, fetch, commit, push_own\)/);
+    expect(msg.prompt).toMatch(/- May not: [^\n]*secrets \(read_value, write\); tokens \(manage\)/);
+    expect(msg.prompt.indexOf('## Your permissions')).toBeLessThan(msg.prompt.indexOf('## Run context'));
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');
     // Docker runs send no runtime (older nodes); host runs say so (task 467).
     expect(msg.runtime).toBeUndefined();
