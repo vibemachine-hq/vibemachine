@@ -575,6 +575,8 @@ describe('provisioning sessions (task 509)', () => {
     const again = await api('POST', `${path}/steps/s1`, { status: 'running' }, agent.secret);
     expect(again.status).toBe(409);
     expect(JSON.stringify(again.body)).toMatch(/step s1 is done; if it does not work after all, report it failed/);
+    // The hint names the option `provision step` has (`--note`; it has no `-m`, VM-855).
+    expect(JSON.stringify(again.body)).toContain('failed --note');
     const failed = await api('POST', `${path}/steps/s1`, { status: 'failed', note: 'EACCES on /data' }, agent.secret);
     expect(failed.status).toBe(200);
     expect((failed.body as ProvisionSession).plan!.steps[0]).toMatchObject({
