@@ -156,3 +156,63 @@ describe('review queue gate switch (VM-305)', () => {
     expect(preview.body.blocks.flatMap((b) => b.sources.map((s) => s.path))).toContain('alternation.review_gate');
   });
 });
+
+describe('tasks a dev run filed itself pass the review gate (VM-881)', () => {
+  type Err = { error: { code: string } };
+  async function fullQueueWithClaim() {
+    const a = await create('A');
+    toReview(await create('R1'));
+    toReview(await create('R2'));
+    const dev = runToken('dev');
+    mdb.repos.runs.update(dev.id, { task_ids: [a.id] });
+    mdb.repos.tasks.update(a.id, { status: 'review' });
+    return dev;
+  }
+
+  it('a filed task is started and reviewed at a full queue; an unrelated new task is still refused', async () => {
+    const dev = await fullQueueWithClaim();
+    const unrelated = await create('Unrelated');
+    const filed = (await call<Task>('POST', '/projects/gate/tasks', { title: 'Flaky test' }, dev.token)).body;
+    expect(filed.created_by).toBe(`run:${dev.id}`);
+
+    const refused = await call<Err>('POST', `/tasks/${unrelated.id}/start`, {}, dev.token);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('review_queue_full');
+
+    expect((await call('POST', `/tasks/${filed.id}/start`, {}, dev.token)).status).toBe(200);
+    expect((await call('POST', `/tasks/${filed.id}/review`, {}, dev.token)).status).toBe(200);
+    expect(mdb.repos.tasks.get(filed.id)?.status).toBe('review');
+    expect(mdb.repos.tasks.get(unrelated.id)?.status).toBe('ready');
+  });
+
+  it('a task another run filed is not the run’s own', async () => {
+    const dev = await fullQueueWithClaim();
+    const other = runToken('dev');
+    const theirs = (await call<Task>('POST', '/projects/gate/tasks', { title: 'Theirs' }, other.token)).body;
+    const refused = await call<Err>('POST', `/tasks/${theirs.id}/start`, {}, dev.token);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('review_queue_full');
+  });
+
+  it('review straight from ready: a filed task with its fix committed goes to review in one step', async () => {
+    const dev = await fullQueueWithClaim();
+    const filed = (await call<Task>('POST', '/projects/gate/tasks', { title: 'Flaky test' }, dev.token)).body;
+    const res = await call<Task>('POST', `/tasks/${filed.id}/review`, { note: 'fixed in abc123' }, dev.token);
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('review');
+    expect(mdb.repos.runs.get(dev.id)?.task_ids).toContain(filed.id);
+    // Not for tasks the run did not file: those still need start (invalid transition from ready).
+    const unrelated = await create('Unrelated');
+    expect((await call('POST', `/tasks/${unrelated.id}/review`, {}, dev.token)).status).toBe(409);
+    expect(mdb.repos.tasks.get(unrelated.id)?.status).toBe('ready');
+  });
+
+  it('vibem next may hand the run a task it filed at a full queue', async () => {
+    const dev = await fullQueueWithClaim();
+    mdb.repos.tasks.update((await create('Unrelated')).id, { status: 'backlog' });
+    const filed = (await call<Task>('POST', '/projects/gate/tasks', { title: 'Flaky test' }, dev.token)).body;
+    const next = await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token);
+    expect(next.status).toBe(200);
+    expect(next.body.task?.id).toBe(filed.id);
+  });
+});

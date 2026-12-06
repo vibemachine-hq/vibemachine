@@ -3,6 +3,8 @@
  * the scheduler's next run is a test run (SPEC §6.2), but a dev run already running would keep taking tasks and grow
  * the queue. So a dev run that already claimed a task may only finish its own tasks: `task next` and `task start` of a
  * new one answer 409 `review_queue_full`, and its prompt tells it to finish and end the run.
+ * A task the run filed itself (`created_by` `run:<id>`, VM-881) counts as its own: a flaky test it found and fixed is
+ * started and reviewed by that run instead of sitting in ready for another run to redo.
  */
 import { resolveConfig, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -45,11 +47,11 @@ export function fullReviewQueue(
 export function checkReviewGate(
   repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox'>>,
   project: Project,
-  run: Pick<Run, 'mode' | 'task_ids'> | undefined,
+  run: Pick<Run, 'id' | 'mode' | 'task_ids'> | undefined,
   taskId: string | null,
 ): void {
   if (!run || run.mode !== 'dev' || run.task_ids.length === 0) return;
-  if (taskId !== null && run.task_ids.includes(taskId)) return;
+  if (taskId !== null && isRunsOwnTask(repos, run, taskId)) return;
   const full = fullReviewQueue(repos, project);
   if (!full) return;
   throw new HttpError(
@@ -59,4 +61,14 @@ export function checkReviewGate(
       'write its handoff and end the run, so a test run verifies the queue',
     { review: full.review, threshold: full.threshold },
   );
+}
+
+/** The run claimed the task, or filed it itself (`created_by` `run:<id>`, VM-881). */
+export function isRunsOwnTask(
+  repos: Pick<Repositories, 'tasks'>,
+  run: Pick<Run, 'id' | 'task_ids'>,
+  taskId: string,
+): boolean {
+  if (run.task_ids.includes(taskId)) return true;
+  return repos.tasks.get(taskId)?.created_by === `run:${run.id}`;
 }

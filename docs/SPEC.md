@@ -1431,7 +1431,7 @@ VM-88):** once the review queue reaches `test_review_threshold`, a dev run that 
 one — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` of another task answer 409
 `review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
 end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
-dev run still works); test runs and the owner are not gated. **Switch (VM-305):** `alternation.review_gate` (default
+dev run still works); test runs and the owner are not gated. A task the run filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). **Switch (VM-305):** `alternation.review_gate` (default
 true) turns the gate off: the threshold still makes the next work run a test run, but dev runs already running (main
 stream and lanes) keep taking tasks and their prompt has no "end the run" line (the preview names the key).
 

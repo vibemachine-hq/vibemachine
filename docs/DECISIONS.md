@@ -2981,3 +2981,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `.gitleaksignore` in the repo is honoured too and this repo carries one for its 22 known fake fixtures. (7) Denied
   path defaults avoid `core.*` (it would match `core.ts`): `core`, `core.[0-9]*`, `*.pem`, `*.p12`, `*.pfx`,
   `id_rsa`, `id_ecdsa`, `id_ed25519`, `.env`.
+- **2026-12-06 — Review gate: tasks a run filed are its own (task VM-881).** The gate exempted only `run.task_ids`,
+  so a flaky test a dev run filed and fixed sat in ready (409 `review_queue_full` on start) until a controller moved it.
+  A task with `created_by` `run:<id>` now counts as that run's own for the gate only (deadline and pause checks are
+  unchanged); a task another run filed is still refused. `POST /tasks/:id/review` from `ready` is allowed for such a
+  task (start + review, two task events) because the fix is already committed; for every other task review still
+  needs `in_progress`.

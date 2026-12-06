@@ -148,6 +148,17 @@ export function registerTaskRoutes(
       }
       // Only `cancel` takes duplicate_of (task VM-243).
       const duplicateOf = (body as { duplicate_of?: string }).duplicate_of;
+      // A dev run reviews a task it filed itself straight from ready (VM-881): the fix is committed, so start and
+      // review happen in one step (the gate lets it through: the task is the run's own).
+      if (name === 'review' && grant?.kind === 'run' && task.status === 'ready') {
+        const run = deps.repos.runs.get(grant.run);
+        const project = deps.repos.projects.get(task.project_id);
+        if (run?.mode === 'dev' && task.created_by === `run:${run.id}` && project) {
+          checkReviewGate(deps.repos, project, run, task.id);
+          const started = service.act(task, 'start', who(principal));
+          return service.act(started, 'review', who(principal), note);
+        }
+      }
       return service.act(task, name, who(principal), note, duplicateOf ? { duplicateOf } : {});
     });
   action(routes.startTask, 'start');
