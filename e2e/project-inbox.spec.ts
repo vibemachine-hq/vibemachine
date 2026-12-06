@@ -72,9 +72,10 @@ test('project inbox tab: only this project, badge, answers, history, links (VM-1
   await expect(tabs.getByRole('link', { name: /^Inbox/ }).first()).toContainText('2');
   await shot(page, info, 'vm1027-project-inbox');
 
-  // The same one-click answers: A, held for Undo, then sent.
-  await card(`Card or invoice first? (${tag})`).locator('[data-answer-key="a"]').click();
-  await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: 20_000 }).toBe('a');
+  // The same one-click answers: B, held for Undo, then sent. Not the default: an answer that confirms the default
+  // resolves the item at once (Archive), and the Answered history below would not list it.
+  await card(`Card or invoice first? (${tag})`).locator('[data-answer-key="b"]').click();
+  await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: 20_000 }).toBe('b');
 
   // Resolved history of the project: the Answered status lists it, still without other projects.
   await page.getByRole('combobox', { name: 'Status' }).selectOption('answered');
