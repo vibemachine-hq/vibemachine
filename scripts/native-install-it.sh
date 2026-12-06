@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Native install in clean Debian containers (task VM-582): builds the bundle (scripts/native-bundle.sh) and
 #   1. installs it as master (machine a): files, settings, commands, units; the master started with its unit's
-#      ExecStart and EnvironmentFile (no systemd in a plain container) becomes healthy;
+#      ExecStart, Environment and EnvironmentFile (no systemd in a plain container) becomes healthy and finds the
+#      bundled gitleaks (VM-906);
 #   2. installs it as node on machine b with --user vibemachine --master/--token: the system user is created, the node
 #      joins as that user, its unit's command connects it and the master gets its heartbeats;
 #   3. upgrades machine a with a newer bundle: current moves, the previous release stays, data and settings stay;
@@ -104,12 +105,18 @@ fetch_json() {
       .then(async (r) => { const t = await r.text(); if (!r.ok) { console.error(r.status, t); process.exit(1); } console.log(t); })
       .catch((e) => { console.error(String(e)); process.exit(1); });'
 }
-# start_unit <machine> <unit> <log>: the unit's ExecStart with its EnvironmentFile as its User, in the background.
+# unit_env <unit>: shell lines that load a unit's Environment= and then its EnvironmentFile (the file wins, as in
+# systemd), for sh -c inside the machine.
+unit_env() {
+  echo "set -a; eval \"\$(sed -n 's/^Environment=//p' /etc/systemd/system/$1.service)\"; \
+    . \$(sed -n 's/^EnvironmentFile=//p' /etc/systemd/system/$1.service); set +a"
+}
+# start_unit <machine> <unit> <log>: the unit's ExecStart with its environment as its User, in the background.
 start_unit() {
   local user
   user="$(docker exec "$1" sed -n 's/^User=//p' "/etc/systemd/system/$2.service")"
-  docker exec -d -u "$user" "$1" sh -c "echo \$\$ > /tmp/$2.pid; set -a; . \$(sed -n 's/^EnvironmentFile=//p' /etc/systemd/system/$2.service); \
-    set +a; exec \$(sed -n 's/^ExecStart=//p' /etc/systemd/system/$2.service) >$3 2>&1"
+  docker exec -d -u "$user" "$1" sh -c "echo \$\$ > /tmp/$2.pid; $(unit_env "$2"); \
+    exec \$(sed -n 's/^ExecStart=//p' /etc/systemd/system/$2.service) >$3 2>&1"
 }
 # stop_unit <machine> <unit>: SIGTERM, then wait until it is gone (no procps in the slim image).
 stop_unit() {
@@ -132,6 +139,18 @@ done
 fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy"
 fetch_json "$a" http://127.0.0.1:3100/ >/dev/null 2>&1 || true
 inside "$a" "test -f /var/lib/vibemachine/master/vibemachine.db" || fail "no database in the data dir"
+# The mirror pre-push scan's gitleaks (VM-906): bundled, named by the master unit, run by the master's own code with
+# the unit's environment.
+inside "$a" "grep -qx 'Environment=VIBEM_GITLEAKS=/opt/vibemachine/current/bin/gitleaks' \
+  /etc/systemd/system/vibemachine-master.service" || fail "master unit without VIBEM_GITLEAKS (VM-906)"
+leaks="$(inside "$a" "$(unit_env vibemachine-master); cd /opt/vibemachine/current/master && \
+  /opt/vibemachine/current/node/bin/node --input-type=module -e \"
+    const m = await import('/opt/vibemachine/current/master/dist/git/mirror-scan.js');
+    console.log(await m.hostGitleaks().version() ?? 'none');\"")" || fail "gitleaks check did not run"
+case "$leaks" in "gitleaks v"[0-9]*) ;; *) fail "the master finds no bundled gitleaks (got: $leaks)" ;; esac
+inside "$a" "tr '\\0' '\\n' </proc/\$(cat /tmp/vibemachine-master.pid)/environ | grep -qx 'VIBEM_GITLEAKS=/opt/vibemachine/current/bin/gitleaks'" ||
+  fail "the running master has no VIBEM_GITLEAKS"
+echo "native-install-it: master runs the bundled $leaks" >&2
 token="$(inside "$a" "vibem-master token create --name native-it" 2>/dev/null | tail -n1)"
 join="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/tokens "$token" POST '{"scope":"join","name":"native-it"}' |
   node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).secret)')"
