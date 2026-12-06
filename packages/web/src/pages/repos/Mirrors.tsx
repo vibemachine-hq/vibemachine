@@ -17,7 +17,15 @@ import { SecretField } from '../../ui/SecretField.js';
 import { Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { useProjectConfig } from '../settings/ProjectSettings.js';
-import { mirrorForm, mirrorFormError, mirrorsBody, mirrorStatus, type MirrorForm, type MirrorStatus } from './model.js';
+import {
+  mirrorForm,
+  mirrorFormError,
+  mirrorsBody,
+  mirrorStatus,
+  pushLine,
+  type MirrorForm,
+  type MirrorStatus,
+} from './model.js';
 
 const mono = 'font-mono text-[12px]';
 
@@ -175,6 +183,7 @@ function MirrorRow({
   onEdit: () => void;
   onRemove: () => void;
 }) {
+  const line = pushLine(st);
   return (
     <li className="flex min-w-0 flex-col gap-1 py-1.5 text-[12px]" data-mirror={m.name}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -228,9 +237,11 @@ function MirrorRow({
         ) : (
           <span>not scanned yet</span>
         )}
-        <span className="font-mono">
-          {st.push ? `pushed ${st.push.sha.slice(0, 12)} · ${ago(st.push.at)}` : 'never pushed'}
-        </span>
+        {line === 'never' ? (
+          <span className="font-mono">never pushed</span>
+        ) : line ? (
+          <span className="font-mono">{`pushed ${line.sha.slice(0, 12)} · ${ago(line.at)}`}</span>
+        ) : null}
         {st.last && st.last.result !== 'pushed' ? (
           <Link
             to={`/jobs?job=${st.last.job_id}`}

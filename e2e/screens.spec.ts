@@ -3004,6 +3004,7 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
               },
               { name: 'gitlab', url: 'https://gitlab.com/example/shop.git', credential: null, auto: false },
               { name: 'codeberg', url: 'https://codeberg.org/example/shop.git', credential: null, auto: false },
+              { name: 'forgejo', url: 'https://forgejo.example.com/example/shop.git', credential: null, auto: false },
             ],
             provider_access: false,
           },
@@ -3062,6 +3063,8 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
             90,
           ),
           job('01JOBGITLAB0000000000000001', 'gitlab', 'succeeded', { repo: 'workspace', sha: 'c'.repeat(40) }, 3000),
+          // Its only push failed (VM-915): one status, no 'never pushed' beside it.
+          { ...job('01JOBFORGEJO000000000000001', 'forgejo', 'failed', null, 2), error: 'source fetch failed' },
         ],
         next_cursor: null,
       },
@@ -3083,6 +3086,10 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
   const codeberg = row('codeberg.org');
   await expect(codeberg).toContainText('not scanned yet');
   await expect(codeberg).toContainText('never pushed');
+  const forgejo = row('forgejo.example.com');
+  await expect(forgejo).toContainText('last push: failed · ');
+  await expect(forgejo).toContainText('source fetch failed');
+  await expect(forgejo).not.toContainText('never pushed');
   await check(page, w, info, 'vm869-repos-mirror-scan');
 });
 
