@@ -1649,6 +1649,7 @@ describe('interactive sessions (task 360)', () => {
     expect(payload.max_run_minutes).toBeNull();
     expect(payload.warn_before_minutes).toBeUndefined();
     expect(payload.background_hold_minutes).toBeUndefined();
+    expect(payload.leftover_grace_minutes).toBeUndefined();
     await dispatcher.start(mkRun({ mode: 'controller' } as never), { message: 'Status?' });
     expect(sent.at(-1)!.run.max_run_minutes).toBeNull();
     const dev = mkRun();
@@ -1659,6 +1660,7 @@ describe('interactive sessions (task 360)', () => {
     expect(sent.at(-1)!.run.warn_before_minutes).toBe(15);
     // The background-job hold cap (task VM-338): work runs only.
     expect(sent.at(-1)!.run.background_hold_minutes).toBe(10);
+    expect(sent.at(-1)!.run.leftover_grace_minutes).toBe(5);
     // Workshop chats auto-commit after every turn (task 439); its other runs do not.
     mdb.repos.projects.update(project.id, { kind: 'workshop' });
     // …and start with the earlier chats' summaries (task 440).

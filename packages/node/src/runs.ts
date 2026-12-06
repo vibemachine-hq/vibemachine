@@ -305,6 +305,18 @@ export interface RunExecutorOptions {
    * scheduled wake-up holds until its time plus {@link WAKE_SLACK_MS}.
    */
   backgroundHoldMs?: number;
+  /**
+   * A work session that has not exited this long after its final result closed stdin (nothing held) is stopped with
+   * the background commands it left, when the run start names no `leftover_grace_minutes` (default 5 min, VM-966).
+   */
+  leftoverGraceMs?: number;
+  /** Such a session is reported as waiting for its leftovers once it outlived its closed stdin this long (30 s). */
+  leftoverNoticeMs?: number;
+  /**
+   * The processes of a run's session now (VM-966: which background jobs still have a process, which leftovers a stop
+   * kills); null = cannot tell (no container, the host runtime). Without it jobs are taken as they were reported.
+   */
+  processes?: (runId: string) => Promise<readonly { cmd: string; background: boolean }[] | null>;
   /** A graceful stop of a waiting session waits this long for its wrap-up turn before the interrupt (default 3 min). */
   wrapUpMs?: number;
   /** Idle time of interactive sessions in ms instead of `run.interactive.idle_minutes` (tests). */
@@ -325,6 +337,11 @@ interface ActiveRun {
    * run still ends `succeeded` when the agent's last result was ok.
    */
   jobsAbandoned?: boolean;
+  /**
+   * The session did not exit after its final result (VM-966): the notice timer, the stop at `until` and the commands it
+   * left; `killed` once the node stopped it for them.
+   */
+  leftover?: { until: number; notice: NodeJS.Timeout; stop: NodeJS.Timeout; commands: string[]; killed?: boolean };
   /** Takeover (task 81): the stop keeps the session — the exit is `idle`, the session dir stays. */
   keepSession?: boolean;
   abort: AbortController;
@@ -341,6 +358,8 @@ interface ActiveRun {
    * seen; stdin is closed once every message got its result.
    */
   input?: {
+    /** The run (VM-966: leftover events go to its transcript). */
+    runId: string;
     written: number;
     results: number;
     open: boolean;
@@ -354,6 +373,8 @@ interface ActiveRun {
     jobs: Map<string, { taskId?: string; command?: string }>;
     /** Longest hold after a result while a job runs (VM-338; `background_hold_minutes`). */
     holdMs: number;
+    /** How long a finished session may outlive its closed stdin before it is stopped (VM-966). */
+    leftoverMs: number;
     /** The agent wrote its run summary (`vibem summary`): its final result ends the run, no hold (VM-338). */
     summarized?: boolean;
     /** Records why the session waits in the run's system log (VM-338). */
@@ -2288,6 +2309,7 @@ export class RunExecutor {
       }
       input.open = false;
       entry.handle?.endInput?.();
+      this.armLeftover(entry);
       return;
     }
     // A message the CLI folded into the running turn gets no result of its own: do not wait for it forever.
@@ -2323,7 +2345,128 @@ export class RunExecutor {
     if (close && input.open) {
       input.open = false;
       entry?.handle?.endInput?.();
+      if (entry) this.armLeftover(entry);
     }
+  }
+
+  /**
+   * A work session's stdin closed after its final result (VM-966): it should exit now. Background commands it left (a
+   * polling loop, a server, a job that never notified) keep the CLI alive, so after the notice time it is reported as
+   * waiting for them — jobs without a process any more are marked finished — and after `leftoverMs` it is stopped with
+   * them; the run then ends like a finished one (push, merge). Not for interactive sessions (they go idle) or a run
+   * already stopping.
+   */
+  private armLeftover(entry: ActiveRun): void {
+    const input = entry.input;
+    if (!input || entry.interactive || entry.leftover || entry.exited || entry.stopReason || !entry.handle) return;
+    if (input.results === 0) return;
+    const until = this.now() + input.leftoverMs;
+    const noticeMs = Math.min(this.opts.leftoverNoticeMs ?? LEFTOVER_NOTICE_MS, input.leftoverMs);
+    const notice = setTimeout(() => void this.noticeLeftover(entry).catch(() => undefined), noticeMs);
+    const stop = setTimeout(() => void this.stopLeftover(entry).catch(() => undefined), input.leftoverMs);
+    notice.unref?.();
+    stop.unref?.();
+    entry.leftover = { until, notice, stop, commands: [] };
+  }
+
+  /** The session outlived its closed stdin (VM-966): finish the jobs without a process, report what it waits for. */
+  private async noticeLeftover(entry: ActiveRun): Promise<void> {
+    const input = entry.input;
+    const left = entry.leftover;
+    if (!input || !left || entry.exited || left.killed) return;
+    const commands = await this.leftoverCommands(entry, input);
+    if (entry.exited || entry.leftover !== left || left.killed) return;
+    left.commands = commands;
+    const at = new Date(left.until).toISOString();
+    input.logHold?.(
+      `finished, waiting for ${leftoverText(commands)} (kills at ${at.slice(11, 16)} UTC, ` +
+        `${holdText(input.leftoverMs)} after the final result)`,
+    );
+    await this.leftoverEvent(input.runId, { state: 'waiting', until: at, commands });
+  }
+
+  /** The grace after the final result is over (VM-966): stop the session and what it left; the run ends normally. */
+  private async stopLeftover(entry: ActiveRun): Promise<void> {
+    const input = entry.input;
+    const left = entry.leftover;
+    if (!input || !left || entry.exited || entry.stopReason || !entry.handle || left.killed) return;
+    left.killed = true;
+    clearTimeout(left.notice);
+    const commands = await this.leftoverCommands(entry, input).catch(() => left.commands);
+    if (entry.exited || entry.stopReason) return;
+    left.commands = commands;
+    entry.jobsAbandoned = true;
+    input.logHold?.(
+      commands.length
+        ? `killed leftover background: ${commands.join('; ').slice(0, 1000)}`
+        : `killed the session: it did not exit ${holdText(input.leftoverMs)} after its final result`,
+    );
+    // The jobs end with the session: the transcript shows them finished, not running.
+    const ended: AgentEvent[] = [...input.jobs].map(([id, job]) => ({
+      kind: 'background_task',
+      id,
+      status: 'killed',
+      ...(job.taskId ? { taskId: job.taskId } : {}),
+      summary: 'killed with the session: still running after the final result',
+    }));
+    input.jobs.clear();
+    if (ended.length) {
+      await this.channel
+        ?.runEvent(input.runId, JSON.stringify({ type: 'vibem.leftover_jobs' }), ended)
+        .catch(() => undefined);
+    }
+    await this.leftoverEvent(input.runId, { state: 'killed', until: new Date(this.now()).toISOString(), commands });
+    await entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+  }
+
+  /**
+   * What keeps a finished session alive (VM-966): its background jobs that still have a process (the others are marked
+   * completed in the transcript) and processes left running in the background with no job. Without a process list the
+   * jobs as reported.
+   */
+  private async leftoverCommands(entry: ActiveRun, input: NonNullable<ActiveRun['input']>): Promise<string[]> {
+    const procs = await (this.opts.processes?.(input.runId) ?? Promise.resolve(null)).catch(() => null);
+    const name = (id: string, job: { taskId?: string; command?: string }) =>
+      oneLine(job.command ?? `background job ${job.taskId ?? id}`).slice(0, 200);
+    if (!procs) return [...input.jobs].map(([id, job]) => name(id, job));
+    const gone: AgentEvent[] = [];
+    const out: string[] = [];
+    const matched = new Set<number>();
+    for (const [id, job] of [...input.jobs]) {
+      const i = job.command ? procs.findIndex((p) => commandRuns(p.cmd, job.command!)) : -1;
+      if (job.command && i < 0) {
+        input.jobs.delete(id);
+        gone.push({
+          kind: 'background_task',
+          id,
+          status: 'completed',
+          ...(job.taskId ? { taskId: job.taskId } : {}),
+          summary: 'no process left: it ended without a completion notification',
+        });
+        continue;
+      }
+      if (i >= 0) matched.add(i);
+      out.push(name(id, job));
+    }
+    procs.forEach((p, i) => {
+      if (p.background && !matched.has(i)) out.push(oneLine(p.cmd).slice(0, 200));
+    });
+    if (gone.length && !entry.exited) {
+      await this.channel
+        ?.runEvent(input.runId, JSON.stringify({ type: 'vibem.leftover_jobs' }), gone)
+        .catch(() => undefined);
+    }
+    return out;
+  }
+
+  /** Writes the leftover state into the run's transcript (VM-966). */
+  private async leftoverEvent(
+    runId: string,
+    ev: { state: 'waiting' | 'killed'; until: string; commands: string[] },
+  ): Promise<void> {
+    await this.channel
+      ?.runEvent(runId, JSON.stringify({ type: 'vibem.leftover', ...ev }), [{ kind: 'leftover', ...ev }])
+      .catch(() => undefined);
   }
 
   /**
@@ -2967,6 +3110,7 @@ export class RunExecutor {
       entry.startedAt = this.now();
       entry.adapter = adapter;
       const liveInput = (written: number): NonNullable<ActiveRun['input']> => ({
+        runId: run.id,
         written,
         results: 0,
         open: true,
@@ -2975,6 +3119,10 @@ export class RunExecutor {
           run.background_hold_minutes !== undefined
             ? run.background_hold_minutes * 60_000
             : (this.opts.backgroundHoldMs ?? DEFAULT_BACKGROUND_HOLD_MS),
+        leftoverMs:
+          run.leftover_grace_minutes !== undefined
+            ? run.leftover_grace_minutes * 60_000
+            : (this.opts.leftoverGraceMs ?? DEFAULT_LEFTOVER_GRACE_MS),
         logHold: (detail) => report('session', 'info', { detail }),
       });
       if (command.stdinOpen && handle.write) entry.input = liveInput(1);
@@ -3038,6 +3186,13 @@ export class RunExecutor {
             : p;
         }
         entry.exited = true;
+        // The session exited by itself or was stopped for its leftovers (VM-966): no leftover timer outlives it.
+        if (entry.leftover) {
+          clearTimeout(entry.leftover.notice);
+          clearTimeout(entry.leftover.stop);
+          // A steer continuation (VM-527) is a new session with a timer of its own.
+          if (!entry.leftover.killed) entry.leftover = undefined;
+        }
         // A push on demand still importing holds the staging repo's lock; post-run git queues behind it.
         await entry.frozen;
         // VM-527: steer messages that came while the session took no live input resume it as its next input — the
@@ -3120,7 +3275,9 @@ export class RunExecutor {
         exit = {
           ...exit,
           outcome: 'succeeded',
-          reason: 'agent finished; background job(s) still running were stopped',
+          reason: entry.leftover?.killed
+            ? `agent finished; leftover background commands were stopped ${holdText(entry.input?.leftoverMs ?? 0)} after its final result`
+            : 'agent finished; background job(s) still running were stopped',
         };
       }
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
@@ -4011,6 +4168,30 @@ function jobsText(input: NonNullable<ActiveRun['input']>): string {
 
 /** Default longest hold for a still-running background job after a work run's result (VM-338). */
 export const DEFAULT_BACKGROUND_HOLD_MS = 10 * 60_000;
+/** Default time a finished work session may outlive its closed stdin before it is stopped (VM-966). */
+export const DEFAULT_LEFTOVER_GRACE_MS = 5 * 60_000;
+/** A finished session still alive this long after its stdin closed is reported as waiting for leftovers (VM-966). */
+export const LEFTOVER_NOTICE_MS = 30_000;
+
+/** `2 leftover background commands` / `the session to exit` (VM-966). */
+function leftoverText(commands: readonly string[]): string {
+  if (commands.length === 0) return 'the session to exit';
+  const n = commands.length;
+  return `${n} leftover background command${n === 1 ? '' : 's'} (${commands[0]!.slice(0, 120)}${n > 1 ? ` and ${n - 1} more` : ''})`;
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** Quotes, escapes and spacing differ between a command and the shell that runs it (`bash -c … eval '…'`). */
+const squash = (s: string) => s.replace(/['"\\\s]+/g, '');
+
+/**
+ * Whether process command line `cmd` runs shell command `command` (VM-966): Claude runs a Bash call as `bash -c` with
+ * the command inside (quoted again), so the start of the command, without quotes, escapes and spaces, must appear.
+ */
+export function commandRuns(cmd: string, command: string): boolean {
+  const want = squash(command).slice(0, 60);
+  return want.length > 0 && squash(cmd).includes(want);
+}
 
 /** `vibem summary` in a shell command: the agent wrote its run summary (VM-338). */
 function holdText(ms: number): string {

@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
 import {
   autoCommitArgv,
+  commandRuns,
   imageCliVersion,
   OutputTail,
   outcomeOf,
@@ -1897,6 +1898,104 @@ describe('RunExecutor steer (task 316)', () => {
         outcome: 'succeeded',
         reason: 'agent finished; background job(s) still running were stopped',
       });
+    });
+
+    // VM-966: a finished session whose CLI does not exit (a self-matching `pgrep -f` loop kept it alive 30+ min).
+    const leftoverEvents = () =>
+      events
+        .flatMap((e) => e.events)
+        .filter((x): x is Extract<AgentEvent, { kind: 'leftover' }> => x.kind === 'leftover');
+    const jobEvents = () =>
+      events
+        .flatMap((e) => e.events)
+        .filter((x): x is Extract<AgentEvent, { kind: 'background_task' }> => x.kind === 'background_task');
+    const loop = 'until ! pgrep -f "tsc -b tsconfig.json" >/dev/null; do sleep 3; done; tail /tmp/tc.log';
+
+    it('a finished session kept alive by a leftover process is stopped after the grace; the run ends succeeded (VM-966)', async () => {
+      const asked: string[] = [];
+      executor = new RunExecutor(
+        executorOptions({
+          leftoverGraceMs: 300,
+          leftoverNoticeMs: 20,
+          processes: async (id) => {
+            asked.push(id);
+            return [
+              { cmd: 'claude -p --input-format stream-json', background: false },
+              { cmd: `/bin/bash -c -l source /tmp/snap && eval '${loop}' < /dev/null`, background: true },
+            ];
+          },
+        }),
+      );
+      executor.attach(channel);
+      runtime.script({ hang: true, liveAfterEof: true, output: [text('all done'), result('done')], echo: () => [] });
+      await executor.start(claude());
+      await until(() => leftoverEvents().length > 0);
+      expect(inputOf().closed).toBe(true);
+      expect(exitReport()).toBeUndefined();
+      const [waiting] = leftoverEvents();
+      expect(waiting).toMatchObject({ state: 'waiting', commands: [expect.stringContaining('pgrep -f')] });
+      expect(Date.parse(waiting!.until)).toBeGreaterThan(Date.now());
+      expect(holdSteps()).toContainEqual(
+        expect.stringMatching(
+          /^finished, waiting for 1 leftover background command \(.*pgrep -f.*\) \(kills at \d\d:\d\d UTC/,
+        ),
+      );
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(asked).toContain(RUN);
+      expect(holdSteps()).toContainEqual(expect.stringMatching(/^killed leftover background: .*until ! pgrep -f/));
+      expect(leftoverEvents().at(-1)).toMatchObject({ state: 'killed' });
+      expect(exitReport()).toMatchObject({
+        outcome: 'succeeded',
+        reason: expect.stringMatching(/^agent finished; leftover background commands were stopped/),
+      });
+    });
+
+    it('jobs without a process are marked finished; a job whose process runs is killed with the session (VM-966)', async () => {
+      executor = new RunExecutor(
+        executorOptions({
+          leftoverGraceMs: 300,
+          leftoverNoticeMs: 20,
+          // Only the e2e job still has a process; the gate job ended without a notification.
+          processes: async () => [{ cmd: `bash -c "eval 'pnpm e2e --workers 2' < /dev/null"`, background: false }],
+        }),
+      );
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [
+          bgCall('bg1', 'scripts/gate.sh --fast'),
+          bgRunning('bg1', 'gate1'),
+          bgCall('bg2', 'pnpm e2e --workers 2'),
+          bgRunning('bg2', 'e2e1'),
+          // The summary ends the run at its result: no hold, stdin closes at once.
+          tool('Bash', { command: 'vibem summary "done"' }),
+          result('done'),
+        ],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => leftoverEvents().length > 0);
+      expect(jobEvents()).toContainEqual(
+        expect.objectContaining({ id: 'bg1', status: 'completed', summary: expect.stringMatching(/^no process left/) }),
+      );
+      expect(leftoverEvents()[0]).toMatchObject({ state: 'waiting', commands: ['pnpm e2e --workers 2'] });
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(jobEvents()).toContainEqual(expect.objectContaining({ id: 'bg2', status: 'killed', taskId: 'e2e1' }));
+      expect(jobEvents().some((e) => e.id === 'bg1' && e.status === 'killed')).toBe(false);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('a session that exits by itself after its result never reports leftovers (VM-966)', async () => {
+      executor = new RunExecutor(executorOptions({ leftoverGraceMs: 300, leftoverNoticeMs: 20 }));
+      executor.attach(channel);
+      runtime.script({ hang: true, output: [text('all done'), result('done')], echo: () => [] });
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined);
+      await new Promise((r) => setTimeout(r, 350));
+      expect(leftoverEvents()).toEqual([]);
+      expect(holdSteps().filter((s) => /leftover/.test(s ?? ''))).toEqual([]);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
     });
 
     it('a run that wrote its summary ends at its result even with a job running (VM-338)', async () => {
@@ -4426,5 +4525,20 @@ describe('readProxyUrl (VM-237)', () => {
     // A provider token alone never pairs with the new path.
     expect(readProxyPath({ VIBEM_GIT_READ_PROXY: '/git-proxy', VIBEM_GIT_TOKEN: 'provider' })).toBeUndefined();
     expect(readProxyPath({ ...env, VIBEM_GIT_READ_PROXY: '//evil.test/x' })).toBeUndefined();
+  });
+});
+
+describe('commandRuns (VM-966)', () => {
+  it('finds a command inside the shell line that runs it, quoted again; not a different command', () => {
+    const loop = 'until ! pgrep -f "tsc -b" >/dev/null; do sleep 3; done';
+    expect(
+      commandRuns(
+        `/bin/bash -c -l source /tmp/s && eval 'until ! pgrep -f "tsc -b" >/dev/null; do sleep 3; done'`,
+        loop,
+      ),
+    ).toBe(true);
+    expect(commandRuns(`bash -c "eval 'pnpm   e2e' < /dev/null"`, 'pnpm e2e')).toBe(true);
+    expect(commandRuns('node /usr/bin/claude -p', 'pnpm e2e')).toBe(false);
+    expect(commandRuns('anything', '   ')).toBe(false);
   });
 });

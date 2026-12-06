@@ -76,7 +76,8 @@ describe('harness prompts (task 44)', () => {
       expect(p, mode).toMatch(/Commit after every meaningful step/);
       expect(p, mode).toMatch(/handoff/);
       expect(p, mode).toMatch(/Never idle, never repeat checks that cannot change/);
-      expect(p, mode).toMatch(/wait on a PID/);
+      expect(p, mode).toMatch(/completion notification/);
+      expect(p, mode).toMatch(/vibem run\|node\|job wait/);
       expect(p, mode).toMatch(/pgrep -f/);
       expect(p, mode).toMatch(/memory limit/);
       expect(p, mode).toMatch(/tear test stacks down/);

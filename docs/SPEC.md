@@ -1314,7 +1314,8 @@ alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 
 require_test_verification: true
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
-runs: { background_hold_minutes: 10 }   # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
+runs: { background_hold_minutes: 10,     # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
+        leftover_grace_minutes: 5 }      # work runs: a finished session that does not exit is stopped with its leftovers (VM-966)
 sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
   on_limit: wait                 # wait | fallback | ask
@@ -3679,7 +3680,19 @@ The owner can see **everything a run has started right now** and control it by h
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
   ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
-  interrupt. **VM-527:** a work run whose stdin is closed is not over yet — the CLI may still work (the background-job
+  interrupt. **Leftovers (VM-966):** a work run's stdin closed after its final result (nothing held, or the run
+  summarized) should end the CLI, but background commands it left (a `pgrep -f` polling loop that matches itself, a
+  server, a job that never notified) keep it alive. 30 s after the close the node reads the session's processes
+  (the run monitor's `/proc` snapshot): jobs whose command no process runs any more are marked completed in the
+  transcript ("no process left…"), and the run log gets the `session` info step "finished, waiting for N leftover
+  background command(s) (…) (kills at HH:MM UTC…)"; a `leftover` transcript event (`state: waiting`, `until`,
+  `commands`) puts the same on the run page and in `vibem run top`/`show` (activity `leftover {until, commands,
+  killed_at}`). `runs.leftover_grace_minutes` (default 5) after the close the node stops the session and everything
+  in it — run-log step "killed leftover background: <commands>", the open jobs `killed` in the transcript, `leftover`
+  `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …")
+  when its last result was ok, with the usual push and merge. Foreground Bash calls the CLI moved to the background
+  after their timeout ("moved to the background (ID: …)") are tracked as jobs with their command too. **VM-527:** a
+  work run whose stdin is closed is not over yet — the CLI may still work (the background-job
   hold ran out while the job ran on and its notification started a new turn) or its process exited and post-run has
   not begun: a steer then is **queued** on the node (node result `{delivered: false, queued: true}`; the transcript's
   owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,

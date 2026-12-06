@@ -124,6 +124,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '54c61bc6302c01673cd4ec3d1132184c347c048018dc751ac49e91ea42417907', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '9145a0007009292a73c6be6b7ac4e18cfce4f3d8dade07f983ecccb69924e001', // task VM-806 (agents git push their own run branch)
     'be523f5a74b193677c0fafb7a136f23d14a0b3b703b04296c3ae8f0109153cca', // task VM-927 (one question per inbox card, question groups)
+    'e63a0d9bc9a04367091c15f02ef6cbf3f6ea6934650095f130d7ba73908c145b', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -144,6 +145,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '96959d94f840042404a658332394f82baa47dbf59f9f0b0a7b3d65c778fc10fb', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '892479f6e26e05b2b92ef9001f2cecbe1e71c02e263a32794d00fc210fd102db', // task VM-806 (agents git push their own run branch)
     '358de534844a51e2492332c2b496afd3bb873eb318428cbea0e57b42b888d0a9', // task VM-927 (one question per inbox card, question groups)
+    '137660d7c36bd82615927bed7955eaa0183eedcb1439ded7d6708d613f556e4d', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -162,6 +164,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'cc25647df6431103b1aa738fb628aa12177a70dbeac3dde729c670eb6e5b61c0', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '3a67139784b903d28231b2f396abc69d73ced8124f1bdc530c29b3bab9a20889', // task VM-806 (agents git push their own run branch)
     'a8b98ed23d417b52527edddcacecadd33f9de027c0522decee5810b9c82b94cd', // task VM-927 (one question per inbox card, question groups)
+    'd45963a59cb7b798be61f70bc1dffc2ab2a53b7fbf186e89b76cf842d5d2b56f', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -170,6 +173,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f58228ae88534a5e291239c2d760616017fce45abab010d6b0288d91d203a9da', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '44d5cbe2ea2dc228384d46bfc6a44e447544737df3ac55e0ba584123d3559221', // task VM-806 (agents git push their own run branch)
     '6a7ec66285b00fe417d047bbe75f220473ea9be99e34268b6267012277117136', // task VM-927 (one question per inbox card, question groups)
+    '50b97460a1450b80a8475049f52891955e61013cb0fc9fea598426ba38ec3703', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -180,6 +184,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '7d2b8fdbdb1ecaa4cf801e97d77d63a8f3106ce6f010f2abcd5725b56219047e', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'e0078fb7d75616ccbcb26ef71a6681aff20cec11535a60310953cfe812b20788', // task VM-806 (agents git push their own run branch)
     'f5ae4dac93dc62da84828cf2400d5e8644f207befe4e8f53c2f84a0a46bf9795', // task VM-927 (one question per inbox card, question groups)
+    'c4b1b5f32bc6625750242346c2104cd71ba410ef70bc72edb42200c42be4fa48', // task VM-966 (wait by notification, no pgrep/sleep loops; leftovers killed)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

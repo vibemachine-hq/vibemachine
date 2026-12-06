@@ -429,6 +429,32 @@ describe('TranscriptService.activity: background tasks and wake-ups (task VM-240
     expect(svc.activity(run.id)).toEqual(first);
   });
 
+  it('leftover events (VM-966): waiting with the kill time, then killed; jobs the node finished are not open', () => {
+    const { node, run } = fixture();
+    const svc = new TranscriptService({ repos: db.repos, store: new MemoryTranscriptStore() });
+    const until = '2026-11-25T10:05:00.000Z';
+    svc.ingest(node.id, run.id, [
+      entry(1, [{ kind: 'background_task', id: 'bg1', status: 'running', taskId: 'g1', command: 'scripts/gate.sh' }]),
+      entry(2, [{ kind: 'result', ok: true }]),
+    ]);
+    expect(svc.activity(run.id).leftover).toBeNull();
+    svc.ingest(node.id, run.id, [
+      entry(3, [{ kind: 'background_task', id: 'bg1', status: 'completed', summary: 'no process left: …' }]),
+      entry(4, [{ kind: 'leftover', state: 'waiting', until, commands: ['sleep 999'] }]),
+    ]);
+    const waiting = svc.activity(run.id);
+    expect(waiting.leftover).toEqual({ until, commands: ['sleep 999'], killed_at: null });
+    expect(waiting.background.map((b) => b.status)).toEqual(['completed']);
+    svc.ingest(node.id, run.id, [
+      entry(5, [{ kind: 'leftover', state: 'killed', until: '2026-11-25T10:05:01.000Z', commands: ['sleep 999'] }]),
+    ]);
+    expect(svc.activity(run.id).leftover).toEqual({
+      until,
+      commands: ['sleep 999'],
+      killed_at: '2026-11-25T10:05:01.000Z',
+    });
+  });
+
   it('GET /runs/:id/activity: owner and the run itself; another run token is refused', async () => {
     const app = await buildApp({ env: loadEnv({ VIBEM_DATA_DIR: tmp }), logger: pino({ level: 'silent' }), db });
     try {

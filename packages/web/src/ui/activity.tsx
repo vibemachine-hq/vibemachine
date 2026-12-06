@@ -68,6 +68,42 @@ export function waitingText(a: RunActivityView | undefined, now = Date.now()): s
   return parts.join(' · ');
 }
 
+/**
+ * A finished session kept alive by what it left running (task VM-966): "finished, waiting for 2 leftover background
+ * commands (kills at 18:05, in 4 min)", then "finished; leftover background commands killed at 18:05"; null without.
+ */
+export function leftoverText(a: RunActivityView | undefined, now = Date.now()): string | null {
+  const l = a?.leftover;
+  if (!l) return null;
+  const n = l.commands.length;
+  if (l.killed_at) return `finished; leftover background commands killed at ${clock(l.killed_at)}`;
+  const what = n ? `${n} leftover background command${n === 1 ? '' : 's'}` : 'the session to exit';
+  return `finished, waiting for ${what} (kills at ${clock(l.until)}, ${inText(l.until, now)})`;
+}
+
+/** The leftover state (task VM-966) with the commands the stop kills (or killed). */
+export function LeftoverLine({ activity, now }: { activity: RunActivityView | undefined; now?: number }) {
+  const text = leftoverText(activity, now);
+  const commands = activity?.leftover?.commands ?? [];
+  if (!text) return null;
+  return (
+    <div data-testid="run-leftover" className="flex min-w-0 items-start gap-1.5 text-[12px] text-tx2">
+      <AlarmClock size={13} className="mt-px shrink-0 text-yellow" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="break-words">
+          <span className="font-semibold text-tx">Finished</span>
+          {text.slice('finished'.length)}
+        </p>
+        {commands.map((c, i) => (
+          <code key={i} className="block min-w-0 truncate font-mono text-[11px] text-tx3" title={c}>
+            {c}
+          </code>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const STATUS_TONE: Record<RunBackgroundTask['status'], Tone> = {
   started: 'blue',
   running: 'blue',

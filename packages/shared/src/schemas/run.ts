@@ -1062,6 +1062,14 @@ export const RunAgentActivity = named(
     waiting: z.boolean(),
     /** The session's last turn ended and no new one started yet (task VM-185); absent from older masters. */
     turn_ended: z.boolean().optional(),
+    /**
+     * The session finished but did not exit: leftover background commands keep it alive (task VM-966). The node stops
+     * it at `until` (`killed_at` once it did); null = none. Absent from older masters.
+     */
+    leftover: z
+      .object({ until: Timestamp, commands: z.array(z.string()), killed_at: Timestamp.nullable() })
+      .nullable()
+      .optional(),
   }),
 );
 export type RunAgentActivity = z.infer<typeof RunAgentActivity>;

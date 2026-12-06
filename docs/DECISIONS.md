@@ -3329,3 +3329,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `it-service.vibemachine` (the run's Docker proxy reserves `vibem.*` labels). Ollama is left out (dropped from the
   plan, owner 2026-12-06); docker-in-docker and kind need privileged containers and therefore a test machine; Harbor
   and Plane are multi-container and stay unwired until a node fits them (VM-860) / the tracker milestone.
+- **2026-12-06 — A finished work session that does not exit is stopped with its leftovers (task VM-966).** After the
+  final result closed stdin, the node gives the CLI `runs.leftover_grace_minutes` (new key, default 5, at least 1) to
+  exit, then stops the session and every process in it and ends the run like a finished one (`succeeded` with an ok
+  last result, push and merge). A dev run once stayed "running" for 30+ min because a `pgrep -f` wait loop matched
+  itself and kept the Claude CLI alive; nothing stopped it because no job was tracked (a foreground command the CLI had
+  moved to the background) and no hold was running. Jobs are matched to processes by command text (the start of the
+  command without quotes and spaces inside the `bash -c` line) — a heuristic, so a job is only marked finished when a
+  process list exists and none runs its command; without one (host runtime) jobs stay as reported. The run prompt now
+  points to completion notifications, `wait $pid` and `vibem run|node|job wait` instead of polling loops.

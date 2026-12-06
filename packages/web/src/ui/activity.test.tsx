@@ -7,6 +7,8 @@ import {
   BackgroundList,
   duration,
   inText,
+  LeftoverLine,
+  leftoverText,
   runningFor,
   WaitingChip,
   WaitingLine,
@@ -69,6 +71,25 @@ describe('run activity (VM-242)', () => {
     expect(waitingText(activity({ waiting: true, background: [task({ description: null })] }), NOW)).toBe(
       'waiting · background: scripts/gate.sh > /tmp/gate.log 2>&1',
     );
+  });
+
+  it('leftover line (VM-966): finished, waiting with the kill time and the commands; then killed; nothing without', () => {
+    const cmd = 'until ! pgrep -f "tsc -b" >/dev/null; do sleep 3; done';
+    const a = activity({ leftover: { until: iso(4), commands: [cmd], killed_at: null } });
+    expect(leftoverText(a, NOW)).toBe(
+      `finished, waiting for 1 leftover background command (kills at ${clock(iso(4))}, in 4 min)`,
+    );
+    const line = renderToString(<LeftoverLine activity={a} now={NOW} />);
+    expect(line).toContain('Finished');
+    expect(line).toContain('pgrep -f &quot;tsc -b&quot;');
+    expect(leftoverText(activity({ leftover: { until: iso(4), commands: [], killed_at: null } }), NOW)).toMatch(
+      /waiting for the session to exit/,
+    );
+    expect(leftoverText(activity({ leftover: { until: iso(0), commands: [cmd], killed_at: iso(0) } }), NOW)).toBe(
+      `finished; leftover background commands killed at ${clock(iso(0))}`,
+    );
+    expect(leftoverText(activity({}), NOW)).toBeNull();
+    expect(renderToString(<LeftoverLine activity={activity({ leftover: null })} now={NOW} />)).toBe('');
   });
 
   it('renders the waiting line with the reason, the chip with the wake time, and the list with statuses', () => {

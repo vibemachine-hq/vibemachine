@@ -1314,6 +1314,12 @@ export const NodeRunStartMessage = z.object({
      * (`runs.background_hold_minutes`; 0 = no hold for jobs). Absent = the node's default (10). Older nodes ignore it.
      */
     background_hold_minutes: z.int().min(0).max(240).optional(),
+    /**
+     * Work runs (task VM-966): a session that does not exit this long after its final result (stdin closed, nothing
+     * held) is stopped with its leftover background commands (`runs.leftover_grace_minutes`). Absent = the node's
+     * default (5). Older nodes ignore it.
+     */
+    leftover_grace_minutes: z.int().min(1).max(240).optional(),
     resources: z.object({
       mem_limit_mb: z.int().min(64),
       cpus: z.number().positive(),

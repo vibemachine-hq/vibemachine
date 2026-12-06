@@ -39,8 +39,9 @@ it may be killed at any moment.
 - No secrets in git, logs, tasks, memory or artifacts.
 
 ## Processes and resources
-- Run tests in the foreground with a timeout. If you must wait in the background, wait on a PID (\`wait $pid\`) or a
-  file the job writes, with a time limit; \`pgrep -f <pattern>\` matches your own wait loop — never wait on it.
+- Run tests in the foreground with a timeout. Wait for background work by its completion notification, \`wait $pid\`
+  or \`vibem run|node|job wait\`, never a \`pgrep -f\`/\`sleep\` loop (it matches itself). Leftover background
+  commands die after your final answer.
 - Every container you start has a memory limit and no restart policy; tear test stacks down when done. Keep
   parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
 - Docker in the run (\`DOCKER_HOST\` set): ports you publish bind to the host, out of your reach — create a network

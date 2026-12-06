@@ -42,6 +42,11 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
   };
   private readonly bin: string;
   private readonly now: () => Date;
+  /**
+   * Recent foreground Bash calls by tool-use id (task VM-966): one that outlives its timeout is moved to the background
+   * by the CLI, and its job then needs the command. Ids are unique across runs, so one map serves every run; bounded.
+   */
+  private readonly shellCalls = new Map<string, { command?: string; description?: string }>();
 
   constructor(opts: ClaudeAdapterOptions = {}) {
     this.bin = opts.bin ?? 'claude';
@@ -106,7 +111,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       case 'result':
         return this.result(ev);
       case 'user':
-        return [...backgroundResults(ev), ...taskNotifications(ev)];
+        return [...backgroundResults(ev, this.shellCalls), ...taskNotifications(ev)];
       case 'stream_event':
         // Partial messages: nothing to normalise.
         return [];
@@ -114,6 +119,15 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         // Other CLI messages (queued commands, control messages): only background-task completions (task VM-240).
         return taskNotifications(ev);
     }
+  }
+
+  /** Remembers a Bash call's command for a later "moved to the background" answer (task VM-966). */
+  private noteShellCall(id: string, input: Json | null): void {
+    const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.slice(0, 2000) : undefined);
+    const command = str(input?.command);
+    const description = str(input?.description);
+    this.shellCalls.set(id, { ...(command ? { command } : {}), ...(description ? { description } : {}) });
+    if (this.shellCalls.size > SHELL_CALLS_KEPT) this.shellCalls.delete(this.shellCalls.keys().next().value!);
   }
 
   /**
@@ -170,6 +184,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       else if (c?.type === 'tool_use' && typeof c.name === 'string') {
         out.push({ kind: 'tool', name: c.name, input: c.input });
         out.push(...backgroundCall(c.name, typeof c.id === 'string' ? c.id : null, obj(c.input)));
+        if (c.name === 'Bash' && typeof c.id === 'string') this.noteShellCall(c.id, obj(c.input));
       }
     }
     // The session's current context (task VM-78): this call's prompt (uncached + cache read + cache write) and its
@@ -338,10 +353,23 @@ function backgroundCall(name: string, id: string | null, input: Json | null): Ag
  * answers "Monitor started (task X, expires in 30m unless the source ends first; …)" (VM-387, Claude Code 2.1.333).
  */
 const BACKGROUND_ID = /running in (?:the )?background with ID:\s*([\w-]+)|^\s*Monitor started \(task ([\w-]+)/i;
+/**
+ * A foreground command that outlived its timeout: "Command did not complete within its 120s timeout and was moved to
+ * the background (ID: X). Output is being written to: P." (task VM-966: such a job used to go untracked).
+ */
+const MOVED_ID = /moved to (?:the )?background \(ID:\s*([\w-]+)\)/i;
+/** Foreground Bash calls the adapter remembers for {@link MOVED_ID} answers (task VM-966). */
+const SHELL_CALLS_KEPT = 500;
 const BACKGROUND_OUTPUT = /Output is being written to:\s*(\S+?)\.?(?:\s|$)/i;
 
-/** Tool results that say a call went to the background: its task id and output file (task VM-240). */
-function backgroundResults(ev: Json): AgentEvent[] {
+/**
+ * Tool results that say a call went to the background: its task id and output file (task VM-240). A foreground Bash
+ * call moved there after its timeout starts its job here, with the command `shellCalls` kept (task VM-966).
+ */
+function backgroundResults(
+  ev: Json,
+  shellCalls?: Map<string, { command?: string; description?: string }>,
+): AgentEvent[] {
   const content = obj(ev.message)?.content;
   if (!Array.isArray(content)) return [];
   const out: AgentEvent[] = [];
@@ -350,14 +378,20 @@ function backgroundResults(ev: Json): AgentEvent[] {
     if (c?.type !== 'tool_result' || typeof c.tool_use_id !== 'string') continue;
     const text = typeof c.content === 'string' ? c.content : textOf(c.content);
     const hit = BACKGROUND_ID.exec(text);
-    const id = hit?.[1] ?? hit?.[2];
+    const moved = hit ? null : MOVED_ID.exec(text);
+    const id = hit?.[1] ?? hit?.[2] ?? moved?.[1];
     if (!id) continue;
     const path = BACKGROUND_OUTPUT.exec(text)?.[1];
+    const call = moved ? shellCalls?.get(c.tool_use_id) : undefined;
+    if (moved) shellCalls?.delete(c.tool_use_id);
     out.push({
       kind: 'background_task',
       id: c.tool_use_id,
       status: 'running',
       taskId: id,
+      ...(moved ? { tool: 'Bash' } : {}),
+      ...(call?.description ? { description: call.description } : {}),
+      ...(call?.command ? { command: call.command } : {}),
       ...(path ? { outputPath: path } : {}),
     });
   }

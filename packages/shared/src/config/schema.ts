@@ -950,6 +950,12 @@ function build() {
        * session's stdin stays open at most this long for the job's notification turn; 0 = never hold for jobs.
        */
       background_hold_minutes: z.number().int().min(0).max(240),
+      /**
+       * After a work run's final result (stdin closed, nothing held) the session should exit; leftover background
+       * commands keep it alive. After this long the node stops it with what it left and ends the run normally (task
+       * VM-966).
+       */
+      leftover_grace_minutes: z.number().int().min(1).max(240),
     }),
     /** Controller and chat sessions (task VM-957). */
     sessions: obj({
@@ -1498,7 +1504,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
-  runs: { background_hold_minutes: 10 },
+  runs: { background_hold_minutes: 10, leftover_grace_minutes: 5 },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
