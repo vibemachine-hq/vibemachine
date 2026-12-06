@@ -102,6 +102,11 @@ export const LaneView = named(
      * the task being ready) can still unpause it.
      */
     stuck: z.string().optional(),
+    /**
+     * Create/update answers only (VM-810): finished tasks named in `tasks`/`add_tasks` that were skipped instead of
+     * failing the call (done or cancelled work cannot join a lane; ones it already holds stay).
+     */
+    skipped: z.array(z.object({ task: z.string(), status: z.string() })).optional(),
   }),
 );
 export type LaneView = z.infer<typeof LaneView>;

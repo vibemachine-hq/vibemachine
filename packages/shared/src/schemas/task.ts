@@ -321,7 +321,11 @@ export type TaskListQuery = z.input<typeof TaskListQuery>;
 
 /** `GET /projects/:id/tasks/next?mode=` */
 /** `mode` defaults to the run's mode for run tokens (another mode → 403), else `dev`. */
-export const TaskNextQuery = z.object({ mode: z.enum(SCHEDULED_MODES).optional() });
+export const TaskNextQuery = z.object({
+  mode: z.enum(SCHEDULED_MODES).optional(),
+  /** Dev selection of this open lane (key or ULID; VM-810): what a run started with `lane` would get. */
+  lane: NonEmptyString.max(64).optional(),
+});
 export type TaskNextQuery = z.input<typeof TaskNextQuery>;
 
 /** Task ref inside a bulk request: a ULID, a key, or a `ref` alias of an earlier/later create op. */

@@ -389,6 +389,7 @@ import {
   PromptPut,
   PromptRevert,
 } from '../schemas/prompt.js';
+import { WaitRequest, WaitResponse } from '../schemas/wait.js';
 import { listQuery } from './list.js';
 import { defineRoutes, type RouteDef } from './route.js';
 
@@ -3124,6 +3125,17 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: JobListQuery,
     response: listOf(Job),
+  },
+  waitFor: {
+    method: 'POST',
+    path: '/wait',
+    summary:
+      'Wait until a run ends (or runs), a node is online, a provisioning session or step gets somewhere, a job ends or ' +
+      'an artifact appears; answers when reached, when it never can be, or after timeout_s (at most 120 s; task VM-809)',
+    tags: ['wait'],
+    scopes: [O, C, R],
+    body: WaitRequest,
+    response: WaitResponse,
   },
   getJob: {
     method: 'GET',

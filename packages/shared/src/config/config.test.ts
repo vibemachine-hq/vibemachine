@@ -121,8 +121,8 @@ describe('defaults', () => {
       research: ['context7'],
       design: ['playwright'],
     });
-    // Controllers and chats use the CLI; their MCP is the small structured-write set (task VM-854).
-    for (const mode of ['controller', 'chat', 'global_controller'] as const) {
+    // Controllers use the CLI; their MCP is the small structured-write set (task VM-854).
+    for (const mode of ['controller', 'global_controller'] as const) {
       expect(c.vibem_mcp.tools[mode]).toEqual([
         'create_task',
         'update_task',
@@ -135,6 +135,15 @@ describe('defaults', () => {
         'add_inbox_message',
       ]);
     }
+    // Chats hold a run token: only the writes it may call (VM-813).
+    expect(c.vibem_mcp.tools.chat).toEqual([
+      'create_task',
+      'update_task',
+      'add_task_attachments',
+      'create_memory',
+      'create_inbox_item',
+      'add_inbox_message',
+    ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox', 'push_run']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({

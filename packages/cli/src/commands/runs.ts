@@ -11,7 +11,22 @@ import type {
   RunPushResult,
   RunTranscript,
 } from '@vibem/shared';
-import { CONTROLLER_REQUEST_ACTIONS, runLogEntryLines } from '@vibem/shared/light';
+import {
+  callInput,
+  CONTROLLER_REQUEST_ACTIONS,
+  cutLine,
+  firstErrorLine,
+  parseTranscript,
+  redactLoose,
+  runLogEntryLines,
+  runScanLines,
+  scanTotalsLines,
+  scanTranscript,
+  toolCallLine,
+  toolErrorLine,
+  type RunScan,
+  type ToolCall,
+} from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -143,6 +158,9 @@ export function controlDetail(r: Run): string | undefined {
   return parts.length ? parts.join(', ') : undefined;
 }
 
+/** Runs `vibem run scan` reads by default. */
+export const SCAN_DEFAULT_RUNS = 10;
+
 type Item = RunTranscript['items'][number];
 type Ev = { kind: string; [k: string]: unknown };
 
@@ -264,6 +282,7 @@ export const runCommands: Command[] = [
       },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
       task: { type: 'string', value: '<KEY>', description: 'the task to work on' },
+      lane: { type: 'string', value: '<lane>', description: 'a dev run of this open lane (key or id; vibem lane ls)' },
       force: forceOpt,
     },
     async run(ctx) {
@@ -277,6 +296,7 @@ export const runCommands: Command[] = [
           ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' | 'research' | 'design' } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
           ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
+          ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
           ...(ctx.flag('force') ? { force: true } : {}),
         },
       });
@@ -934,11 +954,23 @@ export const runCommands: Command[] = [
   {
     path: ['run', 'log'],
     summary:
-      'print the transcript of a run (normalised events; --raw for the provider output lines; --system for its ' +
-      'lifecycle steps: placement, workspace, container, push, merge, with output and fix hints)',
+      'print the transcript of a run (normalised events; --raw for the provider output lines; --tools/--errors for ' +
+      'its tool calls; --system for its lifecycle steps: placement, workspace, container, push, merge, with output ' +
+      'and fix hints)',
     args: [{ name: 'id', required: true }],
     options: {
       raw: { type: 'boolean', description: 'provider output lines instead of normalised events' },
+      tools: {
+        type: 'boolean',
+        description: 'one line per tool call: seq, name, short input, ok/error (from the raw lines, Claude and Codex)',
+      },
+      errors: { type: 'boolean', description: 'only failed tool calls, with their first error line' },
+      grep: {
+        type: 'string',
+        value: '<re>',
+        description: 'only lines matching this regular expression (case-insensitive)',
+      },
+      tail: { type: 'string', value: '<n>', description: 'only the last n lines (entries with --json)' },
       after: { type: 'string', value: '<seq>', description: 'only entries after this seq' },
       system: { type: 'boolean', description: "the run's system log (lifecycle steps) instead of the transcript" },
       follow: {
@@ -949,29 +981,137 @@ export const runCommands: Command[] = [
     },
     async run(ctx) {
       const id = ctx.arg('id') as string;
-      if (ctx.flag('system')) return systemLog(ctx, id);
-      if (ctx.flag('follow')) throw new UsageError('--follow works with --system', ctx.command);
-      const format = ctx.flag('raw') ? 'raw' : 'normalized';
-      let after: number | null = ctx.int('after', { min: 0 }) ?? 0;
-      const items: Item[] = [];
-      let last = 0;
-      while (after !== null) {
-        const page: RunTranscript = await ctx.call('getRunTranscript', {
-          params: { id },
-          query: { format, after_seq: after, limit: 1000 },
-        });
-        items.push(...page.items);
-        last = page.last_seq;
-        after = page.next_after_seq;
+      const view = (['raw', 'tools', 'errors', 'system'] as const).filter((f) => ctx.flag(f));
+      if (view.length > 1) throw new UsageError(`pick one of --${view.join(', --')}`, ctx.command);
+      const tail = ctx.int('tail', { min: 1 });
+      const pattern = ctx.str('grep');
+      let re: RegExp | undefined;
+      try {
+        re = pattern === undefined ? undefined : new RegExp(pattern, 'i');
+      } catch {
+        throw new UsageError(`--grep: not a valid regular expression: ${pattern}`, ctx.command);
       }
-      ctx.print({ run_id: id, format, items, last_seq: last }, () =>
-        items.flatMap((item) =>
-          'line' in item ? [`#${item.seq} ${item.line}`] : item.events.map((ev) => eventLine(item.seq, ev)),
-        ),
-      );
+      if (ctx.flag('system')) {
+        if (tail !== undefined || re) throw new UsageError('--grep and --tail work on the transcript', ctx.command);
+        return systemLog(ctx, id);
+      }
+      if (ctx.flag('follow')) throw new UsageError('--follow works with --system', ctx.command);
+      const after = ctx.int('after', { min: 0 }) ?? 0;
+      // Filters keep the entries (or calls) whose text matches, then the last n of them.
+      const pick = <T>(entries: T[], text: (e: T) => string[]): T[] => {
+        const kept = re ? entries.filter((e) => text(e).some((l) => re.test(l))) : entries;
+        return tail === undefined ? kept : kept.slice(-tail);
+      };
+      if (ctx.flag('tools') || ctx.flag('errors')) {
+        const { items, last } = await transcriptPages(ctx, id, 'raw', after);
+        const raw = items.filter((i): i is Extract<Item, { line: string }> => 'line' in i);
+        const parsed = parseTranscript(
+          raw.map((i) => i.line),
+          raw.map((i) => i.seq),
+        );
+        const errorsOnly = ctx.flag('errors');
+        const shown = (c: ToolCall) => [errorsOnly ? toolErrorLine(c) : toolCallLine(c)];
+        const calls = pick(errorsOnly ? parsed.calls.filter((c) => c.result?.isError) : parsed.calls, shown);
+        const out = calls.map((c) => ({
+          seq: c.seq ?? null,
+          id: c.id,
+          name: c.name,
+          input: cutLine(redactLoose(callInput(c)), 500),
+          subagent: c.sub === true,
+          status: !c.result ? 'no_result' : c.result.isError ? 'error' : 'ok',
+          ...(c.result?.isError ? { error: cutLine(redactLoose(firstErrorLine(c.result.text)), 500) } : {}),
+        }));
+        ctx.print({ run_id: id, provider: parsed.provider, calls: out, last_seq: last }, () =>
+          calls.length
+            ? calls.flatMap(shown)
+            : [errorsOnly ? 'no failed tool calls' : `no tool calls (${parsed.provider} transcript)`],
+        );
+        return;
+      }
+      const format = ctx.flag('raw') ? 'raw' : 'normalized';
+      const { items: all, last } = await transcriptPages(ctx, id, format, after);
+      const text = (item: Item) =>
+        'line' in item ? [`#${item.seq} ${item.line}`] : item.events.map((ev) => eventLine(item.seq, ev));
+      if (ctx.json) {
+        ctx.print({ run_id: id, format, items: pick(all, text), last_seq: last }, () => []);
+        return;
+      }
+      // Text: filters work on output lines (an entry may print several).
+      const lines = all.flatMap(text);
+      const kept = re ? lines.filter((l) => re.test(l)) : lines;
+      for (const l of tail === undefined ? kept : kept.slice(-tail)) ctx.out(l);
+    },
+  },
+  {
+    path: ['run', 'scan'],
+    summary:
+      'tool-call statistics of runs from their raw transcripts: tools, MCP/Skill calls, shell workarounds by class, ' +
+      'vibem errors and retries (default: the newest controller and chat runs)',
+    args: [{ name: 'id', required: false }],
+    options: {
+      mode: {
+        type: 'string',
+        multiple: true,
+        value: '<mode,…>',
+        description: 'run modes to scan (default controller,chat; a,b)',
+      },
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'only runs of this project' },
+      since: { type: 'string', value: '<iso-time>', description: 'runs created at or after' },
+      limit: { type: 'string', value: '<n>', description: `newest n runs (default ${SCAN_DEFAULT_RUNS}, max 100)` },
+    },
+    async run(ctx) {
+      const one = ctx.arg('id');
+      let runs: { id: string; mode: string; project_id: string | null }[];
+      if (one) {
+        const r = await ctx.call('getRun', { params: { id: one } });
+        runs = [r];
+      } else {
+        const modes = ctx.listValues('mode');
+        const wanted = modes.length ? modes : ['controller', 'chat'];
+        const query: Record<string, unknown> = {
+          limit: ctx.int('limit', { min: 1, max: 100 }) ?? SCAN_DEFAULT_RUNS,
+          ...(wanted.length === 1 ? { mode: wanted[0] } : { filter: { mode: wanted.join(',') } }),
+          ...(ctx.str('project') ? { project: ctx.str('project') } : {}),
+          ...(ctx.str('since') ? { since: ctx.str('since') } : {}),
+        };
+        runs = (await ctx.call('listRuns', { query: query as never })).items;
+      }
+      const scans: (RunScan & { mode: string; project_id: string | null; lines: number })[] = [];
+      for (const r of runs) {
+        const { items } = await transcriptPages(ctx, r.id, 'raw', 0);
+        const lines = items.flatMap((i) => ('line' in i ? [i.line] : []));
+        scans.push({ ...scanTranscript(r.id, lines), mode: r.mode, project_id: r.project_id, lines: lines.length });
+      }
+      ctx.print({ runs: scans }, () => [
+        ...(scans.length ? [] : ['no runs to scan']),
+        ...scans.flatMap((s) => runScanLines(s, `${s.id}  ${s.mode}  ${s.lines} lines`)),
+        ...(scans.length > 1 ? scanTotalsLines(scans) : []),
+      ]);
     },
   },
 ];
+
+/** Every transcript entry of a run after `after` (pages of 1000). */
+async function transcriptPages(
+  ctx: Context,
+  id: string,
+  format: 'raw' | 'normalized',
+  after: number,
+): Promise<{ items: Item[]; last: number }> {
+  const items: Item[] = [];
+  let next: number | null = after;
+  let last = 0;
+  while (next !== null) {
+    const page: RunTranscript = await ctx.call('getRunTranscript', {
+      params: { id },
+      query: { format, after_seq: next, limit: 1000 },
+    });
+    items.push(...page.items);
+    last = page.last_seq;
+    next = page.next_after_seq;
+  }
+  return { items, last };
+}
 
 /** Seconds between polls of `vibem run log --system --follow`. */
 export const SYSTEM_LOG_POLL_MS = 2000;

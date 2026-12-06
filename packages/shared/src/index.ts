@@ -14,3 +14,4 @@ export * from './lanes.js';
 export * from './permissions.js';
 export * from './mcp/index.js';
 export * from './deprecation.js';
+export * from './wait.js';

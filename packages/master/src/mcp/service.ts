@@ -839,9 +839,9 @@ function isVibemMcp(entry: Pick<McpServer, 'name' | 'builtin'>): boolean {
   return entry.name === VIBEM_MCP && entry.builtin;
 }
 
-/** Who a session of `mode` is to the API: project controllers and chats, else a run token. */
-function callerOf(mode: RunMode): McpCaller {
-  return mode === 'controller' || mode === 'chat' ? 'controller' : 'run';
+/** Who a session of `mode` is to the API: project controllers hold a controller token; chats and runs a run token (VM-813). */
+export function callerOf(mode: RunMode): McpCaller {
+  return mode === 'controller' ? 'controller' : 'run';
 }
 
 /** Schema tokens of the vibem tools a session gets: the allowlist (`[]` = all), filtered by its token's scope. */

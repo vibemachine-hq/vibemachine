@@ -55,6 +55,7 @@ import { sizeLabel } from './attachments.js';
 import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
+import { HARNESS_DEFAULTS } from '../prompts/harness.js';
 import { outsideWritePaths, projectConfigOf } from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
@@ -1466,7 +1467,13 @@ export class NodeRunDispatcher implements RunDispatcher {
           (project.internal && run.mode === 'controller'
             ? undefined
             : repos.prompts?.list(null).find((p) => p.name === run.mode))
-        )?.body ?? (project.internal && run.mode === 'controller' ? GLOBAL_CONTROLLER_HARNESS : null));
+        )?.body ??
+        (project.internal && run.mode === 'controller'
+          ? GLOBAL_CONTROLLER_HARNESS
+          : // A chat without a stored prompt still gets the chat harness, never the task loop (VM-813).
+            run.mode === 'chat'
+            ? HARNESS_DEFAULTS.chat
+            : null));
     const harnessText = hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness;
     // Merge runs follow the project's agent-editable merge rules (task 52).
     const mergeRules =

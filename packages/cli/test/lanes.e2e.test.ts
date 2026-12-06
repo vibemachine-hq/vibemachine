@@ -15,8 +15,17 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[]) {
-  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, VIBEM_PROJECT: 'laning' } });
+/** Request bodies and URLs the CLI sent (VM-810 checks what `run start --lane` posts). */
+const sent: { url: string; body: unknown }[] = [];
+
+async function vibem(argv: string[], token = m.owner) {
+  const io = fakeIO({
+    env: { VIBEM_API: m.url, VIBEM_TOKEN: token, VIBEM_PROJECT: 'laning' },
+    fetch: (url, init) => {
+      sent.push({ url, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
+      return globalThis.fetch(url, init as RequestInit);
+    },
+  });
   const code = await main(argv, io);
   return { code, out: io.stdout.join('\n'), err: io.stderr.join('\n') };
 }
@@ -113,5 +122,79 @@ describe('vibem lane open/set for ordered lanes (VM-863)', () => {
     const bad = await vibem(['lane', 'set', 'B', '--move', a, '--before', c]);
     expect(bad.code).toBe(1);
     expect(bad.err).toContain(`is not in the list of lane B`);
+  });
+});
+
+describe('lane work from the CLI (VM-810)', () => {
+  it('run start --lane posts the lane; next --lane previews the lane; lane set skips finished tasks', async () => {
+    const { repos } = m.db;
+    const project = repos.projects.getBySlug('laning')!;
+    repos.projects.update(project.id, { config_overrides: { parallel: { max_lanes: 5 } } } as never);
+    const t = (title: string, status = 'ready') =>
+      repos.tasks.create({ project_id: project.id, title, status } as never).key;
+    const [own, outside, finished, cancelled] = [
+      t('lane work'),
+      t('main stream'),
+      t('shipped', 'done'),
+      t('dropped', 'cancelled'),
+    ];
+    const open = await vibem(
+      ['lane', 'open', 'Lane work', '--task', own, '--task', finished].concat([
+        '--path',
+        'lanework/**',
+        '--why',
+        'lane work in its own directory',
+      ]),
+    );
+    expect(open.code, open.err).toBe(0);
+    expect(open.out).toContain(`skipped ${finished}: already done (finished tasks do not join a lane)`);
+    const key = (JSON.parse((await vibem(['lane', 'ls', '--json'])).out) as { items: LaneView[] }).items.find(
+      (l) => l.name === 'Lane work',
+    )!.key;
+
+    // next --lane (a controller's preview): the lane's task, not the main stream's; an unknown lane is refused.
+    const ctl = m.tokens.create({ scope: `controller:${project.id}` }).secret;
+    const next = await vibem(['next', '--lane', key, '--json'], ctl);
+    expect(next.code, next.err).toBe(0);
+    expect((JSON.parse(next.out) as { task: { key: string } }).task.key).toBe(own);
+    expect((JSON.parse((await vibem(['next', '--json'], ctl)).out) as { task: { key: string } }).task.key).not.toBe(
+      own,
+    );
+    const missing = await vibem(['next', '--lane', 'ZZ'], ctl);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/lane not found/);
+    expect((await vibem(['next', '--lane', key, '--mode', 'test'], ctl)).err).toMatch(/lane work is dev work/);
+
+    // run start --lane: the same body as the UI; the master takes the lane (here placement then finds no node).
+    sent.length = 0;
+    const start = await vibem(['run', 'start', '--lane', key.toLowerCase()]);
+    expect(sent.find((r) => r.url.endsWith('/projects/laning/runs'))?.body).toEqual({ lane: key.toLowerCase() });
+    expect(start.err).toMatch(/no node can take the run|no nodes/);
+    expect((await vibem(['run', 'start', '--lane', 'ZZ'])).err).toMatch(/lane not found/);
+
+    // lane set: --add-task/--remove-task edit the list without restating it; finished tasks are skipped with a note.
+    const add = await vibem([
+      'lane',
+      'set',
+      key,
+      '--add-task',
+      outside,
+      '--add-task',
+      cancelled,
+      '--add-task',
+      finished,
+    ]);
+    expect(add.code, add.err).toBe(0);
+    expect(add.out.split('\n').slice(1)).toEqual([
+      `skipped ${cancelled}: already cancelled (finished tasks do not join a lane)`,
+      `skipped ${finished}: already done (finished tasks do not join a lane)`,
+    ]);
+    const keys = async () =>
+      (JSON.parse((await vibem(['lane', 'show', key, '--json'])).out) as LaneView).tasks.map((x) => x.key);
+    expect(await keys()).toEqual([own, outside]);
+    const rm = await vibem(['lane', 'set', key, '--remove-task', outside]);
+    expect(rm.code, rm.err).toBe(0);
+    expect(rm.out).not.toContain('skipped');
+    expect(await keys()).toEqual([own]);
   });
 });

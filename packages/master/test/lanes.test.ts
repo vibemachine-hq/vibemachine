@@ -279,6 +279,20 @@ describe('subtasks, lane task lists and idle reasons (VM-505)', () => {
   const next = async (bearer: string) =>
     (await call<{ task: Task | null; reason?: string }>('GET', '/projects/demo/tasks/next', undefined, bearer)).body;
 
+  it('tasks/next?lane= previews a lane; a run may name only its own lane (VM-810)', async () => {
+    const work = await task({ title: 'lane work' });
+    await task({ title: 'main work' });
+    const lane = (await call('POST', L, { name: 'Q', tasks: [work.key], owned_paths: ['q/**'], justification: why }))
+      .body;
+    const peek = async (bearer: string, q: string) =>
+      call<{ task: Task | null }>('GET', `/projects/demo/tasks/next?${q}`, undefined, bearer);
+    const mine = runIn(lane.id);
+    expect((await peek(mine, 'lane=a')).body.task?.key).toBe(work.key);
+    const other = await peek(runIn(null), `lane=${lane.id}`);
+    expect(other.status).toBe(403);
+    expect((await peek(mine, 'lane=nope')).status).toBe(404);
+  });
+
   it('subtasks of a lane task (existing and created later) belong to the lane, not to the main stream', async () => {
     const parent = await task({ title: 'parent' });
     const early = await task({ title: 'early subtask', parent_id: parent.key });
@@ -315,7 +329,7 @@ describe('subtasks, lane task lists and idle reasons (VM-505)', () => {
     expect((await call('GET', `${L}/A`)).body.idle_reason).toBeUndefined();
   });
 
-  it('lane set --task keeps the done tasks already in the lane; a done task new to the lane is refused', async () => {
+  it('lane set --task keeps the done tasks already in the lane; a done task new to the lane is skipped (VM-810)', async () => {
     const a = await task({ title: 'a' });
     const b = await task({ title: 'b' });
     const c = await task({ title: 'c' });
@@ -326,8 +340,16 @@ describe('subtasks, lane task lists and idle reasons (VM-505)', () => {
     expect(set.status, JSON.stringify(set.body)).toBe(200);
     expect(set.body.tasks.map((t) => t.key)).toEqual([a.key, b.key, c.key]);
     await call('POST', `/tasks/${other.id}/done`, {}, owner);
-    const refused = await call('PATCH', `${L}/A`, { tasks: [a.key, b.key, c.key, other.key] });
-    expect(refused.status).toBe(400);
+    const skipped = await call('PATCH', `${L}/A`, { tasks: [a.key, b.key, c.key, other.key] });
+    expect(skipped.status, JSON.stringify(skipped.body)).toBe(200);
+    expect(skipped.body.tasks.map((t) => t.key)).toEqual([a.key, b.key, c.key]);
+    expect(skipped.body.skipped).toEqual([{ task: other.key, status: 'done' }]);
+    // add_tasks too; without anything skipped the answer has no `skipped`.
+    const d = await task({ title: 'd' });
+    const added = await call('PATCH', `${L}/A`, { add_tasks: { tasks: [other.key, d.key] } });
+    expect(added.body.tasks.map((t) => t.key)).toEqual([a.key, b.key, c.key, d.key]);
+    expect(added.body.skipped).toEqual([{ task: other.key, status: 'done' }]);
+    expect((await call('PATCH', `${L}/A`, { remove_tasks: [d.key] })).body.skipped).toBeUndefined();
   });
 });
 

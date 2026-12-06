@@ -151,7 +151,16 @@ export async function registerAuth(
     return me(request.principal, request.ip);
   };
 
-  api.get('/auth/me', async (request): Promise<AuthMe> => me(request.principal, request.ip));
+  api.get('/auth/me', async (request): Promise<AuthMe> => {
+    const grant = request.principal?.grant;
+    const allowAll = request.server.allowAll;
+    // What the danger switches open for a controller token (VM-812: the stdio vibem-mcp lists those tools too).
+    const opens =
+      grant?.kind === 'controller' && allowAll
+        ? { allow_all: allowAll.active(grant), danger_mode: allowAll.dangerMode(grant) }
+        : undefined;
+    return { ...me(request.principal, request.ip), ...(opens ? { opens } : {}) };
+  });
 
   // Public, but only before setup: afterwards the wizard data is nobody's business (Settings › Tools/Git show it).
   api.get('/auth/setup', async (): Promise<AuthSetupInfo> => {

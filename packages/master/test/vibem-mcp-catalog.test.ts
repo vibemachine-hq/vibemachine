@@ -1,9 +1,10 @@
 // The built-in vibem-mcp catalog entry (task 350): on for controller/chat sessions, off for work runs, its context
 // cost computed on the master from the mode's allowlist, and its check run without a node round trip.
-import { allMcpTools, CONTROLLER_MCP_TOOLS, toolsContextCost } from '@vibem/shared';
+import { allMcpTools, CHAT_MCP_TOOLS, CONTROLLER_MCP_TOOLS, toolsContextCost } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
 import { McpService, seedMcpCatalog, vibemMcpCost } from '../src/mcp/index.js';
+import { callerOf } from '../src/mcp/service.js';
 import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
@@ -37,7 +38,13 @@ describe('vibem-mcp in sessions (task 350)', () => {
     // ≈ 3.7k tokens (create/update/bulk task, attachments, memory and inbox writes).
     expect(lean).toBeLessThan(4_500);
     expect(lean).toBeLessThan(toolsContextCost(allMcpTools()) / 10);
-    expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
+    const chat = mcp.forProject(project, 'chat');
+    expect(chat.servers.map((s) => s.name)).toEqual(['vibem']);
+    // Chats hold a run token (VM-813): their cost is the chat allowlist as a run token sees it.
+    expect(callerOf('chat')).toBe('run');
+    expect(callerOf('controller')).toBe('controller');
+    expect(chat.schema_tokens).toBe(vibemMcpCost([...CHAT_MCP_TOOLS], 'run'));
+    expect(chat.schema_tokens).toBeLessThan(lean);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).
     expect(vibemMcpCost([], 'run')).toBeLessThan(vibemMcpCost([], 'controller'));

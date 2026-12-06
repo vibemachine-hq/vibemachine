@@ -7,6 +7,9 @@ import { detail, line } from '../output.js';
 
 const projectOpt: OptionSpec = { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' };
 
+/** Finished tasks the master skipped instead of failing the call (VM-810). */
+const skippedLines = (l: LaneView) =>
+  (l.skipped ?? []).map((x) => `skipped ${x.task}: already ${x.status} (finished tasks do not join a lane)`);
 const laneLine = (l: LaneView) =>
   line(
     l.key,
@@ -155,7 +158,7 @@ export const laneCommands: Command[] = [
           ...(ctx.flag('wait-for-merge') ? { wait_for_merge: true } : {}),
         },
       });
-      ctx.print(l, () => [`opened ${laneLine(l)}`]);
+      ctx.print(l, () => [`opened ${laneLine(l)}`, ...skippedLines(l)]);
     },
   },
   {
@@ -227,7 +230,7 @@ export const laneCommands: Command[] = [
         params: { id: ctx.project(), lane: ctx.arg('lane') as string },
         body,
       });
-      ctx.print(l, () => [laneLine(l)]);
+      ctx.print(l, () => [laneLine(l), ...skippedLines(l)]);
     },
   },
   {

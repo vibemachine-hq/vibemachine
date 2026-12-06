@@ -95,6 +95,7 @@ import {
   tlsCerts,
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
+import { registerWaitRoutes } from './api/wait.js';
 import { BackupService } from './backups/service.js';
 import { DbMaintenance } from './dbmaint/service.js';
 import { registerDbMaintenanceRoutes } from './api/dbmaint.js';
@@ -4047,6 +4048,8 @@ export async function buildApp({
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups);
+      // Waits (task VM-809): the MCP wait_for tool and API clients without their own polling loop.
+      if (db) registerWaitRoutes(api, { repos: db.repos });
       if (db && dbMaintenance) registerDbMaintenanceRoutes(api, { repos: db.repos }, dbMaintenance);
       if (db && artifactService) {
         await registerArtifactRoutes(api, { repos: db.repos }, artifactService, {
