@@ -742,6 +742,18 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   The mark goes away with the reason (a task reopened). `inbox.stale: auto` (default) resolves them with a note
   `inbox.stale_resolve_minutes` (default 60) after the mark, `mark` keeps them; the inbox header shows "N stale ·
   Clear" (`POST /inbox/stale/clear`), cards are dashed with the reason. System items never go stale.
+- **Bulk actions** (task VM-933): *Select* (or `x` on a focused card) turns on selection mode: checkboxes on cards,
+  task groups and project heads (a head selects its visible cards), and a **Select ▾** menu (all visible, all FYI,
+  with a recommended option, stale, one type). The bar names the selection per type and offers *Accept recommended ·
+  n*, *Acknowledge · n*, *Resolve…* and *Discuss together*, each with the count it applies to. A confirmation lists
+  per type what happens (the options it picks) and what is skipped and why before `POST /inbox/bulk` applies it; the
+  result says how many were applied, skipped and failed (Retry for failures). *Acknowledge* takes agent decisions
+  (OK), health (Got it), digests and updates; *Accept recommended* answers questions, decisions and agent decisions
+  with the recommended option, else the default; *Resolve…* asks for one reason (needed for gated approvals and owner
+  checks); *Discuss together* sends the items of each project to its controller in one message. **Gated approvals and
+  owner checks are never approved or accepted in bulk**, only resolved with a reason; proposals and blocked items are
+  skipped by *Accept recommended*. Each item is applied and audited on its own, plus one `inbox.bulk` event; `vibem
+  inbox bulk <ack|accept|resolve|discuss>` does the same from the CLI (and MCP `bulk_inbox_items`).
 - **One question per card** (owner request, task VM-927): a `question`/`decision` holds exactly one question with its
   own options (that answer that question), default and recommendation (`recommended_option`). `POST /inbox` refuses
   items that pack several (Q1/Q2 markers, numbered questions, options keyed per question) with a message to split

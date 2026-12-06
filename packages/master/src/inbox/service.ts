@@ -17,12 +17,17 @@ import {
   resolveConfig,
   dangerActive,
   isNegativeOption,
+  bulkStep,
+  INBOX_BULK_LABELS,
   multipleQuestions,
   multipleQuestionsMessage,
   SINGLE_QUESTION_TYPES,
   type Config,
   type InboxAnswer,
   type InboxAnswerRequest,
+  type InboxBulkItemResult,
+  type InboxBulkRequest,
+  type InboxBulkResult,
   type InboxCreate,
   type InboxItem,
   type InboxListQuery,
@@ -1118,6 +1123,174 @@ export class InboxService {
     return this.atomic(() => items.map((i) => this.acknowledge(i, actor)));
   }
 
+  /**
+   * Bulk actions (task VM-933, `POST /inbox/bulk`): one action on many items, each applied on its own (one failure
+   * does not undo the others) through the same path as the single-item call, so each item gets its own activity event;
+   * one `inbox.bulk` event records the whole call with per-item outcomes. What applies to which item is `bulkStep`:
+   * gated approvals and owner checks are never approved here, only resolved with a reason.
+   */
+  async bulk(input: InboxBulkRequest, grant: Grant | null, who: TaskActor): Promise<InboxBulkResult> {
+    const reason = input.reason?.trim() ? input.reason.trim() : null;
+    const dry = input.dry_run === true;
+    const results: InboxBulkItemResult[] = [];
+    const discuss: InboxItem[] = [];
+    const projects = new Set<string | null>();
+    const fail = (id: string, item: InboxItem | null, err: unknown): InboxBulkItemResult => ({
+      id,
+      type: item?.type ?? null,
+      title: item?.title ?? null,
+      outcome: 'failed',
+      option: null,
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+      code: err instanceof HttpError ? err.code : 'internal_error',
+    });
+    for (const id of [...new Set(input.ids)]) {
+      let item: InboxItem;
+      try {
+        item = this.load(id, grant);
+        // Body ids pass no route-level project check: a project's controller reaches only its project's items.
+        const own = grant ? projectRestriction(grant) : null;
+        if (own && item.project_id !== own) throw HttpError.notFound('inbox item not found');
+      } catch (err) {
+        results.push(fail(id, null, err));
+        continue;
+      }
+      projects.add(item.project_id);
+      const base = { id, type: item.type, title: item.title };
+      const step = bulkStep(item, input.action, reason);
+      if (step.outcome === 'skip') {
+        results.push({ ...base, outcome: 'skipped', option: null, message: step.why, code: null });
+        continue;
+      }
+      if (dry) {
+        results.push({ ...base, outcome: 'applied', option: step.option, message: null, code: null });
+        continue;
+      }
+      if (step.how === 'discuss') {
+        discuss.push(item);
+        continue;
+      }
+      try {
+        let done: InboxItem;
+        if (step.how === 'acknowledge') done = this.acknowledge(item, who.actor);
+        else if (step.how === 'answer') {
+          done = this.answer(item, { option: step.option!, ...(reason ? { text: reason } : {}) }, who, 'bulk');
+        } else {
+          done = this.atomic(() => {
+            const current = reason
+              ? this.message(item, `Resolved in bulk by ${who.actor}: ${reason.slice(0, TEXT_MAX)}`, who.actor)
+              : item;
+            return this.resolve(current, who);
+          });
+        }
+        results.push({ ...base, outcome: 'applied', option: step.option, message: null, code: null, item: done });
+      } catch (err) {
+        results.push(fail(id, item, err));
+      }
+    }
+    const run_ids: string[] = [];
+    if (discuss.length) {
+      // One message per controller: the project's, or the global controller for global items (task VM-933).
+      const byProject = new Map<string | null, InboxItem[]>();
+      for (const i of discuss) byProject.set(i.project_id, [...(byProject.get(i.project_id) ?? []), i]);
+      for (const items of byProject.values()) {
+        try {
+          const run_id = await this.discussMany(items, who.actor);
+          if (run_id) run_ids.push(run_id);
+          for (const i of items) {
+            const done = this.repos.inbox.get(i.id) ?? i;
+            results.push({
+              id: i.id,
+              type: i.type,
+              title: i.title,
+              outcome: 'applied',
+              option: null,
+              message: null,
+              code: null,
+              item: done,
+            });
+          }
+        } catch (err) {
+          for (const i of items) results.push(fail(i.id, i, err));
+        }
+      }
+    }
+    const order = new Map(input.ids.map((id, n) => [id, n]));
+    results.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    const count = (o: InboxBulkItemResult['outcome']) => results.filter((r) => r.outcome === o).length;
+    const out: InboxBulkResult = {
+      action: input.action,
+      dry_run: dry,
+      applied: count('applied'),
+      skipped: count('skipped'),
+      failed: count('failed'),
+      results,
+      ...(input.action === 'discuss' ? { run_ids } : {}),
+    };
+    if (!dry && results.length) {
+      this.opts.events?.publish({
+        type: 'inbox.bulk',
+        project_id: projects.size === 1 ? ([...projects][0] ?? null) : null,
+        actor: who.actor,
+        summary:
+          `${INBOX_BULK_LABELS[input.action]}: ${out.applied} applied, ${out.skipped} skipped, ${out.failed} failed` +
+          (reason ? ` — ${reason.slice(0, 200)}` : ''),
+        data: {
+          action: input.action,
+          reason,
+          applied: out.applied,
+          skipped: out.skipped,
+          failed: out.failed,
+          items: results.map((r) => ({
+            id: r.id,
+            type: r.type,
+            outcome: r.outcome,
+            option: r.option,
+            message: r.message,
+          })),
+        } as never,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * "Discuss together" (task VM-933): the items of one project go to its controller in one message; each item's
+   * thread records the request. Without a wired controller (or for a non-owner) the request is only noted.
+   */
+  private async discussMany(items: InboxItem[], actor: string): Promise<string | null> {
+    const first = items[0]!;
+    if (items.length === 1) return (await this.discuss(first, actor)).run_id;
+    const target = first.project_id ? 'the project controller' : 'the global controller';
+    const record = (text: string, announce: boolean) =>
+      this.atomic(() => {
+        for (const item of items) {
+          const current = this.repos.inbox.get(item.id) ?? item;
+          const msg = { by: actor, text, at: this.iso() };
+          const updated = this.repos.inbox.update(item.id, { thread: [...current.thread, msg] }) ?? current;
+          if (announce) this.publish('inbox.discuss', updated, actor, `discuss: ${item.title}`, { id: item.id });
+          else
+            this.publish('inbox.message', updated, actor, messageSummary(item.title, text), {
+              id: item.id,
+              message: msg,
+            });
+        }
+      });
+    let run_id: string | null = null;
+    if (actor === 'owner' && this.opts.discussWith) {
+      try {
+        ({ run_id } = await this.opts.discussWith(first, discussManyMessage(items), actor));
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        record(`Discussion request failed: ${why.slice(0, 300)}`, false);
+        throw err;
+      }
+    }
+    const more = items.length - 1;
+    record(`Discussion requested with ${target} (together with ${more} more item${more === 1 ? '' : 's'}).`, true);
+    return run_id;
+  }
+
   /** Appends a message to the item's thread. */
   message(item: InboxItem, text: string, actor: string): InboxItem {
     if (!text.trim()) throw new HttpError(400, 'validation_failed', 'text is required');
@@ -1463,6 +1636,29 @@ export function discussMessage(item: InboxItem): string {
       `this in the inbox's discuss panel: reply in the item's thread with \`vibem inbox say ${item.id} "…"\`, and ` +
       `propose an answer with \`vibem inbox suggest ${item.id} <option> -m "note"\` (the owner applies it with one ` +
       `click). Answer the item yourself only when the owner tells you to (\`vibem inbox answer ${item.id} <option>\`).`,
+  );
+  return lines.join('\n');
+}
+
+/** The message a controller gets when the owner discusses several items together (task VM-933). */
+export function discussManyMessage(items: readonly InboxItem[]): string {
+  const lines = [`The owner wants to discuss ${items.length} inbox items together:`, ''];
+  for (const item of items) {
+    const rec = item.recommended_option ?? item.default_option;
+    const opts = item.options.map((o) => `${o.key}${o.key === rec ? '*' : ''}`).join(', ');
+    lines.push(
+      `- ${item.id} (${item.type}${item.urgency === 'urgent' ? ', urgent' : ''}${item.blocking ? ', blocking' : ''}): ` +
+        `"${item.title}"${opts ? ` — options ${opts}` : ''}`,
+    );
+    const context = item.context.trim().replace(/\s+/g, ' ');
+    if (context) lines.push(`  ${context.slice(0, 300)}${context.length > 300 ? '…' : ''}`);
+  }
+  lines.push(
+    '',
+    '(* = recommended or default.) Read each with `vibem inbox show <id>`. Help the owner decide them together: what ' +
+      "they have in common, which can take the recommended answer and which need a closer look, from the project's " +
+      'rules, decisions and memory. Reply in the threads with `vibem inbox say <id> "…"` and propose answers with ' +
+      '`vibem inbox suggest <id> <option> -m "note"`; answer only when the owner tells you to.',
   );
   return lines.join('\n');
 }

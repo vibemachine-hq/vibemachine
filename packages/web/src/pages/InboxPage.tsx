@@ -16,6 +16,7 @@ import {
   CircleArrowUp,
   HeartPulse,
   KeyRound,
+  ListChecks,
   MessageSquare,
   Newspaper,
   Send,
@@ -48,6 +49,7 @@ import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
 import { cardControls, DOUBLE_KEY_MS, ignoresKey, isNegativeOption, needsDoubleKey } from './inbox/answers.js';
 import { ReasonDialog, type ReasonSend } from './inbox/ReasonDialog.js';
+import { BulkBar, GroupSelectBox, SelectBox, useSelection } from './inbox/BulkBar.js';
 import { DiscussPanel, SuggestionStrip } from './inbox/DiscussPanel.js';
 import { controllerName, type SuggestionView } from './inbox/discuss.js';
 import { AnsweredRow, CardAnswers, UndoToast } from './inbox/CardAnswers.js';
@@ -732,6 +734,11 @@ export function InboxPage() {
     !!selectedId && !!list.data && !live.items.some((i) => i.id === selectedId) && linked.data?.id === selectedId;
   const items = lifted && linked.data ? [...live.items, linked.data] : live.items;
   const groups = groupInbox(items, sort);
+  // Bulk actions (task VM-933): selection mode over the open cards on screen.
+  const selectable = view === 'open' ? items.filter((i) => i.status === 'open') : [];
+  const selection = useSelection(selectable.map((i) => i.id));
+  const openIds = (list: readonly InboxItem[]) => list.filter((i) => i.status === 'open').map((i) => i.id);
+  useSelectKey(selection, view === 'open');
   const filtered = type !== null || project !== null || focus !== null || group !== null || show !== 'all';
   const bundling = show === 'all' && view === 'open';
 
@@ -820,9 +827,23 @@ export function InboxPage() {
         onApplySuggestion={(sv) => applySuggestion(item, sv)}
       />
     );
+  // In selection mode each open card gets its checkbox (task VM-933).
+  const pickable = (item: InboxItem) =>
+    selection.selecting && item.status === 'open' ? (
+      <div key={item.id} className="flex min-w-0 items-start gap-1" data-testid="bulk-row">
+        <SelectBox
+          state={selection.selected.has(item.id) ? 'all' : 'none'}
+          label={`Select ${item.title}`}
+          onChange={() => selection.toggle(item.id)}
+        />
+        <div className="min-w-0 flex-1">{card(item)}</div>
+      </div>
+    ) : (
+      card(item)
+    );
   const cards = (list: readonly InboxItem[]) =>
     groupRows(list).map((row) => {
-      if (row.kind === 'item') return card(row.item);
+      if (row.kind === 'item') return pickable(row.item);
       // Related questions of one run (task VM-927): one head, each question its own card.
       const first = row.items[0] as InboxItem;
       return (
@@ -833,7 +854,7 @@ export function InboxPage() {
           projectName={projectName(first.project_id, first.project)}
           items={row.items}
         >
-          {row.items.map(card)}
+          {row.items.map(pickable)}
         </QuestionGroup>
       );
     });
@@ -871,7 +892,14 @@ export function InboxPage() {
             </span>
           )}
         </p>
-        {stale > 0 ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
+        <span className="flex flex-wrap items-center gap-2">
+          {stale > 0 ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
+          {selectable.length && !selection.selecting ? (
+            <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
+              <ListChecks size={14} aria-hidden /> Select
+            </Button>
+          ) : null}
+        </span>
       </header>
 
       {/* Toolbar (design VM-928 `InboxToolbar`): view, project, sort, status, then the type chips of the view. */}
@@ -1080,6 +1108,14 @@ export function InboxPage() {
             </EmptyState>
           ) : (
             <section aria-label="Inbox items" className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
+              {selection.selecting && view === 'open' ? (
+                <BulkBar
+                  visible={selectable}
+                  selection={selection}
+                  typeLabel={typeChipLabel}
+                  onClose={selection.stop}
+                />
+              ) : null}
               <HeldItems count={live.held} onShow={live.release} />
               {items.length === 0 ? (
                 <Card>
@@ -1101,6 +1137,16 @@ export function InboxPage() {
                       name={name}
                       open={open}
                       onToggle={() => flip(pg.key, open)}
+                      check={
+                        selection.selecting ? (
+                          <GroupSelectBox
+                            ids={openIds(pg.tasks.flatMap((t) => [...t.needs, ...t.fyi]))}
+                            selected={selection.selected}
+                            label={`Select all of ${name}`}
+                            onSelect={selection.set}
+                          />
+                        ) : null
+                      }
                       okAll={okAllButton(
                         pg.tasks.flatMap((t) => t.fyi),
                         (n) => `OK all ${n} FYI`,
@@ -1112,7 +1158,8 @@ export function InboxPage() {
                         const tOpen = isOpen(tg.key, tIds, tUrgent);
                         const bundled = bundling ? tg.fyi.filter((i) => i.type === 'assumption') : [];
                         const loose = tg.fyi.filter((i) => !bundled.includes(i));
-                        const shown = bundles.has(tg.key) || has(bundled.map((i) => i.id));
+                        // Selection mode opens the bundles: every selected card is on screen.
+                        const shown = selection.selecting || bundles.has(tg.key) || has(bundled.map((i) => i.id));
                         return (
                           <TaskGroupView
                             key={tg.key}
@@ -1120,6 +1167,16 @@ export function InboxPage() {
                             platform={pg.projectId === null}
                             open={tOpen}
                             onToggle={() => flip(tg.key, tOpen)}
+                            check={
+                              selection.selecting ? (
+                                <GroupSelectBox
+                                  ids={openIds([...tg.needs, ...tg.fyi])}
+                                  selected={selection.selected}
+                                  label={`Select all of ${tg.task?.key ?? 'this group'}`}
+                                  onSelect={selection.set}
+                                />
+                              ) : null
+                            }
                           >
                             {cards(tg.needs)}
                             {cards(loose)}
@@ -1186,6 +1243,33 @@ export function InboxPage() {
  * between cards, `1`–`9` pick an option of the focused card, `r` the recommended one, `a` approves / Done / OK, `c`
  * discusses it (VM-932), `u` undoes the newest held answer. Gated approvals and owner checks need their key twice within 2 s.
  */
+/**
+ * Selection keys (task VM-933, design VM-928 artboard 13): `x` selects the focused card (and starts selection mode),
+ * Esc leaves selection mode when no dialog or menu takes it.
+ */
+function useSelectKey(selection: ReturnType<typeof useSelection>, enabled: boolean) {
+  const ref = useRef(selection);
+  ref.current = selection;
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || ignoresKey(e)) return;
+      if (e.key === 'Escape' && ref.current.selecting && !document.querySelector('[role="dialog"],[role="menu"]')) {
+        ref.current.stop();
+        return;
+      }
+      if (e.key.toLowerCase() !== 'x') return;
+      const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('[data-inbox-card]');
+      const id = card?.getAttribute('data-inbox-card');
+      if (!id) return;
+      e.preventDefault();
+      ref.current.toggle(id);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [enabled]);
+}
+
 function useInboxKeys(answers: HeldAnswers) {
   const [focused, setFocused] = useState<string | null>(null);
   const [armed, setArmed] = useState<{ id: string; key: string; at: number } | null>(null);

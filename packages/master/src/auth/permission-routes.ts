@@ -40,6 +40,10 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   acknowledgeInboxItem: 'inbox.acknowledge',
   acknowledgeInboxItems: 'inbox.acknowledge',
   clearStaleInboxItems: 'inbox.answer',
+  bulkInboxItems: 'inbox.answer',
+  // A controller's proposed answer (VM-932): a step towards the answer, by those who may answer.
+  suggestInboxAnswer: 'inbox.answer',
+  dismissInboxSuggestion: 'inbox.answer',
   getInboxSecret: 'inbox.secret_answer',
   createRequest: 'controller.request',
   // Runs and jobs

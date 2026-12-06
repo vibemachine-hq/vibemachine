@@ -1,0 +1,122 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { InboxBulkAction, InboxItem, InboxType } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { actionCounts, checkState, resultText, selectChoices, selectionText } from './bulk.js';
+import { BulkConfirmDialog } from './BulkBar.js';
+
+const OK = [
+  { key: 'ok', label: 'OK' },
+  { key: 'change', label: 'Change' },
+];
+const YES_NO = [
+  { key: 'a', label: 'Postgres' },
+  { key: 'b', label: 'SQLite' },
+];
+let n = 0;
+const item = (over: Partial<InboxItem>): InboxItem => ({
+  id: `01JITEM00000000000000000${String(++n).padStart(2, '0')}`,
+  version: 1,
+  project_id: null,
+  type: 'question',
+  title: 'Which DB?',
+  context: '',
+  options: YES_NO,
+  default_option: null,
+  urgency: 'normal',
+  blocking: false,
+  task_ids: [],
+  run_id: null,
+  gate: null,
+  status: 'open',
+  auto_resolve_after: null,
+  auto_resolve_at: null,
+  answer: null,
+  thread: [],
+  created_by: 'owner',
+  created_at: '2026-12-06T12:00:00.000Z',
+  ...over,
+});
+const label = (t: InboxType) => ({ assumption: 'Agent decisions', question: 'Questions' })[t as 'question'] ?? t;
+
+const assumption = () => item({ type: 'assumption', options: OK, default_option: 'ok', title: 'Used WAL' });
+const approval = () =>
+  item({
+    type: 'approval',
+    gate: 'deploy',
+    options: [
+      { key: 'approve', label: 'Approve' },
+      { key: 'reject', label: 'Reject' },
+    ],
+  });
+const check = () => item({ type: 'owner_task', options: [{ key: 'done', label: 'Done' }], default_option: 'done' });
+
+describe('selection helpers', () => {
+  it('offers all, FYI, recommended, stale and one entry per type present', () => {
+    const a = assumption();
+    const q = item({ default_option: 'b' });
+    const s = item({ stale_reason: 'its task is done' });
+    const gone = item({ status: 'resolved' });
+    const choices = selectChoices([a, q, s, gone, approval()], label);
+    const ids = Object.fromEntries(choices.map((c) => [c.key, c.ids.length]));
+    expect(ids).toEqual({
+      all: 4,
+      fyi: 1,
+      recommended: 2,
+      stale: 1,
+      'type:assumption': 1,
+      'type:question': 2,
+      'type:approval': 1,
+    });
+  });
+
+  it('counts each action and never counts protected items for accept', () => {
+    const counts = actionCounts([assumption(), assumption(), item({ default_option: 'a' }), approval(), check()]);
+    expect(counts).toEqual({ acknowledge: 2, accept_recommended: 3, resolve: 5, discuss: 5 });
+  });
+
+  it('reads the selection and the head state', () => {
+    expect(selectionText([assumption(), assumption(), item({})], label)).toBe('2 Agent decisions · 1 Questions');
+    expect(checkState(['a', 'b'], new Set(['a']))).toBe('some');
+    expect(checkState(['a', 'b'], new Set(['a', 'b']))).toBe('all');
+    expect(checkState([], new Set(['a']))).toBe('none');
+    expect(resultText({ applied: 10, skipped: 0, failed: 1 })).toBe('10 applied · 1 failed');
+  });
+});
+
+const render = (action: InboxBulkAction, items: InboxItem[]) =>
+  renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <BulkConfirmDialog
+        action={action}
+        items={items}
+        typeLabel={label}
+        busy={false}
+        error={null}
+        onCancel={() => {}}
+        onApply={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+
+describe('BulkConfirmDialog', () => {
+  it('names counts per type, the picked options and the skipped owner checks', () => {
+    const html = render('accept_recommended', [
+      assumption(),
+      assumption(),
+      item({ default_option: 'a', recommended_option: 'b' }),
+      check(),
+    ]);
+    expect(html).toContain('Apply “Accept recommended” to 3 of 4 items?');
+    expect(html).toContain('answered with SQLite');
+    expect(html).toContain('answered with OK');
+    expect(html).toContain('skipped: owner checks are never accepted in bulk');
+    expect(html).toContain('Gated approvals and owner checks are never approved in bulk.');
+  });
+
+  it('resolve asks for a reason when approvals or owner checks are selected', () => {
+    const html = render('resolve', [approval(), item({})]);
+    expect(html).toContain('to 1 of 2 items?');
+    expect(html).toContain('Reason (needed for 1 gated approval or owner check, at least 20 characters)');
+  });
+});

@@ -159,6 +159,8 @@ import {
 } from '../schemas/dbmaint.js';
 import {
   InboxAnswerRequest,
+  InboxBulkRequest,
+  InboxBulkResult,
   InboxCreate,
   ControllerRequestCreate,
   ControllerRequestResult,
@@ -1717,6 +1719,18 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     body: InboxAcknowledgeRequest,
     response: InboxAcknowledged,
+  },
+  bulkInboxItems: {
+    method: 'POST',
+    path: '/inbox/bulk',
+    summary:
+      'One action on many items (task VM-933): acknowledge, accept_recommended, resolve or discuss; per-item results ' +
+      '(applied, skipped with why, failed with the error), each item audited on its own. Gated approvals and owner ' +
+      'checks are never approved in bulk, only resolved with a reason',
+    tags: ['inbox'],
+    scopes: [O, C, CG],
+    body: InboxBulkRequest,
+    response: InboxBulkResult,
   },
   clearStaleInboxItems: {
     method: 'POST',

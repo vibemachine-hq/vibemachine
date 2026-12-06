@@ -14,6 +14,7 @@ import { listQuery } from '../api/list.js';
 import { AUTO_RESOLVE_MAX_MINUTES } from '../config/schema.js';
 import { named } from './registry.js';
 import { CONTROLLER_REQUEST_ACTIONS } from '../constants.js';
+import { INBOX_BULK_ACTIONS, INBOX_BULK_MAX } from '../inbox-bulk.js';
 
 /** SPEC §4.5 */
 export const INBOX_TYPES = [
@@ -357,6 +358,60 @@ export const InboxAcknowledgeRequest = named(
 export type InboxAcknowledgeRequest = z.infer<typeof InboxAcknowledgeRequest>;
 export const InboxAcknowledged = named('InboxAcknowledged', z.object({ items: z.array(InboxItem) }));
 export type InboxAcknowledged = z.infer<typeof InboxAcknowledged>;
+
+/**
+ * `POST /inbox/bulk` (task VM-933): one action on many items. `acknowledge` (assumptions, health, digests, updates),
+ * `accept_recommended` (questions, decisions, assumptions: the recommended option, else the default), `resolve`
+ * (gated approvals and owner checks only with `reason`), `discuss` (one message per controller). Gated approvals and
+ * owner checks are never approved in bulk. `dry_run` only reports what would happen.
+ */
+export const InboxBulkRequest = named(
+  'InboxBulkRequest',
+  z.object({
+    action: z.enum(INBOX_BULK_ACTIONS),
+    ids: z.array(Ulid).min(1).max(INBOX_BULK_MAX),
+    /** One reason for the whole selection: noted in each item's thread; needed to resolve protected items. */
+    reason: z.string().max(4000).optional(),
+    dry_run: z.boolean().optional(),
+  }),
+);
+export type InboxBulkRequest = z.input<typeof InboxBulkRequest>;
+
+/** One item's result of a bulk action: applied, skipped (with why) or failed (with the error). */
+export const InboxBulkItemResult = named(
+  'InboxBulkItemResult',
+  z.object({
+    id: Ulid,
+    /** null when the item was not found (or not visible to the caller). */
+    type: InboxType.nullable(),
+    title: z.string().nullable(),
+    outcome: z.enum(['applied', 'skipped', 'failed']),
+    /** The option answered with (accept_recommended, acknowledge of assumptions/digests). */
+    option: z.string().nullable(),
+    /** Why it was skipped or failed. */
+    message: z.string().nullable(),
+    /** Error code of a failure (`not_found`, `invalid_transition`, `forbidden`, …). */
+    code: z.string().nullable(),
+    /** The item after the action (applied ones; absent in a dry run). */
+    item: InboxItem.optional(),
+  }),
+);
+export type InboxBulkItemResult = z.infer<typeof InboxBulkItemResult>;
+
+export const InboxBulkResult = named(
+  'InboxBulkResult',
+  z.object({
+    action: z.enum(INBOX_BULK_ACTIONS),
+    dry_run: z.boolean(),
+    applied: z.int(),
+    skipped: z.int(),
+    failed: z.int(),
+    results: z.array(InboxBulkItemResult),
+    /** `discuss`: the controller sessions that got the items. */
+    run_ids: z.array(Ulid).optional(),
+  }),
+);
+export type InboxBulkResult = z.infer<typeof InboxBulkResult>;
 
 /** `POST /inbox/stale/clear` (task VM-934): one project (slug, ULID or `global`) or, omitted, every project. */
 export const InboxClearStaleRequest = named(

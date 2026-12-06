@@ -320,6 +320,51 @@ describe('system health items (VM-145)', () => {
   });
 });
 
+describe('vibem inbox bulk (VM-933)', () => {
+  it('accepts the recommended option of a project selection by type, skipping approvals; per-item lines', async () => {
+    await vibem(['project', 'new', 'Bulk Proj']);
+    const ask = async (title: string, ...extra: string[]) =>
+      idOf((await vibem(['ask', title, '-p', 'bulk-proj', '--opt', 'a=Yes', '--opt', 'b=No', ...extra])).out);
+    const q1 = await ask('First?', '--default', 'a');
+    const q2 = await ask('Second?', '--default', 'a', '--recommend', 'b');
+    const q3 = await ask('Third?');
+    const gate = idOf((await vibem(['approve-request', 'deploy', 'Ship it?', '-p', 'bulk-proj', '--no-wait'])).out);
+    const dry = await vibem([
+      'inbox',
+      'bulk',
+      'accept',
+      '-p',
+      'bulk-proj',
+      '--type',
+      'question',
+      '--dry-run',
+      '--json',
+    ]);
+    expect(dry.code, dry.err.join('\n')).toBe(0);
+    expect(parse<{ applied: number; skipped: number }>(dry.out)).toMatchObject({ applied: 2, skipped: 1 });
+    const res = await vibem(['inbox', 'bulk', 'accept', q1, q2, q3, gate]);
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out[0]).toMatch(new RegExp(`^applied {2}${q1} {2}question {2}option:a `));
+    expect(res.out[1]).toMatch(new RegExp(`^applied {2}${q2} {2}question {2}option:b `));
+    expect(res.out[2]).toMatch(/^skipped .*\(no recommended or default option\)$/);
+    expect(res.out[3]).toMatch(/^skipped .*\(approvals are never accepted in bulk\)$/);
+    expect(res.out.at(-1)).toBe('2 applied, 2 skipped, 0 failed');
+  });
+
+  it('refuses an unknown action and a call without ids or a selection', async () => {
+    expect((await vibem(['inbox', 'bulk', 'approve', '01M00000000000000000000000'])).code).not.toBe(0);
+    const res = await vibem(['inbox', 'bulk', 'ack']);
+    expect(res.code).not.toBe(0);
+    expect(res.err.join('\n')).toMatch(/name item ids or select them/);
+  });
+
+  it('exits 1 when an item failed', async () => {
+    const res = await vibem(['inbox', 'bulk', 'resolve', '01M00000000000000000000000']);
+    expect(res.code).toBe(1);
+    expect(res.out[0]).toMatch(/^failed {2}01M00000000000000000000000 {2}- .*\(inbox item not found\)$/);
+  });
+});
+
 describe('question groups (VM-927)', () => {
   it('ask refuses several questions in one item and tells the agent to split them', async () => {
     const res = await vibem(['ask', 'Open points', '-p', 'inbox-proj', '-c', 'Q1: auth?\nQ2: host?']);
