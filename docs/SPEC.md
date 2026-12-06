@@ -5326,6 +5326,18 @@ like `notifications.*`: a controller that could re-point a role could route code
 The safety procedure is implemented in VM-858: data migrations in code (`data_migrations`, `vibem-master migrate
 status | --dry-run [--db FILE] | rollback <id> | retry <id>`), runbook in `docs/OPERATIONS.md` "Infrastructure
 migrations".
+Implemented in VM-819 (data migration `VM-819-integrations`, `packages/master/src/integrations/legacy.ts` and
+`legacy-bridge.ts`; API.md "Integrations"; agent decisions 2026-12-06 in `DECISIONS.md`). Until the provider milestones
+move the adapters, the legacy records stay what the platform runs on: the master **mirrors** them into the integration
+rows (at start and after writes through the old paths; a value is re-applied only when its legacy record changed) and
+integration writes on legacy-backed rows go **through** to the account / git provider; rows mirrored from a setting
+(ntfy, Telegram, an external registry) change through that setting (409 `legacy_setting`); global roles set by the owner
+go back to the default provider, `notifications.channels` and `registry.*`. Aliases follow `docs/COMPATIBILITY.md`
+(VM-862): `Deprecation: @<time>` (RFC 9745) + `Sunset` instead of `Deprecation: true`, plus the `Link` header. Not
+deprecated in this release (no successor does their job yet): `GET|PATCH /accounts…` and `vibem account ls|show|set`
+(state, usage, plan, priority and colour stay in the account table), the git provider, registry and ntfy/Telegram test
+routes and `vibem git provider test` / `vibem registry test` (deprecated when their providers get integration adapters,
+M15–M17).
 Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the

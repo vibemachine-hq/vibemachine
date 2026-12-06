@@ -1,0 +1,344 @@
+// After the integrations migration (task VM-819, SPEC §17.44.8): the old git provider and account routes keep working
+// and answer with Deprecation/Sunset/Link headers; writes through /integrations reach the legacy records; owner role
+// changes go back to the legacy settings; and the behaviour the platform runs on — the git provider a project merges
+// through, the registry a build pushes to, where notifications go and which account a run gets — is the same before
+// and after the migration.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  ExtensionRegistry,
+  NoGitProvider,
+  NOTIFICATION_CHANNELS,
+  type GitProvider,
+  type Integration,
+  type JsonObject,
+} from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AccountService } from '../src/accounts/service.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/fake.js';
+import { GitProviderService } from '../src/git/providers.js';
+import { syncLegacyIntegrations } from '../src/integrations/legacy.js';
+import { PushService } from '../src/push/service.js';
+import { RegistryService } from '../src/registry/service.js';
+import { memoryDb } from './db.js';
+
+class NamedFake extends FakeGitProvider {
+  constructor(override readonly name: string) {
+    super();
+  }
+}
+
+const tick = async () => {
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+};
+
+/** Legacy records as on a running install (fictional values). */
+function seedLegacy(db: MasterDatabase) {
+  const r = db.repos;
+  r.gitProviders.create({ name: 'none', kind: 'none', env: true });
+  r.gitProviders.create({ name: 'builtin', kind: 'builtin', env: true });
+  r.gitProviders.create({
+    name: 'gitea-lab',
+    kind: 'gitea',
+    url: 'https://lab.example.com',
+    token_secret: 'LAB_TOKEN',
+  });
+  r.gitProviders.setDefault('builtin');
+  const shop = r.projects.create({ slug: 'shop', name: 'Shop', git_provider: 'gitea-lab' });
+  const docs = r.projects.create({
+    slug: 'docs',
+    name: 'Docs',
+    git_provider: 'builtin',
+    config_overrides: {
+      registry: { kind: 'external', url: 'https://registry.example.com', username: 'ci', secret: 'REG_TOKEN' },
+    },
+  });
+  r.accounts.create({ provider: 'claude', name: 'max-a', kind: 'subscription', nodes: ['n1'], priority: 1 });
+  r.accounts.create({ provider: 'claude', name: 'key-b', kind: 'api_key', secret: 'CLAUDE_KEY', priority: 0 });
+  r.accounts.create({
+    provider: 'codex',
+    name: 'cx',
+    kind: 'subscription',
+    nodes: ['n1'],
+    allowed_projects: [docs.id],
+  });
+  r.config.put({
+    registry: { kind: 'gitea', provider: 'gitea-lab', namespace: 'img' },
+    notifications: {
+      channels: ['webpush', 'ntfy'],
+      ntfy: { server: 'https://ntfy.example.com', topic: 'alerts', token_secret: null },
+      routes: { run_failed: ['ntfy'], inbox_blocking: ['webpush', 'ntfy'] },
+    },
+  });
+  return { shop, docs };
+}
+
+describe('behaviour after the integrations migration is unchanged (VM-819 scenarios)', () => {
+  let db: MasterDatabase;
+  beforeEach(() => {
+    db = memoryDb();
+  });
+  afterEach(() => db.close());
+
+  /** What runs, merges, registry pushes, notifications and account selection read, as one comparable snapshot. */
+  function behaviour() {
+    const registry = new ExtensionRegistry();
+    registry.registerBuiltin('git', new NoGitProvider());
+    registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
+    const git = new GitProviderService({
+      repos: db.repos,
+      registry,
+      env: { gitProvider: 'builtin', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'X' },
+      createGitea: () => new NamedFake('gitea'),
+    });
+    const accounts = new AccountService({ db, repos: db.repos });
+    const reg = new RegistryService({ repos: db.repos, gitProviders: git });
+    const push = new PushService({ repos: db.repos });
+    const projects = db.repos.projects.list({});
+    const out: Record<string, unknown> = {
+      new_project_provider: git.forNewProject().name,
+      registry_global: (() => {
+        try {
+          return reg.location();
+        } catch (err) {
+          return String(err);
+        }
+      })(),
+      routes: Object.fromEntries(
+        ['run_failed', 'inbox_blocking', 'health'].flatMap((k) =>
+          NOTIFICATION_CHANNELS.map((c) => [`${k}:${c}`, push.routed(k as never, c)]),
+        ),
+      ),
+    };
+    for (const p of projects) {
+      out[`${p.slug}:merge_provider`] = git.forProject(p.id).name;
+      out[`${p.slug}:registry`] = (() => {
+        try {
+          return reg.location(p);
+        } catch (err) {
+          return String(err);
+        }
+      })();
+      for (const provider of ['claude', 'codex'] as const) {
+        for (const mode of ['dev', 'test'] as const) {
+          out[`${p.slug}:${provider}:${mode}`] =
+            accounts.select({ provider, projectId: p.id, nodeId: 'n1', mode })?.name ?? null;
+        }
+      }
+    }
+    return out;
+  }
+
+  it('merges, registry pushes, notifications and account selection read the same before and after', async () => {
+    seedLegacy(db);
+    const before = behaviour();
+    await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
+    expect(db.repos.integrations.list().length).toBeGreaterThan(5);
+    expect(behaviour()).toEqual(before);
+    // A second mirror (a restart) changes nothing either.
+    syncLegacyIntegrations(db);
+    expect(behaviour()).toEqual(before);
+    expect(before).toMatchObject({
+      new_project_provider: 'builtin',
+      'shop:merge_provider': 'gitea', // the added Gitea instance (the fake's name)
+      'docs:merge_provider': 'builtin',
+      'shop:claude:dev': 'max-a',
+      'docs:codex:dev': 'cx',
+      'shop:codex:dev': null,
+    });
+    expect(before.routes).toMatchObject({
+      'run_failed:ntfy': true,
+      'run_failed:webpush': false,
+      'inbox_blocking:webpush': true,
+      'inbox_blocking:telegram': false,
+    });
+  });
+});
+
+describe('old routes as aliases and writes through /integrations (VM-819)', () => {
+  let db: MasterDatabase;
+  let app: FastifyInstance;
+  let dir: string;
+  let ids: ReturnType<typeof seedLegacy>;
+  const tok: Record<string, string> = {};
+
+  beforeEach(async () => {
+    db = memoryDb();
+    dir = await mkdtemp(join(tmpdir(), 'vibem-vm819-'));
+    ids = seedLegacy(db);
+    // As at master start: the data migration first, then the app.
+    await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
+    const tokens = new TokenService({ repos: db.repos });
+    tok.owner = tokens.create({ scope: 'owner' }).secret;
+    const registry = new ExtensionRegistry();
+    registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_GIT_PROVIDER: 'builtin' }),
+      logger: pino({ level: 'silent' }),
+      db,
+      tokens,
+      extensions: registry,
+    });
+    await app.ready();
+    await tick();
+    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY']) {
+      const s = await api('POST', '/secrets', { name, value: `value-of-${name.toLowerCase()}` });
+      expect(s.statusCode, s.body).toBe(201);
+    }
+  });
+  afterEach(async () => {
+    await app.close();
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const api = (method: string, url: string, payload?: unknown) =>
+    app.inject({
+      method: method as never,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${tok.owner}` },
+      ...(payload !== undefined ? { payload: payload as never } : {}),
+    });
+  const integration = async (ref: string) => {
+    const res = await api('GET', `/integrations/${encodeURIComponent(ref)}`);
+    return res.statusCode === 200 ? (res.json() as Integration) : undefined;
+  };
+
+  it('old git provider routes keep working, with Deprecation, Sunset and a successor Link', async () => {
+    const list = await api('GET', '/git/providers');
+    expect(list.statusCode).toBe(200);
+    expect(list.headers.deprecation).toMatch(/^@\d+$/);
+    expect(list.headers.sunset).toBe(new Date('2027-02-04T00:00:00Z').toUTCString());
+    expect(list.headers.link).toBe('</api/v1/integrations?kind=git>; rel="successor-version"');
+    const added = await api('POST', '/git/providers', {
+      name: 'gitea-home',
+      kind: 'gitea',
+      url: 'https://home.example.com',
+      token_secret: 'HOME_TOKEN',
+    });
+    expect(added.statusCode, added.body).toBe(201);
+    expect(added.headers.deprecation).toBeDefined();
+    await tick();
+    expect(await integration('gitea-home')).toMatchObject({
+      provider: 'gitea',
+      source: 'migrated',
+      auth: { secret: 'HOME_TOKEN' },
+      migrated_from: { table: 'git_providers', key: 'gitea-home' },
+    });
+    const renamed = await api('PATCH', '/git/providers/gitea-home', { name: 'gitea-house' });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect(renamed.headers.link).toBe('</api/v1/integrations/gitea-home>; rel="successor-version"');
+    await tick();
+    const house = await integration('gitea-house');
+    expect(house?.migrated_from).toEqual({ table: 'git_providers', key: 'gitea-house' });
+    // The default through the old route moves the global repo_host role.
+    expect((await api('POST', '/git/providers/gitea-house/default')).statusCode).toBe(200);
+    await tick();
+    const roles = (await api('GET', `/projects/${ids.shop.id}/integrations`)).json() as {
+      roles: { role: string; value: unknown; source: string }[];
+    };
+    // The project keeps its pinned provider.
+    expect(roles.roles.find((r) => r.role === 'repo_host')).toMatchObject({ value: 'gitea-lab', source: 'project' });
+    expect(((await api('GET', '/config?effective=1')).json() as { effective: JsonObject }).effective).toMatchObject({
+      integrations: { roles: { repo_host: 'gitea-house' } },
+    });
+    // Kind-specific routes are not deprecated.
+    expect((await api('GET', '/accounts')).headers.deprecation).toBeUndefined();
+    expect((await api('POST', '/git/providers/gitea-lab/test')).headers.deprecation).toBeUndefined();
+  });
+
+  it('old account routes keep working: create and delete are mirrored with the same id', async () => {
+    const created = await api('POST', '/accounts', { provider: 'codex', name: 'cx-2', kind: 'subscription' });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.headers.link).toBe('</api/v1/integrations>; rel="successor-version"');
+    await tick();
+    const id = created.json().id as string;
+    expect(await integration(id)).toMatchObject({ name: 'cx-2', provider: 'codex', kinds: ['ai'] });
+    const patched = await api('PATCH', `/accounts/${id}`, { enabled: false });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.headers.deprecation).toBeUndefined();
+    await tick();
+    expect((await integration(id))?.enabled).toBe(false);
+    const gone = await api('DELETE', `/accounts/${id}`);
+    expect(gone.statusCode).toBe(200);
+    expect(gone.headers.link).toBe(`</api/v1/integrations/${id}>; rel="successor-version"`);
+    await tick();
+    expect(await integration(id)).toBeUndefined();
+  });
+
+  it('writes through /integrations reach accounts and git providers', async () => {
+    const acc = await api('POST', '/integrations', {
+      name: 'key-c',
+      provider: 'claude',
+      auth: { method: 'token', secret: 'CLAUDE_KEY' },
+      allowed_projects: ['shop'],
+    });
+    expect(acc.statusCode, acc.body).toBe(201);
+    const id = (acc.json() as Integration).id;
+    expect(db.repos.accounts.get(id)).toMatchObject({
+      name: 'key-c',
+      kind: 'api_key',
+      secret: 'CLAUDE_KEY',
+      allowed_projects: [ids.shop.id],
+    });
+    const off = await api('PATCH', '/integrations/key-c', { enabled: false, name: 'key-d' });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(db.repos.accounts.get(id)).toMatchObject({ name: 'key-d', enabled: false });
+    expect((off.json() as Integration).name).toBe('key-d');
+    expect((await api('DELETE', '/integrations/key-d')).statusCode).toBe(200);
+    expect(db.repos.accounts.get(id)).toBeUndefined();
+
+    const git = await api('POST', '/integrations', {
+      name: 'gitea-new',
+      provider: 'gitea',
+      url: 'https://new.example.com',
+      auth: { method: 'token', secret: 'HOME_TOKEN' },
+      settings: { owner: 'team' },
+    });
+    expect(git.statusCode, git.body).toBe(201);
+    expect(db.repos.gitProviders.get('gitea-new')).toMatchObject({
+      kind: 'gitea',
+      owner: 'team',
+      token_secret: 'HOME_TOKEN',
+    });
+    expect((git.json() as Integration).migrated_from).toEqual({ table: 'git_providers', key: 'gitea-new' });
+    const moved = await api('PATCH', '/integrations/gitea-new', { url: 'https://moved.example.com' });
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(db.repos.gitProviders.get('gitea-new')?.url).toBe('https://moved.example.com');
+    expect((await api('DELETE', '/integrations/gitea-new')).statusCode).toBe(200);
+    expect(db.repos.gitProviders.get('gitea-new')).toBeUndefined();
+
+    // A row mirrored from a setting changes through that setting until its provider has an adapter.
+    const ntfy = await api('PATCH', '/integrations/ntfy', { settings: { topic: 'other' } });
+    expect(ntfy.statusCode).toBe(409);
+    expect(ntfy.json().error.details).toMatchObject({ reason: 'legacy_setting' });
+  });
+
+  it('owner role changes go back to the legacy settings; legacy setting changes move the roles', async () => {
+    const set = await api('PATCH', '/config', {
+      integrations: { roles: { notify: ['webpush'], registry: 'builtin' } },
+    });
+    expect(set.statusCode, set.body).toBe(200);
+    await tick();
+    await tick();
+    const global = db.repos.config.get()!.data as { notifications: { channels: string[] }; registry: { kind: string } };
+    expect(global.notifications.channels).toEqual(['webpush']);
+    expect(global.registry.kind).toBe('builtin');
+    // And the other way: the old config key moves the role.
+    expect((await api('PATCH', '/config', { notifications: { channels: ['webpush', 'ntfy'] } })).statusCode).toBe(200);
+    await tick();
+    await tick();
+    const eff = (await api('GET', '/config?effective=1')).json() as { effective: JsonObject };
+    expect(eff.effective).toMatchObject({
+      integrations: { roles: { notify: ['webpush', 'ntfy'], registry: 'builtin' } },
+      notifications: { channels: ['webpush', 'ntfy'] },
+    });
+  });
+});

@@ -147,6 +147,13 @@ function openedByDangerMode(caller: McpCaller, tool: McpTool): boolean {
 let cache: McpTool[] | undefined;
 
 /** Every tool an owner/controller token can use (cached; schemas are built once per process). */
+/** `DEPRECATED (removed in …; use …): <summary>`, the summary shortened so the whole stays within 160 characters. */
+function deprecatedDescription(d: NonNullable<RouteDef['deprecated']>, base: string): string {
+  const prefix = `DEPRECATED (removed in v${d.removal_version}, ${d.removal_date}; use ${d.use}): `;
+  const room = 160 - prefix.length;
+  return prefix + (base.length <= room ? base : `${base.slice(0, Math.max(0, room - 1)).trimEnd()}…`);
+}
+
 export function allMcpTools(): McpTool[] {
   if (cache) return cache;
   const out: McpTool[] = [];
@@ -160,9 +167,7 @@ export function allMcpTools(): McpTool[] {
     out.push({
       name: snakeName(id),
       // Deprecated routes (task VM-862) say when they go and what replaces them.
-      description: def.deprecated
-        ? `DEPRECATED (removed in v${def.deprecated.removal_version}, ${def.deprecated.removal_date}; use ${def.deprecated.use}): ${base}`
-        : base,
+      description: def.deprecated ? deprecatedDescription(def.deprecated, base) : base,
       inputSchema: inputSchema(def),
       operationId: id,
       group,

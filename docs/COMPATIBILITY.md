@@ -57,9 +57,31 @@ This page is the policy for changing it and the API behind it (task VM-862; reco
 | --- | --- | --- | --- | --- | --- |
 | `vibem pkg install` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem tool add` |
 | `vibem pkg rm` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem tool rm` |
+| `vibem git provider ls` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem integration ls --kind git` |
+| `vibem git provider add` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem integration add` |
+| `vibem git provider set` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem integration set` |
+| `vibem git provider rm` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem integration rm` |
+| `vibem git provider default` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem integration use <name> --role repo_host --global` |
+| `vibem account add` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem integration add` |
+| `vibem account rm` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem integration rm` |
+| `GET /git/provider` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `GET /projects/:id/integrations` |
+| `GET /git/providers` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `GET /integrations?kind=git` |
+| `POST /git/providers` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `POST /integrations` |
+| `PATCH /git/providers/:name` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `PATCH /integrations/:ref` |
+| `DELETE /git/providers/:name` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `DELETE /integrations/:ref` |
+| `POST /git/providers/:name/default` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `PATCH /config integrations.roles.repo_host` |
+| `POST /accounts` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `POST /integrations` |
+| `DELETE /accounts/:id` | route | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `DELETE /integrations/:ref` |
 
-`pkg install|rm` edit the tool list since VM-874 (SPEC §17.32.1). The integrations migration (VM-819) will add its
-aliases here.
+`pkg install|rm` edit the tool list since VM-874 (SPEC §17.32.1).
+
+The git provider and account aliases come from the integrations migration (VM-819, SPEC §17.44.8): the old routes and
+commands keep working and are translated to integrations (writes through `/integrations` reach the same records);
+their answers also carry `Link: </api/v1/integrations…>; rel="successor-version"`. Kind-specific actions stay
+first-class and are not deprecated: `vibem account ls|show|set|login|setup-token|refresh` (`GET|PATCH /accounts…`:
+state, usage, plan, priority and colour stay in the account table), `vibem git provider test`, `vibem registry
+test|usage|cleanup`, the ntfy/Telegram test routes (until their providers get integration adapters, M15–M17),
+`vibem mcp check|install|import` and `vibem git account|webhooks`.
 
 Not deprecations (kept on purpose, no removal planned):
 

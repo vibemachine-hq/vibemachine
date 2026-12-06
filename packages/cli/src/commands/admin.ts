@@ -1,6 +1,6 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, Project, Repo, SecretInput } from '@vibem/shared';
-import { ApiError, EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
+import { ApiError, EXPLICIT_NULL, integrationAlias, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import { rawValue, type Context } from '../context.js';
@@ -878,6 +878,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'provider', 'ls'],
+    deprecated: integrationAlias('vibem integration ls --kind git'),
     summary: 'configured git providers: kind, URL, default, projects, capabilities (decision 59)',
     async run(ctx) {
       const res = await ctx.call('listGitProviders', { query: { limit: 200 } as never });
@@ -897,6 +898,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'provider', 'add'],
+    deprecated: integrationAlias('vibem integration add'),
     summary:
       'add a Gitea, GitHub or GitLab instance as git provider (owner): [--kind gitea|github|gitlab], --url (GitHub/GitLab default to github.com/gitlab.com), --token - (stdin) or --token-secret <vault secret>, [--owner org]',
     args: [{ name: 'name', required: true }],
@@ -940,6 +942,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'provider', 'set'],
+    deprecated: integrationAlias('vibem integration set'),
     summary:
       'change an added provider: --name (rename; projects follow), --url, --owner, --token - (a new value rotates its secret), --token-secret',
     args: [{ name: 'name', required: true }],
@@ -974,6 +977,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'provider', 'rm'],
+    deprecated: integrationAlias('vibem integration rm'),
     summary: 'remove an added provider (not the default, not while projects use it)',
     args: [{ name: 'name', required: true }],
     write: true,
@@ -1012,6 +1016,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'provider', 'default'],
+    deprecated: integrationAlias('vibem integration use <name> --role repo_host --global'),
     summary: 'make a provider the default for new projects (existing projects keep theirs)',
     args: [{ name: 'name', required: true }],
     write: true,

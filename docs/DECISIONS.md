@@ -3166,6 +3166,30 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   restore of that backup with the master stopped (`vibem-master migrate rollback <id>`) plus a `rolled_back` record so
   the same binary does not re-apply it; `migrate retry <id>` releases it. "Dev before prod" stays a runbook step: the
   deploy scripts are installation-specific (private companion repo).
+- 2026-12-06 (task VM-819, integrations migration): the git, registry, notification and account code keeps reading the
+  **legacy records** until M14–M17 move the adapters, so the migration is a mirror plus a bridge rather than a move.
+  (1) `syncLegacyIntegrations` derives rows from the legacy records (keyed by `migrated_from`) and the roles from the
+  legacy settings, and keeps a fingerprint per legacy record and per pinned role in `integration_legacy_state`: a value
+  is re-applied only when its legacy source changed, so a rerun is a no-op, owner edits through `/integrations` stay,
+  and a migrated row the owner deleted is not recreated while its legacy record is unchanged. The data migration runs
+  it once (backup first); the app re-runs it at start and after old-path writes, only while the migration is recorded
+  as applied (a rolled-back migration stops the mirror and the bridge). (2) Writes on `accounts`/`git_providers` rows
+  go through `AccountService`/`GitProviderService` (same checks, same events), and creating a `claude`/`codex` or
+  `gitea`/`github`/`gitlab` integration creates the account / provider; rows mirrored from settings (ntfy, Telegram,
+  external registry) answer 409 `legacy_setting` until their adapters exist rather than drifting from the setting the
+  platform uses. (3) Global roles the owner changes are written back (repo_host → default provider, notify →
+  `notifications.channels`, registry → `registry.*`); project roles are not (projects keep their provider, decision
+  59; a project registry/notify override stays the legacy override). (4) Headers follow VM-862 (`Deprecation:
+  @<time>` per RFC 9745 + `Sunset`) plus `Link: rel="successor-version"`, instead of `Deprecation: true`. (5) Deprecated
+  now: git provider CRUD/default and account create/delete (routes, `vibem git provider ls|add|set|rm|default`,
+  `vibem account add|rm`); not deprecated: account reads and `PATCH /accounts/:id` / `account ls|show|set` (kind state
+  stays in the account table) and every test route (`git provider test`, `registry test`, ntfy/Telegram test) until
+  integration Test has their adapters. A deprecated command prints its own one line; the routes it calls do not warn
+  again. (6) Mapping details: plugin git providers keep their name as provider; an account's `kind` goes to
+  `settings.account_kind`; a gitea registry's differing namespace/username/secret/pull secret become
+  `settings.registry_namespace`, `auth.username`, `auth.extra.registry`/`pull_secret`; ntfy/Telegram rows exist when a
+  layer enables the channel or it is configured; the gitea MCP toggle goes to the integration named `gitea` (else the
+  default provider when it is a Gitea, else the first Gitea); other MCP catalog entries stay in `mcp_catalog`.
 - 2026-12-06 (task VM-818, integration roles): role values are integration **names** (an old name resolves through the
   rename alias). A config write checks only the names it adds (like other references), so an integration disabled later
   does not block unrelated edits; a disabled integration is refused on write (`not_allowed`) and left out on read with a

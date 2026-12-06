@@ -17,6 +17,11 @@ export interface Deprecation {
   removal_date: string;
   /** What to use instead (`vibem config danger on`, `GET /tasks/:id`). */
   use: string;
+  /**
+   * The successor route's path under the API prefix (`/integrations?kind=git`): deprecated routes then also answer
+   * `Link: </api/v1/…>; rel="successor-version"` (RFC 5829; aliases of the integrations migration, VM-819).
+   */
+  successor?: string;
 }
 
 /** The deprecation window: at least two releases and at least 60 days, whichever ends later. */
@@ -60,5 +65,21 @@ export function deprecationHeaders(d: Deprecation): Record<string, string> {
   return {
     deprecation: `@${Math.floor(Date.parse(`${d.since_date}T00:00:00Z`) / 1000)}`,
     sunset: new Date(`${d.removal_date}T00:00:00Z`).toUTCString(),
+    ...(d.successor ? { link: `</api/v1${d.successor}>; rel="successor-version"` } : {}),
+  };
+}
+
+/**
+ * Aliases of the integrations migration (task VM-819, SPEC §17.44.8): the old git provider and account CRUD routes and
+ * commands stay working, translated to integrations, through the usual window.
+ */
+export function integrationAlias(use: string, successor?: string): Deprecation {
+  return {
+    since_version: '0.4.0',
+    since_date: '2026-12-06',
+    removal_version: '0.6.0',
+    removal_date: '2027-02-04',
+    use,
+    ...(successor ? { successor } : {}),
   };
 }

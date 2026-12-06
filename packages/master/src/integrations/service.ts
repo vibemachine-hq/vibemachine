@@ -39,6 +39,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { looksSecret } from '../mcp/service.js';
+import type { LegacyBridge } from './legacy-bridge.js';
 import { secretInputName, secretNameFrom, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -86,6 +87,8 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
 export class IntegrationService {
   /** Health checks in flight (one per integration). */
   private readonly checking = new Set<string>();
+  /** Writes on legacy-backed integrations go through the legacy records (VM-819); set once the services exist. */
+  private legacy: LegacyBridge | undefined;
 
   constructor(private readonly deps: IntegrationServiceDeps) {}
 
@@ -99,6 +102,10 @@ export class IntegrationService {
 
   private atomic<T>(fn: () => T): T {
     return this.deps.events ? this.deps.events.atomic(fn) : fn();
+  }
+
+  setLegacyBridge(bridge: LegacyBridge): void {
+    this.legacy = bridge;
   }
 
   adapter(provider: string): IntegrationAdapter | undefined {
@@ -329,6 +336,17 @@ export class IntegrationService {
     }
     const settings = this.checkSettings(body.provider, body.settings ?? {});
     const allowed = this.projectIds(body.allowed_projects ?? []);
+    // A legacy-backed provider (an account, a git provider) is created as its legacy record and mirrored (VM-819).
+    const legacyId = this.legacy?.create(body, actor);
+    if (legacyId) {
+      const mirrored = this.repo.get(legacyId);
+      if (mirrored) {
+        if (body.kinds && kinds.some((k) => !mirrored.kinds.includes(k))) this.repo.update(legacyId, { kinds });
+        const row = this.repo.get(legacyId)!;
+        this.publish('integration.created', row, actor, `integration ${row.name} added (${row.provider})`);
+        return this.entry(row);
+      }
+    }
     const id = newId();
     // The pasted secrets and the row commit together (a refused insert leaves no stray vault secret).
     const row = this.atomic(() => {
@@ -378,6 +396,7 @@ export class IntegrationService {
       });
     }
     this.checkNarrowing(row, kinds, allowed);
+    if (this.legacy?.handles(row)) return this.patchLegacy(row, body, actor, kinds, settings);
     const credentialChanged = body.auth !== undefined;
     const updated = this.atomic(() => {
       const auth =
@@ -416,6 +435,40 @@ export class IntegrationService {
     return this.entry(updated);
   }
 
+  /**
+   * A patch of a legacy-backed row (VM-819): the legacy part (name, url, credential, owner, allowed projects, enabled)
+   * goes to the legacy record and comes back through the mirror; kinds and other settings stay on the row.
+   */
+  private patchLegacy(
+    row: IntegrationRow,
+    body: IntegrationPatch,
+    actor: string,
+    kinds: IntegrationKind[] | undefined,
+    settings: Record<string, unknown> | undefined,
+  ): Integration {
+    this.legacy!.patch(row, body, actor);
+    const mirrored = this.repo.get(row.id) ?? row;
+    const rest = {
+      ...(kinds ? { kinds } : {}),
+      ...(settings ? { settings: { ...mirrored.settings, ...settings } } : {}),
+      ...(body.enabled !== undefined && row.migrated_table !== 'accounts' ? { enabled: body.enabled } : {}),
+    };
+    const next = Object.keys(rest).length ? this.repo.update(row.id, rest)! : mirrored;
+    if (next.name !== row.name) {
+      this.publish('integration.renamed', next, actor, `integration renamed ${row.name} → ${next.name}`, {
+        from: row.name,
+      });
+    }
+    const changed = Object.keys(body).filter((k) => k !== 'name');
+    if (changed.length) {
+      this.publish('integration.updated', next, actor, `integration ${next.name} changed (${changed.join(', ')})`, {
+        changed,
+      });
+    }
+    if (body.enabled === false) this.health().resolve(integrationHealthKey(row.id), 'integration disabled');
+    return this.entry(next);
+  }
+
   delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
     const row = this.row(ref);
     if (row.source === 'builtin' || row.source === 'env') {
@@ -432,6 +485,12 @@ export class IntegrationService {
         `integration ${row.name} is used by ${users.map(userText).join(', ')}: change those roles first`,
         { reason: 'in_use', users },
       );
+    }
+    if (this.legacy?.handles(row)) {
+      const out = this.legacy.delete(row, actor, opts);
+      this.publish('integration.deleted', row, actor, `integration ${row.name} removed`);
+      this.health().resolve(integrationHealthKey(row.id), 'integration removed');
+      return out;
     }
     const refs = [row.auth.secret, ...Object.values(row.auth.extra)];
     const result = this.atomic(() => {

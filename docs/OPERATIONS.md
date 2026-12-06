@@ -80,7 +80,10 @@ fix, so they follow this procedure (task VM-858):
      vibem-master migrate --dry-run --db /data/backups/vibem-backup-<time>/vibemachine.db
    ```
 
-   Read the diff: every source record must appear once, nothing unexpected may be removed.
+   Read the diff: every source record must appear once, nothing unexpected may be removed. For
+   `VM-819-integrations` (integrations): one `integrations` row per git provider except `none`, plus `builtin` and
+   `webpush`, ntfy/Telegram when configured, `registry`/`registry-<slug>` for external registries and one per account
+   (same id); `config` and `projects` change only under `integrations.roles`; no legacy table loses a row.
 2. **Dev before prod.** Deploy the version to the dev instance first (its own data, e.g. a restored copy of a
    production backup) and check it: `vibem-master migrate status`, `vibem doctor`, then the affected pages and a run
    that merges, pushes an image and notifies.

@@ -1491,6 +1491,18 @@ export const dataMigrations = sqliteTable('data_migrations', {
 });
 
 /**
+ * Legacy mirror state of the integrations migration (task VM-819, SPEC §17.44.8): per legacy record (`row:<table>:<key>`)
+ * and per project role it pins (`role:<scope>:<role>`) the fingerprint of the legacy value last mirrored. The mirror
+ * re-applies a legacy value only when it changed, so edits made through the integrations API stay; a row the owner
+ * deleted is not recreated while its legacy record stays the same.
+ */
+export const integrationLegacyState = sqliteTable('integration_legacy_state', {
+  key: text('key').primaryKey(),
+  hash: text('hash').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
+/**
  * The run's system log (task VM-54): lifecycle steps of the master and the node, kept with the run (deleted with it).
  * `output` is redacted before it is stored.
  */

@@ -1,3 +1,4 @@
+import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
 import {
@@ -1041,6 +1042,7 @@ export const routes = defineRoutes({
   getGitProvider: {
     method: 'GET',
     path: '/git/provider',
+    deprecated: integrationAlias('GET /projects/:id/integrations', '/integrations?kind=git'),
     summary:
       "The master's default git provider (new projects are hosted there): kind, reachability and capability flags " +
       '(task 324; all providers: GET /git/providers)',
@@ -1051,6 +1053,7 @@ export const routes = defineRoutes({
   listGitProviders: {
     method: 'GET',
     path: '/git/providers',
+    deprecated: integrationAlias('GET /integrations?kind=git', '/integrations?kind=git'),
     summary: 'Configured git providers (decision 59, task 411): builtin, none, env-seeded and added Gitea instances',
     tags: ['repos'],
     scopes: [O, C],
@@ -1060,6 +1063,7 @@ export const routes = defineRoutes({
   addGitProvider: {
     method: 'POST',
     path: '/git/providers',
+    deprecated: integrationAlias('POST /integrations', '/integrations'),
     summary: 'Add a Gitea instance as a git provider (owner only); 409 `exists`',
     tags: ['repos'],
     scopes: [O],
@@ -1070,6 +1074,7 @@ export const routes = defineRoutes({
   patchGitProvider: {
     method: 'PATCH',
     path: '/git/providers/:name',
+    deprecated: integrationAlias('PATCH /integrations/:ref', '/integrations/:ref'),
     summary: 'Change an added provider (If-Match); env-seeded ones change through their env vars (409)',
     tags: ['repos'],
     scopes: [O, CG],
@@ -1080,6 +1085,7 @@ export const routes = defineRoutes({
   deleteGitProvider: {
     method: 'DELETE',
     path: '/git/providers/:name',
+    deprecated: integrationAlias('DELETE /integrations/:ref', '/integrations/:ref'),
     summary:
       'Remove an added provider; 409 while it is the default or projects use it. Reports the auto-created token ' +
       'secret it leaves unused; `delete_secret=true` deletes it',
@@ -1102,6 +1108,7 @@ export const routes = defineRoutes({
   setDefaultGitProvider: {
     method: 'POST',
     path: '/git/providers/:name/default',
+    deprecated: integrationAlias('PATCH /config integrations.roles.repo_host', '/config'),
     summary: 'Make a provider the default for new projects (existing projects keep theirs)',
     tags: ['repos'],
     scopes: [O, CG],
@@ -4453,6 +4460,7 @@ export const routes = defineRoutes({
   createAccount: {
     method: 'POST',
     path: '/accounts',
+    deprecated: integrationAlias('POST /integrations', '/integrations'),
     summary: 'Register an account (vault secret or node-local login; SPEC §4.9, §17.30.1)',
     tags: ['accounts'],
     scopes: [O],
@@ -4482,6 +4490,7 @@ export const routes = defineRoutes({
   deleteAccount: {
     method: 'DELETE',
     path: '/accounts/:id',
+    deprecated: integrationAlias('DELETE /integrations/:ref', '/integrations/:ref'),
     summary: 'Delete an account (its runs keep account_id = null)',
     tags: ['accounts'],
     scopes: [O],
