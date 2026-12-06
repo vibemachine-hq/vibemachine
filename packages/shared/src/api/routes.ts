@@ -54,6 +54,7 @@ import {
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
+import { PermissionsQuery, PermissionsView } from '../permissions.js';
 import {
   PackageChangeRequest,
   PackageChangeResult,
@@ -3070,6 +3071,18 @@ export const routes = defineRoutes({
     query: ConfigPatchQuery,
     body: ConfigPatch,
     response: ConfigDocument,
+  },
+
+  getPermissions: {
+    method: 'GET',
+    path: '/permissions',
+    summary:
+      'Effective permissions per run type and controller (task VM-897): value, shipped default and the layer that ' +
+      'decided it; `project` adds its layer, `role` one role, `changed=1` only values that differ from the default',
+    tags: ['config'],
+    scopes: [O, C, R],
+    query: PermissionsQuery,
+    response: PermissionsView,
   },
 
   checkConfig: {

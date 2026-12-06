@@ -1305,7 +1305,9 @@ laneTask('Docs: supported players matrix', 'ready', 3);
 const laneA = r.lanes.create({
   project_id: music.id,
   name: 'Playlist sync engine',
-  task_ids: [la1.id, la2.id, la3.id],
+  // An ordered lane (VM-863): its runs take the list in this order, not by priority.
+  task_ids: [la3.id, la1.id, la2.id],
+  ordered: true,
   filter: null,
   owned_paths: ['src/sync/**', 'tests/sync/**'],
   justification: 'controller: sync engine tasks have no dependencies on device tasks; repo map shows disjoint paths',

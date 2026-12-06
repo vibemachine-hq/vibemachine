@@ -136,6 +136,9 @@ const STRICT_OWNER_PATHS = [
   'test_machines',
   // Where backups go and how many stay (task VM-6): a controller must not redirect or thin out the owner's backups.
   'backups',
+  // What every run type and controller may do (task VM-864/VM-897): no agent widens its own or another role's rights,
+  // whatever config-write capability or danger switch it has — one prompt injection must not be enough.
+  'permissions',
 ] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */

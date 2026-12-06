@@ -11,6 +11,9 @@ export interface LaneInput {
   owned_paths: string[];
   model?: string | null;
   node?: string | null;
+  ordered?: boolean;
+  order_policy?: Lane['order_policy'];
+  wait_for_merge?: boolean;
   justification: string;
   created_by: string;
 }
@@ -20,6 +23,9 @@ export type LaneUpdate = Partial<
     Lane,
     | 'name'
     | 'task_ids'
+    | 'ordered'
+    | 'order_policy'
+    | 'wait_for_merge'
     | 'filter'
     | 'owned_paths'
     | 'model'
@@ -71,6 +77,9 @@ export function laneRepository({ db, newId, now }: RepoContext) {
             name: input.name,
             status: 'open',
             task_ids: input.task_ids,
+            ordered: input.ordered ?? false,
+            order_policy: input.order_policy ?? 'stop',
+            wait_for_merge: input.wait_for_merge ?? false,
             filter: input.filter,
             owned_paths: input.owned_paths,
             model: input.model ?? null,

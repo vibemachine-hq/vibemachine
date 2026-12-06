@@ -330,3 +330,198 @@ describe('subtasks, lane task lists and idle reasons (VM-505)', () => {
     expect(refused.status).toBe(400);
   });
 });
+
+describe('ordered lanes (VM-863)', () => {
+  beforeEach(() => allowLanes(3));
+
+  const runIn = (lane: string | null, taskIds: string[] = []) => {
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      lane_id: lane,
+      task_ids: taskIds,
+    } as never);
+    return { run, token: tokens.create({ scope: `run:${run.id}` }).secret };
+  };
+  const next = async (lane: string) =>
+    (
+      await call<{ task: Task | null; reason?: string }>(
+        'GET',
+        '/projects/demo/tasks/next',
+        undefined,
+        runIn(lane).token,
+      )
+    ).body;
+  const keys = (v: LaneView) => v.tasks.map((t) => t.key);
+  const setStatus = (t: Task, status: Task['status']) => mdb.repos.tasks.update(t.id, { status } as never);
+
+  it('opens ordered with an explicit order; move, insert, remove and switching an existing lane work', async () => {
+    // Priorities say a, b, c; the order says c, a, b.
+    const a = await task({ title: 'a', priority: 1 });
+    const b = await task({ title: 'b', priority: 2 });
+    const c = await task({ title: 'c', priority: 3 });
+    const d = await task({ title: 'd' });
+    const e = await task({ title: 'e' });
+    const opened = await call('POST', L, {
+      name: 'Ordered',
+      tasks: [c.key, a.key, b.key],
+      ordered: true,
+      owned_paths: ['o/**'],
+      justification: why,
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    expect(opened.body).toMatchObject({ ordered: true, order_policy: 'stop', wait_for_merge: false });
+    expect(keys(opened.body)).toEqual([c.key, a.key, b.key]);
+    expect((await next(opened.body.id)).task?.key).toBe(c.key);
+
+    const moved = await call('PATCH', `${L}/A`, { move: { task: b.key, before: c.key } });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(keys(moved.body)).toEqual([b.key, c.key, a.key]);
+    expect((await next(opened.body.id)).task?.key).toBe(b.key);
+    expect(keys((await call('PATCH', `${L}/A`, { move: { task: b.key, after: a.key } })).body)).toEqual([
+      c.key,
+      a.key,
+      b.key,
+    ]);
+    const added = await call('PATCH', `${L}/A`, { add_tasks: { tasks: [d.key], after: c.key } });
+    expect(keys(added.body)).toEqual([c.key, d.key, a.key, b.key]);
+    expect(keys((await call('PATCH', `${L}/A`, { add_tasks: { tasks: [e.key] } })).body)).toEqual([
+      c.key,
+      d.key,
+      a.key,
+      b.key,
+      e.key,
+    ]);
+    const removed = await call('PATCH', `${L}/A`, { remove_tasks: [c.key, e.key] });
+    expect(keys(removed.body)).toEqual([d.key, a.key, b.key]);
+    expect((await next(opened.body.id)).task?.key).toBe(d.key);
+    // Positions must name tasks of the list; move needs one of before/after.
+    expect((await call('PATCH', `${L}/A`, { move: { task: a.key, before: c.key } })).status).toBe(400);
+    expect((await call('PATCH', `${L}/A`, { move: { task: a.key } })).status).toBe(400);
+    expect((await call('PATCH', `${L}/A`, { remove_tasks: [c.key] })).status).toBe(400);
+    expect((await call('PATCH', `${L}/A`, { add_tasks: { tasks: [c.key], before: a.key, after: b.key } })).status).toBe(
+      400,
+    );
+    // Unordered again: priority decides (a is P1).
+    const unordered = await call('PATCH', `${L}/A`, { ordered: false });
+    expect(unordered.body.ordered).toBe(false);
+    expect((await next(opened.body.id)).task?.key).toBe(a.key);
+
+    // An existing unordered lane switches to ordered with a new order.
+    const x = await task({ title: 'x', priority: 1 });
+    const y = await task({ title: 'y', priority: 3 });
+    const lane = (
+      await call('POST', L, { name: 'Plain', tasks: [x.key, y.key], owned_paths: ['p/**'], justification: why })
+    ).body;
+    expect((await next(lane.id)).task?.key).toBe(x.key);
+    const switched = await call('PATCH', `${L}/B`, { ordered: true, tasks: [y.key, x.key], order_policy: 'skip' });
+    expect(switched.body).toMatchObject({ ordered: true, order_policy: 'skip' });
+    expect((await next(lane.id)).task?.key).toBe(y.key);
+    const events = mdb.repos.events.list({ project_id: project.id }).filter((ev) => ev.type === 'lane.updated');
+    expect(events.find((ev) => (ev.data as { key: string }).key === 'B')?.data).toMatchObject({
+      fields: ['task_ids', 'ordered', 'order_policy'],
+    });
+  });
+
+  it('always the first unfinished task; stop waits on a held first task, skip passes it and comes back', async () => {
+    const [a, b, c] = [await task({ title: 'a' }), await task({ title: 'b' }), await task({ title: 'c' })];
+    const lane = (
+      await call('POST', L, {
+        name: 'Ordered',
+        tasks: [a.key, b.key, c.key],
+        ordered: true,
+        owned_paths: ['o/**'],
+        justification: why,
+      })
+    ).body;
+    expect((await next(lane.id)).task?.key).toBe(a.key);
+    // Review and test of a task do not hold the next one (no wait_for_merge).
+    setStatus(a, 'review');
+    expect((await next(lane.id)).task?.key).toBe(b.key);
+    setStatus(a, 'done');
+    for (const status of ['blocked', 'waiting', 'backlog'] as const) {
+      setStatus(b, status);
+      const stopped = await next(lane.id);
+      expect(stopped.task, status).toBeNull();
+      expect(stopped.reason).toBe(
+        `no actionable dev task in this ordered lane (policy stop: the lane waits for it): ${b.key} is ${status}`,
+      );
+      expect((await call('GET', `${L}/A`)).body.idle_reason).toBe(stopped.reason);
+    }
+    // A first task held by its dependency stops the lane too.
+    const dep = await task({ title: 'outside dep' });
+    setStatus(dep, 'waiting');
+    mdb.repos.tasks.update(b.id, { status: 'ready', depends_on: [dep.id] } as never);
+    expect((await next(lane.id)).reason).toContain(`${b.key} waits for ${dep.key} (waiting)`);
+    // skip: the next one goes, and the lane comes back to b once it can be taken.
+    await call('PATCH', `${L}/A`, { order_policy: 'skip' });
+    expect((await next(lane.id)).task?.key).toBe(c.key);
+    mdb.repos.tasks.update(b.id, { depends_on: [] } as never);
+    expect((await next(lane.id)).task?.key).toBe(b.key);
+    setStatus(b, 'cancelled');
+    setStatus(c, 'blocked');
+    expect((await next(lane.id)).reason).toBe(
+      `no actionable dev task in this ordered lane (policy skip): ${c.key} is blocked`,
+    );
+  });
+
+  it('a container takes its place through its subtasks; the main stream never sees ordered lane tasks', async () => {
+    const parent = await task({ title: 'parent' });
+    const tail = await task({ title: 'tail' });
+    const main = await task({ title: 'main' });
+    const sub1 = await task({ title: 'sub 1', parent_id: parent.key });
+    const sub2 = await task({ title: 'sub 2', parent_id: parent.key });
+    const lane = (
+      await call('POST', L, {
+        name: 'Ordered',
+        tasks: [parent.key, tail.key],
+        ordered: true,
+        owned_paths: ['o/**'],
+        justification: why,
+      })
+    ).body;
+    expect(keys(lane)).toEqual([parent.key, sub1.key, sub2.key, tail.key]);
+    expect((await next(lane.id)).task?.key).toBe(sub1.key);
+    setStatus(sub1, 'done');
+    expect((await next(lane.id)).task?.key).toBe(sub2.key);
+    const mainNext = (
+      await call<{ task: Task | null }>('GET', '/projects/demo/tasks/next', undefined, runIn(null).token)
+    ).body;
+    expect(mainNext.task?.key).toBe(main.key);
+  });
+
+  it('wait_for_merge holds the next task until the previous one is merged', async () => {
+    const [a, b] = [await task({ title: 'a' }), await task({ title: 'b' })];
+    const lane = (
+      await call('POST', L, {
+        name: 'Ordered',
+        tasks: [a.key, b.key],
+        ordered: true,
+        wait_for_merge: true,
+        order_policy: 'skip',
+        owned_paths: ['o/**'],
+        justification: why,
+      })
+    ).body;
+    // a's run moved it to review and is still running: its branch is merged when it ends.
+    const { run } = runIn(lane.id, [a.id]);
+    // The merge check looks at recent runs by the wall clock (the test database has a fixed one).
+    mdb.repos.runs.update(run.id, { created_at: new Date().toISOString() } as never);
+    setStatus(a, 'review');
+    const held = await next(lane.id);
+    expect(held.task).toBeNull();
+    expect(held.reason).toContain(`${a.key} is in review and not merged yet (wait_for_merge)`);
+    expect(held.reason).toContain(`its run ${run.id} is still running`);
+    mdb.repos.runs.update(run.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+    expect((await next(lane.id)).task?.key).toBe(b.key);
+    // Without wait_for_merge the review task never holds the lane.
+    mdb.repos.runs.update(run.id, { status: 'running', ended_at: null } as never);
+    expect((await next(lane.id)).task).toBeNull();
+    await call('PATCH', `${L}/A`, { wait_for_merge: false });
+    expect((await next(lane.id)).task?.key).toBe(b.key);
+  });
+});
