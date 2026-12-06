@@ -41,7 +41,7 @@ export const WORKSHOP_NOTE =
   '(steps with {{input}} placeholders; `vibem runbook ls` lists the existing ones).';
 
 export type ContextSectionName =
-  'harness' | 'merge_rules' | 'state' | 'run' | 'task' | 'queue' | 'answers' | 'memory' | 'summary';
+  'harness' | 'merge_rules' | 'permissions' | 'state' | 'run' | 'task' | 'queue' | 'answers' | 'memory' | 'summary';
 
 export interface ContextSection {
   name: ContextSectionName;
@@ -72,6 +72,11 @@ export interface ContextInput {
   /** Body of the mode's harness prompt; null → a minimal built-in instruction. */
   harness: string | null;
   mergeRules?: string | null;
+  /**
+   * The generated summary of the run's permissions (task VM-902, `permissionsSummary`): after the harness, in the
+   * stable part (it only changes with the role's permissions).
+   */
+  permissions?: string | null;
   state: Memory | null;
   /** The run's task (its own or the next actionable one), with the answered inbox items linked to it. */
   task: Task | null;
@@ -313,6 +318,7 @@ export function assembleContext(input: ContextInput): AssembledContext {
   // Stable part.
   add('harness', input.harness?.trim() || FALLBACK_HARNESS);
   if (input.mergeRules?.trim()) add('merge_rules', input.mergeRules);
+  if (input.permissions?.trim()) add('permissions', input.permissions);
   if (input.state?.body.trim()) {
     const cap = input.stateCapTokens ?? STATE_CAP_TOKENS;
     const body = input.state.body.trim();

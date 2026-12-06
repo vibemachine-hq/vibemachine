@@ -169,7 +169,16 @@ export class PermissionService {
    * approved exactly this call (see `ask-context.ts`), else throws {@link AskRequired}; `deny` throws a 403.
    */
   overrideForActor(actor: string, capability: string, targetProject?: string | null): boolean | undefined {
-    const hit = this.override(this.subjectOfActor(actor), capability, targetProject);
+    return this.overrideFor(this.subjectOfActor(actor), capability, targetProject);
+  }
+
+  /** {@link overrideForActor} for a subject (a request's grant: `subjectOf`). */
+  overrideFor(
+    subject: PermissionSubject | null,
+    capability: string,
+    targetProject?: string | null,
+  ): boolean | undefined {
+    const hit = this.override(subject, capability, targetProject);
     if (hit && !hit.allowed) {
       if (hit.entry.value === 'ask') {
         if (askApproved()) return true;
@@ -234,4 +243,21 @@ export function permissionDenied(entry: PermissionEntry): HttpError {
       key: entry.key,
     },
   );
+}
+
+/**
+ * Inline owner checks inside handlers that follow permissions (task VM-917): for a run or controller, a config
+ * layer's explicit `allow` of `capability` → true; its `deny` → 403 `permission_denied`; an unapproved `ask` → 409
+ * owner card (VM-899); nothing explicit → undefined (the caller keeps today's check, which equals the default). The
+ * owner and callers without a role are undefined too.
+ */
+export function explicitPermission(
+  request: { principal: { grant: Grant } | null; server: { permissions?: PermissionService | undefined } },
+  capability: string,
+  targetProject?: string | null,
+): boolean | undefined {
+  const p = request.server.permissions;
+  const grant = request.principal?.grant;
+  if (!p || !grant || grant.kind === 'owner') return undefined;
+  return p.overrideFor(p.subjectOf(grant), capability, targetProject);
 }

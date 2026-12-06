@@ -53,6 +53,11 @@ export interface Capability {
   read: boolean;
   /** Shipped value per role. */
   defaults: Record<PermissionRole, PermissionValue>;
+  /**
+   * Why no API check decides it (task VM-917): the action has no operation of its own or happens outside the master.
+   * The setting is kept (and shown) so the matrix stays complete; absent = enforced (route, service or inline check).
+   */
+  unenforced?: string;
 }
 
 type Spec = {
@@ -65,6 +70,8 @@ type Spec = {
   controllers?: PermissionValue;
   /** Per-role exceptions. */
   roles?: Partial<Record<PermissionRole, PermissionValue>>;
+  /** See {@link Capability.unenforced}. */
+  unenforced?: string;
 };
 
 const A = 'allow' as const;
@@ -93,13 +100,17 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     read: all('Read tasks of the project', { read: true }),
     create: all('File tasks (research and design runs: their own types unless the task allows more)'),
     create_bulk: ctl('File many tasks in one call'),
-    note: ctl('Append a note to any task of the project'),
+    note: ctl('Append a note to any task of the project', {
+      unenforced: 'a note goes with a change (status or fields), decided by tasks.edit or tasks.set_status',
+    }),
     edit: all('Edit title, description, acceptance, type and labels of tasks of the project'),
     priority: all('Set the priority of tasks'),
     depends_on: all('Change task dependencies'),
     handoff: all('Write task handoffs'),
     start: all('Start a ready task', { roles: { test: D, parallel_test: D } }),
-    release: ctl('Put an in-progress task back to ready'),
+    release: ctl('Put an in-progress task back to ready', {
+      unenforced: 'in progress → ready is a status change, decided by tasks.set_status',
+    }),
     review: all('Send own tasks to review or block them', { roles: { test: D, parallel_test: D } }),
     verify: ctl('Verify, complete or reject tasks in review', { roles: TEST_ROLES }),
     cancel_duplicate: all('Cancel a task filed by runs as a duplicate'),
@@ -155,10 +166,15 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   git: {
     clone: all('Clone the project repos', { read: true }),
     fetch: all('Fetch and pull, also branches pushed later', { read: true }),
-    commit: all('Commit on its own run branch'),
+    commit: all('Commit on its own run branch', {
+      unenforced: 'commits are local to the run’s checkout; what reaches the remote is decided by git.push_own',
+    }),
     push_own: all('Push its own run branch'),
     push_other: owner('Push main, other branches or tags'),
-    force: owner('Force-push or delete refs'),
+    force: owner('Force-push or delete refs', {
+      unenforced:
+        'runs do not push themselves yet: the node pushes the run branch without force (agent pushes and their checks: VM-806)',
+    }),
   },
   repos: {
     read: ctl('Read the project repos, files, deploy key and git account through the API', { read: true }),
@@ -193,7 +209,9 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   accounts: {
     read: gc('Read provider accounts', { read: true }),
-    use: all('Use provider accounts for its session'),
+    use: all('Use provider accounts for its session', {
+      unenforced: 'the node mounts the session’s account at start; there is no API call to refuse',
+    }),
     edit: owner('Add, change or remove provider accounts'),
   },
   integrations: {
@@ -219,8 +237,10 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     catalog: gc('Read and change the tool catalog and nixpkgs pins'),
   },
   secrets: {
-    use: all('Use secrets by name (env, MCP, config)'),
-    read_value: owner('Read secret values'),
+    use: all('Use secrets by name (env, MCP, config)', {
+      unenforced: 'project secrets become the session’s env and MCP config at start; there is no API call to refuse',
+    }),
+    read_value: owner('Read secret values', { unenforced: 'no API returns a secret value, not even to the owner' }),
     write: owner('Create, change or delete secrets'),
   },
   tokens: {
@@ -229,7 +249,9 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   safety: {
     danger_switches: owner('Turn danger switches on'),
     gates_edit: owner('Change gates and gate hooks'),
-    gate_approve: owner('Approve gated actions (deploy, publish, spend)'),
+    gate_approve: owner('Approve gated actions (deploy, publish, spend)', {
+      unenforced: 'gated actions are approved by answering their approval item, decided by inbox.approve',
+    }),
   },
   projects: {
     read_other: gc('Read other projects', { read: true }),
@@ -260,6 +282,7 @@ export const CAPABILITIES: readonly Capability[] = Object.entries(CATALOG).flatM
     danger: spec.danger ?? false,
     read: spec.read ?? false,
     defaults: defaultsOf(spec),
+    ...(spec.unenforced ? { unenforced: spec.unenforced } : {}),
   })),
 );
 export const CAPABILITY_GROUPS: readonly string[] = Object.keys(CATALOG);

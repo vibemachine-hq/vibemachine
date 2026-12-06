@@ -1,6 +1,6 @@
 /**
  * Project · Settings (task 70, DESIGN §5; task 550): `SettingsSubNav` (General, MCP, Skills, Prompts, Packages,
- * Registry (task VM-206), Secrets, Danger zone) beside the section. General shows the project facts, then the project's effective config
+ * Registry (task VM-206), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts, then the project's effective config
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
  * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
  * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
@@ -37,6 +37,7 @@ import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
 import { RegistrySettings } from './RegistrySettings.js';
+import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
@@ -44,7 +45,8 @@ const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
-type SectionKey = 'general' | 'mcp' | 'skills' | 'prompts' | 'packages' | 'registry' | 'secrets' | 'danger';
+type SectionKey =
+  'general' | 'mcp' | 'skills' | 'prompts' | 'packages' | 'registry' | 'secrets' | 'permissions' | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
@@ -54,6 +56,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'packages', label: 'Packages' },
   { key: 'registry', label: 'Registry' },
   { key: 'secrets', label: 'Secrets' },
+  { key: 'permissions', label: 'Permissions' },
   { key: 'danger', label: 'Danger zone' },
 ];
 
@@ -104,6 +107,11 @@ export function ProjectSettings({ project }: { project: Project }) {
     rows.filter((r) => r.source === 'project' && !MATRIX_PREFIXES.some((p) => r.path.startsWith(`${p}.`))).length,
   );
   counts.set('mcp', rows.filter((r) => r.path.startsWith('mcp.') && r.source === 'project').length);
+  counts.set(
+    'permissions',
+    rows.filter((r) => r.source === 'project' && (r.path === 'permissions' || r.path.startsWith('permissions.')))
+      .length,
+  );
   counts.set('prompts', rows.filter((r) => r.path.startsWith('prompt_builder.') && r.source === 'project').length);
 
   return (
@@ -157,6 +165,8 @@ export function ProjectSettings({ project }: { project: Project }) {
             )
           ) : section === 'secrets' ? (
             <Secrets project={project} />
+          ) : section === 'permissions' ? (
+            <PermissionsSettings project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
           ) : section === 'danger' ? (
             <DangerZone project={project} doc={doc.data} />
           ) : null}

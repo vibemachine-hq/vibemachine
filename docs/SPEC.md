@@ -2350,7 +2350,19 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   volumes of the run's project (`nodes.images_rm`, `nodes.volumes_rm`), the git read proxy (`git.clone`/`git.fetch`
   denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
-  standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted.
+  standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted. The inline
+  owner checks inside handlers follow the same rule (task VM-917): an account's `secret`/`credential`/`enabled`
+  (`accounts.edit`), a git provider's `url`/`token_secret` (`integrations.edit`), deleting the secret with a provider
+  or automation and an automation's inline secret value (`secrets.write`), a node's owner-only runtime switches
+  (`nodes.update`), root commands on a node (`nodes.host_exec`: deny refuses them even to the global controller, allow
+  opens them to a role let onto the route by `nodes.exec`; the owner still confirms each controller call), and the
+  `allow_all`-opened checks — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields of a new
+  project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`); there an
+  explicit deny closes them under `allow_all` too. Capabilities that no API check can decide carry the reason in the
+  catalog (`unenforced`, shown in Settings › Permissions): `tasks.note` (a note goes with a change), `tasks.release`
+  (a status change), `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
+  `accounts.use` and `secrets.use` (given to the session at start), `secrets.read_value` (no API returns a value) and
+  `safety.gate_approve` (decided by `inbox.approve`).
   **Dangerous grants, audit, expiry, run snapshot** (task VM-900). A patch that makes a dangerous capability (catalog
   `danger`: host exec, secret values, push to main or force, danger switches, gates, node exec/manage, global config
   writes; `*: allow` covers them) newly `allow` for any role is refused with 409 `details.reason: dangerous_grant`
@@ -2362,8 +2374,17 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   role's documents and expiries of both layers then). Enforcement for its token resolves against that stamp, so a
   change applies from the next run, and a re-dispatch keeps the first stamp. Controllers stay live, and runs from
   before VM-900 resolve live. `GET /permissions?run=<id>` (CLI `vibem permissions show --run <id>`, `vibem run
-  show`) and the run page's Permissions card show them with `fixed_at`. Still to come: the Settings matrix (VM-901)
-  and the generated rights summary in prompts (VM-902).
+  show`) and the run page's Permissions card show them with `fixed_at`. Settings › Permissions (global,
+  `/settings/permissions`) and a project's Settings › Permissions (task VM-901) show the matrix of roles ×
+  capabilities: every cell is the effective value with the layer that set it (this layer, the global one under a
+  project) and a mark when it differs from the shipped default; "Changed from default" lists the diff (default →
+  value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
+  grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
+  no git push) replace a role's document of the layer. Phones show one role at a time. Every run's prompt carries a
+  generated "Your permissions" section (task VM-902) right after the harness (stable part, run context section
+  `permissions`): what its role may do, must ask for (with the 409 confirmation repeat) and may not do, grouped by
+  capability group (a whole group once: `secrets (all)`), and what the owner changed from the defaults with the
+  layer. Runs read it from the permissions fixed at their start; controllers get their live permissions.
 
 ## 13. MCP and skills
 Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers

@@ -349,6 +349,15 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
   Updates); cards Time (owner timezone, quiet hours, digest, pause auto-resolve during quiet hours), Trusted networks
   (`TrustedNetworkRow`s + add row, trusted proxies line), Account order (`OrderedList`); Save with change count and a
   pointer to History.
+- **Settings · Permissions** (task VM-901, no mockup; global `/settings/permissions` and a project's
+  `?section=permissions`): an intro card (owner-only pill, the red danger warning, a legend: allow green / ask yellow /
+  deny muted, ● set in this layer, ○ set globally, a yellow border = differs from the shipped default, ⚠ dangerous)
+  with a toolbar (Matrix | Changed from default, role select, capability filter, Apply preset…). Desktop with all
+  roles: a table of capability rows grouped by catalog group × ten narrow role columns (46 px selects, short heads
+  with the full role as title, "n chg." per column); one role (and always on phones): a list with full-width labels
+  and a select per row. Pending edits get an accent border and a sticky bar (n unsaved, Discard, Save). Dialogs:
+  "Grant dangerous capabilities?" (grants, expiry select) and "Apply a preset" (role, preset radios with their
+  descriptions, the warning and expiry for Full).
 - **Settings · MCP** (`MCP`): Import JSON / Check all / + Add server; table of `McpRow`s (built-in `vibem-mcp`,
   preinstalled servers, a custom http server); inline **Import JSON** panel (pasted snippet, secret-detected notice,
   "Move secret & import"); **edit drawer**: name, scope, providers, transport segmented stdio/http/sse (stdio shows

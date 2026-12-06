@@ -99,15 +99,14 @@ describe('route capabilities (VM-898)', () => {
     expect(unmapped).toEqual([]);
   });
 
-  it('every catalog capability is enforced somewhere or documented as service-level', () => {
+  it('every catalog capability is enforced somewhere or documented as not enforceable', () => {
     const mapped = new Set(Object.values(ROUTE_CAPABILITIES));
-    // Resolved by services (tasks, inbox, docker actions, git proxy, prompts) rather than by a route.
+    // Resolved by services and inline handler checks (tasks, inbox, docker actions, git proxy, prompts, node patch and
+    // exec: VM-917) rather than by a route.
     const service = new Set([
-      'tasks.note',
       'tasks.priority',
       'tasks.depends_on',
       'tasks.start',
-      'tasks.release',
       'tasks.review',
       'tasks.verify',
       'tasks.cancel_duplicate',
@@ -117,20 +116,29 @@ describe('route capabilities (VM-898)', () => {
       'inbox.approve',
       'git.clone',
       'git.fetch',
-      'git.commit',
-      'git.force',
       'nodes.host_exec',
       'nodes.update',
       'config.write_security',
-      'accounts.use',
-      'secrets.use',
-      'secrets.read_value',
       'safety.gates_edit',
-      'safety.gate_approve',
       'projects.read_other',
       'projects.write_other',
     ]);
-    const missing = CAPABILITIES.map((c) => c.id).filter((id) => !mapped.has(id) && !service.has(id));
+    // The rest say why no API check decides them (VM-917), and nothing enforced claims that.
+    const unenforced = new Set(CAPABILITIES.filter((c) => c.unenforced).map((c) => c.id));
+    expect([...unenforced].filter((id) => mapped.has(id) || service.has(id))).toEqual([]);
+    expect([...unenforced].sort()).toEqual([
+      'accounts.use',
+      'git.commit',
+      'git.force',
+      'safety.gate_approve',
+      'secrets.read_value',
+      'secrets.use',
+      'tasks.note',
+      'tasks.release',
+    ]);
+    const missing = CAPABILITIES.map((c) => c.id).filter(
+      (id) => !mapped.has(id) && !service.has(id) && !unenforced.has(id),
+    );
     expect(missing).toEqual([]);
   });
 });

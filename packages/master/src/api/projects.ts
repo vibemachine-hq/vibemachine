@@ -43,7 +43,11 @@ export function registerProjectRoutes(
     const restricted =
       body.git_provider !== undefined ||
       (body.repos ?? []).some((r) => r.credential || r.mirrors !== undefined || r.remote);
-    const trusted = principal?.grant?.kind !== 'owner' && restricted && ownerOrAllowAll(request, 'project created');
+    // `projects.create` explicitly allowed opens them too, its deny closes them (VM-917).
+    const trusted =
+      principal?.grant?.kind !== 'owner' &&
+      restricted &&
+      ownerOrAllowAll(request, 'project created', 'projects.create');
     if (principal?.grant?.kind !== 'owner' && !trusted) {
       for (const r of body.repos ?? []) {
         if (r.credential)

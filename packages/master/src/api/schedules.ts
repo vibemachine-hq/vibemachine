@@ -16,7 +16,10 @@ function callerOf(principal: Principal | null): ScheduleCaller {
 function creatorOf(request: FastifyRequest, body: { project?: string | undefined }): ScheduleCaller {
   const caller = callerOf(request.principal);
   const global = body.project === undefined && caller.project === null && caller.actor !== 'owner';
-  return global && ownerOrAllowAll(request, 'global schedule added') ? { ...caller, trusted: true } : caller;
+  // `schedules.edit` explicitly allowed opens it too, its deny closes it (VM-917).
+  return global && ownerOrAllowAll(request, 'global schedule added', 'schedules.edit')
+    ? { ...caller, trusted: true }
+    : caller;
 }
 
 /** `/schedules`, `/schedules/:id`, `/schedules/:id/run` (task 104). */

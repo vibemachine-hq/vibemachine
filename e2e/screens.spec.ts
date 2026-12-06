@@ -117,6 +117,7 @@ const STATIC: [string, string][] = [
   ['project-settings', '/projects/shop/settings'],
   ['project-settings-secrets', '/projects/shop/settings?section=secrets'],
   ['project-settings-registry', '/projects/shop/settings?section=registry'],
+  ['project-settings-permissions', '/projects/shop/settings?section=permissions'],
   ['workshop-chat', '/projects/tcl-tv-cleanup'],
   ['workshop-runbooks', '/projects/tcl-tv-cleanup/runbooks'],
   ['long-name-board', '/projects/kvartyrna-bukhhalteriia/board'],
@@ -139,6 +140,7 @@ const STATIC: [string, string][] = [
   ['settings-git', '/settings?section=git'],
   ['settings-registry', '/settings?section=registry'],
   ['settings-security', '/settings?section=security'],
+  ['settings-permissions', '/settings/permissions'],
   ['settings-about', '/settings?section=about'],
   ['settings-mcp', '/settings?section=mcp'],
   ['settings-automations', '/settings?section=automations'],
@@ -204,7 +206,7 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
       // Every section in one picker, the count labelled.
       const picker = page.getByRole('combobox', { name: 'Settings section' });
       await expect(picker).toBeVisible();
-      await expect(picker.locator('option')).toHaveCount(18);
+      await expect(picker.locator('option')).toHaveCount(19);
       await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden();
     }
     await check(page, w, info, `vm732-general-${theme}`);

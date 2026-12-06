@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  effectivePermissions,
   INTERACTIVE_IDLE_MINUTES,
   isSideMode,
   pathInGlobs,
@@ -69,7 +70,8 @@ import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
-import { PermissionService } from '../auth/permissions.js';
+import { liveLayers, PermissionService } from '../auth/permissions.js';
+import { permissionsSummary } from './permissions-summary.js';
 import { READ_PROXY_PREFIX, readProxyName, type GitReadProxy } from '../git/read-proxy.js';
 import { claimedByOtherTests, supersededMerge, testRunScope, unmergedReview } from '../tasks/test-scope.js';
 
@@ -1432,6 +1434,23 @@ export class NodeRunDispatcher implements RunDispatcher {
     return out;
   }
 
+  /**
+   * The run's permissions summary for its prompt (task VM-902): a run's as they are fixed at its start (its stamp, or
+   * the snapshot the start stamps right after this), a controller's live (its token is not stamped).
+   */
+  private permissionsText(run: Run, project: Project): string | null {
+    const service = new PermissionService(this.opts.repos);
+    if (run.mode === 'controller') {
+      const role = project.internal ? 'global_controller' : 'project_controller';
+      const layers = liveLayers(this.opts.repos, project.internal ? null : project.id);
+      return permissionsSummary(role, effectivePermissions(layers, role), { live: true });
+    }
+    const snapshot = run.stamps.permissions ?? service.snapshotFor(run.id, new Date(this.now()).toISOString());
+    if (!snapshot) return null;
+    const layers = service.layers({ role: snapshot.role, project: run.project_id, snapshot });
+    return permissionsSummary(snapshot.role, effectivePermissions(layers, snapshot.role), { runId: run.id });
+  }
+
   /** Inputs of the run's prompt from the stores, assembled by {@link assembleContext} (SPEC §6.3, task 46). */
   private context(
     run: Run,
@@ -1561,6 +1580,8 @@ export class NodeRunDispatcher implements RunDispatcher {
         .map((r) => ({ name: r.name, path: r.path, role: r.role, merge_to: r.merge_to, readonly: r.readonly })),
       harness: harnessText,
       mergeRules: mergeRules ?? null,
+      // What the run's role may do, ask for and may not do (task VM-902).
+      permissions: this.permissionsText(run, project),
       state: memory.find((m) => m.kind === 'state') ?? null,
       task,
       answers,

@@ -44,6 +44,8 @@ import { NodeExecs } from '../nodes/exec.js';
 import { bootstrapUrl, type BootstrapUrlInput } from '../nodes/bootstrap-url.js';
 import { NODE_LOG_DEFAULT_TAIL, type NodeLogService } from '../nodes/node-log.js';
 import type { NodeResourceHistory } from '../nodes/resource-history.js';
+import { explicitPermission } from '../auth/permissions.js';
+import { permissionOpens } from './owner-only.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
@@ -325,8 +327,9 @@ export function registerNodeRoutes(
   registerRoute(api, routes.rollbackNodeTool, deps, async ({ params, body, principal }) =>
     settleOffers(await nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal))),
   );
-  registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch, principal }) =>
-    nodes.patch(params.id, body, ifMatch, actorOf(principal)),
+  // The owner-only runtime switches open to a role a config layer explicitly allows `nodes.update` (VM-917).
+  registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch, principal, request }) =>
+    nodes.patch(params.id, body, ifMatch, actorOf(principal), permissionOpens(request, 'nodes.update')),
   );
   // Commands on nodes (task VM-347): refusals come before a controller's root command asks the owner.
   registerRoute(
@@ -337,7 +340,25 @@ export function registerNodeRoutes(
       if (!execs) throw new HttpError(503, 'unavailable', 'commands on nodes are not available on this master');
       return execs.start(params.id, NodeExecs.input(body), actorOf(principal), body.wait);
     },
-    { validate: ({ params, body }) => void execs?.check(params.id, NodeExecs.input(body)) },
+    {
+      validate: ({ params, body, request }) => {
+        // Root on the machine (`as: host`, VM-917): a config layer's explicit `nodes.host_exec` decides — deny → 403
+        // even for the global controller, allow opens it to a role that reached the route by an explicit `nodes.exec`;
+        // otherwise the owner and the global controller as before. The owner still confirms each controller call.
+        if (body.as === 'host') {
+          const grant = request.principal?.grant;
+          const explicit = explicitPermission(request, 'nodes.host_exec');
+          const legacy = grant?.kind === 'owner' || (grant?.kind === 'controller' && grant.project === null);
+          if (!(explicit ?? legacy)) {
+            throw new HttpError(403, 'forbidden', 'only the owner and the global controller run root commands', {
+              reason: 'permission_denied',
+              capability: 'nodes.host_exec',
+            });
+          }
+        }
+        execs?.check(params.id, NodeExecs.input(body));
+      },
+    },
   );
   // Cordon / uncordon (task VM-450): the owner's cordon stays until lifted; uncordon lifts any.
   registerRoute(api, routes.cordonNode, deps, ({ params, principal }) =>

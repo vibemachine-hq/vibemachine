@@ -1976,13 +1976,20 @@ export class NodeService {
    * Resource and settings keys are merged; a key set to null returns to its default. Values are checked against the
    * catalog and the detected totals (task 224 pattern); every change is audited as `node.updated` with its fields.
    */
-  patch(ref: string, rawInput: NodePatch, ifMatch?: number[], actor = 'owner'): Node {
+  patch(
+    ref: string,
+    rawInput: NodePatch,
+    ifMatch?: number[],
+    actor = 'owner',
+    /** Whether the caller's permissions open the owner-only settings (`nodes.update`, VM-917); asked only when set. */
+    ownerSettings?: () => boolean,
+  ): Node {
     const node = checkVersion(this.load(ref), ifMatch);
     const input = routeSettings(rawInput);
     // Owner-only node settings (task VM-36): only the owner gives a machine away to full-access projects.
     if (actor !== 'owner' && input.settings) {
       const denied = OWNER_ONLY_NODE_SETTINGS.filter((k) => k in input.settings!);
-      if (denied.length > 0) {
+      if (denied.length > 0 && !ownerSettings?.()) {
         throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, { paths: denied });
       }
     }
