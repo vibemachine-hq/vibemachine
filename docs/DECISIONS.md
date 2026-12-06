@@ -213,6 +213,21 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     limits may overcommit the node's RAM (the hard per-run limit and OOM score 800 keep the host safe). The concurrent
     rule gave the first run on a node most of the memory and later ones the 2048 MB floor (a run was OOM-killed).
 
+70. **Integrations: one model for everything external** (owner 2026-12-06, agreed in the global controller chat; task
+    VM-816, SPEC §17.44): git hosts, registries, notification services, AI providers, trackers, deploy targets, secret
+    managers and third-party MCP servers become one entity, the integration (kind, provider, URL, auth as a secret
+    ref, detected capabilities, allowed projects, health); one provider fills several roles with one credential, and
+    projects pick an integration per role. The platform core calls provider APIs directly. **Agents use integrations
+    through `vibem` (CLI/MCP), executed by the master with its credentials** — provider tokens never enter run
+    containers. Third-party MCP servers are an optional "MCP for agents" toggle on an integration, fed from the same
+    credentials, preferably through a master-side proxy. **The MCP catalog moves under Integrations as its own tab;
+    Claude and Codex accounts move to Integrations › AI;** Settings keep only global behaviour. **Old API endpoints and
+    CLI commands stay as deprecated aliases**; nothing that works today breaks. Order: core (M13) → AI → Git →
+    Registry → Notifications (not Gotify/Pushover) → Trackers with intake rules → Deploy → Vault only; later SSO; not
+    wanted: storage/backup, network, mobile stores; undecided: monitoring, Figma. Testing: adapter contract tests on
+    recorded HTTP, self-hosted providers in containers, live smoke tests for cloud providers as owner checks with
+    owner-provided test tokens.
+
 ## Agent decisions
 
 - 2026-11-24 (task 7): the `vibemachine` image has **no git binary** (keeps it under the 400 MB budget: 363 MB
@@ -2868,3 +2883,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   running session. Read-only status never resets a password (Gitea token counts stay unknown). The owner plans to
   rework the integration foundations (2026-12-05), so the provider side is one optional `machineAccount()` method,
   easy to replace.
+- **2026-12-06 — Integrations spec: the choices the owner left open (task VM-816, SPEC §17.44).** (1) An integration
+  has `kinds[]`, not one kind: the roles a provider fills with one credential are one row, shown under each kind's
+  tab, so a GitLab token is entered, tested and rotated once. (2) Roles are owner-only config keys
+  (`integrations.roles.*`, global → project), because re-pointing a repo host, registry or notification channel moves
+  code, images or approvals; a separate project-roles table was the alternative, but the config layers already give
+  effective value + source and history. (3) Kind-specific state stays in its own table keyed by the integration id
+  (accounts keep the **same id**, so runs, usage and `limits.*` stay valid); one wide table would mix account usage
+  windows with webhook secrets. (4) Migrated records keep their names (`gitea`, `builtin`, `webpush`, `ntfy`,
+  `telegram`) so `notifications.routes` and other config values need no rewrite. (5) Old tables and keys are not
+  dropped in the migrating release, so rollback is the previous binary on the pre-migration backup (VM-858). (6) Agent
+  access is a typed op catalog per adapter (`POST /integrations/:id/ops/:op`) from which CLI and MCP tools are
+  generated (CLI first, VM-801), scoped to the project's own resources and the run type's permissions, every call
+  audited. (7) The MCP toggle prefers a master-side proxy; a server that needs the token in the container gets a
+  short-lived per-run token after an owner warning, never the integration's own credential. AI credentials in the
+  container (the provider CLI needs them) remain the documented exception. (8) "Integration" the entity is distinct
+  from the repo's integration strategy (§17.13), which keeps its name. (9) Generic git remotes stay per-repo URLs
+  with a credential (VM-833), not integrations: they have no API to detect or health-check.

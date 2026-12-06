@@ -1146,6 +1146,7 @@ minutes with a throwaway `stat` container of the run image: no network, no capab
 or partition it. The host runtime gets no devices.
 
 ### 4.9 Account
+Planned (§17.44, M14): accounts become integrations of kind `ai` (same ids), managed under Integrations › AI.
 `id, provider (claude|codex), name, kind (subscription|api_key), nodes[] (where it is logged in), priority,
 state (ok|limited|exhausted|invalid), limited_until, usage windows (5 h / weekly counters from run usage),
 allowed_projects[] (empty = all), secret (vault secret name or null), state_reason, color (palette index 0–63)`.
@@ -2178,6 +2179,7 @@ event's `data.placement`.
   their attachments too, e.g. after a takeover (task 552).
 
 ## 11. Inbox, activity, notifications
+Planned (§17.44): notification channels become integrations of kind `notify`; routing stays in Settings.
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
@@ -2307,6 +2309,8 @@ event's `data.placement`.
   trust boundary.
 
 ## 13. MCP and skills
+Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers
+("MCP for agents").
 - **MCP catalog** (global): name, transport, command/url, needs_secret, default modes. Preinstalled in
   `vibemachine-run` (no keys needed): `playwright`, `chrome-devtools`, `context7`, `deepwiki` (remote), `fetch`
   (codex only), `gitea` (token auto-provisioned per project by the master). Not included (redundant/costly):
@@ -2465,9 +2469,10 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
 6. **Nodes** → node detail: resources history, devices and GPUs (name, expose, exclusive/share, protect), allocatable/reserve/per-run max (cpu, memory, disk, pids,
    GPUs) with live usage vs requests, labels/taints/capacity,
    work windows, runs, cordon/drain/update.
-7. **Accounts**: pool, states, reset times, usage charts.
+7. **Accounts**: pool, states, reset times, usage charts. (Planned: moves to Integrations › AI, §17.44.7.)
 8. **Settings**: global config, MCP catalog, prompts, notifications, trusted networks, Gitea/git provider,
-   secrets, backups, API tokens.
+   secrets, backups, API tokens. (Planned: git providers, registry, notification channels and MCP move to the
+   **Integrations** menu and Settings keep only global behaviour, §17.44.7.)
 9. **Search** (tasks, inbox, memory, transcripts). Transcripts (task VM-9): the agent's text and the owner's messages
    of every run go into an FTS5 index as they are ingested (tool calls stay out); runs from before are indexed by the
    `gc` job, and a transcript retention deletes leaves the index too. A hit is a run (its best entry, title `<mode>
@@ -3654,6 +3659,7 @@ System-level packages (what one would `apt install`) are installed **without roo
   `packages.nixpkgs`.
 
 ### 17.33 Any git, no mandatory Gitea (owner 2026-11-26)
+Planned (§17.44): git providers become integrations of kind `git`; projects pick one through the `repo_host` role.
 Gitea is one optional provider; VibeMachine works with **any git remote**.
 - **Providers** (`GitProvider` with capability flags; features degrade gracefully when a capability is missing):
   - `builtin` — **default when nothing else is configured**: bare repos hosted by the master (`<data>/git/`), served
@@ -4292,6 +4298,7 @@ same. Today one preference exists: **pinned projects**.
   `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
+Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration.
 Where built images live: project run images, environment-deploy images and the node image `vibemachine` per
 architecture (VM-207, VM-208). No registry container: VibeMachine has its own **built-in registry served by the master
 itself** (kind `builtin`, the default, task VM-292); the owner can connect their own instead (`gitea` = a Gitea's
@@ -4642,3 +4649,251 @@ only privileged containers a run can obtain.
   `?test=1`), and Start run does not offer them; their removal resolves their items (VM-326).
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
   later); a UI beyond the Activity events and the test node's pill.
+
+### 17.44 Integrations (task VM-816, owner 2026-12-06; planned, milestones M13–M20)
+
+Everything VibeMachine talks to outside itself — git hosts, container registries, notification services, AI
+providers, issue trackers, deploy targets, secret managers and third-party MCP servers — becomes one entity, the
+**integration**, managed in one place (top-level menu **Integrations**). Today these live in five separate models
+(`git_providers` §17.33, the `registry.*` setting §17.40, `notifications.*` channels §11, accounts §4.9/§9 and the MCP
+catalog §13); this section is the target they move to. Not to be confused with the **integration strategy** of a repo
+(§17.13: `repo.integration` direct merge or pull request), which keeps its name.
+Implementation: core VM-817 (entity, API, CLI, MCP), VM-818 (project roles), VM-858 (migration safety) → VM-819
+(migration and aliases), VM-820 (UI and Settings), VM-821 (agent access, MCP toggle), VM-822 (test kit); provider work
+in M14 AI, M15 Git, M16 Registry, M17 Notifications, M18 Trackers, M19 Deploy, M20 Secrets.
+
+**Principles (owner 2026-12-06, decision 70).**
+1. The platform core calls provider APIs **directly** from the master (adapters below), never through an agent or an
+   MCP server.
+2. Agents use integration capabilities **through `vibem`** (CLI, generated MCP tools); the **master executes** the call
+   with the integration's credentials. Provider tokens never enter run containers.
+3. Third-party MCP servers are an **optional "MCP for agents" toggle** on an integration, fed from the same credentials.
+4. One provider fills **several roles with one credential** (GitLab = git + registry + tracker).
+5. Projects **pick an integration per role**; Settings keep only global behaviour.
+
+#### 17.44.1 Entity
+`integrations {id (ULID), name, version, provider, kinds[], url, auth, settings, capabilities, allowed_projects[],
+enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
+- `name`: unique across all integrations (case-insensitive), 1–64 characters without `/` (the UI suggests a slug),
+  renameable with the usual alias (the old name resolves through the newest `integration.renamed` event, like git
+  providers VM-46 and accounts). Names of migrated records are kept (`gitea`, `builtin`, `webpush`, `ntfy`,
+  `telegram`, account names), so config values naming them stay valid; a clash between two migrated records (an
+  account named like a git provider) gives the later one a `-2` suffix, recorded as a rename so its old API keeps
+  resolving it.
+- `provider`: the adapter (table below), e.g. `gitea`, `forgejo`, `github`, `gitlab`, `bitbucket`, `vibemachine`
+  (built-in git hosting + built-in registry), `oci` (any OCI registry), `harbor`, `ghcr`, `dockerhub`, `webpush`,
+  `ntfy`, `telegram`, `discord`, `slack`, `matrix`, `smtp`, `webhook`, `claude`, `codex`, `gemini`, `openrouter`,
+  `ollama`, `jira`, `plane`, `ssh`, `docker`, `portainer`, `kubernetes`, `vault`, `mcp` (a bare third-party MCP server
+  with credentials).
+- `kinds[]`: the roles this integration serves, a non-empty subset of the provider's kinds: `git`, `registry`,
+  `notify`, `ai`, `tracker`, `deploy`, `secrets`, `mcp`. Defaults to every kind the provider supports that the
+  detected capabilities allow; the owner may narrow it (a GitLab used only as a registry). The UI shows an integration
+  under the tab of each of its kinds.
+- `url`: the service's base URL (http(s), no user/password, like git providers); presets fill it (`github.com`,
+  `gitlab.com`, Codeberg = `forgejo` with `https://codeberg.org`, `ntfy.sh`, Docker Hub, GHCR). Null for providers
+  without one (Claude subscription, web push).
+- `auth {method, secret, username?, extra?}`: `method` ∈ `token | basic | ssh_key | app (GitHub App id + key) |
+  device_login (node-local, Codex) | none`; `secret` is a **secret ref** (§17.44.4), never a value; `username` for
+  basic/registry logins; `extra` names further refs (a registry `pull_secret`, a webhook signing secret, a Telegram
+  `chat_id` is a setting, not a secret).
+- `settings`: provider-specific, validated by the adapter's schema (owner/group or namespace, ntfy topic, Telegram
+  chat id, Jira project keys, kube context, …). Never holds a secret (secret-looking literals are refused as in the MCP
+  catalog, task 136).
+- `capabilities`: the last detection result (§17.44.3) — `[{name, ok, missing_scopes[], detail}]` plus `detected_at`.
+- `allowed_projects[]`: project ids that may use it; **empty = all** (the accounts convention, §4.9). A project role
+  can only name an allowed integration; runs see only integrations allowed for their project.
+- `enabled`: off = kept but unused (roles naming it fall back as if unset, with a warning on the project page);
+  separate from `health`, which only checks set.
+- `mcp`: the "MCP for agents" toggle (§17.44.6).
+- `health {state ok|degraded|failing|unknown, error, checked_at, since}` (§17.44.3).
+- `source`: `builtin` (always present, not deletable: `builtin` = provider `vibemachine`, `webpush`), `env` (seeded
+  from env vars, e.g. `VIBEM_GITEA_URL`; edited through env only, as today), `owner`, `migrated`. `migrated_from {table,
+  key}` makes the migration idempotent (§17.44.8).
+- Every rule of §17 applies: `version` + `If-Match`, idempotency keys, events in the outbox (`integration.created |
+  updated | renamed | deleted | tested | health`), entity history (§17.18). Kind-specific state stays in its own table
+  keyed by the integration id (accounts: state, usage windows, node logins, colour, priority; web push: device
+  subscriptions; MCP: checks and installs).
+
+#### 17.44.2 Kinds and providers
+| Kind | Role in the platform | Providers (milestone) |
+| --- | --- | --- |
+| `git` | repo hosting: create, protect, clone/push, merge, PRs, webhooks | `vibemachine` (built-in), `gitea`, `forgejo` (+ Codeberg preset), `github`, `gitlab` (cloud + self-managed), `bitbucket` (M15); any other remote stays a per-repo URL with an SSH key or login/password from secrets (VM-833), not an integration |
+| `registry` | run, deploy and node images (§17.40) | `vibemachine` (built-in), `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci` (M16) |
+| `notify` | owner notifications and answers (§11) | `webpush` (built-in), `ntfy`, `telegram` (incl. two-way controller chat), `discord`, `slack`, `matrix`, `smtp`, `webhook` (signed) (M17) |
+| `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `gemini`, `openrouter`, `ollama` (local, on a node) (M14) |
+| `tracker` | issue intake and sync (§17.13) | `github`, `gitlab`, `gitea`/`forgejo` issues, `jira` (Cloud), `plane` (M18) |
+| `deploy` | environment targets (§17.12) | `ssh` host, `docker` host (SSH or TLS), `portainer`, `kubernetes` (M19); the current node script deploy stays the default target |
+| `secrets` | secret backend for secret refs | built-in vault (always), `vault` (HashiCorp, M20) |
+| `mcp` | a third-party MCP server with credentials and no core adapter | `mcp` (e.g. Sentry, Atlassian before a Jira adapter) |
+Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
+proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
+
+#### 17.44.3 Adapters, capabilities and health
+- **Adapter** (`IntegrationAdapter` in `packages/shared/src/extensions/`, registered like the other extensions §17.4):
+  `{provider, kinds, presets, authMethods, settingsSchema, detect(cfg) → capabilities, test(cfg) → TestResult,
+  health(cfg) → HealthResult, ops}` plus one **facet per kind** that reuses the existing interfaces: `git` →
+  `GitProvider`, `notify` → `NotificationChannel`, `ai` → `ProviderAdapter` + account handling, `registry` →
+  `RegistryAdapter` (login, catalog, tags, delete — today's `RegistryCatalog`/manifest code), `tracker` →
+  `TrackerSource` (list/get/comment/close issues, webhooks), `deploy` → `DeployTarget`, `secrets` → `SecretBackend`
+  (resolve, list, optional write). Every adapter has a fake for unit tests.
+- **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
+  `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
+  `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
+  `issues.read`, `issues.write`, `comments`, `labels`, `webhooks`; notify `send`, `actions` (answer buttons),
+  `two_way`, `attachments`; ai `runs`, `models`, `limits` (provider-reported windows), `device_login`; deploy `deploy`,
+  `health`, `logs`, `rollback`; secrets `secrets.read`, `secrets.list`, `secrets.write`. The existing
+  `GitProviderInfo.capabilities` booleans map onto the git names. Features check capabilities, never provider names,
+  and degrade with a reason when one is missing (as today, §17.33).
+- **Test connection** (`POST /integrations/:id/test`, owner; also before create with `dry_run`): reachability, version,
+  the identity the credential belongs to, detected capabilities and **missing token scopes** per capability (e.g. "PR
+  mode needs `pull_requests: write`"). The result is stored as `capabilities` and `last_test`, published as
+  `integration.tested`; it never returns a credential.
+- **Health**: a periodic check every `integrations.health_minutes` (default 15; 0 = off) of each enabled integration
+  that a role or an allowed project uses — the adapter's cheapest authenticated call. One failure → `degraded`, two in
+  a row → `failing`, which raises one `health` inbox item per integration (key `integration:<id>`, the error, the Test
+  command, the projects and roles affected) and pushes as `health`; the next success resolves it (`integration.health`
+  events on every state change). A provider answer that reveals a revoked or expired credential goes to `failing` at
+  once. Accounts keep their own `state` (limited/exhausted/invalid, §9) beside `health`.
+
+#### 17.44.4 Credentials
+- Credentials are **secret refs**, never values in the integration row, its API answers, events, logs, audit or the
+  activity log. A ref is a vault secret name (`"NAME"` / `{"secret": "NAME"}`); a pasted `{"value": "…"}` is stored as
+  an auto-named secret (`INTEGRATION_<NAME>_TOKEN`, `created_for` the integration) like every inline secret (§12), and
+  rotated on a new value. With a `secrets` integration (M20) a ref may also name an external secret
+  (`{"secret": "vault-main:kv/vibem/github#token"}`), resolved by the master at use time and cached at most
+  `secrets.cache_seconds`.
+- Resolved values are registered with the redactor for as long as they live (§12).
+- **Who holds them**: the master (all provider API calls, principle 1). A node receives a credential only for
+  an operation the node itself must perform and only over a secure channel, in the session env stripped before the
+  container starts (§17.30.1): git clone/push of regular-mode providers and generic remotes (§17.33), registry
+  logins for builds and pulls (§17.40), node-local AI logins (Codex device login stays in `<node data>/accounts/<id>/`).
+- **Run containers get no provider credential.** They get only what VibeMachine itself issues and revokes at run end:
+  the run's API token, read/push access through the master's git proxy (VM-804/806), built-in registry tokens,
+  machine-account scoped tokens. AI credentials are the one existing exception by necessity (the provider CLI runs in
+  the container and needs its account, §17.30.1, one session at a time); they stay so. A third-party MCP server that
+  cannot run master-side gets a short-lived per-run token (§17.44.6), never the integration's own credential.
+- Rotation: `PATCH /integrations/:id {auth: {secret}}` or a new pasted value; the master re-tests at once and
+  resolves a `failing` health item when the test passes.
+
+#### 17.44.5 Project roles
+A project picks one integration per role. Roles are config keys under `integrations.roles.*` with the usual layers
+(global default → project override, §5; the effective value and its source are shown), **owner-only** (security keys,
+like `notifications.*`: a controller that could re-point a role could route code or approvals elsewhere).
+| Role key | Kind | Value | Replaces |
+| --- | --- | --- | --- |
+| `repo_host` | git | integration name | `Project.git_provider`, the default provider (§17.33) |
+| `registry` | registry | name or null (= none) | `registry.kind/provider/url/namespace/username/secret` (§17.40) |
+| `issue_sources` | tracker | list of names | `repo.issue_sync` provider (§17.13); per-repo opt-in stays |
+| `notify` | notify | list of names | `notifications.channels` (§11) |
+| `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; `limits.account_order` keeps the order (§9) |
+| `deploy` | deploy | name or null (= node script) | default target of new environments; an environment names its own (`environment.target`) |
+- A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
+  `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
+  providers today.
+- A repo may override `repo_host` with `repo.host` (mixed projects, §17.33); generic remotes keep `repo.credential`.
+- `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing it
+  later does not move repos (moving stays a manual mirror → push → change remote).
+- Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
+  hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup and prebuild,
+  `git.poll_minutes`, model policy and limits behaviour.
+- API: `GET /projects/:id/integrations` → per role `{value, effective, source}`; set through config
+  (`vibem config set integrations.roles.registry harbor --project p`) or `vibem integration use <name> --role
+  registry [--project p]`.
+
+#### 17.44.6 Agent access and "MCP for agents"
+- **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
+  `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
+  `ci.status`, `ci.logs`, `registry.tags`, `deploy.status`, `deploy.logs`, … with a JSON schema for args and result.
+  `GET /integrations/:id/ops` lists them; `POST /integrations/:id/ops/:op {args}` runs one on the master with the
+  integration's credentials. CLI `vibem integration ops <name>` and `vibem integration call <name> <op> [--arg k=v |
+  --json args]`, with friendly commands for the common ones (`vibem pr ls`, `vibem issue show`); the MCP tools are
+  generated from the same op catalog (decision VM-801: CLI first, MCP thin). Results are redacted; text that comes from
+  outside (issue bodies, PR comments) is marked untrusted (VM-844).
+- **Scope**: a run token may call ops only on integrations its project may use (allowed + named by a role), only on
+  the project's own resources (its repos, its registry namespace, its issue sources, its environments), and only ops
+  its run type's permissions allow (`permissions.<role>` capabilities `integrations.read` / `integrations.write`,
+  VM-803 and the permissions decision of 2026-12-06). Controllers follow their scope; the owner may call anything.
+  Every call is audited (`integration.called {integration, op, actor, run_id, target, status, ms}`, no bodies) and
+  rate-limited per run (§17.19).
+- **MCP for agents** (`mcp {enabled, server, modes[], tool_allowlist[], write_tools}`): attaches a third-party MCP
+  server (e.g. GitHub, Atlassian, Kubernetes) to runs of the integration's allowed projects, fed from the same
+  credentials. Preferred form: a **master-side proxy** — the master connects to the server (a remote http server with
+  the credential added by the master; a stdio server in a memory-capped sidecar container on a node, outside every run
+  container) and exposes it to runs at `/integrations/:id/mcp` (Streamable HTTP, run-token auth), filtering tools by
+  the allowlist and the run's permissions and auditing each call like an op. The integration appears in the MCP
+  catalog as a generated read-only entry (`source: integration:<name>`) that `mcp.<mode>` selects like any other;
+  turning the toggle off removes it from new runs. **Exception**: a server that must run inside the container with the
+  token gets a short-lived per-run token minted from the integration (GitHub App installation token, GitLab project
+  access token with expiry, Gitea scoped token), revoked at run end, only after the owner confirms the warning on the
+  card ("a token enters runs"); providers that cannot mint one cannot use this form. The built-in `gitea` MCP entry
+  becomes this toggle on the Gitea integration.
+
+#### 17.44.7 UI: Integrations menu and Settings
+- **Integrations** (top-level menu) with tabs **Git, Registry, Notifications, AI, Trackers, Deploy, Secrets, MCP**.
+  Cards show provider, name, URL, health, capabilities (badges, missing scopes), allowed projects, the roles and
+  projects using it, a Test button and the MCP toggle. Add flow per provider with presets. AI: the Accounts page
+  moves here unchanged in function (pool, states, reset times, usage charts, login/re-login, refresh limits). MCP: the
+  MCP catalog (install, check, context cost, import) moves here as its own tab, including integration-provided entries.
+  Notifications: channels and web push devices; routing stays in Settings.
+- **Settings** keep only global behaviour: general, runs and modes, limits and model policy, scheduling, notification
+  routing/quiet hours/digest, security, secrets vault, backups, API tokens, permissions. Accounts, git providers,
+  registry, notification channels and MCP leave Settings; their old sections link to the Integrations tab.
+- **Project settings**: an Integrations section with the roles (§17.44.5), effective value and source.
+- Old URLs redirect (`/accounts` → `/integrations/ai`, `/settings?section=git|registry|mcp` → the tab, notification
+  channel sections → `/integrations/notifications`).
+
+#### 17.44.8 Migration and compatibility
+Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
+the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
+record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the
+same release (rollback = the previous binary on the restored backup); a later release removes them after an owner
+decision.
+- **Git providers** → integrations kind `git` with the same `name`; `builtin` → the `builtin` integration (provider
+  `vibemachine`, kinds git + registry); the env Gitea → `source: env`; Gitea/GitHub/GitLab get the extra kinds their
+  token allows (registry, tracker) after the first test. `none` is not an integration: `repo_host` null = generic
+  remotes. The default provider → global `integrations.roles.repo_host`; `Project.git_provider` → the project's
+  `repo_host` override (pinned, as today). Webhook secrets and machine-account state move with them.
+- **Registry setting** → role `registry`: `builtin` → `builtin`; `gitea` → the Gitea integration named by
+  `registry.provider` (gains kind `registry`; `namespace`/`username`/`secret` that differ from the git ones become its
+  registry settings/auth); `external` → a new integration `registry` (provider guessed from the host: `ghcr`,
+  `dockerhub`, `harbor`, else `oci`) with url, username, secret and `pull_secret`; `none` → null. A project override of
+  `registry.*` becomes a project role override (an external one creates `registry-<slug>` allowed to that project).
+- **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy` and `telegram`
+  integrations with the same names, so `notifications.routes` and `allow_approvals_channels` keep their values;
+  `notifications.channels` → global role `notify`. Answer tokens and the Telegram poller keep working.
+- **Accounts** → integrations kind `ai` with the **same id** and name (provider `claude`/`codex`, `auth` from
+  `secret` or node login, `allowed_projects`, `enabled`); the account table keeps its state, usage, node logins,
+  colour and priority keyed by that id. Runs, usage history and `limits.*` config naming accounts stay valid.
+- **MCP catalog** stays `mcp_catalog` (its API is unchanged); only its UI moves. The built-in `gitea` entry becomes
+  the Gitea integration's MCP toggle (on where it was enabled in any `mcp.<mode>`).
+- **Deploy**: existing environments keep the node-script target (`environment.target` null).
+- **Old API and CLI stay as aliases** (VM-819): `/git/provider(s)*`, `/accounts*`, `/registry/test`,
+  `/notifications/{ntfy,telegram}/test` and the `registry.*` / `notifications.channels` config keys keep working,
+  translated to integrations; alias answers carry `Deprecation: true` and a `Link: <…/integrations…>;
+  rel="successor-version"` header, and `vibem git provider …`, `vibem account add|rm|ls`, `vibem registry test` print
+  a one-line deprecation hint on stderr naming the new command and are marked deprecated in help. Kind-specific
+  actions that the generic CRUD does not cover stay first-class commands (`vibem account login|setup-token|refresh`,
+  `vibem registry usage|cleanup`, `vibem mcp check|install|import`, `vibem git account|webhooks`). Removal of an alias
+  needs an owner decision and at least two releases.
+- After the migration runs, merges, registry pushes, notifications and account selection behave exactly as before
+  (scenario tests, VM-819).
+
+#### 17.44.9 Testing strategy
+1. **Adapter contract suite** per kind (VM-822): one shared suite (detect, test, health, each op, error mapping,
+   missing scopes, no credential in results or logs) that every adapter must pass. The fake adapter runs it in the
+   normal gate; real adapters run it on **recorded HTTP fixtures** (record/replay, credentials and personal data scrubbed
+   at record time, fixtures covered by the secret scan).
+2. **Self-hosted providers in containers** inside test runs (docker_in_run, `scripts/it-docker.sh`, memory-capped,
+   `vibem-test-*`): Gitea, Forgejo, `registry:2`, ntfy, Conduit (Matrix), Mailpit (SMTP), Vault dev mode, k3d or kind,
+   Portainer CE, sshd, docker-in-docker, Ollama with a tiny model, Plane. Light services run in test runs that touch
+   the area; heavy ones (GitLab CE, Harbor: ~4 GB+) only nightly on a node that fits them, with memory and pids
+   requests (VM-860). Fixtures for item 1 are recorded against these where possible.
+3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Bitbucket, Docker Hub, Jira Cloud, Slack,
+   Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
+   spend caps for paid APIs (checklist VM-861). On demand or nightly; a missing token skips with one owner-check item.
+   Never part of the gate; never spends the owner's main accounts (rule 5).
+4. **Migration**: tests on a copy of the production DB shape, rerun no-op, dry-run diff, rollback scenario
+   (VM-858/819).
+5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or
+   logs (VM-817/821).
+6. **UI**: e2e of the Integrations tabs with a fake provider at 1280 and 390 px, light and dark (VM-820).
