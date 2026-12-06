@@ -5313,6 +5313,17 @@ like `notifications.*`: a controller that could re-point a role could route code
 - Old URLs redirect (`/accounts` → `/integrations/ai`, `/settings?section=git|registry|mcp` → the tab, notification
   channel sections → `/integrations/notifications`).
 
+Implemented so far (VM-1037): the page `/integrations/<tab>` (`/integrations` → Git; nav entry Integrations) with the
+eight tabs, cards (provider, URL, health, kinds, capability badges with missing scopes, allowed projects, global roles
+and the projects whose roles resolve to it, enabled switch, MCP-for-agents state, Test with its result), an add/edit
+dialog per provider (presets first: Codeberg = Forgejo at codeberg.org, GitHub, GitLab.com, ntfy.sh, plus adapter
+presets; auth token/basic/none with a vault secret field; allowed projects) and remove (optionally with its secret).
+Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
+reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
+test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`. Moving
+Accounts, the MCP catalog, git providers, registry and channels into the tabs with redirects: VM-1038; the project
+roles section: VM-1039.
+
 #### 17.44.8 Migration and compatibility
 The safety procedure is implemented in VM-858: data migrations in code (`data_migrations`, `vibem-master migrate
 status | --dry-run [--db FILE] | rollback <id> | retry <id>`), runbook in `docs/OPERATIONS.md` "Infrastructure

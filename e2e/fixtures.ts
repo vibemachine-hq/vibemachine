@@ -157,6 +157,9 @@ export async function startSeededMaster(label: string): Promise<SeededMaster> {
       // node-lost grace (default 10 min) its live runs and controller sessions would end `lost` while the suite still
       // runs, so later tests (the phone pass) would find them gone (VM-518). A day keeps the seed as it is.
       VIBEM_NODE_LOST_AFTER_S: '86400',
+      // A test-only integration adapter (provider `fake`, no network) for the Integrations page (VM-1037).
+      VIBEM_TESTING: '1',
+      VIBEM_TEST_FAKE_INTEGRATIONS: '1',
     };
     const reset = spawnSync(process.execPath, [main, 'reset-password'], {
       env,

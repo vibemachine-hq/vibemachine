@@ -1,0 +1,218 @@
+// Integrations page (task VM-1037): tabs, cards, model helpers.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Integration, ProjectIntegrations } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { Route, Routes, StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../../ui/projects.js';
+import { INTEGRATIONS_KEY, IntegrationsPage } from './IntegrationsPage.js';
+import {
+  allowedText,
+  globalRoles,
+  healthText,
+  managedElsewhere,
+  nameProblem,
+  providerChoices,
+  suggestName,
+  tabOf,
+  urlProblem,
+  usedBy,
+} from './model.js';
+
+const now = new Date().toISOString();
+const base: Integration = {
+  id: '01JINT00000000000000000001',
+  name: 'gitea-lab',
+  version: 1,
+  provider: 'gitea',
+  kinds: ['git', 'registry', 'tracker'],
+  url: 'https://lab.example.com',
+  auth: { method: 'token', secret: 'LAB_TOKEN', username: null, extra: {} },
+  settings: {},
+  capabilities: {
+    items: [
+      { name: 'repos.read', ok: true, missing_scopes: [], detail: null },
+      { name: 'webhooks', ok: false, missing_scopes: ['write:repository'], detail: 'missing scopes' },
+    ],
+    detected_at: now,
+  },
+  last_test: null,
+  allowed_projects: [],
+  enabled: true,
+  mcp: { enabled: true },
+  health: { state: 'ok', error: null, checked_at: now, since: now, failures: 0 },
+  source: 'migrated',
+  migrated_from: { table: 'git_providers', key: 'gitea-lab' },
+  adapter: true,
+  created_at: now,
+  updated_at: now,
+};
+const list: Integration[] = [
+  base,
+  {
+    ...base,
+    id: '01JINT00000000000000000002',
+    name: 'builtin',
+    provider: 'vibemachine',
+    kinds: ['git'],
+    url: null,
+    capabilities: { items: [], detected_at: null },
+    mcp: { enabled: false },
+    health: { state: 'unknown', error: null, checked_at: null, since: null, failures: 0 },
+    source: 'builtin',
+    migrated_from: { table: 'builtin', key: 'builtin' },
+    adapter: false,
+  },
+  {
+    ...base,
+    id: '01JINT00000000000000000003',
+    name: 'ntfy',
+    provider: 'ntfy',
+    kinds: ['notify'],
+    url: 'https://ntfy.example.com',
+    source: 'migrated',
+    migrated_from: { table: 'config', key: 'notifications.ntfy' },
+  },
+];
+const projects = [
+  { id: '01JPRJ00000000000000000001', slug: 'shop', name: 'Shop' },
+  { id: '01JPRJ00000000000000000002', slug: 'docs', name: 'Docs' },
+];
+
+function render(path: string, data: Integration[] | null = list) {
+  const c = new QueryClient();
+  if (data) c.setQueryData(INTEGRATIONS_KEY, data);
+  c.setQueryData(PROJECTS_KEY, projects);
+  c.setQueryData(['config', 'effective'], { effective: { integrations: { roles: { repo_host: 'gitea-lab' } } } });
+  return renderToString(
+    <QueryClientProvider client={c}>
+      <StaticRouter location={path}>
+        <Routes>
+          <Route path="/integrations/:tab" element={<IntegrationsPage />} />
+        </Routes>
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('integrations page (VM-1037)', () => {
+  it('lists the tab kind as cards with health, capabilities, missing scopes, roles and Test', () => {
+    const html = render('/integrations/git');
+    expect(html).toContain('aria-label="Integration kinds"');
+    for (const t of ['Git', 'Registry', 'Notifications', 'AI', 'Trackers', 'Deploy', 'Secrets', 'MCP']) {
+      expect(html).toContain(`>${t}<`);
+    }
+    expect(html).toContain('gitea-lab');
+    expect(html).toContain('builtin');
+    expect(html).not.toContain('ntfy.example.com');
+    expect(html).toContain('Missing scopes: write:repository');
+    expect(html).toContain('MCP for agents');
+    expect(html).toContain('default repo host');
+    expect(html).toContain('all projects');
+    expect(html).toContain('aria-label="Test gitea-lab"');
+    expect(html).toContain('aria-label="Edit gitea-lab"');
+    // Built-in rows: no Edit/Remove, but a note.
+    expect(html).not.toContain('aria-label="Edit builtin"');
+    expect(html).toContain('Built in: cannot be changed or removed.');
+    expect(html).toContain('no adapter yet');
+  });
+
+  it('settings-mirrored rows point to Settings; empty tabs and loading say so', () => {
+    const notif = render('/integrations/notifications');
+    expect(notif).toContain('Mirrors Settings › Notifications');
+    expect(notif).not.toContain('aria-label="Edit ntfy"');
+    expect(render('/integrations/deploy')).toContain('No deploy integrations yet');
+    expect(render('/integrations/git', null)).toContain('Loading…');
+  });
+});
+
+describe('integrations model (VM-1037)', () => {
+  it('tabs by URL segment', () => {
+    expect(tabOf('notifications')?.kind).toBe('notify');
+    expect(tabOf('nope')).toBeNull();
+    expect(tabOf(undefined)).toBeNull();
+  });
+
+  it('provider choices: presets first (Codeberg = Forgejo), no built-in or login-only providers', () => {
+    const git = providerChoices('git');
+    expect(git[0]).toMatchObject({ id: 'codeberg', provider: 'forgejo', url: 'https://codeberg.org' });
+    expect(git.map((c) => c.provider)).toContain('gitea');
+    expect(git.map((c) => c.provider)).not.toContain('vibemachine');
+    expect(providerChoices('ai').map((c) => c.provider)).not.toContain('claude');
+    expect(providerChoices('notify').map((c) => c.provider)).not.toContain('webpush');
+    const fake = {
+      provider: 'fake',
+      kinds: ['git' as const],
+      adapter: true,
+      auth_methods: ['basic' as const, 'ssh_key' as const],
+      needs_url: false,
+      presets: [{ id: 'fake-cloud', label: 'Fake Cloud', url: 'https://fake.example.com', settings: {} }],
+    };
+    const withFake = providerChoices('git', [fake]);
+    expect(withFake.map((c) => c.id)).toEqual(['fake-cloud', 'fake']);
+    expect(withFake[1]).toMatchObject({ needsUrl: false, auth: ['basic'] });
+    expect(providerChoices('notify').find((c) => c.id === 'ntfy.sh')?.auth[0]).toBe('none');
+  });
+
+  it('names: suggested unique, checked like the server', () => {
+    expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['Gitea'])).toBe('gitea-2');
+    expect(suggestName({ id: 'github.com', provider: 'github' }, [])).toBe('github');
+    expect(suggestName({ id: 'codeberg', provider: 'forgejo' }, [])).toBe('codeberg');
+    expect(nameProblem('', [])).toMatch(/name/);
+    expect(nameProblem('a/b', [])).toMatch(/"\/"/);
+    expect(nameProblem('Lab', ['lab'])).toMatch(/taken/);
+    expect(nameProblem('Lab', ['lab'], 'lab')).toBeNull();
+    expect(nameProblem('01JABC00000000000000000001', [])).toMatch(/id/);
+    expect(nameProblem('Мой гитея', [])).toBeNull();
+  });
+
+  it('urls', () => {
+    expect(urlProblem('', true)).toMatch(/needs a URL/);
+    expect(urlProblem('', false)).toBeNull();
+    expect(urlProblem('ftp://x', true)).toMatch(/http/);
+    expect(urlProblem('https://u:p@x.example.com', true)).toMatch(/credentials/);
+    expect(urlProblem('https://x.example.com', true)).toBeNull();
+  });
+
+  it('health text, managed elsewhere, used by, global roles, allowed projects', () => {
+    expect(healthText({ ...base, enabled: false })).toBe('disabled');
+    expect(healthText({ ...base, adapter: false, health: { ...base.health, state: 'unknown' } })).toBe(
+      'no adapter yet',
+    );
+    expect(healthText({ ...base, health: { ...base.health, state: 'unknown' } })).toBe('not checked');
+    expect(managedElsewhere(base)).toBeNull();
+    expect(managedElsewhere({ source: 'env', migrated_from: null })).toMatch(/environment/);
+    expect(managedElsewhere({ source: 'migrated', migrated_from: { table: 'config', key: 'registry' } })).toMatch(
+      /Registry/,
+    );
+    const roles = (role: string, source: 'project' | 'global'): ProjectIntegrations => ({
+      project_id: projects[0]!.id,
+      roles: [
+        {
+          role: role as never,
+          kind: 'git',
+          multiple: false,
+          value: 'gitea-lab',
+          source,
+          effective: [{ id: base.id, name: 'gitea-lab', provider: 'gitea' }],
+          warnings: [],
+        },
+      ],
+    });
+    expect(
+      usedBy(base.id, [
+        { slug: 'shop', roles: roles('repo_host', 'project') },
+        { slug: 'docs', roles: roles('issue_sources', 'global') },
+        { slug: 'x' },
+      ]),
+    ).toEqual([
+      { slug: 'shop', roles: ['repo host'], inherited: false },
+      { slug: 'docs', roles: ['issue sources'], inherited: true },
+    ]);
+    expect(globalRoles('ntfy', { notify: ['webpush', 'ntfy'], repo_host: 'builtin' })).toEqual(['notify']);
+    expect(globalRoles('x', undefined)).toEqual([]);
+    expect(allowedText([], projects)).toBe('all projects');
+    expect(allowedText([projects[1]!.id], projects)).toBe('docs');
+    expect(allowedText(['a', 'b', 'c', 'd'], projects)).toBe('4 projects');
+  });
+});

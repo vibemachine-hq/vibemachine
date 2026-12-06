@@ -267,6 +267,30 @@ export const IntegrationPatch = named(
 );
 export type IntegrationPatch = z.infer<typeof IntegrationPatch>;
 
+/** `GET /integration-providers` (task VM-1037): what the add flow offers — spec providers plus registered adapters. */
+export const IntegrationProviderInfo = named(
+  'IntegrationProviderInfo',
+  z.object({
+    provider: z.string(),
+    kinds: z.array(IntegrationKind),
+    /** This master has an adapter (Test, health and capabilities work). */
+    adapter: z.boolean(),
+    /** The adapter's auth methods; empty = not known without an adapter. */
+    auth_methods: z.array(IntegrationAuthMethod),
+    /** The adapter needs a URL; null = not known without an adapter. */
+    needs_url: z.boolean().nullable(),
+    presets: z.array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        url: z.string().nullable(),
+        settings: z.record(z.string(), z.unknown()),
+      }),
+    ),
+  }),
+);
+export type IntegrationProviderInfo = z.infer<typeof IntegrationProviderInfo>;
+
 /** `:ref` = the integration's id or name (a former name resolves through its rename). */
 export const IntegrationParams = z.object({ ref: z.string().min(1).max(64) });
 

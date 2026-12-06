@@ -1,0 +1,632 @@
+/**
+ * Integrations (task VM-1037, SPEC §17.44.7): a top-level page at `/integrations/<tab>` with one tab per kind (Git,
+ * Registry, Notifications, AI, Trackers, Deploy, Secrets, MCP). Each tab lists the integrations serving that kind as
+ * cards — provider, URL, health, capabilities with missing scopes, allowed projects, the global roles and the projects
+ * using it, an enabled switch, the MCP-for-agents state and Test — and adds, edits and removes them. Built-in,
+ * env-configured and settings-mirrored rows say where they are changed instead of offering Edit/Remove.
+ */
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type {
+  ConfigDocument,
+  Integration,
+  IntegrationCreate,
+  IntegrationPatch,
+  IntegrationProviderInfo,
+  IntegrationTestResult,
+  Project,
+  ProjectIntegrations,
+  SecretInput,
+} from '@vibem/shared';
+import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, Navigate, useParams } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { ago, fullTime } from '../../ui/format.js';
+import { Card, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { useProjects } from '../../ui/projects.js';
+import { SecretField } from '../../ui/SecretField.js';
+import { Button, Dialog } from '../controls.js';
+import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import {
+  allowedText,
+  globalRoles,
+  HEALTH_TONE,
+  healthText,
+  INTEGRATION_TABS,
+  managedElsewhere,
+  nameProblem,
+  providerChoices,
+  providerLabel,
+  suggestName,
+  tabOf,
+  urlProblem,
+  usedBy,
+  type AuthChoice,
+  type IntegrationTab,
+  type ProviderChoice,
+} from './model.js';
+
+export const INTEGRATIONS_KEY = ['integrations', 'list'] as const;
+export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
+const projectRolesKey = (id: string) => ['integrations', 'project-roles', id] as const;
+
+const field =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
+
+export function useIntegrations() {
+  return useQuery({
+    queryKey: INTEGRATIONS_KEY,
+    queryFn: async () => (await api.ops.listIntegrations({ query: { limit: 200 } as never })).items as Integration[],
+    staleTime: 10_000,
+  });
+}
+
+/** The roles of every project (who uses an integration); at most 50 projects are asked. */
+function useProjectRoles(projects: readonly Project[]) {
+  return useQueries({
+    queries: projects.slice(0, 50).map((p) => ({
+      queryKey: projectRolesKey(p.id),
+      queryFn: () => api.ops.getProjectIntegrations({ params: { id: p.id } }) as Promise<ProjectIntegrations>,
+      staleTime: 30_000,
+    })),
+  });
+}
+
+export function IntegrationsPage() {
+  const { tab: segment } = useParams();
+  const tab = tabOf(segment);
+  if (!tab) return <Navigate to="/integrations/git" replace />;
+  return <IntegrationsTab tab={tab} />;
+}
+
+function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
+  const q = useIntegrations();
+  const projects = useProjects().data ?? [];
+  const roleQueries = useProjectRoles(projects);
+  const config = useQuery({
+    queryKey: ['config', 'effective'],
+    queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
+    staleTime: 30_000,
+  });
+  const [editing, setEditing] = useState<{ entry: Integration | null } | null>(null);
+  const all = q.data ?? [];
+  const shown = all.filter((i) => i.kinds.includes(tab.kind)).sort((a, b) => a.name.localeCompare(b.name));
+  const counts = Object.fromEntries(
+    INTEGRATION_TABS.map((t) => [t.path, all.filter((i) => i.kinds.includes(t.kind)).length]),
+  );
+  const withRoles = projects.slice(0, 50).map((p, i) => ({ ...p, roles: roleQueries[i]?.data }));
+  const effective = config.data?.effective as { integrations?: { roles?: Record<string, unknown> } } | undefined;
+  const roles = effective?.integrations?.roles;
+  const providers = useQuery({
+    queryKey: PROVIDERS_KEY,
+    queryFn: async () => ((await api.ops.getIntegrationProviders({})) as { items: IntegrationProviderInfo[] }).items,
+    staleTime: 5 * 60_000,
+  });
+  return (
+    <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
+      <IntegrationTabs tab={tab} counts={q.data ? counts : null} />
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <p className="min-w-0 text-[13px] text-tx2">{tab.blurb}</p>
+        <Button kind="primary" onClick={() => setEditing({ entry: null })}>
+          <Plus size={14} aria-hidden="true" /> Add
+        </Button>
+      </div>
+      {q.error ? (
+        <Note tone="red">{errorMessage(q.error)}</Note>
+      ) : !q.data ? (
+        <Note>Loading…</Note>
+      ) : shown.length === 0 ? (
+        <EmptyState title={`No ${tab.label.toLowerCase()} integrations yet`} wide>
+          {`Add one to connect VibeMachine to a ${tab.label.toLowerCase()} service.`}
+        </EmptyState>
+      ) : (
+        <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
+          {shown.map((i) => (
+            <li key={i.id} className="min-w-0">
+              <IntegrationCard
+                entry={i}
+                projects={projects}
+                usedBy={usedBy(i.id, withRoles)}
+                globalRoles={globalRoles(i.name, roles)}
+                onEdit={() => setEditing({ entry: i })}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {editing ? (
+        <IntegrationDialog
+          tab={tab}
+          entry={editing.entry}
+          taken={all.map((i) => i.name)}
+          choices={providerChoices(tab.kind, providers.data)}
+          projects={projects}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function IntegrationTabs({ tab, counts }: { tab: IntegrationTab; counts: Record<string, number> | null }) {
+  // On a phone the strip scrolls: keep the open tab in view.
+  const active = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const el = active.current;
+    const strip = el?.parentElement;
+    if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    strip.scrollLeft = Math.max(0, el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2);
+  }, [tab]);
+  return (
+    <nav aria-label="Integration kinds" className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}>
+      {INTEGRATION_TABS.map((t) => {
+        const on = t.path === tab.path;
+        const c = counts?.[t.path];
+        return (
+          <Link
+            key={t.path}
+            ref={on ? active : undefined}
+            to={`/integrations/${t.path}`}
+            aria-current={on ? 'page' : undefined}
+            className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap max-md:py-3 ${
+              on ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
+            }`}
+          >
+            {t.label}
+            {c ? <span className="ml-1.5 font-mono text-[11px] text-tx3">{c}</span> : null}
+            {on && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+function testLine(r: IntegrationTestResult): string {
+  if (!r.ok) return r.error ?? (r.reachable ? 'test failed' : 'not reachable');
+  const parts = ['ok'];
+  if (r.version) parts.push(`version ${r.version}`);
+  if (r.identity) parts.push(`as ${r.identity}`);
+  if (r.missing_scopes.length) parts.push(`missing scopes: ${r.missing_scopes.join(', ')}`);
+  return parts.join(' · ');
+}
+
+function IntegrationCard({
+  entry: i,
+  projects,
+  usedBy: users,
+  globalRoles: global,
+  onEdit,
+}: {
+  entry: Integration;
+  projects: readonly Project[];
+  usedBy: ReturnType<typeof usedBy>;
+  globalRoles: string[];
+  onEdit: () => void;
+}) {
+  const qc = useQueryClient();
+  const [removing, setRemoving] = useState(false);
+  const [result, setResult] = useState<IntegrationTestResult | string | null>(null);
+  const refresh = () => void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+  const test = useMutation({
+    mutationFn: () => api.ops.testIntegration({ params: { ref: i.id } }) as Promise<IntegrationTestResult>,
+    onSuccess: (r) => setResult(r),
+    onError: (err) => setResult(errorMessage(err)),
+    onSettled: refresh,
+  });
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) =>
+      api.ops.patchIntegration({ params: { ref: i.id }, body: { enabled } }, { ifVersion: i.version }),
+    onSettled: refresh,
+  });
+  const fixed = managedElsewhere(i);
+  const caps = i.capabilities.items;
+  const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
+  return (
+    <Card className="flex h-full min-w-0 flex-col">
+      <div className="flex min-w-0 flex-col gap-2 px-4 py-3">
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="truncate font-mono text-[14px] font-[650]" title={i.name}>
+              {i.name}
+            </h2>
+            <p className="truncate text-[12px] text-tx2" title={i.url ?? undefined}>
+              {providerLabel(i.provider)}
+              {i.url ? <span className="font-mono">{` · ${i.url}`}</span> : null}
+            </p>
+          </div>
+          <span
+            className="shrink-0"
+            title={
+              i.health.error ??
+              (i.health.checked_at ? `checked ${fullTime(i.health.checked_at)}` : 'no health check yet')
+            }
+          >
+            <Pill tone={i.enabled ? HEALTH_TONE[i.health.state] : 'tx3'}>{healthText(i)}</Pill>
+          </span>
+        </div>
+        <div className="flex min-w-0 flex-wrap gap-1">
+          {i.kinds.map((k) => (
+            <Pill key={k} tone="tx2">
+              {k}
+            </Pill>
+          ))}
+          {i.source !== 'owner' ? <Pill tone="tx3">{i.source}</Pill> : null}
+          {i.mcp.enabled ? (
+            <span title="Agents reach it through the master's MCP gateway">
+              <Pill tone="teal">MCP for agents</Pill>
+            </span>
+          ) : null}
+        </div>
+        {caps.length > 0 ? (
+          <div className="flex min-w-0 flex-wrap gap-1" aria-label="Capabilities">
+            {caps.map((c) => (
+              <span
+                key={c.name}
+                title={c.missing_scopes.length ? `missing: ${c.missing_scopes.join(', ')}` : undefined}
+              >
+                <Pill tone={c.ok ? 'green' : 'yellow'} mono>
+                  {c.name}
+                </Pill>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {missing.length ? (
+          <p className="text-[12px] [overflow-wrap:anywhere] text-yellow">{`Missing scopes: ${missing.join(', ')}`}</p>
+        ) : null}
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+          <dt className="text-tx3">Projects</dt>
+          <dd className="min-w-0 truncate text-tx2">{allowedText(i.allowed_projects, projects)}</dd>
+          <dt className="text-tx3">Used by</dt>
+          <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
+            {global.length === 0 && users.length === 0
+              ? '—'
+              : [
+                  ...(global.length ? [`default ${global.join(', ')}`] : []),
+                  ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
+                ].join(' · ')}
+          </dd>
+          {i.last_test ? (
+            <>
+              <dt className="text-tx3">Last test</dt>
+              <dd className="min-w-0 truncate text-tx2" title={fullTime(i.last_test.tested_at)}>
+                {`${i.last_test.ok ? 'ok' : 'failed'} · ${ago(i.last_test.tested_at)}`}
+              </dd>
+            </>
+          ) : null}
+        </dl>
+        {i.health.error && i.enabled ? (
+          <p className="text-[12px] [overflow-wrap:anywhere] text-red">{i.health.error}</p>
+        ) : null}
+        {result ? (
+          <p
+            role="status"
+            className={`text-[12px] [overflow-wrap:anywhere] ${typeof result === 'string' || !result.ok ? 'text-red' : 'text-green'}`}
+          >
+            {typeof result === 'string' ? result : testLine(result)}
+          </p>
+        ) : null}
+        {toggle.error ? <p className="text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
+        {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
+      </div>
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-bd px-4 py-2">
+        <label className="flex items-center gap-2 text-[12px] text-tx2 max-md:min-h-11">
+          <input
+            type="checkbox"
+            checked={i.enabled}
+            disabled={fixed !== null || toggle.isPending}
+            onChange={(e) => toggle.mutate(e.target.checked)}
+            aria-label={`${i.name} enabled`}
+          />
+          Enabled
+        </label>
+        <span className="flex gap-1">
+          <Button label={`Test ${i.name}`} disabled={test.isPending} onClick={() => test.mutate()}>
+            <PlugZap size={14} aria-hidden="true" />
+            {test.isPending ? 'Testing…' : 'Test'}
+          </Button>
+          {fixed ? null : (
+            <>
+              <Button square label={`Edit ${i.name}`} onClick={onEdit}>
+                <Pencil size={14} aria-hidden="true" />
+              </Button>
+              <Button square kind="danger" label={`Remove ${i.name}`} onClick={() => setRemoving(true)}>
+                <Trash2 size={14} aria-hidden="true" />
+              </Button>
+            </>
+          )}
+        </span>
+      </div>
+      {removing ? <RemoveDialog entry={i} usedBy={users} onClose={() => setRemoving(false)} /> : null}
+    </Card>
+  );
+}
+
+function RemoveDialog({
+  entry: i,
+  usedBy: users,
+  onClose,
+}: {
+  entry: Integration;
+  usedBy: ReturnType<typeof usedBy>;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [deleteSecret, setDeleteSecret] = useState(false);
+  const del = useMutation({
+    mutationFn: () =>
+      api.ops.deleteIntegration({ params: { ref: i.id }, ...(deleteSecret ? { query: { delete_secret: true } } : {}) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      void qc.invalidateQueries({ queryKey: ['integrations', 'project-roles'] });
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      title={`Remove ${i.name}?`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+            Remove
+          </Button>
+        </>
+      }
+    >
+      <p>
+        {users.length
+          ? `Used by ${users.map((u) => u.slug).join(', ')}: their roles fall back to the default.`
+          : 'No project uses it.'}{' '}
+        {`Nothing on the ${providerLabel(i.provider)} side is touched.`}
+      </p>
+      {i.auth.secret ? (
+        <label className="mt-3 flex items-start gap-2 text-[13px]">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={deleteSecret}
+            onChange={(e) => setDeleteSecret(e.target.checked)}
+          />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            Also delete its secret <span className="font-mono">{i.auth.secret}</span> from the vault when nothing else
+            uses it
+          </span>
+        </label>
+      ) : null}
+      {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+    </Dialog>
+  );
+}
+
+const AUTH_LABEL: Record<AuthChoice, string> = { token: 'Token', basic: 'Username and password', none: 'None' };
+
+function IntegrationDialog({
+  tab,
+  entry,
+  taken,
+  choices,
+  projects,
+  onClose,
+}: {
+  tab: IntegrationTab;
+  entry: Integration | null;
+  taken: readonly string[];
+  choices: readonly ProviderChoice[];
+  projects: readonly Project[];
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const initial: ProviderChoice | undefined = entry
+    ? (choices.find((c) => c.id === entry.provider) ?? {
+        id: entry.provider,
+        label: providerLabel(entry.provider),
+        provider: entry.provider,
+        url: entry.url ?? '',
+        needsUrl: entry.url !== null,
+        auth: [entry.auth.method === 'basic' || entry.auth.method === 'none' ? entry.auth.method : 'token'],
+      })
+    : choices[0];
+  const [choice, setChoice] = useState<ProviderChoice | undefined>(initial);
+  const [name, setName] = useState(entry?.name ?? (initial ? suggestName(initial, taken) : ''));
+  const [nameTouched, setNameTouched] = useState(entry !== null);
+  const [url, setUrl] = useState(entry?.url ?? initial?.url ?? '');
+  const [method, setMethod] = useState<AuthChoice>(
+    entry
+      ? entry.auth.method === 'basic' || entry.auth.method === 'none'
+        ? entry.auth.method
+        : 'token'
+      : (initial?.auth[0] ?? 'token'),
+  );
+  const [username, setUsername] = useState(entry?.auth.username ?? '');
+  const [secret, setSecret] = useState<SecretInput | null>(null);
+  const [allowed, setAllowed] = useState<string[]>(entry?.allowed_projects ?? []);
+  const pick = (id: string) => {
+    const next = choices.find((c) => c.id === id);
+    if (!next) return;
+    if (!url.trim() || url.trim() === choice?.url) setUrl(next.url);
+    if (!nameTouched) setName(suggestName(next, taken));
+    if (!next.auth.includes(method)) setMethod(next.auth[0] ?? 'token');
+    setChoice(next);
+  };
+  const save = useMutation({
+    mutationFn: async () => {
+      const auth =
+        method === 'none'
+          ? { method }
+          : {
+              method,
+              ...(secret ? { secret } : {}),
+              ...(method === 'basic' ? { username: username.trim() || null } : {}),
+            };
+      if (entry) {
+        const body: IntegrationPatch = {
+          ...(name !== entry.name ? { name } : {}),
+          url: url.trim() || null,
+          allowed_projects: allowed,
+          ...(secret || method !== entry.auth.method || (method === 'basic' && username !== (entry.auth.username ?? ''))
+            ? { auth: auth as IntegrationPatch['auth'] }
+            : {}),
+        };
+        return api.ops.patchIntegration({ params: { ref: entry.id }, body }, { ifVersion: entry.version });
+      }
+      const body: IntegrationCreate = {
+        name,
+        provider: choice!.provider,
+        ...(url.trim() ? { url: url.trim() } : {}),
+        auth: auth as IntegrationCreate['auth'],
+        ...(allowed.length ? { allowed_projects: allowed } : {}),
+      };
+      const created = (await api.ops.createIntegration({ body })) as Integration;
+      // Check the new integration right away so its card shows whether it works.
+      await api.ops.testIntegration({ params: { ref: created.id } }).catch(() => undefined);
+      return created;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY });
+      onClose();
+    },
+  });
+  const needsUrl = choice?.needsUrl ?? false;
+  const nameErr = nameProblem(name, taken, entry?.name);
+  const urlErr = urlProblem(url.trim(), needsUrl);
+  const needsSecret = !entry && method !== 'none' && secret === null;
+  const ok = choice !== undefined && nameErr === null && urlErr === null && !needsSecret;
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (ok && !save.isPending) save.mutate();
+  };
+  return (
+    <Dialog
+      title={entry ? `Edit ${entry.name}` : `Add a ${tab.label.toLowerCase()} integration`}
+      onClose={onClose}
+      anchor="top"
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+            {entry ? 'Save' : 'Add'}
+          </Button>
+        </>
+      }
+    >
+      {choices.length === 0 && !entry ? (
+        <p className="text-[13px] text-tx2">No provider of this kind can be added here yet.</p>
+      ) : (
+        <form className="flex flex-col gap-3" onSubmit={submit}>
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Provider
+            {entry ? (
+              <span className="text-[13px] text-tx">{providerLabel(entry.provider)}</span>
+            ) : (
+              <select className={field} value={choice?.id ?? ''} onChange={(e) => pick(e.target.value)}>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </label>
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Name
+            <input
+              className={`${field} font-mono`}
+              value={name}
+              maxLength={80}
+              onChange={(e) => {
+                setNameTouched(true);
+                setName(e.target.value);
+              }}
+              aria-invalid={nameErr !== null}
+            />
+            {name && nameErr ? <span className="text-red">{nameErr}</span> : null}
+            {entry && name !== entry.name && !nameErr ? (
+              <span>{`Renames ${entry.name}; the old name keeps resolving for a while.`}</span>
+            ) : null}
+          </label>
+          {needsUrl || url ? (
+            <label className="flex flex-col gap-1 text-[12px] text-tx2">
+              URL
+              <input
+                className={`${field} font-mono`}
+                value={url}
+                placeholder="https://"
+                onChange={(e) => setUrl(e.target.value)}
+                aria-invalid={url.trim() !== '' && urlErr !== null}
+              />
+              {url.trim() && urlErr ? <span className="text-red">{urlErr}</span> : null}
+            </label>
+          ) : null}
+          {(choice?.auth.length ?? 0) > 1 ? (
+            <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
+              <legend className="mb-1">Sign-in</legend>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Sign-in">
+                {choice!.auth.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={method === m}
+                    onClick={() => setMethod(m)}
+                    className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
+                      method === m ? 'border-ac bg-s2 font-[650] text-tx' : 'border-bd bg-s1 text-tx2 hover:border-tx3'
+                    }`}
+                  >
+                    {AUTH_LABEL[m]}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
+          {method === 'basic' ? (
+            <label className="flex flex-col gap-1 text-[12px] text-tx2">
+              Username
+              <input className={field} value={username} maxLength={200} onChange={(e) => setUsername(e.target.value)} />
+            </label>
+          ) : null}
+          {method !== 'none' ? (
+            <SecretField
+              label={method === 'basic' ? 'Password' : 'Token'}
+              current={entry?.auth.secret}
+              value={secret}
+              onChange={setSecret}
+              hint="Stored in the vault; the integration keeps only the secret's name."
+            />
+          ) : null}
+          <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
+            <legend className="mb-1">Projects</legend>
+            <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+              <input type="checkbox" checked={allowed.length === 0} onChange={() => setAllowed([])} />
+              All projects
+            </label>
+            {projects.length > 0 ? (
+              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+                {projects.map((p) => (
+                  <label key={p.id} className="flex min-w-0 items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+                    <input
+                      type="checkbox"
+                      checked={allowed.includes(p.id)}
+                      onChange={(e) =>
+                        setAllowed((a) => (e.target.checked ? [...a, p.id] : a.filter((x) => x !== p.id)))
+                      }
+                    />
+                    <span className="min-w-0 truncate">{p.name}</span>
+                  </label>
+                ))}
+              </div>
+            ) : null}
+          </fieldset>
+          {save.error ? (
+            <p className="text-[13px] [overflow-wrap:anywhere] text-red">{errorMessage(save.error)}</p>
+          ) : null}
+          <button type="submit" hidden />
+        </form>
+      )}
+    </Dialog>
+  );
+}

@@ -10,7 +10,8 @@
     "e2e/inbox-gone-project.spec.ts",
     "e2e/inbox-groups.spec.ts",
     "e2e/inbox-grouping.spec.ts",
-    "e2e/inbox-stale.spec.ts"
+    "e2e/inbox-stale.spec.ts",
+    "e2e/integrations.spec.ts"
   ],
   "rules": [
     {
@@ -61,6 +62,7 @@
       ],
       "grep": "node"
     },
+    { "paths": ["packages/web/src/pages/integrations/"], "grep": "integrations|git provider" },
     { "paths": ["packages/web/src/pages/ActivityPage.tsx"], "grep": "activity" },
     { "paths": ["packages/web/src/pages/HistoryPage.tsx"], "grep": "history" },
     { "paths": ["packages/web/src/pages/JobsPage.tsx"], "grep": "job" },

@@ -69,8 +69,8 @@ describe('palette helpers (task 72)', () => {
       'Dashboard',
       'Projects',
       'Nodes',
+      'Integrations',
       'Accounts',
-      'Usage',
     ]);
     expect(rankJumps(targets, 'contr').map((t) => t.label)).toEqual(['Global controller']);
     expect(rankJumps(targets, 'sync-mu').map((t) => t.label)).toEqual(['SyncMusic']);

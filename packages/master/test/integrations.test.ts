@@ -155,6 +155,26 @@ describe('integrations API (VM-817)', () => {
     );
   });
 
+  it('lists the providers the add flow offers: spec table plus registered adapters (VM-1037)', async () => {
+    const res = await api('GET', '/integration-providers');
+    expect(res.statusCode, res.body).toBe(200);
+    const items = (res.json() as { items: { provider: string }[] }).items;
+    expect(items.find((i) => i.provider === 'fakehub')).toMatchObject({
+      kinds: ['git', 'registry', 'tracker'],
+      adapter: true,
+      auth_methods: ['token', 'basic', 'none'],
+      needs_url: false,
+      presets: [],
+    });
+    expect(items.find((i) => i.provider === 'forgejo')).toMatchObject({
+      kinds: ['git', 'registry', 'tracker'],
+      adapter: false,
+      auth_methods: [],
+      needs_url: null,
+    });
+    expect(items.map((i) => i.provider)).toEqual([...items.map((i) => i.provider)].sort());
+  });
+
   it('validates provider, kinds, auth, settings and allowed projects', async () => {
     const bad = async (body: object) =>
       (await api('POST', '/integrations', { name: 'x', provider: 'fakehub', ...body })).json().error;

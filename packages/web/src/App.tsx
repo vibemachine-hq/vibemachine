@@ -12,6 +12,7 @@ import { ActivityPage } from './pages/ActivityPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { AccountsPage } from './pages/AccountsPage.js';
 import { InboxPage } from './pages/InboxPage.js';
+import { IntegrationsPage } from './pages/integrations/IntegrationsPage.js';
 import { NodesPage } from './pages/NodesPage.js';
 import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
@@ -43,6 +44,8 @@ export function AppRoutes() {
         <Route path="/projects/:slug/*" element={<ProjectPage />} />
         <Route path="/controller" element={<ControllerPage />} />
         <Route path="/nodes/*" element={<NodesPage />} />
+        <Route path="/integrations" element={<Navigate to="/integrations/git" replace />} />
+        <Route path="/integrations/:tab" element={<IntegrationsPage />} />
         <Route path="/accounts" element={<AccountsPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/usage" element={<UsagePage />} />
