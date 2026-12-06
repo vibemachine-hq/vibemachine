@@ -64,6 +64,72 @@ export const MasterStorage = named(
 );
 export type MasterStorage = z.infer<typeof MasterStorage>;
 
+/** One git operation of the master's git proxy (task VM-857): a pack transfer holding a slot or waiting for one. */
+export const GitProxyOperation = named(
+  'GitProxyOperation',
+  z.object({
+    id: z.number().int(),
+    run_id: z.string(),
+    project: z.string(),
+    repo: z.string(),
+    service: z.enum(['upload-pack', 'receive-pack']),
+    state: z.enum(['active', 'queued']),
+    /** When it got its slot (`active`) or started waiting (`queued`). */
+    since: Timestamp,
+    seconds: z.number().int().min(0),
+    /** Bytes sent to the run (packs of a clone/fetch) and taken from it (negotiation, pushed packs). */
+    bytes_down: z.number().int().min(0),
+    bytes_up: z.number().int().min(0),
+  }),
+);
+export type GitProxyOperation = z.infer<typeof GitProxyOperation>;
+
+/**
+ * Load of the master's git proxy (task VM-857, owner + global controller `GET /system/git-proxy`): the limits in force
+ * (config `git.proxy_*`), operations holding a slot and waiting for one, peaks, counters and bytes since the master
+ * started.
+ */
+export const GitProxyStats = named(
+  'GitProxyStats',
+  z.object({
+    limits: z.object({
+      max_active: z.number().int(),
+      max_queued: z.number().int(),
+      queue_wait_s: z.number().int(),
+      op_timeout_min: z.number().int(),
+    }),
+    active: z.number().int().min(0),
+    queued: z.number().int().min(0),
+    peak_active: z.number().int().min(0),
+    peak_queued: z.number().int().min(0),
+    /** How long the last admitted operation waited and the longest wait (ms). */
+    wait_ms: z.object({ last: z.number().min(0), max: z.number().min(0) }),
+    bytes_down: z.number().min(0),
+    bytes_up: z.number().min(0),
+    totals: z.object({
+      /** Finished normally. */
+      served: z.number().int().min(0),
+      /** Failed upstream or the client went away while it ran. */
+      errors: z.number().int().min(0),
+      /** Had to wait for a slot. */
+      queued: z.number().int().min(0),
+      /** Refused at once: the queue was full. */
+      rejected_full: z.number().int().min(0),
+      /** Waited longer than `git.proxy_queue_wait_s`. */
+      wait_timeouts: z.number().int().min(0),
+      /** Ended by `git.proxy_op_timeout_min`. */
+      op_timeouts: z.number().int().min(0),
+      /** The client went away while waiting. */
+      aborted_waiting: z.number().int().min(0),
+    }),
+    /** Counters are since this time (the master's start). */
+    since: Timestamp,
+    /** Active ones first, then the queue in order. */
+    operations: z.array(GitProxyOperation),
+  }),
+);
+export type GitProxyStats = z.infer<typeof GitProxyStats>;
+
 const PreviewHostFields = {
   /** Current suffix of preview origins `<run>-<port>.<suffix>`; null = sandboxed path mode only. */
   suffix: z.string().nullable(),

@@ -327,6 +327,7 @@ import {
   PreviewSettings,
   VersionInfo,
   MasterStorage,
+  GitProxyStats,
   SchedulerStatus,
 } from '../schemas/system.js';
 import {
@@ -3194,6 +3195,16 @@ export const routes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getGitProxyStats: {
+    method: 'GET',
+    path: '/system/git-proxy',
+    summary:
+      "Load of the master's git proxy (task VM-857): pack transfers holding a slot and waiting for one, the limits " +
+      '(config git.proxy_*), peaks, counters and bytes since the master started',
+    tags: ['system'],
+    scopes: [O, CG],
+    response: GitProxyStats,
   },
   getMasterHistory: {
     method: 'GET',

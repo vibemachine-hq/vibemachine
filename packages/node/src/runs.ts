@@ -5,6 +5,7 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
+import { CloneStepTracker } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
@@ -2619,8 +2620,11 @@ export class RunExecutor {
       let threadId: string | undefined;
       let ended: RuntimeExit;
       let continuations = 0;
+      // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
+      const cloneStep = new CloneStepTracker((state, extra) => report('workspace', state, extra));
       for (;;) {
         for await (const line of handle.output()) {
+          if (cloneStep.feed(line)) continue;
           const events = adapter.parse(line);
           await channel.runEvent(run.id, line, events);
           for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
@@ -2729,6 +2733,8 @@ export class RunExecutor {
       }
       await entry.autocommit?.chain;
       exit = outcomeOf(ended, tally, entry.stopReason);
+      // A failed clone ended the container before the command (VM-951): that is the reason, not the exit code.
+      if (cloneStep.failure && !entry.stopReason) exit = { ...exit, outcome: 'failed', reason: cloneStep.failure };
       // The node stopped the session after the hold (VM-596): the agent had finished with an ok result.
       if (
         entry.jobsAbandoned &&

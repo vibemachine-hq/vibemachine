@@ -1,0 +1,389 @@
+// Git proxy load (task VM-857): pack transfers are streamed both ways (the client gets the first bytes of an answer
+// while the upstream still holds the rest, and the upstream gets the first bytes of a request body before the client
+// sent all of it), take a slot of the limiter (more wait in order, a full queue or a too long wait gets a busy message git prints)
+// and are cut after the operation timeout. A scripted plain-HTTP upstream stands in for the git server; one test runs
+// real `git clone`s against the built-in provider's server.
+import { execFile } from 'node:child_process';
+import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { listenOnTestPort } from '../../test/ports.js';
+import { BuiltinGitProvider } from './builtin.js';
+import { registerGitHttp } from './http.js';
+import { GitProxyLimiter, type GitProxyLimits } from './proxy-limiter.js';
+import { GitReadProxy, registerGitReadProxy } from './read-proxy.js';
+
+const RUN = '01RUN0000000000000000000001';
+let tmp: string;
+let servers: { close(): unknown }[] = [];
+let limits: GitProxyLimits;
+let limiter: GitProxyLimiter;
+let proxy: GitReadProxy;
+let token: string;
+let front: string;
+
+/** The scripted upstream: each POST waits until the test releases it, then streams `size` bytes. */
+let upstreamPosts: {
+  req: IncomingMessage;
+  firstBody: Promise<number>;
+  /** Answers with `size` bytes: the first KiB at once, the rest after `hold`. */
+  release(size: number, hold?: Promise<void>): void;
+}[] = [];
+
+async function listenFastify(build: () => FastifyInstance): Promise<number> {
+  return listenOnTestPort(async (p) => {
+    const app = build();
+    try {
+      await app.listen({ port: p, host: '127.0.0.1' });
+    } catch (err) {
+      await app.close().catch(() => undefined);
+      throw err;
+    }
+    servers.push(app);
+  });
+}
+
+async function startProxy(upstreamUrl: string): Promise<void> {
+  proxy = new GitReadProxy();
+  token = proxy.issue(RUN, 'project').token;
+  const port = await listenFastify(() => {
+    const app = Fastify();
+    registerGitReadProxy(
+      app,
+      proxy,
+      { resolve: async ({ repo }) => ({ url: `${upstreamUrl}/${repo}.git`, project: 'shop' }) },
+      undefined,
+      undefined,
+      undefined,
+      limiter,
+    );
+    return app;
+  });
+  front = `http://127.0.0.1:${port}/git-proxy`;
+}
+
+async function startScriptedUpstream(): Promise<string> {
+  let server: Server | undefined;
+  const port = await listenOnTestPort(
+    (p) =>
+      new Promise<void>((resolve, reject) => {
+        const s = createServer((req, res) => {
+          if (req.method === 'GET') {
+            res.writeHead(200, { 'content-type': 'application/x-git-upload-pack-advertisement' });
+            res.end('001e# service=git-upload-pack\n0000');
+            return;
+          }
+          let first: (n: number) => void = () => undefined;
+          const firstBody = new Promise<number>((r) => (first = r));
+          req.once('data', (c: Buffer) => first(c.length));
+          req.resume();
+          upstreamPosts.push({
+            req,
+            firstBody,
+            release: (size, hold) => {
+              res.writeHead(200, { 'content-type': 'application/x-git-upload-pack-result' });
+              res.write(Buffer.alloc(Math.min(size, 1024), 1));
+              let left = size - Math.min(size, 1024);
+              const pump = () => {
+                while (left > 0) {
+                  const n = Math.min(left, 64 * 1024);
+                  left -= n;
+                  if (!res.write(Buffer.alloc(n, 2))) return void res.once('drain', pump);
+                }
+                res.end();
+              };
+              void (hold ?? Promise.resolve()).then(() => setImmediate(pump));
+            },
+          });
+        });
+        s.once('error', reject);
+        s.listen(p, '127.0.0.1', () => {
+          server = s;
+          resolve();
+        });
+      }),
+  );
+  servers.push({ close: () => server?.close() });
+  return `http://127.0.0.1:${port}`;
+}
+
+const auth = () => `Basic ${Buffer.from(`vibem-run:${token}`).toString('base64')}`;
+
+/** A POST to the proxy; resolves when headers arrive, with the body as it streams. */
+function post(repo: string, body?: { first: Buffer; rest: () => Promise<Buffer> }) {
+  return new Promise<{ status: number; res: IncomingMessage }>((resolve, reject) => {
+    const req = httpRequest(
+      `${front}/${repo}.git/git-upload-pack`,
+      { method: 'POST', headers: { authorization: auth(), 'content-type': 'application/x-git-upload-pack-request' } },
+      (res) => resolve({ status: res.statusCode ?? 0, res }),
+    );
+    req.on('error', reject);
+    if (!body) return void req.end('0000');
+    req.write(body.first);
+    void body.rest().then((b) => req.end(b));
+  });
+}
+
+const readAll = async (res: IncomingMessage) => {
+  const chunks: Buffer[] = [];
+  for await (const c of res) chunks.push(c as Buffer);
+  return Buffer.concat(chunks);
+};
+
+const until = async (cond: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('condition not reached');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-proxy-load-'));
+  servers = [];
+  upstreamPosts = [];
+  limits = { maxActive: 1, maxQueued: 1, queueWaitMs: 5000, opTimeoutMs: 60_000 };
+  limiter = new GitProxyLimiter(() => limits);
+});
+
+afterEach(async () => {
+  for (const s of servers) await s.close();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+describe('git proxy streaming (VM-857)', () => {
+  it('passes the first bytes of an answer on while the upstream still holds the rest, and counts them', async () => {
+    await startProxy(await startScriptedUpstream());
+    const pending = post('code');
+    await until(() => upstreamPosts.length === 1);
+    let go: () => void = () => undefined;
+    upstreamPosts[0]!.release(8 << 20, new Promise<void>((r) => (go = r)));
+    const { status, res } = await pending;
+    expect(status).toBe(200);
+    let received = 0;
+    const firstArrived = new Promise<void>((r) => res.once('data', () => r()));
+    res.on('data', (c: Buffer) => (received += c.length));
+    const ended = new Promise<void>((r) => res.on('end', () => r()));
+    // The client sees the first KiB while the upstream still holds the 8 MiB rest: nothing is collected first.
+    await firstArrived;
+    expect(received).toBe(1024);
+    go();
+    await ended;
+    expect(received).toBe(8 << 20);
+    await until(() => limiter.stats().active === 0);
+    const stats = limiter.stats();
+    expect(stats.totals.served).toBe(1);
+    expect(stats.bytes_down).toBe(8 << 20);
+  });
+
+  it('streams a request body upstream before the client finished sending it', async () => {
+    await startProxy(await startScriptedUpstream());
+    let finish: (b: Buffer) => void = () => undefined;
+    const rest = new Promise<Buffer>((r) => (finish = r));
+    const pending = post('code', {
+      first: Buffer.from('0032want 1111111111111111111111111111111111111111\n'),
+      rest: () => rest,
+    });
+    await until(() => upstreamPosts.length === 1);
+    // The upstream got the first bytes while the client still holds the end of the request.
+    expect(await upstreamPosts[0]!.firstBody).toBeGreaterThan(0);
+    finish(Buffer.from('00000009done\n'));
+    upstreamPosts[0]!.release(10);
+    const { res } = await pending;
+    expect((await readAll(res)).length).toBe(10);
+  });
+});
+
+describe('git proxy concurrency limit (VM-857)', () => {
+  it('queues operations beyond the limit in order and admits them as slots free up', async () => {
+    limits.maxQueued = 5;
+    await startProxy(await startScriptedUpstream());
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    const b = post('b');
+    const c = post('c');
+    await until(() => limiter.stats().queued === 2);
+    const stats = limiter.stats();
+    expect(stats.active).toBe(1);
+    expect(stats.operations.map((o) => [o.repo, o.state, o.run_id, o.project])).toEqual([
+      ['a', 'active', RUN, 'shop'],
+      ['b', 'queued', RUN, 'shop'],
+      ['c', 'queued', RUN, 'shop'],
+    ]);
+    expect(upstreamPosts).toHaveLength(1);
+    upstreamPosts[0]!.release(100);
+    await readAll((await a).res);
+    await until(() => upstreamPosts.length === 2);
+    expect(upstreamPosts[1]!.req.url).toBe('/b.git/git-upload-pack');
+    upstreamPosts[1]!.release(100);
+    await readAll((await b).res);
+    await until(() => upstreamPosts.length === 3);
+    upstreamPosts[2]!.release(100);
+    expect((await readAll((await c).res)).length).toBe(100);
+    await until(() => limiter.stats().active === 0);
+    expect(limiter.stats()).toMatchObject({ active: 0, queued: 0, peak_active: 1, peak_queued: 2 });
+    expect(limiter.stats().totals).toMatchObject({ served: 3, queued: 2, rejected_full: 0 });
+  });
+
+  it('refuses with 503 and a plain-text busy message once the queue is full, also on the ref advertisement', async () => {
+    await startProxy(await startScriptedUpstream());
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    const b = post('b');
+    await until(() => limiter.stats().queued === 1);
+    // A pack request gets git's error packet (git prints "remote error: …").
+    const c = await post('c');
+    expect(c.status).toBe(200);
+    expect(c.res.headers['retry-after']).toBe('60');
+    expect(c.res.headers['content-type']).toBe('application/x-git-upload-pack-result');
+    const text = (await readAll(c.res)).toString();
+    expect(text).toMatch(/^[0-9a-f]{4}ERR VibeMachine git proxy is busy/);
+    expect(parseInt(text.slice(0, 4), 16)).toBe(Buffer.byteLength(text));
+    expect(text).toContain('1 git operation running (git.proxy_max_active = 1), 1 waiting');
+    // The ref advertisement: 503 with a plain-text body (git prints "remote: …").
+    const refs = await fetch(`${front}/c.git/info/refs?service=git-upload-pack`, {
+      headers: { authorization: auth() },
+    });
+    expect(refs.status).toBe(503);
+    expect(refs.headers.get('content-type')).toMatch(/^text\/plain/);
+    expect(await refs.text()).toContain('VibeMachine git proxy is busy');
+    expect(limiter.stats().totals.rejected_full).toBe(1);
+    upstreamPosts[0]!.release(1);
+    await readAll((await a).res);
+    await until(() => upstreamPosts.length === 2);
+    upstreamPosts[1]!.release(1);
+    expect((await b).status).toBe(200);
+  });
+
+  it('refuses an operation that waited longer than the queue wait', async () => {
+    limits.queueWaitMs = 100;
+    await startProxy(await startScriptedUpstream());
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    const b = await post('b');
+    expect(b.status).toBe(200);
+    expect((await readAll(b.res)).toString()).toContain('waited 0 s for a free slot (git.proxy_queue_wait_s)');
+    expect(limiter.stats().totals.wait_timeouts).toBe(1);
+    upstreamPosts[0]!.release(1);
+    await readAll((await a).res);
+  });
+
+  it('drops a waiting operation whose client went away', async () => {
+    limits.maxQueued = 5;
+    await startProxy(await startScriptedUpstream());
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    const req = httpRequest(`${front}/b.git/git-upload-pack`, { method: 'POST', headers: { authorization: auth() } });
+    req.on('error', () => undefined);
+    req.end('0000');
+    await until(() => limiter.stats().queued === 1);
+    req.destroy();
+    await until(() => limiter.stats().queued === 0);
+    expect(limiter.stats().totals.aborted_waiting).toBe(1);
+    upstreamPosts[0]!.release(1);
+    await readAll((await a).res);
+    await until(() => limiter.stats().active === 0);
+    expect(upstreamPosts).toHaveLength(1);
+  });
+
+  it('ends an operation after the operation timeout and frees its slot', async () => {
+    limits.opTimeoutMs = 150;
+    await startProxy(await startScriptedUpstream());
+    const a = post('a').catch((err: Error) => ({ status: -1, err }));
+    await until(() => upstreamPosts.length === 1);
+    const res = await a;
+    expect(res.status).toBe(-1);
+    await until(() => limiter.stats().active === 0);
+    expect(limiter.stats().totals.op_timeouts).toBe(1);
+  });
+
+  it('applies a raised limit to waiting operations as soon as a slot frees up', async () => {
+    limits.maxQueued = 5;
+    await startProxy(await startScriptedUpstream());
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    const b = post('b');
+    const c = post('c');
+    await until(() => limiter.stats().queued === 2);
+    limits.maxActive = 3;
+    upstreamPosts[0]!.release(1);
+    await readAll((await a).res);
+    await until(() => upstreamPosts.length === 3);
+    for (const p of upstreamPosts.slice(1)) p.release(1);
+    expect((await b).status).toBe(200);
+    expect((await c).status).toBe(200);
+  });
+});
+
+describe('git proxy limit with real git (VM-857)', () => {
+  const run = promisify(execFile);
+  const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
+  const SECRET = 'vbm_upstream-secret';
+
+  it('serves parallel clones one at a time and git prints the busy message when the queue is full', async () => {
+    const root = join(tmp, 'git');
+    const seeder = new BuiltinGitProvider({ root, baseUrl: 'http://127.0.0.1/' });
+    await seeder.createRepo({ name: 'code' });
+    await seeder.seedFiles({ repo: 'code', files: [{ path: 'README.md', content: '# code\n' }], message: 'seed' });
+    const upPort = await listenFastify(() => {
+      const app = Fastify();
+      registerGitHttp(app, new BuiltinGitProvider({ root, baseUrl: 'http://127.0.0.1/' }), (s) =>
+        s === SECRET ? { kind: 'owner' } : undefined,
+      );
+      return app;
+    });
+    // The proxy authenticates upstream with the master's credential.
+    proxy = new GitReadProxy();
+    token = proxy.issue(RUN, 'project').token;
+    limits.maxQueued = 10;
+    const port = await listenFastify(() => {
+      const app = Fastify();
+      registerGitReadProxy(
+        app,
+        proxy,
+        {
+          resolve: async ({ repo }) => ({
+            url: `http://127.0.0.1:${upPort}/git/${repo}.git`,
+            project: 'shop',
+            authorization: `Basic ${Buffer.from(`owner:${SECRET}`).toString('base64')}`,
+          }),
+        },
+        undefined,
+        undefined,
+        undefined,
+        limiter,
+      );
+      return app;
+    });
+    const url = `http://vibem-run:${token}@127.0.0.1:${port}/git-proxy/code.git`;
+    const clones = await Promise.all(
+      [1, 2, 3, 4].map((i) => run('git', ['clone', '-q', url, join(tmp, `c${i}`)], { env: gitEnv }).then(() => i)),
+    );
+    expect(clones).toEqual([1, 2, 3, 4]);
+    const stats = limiter.stats();
+    expect(stats.peak_active).toBe(1);
+    expect(stats.totals.served).toBeGreaterThanOrEqual(4);
+    expect(stats.totals.errors).toBe(0);
+
+    // Busy: git shows the proxy's message, from a full queue (ref advertisement) and after a too long wait (pack
+    // request; protocol v2 and v0).
+    limits.maxActive = 1;
+    limits.maxQueued = 0;
+    const held = await limiter.acquire({ run_id: 'other', project: 'shop', repo: 'code', service: 'upload-pack' });
+    const clone = (dir: string, ...config: string[]) =>
+      run('git', [...config, 'clone', '-q', url, join(tmp, dir)], { env: gitEnv }).then(
+        () => '',
+        (err: { stderr?: string }) => err.stderr ?? '',
+      );
+    expect(await clone('busy1')).toContain('remote: VibeMachine git proxy is busy');
+    limits.maxQueued = 5;
+    limits.queueWaitMs = 200;
+    expect(await clone('busy2')).toContain('remote error: VibeMachine git proxy is busy: waited 0 s');
+    expect(await clone('busy3', '-c', 'protocol.version=0')).toContain('remote error: VibeMachine git proxy is busy');
+    held.release();
+  });
+});

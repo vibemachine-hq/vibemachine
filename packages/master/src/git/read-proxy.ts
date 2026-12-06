@@ -8,6 +8,11 @@
  * (all repos, all branches, also ones pushed after the session started), or every project for the global controller.
  * Pushes (`git-receive-pack`) are refused; a repo outside the token's scope answers 404 like an unknown one. Secrets
  * are never logged; each fetch is audited (run, project, repo).
+ *
+ * Load (task VM-857): fetch requests and answers are piped both ways with backpressure, never buffered, so a clone of
+ * any size costs the master a few socket buffers; pushes alone are held in memory (≤ `git.push_max_mb`) to be checked.
+ * Pack transfers (`POST`) take a slot of the {@link GitProxyLimiter} (`git.proxy_*`): a full queue or a too long wait
+ * gets a busy message git prints ({@link busyReply}), and a slot ends after `git.proxy_op_timeout_min`.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
@@ -16,6 +21,7 @@ import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { checkPush, parseReceivePack, refusalResponse, type ReceivePackRequest } from './receive-pack.js';
 import { parseCredential } from './remote-creds.js';
+import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 
 /**
  * What a token may read (task VM-804): `project` = every repo of the run's own project (all branches, also ones pushed
@@ -144,6 +150,8 @@ export function registerGitReadProxy(
   onAccess?: (access: ReadProxyAccess) => void,
   /** Pushes of the run's own branch (VM-806); absent = the proxy is read-only. */
   push?: ProxyPushOptions,
+  /** Concurrency limit of pack transfers (VM-857); absent = unlimited. */
+  limiter?: GitProxyLimiter,
 ): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -151,7 +159,7 @@ export function registerGitReadProxy(
     scope.route({
       method: ['GET', 'POST'],
       url: `${READ_PROXY_PREFIX}/*`,
-      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch, onAccess, push),
+      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter),
     });
   });
 }
@@ -164,6 +172,7 @@ async function serve(
   mayFetch?: (runId: string) => boolean,
   onAccess?: (access: ReadProxyAccess) => void,
   push?: ProxyPushOptions,
+  limiter?: GitProxyLimiter,
 ): Promise<void> {
   const url = new URL(request.url, 'http://x');
   const m = PATH.exec(url.pathname);
@@ -213,13 +222,75 @@ async function serve(
       : fail(reply, 404, 'not_found', 'repository not found');
   }
   const target = new URL(`${found.url.replace(/\/+$/, '')}${rest}${url.search}`);
-  if (rest === '/info/refs' && !isPush) {
-    onAccess?.({ run_id: grant.runId, project: found.project, repo, scope: grant.scope });
+  if (rest === '/info/refs') {
+    // A full queue answers here already: git prints the plain-text body of a failed ref advertisement.
+    const busy = limiter?.saturated();
+    if (busy) return busyReply(reply, busy.message);
+    if (!isPush) onAccess?.({ run_id: grant.runId, project: found.project, repo, scope: grant.scope });
+    return forward(request, reply, target, found.authorization);
   }
-  if (isPush && rest === '/git-receive-pack') {
-    return servePush(request, reply, target, found, repo, grant.runId, grant.push!.branch, push!);
+  let slot: GitProxySlot | undefined;
+  if (limiter) {
+    const gone = new AbortController();
+    const onClose = () => gone.abort(new Error('client went away'));
+    reply.raw.once('close', onClose);
+    try {
+      slot = await limiter.acquire(
+        { run_id: grant.runId, project: found.project, repo, service: isPush ? 'receive-pack' : 'upload-pack' },
+        gone.signal,
+      );
+    } catch (err) {
+      if (err instanceof GitProxyBusyError) {
+        request.log.warn({ git_proxy: { run_id: grant.runId, repo, reason: err.reason } }, 'git proxy busy');
+        return busyReply(reply, err.message, isPush ? 'git-receive-pack' : 'git-upload-pack');
+      }
+      return; // the client is gone
+    } finally {
+      reply.raw.off('close', onClose);
+    }
+    if (reply.raw.destroyed) return slot.release('error');
+    holdSlot(request, reply, slot);
   }
-  forward(request, reply, target, found.authorization);
+  if (isPush) return servePush(request, reply, target, found, repo, grant.runId, grant.push!.branch, push!, slot);
+  forward(request, reply, target, found.authorization, undefined, undefined, slot);
+}
+
+/**
+ * The busy answer. A ref advertisement gets 503 with a plain-text body, which git prints as `remote: …`. A pack
+ * request (`service`) gets git's own error packet (`ERR …`, HTTP 200 like a push refusal): git prints that as
+ * `remote error: …`, while for a failed POST it only says "RPC failed; HTTP 503".
+ */
+function busyReply(reply: FastifyReply, message: string, service?: string): void {
+  if (!service) {
+    return void reply.code(503).header('retry-after', '60').type('text/plain; charset=utf-8').send(`${message}\n`);
+  }
+  const line = `ERR ${message}\n`;
+  const pkt = `${(Buffer.byteLength(line) + 4).toString(16).padStart(4, '0')}${line}`;
+  void reply
+    .code(200)
+    .header('retry-after', '60')
+    .header('cache-control', 'no-cache')
+    .type(`application/x-${service}-result`)
+    .send(pkt);
+}
+
+/**
+ * Ties a slot to the response: released when it is closed (finished, refused or aborted), ended by force after
+ * `git.proxy_op_timeout_min`.
+ */
+function holdSlot(request: FastifyRequest, reply: FastifyReply, slot: GitProxySlot): void {
+  let outcome: 'ok' | 'error' | 'timeout' | undefined;
+  const timer = setTimeout(() => {
+    outcome = 'timeout';
+    request.log.warn('git proxy operation timed out (git.proxy_op_timeout_min)');
+    reply.raw.destroy();
+    request.raw.destroy();
+  }, slot.opTimeoutMs);
+  timer.unref?.();
+  reply.raw.once('close', () => {
+    clearTimeout(timer);
+    slot.release(outcome ?? (reply.raw.writableFinished ? 'ok' : 'error'));
+  });
 }
 
 /** Streams a request to the upstream and its answer back (`body`: a buffered body instead of the request's). */
@@ -230,6 +301,7 @@ function forward(
   auth: string | undefined,
   body?: Buffer,
   done?: (status: number | undefined, error?: string) => void,
+  slot?: GitProxySlot,
 ): void {
   const headers: Record<string, string> = {
     'user-agent': String(request.headers['user-agent'] ?? 'git/vibem-proxy'),
@@ -251,23 +323,29 @@ function forward(
     }
     // The provider's challenge would make git ask for (and log) other credentials: a failure stays a plain status.
     res.writeHead(ures.statusCode === 401 ? 502 : (ures.statusCode ?? 502), out);
+    // Streamed with backpressure (VM-857): never more than the socket buffers in memory.
+    if (slot) ures.on('data', (chunk: Buffer) => slot.bytes('down', chunk.length));
     ures.pipe(res);
     ures.on('end', () => done?.(ures.statusCode));
   });
   up.on('timeout', () => up.destroy(new Error('upstream timed out')));
   up.on('error', (err) => {
     done?.(undefined, err.message);
+    slot?.release('error');
     if (!res.headersSent) res.writeHead(502);
     res.end();
   });
   res.on('close', () => up.destroy());
   if (body) {
+    slot?.bytes('up', body.length);
     up.end(body);
     return;
   }
   const stream = request.body as NodeJS.ReadableStream | undefined;
-  if (request.method === 'POST' && stream && typeof stream.pipe === 'function') stream.pipe(up);
-  else up.end();
+  if (request.method === 'POST' && stream && typeof stream.pipe === 'function') {
+    if (slot) stream.on('data', (chunk: Buffer) => slot.bytes('up', chunk.length));
+    stream.pipe(up);
+  } else up.end();
 }
 
 /** Reads a request body up to `max` bytes; `over` = it was longer (the rest is not read). */
@@ -299,6 +377,7 @@ async function servePush(
   runId: string,
   branch: string,
   push: ProxyPushOptions,
+  slot?: GitProxySlot,
 ): Promise<void> {
   const limits = push.limits(runId);
   const audit = (a: Omit<ProxyPushAudit, 'run_id' | 'project' | 'repo'>) =>
@@ -349,13 +428,20 @@ async function servePush(
       .header('cache-control', 'no-cache')
       .send(refusalResponse(req, refused));
   }
-  forward(request, reply, target, found.authorization, body, (status, error) =>
-    audit({
-      updates,
-      bytes: body.length,
-      result: status === 200 ? 'ok' : 'upstream_error',
-      ...(status === 200 ? {} : { reason: error ?? `upstream HTTP ${status ?? '?'}` }),
-    }),
+  forward(
+    request,
+    reply,
+    target,
+    found.authorization,
+    body,
+    (status, error) =>
+      audit({
+        updates,
+        bytes: body.length,
+        result: status === 200 ? 'ok' : 'upstream_error',
+        ...(status === 200 ? {} : { reason: error ?? `upstream HTTP ${status ?? '?'}` }),
+      }),
+    slot,
   );
 }
 

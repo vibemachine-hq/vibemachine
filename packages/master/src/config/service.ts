@@ -206,6 +206,11 @@ const STRICT_OWNER_PATHS = [
   // Limits of agent pushes through the git proxy (task VM-806): an agent must not raise its own.
   'git.push_max_blob_mb',
   'git.push_max_mb',
+  // Git proxy load limits (task VM-857): master-wide, an agent must not take the whole proxy.
+  'git.proxy_max_active',
+  'git.proxy_max_queued',
+  'git.proxy_queue_wait_s',
+  'git.proxy_op_timeout_min',
 ] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */
