@@ -827,7 +827,7 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
 ```
 id, project_id, mode (dev|test|merge|controller|chat|research), node_id, account_id, provider, model, effort, image_digest,
 status (queued|starting|running|succeeded|failed|stopped|lost|yielded|limited|idle — a resumable controller/chat session, task 360), reason, task_ids[], started_at,
-created_at (queue order), ended_at, usage {input,output,cache_read,cache_write,cost_usd}, branches {repo: branch}, commits[], progress (bool),
+created_at (queue order), ended_at, usage {input,output,cache_read,cache_write,cost_usd, live? (VM-938)}, branches {repo: branch}, commits[], progress (bool),
 transcript_ref, session_ref (provider session id, for resume), context_tokens / context_window (current context and the model's window, task VM-78), takeover (bool)
 ```
 
@@ -3158,6 +3158,15 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    Unknown cost is explicit, never `$0` (task 223): a record without a provider cost and without a price-table entry
    counts as `unpriced` in the buckets/report (`cost_usd` sums only known costs), the run's usage gets
    `cost_unknown: true`, and clients show "n/a" / "excl. N unpriced".
+   **Live usage** (task VM-938): a running turn counts as it goes. The Claude adapter emits `usage_live {model, id,
+   stream, usage}` for every assistant call (`message.usage`; the CLI repeats a call's usage on each of its lines, so a
+   later report of the same `id` in the same `stream` — main session `''` or a sub-agent's tool call — replaces the
+   earlier one). The master adds it at once to `run.usage` (with a price-table cost), the buckets and the account
+   windows, and keeps the provisional part in `run.usage.live {input, output, cache_read, cache_write, cost_usd,
+   requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
+   end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
+   provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
+   `usage_live` events. Codex reports usage only per turn (`turn.completed`), so a Codex turn still counts at its end.
 9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
    `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
    Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).

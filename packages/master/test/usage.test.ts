@@ -203,3 +203,121 @@ describe('normalised usage (task 157)', () => {
     expect((await get('/usage?group=model')).status).toBe(400);
   });
 });
+
+describe('live usage of a running turn (task VM-938)', () => {
+  const at = '2026-11-25T11:30:10.000Z';
+  const exact = {
+    input: 4,
+    output: 73,
+    cache_read: 30345,
+    cache_write: 6777,
+    reasoning: 0,
+    requests: 2,
+    cost_usd: 0.00169575,
+    cost_unknown: false,
+  };
+
+  it('grows with every model call and ends at the exact figures of the result', async () => {
+    const { node, mk } = setup();
+    const run = mk('claude', 'haiku');
+    const raw = lines('claude', 'tool-call');
+    const adapter = new ClaudeCodeAdapter();
+    const seen: { input: number; cache_read: number; cost: number; live: boolean }[] = [];
+    raw.forEach((line, i) => {
+      feed(node.id, run, adapter, [line], at, i + 1);
+      const u = db.repos.runs.get(run.id)!.usage;
+      seen.push({ input: u.input, cache_read: u.cache_read, cost: u.cost_usd, live: !!u.live });
+    });
+    const result = raw.findIndex((l) => l.includes('"type":"result"'));
+    const firstCall = raw.findIndex((l) => l.includes('"type":"assistant"'));
+    // Nothing before the first call; after it the totals grow (with an estimated cost) while the turn runs.
+    expect(seen[firstCall - 1]).toEqual({ input: 0, cache_read: 0, cost: 0, live: false });
+    expect(seen[firstCall]).toMatchObject({ input: 2, cache_read: 11839, live: true });
+    expect(seen[firstCall]!.cost).toBeGreaterThan(0);
+    expect(seen[result - 1]).toMatchObject({ input: 4, cache_read: 30345, live: true });
+    for (let i = firstCall + 1; i < result; i++)
+      expect(seen[i]!.cache_read).toBeGreaterThanOrEqual(seen[i - 1]!.cache_read);
+    // The result replaces the provisional part: the same totals as if only the exact figures had been recorded.
+    expect(db.repos.runs.get(run.id)!.usage).toEqual(exact);
+    const r = await get('/usage?by=minute&since=1h');
+    expect(r.body.series.map((p) => [p.model, p.input, p.output, p.cache_read, p.cache_write, p.requests])).toEqual([
+      ['claude-haiku-5-5', 4, 73, 30345, 6777, 2],
+    ]);
+    expect(r.body.totals.cost_usd).toBe(0.001696);
+  });
+
+  it('counts a call reported on several lines once and keeps the account windows in step', () => {
+    const { node, mk } = setup();
+    const account = db.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
+    const run = db.repos.runs.update(mk('claude', 'haiku').id, { account_id: account.id } as never) as Run;
+    const call = (id: string, output: number) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          id,
+          model: 'claude-haiku-5-5',
+          content: [{ type: 'text', text: 'x' }],
+          usage: {
+            input_tokens: 10,
+            cache_read_input_tokens: 1000,
+            cache_creation_input_tokens: 100,
+            output_tokens: output,
+          },
+        },
+      });
+    const adapter = new ClaudeCodeAdapter();
+    feed(node.id, run, adapter, [call('m1', 5), call('m1', 40), call('m2', 7)], at);
+    expect(db.repos.runs.get(run.id)!.usage).toMatchObject({
+      input: 20,
+      output: 47,
+      cache_read: 2000,
+      cache_write: 200,
+      requests: 2,
+      live: { input: 20, output: 47, cache_read: 2000, cache_write: 200, requests: 2 },
+    });
+    expect(db.repos.accounts.get(account.id)!.usage_windows.five_hour).toMatchObject({ input: 20, output: 47 });
+    const result = JSON.stringify({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      num_turns: 2,
+      result: 'ok',
+      model_usage_since_last_result: {
+        'claude-haiku-5-5': {
+          inputTokens: 20,
+          outputTokens: 60,
+          cacheReadInputTokens: 2000,
+          cacheCreationInputTokens: 200,
+          costUSD: 0.01,
+        },
+      },
+    });
+    feed(node.id, run, adapter, [result], at, 4);
+    const u = db.repos.runs.get(run.id)!.usage;
+    expect(u).toMatchObject({ input: 20, output: 60, cache_read: 2000, cache_write: 200, requests: 2, cost_usd: 0.01 });
+    expect(u.live).toBeUndefined();
+    expect(u.cost_estimated).toBeUndefined();
+    expect(db.repos.accounts.get(account.id)!.usage_windows.five_hour).toMatchObject({
+      input: 20,
+      output: 60,
+      cost_usd: 0.01,
+    });
+  });
+
+  it('a new session keeps the usage of a turn that never got its result', () => {
+    const { node, mk } = setup();
+    const run = mk('claude', 'haiku');
+    const raw = lines('claude', 'tool-call');
+    const calls = raw.filter((l) => l.includes('"type":"assistant"'));
+    const init = raw.find((l) => l.includes('"subtype":"init"'))!;
+    const adapter = new ClaudeCodeAdapter();
+    // The process dies after the calls; the resumed session starts with init and runs the whole turn again.
+    feed(node.id, run, adapter, [init, ...calls], at);
+    const killed = db.repos.runs.get(run.id)!.usage;
+    expect(killed).toMatchObject({ input: 4, cache_read: 30345 });
+    feed(node.id, run, adapter, raw, at, 2 + calls.length);
+    const u = db.repos.runs.get(run.id)!.usage;
+    expect(u.live).toBeUndefined();
+    expect(u).toMatchObject({ input: 4 + 4, cache_read: 30345 * 2, output: 22 + 73 });
+  });
+});

@@ -32,6 +32,14 @@ describe('transcript view (task 65)', () => {
     expect(html).toMatch(/2 msg · 1 tool</);
   });
 
+  it('a running turn: live usage in the toolbar, no usage row (task VM-938)', () => {
+    const { items, facts } = claudeFixture();
+    const result = items.findIndex((i) => i.events.some((e) => e.kind === 'result'));
+    const html = render(buildBlocks(items.slice(0, result), facts), { live: true });
+    expect(html).not.toContain('data-testid="usage-line"');
+    expect(html).toContain('4 in · 22 out · 37k cache');
+  });
+
   it('usage line separates every number group with "·" (VM-385)', () => {
     const usage = { requests: 1, input: 4, output: 73, cache_read: 36_000, cache_write: 1_000, cost_usd: 0.0017 };
     expect(usageParts(usage).join(' · ')).toBe('4 in · 73 out · 37k cache · $0.0017');

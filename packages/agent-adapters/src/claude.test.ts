@@ -131,13 +131,32 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
     expect(events.map((e) => e.kind)).toEqual([
       'session',
       'tool',
+      'usage_live',
       'context',
       'rate_windows',
       'text',
+      'usage_live',
       'context',
       'usage',
       'context',
       'result',
+    ]);
+    // Task VM-938: each call's usage while the turn runs, keyed by the message id, main session stream ''.
+    expect(ofKind(events, 'usage_live')).toEqual([
+      {
+        kind: 'usage_live',
+        model: 'claude-haiku-5-5',
+        id: 'msg_011ChPRGQE79eP337pCF55jQ',
+        stream: '',
+        usage: { input: 2, output: 16, cache_read: 11839, cache_write: 6667, requests: 1 },
+      },
+      {
+        kind: 'usage_live',
+        model: 'claude-haiku-5-5',
+        id: 'msg_011ChPRGUf1M4ZxxU9uKctLv',
+        stream: '',
+        usage: { input: 2, output: 6, cache_read: 18506, cache_write: 110, requests: 1 },
+      },
     ]);
     // Task VM-78: each top-level call's prompt + output, and the main model's window from the result.
     expect(ofKind(events, 'context')).toEqual([
@@ -206,7 +225,7 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
 describe('ClaudeCodeAdapter.parse (context compaction, task VM-77)', () => {
   it('maps the compacting status and compact_boundary (auto and manual) to compaction events', () => {
     const events = parseAll(fixture('compaction'));
-    expect(events.map((e) => e.kind).filter((k) => k !== 'context')).toEqual([
+    expect(events.map((e) => e.kind).filter((k) => k !== 'context' && k !== 'usage_live')).toEqual([
       'session',
       'text',
       'usage',
@@ -392,18 +411,20 @@ describe('ClaudeCodeAdapter.parse (background tasks and wake-ups, task VM-240)',
     expect(ofKind(events, 'wakeup_scheduled')).toEqual([
       { kind: 'wakeup_scheduled', delaySeconds: 1500, reason: 'waiting for the full gate' },
     ]);
-    expect(events.map((e) => e.kind).filter((k) => !['context', 'usage', 'session'].includes(k))).toEqual([
-      'tool',
-      'background_task',
-      'background_task',
-      'tool',
-      'wakeup_scheduled',
-      'text',
-      'result',
-      'background_task',
-      'text',
-      'result',
-    ]);
+    expect(events.map((e) => e.kind).filter((k) => !['context', 'usage', 'usage_live', 'session'].includes(k))).toEqual(
+      [
+        'tool',
+        'background_task',
+        'background_task',
+        'tool',
+        'wakeup_scheduled',
+        'text',
+        'result',
+        'background_task',
+        'text',
+        'result',
+      ],
+    );
   });
 
   it('completed with exit 0, killed, a notification in any message type; never from the agent text; cancel and Monitor', () => {

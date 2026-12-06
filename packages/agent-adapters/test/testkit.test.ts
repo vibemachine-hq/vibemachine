@@ -204,7 +204,7 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     const r = await run(claude, { cwd: workdir() }, 'crash');
     expect(r.code).toBe(3);
     expect(r.stderr).toMatch(/heap out of memory/);
-    expect(kinds(r.events)).toEqual(['session', 'text', 'context']);
+    expect(kinds(r.events)).toEqual(['session', 'text', 'usage_live', 'context']);
   });
 
   it('malformed line ignored, 2 MB tool result parsed, sub-agent events', async () => {
@@ -229,7 +229,7 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     const r = await run(claude, { cwd: workdir() }, 'stall', { stopAfterMs: 400, stopWhenEvents: 3 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(400);
     expect(r.signal).toBe('SIGTERM');
-    expect(kinds(r.events)).toEqual(['session', 'text', 'context']);
+    expect(kinds(r.events)).toEqual(['session', 'text', 'usage_live', 'context']);
   });
 
   it('several stream-json messages on stdin (steer) play one turn each', async () => {

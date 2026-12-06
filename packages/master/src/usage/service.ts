@@ -23,57 +23,194 @@ export interface UsageServiceOptions {
 
 const DURATION = /^(\d+)\s*(m|h|d)$/;
 
+interface Counters {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning: number;
+  requests: number;
+  cost_usd: number;
+}
+const COUNTER_KEYS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning', 'requests', 'cost_usd'] as const;
+const ZERO: Counters = { input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: 0, requests: 0, cost_usd: 0 };
+
+const pos = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+const round = (v: number) => Math.round(v * 1e8) / 1e8;
+const plus = (a: Counters, b: Counters): Counters =>
+  Object.fromEntries(COUNTER_KEYS.map((k) => [k, a[k] + b[k]])) as unknown as Counters;
+const minus = (a: Counters, b: Counters): Counters =>
+  Object.fromEntries(COUNTER_KEYS.map((k) => [k, a[k] - b[k]])) as unknown as Counters;
+
+/** The run's counters plus `c`, never below zero (a provisional part larger than the exact figures). */
+function sum(prev: Usage, c: Counters) {
+  return {
+    input: Math.max(0, prev.input + c.input),
+    output: Math.max(0, prev.output + c.output),
+    cache_read: Math.max(0, prev.cache_read + c.cache_read),
+    cache_write: Math.max(0, prev.cache_write + c.cache_write),
+    cost_usd: Math.max(0, round(prev.cost_usd + c.cost_usd)),
+    reasoning: Math.max(0, (prev.reasoning ?? 0) + c.reasoning),
+    requests: Math.max(0, (prev.requests ?? 0) + c.requests),
+  };
+}
+
 export class UsageService {
   private readonly now: () => number;
   constructor(private readonly opts: UsageServiceOptions) {
     this.now = opts.now ?? Date.now;
   }
 
-  /** Records one usage event of a run at `at` (the transcript entry time). */
+  /**
+   * Records one usage event of a run at `at` (the transcript entry time): a turn's exact figures. The provisional
+   * usage of that turn (`usage_live`, task VM-938) is taken back first, so the totals end up as if only the exact
+   * figures had been recorded.
+   */
   record(run: Run, at: string, event: { model?: string; usage: AgentUsage }): void {
     const model = event.model || run.model;
     const u = event.usage;
-    const n = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
     const reported = typeof u.cost_usd === 'number' && Number.isFinite(u.cost_usd);
     const estimate = reported ? undefined : estimateCostUsd(model, u);
     const unpriced = !reported && estimate === undefined;
-    const cost = reported ? n(u.cost_usd) : (estimate ?? 0);
-    const counters = {
-      input: n(u.input),
-      output: n(u.output),
-      cache_read: n(u.cache_read),
-      cache_write: n(u.cache_write),
-      reasoning: n(u.reasoning),
-      requests: n(u.requests),
+    const cost = reported ? pos(u.cost_usd) : (estimate ?? 0);
+    const counters: Counters = {
+      input: pos(u.input),
+      output: pos(u.output),
+      cache_read: pos(u.cache_read),
+      cache_write: pos(u.cache_write),
+      reasoning: pos(u.reasoning),
+      requests: pos(u.requests),
+      cost_usd: cost,
     };
+    let prev: Usage = this.opts.repos.runs.get(run.id)?.usage ?? run.usage;
+    let windows = counters;
+    if (prev.live) {
+      const live: Counters = { ...ZERO, ...prev.live };
+      prev = this.takeBackLive(run, at, prev, live);
+      // One net change of the account windows: they round every change.
+      windows = minus(counters, live);
+    }
+    this.addToSeries(run, at, model, counters, unpriced, false);
+    this.addToWindows(run, at, windows);
+    const next: Usage = {
+      ...sum(prev, counters),
+      ...(prev.cost_estimated || estimate !== undefined ? { cost_estimated: true } : {}),
+      // Always present once usage was recorded, so Claude and Codex runs have the same shape.
+      cost_unknown: (prev.cost_unknown ?? false) || unpriced,
+      ...(prev.window_ids ? { window_ids: prev.window_ids } : {}),
+    };
+    this.save(run, next);
+  }
+
+  /**
+   * Records the provisional usage of one model call while its turn runs (task VM-938): added to the run's totals
+   * (marked `live`), the time series and the account windows at once, so running runs show what they spend. A later
+   * report of the same call replaces the earlier one; the turn's {@link record} replaces them all.
+   */
+  recordLive(run: Run, at: string, event: { model?: string; id: string; stream?: string; usage: AgentUsage }): void {
+    const model = event.model || run.model;
+    const u = event.usage;
+    const c: Counters = {
+      input: pos(u.input),
+      output: pos(u.output),
+      cache_read: pos(u.cache_read),
+      cache_write: pos(u.cache_write),
+      reasoning: 0,
+      requests: 1,
+      cost_usd: 0,
+    };
+    c.cost_usd = estimateCostUsd(model, c) ?? 0;
+    const state = this.liveState(run.id);
+    const stream = event.stream ?? '';
+    const before = state.calls.get(stream);
+    const delta = before && before.id === event.id && before.model === model ? minus(c, before.counters) : c;
+    state.calls.set(stream, { id: event.id, model, counters: c });
+    if (COUNTER_KEYS.every((k) => delta[k] === 0)) return;
+    state.models.set(model, plus(state.models.get(model) ?? ZERO, delta));
+    this.addToSeries(run, at, model, delta, false);
+    const prev: Usage = this.opts.repos.runs.get(run.id)?.usage ?? run.usage;
+    const live = plus(prev.live ? { ...ZERO, ...prev.live } : ZERO, delta);
+    this.save(run, {
+      ...prev,
+      ...sum(prev, delta),
+      live: {
+        input: Math.max(0, live.input),
+        output: Math.max(0, live.output),
+        cache_read: Math.max(0, live.cache_read),
+        cache_write: Math.max(0, live.cache_write),
+        cost_usd: Math.max(0, round(live.cost_usd)),
+        requests: Math.max(0, live.requests),
+      },
+    });
+  }
+
+  /**
+   * A new provider session started (Claude `init`, task VM-938): provisional usage of a turn that never got its result
+   * (a killed or failed process) stays as the best figure there is; it is no longer replaced by a later result.
+   */
+  settleLive(run: Run): void {
+    this.live.delete(run.id);
+    const prev = this.opts.repos.runs.get(run.id)?.usage;
+    if (!prev?.live) return;
+    const { live: _drop, ...rest } = prev;
+    this.opts.repos.runs.update(run.id, { usage: rest });
+  }
+
+  /** Provisional usage per run: per model (to take it back from the series) and the last call per stream. */
+  private readonly live = new Map<
+    string,
+    { models: Map<string, Counters>; calls: Map<string, { id: string; model: string; counters: Counters }> }
+  >();
+
+  private liveState(runId: string) {
+    let s = this.live.get(runId);
+    if (!s) {
+      s = { models: new Map(), calls: new Map() };
+      this.live.set(runId, s);
+    }
+    return s;
+  }
+
+  /**
+   * Takes a turn's provisional usage back from the series and the run's totals (returned without `live`); the caller
+   * nets it against the account windows. After a master restart the per-model split is gone: the whole provisional part goes to the run's model.
+   */
+  private takeBackLive(run: Run, at: string, prev: Usage, live: Counters): Usage {
+    const state = this.live.get(run.id);
+    this.live.delete(run.id);
+    const models = state?.models.size ? [...state.models] : [[run.model, live] as const];
+    for (const [model, c] of models) this.addToSeries(run, at, model, minus(ZERO, c), false, false);
+    const { live: _drop, ...rest } = prev;
+    return { ...rest, ...sum(prev, minus(ZERO, live)) };
+  }
+
+  private addToSeries(run: Run, at: string, model: string, c: Counters, unpriced: boolean, windows = true): void {
     this.opts.repos.usage.add({
       at,
       project_id: run.project_id,
       account_id: run.account_id,
       provider: run.provider,
       model,
-      ...counters,
-      cost_usd: cost,
+      input: c.input,
+      output: c.output,
+      cache_read: c.cache_read,
+      cache_write: c.cache_write,
+      reasoning: c.reasoning,
+      requests: c.requests,
+      cost_usd: c.cost_usd,
       unpriced: unpriced ? 1 : 0,
     });
+    if (windows) this.addToWindows(run, at, c);
+  }
+
+  private addToWindows(run: Run, at: string, c: Counters): void {
     if (run.account_id) {
-      const { input, output, cache_read, cache_write } = counters;
-      this.opts.accounts?.recordUsage(run.account_id, at, { input, output, cache_read, cache_write, cost_usd: cost });
+      const { input, output, cache_read, cache_write, cost_usd } = c;
+      this.opts.accounts?.recordUsage(run.account_id, at, { input, output, cache_read, cache_write, cost_usd });
     }
-    const prev: Usage = this.opts.repos.runs.get(run.id)?.usage ?? run.usage;
-    const next: Usage = {
-      input: prev.input + counters.input,
-      output: prev.output + counters.output,
-      cache_read: prev.cache_read + counters.cache_read,
-      cache_write: prev.cache_write + counters.cache_write,
-      cost_usd: Math.round((prev.cost_usd + cost) * 1e8) / 1e8,
-      reasoning: (prev.reasoning ?? 0) + counters.reasoning,
-      requests: (prev.requests ?? 0) + counters.requests,
-      ...(prev.cost_estimated || estimate !== undefined ? { cost_estimated: true } : {}),
-      // Always present once usage was recorded, so Claude and Codex runs have the same shape.
-      cost_unknown: (prev.cost_unknown ?? false) || unpriced,
-      ...(prev.window_ids ? { window_ids: prev.window_ids } : {}),
-    };
+  }
+
+  private save(run: Run, next: Usage): void {
     this.opts.repos.runs.update(run.id, { usage: next });
     try {
       this.opts.afterRecord?.(run);

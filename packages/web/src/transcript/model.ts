@@ -99,7 +99,19 @@ export type Block =
       system?: boolean;
     }
   | { type: 'todos'; key: string; seq: number; at: string; todos: Todo[] }
-  | { type: 'usage'; key: string; seq: number; at: string; model: string; usage: AgentUsage }
+  | {
+      type: 'usage';
+      key: string;
+      seq: number;
+      at: string;
+      model: string;
+      usage: AgentUsage;
+      /**
+       * Provisional usage of the running turn (task VM-938: `usage_live` per model call, replaced by the turn's usage
+       * at its result): counted in the stats, never shown as a row.
+       */
+      live?: boolean;
+    }
   | { type: 'result'; key: string; seq: number; at: string; ok: boolean; summary: string | null }
   | { type: 'limit'; key: string; seq: number; at: string; message: string; resetAt: string | null; reason: string }
   | {
@@ -392,6 +404,18 @@ function todosOf(input: unknown): Todo[] | null {
   });
 }
 
+const ZERO_USAGE: AgentUsage = { input: 0, output: 0, cache_read: 0, cache_write: 0, requests: 0 };
+
+function addUsage(a: AgentUsage, b: AgentUsage): AgentUsage {
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cache_read: a.cache_read + b.cache_read,
+    cache_write: a.cache_write + b.cache_write,
+    requests: a.requests + b.requests,
+  };
+}
+
 /** Display blocks of the transcript, in seq order; raw facts add tool results, ids and Codex todo lists. */
 export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = emptyFacts()): Block[] {
   const out: Block[] = [];
@@ -404,6 +428,12 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
   const started = new Map<string, { description: string; command: string }>();
   /** Task id → the tool-use id its call started under (VM-387). */
   const taskIds = new Map<string, string>();
+  // Live usage (task VM-938): the running turn's calls (the last call per stream, replaced by a later report of the
+  // same call), what earlier calls of the turn added, and what turns without a result left (a new session settles).
+  const liveCalls = new Map<string, { id: string; usage: AgentUsage }>();
+  let liveTurn = ZERO_USAGE;
+  let liveSettled = ZERO_USAGE;
+  const liveAt: { last: { seq: number; at: string } | null } = { last: null };
   const flushTodos = (beforeSeq: number) => {
     while (ti < todoAt.length && todoAt[ti]![1].seq < beforeSeq) {
       const [id, t] = todoAt[ti++]!;
@@ -448,7 +478,26 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           });
           return;
         }
+        case 'usage_live': {
+          const u = obj(ev.usage) ?? {};
+          const usage: AgentUsage = {
+            input: num(u.input),
+            output: num(u.output),
+            cache_read: num(u.cache_read),
+            cache_write: num(u.cache_write),
+            requests: 1,
+          };
+          const stream = str(ev.stream);
+          const before = liveCalls.get(stream);
+          const id = str(ev.id);
+          if (before && before.id !== id) liveTurn = addUsage(liveTurn, before.usage);
+          liveCalls.set(stream, { id, usage });
+          liveAt.last = { seq: item.seq, at: item.at };
+          return;
+        }
         case 'usage': {
+          liveCalls.clear();
+          liveTurn = ZERO_USAGE;
           const u = obj(ev.usage) ?? {};
           out.push({
             type: 'usage',
@@ -515,6 +564,12 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           });
           return;
         case 'session':
+          liveSettled = addUsage(
+            liveSettled,
+            [...liveCalls.values()].reduce((a, c) => addUsage(a, c.usage), liveTurn),
+          );
+          liveCalls.clear();
+          liveTurn = ZERO_USAGE;
           out.push({
             type: 'session',
             ...base,
@@ -581,7 +636,11 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
     });
   }
   flushTodos(Number.POSITIVE_INFINITY);
-  return withPostTokens(out);
+  const blocks = withPostTokens(out);
+  const live = [...liveCalls.values()].reduce((a, c) => addUsage(a, c.usage), addUsage(liveSettled, liveTurn));
+  if (liveAt.last && live.input + live.output + live.cache_read + live.cache_write > 0)
+    blocks.push({ type: 'usage', key: 'usage-live', ...liveAt.last, model: '', usage: live, live: true });
+  return blocks;
 }
 
 /**

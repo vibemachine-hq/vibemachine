@@ -3353,3 +3353,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `it-service.vibemachine` (the run's Docker proxy reserves `vibem.*` labels). Ollama is left out (dropped from the
   plan, owner 2026-12-06); docker-in-docker and kind need privileged containers and therefore a test machine; Harbor
   and Plane are multi-container and stay unwired until a node fits them (VM-860) / the tracker milestone.
+- 2026-12-06 (task VM-938, live usage): a running Claude turn's usage is counted per model call (`usage_live` from
+  assistant `message.usage`) and replaced by the result's exact `model_usage_since_last_result`, instead of being
+  counted only at the result — a long single-turn dev run showed 0 tokens for its whole life. The provisional part is
+  persisted as `run.usage.live` (additive, optional) so a master restart mid-turn still takes it back (attributed to
+  the run's model, as the per-model split is kept in memory only); the account windows get one net change at the
+  result and never go below zero. Streamed output counts are partial (the CLI writes a call's lines before its output
+  is complete), so live output runs low until the result. Codex has no per-call usage in `exec --json`: unchanged.
