@@ -190,7 +190,9 @@ export function LaneOrder({
                     <span className="w-3.5 shrink-0" />
                   )
                 ) : null}
-                <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{`${number}.`}</span>
+                {lane.ordered ? (
+                  <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{`${number}.`}</span>
+                ) : null}
                 <Link
                   to={`/projects/${project.slug}/board?task=${t.key}`}
                   className="shrink-0 font-mono text-[11px] text-blue hover:underline"
@@ -253,9 +255,9 @@ export function LaneOrder({
         {slot !== null && slot >= listedSeen ? gap : null}
       </ol>
       {addable.length > 0 ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <select
-            className={`${control} max-w-full grow basis-48`}
+            className={`${control} w-0 flex-1`}
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
             aria-label={`Task to add to lane ${lane.key}`}

@@ -337,11 +337,19 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects/:id/lanes (open first; `filter[status]`) → `LaneView` (lane + `tasks` (the lane's tasks and their subtasks, recursively, VM-505) + `progress` + `idle_reason?`: an open, unpaused lane whose run would find no task now says why, the `tasks/next` reason; `stuck?`: a paused lane whose merge task no active run holds and that is in review/blocked/waiting/backlog says why, e.g. "its run was lost (VM-628 in review)", VM-632) | O C R | `vibem lane ls` (state `paused (stuck)`), `vibem lane show` (`paused: <reason> (stuck: …)`) |
-| POST | /projects/:id/lanes `{name, tasks?, filter?: {milestone?, labels?}, owned_paths, model?, node?, justification}` | O C | `vibem lane open "<name>" --task K … \| --milestone M1 \| --label L --path 'glob' … --why "…"` |
+| POST | /projects/:id/lanes `{name, tasks?, filter?: {milestone?, labels?}, owned_paths, model?, node?, ordered?, order_policy?: stop\|skip, wait_for_merge?, justification}` | O C | `vibem lane open "<name>" --task K … \| --milestone M1 \| --label L --path 'glob' … --why "…"` |
 | GET | /projects/:id/lanes/:lane (`:lane` = key `A` or ULID) | O C R | `vibem lane show <lane>` |
-| PATCH | /projects/:id/lanes/:lane `{name?, tasks?, filter?\|null, owned_paths?, model?\|null, node?\|null}` (open lanes; same checks; `tasks` may repeat done/cancelled tasks the lane already holds, a finished task new to the lane → 400, VM-505) | O C | `vibem lane set <lane> …` |
+| PATCH | /projects/:id/lanes/:lane `{name?, tasks?, filter?\|null, owned_paths?, model?\|null, node?\|null, ordered?, order_policy?, wait_for_merge?, add_tasks?: {tasks, before?\|after?}, remove_tasks?, move?: {task, before\|after}}` (open lanes; same checks; `tasks` may repeat done/cancelled tasks the lane already holds, a finished task new to the lane → 400, VM-505) | O C | `vibem lane set <lane> …` |
 | POST | /projects/:id/lanes/:lane/close `{reason?}` | O C | `vibem lane close <lane> [-m reason]` |
 
+- Ordered lanes (VM-863, SPEC §17.35): `Lane.ordered`, `order_policy` (`stop` default \| `skip`), `wait_for_merge`;
+  `tasks` of an ordered lane's `LaneView` come in its order. `tasks/next` for the lane returns the first task of the
+  order that is not finished or in review; a held first task stops the lane (`stop`, the reason in `idle_reason`) or is
+  passed over (`skip`); with `wait_for_merge` an unmerged review task holds it. PATCH order edits apply in this order:
+  `tasks` (replace), `add_tasks` (insert before/after a task of the list, else at the end; tasks already listed move),
+  `remove_tasks`, `move`; a position outside the list or both `before` and `after` → 400. CLI: `vibem lane open …
+  --ordered [--policy stop|skip] [--wait-for-merge]`, `vibem lane set <lane> --ordered|--unordered --policy …
+  --wait-for-merge|--no-wait-for-merge --add-task K [--before|--after K] --remove-task K --move K --before|--after K`.
 - Opening needs `parallel.max_lanes` > 1 (owner-only config). 409 with `details.reason`: `lanes_disabled`,
   `lane_limit`, `lane_overlap` (`details.tasks` or `details.paths`), `lane_dependency`, `lane_closed`, `workshop`.
 - Runs: `POST /projects/:id/runs {lane}` starts a dev run in an open lane (409 `lane_closed` / `lane_mode`); runs

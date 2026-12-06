@@ -76,6 +76,7 @@ describe('LaneOrder', () => {
     expect(html).toContain('aria-label="Remove SH-4 from the lane"');
     expect(html).not.toContain('aria-label="Remove SH-30 from the lane"');
     expect(html).toContain('sub/filter');
+    expect(html).toMatch(/>1\.</);
     expect(html).toMatch(/>SH-3<\/a>.*>next</);
     expect(html).toContain('<option value="stop" selected="">stop (wait)</option>');
     expect(html).toContain('Unordered');
@@ -89,6 +90,7 @@ describe('LaneOrder', () => {
     expect(html).toContain('Run in this order');
     expect(html).not.toContain('data-drag-item');
     expect(html).not.toContain('>next<');
+    expect(html).not.toMatch(/>1\.</);
     expect(html).not.toContain('Add a task');
     expect(html).toContain('aria-label="Remove SH-3 from the lane"');
   });

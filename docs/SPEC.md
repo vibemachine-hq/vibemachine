@@ -3878,6 +3878,22 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   the stuck delay it raises the "runs cannot start" inbox item (task VM-117).
   `parallel.*` stays owner-only even with `controllers.allow_security_changes` on; only `controllers.allow_all` (owner,
   time-limited, VM-264) opens it to controllers. Workshops have no lanes.
+- **Ordered lanes** (owner 2026-12-06, task VM-863): a lane may be `ordered` — its explicit task list (`task_ids`) is
+  then the order its dev runs take the tasks in, instead of priority and age; depends_on chains are no longer needed to
+  force an order. The order: the list, each task followed by its subtasks (recursively, in filing order: a container's
+  subtasks take its place), then the tasks only the filter matches (priority, then filing order). `tasks/next` for the
+  lane walks it and returns the **first task that is not done, cancelled, verified or in review** (review and test of a
+  task never hold the next dev task) — unless the lane sets `wait_for_merge`: a task in review whose run's branch has
+  not reached the merge branch yet (its run still active, or lost and not merged) then holds the lane whatever the
+  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, or held by its
+  dependencies, devices or placement), `order_policy` decides: `stop` (default) — the lane waits and its `idle_reason`
+  names the task; `skip` — the next task of the order goes, and the lane comes back to the first one as soon as it can
+  be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
+  `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
+  `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
+  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.max_lanes`). UI: the
+  lane details list the tasks in order with the next one marked, drag (or ↑/↓, Alt+↑/↓) to reorder, add and remove,
+  and switch the order, its policy and wait-for-merge; the open-lane dialog takes the tasks in the order ticked.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
   of no open lane), together at most `parallel.max_lanes` dev runs; a lane run's `vibem next` only offers its lane's

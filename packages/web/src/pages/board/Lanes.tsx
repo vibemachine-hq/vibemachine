@@ -471,10 +471,10 @@ function LaneItem({
   );
 }
 
-/** Open tasks outside every lane (they may join one). */
+/** Open tasks outside every lane (they may join one); merge tasks are the merge runs', never lane work. */
 export function freeTasks(tasks: readonly Task[], lanes: readonly LaneView[]): Task[] {
   const taken = laneIndex(lanes);
-  return tasks.filter((t) => !taken.has(t.id) && !['done', 'cancelled'].includes(t.status));
+  return tasks.filter((t) => !taken.has(t.id) && t.type !== 'merge' && !['done', 'cancelled'].includes(t.status));
 }
 
 /** The details of one lane, in place below the strip: owned paths, why, its tasks, Close lane (VM-481). */
@@ -676,7 +676,7 @@ function OpenLaneDialog({
                       {picked.includes(t.id) ? `${picked.indexOf(t.id) + 1}.` : ''}
                     </span>
                   ) : null}
-                  <span className="font-mono text-[11px] text-tx3">{t.key}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-tx3">{t.key}</span>
                   <span className="min-w-0 truncate text-tx">{t.title}</span>
                   <span className="ml-auto">
                     <Pill tone={priorityTone(t.priority)} mono>{`P${t.priority}`}</Pill>
