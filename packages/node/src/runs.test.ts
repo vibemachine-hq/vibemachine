@@ -35,6 +35,7 @@ import {
   type RunImageSource,
   resolveRunImage,
   type RunStart,
+  workerEnv,
 } from './runs.js';
 import { ImageBuildError, type EnsuredImage, type EnsureImageInput } from './images.js';
 import type { RunControl } from './docker/run-control.js';
@@ -662,6 +663,28 @@ describe('RunExecutor', () => {
     await executor.start(run({ resources: { mem_limit_mb: 1024, cpus: 1, pids: 256, disk_gb: 20 } }));
     await until(() => exitReport() !== undefined);
     expect(runtime.started[0]!.limits).toMatchObject({ memoryMb: 1024, cpus: 1, pids: 256, diskGb: 20 });
+  });
+
+  it('tools in the run get worker counts from its CPU limit; node env values win (VM-1041)', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        resources: { mem_limit_mb: 2048, cpus: 2.5, pids: 512 },
+        node_env: { MAKEFLAGS: '-j1' },
+      } as Partial<RunStart>),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(runtime.started[0]!.env).toMatchObject({
+      VIBEM_RUN_CPUS: '2',
+      VITEST_MAX_WORKERS: '2',
+      VITEST_MAX_THREADS: '2',
+      VITEST_MIN_THREADS: '1',
+      PLAYWRIGHT_WORKERS: '2',
+      CARGO_BUILD_JOBS: '2',
+      MAKEFLAGS: '-j1',
+    });
+    expect(workerEnv(0.5)).toMatchObject({ VIBEM_RUN_CPUS: '1', MAKEFLAGS: '-j1' });
+    expect(workerEnv(Number.NaN)).toEqual({});
   });
 
   it('run containers die first and yield CPU under host pressure (task VM-130)', async () => {

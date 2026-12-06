@@ -1122,8 +1122,11 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   match), required (default false), description?}`.
 - **Env var** `{name, value | secret (vault secret name), scope}`. A secret ref is resolved by the master when the node
   asks for the session secrets, **only** when the secret is scoped to the run's project (else left out, logged).
-  Plain values are visible to owners and controllers. The node env is the **lowest** env layer: the workspace, the
-  master's session env, MCP, network and the CLI's own variables win. Reserved names are refused (`VIBEM_*`, `PATH`,
+  Plain values are visible to owners and controllers. The node env is the **lowest** env layer but one: the workspace,
+  the master's session env, MCP, network and the CLI's own variables win. Below it the node sets worker counts from
+  the run's CPU limit (VM-1041, whole CPUs, at least 1) so tools do not size their pools to the host's cores:
+  `VIBEM_RUN_CPUS`, `VITEST_MAX_WORKERS`, `VITEST_MAX_THREADS`, `VITEST_MIN_THREADS=1`, `PLAYWRIGHT_WORKERS`,
+  `MAKEFLAGS=-jN`, `CARGO_BUILD_JOBS` (every other layer overrides them). Reserved names are refused (`VIBEM_*`, `PATH`,
   `HOME`, `USER`, `SHELL`, `LD_*`, `DOCKER_*`, `ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `CODEX_*`, `GIT_*`, `SSH_*`,
   proxy variables).
 - **Never mounted** (400 at the API, again on the node on the resolved real path before every run): `/` and whole system

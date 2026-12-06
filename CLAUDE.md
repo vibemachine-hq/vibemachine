@@ -32,8 +32,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   pinned Chromium (run containers) it uses the newest cached one from the node's Playwright tools; `VIBEM_E2E_CHROMIUM`
   overrides (task VM-92).
 - Test parallelism (task VM-530): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and the e2e/click-QA Playwright
-  workers. Default = the CPUs the run may use (cgroup CPU quota, else `os.availableParallelism()`), at most 3 with less
-  than 10 GiB of memory (the 8 GB board); an explicit value overrides it (`node scripts/test-workers.mjs` prints it).
+  workers. Default = the CPUs the run may use (cgroup CPU quota, else `os.availableParallelism()`; at most the run's
+  CPU limit `VIBEM_RUN_CPUS` the node sets, VM-1041), at most 3 with less than 10 GiB of memory (the 8 GB board); an
+  explicit value overrides it (`node scripts/test-workers.mjs` prints it).
   Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
   there), workers are capped by the free test ports. e2e timeouts (test, expect, `test.setTimeout`) are budgets for a
   test alone, stretched by the load factor `VIBEM_E2E_LOAD` (default workers × 3 / CPUs, 1–4: ×3 with 8 workers on 8

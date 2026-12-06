@@ -2993,11 +2993,19 @@ export class RunExecutor {
         runId: run.id,
         image,
         argv: command.argv,
-        // Later layers win: node env (task VM-135) < workspace git env < node data dir < master env (secrets) < MCP
-        // server env < network < the CLI's own. Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer. The MCP
-        // servers' resolved env may hold secrets (a git token, vault secrets), so it travels with them.
+        // Later layers win: worker counts from the CPU limit (VM-1041) < node env (task VM-135) < workspace git env <
+        // node data dir < master env (secrets) < MCP server env < network < the CLI's own. Secrets travel apart from
+        // Env (task 252); a key a later layer sets is left to that layer. The MCP servers' resolved env may hold
+        // secrets (a git token, vault secrets), so it travels with them.
         ...splitSecretEnv(
-          { ...run.node_env, ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl, ...this.sessionCaEnv() },
+          {
+            ...workerEnv(run.resources.cpus),
+            ...run.node_env,
+            ...ws.env,
+            ...session.env,
+            VIBEM_API: this.opts.masterUrl,
+            ...this.sessionCaEnv(),
+          },
           { ...visibleSecrets, ...withMcp?.env },
           { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
         ),
@@ -4164,6 +4172,26 @@ function jobsText(input: NonNullable<ActiveRun['input']>): string {
   const n = input.jobs.size;
   const more = what && n > 1 ? ` and ${n - 1} more` : '';
   return `${n} background job${n === 1 ? '' : 's'} running${what ? ` (${what}${more})` : ''}`;
+}
+
+/**
+ * Worker counts for the tools in a run from its CPU limit (VM-1030/VM-1041): test runners and builds otherwise size
+ * their pools to the host's cores, so a few runs on one node start dozens of workers. Whole CPUs, at least 1. The
+ * lowest env layer: node, project and session env override every key. `VIBEM_RUN_CPUS` is the limit itself (this
+ * repo's scripts/test-workers.mjs caps at it).
+ */
+export function workerEnv(cpus: number): Record<string, string> {
+  if (!Number.isFinite(cpus) || cpus <= 0) return {};
+  const n = String(Math.max(1, Math.floor(cpus)));
+  return {
+    VIBEM_RUN_CPUS: n,
+    VITEST_MAX_WORKERS: n,
+    VITEST_MAX_THREADS: n,
+    VITEST_MIN_THREADS: '1',
+    PLAYWRIGHT_WORKERS: n,
+    MAKEFLAGS: `-j${n}`,
+    CARGO_BUILD_JOBS: n,
+  };
 }
 
 /** Default longest hold for a still-running background job after a work run's result (VM-338). */

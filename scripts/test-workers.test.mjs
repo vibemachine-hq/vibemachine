@@ -22,6 +22,16 @@ describe('testWorkers (VM-530)', () => {
     expect(r.source).toMatch(/small host/);
     expect(testWorkers({}, { available: 2, cpus: undefined, memory: 4 * GiB }).workers).toBe(2);
   });
+  it("the run's CPU limit (VIBEM_RUN_CPUS, VM-1041) caps the default; the small-host cap still applies", () => {
+    expect(testWorkers({ VIBEM_RUN_CPUS: '2' }, { available: 16, cpus: undefined, memory: 32 * GiB })).toEqual({
+      workers: 2,
+      source: 'run CPU limit',
+    });
+    expect(testWorkers({ VIBEM_RUN_CPUS: '8' }, { available: 8, cpus: undefined, memory: 8 * GiB }).workers).toBe(3);
+    expect(
+      testWorkers({ VIBEM_RUN_CPUS: '2', VIBEM_TEST_WORKERS: '5' }, { available: 8, memory: 32 * GiB }).workers,
+    ).toBe(5);
+  });
   it('an explicit VIBEM_TEST_WORKERS overrides everything', () => {
     expect(testWorkers({ VIBEM_TEST_WORKERS: '12' }, { available: 2, cpus: 1, memory: GiB })).toEqual({
       workers: 12,
@@ -69,7 +79,15 @@ describe('e2e load factor (VM-560)', () => {
     expect(e2eLoad(0, 0)).toBe(3);
   });
   it('counts the CPUs like testWorkers', () => {
-    expect(testCpus({ available: 16, cpus: 8 })).toEqual({ cpus: 8, source: 'CPU quota' });
-    expect(testCpus({ available: 4, cpus: undefined })).toEqual({ cpus: 4, source: 'CPUs' });
+    expect(testCpus({ available: 16, cpus: 8 }, {})).toEqual({ cpus: 8, source: 'CPU quota' });
+    expect(testCpus({ available: 4, cpus: undefined }, {})).toEqual({ cpus: 4, source: 'CPUs' });
+    // VM-1041: the run's CPU limit from the node caps it (whole CPUs); a wider or invalid value does not.
+    expect(testCpus({ available: 16, cpus: undefined }, { VIBEM_RUN_CPUS: '2.5' })).toEqual({
+      cpus: 2,
+      source: 'run CPU limit',
+    });
+    expect(testCpus({ available: 4, cpus: undefined }, { VIBEM_RUN_CPUS: '8' })).toEqual({ cpus: 4, source: 'CPUs' });
+    expect(testCpus({ available: 4, cpus: undefined }, { VIBEM_RUN_CPUS: 'x' }).cpus).toBe(4);
+    expect(testCpus({ available: 4, cpus: undefined }, { VIBEM_RUN_CPUS: '0.5' }).cpus).toBe(4);
   });
 });

@@ -1,7 +1,7 @@
 // Test parallelism (task VM-530, DECISIONS 2026-12-02): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and
 // Playwright e2e / click-QA workers. Default = the CPUs this process may use (cgroup CPU quota of the run, else
-// os.availableParallelism()); on a small host (< 10 GiB memory for this process) at most 3, as before. An explicit
-// positive integer overrides both.
+// os.availableParallelism()), at most the run's CPU limit the node exports as `VIBEM_RUN_CPUS` (VM-1041); on a small
+// host (< 10 GiB memory for this process) at most 3, as before. An explicit positive integer overrides all of them.
 // `node scripts/test-workers.mjs` prints the count and where it came from.
 import { readFileSync } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
@@ -43,14 +43,18 @@ export function memoryBytes(read = readFileSync, total = totalmem()) {
 }
 
 /**
- * CPUs this process may use: the cgroup quota when below the host's, else `os.availableParallelism()`.
+ * CPUs this process may use: the cgroup quota when below the host's, else `os.availableParallelism()`; at most the
+ * run's CPU limit `VIBEM_RUN_CPUS` (set by the VibeMachine node in runs, VM-1041: the quota may be absent or wider).
  * @param {{ cpus?: number | undefined, available?: number }} [probe] (tests)
+ * @param {Record<string, string | undefined>} [env]
  * @returns {{ cpus: number, source: string }}
  */
-export function testCpus(probe = {}) {
+export function testCpus(probe = {}, env = process.env) {
   const available = probe.available ?? availableParallelism();
   const quota = 'cpus' in probe ? probe.cpus : cgroupCpus();
   const cpus = Math.max(1, Math.min(available, quota ?? available));
+  const run = Math.floor(Number(env.VIBEM_RUN_CPUS?.trim() || NaN));
+  if (Number.isFinite(run) && run >= 1 && run < cpus) return { cpus: run, source: 'run CPU limit' };
   return { cpus, source: quota !== undefined && quota < available ? 'CPU quota' : 'CPUs' };
 }
 
@@ -86,7 +90,7 @@ export function testWorkers(env = process.env, probe = {}) {
     if (!Number.isInteger(n) || n < 1) throw new Error(`VIBEM_TEST_WORKERS must be a positive integer, got "${raw}"`);
     return { workers: n, source: 'VIBEM_TEST_WORKERS' };
   }
-  const { cpus, source } = testCpus(probe);
+  const { cpus, source } = testCpus(probe, env);
   const memory = probe.memory ?? memoryBytes();
   if (memory < SMALL_HOST_BYTES && cpus > SMALL_HOST_WORKERS) {
     return { workers: SMALL_HOST_WORKERS, source: `${source} ${cpus}, small host (< 10 GiB): ${SMALL_HOST_WORKERS}` };
