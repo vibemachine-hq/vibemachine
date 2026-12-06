@@ -76,6 +76,8 @@ describe('harness prompts (task 44)', () => {
       expect(p, mode).toMatch(/Commit after every meaningful step/);
       expect(p, mode).toMatch(/handoff/);
       expect(p, mode).toMatch(/Never idle, never repeat checks that cannot change/);
+      // VM-1044: no parallel duplicate test runs (5 overlapping e2e/vitest commands starved a node, VM-1030).
+      expect(p, mode).toMatch(/One test command at a time \(stop the last one first\)/);
       expect(p, mode).toMatch(/completion notification/);
       expect(p, mode).toMatch(/vibem run\|node\|job wait/);
       expect(p, mode).toMatch(/pgrep -f/);

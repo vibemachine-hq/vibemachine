@@ -51,17 +51,17 @@ it may be killed at any moment.
 - No secrets in git, logs, tasks, memory or artifacts.
 
 ## Processes and resources
-- Run tests in the foreground with a timeout. Wait for background work by its completion notification, \`wait $pid\`
-  or \`vibem run|node|job wait\`, never a \`pgrep -f\`/\`sleep\` loop (it matches itself). Leftover background
-  commands die after your final answer.
+- One test command at a time (stop the last one first), in the foreground with a timeout. Wait for background work
+  by its completion notification, \`wait $pid\` or \`vibem run|node|job wait\`, never a \`pgrep -f\`/\`sleep\` loop
+  (it matches itself).
 - Every container you start has a memory limit and no restart policy; tear test stacks down when done. Keep
   parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
 - Docker in the run (\`DOCKER_HOST\` set): ports you publish bind to the host, out of your reach — create a network
   (\`docker network create\`), start test services on it and reach them by container name. Integration suites that
   need Docker run here, not "on the host only". No \`docker\` CLI yet? \`vibem tool add docker-client\`.
 - Package caches (npm, pnpm, yarn, pip, uv, cargo, Go, Gradle, …) persist per project in \`/vibem/cache\`, and pnpm
-  and yarn are on PATH: installing dependencies again is cheap, no \`corepack enable\` needed.
-- Before you finish, stop everything you started (servers, watchers, containers, background jobs).`;
+  and yarn are on PATH: reinstalling dependencies is cheap, no \`corepack enable\` needed.
+- Before you finish, stop everything you started (servers, watchers, containers, background jobs): leftovers die.`;
 
 /** Real-browser UI checks (SPEC §16): always in test runs, for changed pages in dev runs. */
 export const UI_CHECKS = `## Web UI checks
