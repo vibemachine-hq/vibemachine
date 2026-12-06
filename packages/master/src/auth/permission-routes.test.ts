@@ -89,6 +89,8 @@ describe('route capabilities (VM-898)', () => {
       'proposeProvisionPlan',
       'updateProvisionStep',
       'retryProvisionStep',
+      // VM-809: each check reads through the API with the caller's credentials, so those reads decide.
+      'waitFor',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
       .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))
