@@ -30,12 +30,14 @@ export function permissionsSummary(
   const ask = groupsWith(entries, 'ask');
   const deny = groupsWith(entries, 'deny');
   const changed = entries.filter((e) => e.value !== e.default);
+  // Controllers receive controller requests themselves (VM-924): they bring a missing right to the owner.
+  const controller = role === 'project_controller' || role === 'global_controller';
   const show = opts.runId ? `vibem permissions show --run ${opts.runId}` : `vibem permissions show --role ${role}`;
   const lines = [
     `## Your permissions (${ROLE_LABELS[role]})`,
     `${opts.live ? 'As configured now' : 'Fixed at this run’s start'}; the master enforces them (a denied call answers 403 ` +
-      `\`permission_denied\`). \`${show}\` lists them with labels. Use what you may do directly — no controller ` +
-      `request or owner question for it.`,
+      `\`permission_denied\`). \`${show}\` lists them with labels. Use what you may do directly — ` +
+      `${controller ? 'no' : 'no controller request or'} owner question for it.`,
     `- May: ${allow || 'nothing'}.`,
   ];
   if (ask) {
@@ -44,9 +46,12 @@ export function permissionsSummary(
         `repeat exactly that call with \`--confirm <id>\` (CLI) or \`confirm\` (MCP).`,
     );
   }
+  const escalate = controller
+    ? `tell the owner what and why (in the chat, or \`vibem ask\` with options) — only the owner changes permissions ` +
+      `(Settings › Permissions)`
+    : `say so in the handoff and file \`vibem controller request\``;
   lines.push(
-    `- May not: ${deny || 'nothing'}. When the work needs one of them, say so in the handoff and file ` +
-      `\`vibem controller request\`; never work around a denied call.`,
+    `- May not: ${deny || 'nothing'}. When the work needs one of them, ${escalate}; never work around a denied call.`,
   );
   if (changed.length) {
     const list = changed.map((e) => `${e.capability} ${e.default} → ${e.value} (${e.source})`).join(', ');

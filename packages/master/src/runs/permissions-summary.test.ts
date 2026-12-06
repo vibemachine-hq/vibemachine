@@ -39,6 +39,18 @@ describe('permissionsSummary (task VM-902)', () => {
     expect(text).toContain('`vibem permissions show --role global_controller`');
   });
 
+  it('controllers bring a denied right to the owner, runs file a controller request (VM-924)', () => {
+    for (const role of ['global_controller', 'project_controller'] as const) {
+      const text = permissionsSummary(role, effectivePermissions({}, role), { live: true });
+      expect(text).not.toContain('controller request');
+      expect(text).toMatch(
+        /- May not: .*tell the owner what and why .*`vibem ask`.*only the owner changes permissions/,
+      );
+    }
+    const dev = permissionsSummary('dev', effectivePermissions({}, 'dev'), { runId: 'R4' });
+    expect(dev).toMatch(/- May not: .*say so in the handoff and file `vibem controller request`/);
+  });
+
   it('goes into the stable part of the prompt, after the harness and before the project state', () => {
     const ctx = assembleContext({
       run: { id: 'R3', mode: 'dev' },
