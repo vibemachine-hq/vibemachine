@@ -4,11 +4,13 @@
  * only the reference; "Use existing secret" is a searchable vault picker. When the field already references a secret,
  * it shows "Stored in vault as X · used by Y"; pasting a new value then rotates that secret (or creates a new one when
  * X was created by hand). The value it reports is the API's `SecretInput`: `{value}`, `{secret}` or null (unchanged).
+ * The chat's secret window (VM-995) adds a multi-line value (SSH keys keep their line breaks), a file upload and a
+ * third mode, "Generate key pair", whose content the caller renders (the value is then null).
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Secret, SecretInput } from '@vibem/shared';
-import { Eye, EyeOff, KeyRound, Search } from 'lucide-react';
-import { useId, useState } from 'react';
+import { Eye, EyeOff, KeyRound, Search, Upload } from 'lucide-react';
+import { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../lib/api.js';
 import { Segmented } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
@@ -16,7 +18,11 @@ import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 const FIELD =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
-type Mode = 'paste' | 'existing';
+export type SecretFieldMode = 'paste' | 'existing' | 'generate';
+type Mode = SecretFieldMode;
+
+/** Largest file the upload reads (the vault's value limit, SECRET_VALUE_MAX). */
+const UPLOAD_MAX = 65_536;
 
 /** The vault list shared with Settings › Secrets (metadata only, with `used_by`). */
 export function useSecrets(enabled = true) {
@@ -57,6 +63,10 @@ export function SecretField({
   hint,
   disabled,
   pasteOnly = false,
+  multiline = false,
+  upload = false,
+  generate,
+  onModeChange,
 }: {
   /** Visible label, e.g. "Admin token". */
   label: string;
@@ -70,12 +80,21 @@ export function SecretField({
   disabled?: boolean;
   /** Only "Paste value", without reading the vault (the setup wizard: nobody is signed in yet, task VM-44). */
   pasteOnly?: boolean;
+  /** A textarea instead of a one-line input (keys and certificates keep their line breaks). */
+  multiline?: boolean;
+  /** An "Upload file" button that reads a text file into the value. */
+  upload?: boolean;
+  /** A third mode "Generate key pair" showing this content (the caller generates; the value is null). */
+  generate?: { label: string; content: ReactNode };
+  onModeChange?: (mode: SecretFieldMode) => void;
 }) {
   const id = useId();
   const secrets = useSecrets(!pasteOnly);
   const [mode, setMode] = useState<Mode>('paste');
   const [shown, setShown] = useState(false);
   const [filter, setFilter] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
   const pasted = value && typeof value === 'object' && 'value' in value ? value.value : '';
   const picked =
     value === null ? (current ?? '') : typeof value === 'string' ? value : 'secret' in value ? value.secret : '';
@@ -86,7 +105,31 @@ export function SecretField({
   );
   const switchMode = (m: Mode) => {
     setMode(m);
+    setUploadError('');
     onChange(null); // switching back and forth never leaks a half-typed value into the other mode
+    onModeChange?.(m);
+  };
+  const modes: readonly Mode[] = generate ? ['paste', 'generate', 'existing'] : ['paste', 'existing'];
+  const readFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > UPLOAD_MAX) {
+      setUploadError(`${file.name} is larger than 64 KiB.`);
+      return;
+    }
+    setUploadError('');
+    void file.text().then(
+      (text) => onChange(text.trim() ? { value: text } : null),
+      () => setUploadError(`${file.name} could not be read.`),
+    );
+  };
+  const valueProps = {
+    id: `${id}-value`,
+    'aria-label': `${label} value`,
+    autoComplete: 'off',
+    spellCheck: false,
+    value: pasted,
+    disabled,
+    placeholder: current ? 'Paste a new value to replace it' : placeholder,
   };
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-[12px] text-tx2" role="group" aria-labelledby={`${id}-label`}>
@@ -96,38 +139,82 @@ export function SecretField({
           <Segmented
             label={`${label}: source`}
             value={mode}
-            options={['paste', 'existing'] as const}
-            labels={{ paste: 'Paste value', existing: 'Use existing secret' }}
+            options={modes}
+            labels={{
+              paste: upload ? 'Paste or upload' : 'Paste value',
+              existing: 'Use existing secret',
+              generate: generate?.label ?? 'Generate',
+            }}
             onChange={switchMode}
             disabled={disabled}
           />
         )}
       </span>
       {current ? <StoredIn name={current} secrets={secrets.data} /> : null}
-      {mode === 'paste' ? (
+      {mode === 'generate' && generate ? (
+        <div className="min-w-0" data-testid="secret-generate">
+          {generate.content}
+        </div>
+      ) : mode === 'paste' ? (
         <>
           <span className="relative flex min-w-0">
-            <input
-              id={`${id}-value`}
-              aria-label={`${label} value`}
-              type={shown ? 'text' : 'password'}
-              autoComplete="off"
-              spellCheck={false}
-              className={`${FIELD} pr-10 font-mono`}
-              value={pasted}
-              disabled={disabled}
-              placeholder={current ? 'Paste a new value to replace it' : placeholder}
-              onChange={(e) => onChange(e.target.value ? { value: e.target.value } : null)}
-            />
+            {multiline ? (
+              <textarea
+                {...valueProps}
+                rows={4}
+                className={`${FIELD} h-auto min-h-[88px] resize-y py-2 pr-10 font-mono text-[12px] max-md:h-auto`}
+                // Masked like a password until shown (keys are long: no dots in a password input, no line breaks).
+                style={shown ? undefined : ({ WebkitTextSecurity: 'disc' } as CSSProperties)}
+                onChange={(e) => onChange(e.target.value ? { value: e.target.value } : null)}
+              />
+            ) : (
+              <input
+                {...valueProps}
+                type={shown ? 'text' : 'password'}
+                className={`${FIELD} pr-10 font-mono`}
+                onChange={(e) => onChange(e.target.value ? { value: e.target.value } : null)}
+              />
+            )}
             <button
               type="button"
-              className="absolute top-0 right-0 flex h-full w-9 items-center justify-center text-tx3 hover:text-tx"
+              className={`absolute top-0 right-0 flex w-9 items-center justify-center text-tx3 hover:text-tx ${multiline ? 'h-9' : 'h-full'}`}
               aria-label={shown ? 'Hide value' : 'Show value'}
               onClick={() => setShown((s) => !s)}
             >
               {shown ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
             </button>
           </span>
+          {upload ? (
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                className="hidden"
+                aria-label={`${label}: file`}
+                disabled={disabled}
+                onChange={(e) => {
+                  readFile(e.target.files?.[0]);
+                  e.target.value = ''; // the same file again reads again
+                }}
+              />
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:border-tx3 disabled:opacity-60 max-md:h-9"
+              >
+                <Upload size={13} aria-hidden="true" />
+                Upload file
+              </button>
+              {uploadError ? (
+                <span role="alert" className="text-red">
+                  {uploadError}
+                </span>
+              ) : pasted && !shown ? (
+                <span className="text-tx3">{`${pasted.length} characters`}</span>
+              ) : null}
+            </span>
+          ) : null}
           <span className="text-tx3">
             {current
               ? pasted
