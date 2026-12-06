@@ -17,6 +17,7 @@
     "e2e/inbox-discuss.spec.ts",
     "e2e/inbox-bulk.spec.ts",
     "e2e/inbox-swipe.spec.ts",
+    "e2e/project-inbox.spec.ts",
     "e2e/pause-after-cycle.spec.ts",
     "e2e/integrations.spec.ts"
   ],

@@ -2868,7 +2868,10 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
 4. **Projects** list (status, current task, last run, today's usage) → **Project**:
    - *Controller* (pinned chat, default tab) · *Board* (kanban by status + list view, filters, task drawer with
      description/acceptance/handoff/runs/commits/inbox) · *Milestones* · *Runs* (group, read-only, live) ·
-     *Chats* (manual) · *Memory* (decisions, facts, state) · *Repos* · *Settings* (config overrides with effective
+     *Inbox* (task VM-1027: the inbox screen fixed to the items this project sent — its runs, controller and jobs, never
+     global or other projects' items — with the same cards, answers, discuss and bulk actions, its filters and
+     resolved history, an open-count badge on the tab; deep link `/projects/<slug>/inbox`, and each project group of
+     the main inbox links to it) · *Chats* (manual) · *Memory* (decisions, facts, state) · *Repos* · *Settings* (config overrides with effective
      values, prompts with versions, MCP, placement, gates, danger zone).
 5. **Global controller**.
 6. **Nodes** → node detail: resources history, devices and GPUs (name, expose, exclusive/share, protect), allocatable/reserve/per-run max (cpu, memory, disk, pids,

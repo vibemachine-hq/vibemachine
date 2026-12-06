@@ -8159,6 +8159,7 @@ test('workshop Chat tab: DESIGN tabs, a composer, the right column with runbooks
     'Controller',
     'Board',
     'Runs',
+    'Inbox',
     'Repos',
     'Automations',
     'Containers',

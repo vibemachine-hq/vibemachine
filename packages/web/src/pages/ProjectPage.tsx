@@ -31,6 +31,8 @@ import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
 import { RunbooksPage } from './workshop/RunbooksPage.js';
+import { InboxPage } from './InboxPage.js';
+import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog } from './controls.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
@@ -45,6 +47,7 @@ export const PROJECT_TABS = [
   { path: 'board', label: 'Board', task: 63, what: 'Tasks by status with filters and the task drawer.' },
   { path: 'milestones', label: 'Milestones', task: 64, what: 'Milestones with progress and acceptance.' },
   { path: 'runs', label: 'Runs', task: 66, what: 'Runs of this project, live, with transcripts.' },
+  { path: 'inbox', label: 'Inbox', task: 1027, what: 'What this project’s runs and controller asked of you.' },
   { path: 'chats', label: 'Chats', task: 80, what: 'Manual chats with Claude or Codex in the project.' },
   { path: 'workbench', label: 'Workbench', task: 168, what: 'Files, browser and terminals of the workspace.' },
   { path: 'containers', label: 'Containers', task: 182, what: 'Containers, images and volumes of this project.' },
@@ -63,7 +66,7 @@ export type ProjectTab = (typeof PROJECT_TABS)[number];
  * board, runs, repos, automations, containers) sit behind "More" (DESIGN deviation, DECISIONS VM-712); no Milestones.
  */
 const WORKSHOP_PRIMARY = ['chats', 'workbench', 'runbooks', 'memory', 'terminal', 'settings'] as const;
-const WORKSHOP_MORE = ['controller', 'board', 'runs', 'repos', 'automations', 'containers'] as const;
+const WORKSHOP_MORE = ['controller', 'board', 'runs', 'inbox', 'repos', 'automations', 'containers'] as const;
 const WORKSHOP_LABELS: Partial<Record<ProjectTab['path'], string>> = { chats: 'Chat', workbench: 'Files' };
 
 /** One entry of a project's tab bar: `key` is unique, `to` the path under the project, `more` = behind "More". */
@@ -141,8 +144,11 @@ export function useProjectStats(project: Project) {
       ).items as Run[],
     refetchInterval: 30_000,
   });
+  // The Inbox tab's badge (task VM-1027): open items this project sent; shares the sidebar badges' query.
+  const inbox = useOpenInboxByProject();
   const current = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order).find((m) => m.status === 'open');
   return {
+    openInbox: inbox.data ? (inbox.data[project.id] ?? 0) : null,
     openTasks: tasks.data ? tasks.data.filter((t) => !CLOSED_TASK.has(t.status)).length : null,
     liveRuns: live.data ? live.data.length : null,
     repos: repos.data ? repos.data.length : null,
@@ -222,6 +228,8 @@ function ProjectView({
           <SchedulesSection project={project} />
           <EnvironmentsSection project={project} />
         </div>
+      ) : tab.path === 'inbox' ? (
+        <InboxPage scope={project} />
       ) : tab.path === 'runbooks' ? (
         <RunbooksPage project={project} />
       ) : tab.path === 'chats' ? (
@@ -243,8 +251,8 @@ function ProjectView({
 }
 
 const TAB_CLASS =
-  'relative shrink-0 px-2 py-2.5 text-[13px] whitespace-nowrap max-md:flex max-md:min-h-11 max-md:items-center max-md:px-3';
-const TAB_UNDERLINE = <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />;
+  'relative shrink-0 px-1.5 py-2.5 text-[13px] whitespace-nowrap max-md:flex max-md:min-h-11 max-md:items-center max-md:px-3';
+const TAB_UNDERLINE = <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />;
 
 /**
  * The project's tab bar. Workshops (VM-712) show DESIGN's six tabs and a "More" toggle that opens a second row with
@@ -276,7 +284,9 @@ function ProjectTabsNav({
       ? String(stats.openTasks)
       : path === 'runs' && stats.liveRuns
         ? `${stats.liveRuns} live`
-        : null;
+        : path === 'inbox' && stats.openInbox
+          ? String(stats.openInbox)
+          : null;
   const extras = (t: ProjectTabItem) => (
     <>
       {t.tab.path === 'controller' || t.tab.path === 'chats' ? (
@@ -284,7 +294,7 @@ function ProjectTabsNav({
       ) : null}
       {count(t.key) ? (
         <span
-          className={`ml-1.5 font-mono text-[11px] ${t.key === 'runs' ? 'text-green' : 'text-tx3'}`}
+          className={`ml-1.5 font-mono text-[11px] ${t.key === 'runs' ? 'text-green' : t.key === 'inbox' ? 'text-ac' : 'text-tx3'}`}
           aria-label={t.key === 'runs' ? `(${count(t.key)})` : `(${count(t.key)} open)`}
         >
           {count(t.key)}

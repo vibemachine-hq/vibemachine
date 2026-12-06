@@ -8,7 +8,16 @@
  * `['inbox', …]` and `['tasks', …]`; live events invalidate `['inbox']` too.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, InboxItem, MessageAttachment, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
+import type {
+  Account,
+  InboxItem,
+  MessageAttachment,
+  InboxStatus,
+  InboxType,
+  Node,
+  Project,
+  Urgency,
+} from '@vibem/shared';
 import {
   BellOff,
   BellRing,
@@ -595,6 +604,16 @@ export function inboxParams(params: URLSearchParams) {
   };
 }
 
+/** The project filter the list loads (task VM-1027): a project page's scope wins over the URL's `?project=`. */
+export function inboxProject(urlProject: string | null, scope?: Pick<Project, 'id'> | null): string | null {
+  return scope ? scope.id : urlProject;
+}
+
+/** Whether an item belongs in a project page's inbox (task VM-1027): never a global or another project's item. */
+export function inScope(item: Pick<InboxItem, 'project_id'>, scope?: Pick<Project, 'id'> | null): boolean {
+  return !scope || item.project_id === scope.id;
+}
+
 /** Whether an item passes the client-side filters (view, type, focus, question group). */
 export function passes(
   item: InboxItem,
@@ -629,10 +648,18 @@ function useStoredCollapsed() {
 
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function InboxPage() {
+/**
+ * `scope` (task VM-1027): the project page's Inbox tab — the same page fixed to the items that project sent (its runs,
+ * its controller, its jobs); no project picker, and a deep link never lifts in another project's or a global card.
+ */
+export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'name'> } = {}) {
   const [params, setParams] = useSearchParams();
   const f = inboxParams(params);
-  const { status: view, show, type, project, sort, focus, group } = f;
+  const { status: view, show, type, sort, focus, group } = f;
+  // The project the list loads: fixed by the scope, else the URL's filter.
+  const project = inboxProject(f.project, scope);
+  // The project the owner filtered by (the filter line, Clear filters); a scope is no filter.
+  const projectFilter = scope ? null : project;
   const selectedId = f.item;
 
   const set = (key: string, value: string | null) =>
@@ -733,7 +760,11 @@ export function InboxPage() {
     staleTime: 15_000,
   });
   const lifted =
-    !!selectedId && !!list.data && !live.items.some((i) => i.id === selectedId) && linked.data?.id === selectedId;
+    !!selectedId &&
+    !!list.data &&
+    !live.items.some((i) => i.id === selectedId) &&
+    linked.data?.id === selectedId &&
+    inScope(linked.data, scope);
   const items = lifted && linked.data ? [...live.items, linked.data] : live.items;
   const groups = groupInbox(items, sort);
   // Bulk actions (task VM-933): selection mode over the open cards on screen.
@@ -741,7 +772,7 @@ export function InboxPage() {
   const selection = useSelection(selectable.map((i) => i.id));
   const openIds = (list: readonly InboxItem[]) => list.filter((i) => i.status === 'open').map((i) => i.id);
   useSelectKey(selection, view === 'open');
-  const filtered = type !== null || project !== null || focus !== null || group !== null || show !== 'all';
+  const filtered = type !== null || projectFilter !== null || focus !== null || group !== null || show !== 'all';
   const bundling = show === 'all' && view === 'open';
 
   // The linked card scrolls into view once its group is drawn.
@@ -924,24 +955,26 @@ export function InboxPage() {
           />
         </div>
         <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2 max-md:ml-0 max-md:grid max-md:w-full max-md:grid-cols-2">
-          <select
-            aria-label="Project"
-            value={project ?? ''}
-            onChange={(e) => set('project', e.target.value || null)}
-            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:w-48"
-          >
-            <option value="">All projects</option>
-            <option value="global">Platform</option>
-            {(projects.data ?? []).map((p) => (
-              <option key={p.id} value={p.slug}>
-                {p.name}
-              </option>
-            ))}
-            {/* An old link by id, or a project not in the list: keep it selectable. */}
-            {project && project !== 'global' && !(projects.data ?? []).some((p) => p.slug === project) ? (
-              <option value={project}>{projectMap.get(project)?.name ?? project}</option>
-            ) : null}
-          </select>
+          {scope ? null : (
+            <select
+              aria-label="Project"
+              value={project ?? ''}
+              onChange={(e) => set('project', e.target.value || null)}
+              className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:w-48"
+            >
+              <option value="">All projects</option>
+              <option value="global">Platform</option>
+              {(projects.data ?? []).map((p) => (
+                <option key={p.id} value={p.slug}>
+                  {p.name}
+                </option>
+              ))}
+              {/* An old link by id, or a project not in the list: keep it selectable. */}
+              {project && project !== 'global' && !(projects.data ?? []).some((p) => p.slug === project) ? (
+                <option value={project}>{projectMap.get(project)?.name ?? project}</option>
+              ) : null}
+            </select>
+          )}
           <select
             aria-label="Sort"
             value={sort}
@@ -1009,11 +1042,12 @@ export function InboxPage() {
               {typeChipLabel(type)}
             </FilterTag>
           ) : null}
-          {project ? (
+          {projectFilter ? (
             <FilterTag label="Clear the project filter" onClick={() => set('project', null)}>
-              {project === 'global'
+              {projectFilter === 'global'
                 ? 'Platform'
-                : ((projects.data ?? []).find((p) => p.slug === project || p.id === project)?.name ?? project)}
+                : ((projects.data ?? []).find((p) => p.slug === projectFilter || p.id === projectFilter)?.name ??
+                  projectFilter)}
             </FilterTag>
           ) : null}
           {view !== 'open' ? (
@@ -1107,8 +1141,14 @@ export function InboxPage() {
               </Note>
             </Card>
           ) : items.length === 0 && view === 'open' && !filtered ? (
-            <EmptyState title="Agents need nothing from you right now">
-              Questions, approvals, proposals, agent decisions and limits show up here as soon as an agent needs you.
+            <EmptyState
+              title={
+                scope ? `${scope.name} needs nothing from you right now` : 'Agents need nothing from you right now'
+              }
+            >
+              {scope
+                ? 'Questions, approvals and agent decisions of this project’s runs and controller show up here as soon as they need you.'
+                : 'Questions, approvals, proposals, agent decisions and limits show up here as soon as an agent needs you.'}
             </EmptyState>
           ) : (
             <section
@@ -1129,7 +1169,7 @@ export function InboxPage() {
               {items.length === 0 ? (
                 <Card>
                   <Note>
-                    {show === 'needs' && view === 'open' && !type && !project && !focus && !group
+                    {show === 'needs' && view === 'open' && !type && !projectFilter && !focus && !group
                       ? 'Nothing needs you right now.'
                       : `Nothing here${filtered ? ' with these filters' : ''}.`}
                   </Note>
@@ -1139,11 +1179,14 @@ export function InboxPage() {
                   const ids = pg.tasks.flatMap((t) => [...t.needs, ...t.fyi].map((i) => i.id));
                   const name = projectName(pg.projectId, pg.project);
                   const open = isOpen(pg.key, ids, pg.urgent > 0);
+                  const slug = pg.projectId ? (projectMap.get(pg.projectId)?.slug ?? pg.project?.slug) : undefined;
                   return (
                     <ProjectGroupView
                       key={pg.key}
                       group={pg}
                       name={name}
+                      // The project's own inbox (task VM-1027); not from inside it.
+                      inboxHref={!scope && slug ? `/projects/${encodeURIComponent(slug)}/inbox` : null}
                       open={open}
                       onToggle={() => flip(pg.key, open)}
                       check={

@@ -11,6 +11,8 @@ import {
   InboxPage,
   INBOX_HISTORY_PAGE,
   fetchList,
+  inboxProject,
+  inScope,
   answerDestination,
   controllersMayApprove,
   edgeTone,
@@ -728,5 +730,66 @@ describe('lists longer than one page (VM-690)', () => {
     );
     expect(html).toContain('400+</span> archived');
     expect(html).toContain('Load more');
+  });
+});
+
+describe('project inbox tab (VM-1027)', () => {
+  const scope = { id: P1, slug: 'shop', name: 'Shop' };
+  const withRef = (i: InboxItem): InboxItem => ({ ...i, project: { id: P1, slug: 'shop', name: 'Shop' } });
+
+  it("a scope fixes the project and keeps global and other projects' items out", () => {
+    expect(inboxProject(null, scope)).toBe(P1);
+    expect(inboxProject('global', scope)).toBe(P1);
+    expect(inboxProject('other', null)).toBe('other');
+    expect(inboxProject(null)).toBeNull();
+    expect(inScope({ project_id: P1 }, scope)).toBe(true);
+    expect(inScope({ project_id: null }, scope)).toBe(false);
+    expect(inScope({ project_id: '01JPROJ0000000000000000002' }, scope)).toBe(false);
+    expect(inScope({ project_id: null })).toBe(true);
+  });
+
+  it("renders the project's own list without a project picker or project links", () => {
+    const client = new QueryClient();
+    client.setQueryData(PROJECTS_KEY, [scope]);
+    client.setQueryData(inboxListKey('open', null, P1), { items: [withRef(question), withRef(approval)], more: false });
+    // The main inbox's list (global items too) is not what a project tab shows.
+    client.setQueryData(inboxListKey('open', null, null), { items: [proposal], more: false });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <StaticRouter location="/projects/shop/inbox?project=global">
+          <InboxPage scope={scope} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Which database should the shop use?');
+    expect(html).toContain('Deploy shop to production');
+    expect(html).not.toContain('Добавить тёмную тему');
+    expect(html).not.toContain('aria-label="Project Platform"');
+    expect(html).not.toContain('aria-label="Project"');
+    expect(html).not.toContain('Clear the project filter');
+    expect(html).not.toContain('data-testid="project-inbox-link"');
+    // History: the status picker stays (Answered / Archive of this project).
+    expect(html).toContain('aria-label="Status"');
+  });
+
+  it('an empty project inbox names the project', () => {
+    const client = new QueryClient();
+    client.setQueryData(inboxListKey('open', null, P1), { items: [], more: false });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <StaticRouter location="/projects/shop/inbox">
+          <InboxPage scope={scope} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Shop needs nothing from you right now');
+  });
+
+  it('the main inbox links each project group to its project inbox', () => {
+    const html = render('/inbox', [withRef(question), proposal]);
+    expect(html).toContain('href="/projects/shop/inbox"');
+    expect(html).toContain('aria-label="Open the Shop inbox"');
+    // Platform has no project inbox.
+    expect(html.match(/data-testid="project-inbox-link"/g)).toHaveLength(1);
   });
 });

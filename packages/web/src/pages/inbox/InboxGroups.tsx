@@ -4,7 +4,8 @@
  * roll into one bundle row in the All view.
  */
 import type { InboxItem } from '@vibem/shared';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Clock, Lightbulb, Server } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Lightbulb, Server } from 'lucide-react';
+import { Link } from 'react-router';
 import type { ReactNode } from 'react';
 import { ago } from '../../ui/format.js';
 import { StatusPill, toneVar } from '../../ui/kit.js';
@@ -77,9 +78,12 @@ export function ProjectGroupView({
   onToggle,
   okAll,
   check = null,
+  inboxHref = null,
   children,
 }: {
   group: ProjectGroup<InboxItem>;
+  /** The project's own inbox (task VM-1027, `/projects/<slug>/inbox`); null: none (Platform, or already in it). */
+  inboxHref?: string | null;
   name: string;
   open: boolean;
   onToggle: () => void;
@@ -154,6 +158,17 @@ export function ProjectGroupView({
           </span>
         </button>
         <span className="shrink-0 max-md:hidden">{okAll}</span>
+        {inboxHref ? (
+          <Link
+            to={inboxHref}
+            aria-label={`Open the ${name} inbox`}
+            title={`Only ${name}: the project's inbox`}
+            data-testid="project-inbox-link"
+            className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s3 hover:text-tx max-md:size-11"
+          >
+            <ArrowUpRight size={15} aria-hidden />
+          </Link>
+        ) : null}
       </div>
       {open ? (
         <div id={bodyId} className="flex min-w-0 flex-col">
