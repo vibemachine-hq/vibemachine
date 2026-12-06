@@ -116,6 +116,7 @@ const STATIC: [string, string][] = [
   ['project-repos', '/projects/shop/repos'],
   ['project-settings', '/projects/shop/settings'],
   ['project-settings-secrets', '/projects/shop/settings?section=secrets'],
+  ['project-settings-tools', '/projects/shop/settings?section=tools'],
   ['project-settings-registry', '/projects/shop/settings?section=registry'],
   ['project-settings-permissions', '/projects/shop/settings?section=permissions'],
   ['workshop-chat', '/projects/tcl-tv-cleanup'],
@@ -146,6 +147,8 @@ const STATIC: [string, string][] = [
   ['settings-automations', '/settings?section=automations'],
   ['settings-prompts', '/settings?section=prompts'],
   ['settings-packages', '/settings?section=packages'],
+  ['settings-tools-projects', '/settings/tools?view=projects'],
+  ['settings-tools-nix', '/settings/tools?view=nix'],
   ['settings-tokens', '/settings?section=tokens'],
   ['settings-notifications', '/settings?section=notifications'],
   ['settings-tools', '/settings?section=tools'],
@@ -176,16 +179,199 @@ test('tools: run-image entries and package managers with their cache env (VM-90)
   await page.goto(`${base()}/settings?section=tools`);
   await settle(page);
   const catalog = page.getByRole('list', { name: 'Tool catalog' });
-  await page.getByRole('button', { name: 'Image', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Source' }).selectOption('image');
   await expect(catalog.getByText('pnpm', { exact: true })).toBeVisible();
-  await expect(catalog.getByText('built in').first()).toBeVisible();
+  await expect(catalog.getByText('in the run image').first()).toBeVisible();
   await expect(catalog.getByRole('switch', { name: 'Preinstall pnpm' })).toHaveCount(0);
   await check(page, w, info, 'tools-image');
-  await page.getByRole('button', { name: 'Nix', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Source' }).selectOption('nix');
   const gradle = catalog.locator('li', { hasText: 'Gradle build tool' });
   await gradle.scrollIntoViewIfNeeded();
   await expect(gradle.getByText('cache: GRADLE_USER_HOME')).toBeVisible();
   await check(page, w, info, 'tools-package-managers');
+});
+
+test('tools section (VM-875): requests, catalog with node versions, drawer, by node, add any package, projects, Advanced (Nix), project and node Tools, old Packages links', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const shop = (await api<{ items: (Item & { slug: string })[] }>(page, '/projects?limit=200')).items.find(
+    (p) => p.slug === 'shop',
+  )!;
+  // The seeded node never connects: its tools, its Nix profile, an agent request and the search are played back here.
+  await page.route(/\/api\/v1\/nodes(\/[^/?]+)?(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items?: Record<string, unknown>[] };
+    const ready = (n: Record<string, unknown>) => ({ ...freshNode(n), status: 'ready' });
+    await r.fulfill({ response: res, json: body.items ? { ...body, items: body.items.map(ready) } : ready(body) });
+  });
+  await page.route(`**/api/v1/nodes/${id}/tools`, (r) =>
+    r.fulfill({
+      json: {
+        node_id: id,
+        node_name: 'pi5-master',
+        tools: [
+          {
+            name: 'claude',
+            package: '@anthropic-ai/claude-code',
+            current: '2.1.325',
+            versions: ['2.1.318', '2.1.325'],
+          },
+          { name: 'codex', package: '@openai/codex', current: '0.141.0', versions: ['0.141.0'] },
+        ],
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/packages(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as Record<string, unknown>;
+    await r.fulfill({
+      response: res,
+      json: {
+        ...body,
+        pins: { jq: 'a'.repeat(40) },
+        nodes: [
+          {
+            node_id: id,
+            node_name: 'pi5-master',
+            state: 'pending',
+            bootstrapped: true,
+            installed: [
+              { attr: 'ripgrep', version: '14.1.1', revision: null },
+              { attr: 'jq', version: '1.7.1', revision: null },
+            ],
+            missing: ['fd'],
+            error: 'build of fd failed: «збірка не вдалася»',
+          },
+        ],
+      },
+    });
+  });
+  await page.route(/\/api\/v1\/inbox(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const request = {
+      ...body.items[0],
+      id: '01M9VM875REQUEST000000000A',
+      project_id: shop.id,
+      type: 'approval',
+      gate: 'package_install',
+      status: 'open',
+      title: 'Install ffmpeg-headless for shop',
+      context:
+        '"Need ffprobe to read track durations in the import tests"\n\nShop · dev run · waiting 4 min · asks because it is not on the agent allowlist\n<!-- vibem:packages ffmpeg-headless -->',
+      options: [
+        { key: 'approve', label: 'Approve' },
+        { key: 'reject', label: 'Reject' },
+      ],
+    };
+    await r.fulfill({ response: res, json: { ...body, items: [request, ...body.items] } });
+  });
+  await page.route(/\/api\/v1\/packages\/search\?/, (r) =>
+    r.fulfill({
+      json: {
+        revision: 'b'.repeat(40),
+        items: [
+          {
+            attr: 'imagemagick',
+            version: '7.1.2-3',
+            description: 'Software suite to create, edit, compose or convert bitmap images',
+          },
+          { attr: 'graphicsmagick', version: '1.3.45', description: 'Swiss army knife of image processing' },
+        ],
+      },
+    }),
+  );
+
+  // Tools: the agent request on top, the catalog with versions per node (a failed Nix package reads red).
+  await page.goto(`${base()}/settings/tools`);
+  await settle(page);
+  await expect(page.getByRole('region', { name: 'Requests from agents' })).toContainText('ffmpeg-headless');
+  const catalog = page.getByRole('list', { name: 'Tool catalog' });
+  const claude = catalog.locator('li', { has: page.getByRole('button', { name: 'claude', exact: true }) });
+  await expect(claude.getByText('2.1.325').filter({ visible: true }).first()).toBeVisible();
+  await expect(catalog.getByText('failed on pi5-master').filter({ visible: true }).first()).toBeVisible();
+  await check(page, w, info, 'vm875-tools');
+
+  // A switch stages the every-node list into the Save bar.
+  const hadolint = catalog.getByRole('switch', { name: 'Preinstall hadolint' });
+  await hadolint.click();
+  await expect(catalog.getByText('unsaved').first()).toBeVisible();
+  await expect(page.getByText('1 unsaved change')).toBeVisible();
+  await check(page, w, info, 'vm875-tools-staged');
+  await page.getByRole('button', { name: 'Discard' }).click();
+
+  // The drawer: install, versions per node with Roll back, policy, pin.
+  await claude.getByRole('button', { name: 'claude', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Tool claude' });
+  await expect(drawer).toBeVisible();
+  await expect(page).toHaveURL(/[?&]tool=claude/);
+  await expect(drawer.getByRole('button', { name: 'Roll back to 2.1.318' })).toBeVisible();
+  await expect(drawer.getByRole('radiogroup', { name: 'Update policy of claude' })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: /Pin current \(2\.1\.325\)/ })).toBeVisible();
+  await check(page, w, info, 'vm875-drawer-tool');
+  await drawer.getByRole('button', { name: 'Close' }).first().click();
+  await expect(drawer).toHaveCount(0);
+
+  // By node: the version matrix with policy and pin.
+  await page.getByRole('radio', { name: 'By node' }).click();
+  await expect(page.getByRole('table', { name: 'Versions by node' })).toBeVisible();
+  await check(page, w, info, 'vm875-by-node');
+  await page.getByRole('radio', { name: 'List' }).click();
+
+  // Nothing in the catalog matches: search nixpkgs instead; results say what an add becomes.
+  await page.getByRole('textbox', { name: 'Filter the catalog' }).fill('bitmapzz');
+  await page.getByRole('button', { name: 'Search nixpkgs for “bitmapzz”' }).click();
+  const results = page.getByRole('list', { name: 'Search results' });
+  await expect(results.getByText('new custom entry').first()).toBeVisible();
+  await results.getByRole('button', { name: 'More places to add graphicsmagick' }).click();
+  await expect(page.getByRole('menuitem', { name: "Shop's list" })).toBeVisible();
+  await check(page, w, info, 'vm875-add-package');
+  await page.keyboard.press('Escape');
+
+  // Projects and Advanced (Nix).
+  await page.getByRole('button', { name: /^Projects/ }).click();
+  await expect(page.getByRole('list', { name: 'Project tool lists' })).toContainText('Shop');
+  await check(page, w, info, 'vm875-projects');
+  await page.getByRole('button', { name: 'Advanced (Nix)' }).click();
+  await expect(page).toHaveURL(/view=nix/);
+  await expect(page.getByRole('heading', { name: 'nixpkgs revision' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Nix per node' })).toContainText('збірка не вдалася');
+  await expect(page.getByRole('list', { name: 'Pinned packages' })).toContainText('jq');
+  await page.getByRole('button', { name: 'Collect garbage…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Collect garbage' })).toBeVisible();
+  await check(page, w, info, 'vm875-gc-dialog');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await check(page, w, info, 'vm875-advanced-nix');
+
+  // Old links: Settings › Packages → Advanced (Nix); a project's Packages → its Tools.
+  await page.goto(`${base()}/settings?section=packages`);
+  await expect(page).toHaveURL(/\/settings\/tools\?view=nix$/);
+  await page.goto(`${base()}/projects/shop/settings?section=packages`);
+  await expect(page).toHaveURL(/section=tools/);
+  await settle(page);
+  await expect(page.getByRole('heading', { name: "This project's tools" })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Requests from agents' })).toContainText('ffmpeg-headless');
+  await expect(page.getByRole('button', { name: /^Show the whole catalog \(\d+\)$/ })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Filter the catalog' }).fill('hadolint');
+  await page.getByRole('button', { name: 'Add hadolint' }).click();
+  await expect(page.getByRole('list', { name: 'Project tools' })).toContainText('hadolint');
+  await check(page, w, info, 'vm875-project-tools');
+  await page.getByRole('button', { name: 'Discard' }).click();
+
+  // The node's Tools tab.
+  await page.goto(`${base()}/nodes/${id}/tools`);
+  await settle(page);
+  await expect(page.getByRole('list', { name: 'Tools on this node' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Nix on this node' })).toBeVisible();
+  await check(page, w, info, 'vm875-node-tools');
+  expect(w.problems).toEqual([]);
 });
 
 test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools, Preview DNS, phone sections (VM-732)', async ({
@@ -206,7 +392,7 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
       // Every section in one picker, the count labelled.
       const picker = page.getByRole('combobox', { name: 'Settings section' });
       await expect(picker).toBeVisible();
-      await expect(picker.locator('option')).toHaveCount(19);
+      await expect(picker.locator('option')).toHaveCount(18);
       await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden();
     }
     await check(page, w, info, `vm732-general-${theme}`);
@@ -228,12 +414,12 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
     await expect(page.getByText(/address of the built-in registry is unknown/)).toHaveCount(1);
     await expect(page.getByText(/Needs a usable registry \(see Container registry above\)/)).toHaveCount(2);
     await check(page, w, info, `vm732-registry-${theme}`);
-    // Tools: title-case chips, category groups, the exclusions link.
+    // Tools: title-case chips with counts, category groups (VM-875: exclusions are per tool in its drawer).
     await page.goto(`${base()}/settings?section=tools`);
     await settle(page);
     const chips = page.getByRole('group', { name: 'Tool filters' });
-    for (const label of ['Tools', 'Nix', 'MCP', 'Image']) {
-      await expect(chips.getByRole('button', { name: label, exact: true })).toBeVisible();
+    for (const label of ['All', 'On every node', 'Custom']) {
+      await expect(chips.getByRole('button', { name: new RegExp(`^${label} \\d+$`) })).toBeVisible();
     }
     if (!phone) {
       // The chips stay on one row.
@@ -241,10 +427,6 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
       expect(new Set(tops.map(Math.round)).size).toBe(1);
     }
     await expect(page.getByTestId('tool-category').first()).toBeVisible();
-    await expect(page.getByRole('link', { name: /tools\.exclude \(General › Advanced\)/ })).toHaveAttribute(
-      'href',
-      '/settings?setting=tools.exclude',
-    );
     await check(page, w, info, `vm732-tools-${theme}`);
     // Preview DNS: no roadmap code.
     await page.goto(`${base()}/settings?section=preview`);
@@ -335,12 +517,11 @@ test('settings cosmetics: MCP, Skills, Packages, Diagnostics (VM-735)', async ({
       await check(page, w, info, `vm735-skills-empty-${theme}`);
     }
 
-    // Packages: the agent policy in words, linking to its setting; the revision once.
+    // Packages became Tools › Advanced (Nix) (VM-875): the old link redirects there.
     await page.goto(`${base()}/settings?section=packages`);
     await settle(page);
-    const policy = page.getByRole('link', { name: /catalog packages only|ask you first|any package/ });
-    await expect(policy).toHaveAttribute('href', '/settings?setting=packages.agent_policy');
-    await expect(page.getByText(/^nixpkgs [0-9a-f]{7,}/)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/settings\/tools\?view=nix$/);
+    await expect(page.getByRole('heading', { name: 'Agent allowlist' })).toBeVisible();
     await check(page, w, info, `vm735-packages-${theme}`);
 
     // Diagnostics: no raw ISO timestamps; an account with a vault credential reads as fine.
@@ -1879,7 +2060,7 @@ test('project tabs: the active tab is fully in view on every tab after the count
     if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
   }
   // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
-  for (const section of ['packages', 'notifications', 'diagnostics']) {
+  for (const section of ['tools', 'notifications', 'diagnostics']) {
     await page.goto(`${base()}/settings?section=${section}`);
     await settle(page);
     if (phone) {
@@ -4175,7 +4356,8 @@ test('node update packages (VM-489): the button, the steps dialog, the running j
     const ready = (n: Record<string, unknown>) => ({ ...freshNode(n), status: 'ready' });
     await r.fulfill({ response: res, json: body.items ? { ...body, items: body.items.map(ready) } : ready(body) });
   });
-  await page.goto(`${base()}/nodes/${id}`);
+  // The Packages card lives on the node's Tools tab (VM-875).
+  await page.goto(`${base()}/nodes/${id}/tools`);
   await settle(page);
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Packages', exact: true }) });
   await expect(card.getByText('in one go')).toBeVisible();
@@ -4381,10 +4563,7 @@ test('settings tools: the filter chips never run under the header buttons (VM-35
     await settle(page);
     const chips = page.getByRole('group', { name: 'Tool filters' }).getByRole('button');
     await expect(chips.last()).toBeVisible();
-    const buttons = [
-      page.getByRole('button', { name: 'Check for updates' }),
-      page.getByRole('button', { name: 'Custom (nix)' }),
-    ];
+    const buttons = [page.getByRole('button', { name: 'Check for updates' })];
     const boxes = await Promise.all(buttons.map((b) => b.boundingBox()));
     for (const chip of await chips.all()) {
       const c = (await chip.boundingBox())!;

@@ -468,6 +468,12 @@ Resume, Stop gracefully, Kill, Time limit (+30 min / −), Limits (CPU/RAM slide
 input ("Send a note to the running agent") — the note appears in the transcript as an owner event (accent border).
 
 ## Packages (SPEC §17.32, added 2026-11-26, drawn: `Packages`)
+**Superseded by the Tools section (VM-875, design `docs/design/proposals/VM-877/`):** Settings → Tools has the
+sub-tabs Tools (agent request cards, the catalog by category with one preinstall `Switch`, `NodeVersions` dots per
+node, List · By node `VersionMatrix`, the 400 px `ToolDrawer` at `&tool=<name>`, Add any package with an Add ▾ menu),
+Projects (every project's list) and Advanced (Nix) (migration banner, revision + Update…, channel, store and sync per
+node, pins, agent allowlist, recent Nix jobs; `?section=packages` lands here). Project → Settings → Tools replaces the
+project's Packages section; the node page has a Tools tab. The text below describes the former Packages pages.
 Drawn as global Settings → Packages: header carries the `RevisionChip` (channel · short commit · date) with
 **Update…**, a store `UsageMeter` and **Collect garbage**; "Pending approvals" as accent cards (`ApprovalCard`
 variant: package + version + size, reason, requesting project · run · task, Approve/Reject) above the search; search

@@ -10,7 +10,7 @@ import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY } from './GitSetti
 import { GLOBAL_CONFIG_KEY, GlobalSettings, SECRETS_KEY, SETTINGS_NAV, TOKENS_KEY } from './GlobalSettings.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { guideText, PREVIEW_SETTINGS_KEY, previewMode } from './PreviewDnsSettings.js';
-import { nodeToolsKey, sizeLabel, TOOL_CATALOG_KEY } from './ToolsSettings.js';
+import { nodeToolsKey, sizeLabel, TOOL_CATALOG_KEY } from '../tools/model.js';
 import { AUTH_SESSIONS_KEY, deviceOf, passwordStrength } from './SecuritySettings.js';
 import { buildTime, uptime, VERSION_KEY } from './AboutSettings.js';
 import { NODES_KEYS } from '../NodesPage.js';
@@ -351,7 +351,6 @@ describe('global settings (task 326)', () => {
       'Git',
       'Registry',
       'Tools',
-      'Packages',
       'MCP',
       'Automations',
       'Skills',
@@ -418,27 +417,46 @@ describe('global settings (task 326)', () => {
     }
   });
 
-  it('Tools: catalog with filters and preinstall switches, installed versions per node, policies (task 376)', () => {
+  it('Tools: catalog by category with preinstall switches, NodeVersions per node, sub-tabs (VM-875)', () => {
     const html = render('/settings?section=tools');
-    expect(html).toContain('preinstall: 1 tool ≈ 220 MB per node');
+    expect(html).toContain('aria-label="Tools views"');
+    expect(html).toContain('>Advanced (Nix)<');
+    expect(html).toContain('1 on every node');
     expect(html).toContain('aria-label="Tool catalog"');
     expect(html).toMatch(/aria-checked="true"[^>]*aria-label="Preinstall claude"/);
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Preinstall hyperfine"/);
-    expect(html).toContain('aria-label="Remove hyperfine"'); // custom entries only
-    expect(html).not.toContain('aria-label="Remove claude"');
-    // Task VM-90: cache env of package managers; run-image entries are built in, no preinstall switch.
+    expect(html).toContain('>custom</span>');
+    // Task VM-90: cache env of package managers; run-image entries have no preinstall switch.
     expect(html).toContain('cache: GRADLE_USER_HOME');
-    expect(html).toContain('built in');
+    expect(html).toContain('in the run image');
     expect(html).not.toContain('aria-label="Preinstall pnpm"');
     expect(html).toContain('★ Recommended');
     expect(html).toContain('Check for updates');
-    expect(html).toContain('aria-label="Installed tools"');
-    expect(html).toContain('2.1.332');
-    expect(html).toContain('x86-box');
-    expect(html).toContain('aria-label="Update policy of claude"');
+    // NodeVersions: claude 2.1.332 on pi5-master, installing on x86-box (it is on the every-node list).
+    expect(html).toContain('2.1.332 + installing');
+    expect(html).toContain('title="pi5-master: installed 2.1.332"');
+    expect(html).toContain('title="x86-box: installing"');
+    expect(html).toContain('aria-label="Search nixpkgs"');
     expect(sizeLabel(1300)).toBe('1.3 GB');
     expect(sizeLabel(420)).toBe('420 MB');
     expect(sizeLabel(0)).toBe('–');
+  });
+
+  it('Tools: the drawer of a tool (?tool=) with install, versions, policy and pin (VM-875)', () => {
+    const html = render('/settings?section=tools&tool=claude');
+    expect(html).toContain('aria-label="Tool claude"');
+    expect(html).toContain('tools.policy.claude');
+    expect(html).toContain('tools.pins.claude');
+    expect(html).toContain('aria-label="claude on nodes"');
+    expect(html).toContain('Changes join the page');
+  });
+
+  it('Packages redirects to Tools › Advanced (Nix) (VM-875)', () => {
+    const html = render('/settings?section=packages');
+    expect(html).toContain('Tools / Advanced (Nix)');
+    expect(html).toContain('nixpkgs revision');
+    expect(html).toContain('Store and sync per node');
+    expect(html).toContain('Agent allowlist');
   });
 
   it('Preview DNS: public wildcard by default, own domain, check, instructions (task 376)', () => {

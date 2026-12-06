@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { SECRETS_KEY } from './GlobalSettings.js';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
-import { packagesKey } from '../packages/model.js';
+import { packagesKey } from '../tools/packages-model.js';
+import { TOOL_CATALOG_KEY } from '../tools/model.js';
 import { projectConfigKey } from './ProjectSettings.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -41,6 +42,10 @@ const doc = {
     { path: 'mcp.dev', value: ['context7', 'linear'], source: 'project', overridden: [] },
     { path: 'mcp.test', value: ['playwright'], source: 'default', overridden: [] },
     { path: 'mcp.merge', value: [], source: 'default', overridden: [] },
+    { path: 'tools.project', value: ['nix:ffmpeg'], source: 'project', overridden: [{ source: 'default', value: [] }] },
+    { path: 'tools.preinstall', value: ['claude'], source: 'global', overridden: [] },
+    { path: 'tools.agent_policy', value: null, source: 'default', overridden: [] },
+    { path: 'packages.agent_policy', value: 'catalog', source: 'default', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 
@@ -100,8 +105,47 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
 }
 
 describe('project settings (task 70)', () => {
-  it('Packages: project list with per-node status and nodes (task 299)', () => {
-    const html = render('/projects/shop/settings?section=packages', (c) =>
+  it('Tools: the project list with per-node versions, the platform list, the catalog and the agent policy (VM-875)', () => {
+    const html = render('/projects/shop/settings?section=packages', (c) => {
+      c.setQueryData(TOOL_CATALOG_KEY, {
+        tools: [
+          {
+            name: 'claude',
+            category: 'agent',
+            description: 'Claude Code CLI',
+            source: 'tool',
+            package: '@anthropic-ai/claude-code',
+            size_mb: 220,
+            licence: 'proprietary',
+            recommended: true,
+            smoke: null,
+            login: true,
+            unavailable: [],
+            custom: false,
+            preinstall: true,
+            cache_env: [],
+          },
+          {
+            name: 'hadolint',
+            category: 'quality',
+            description: 'Lint Dockerfiles',
+            source: 'nix',
+            package: 'hadolint',
+            size_mb: 10,
+            licence: 'GPL',
+            recommended: false,
+            smoke: null,
+            login: false,
+            unavailable: [],
+            custom: false,
+            preinstall: false,
+            cache_env: [],
+          },
+        ],
+        preinstall: ['claude'],
+        exclude: {},
+      });
+      c.setQueryData(['nodes', 'list'], [{ id: 'N1', name: 'pi5', status: 'ready' }]);
       c.setQueryData(packagesKey(P), {
         scope: 'project',
         project_id: P,
@@ -121,15 +165,20 @@ describe('project settings (task 70)', () => {
             error: null,
           },
         ],
-      }),
-    );
+      });
+    });
+    // The former Packages section renders Tools.
+    expect(html).toContain('aria-label="Project tools"');
+    expect(html).toContain('nix:ffmpeg');
+    expect(html).toContain('not in catalog');
+    expect(html).toContain('title="pi5: installed 7.1"');
+    expect(html).toContain('From the platform (every node)');
+    expect(html).toContain('aria-label="Add hadolint"');
     expect(html).toContain('aria-label="Search nixpkgs"');
-    expect(html).toContain('aria-label="Installed packages"');
-    expect(html).toContain('>ffmpeg</span>');
-    expect(html).toContain('pi5 7.1');
-    expect(html).toContain('Nix installed');
-    expect(html).toContain('nixpkgs bbbbbbbbbb · nixos-25.11');
-    expect(html).not.toContain('Collect garbage'); // cluster-wide actions live on the shared page
+    expect(html).toContain('nixpkgs <b class="text-tx">nixos-25.11</b>');
+    expect(html).toContain('tools.agent_policy');
+    expect(html).toContain('>Allowlist</button>');
+    expect(html).not.toContain('Collect garbage'); // cluster-wide actions live under Advanced (Nix)
   });
 
   it('Secrets: only the secrets scoped to this project, set form without a project field (task 373)', () => {

@@ -39,8 +39,13 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
     keywords: 'password sessions devices sign out danger zone controllers approvals',
   },
   { key: 'git', label: 'Git', keywords: 'provider gitea remote ssh known hosts deploy keys' },
-  { key: 'tools', label: 'Tools', keywords: 'provider cli versions update preinstall claude codex catalog' },
-  { key: 'packages', label: 'Packages', keywords: 'nix nixpkgs system packages apt', project: 'packages' },
+  {
+    key: 'tools',
+    label: 'Tools',
+    keywords:
+      'provider cli versions update preinstall claude codex catalog packages nix nixpkgs system packages apt advanced store garbage pins allowlist',
+    project: 'tools',
+  },
   { key: 'mcp', label: 'MCP', keywords: 'mcp servers tools context per mode', project: 'mcp' },
   { key: 'automations', label: 'Automations', keywords: 'schedules cron recurring automations' },
   { key: 'skills', label: 'Skills', keywords: 'skills per mode', project: 'skills' },

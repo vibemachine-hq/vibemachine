@@ -1,0 +1,424 @@
+/**
+ * `ToolDrawer` (VM-875, design VM-877 artboards 03/04): one catalog entry — About, Install (every node / on demand +
+ * the node checklist of `tools.exclude`), Versions on nodes (Roll back for tools, Sync for Nix), Updates
+ * (`tools.policy`, tools and MCP servers only), Pin (`tools.pins` version / `packages.pins` nixpkgs commit), Used by
+ * (project lists) and Remove from catalog (custom entries). Config edits are staged in the page's Save bar; rollback,
+ * sync, Nix pins and removing a custom entry act at once.
+ */
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { PackagesOverview, ToolCatalog } from '@vibem/shared';
+import { Pin, RefreshCw, Trash2, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import type { ConfigEditing } from '../../ui/ConfigEditor.js';
+import type { ConfigRow } from '../../ui/config.js';
+import { Pill } from '../../ui/kit.js';
+import { Button, Dialog, INPUT, Segmented, Tag } from '../controls.js';
+import { stageValue } from '../settings/GeneralSettings.js';
+import { categoryLabel, CELL_LABEL, sizeLabel, TOOL_CATALOG_KEY, type CatalogTool, type NodeCell } from './model.js';
+import { shortRev } from './packages-model.js';
+import { cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './parts.js';
+import { useProjectLists } from './ProjectsOverview.js';
+import { DEFAULT_POLICY, POLICIES, toolsConfig } from './ToolsSection.js';
+
+const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
+
+function Section({ title, keyName, children }: { title: string; keyName?: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2 border-b border-bd px-4 py-3">
+      <header className="flex items-baseline justify-between gap-2">
+        <h3 className="vm-label">{title}</h3>
+        {keyName ? <span className="font-mono text-[11px] text-tx3">{keyName}</span> : null}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+export function ToolDrawer({
+  tool: t,
+  rows,
+  editing,
+  states,
+  packages,
+  onClose,
+}: {
+  tool: CatalogTool;
+  rows: readonly ConfigRow[];
+  editing: ConfigEditing;
+  states: NodeStates;
+  packages: PackagesOverview | undefined;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const refresh = useToolsRefresh();
+  const cfg = toolsConfig(rows, editing);
+  const wanted = cfg.preinstall.includes(t.name);
+  const cells = cellsOf(t, states, packages, cfg.exclude, wanted);
+  const lists = useProjectLists();
+  const [removing, setRemoving] = useState(false);
+  const [pinText, setPinText] = useState('');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !removing && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, removing]);
+  const nix = t.source === 'nix';
+  const updatable = t.source === 'tool' || t.source === 'mcp';
+  const nixPin = nix ? packages?.pins[t.package] : undefined;
+  const toolPin = cfg.pins[t.name];
+  const usedBy = lists.filter((l) =>
+    l.entries.some((e) => e.entry === t.name || (nix && e.entry === `nix:${t.package}`)),
+  );
+  const rollback = useMutation({
+    mutationFn: (c: NodeCell) => api.ops.rollbackNodeTool({ params: { id: c.node_id, name: t.name }, body: {} }),
+    onSuccess: refresh,
+  });
+  const sync = useMutation({
+    mutationFn: (node: string) => api.ops.syncPackages({ body: { node } }),
+    onSuccess: refresh,
+  });
+  const pinNix = useMutation({
+    mutationFn: (revision: string | null) => api.ops.pinPackage({ body: { attr: t.package, revision } }),
+    onSuccess: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: () => api.ops.removeCatalogEntry({ params: { name: t.name } }) as Promise<ToolCatalog>,
+    onSuccess: (c) => {
+      qc.setQueryData(TOOL_CATALOG_KEY, c);
+      refresh();
+      onClose();
+    },
+  });
+  const setInstall = (every: boolean) =>
+    stageValue(
+      rows,
+      editing,
+      'tools.preinstall',
+      every ? [...cfg.preinstall, t.name] : cfg.preinstall.filter((n) => n !== t.name),
+    );
+  const setNode = (node: string, on: boolean) => {
+    const cur = cfg.exclude[node] ?? [];
+    const next = { ...cfg.exclude, [node]: on ? cur.filter((n) => n !== t.name) : [...cur, t.name] };
+    if (!next[node]!.length) delete next[node];
+    stageValue(rows, editing, 'tools.exclude', next);
+  };
+  const error = rollback.error ?? sync.error ?? pinNix.error ?? remove.error;
+  const newest = cells
+    .flatMap((c) => (c.version ? [c.version] : []))
+    .sort(cmpVersion)
+    .at(-1);
+  return (
+    <aside
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Tool ${t.name}`}
+      className="fixed inset-y-0 right-0 z-40 flex w-[400px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+    >
+      <header className="flex shrink-0 items-start gap-2 border-b border-bd px-4 py-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <h2 className="truncate font-mono text-[15px] font-semibold" title={t.name}>
+              {t.name}
+            </h2>
+            {t.recommended ? <span className="text-ac">★</span> : null}
+            <Tag>{t.source}</Tag>
+            {t.custom ? <Pill tone="blue">custom</Pill> : null}
+            {t.login ? <Pill tone="tx3">login</Pill> : null}
+          </span>
+          <p className="text-[12px] text-tx2">{t.description}</p>
+        </div>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="flex size-8 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <Section title="About">
+          <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+            <dt className="text-tx3">Category</dt>
+            <dd>{categoryLabel(t.category)}</dd>
+            <dt className="text-tx3">Size</dt>
+            <dd className="font-mono">{t.size_mb > 0 ? `${sizeLabel(t.size_mb)} per node` : '–'}</dd>
+            <dt className="text-tx3">Licence</dt>
+            <dd>{t.licence || '–'}</dd>
+            <dt className="text-tx3">{nix ? 'nixpkgs attr' : 'Package'}</dt>
+            <dd className="font-mono [overflow-wrap:anywhere]">{t.package}</dd>
+            {t.smoke ? (
+              <>
+                <dt className="text-tx3">Check</dt>
+                <dd className="font-mono [overflow-wrap:anywhere]">{t.smoke}</dd>
+              </>
+            ) : null}
+          </dl>
+        </Section>
+        {t.source === 'image' ? (
+          <Section title="Install">
+            <p className="text-[12px] text-tx2">Part of the run image: nothing to install, every run has it.</p>
+          </Section>
+        ) : (
+          <Section title="Install" keyName="tools.preinstall">
+            <Segmented
+              label={`Install ${t.name}`}
+              value={wanted ? 'every' : 'demand'}
+              options={['every', 'demand'] as const}
+              labels={{ every: 'Every node', demand: 'On demand' }}
+              onChange={(v) => setInstall(v === 'every')}
+              fill
+            />
+            <p className="text-[12px] text-tx2">
+              {nix
+                ? 'Every node: in the every-node Nix profile of each node. On demand: only projects that list it, or runs whose request was approved, get it.'
+                : 'Every node: installed on each node now and kept current. On demand: installed on a node the first time a run there needs it.'}
+            </p>
+            {wanted && states.refs.length ? (
+              <>
+                <ul className="flex flex-col gap-1" aria-label="Nodes that install it">
+                  {states.refs.map((n) => {
+                    const on = !(cfg.exclude[n.name] ?? []).includes(t.name);
+                    return (
+                      <li key={n.id}>
+                        <label className="flex min-h-8 items-center gap-2 text-[12px] max-md:min-h-11">
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={(e) => setNode(n.name, e.target.checked)}
+                            className="size-4 accent-[var(--ac)]"
+                          />
+                          <span className="font-mono font-semibold">{n.name}</span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="text-[12px] text-tx3">
+                  Untick a node to skip it there (<span className="font-mono">tools.exclude.&lt;node&gt;</span>).
+                </p>
+              </>
+            ) : null}
+          </Section>
+        )}
+        <Section title="Versions on nodes">
+          {cells.length === 0 ? (
+            <p className="text-[12px] text-tx3">No node has joined yet.</p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-bd" aria-label={`${t.name} on nodes`}>
+              {cells.map((c) => {
+                const older = c.versions.filter((v) => v !== c.version);
+                return (
+                  <li key={c.node_id} className="flex min-w-0 flex-wrap items-center gap-2 py-1.5 text-[12px]">
+                    <NodeStatusDots cells={[c]} />
+                    <span className="min-w-0 flex-1 truncate font-mono font-semibold">{c.node}</span>
+                    <span className="font-mono text-tx2">{c.version ?? '—'}</span>
+                    <Pill
+                      tone={
+                        c.state === 'installed'
+                          ? 'green'
+                          : c.state === 'failed'
+                            ? 'red'
+                            : c.state === 'installing'
+                              ? 'blue'
+                              : 'tx3'
+                      }
+                    >
+                      {c.state === 'installed' ? 'ok' : CELL_LABEL[c.state]}
+                    </Pill>
+                    {t.source === 'tool' && older.length ? (
+                      <Button
+                        disabled={rollback.isPending}
+                        onClick={() => rollback.mutate(c)}
+                        title={`Older versions kept: ${older.join(', ')}`}
+                      >
+                        {`Roll back to ${older.at(-1)}`}
+                      </Button>
+                    ) : null}
+                    {nix && (c.state === 'failed' || c.state === 'installing') ? (
+                      <Button disabled={sync.isPending} onClick={() => sync.mutate(c.node_id)}>
+                        <RefreshCw size={13} aria-hidden="true" />
+                        {c.state === 'failed' ? 'Retry' : 'Sync'}
+                      </Button>
+                    ) : null}
+                    {c.error ? (
+                      <span className="basis-full text-[11px] [overflow-wrap:anywhere] text-red">{c.error}</span>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {newest ? <p className="text-[12px] text-tx3">{`Newest on a node: ${newest}`}</p> : null}
+        </Section>
+        {updatable ? (
+          <Section title="Updates" keyName={`tools.policy.${t.name}`}>
+            <Segmented
+              label={`Update policy of ${t.name}`}
+              value={cfg.policy[t.name] ?? DEFAULT_POLICY}
+              options={POLICIES}
+              labels={{ auto: 'Auto', notify: 'Notify', manual: 'Manual' }}
+              onChange={(v) => stageValue(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: v })}
+              fill
+            />
+            <p className="text-[12px] text-tx2">
+              Auto: a new version is smoke-tested on one node, then installed on all. Notify: it waits for you in the
+              Inbox. Manual: only when you update it.
+            </p>
+          </Section>
+        ) : nix ? (
+          <Section title="Updates">
+            <p className="text-[12px] text-tx2">
+              Moves with the nixpkgs revision (
+              <Link className="text-blue hover:underline" to="/settings/tools?view=nix">
+                Advanced (Nix)
+              </Link>
+              ), unless pinned below.
+            </p>
+          </Section>
+        ) : null}
+        {t.source === 'tool' ? (
+          <Section title="Pin" keyName={`tools.pins.${t.name}`}>
+            {toolPin ? (
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <span>
+                  Pinned at <b className="font-mono">{toolPin}</b>: new sessions use it.
+                </span>
+                <Button
+                  onClick={() => {
+                    const next = { ...cfg.pins };
+                    delete next[t.name];
+                    stageValue(rows, editing, 'tools.pins', next);
+                  }}
+                >
+                  Unpin
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    aria-label={`Pin ${t.name} to a version`}
+                    value={pinText}
+                    onChange={(e) => setPinText(e.target.value.trim())}
+                    placeholder={`e.g. ${newest ?? '2.1.325'}`}
+                    className={`${INPUT} font-mono md:w-36!`}
+                  />
+                  <Button
+                    disabled={!VERSION.test(pinText || newest || '')}
+                    onClick={() => {
+                      stageValue(rows, editing, 'tools.pins', { ...cfg.pins, [t.name]: pinText || newest });
+                      setPinText('');
+                    }}
+                  >
+                    <Pin size={13} aria-hidden="true" />
+                    {pinText ? 'Pin' : newest ? `Pin current (${newest})` : 'Pin'}
+                  </Button>
+                </div>
+                <p className="text-[12px] text-tx3">Not pinned: new sessions get the newest installed version.</p>
+              </>
+            )}
+          </Section>
+        ) : nix ? (
+          <Section title="Pin" keyName={`packages.pins.${t.package}`}>
+            {nixPin ? (
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <span>
+                  Pinned at nixpkgs <b className="font-mono">{shortRev(nixPin)}</b>: it stays when the revision moves.
+                </span>
+                <Button disabled={pinNix.isPending} onClick={() => pinNix.mutate(null)}>
+                  Unpin
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <Button
+                  disabled={!packages?.nixpkgs || pinNix.isPending}
+                  onClick={() => packages && pinNix.mutate(packages.nixpkgs)}
+                >
+                  <Pin size={13} aria-hidden="true" />
+                  Pin at current revision
+                </Button>
+                <span className="text-tx3">Not pinned: it follows the cluster's nixpkgs revision.</span>
+              </div>
+            )}
+          </Section>
+        ) : null}
+        <Section title="Used by">
+          <p className="text-[12px] text-tx2">
+            {wanted
+              ? "On every node, so every project's runs have it."
+              : usedBy.length
+                ? 'On demand; these project lists add it:'
+                : 'On demand; no project list adds it.'}
+          </p>
+          {usedBy.length ? (
+            <ul className="flex flex-col gap-1">
+              {usedBy.map((l) => (
+                <li key={l.project.id} className="flex min-w-0 items-center gap-2 text-[12px]">
+                  <span className="min-w-0 flex-1 truncate" title={l.project.name}>
+                    {l.project.name}
+                  </span>
+                  <Link
+                    className="shrink-0 text-blue hover:underline"
+                    to={`/projects/${encodeURIComponent(l.project.slug)}/settings?section=tools`}
+                  >
+                    Open →
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Section>
+        {t.custom ? (
+          <Section title="Remove">
+            <Button kind="danger" onClick={() => setRemoving(true)}>
+              <Trash2 size={13} aria-hidden="true" />
+              Remove from catalog…
+            </Button>
+          </Section>
+        ) : null}
+        {error ? <p className="px-4 py-2 text-[12px] text-red">{errorMessage(error)}</p> : null}
+      </div>
+      <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
+        Changes join the page's Save bar
+        <Button onClick={onClose}>Close</Button>
+      </footer>
+      {removing ? (
+        <Dialog
+          title={`Remove ${t.name} from the catalog?`}
+          onClose={() => setRemoving(false)}
+          actions={
+            <>
+              <Button onClick={() => setRemoving(false)}>Cancel</Button>
+              <Button kind="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+                {`Remove ${t.name}`}
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {`The custom entry ${t.name} (nixpkgs ${t.package}) leaves the catalog and the every-node list.`}
+            {usedBy.length ? ` ${usedBy.length} project list${usedBy.length === 1 ? ' names' : 's name'} it.` : ''}{' '}
+            Nodes drop it from their profiles at the next sync; running sessions keep their store paths.
+          </p>
+        </Dialog>
+      ) : null}
+    </aside>
+  );
+}
+
+/** Semver-ish compare for "newest" (numbers numerically, the rest as text). */
+function cmpVersion(a: string, b: string): number {
+  const pa = a.split(/[.-]/);
+  const pb = b.split(/[.-]/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? '';
+    const y = pb[i] ?? '';
+    const d = /^\d+$/.test(x) && /^\d+$/.test(y) ? Number(x) - Number(y) : x.localeCompare(y);
+    if (d) return d;
+  }
+  return 0;
+}
