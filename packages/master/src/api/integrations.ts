@@ -75,7 +75,7 @@ export function registerIntegrationRoutes(
     return { grant: principal.grant };
   };
   const unavailable = () => new HttpError(503, 'unavailable', 'integration ops need the database');
-  registerRoute(api, routes.listIntegrationOps, deps, ({ params, query, principal }) => {
+  registerRoute(api, routes.getIntegrationOps, deps, ({ params, query, principal }) => {
     if (!agents) throw unavailable();
     return { items: agents.ops.list(params.ref, callerOf(principal), query.project) };
   });

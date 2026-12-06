@@ -2,7 +2,12 @@
 import { PromptService } from '../prompts/service.js';
 import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
-import { Redactor, RUN_MODES } from '@vibem/shared';
+import { ExtensionRegistry, Redactor, RUN_MODES } from '@vibem/shared';
+import { FakeIntegrationAdapter } from '@vibem/shared/testing';
+import { IntegrationMcpProxy } from '../integrations/mcp-proxy.js';
+import { IntegrationOpsService } from '../integrations/ops.js';
+import { IntegrationService } from '../integrations/service.js';
+import { InlineSecrets, SecretVault } from '../secrets/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { TokenService } from '../auth/tokens.js';
@@ -384,6 +389,53 @@ describe('NodeRunDispatcher', () => {
     mdb.repos.projects.update(project.id, { config_overrides: { mcp: { dev: [] } } } as never);
     await dispatcher.start(mkRun());
     expect(sent[2]!.run.mcp_servers).toBeUndefined();
+  });
+
+  it('MCP for agents: integration servers of the mode travel in run.start, without the credential (VM-821)', async () => {
+    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 4), redactor });
+    const integrations = new IntegrationService({
+      repos: mdb.repos,
+      registry: new ExtensionRegistry().register('adapter', new FakeIntegrationAdapter('fakehub', ['git'])),
+      vault,
+      inline: new InlineSecrets(vault, events),
+      events,
+    });
+    const ops = new IntegrationOpsService({ integrations, repos: mdb.repos });
+    const proxy = new IntegrationMcpProxy({ integrations, ops, repos: mdb.repos });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (node, run) => (sent.push({ node, run }), Promise.resolve()),
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      redactor,
+      integrationMcp: proxy,
+    });
+    const credential = 'fake-dispatch-credential-9876';
+    integrations.create(
+      {
+        name: 'hub',
+        provider: 'fakehub',
+        url: 'https://hub.example.com',
+        auth: { method: 'token', secret: { value: credential } },
+        allowed_projects: [project.id],
+        mcp: { enabled: true, server: { transport: 'http', url: 'https://mcp.example.com/mcp' }, modes: ['dev'] },
+      },
+      'owner',
+    );
+    await d.start(mkRun());
+    const server = sent[0]!.run.mcp_servers?.find((s) => s.name === 'integration-hub');
+    expect(server).toMatchObject({ transport: 'http', headers: { Authorization: 'Bearer ${VIBEM_TOKEN}' } });
+    expect(server!.url).toMatch(/^\$\{VIBEM_API\}\/api\/v1\/integrations\/[0-9A-Z]{26}\/mcp$/);
+    expect(JSON.stringify(sent[0]!.run)).not.toContain(credential);
+    await d.start(mkRun({ mode: 'test' } as never));
+    expect(sent[1]!.run.mcp_servers?.map((s) => s.name) ?? []).not.toContain('integration-hub');
+    integrations.patch('hub', { mcp: { enabled: false } }, undefined, 'owner');
+    await d.start(mkRun());
+    expect(sent[2]!.run.mcp_servers?.map((s) => s.name) ?? []).not.toContain('integration-hub');
   });
 
   it("skills: the mode's effective skills travel in run.start (task 145)", async () => {

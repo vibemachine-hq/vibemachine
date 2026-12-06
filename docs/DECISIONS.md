@@ -3369,3 +3369,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   schema). Older nodes that still expect the key get none: their SSH repos fail visibly until they update, which is
   acceptable because SSH sessions already required the VM-961 node. Generic remotes with vault credentials keep the
   node path for now; the same move fits them later (`VIBEM_GIT_REMOTE_CREDS`).
+
+- **2026-12-06 — Agent access to integrations: own capabilities, role-named integrations, a JSON-only MCP proxy (task
+  VM-821, SPEC §17.44.6).** The spec named `integrations.read|write` for ops; those ids already govern the integration
+  records (`integrations.read` = controllers, `integrations.edit` = global controller), so ops got their own
+  capabilities: `integrations.ops_read` (every role: listing PRs or issues is what agents need, and the scope already
+  confines it to the project's own repos) and `integrations.ops_write` (controllers only until the owner opens it:
+  comments are visible outside). A run reaches an integration that is enabled, allowed for its project **and** named
+  by one of its roles; because the git code does not read `integrations.roles` yet (VM-819 pins them only for some
+  projects), the project's current git provider counts as named. Repo ops never take a provider path: the agent names
+  the project's repo, the master resolves its name at the provider and refuses repos hosted elsewhere. The audit event
+  `integration.called` is published for every call the service sees, refusals included, never with args or bodies; a
+  call refused earlier by the route guard (a run naming another project) is not an op call and is not audited there.
+  Runs are limited to 60 calls per minute in memory (ops and MCP tool calls together). The MCP proxy speaks Streamable
+  HTTP in its JSON form: each POST is forwarded, an SSE answer is read up to the response and returned as JSON, and the
+  optional GET stream is not offered (clients fall back). Tools count as writes unless the server annotates them
+  `readOnlyHint`; write tools need the toggle's `write_tools` and the caller's `ops_write`. The run's entry points at
+  `${VIBEM_API}/api/v1/integrations/<id>/mcp` with the session token as header: MCP urls take no references, so the
+  node replaces that one prefix with the master URL the run reaches (an older node skips the server with a reason).
+  The toggle is owner-only like the url (it decides where the credential is sent on behalf of runs).

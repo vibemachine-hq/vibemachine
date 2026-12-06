@@ -1247,7 +1247,7 @@ export const routes = defineRoutes({
     response: LiveSmokeReport.nullable(),
   },
 
-  listIntegrationOps: {
+  getIntegrationOps: {
     method: 'GET',
     path: '/integrations/:ref/ops',
     summary:

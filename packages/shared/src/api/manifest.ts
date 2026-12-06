@@ -89,7 +89,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getIntegrationProviders: { operationId: 'getIntegrationProviders', method: 'GET', path: '/integration-providers', body: false },
   runIntegrationSmoke: { operationId: 'runIntegrationSmoke', method: 'POST', path: '/integrations/smoke', body: true },
   getIntegrationSmoke: { operationId: 'getIntegrationSmoke', method: 'GET', path: '/integrations/smoke/last', body: false },
-  listIntegrationOps: { operationId: 'listIntegrationOps', method: 'GET', path: '/integrations/:ref/ops', body: false },
+  getIntegrationOps: { operationId: 'getIntegrationOps', method: 'GET', path: '/integrations/:ref/ops', body: false },
   callIntegrationOp: { operationId: 'callIntegrationOp', method: 'POST', path: '/integrations/:ref/ops/:op', body: true },
   integrationMcp: { operationId: 'integrationMcp', method: 'POST', path: '/integrations/:ref/mcp', body: true },
   getProjectIntegrations: { operationId: 'getProjectIntegrations', method: 'GET', path: '/projects/:id/integrations', body: false },

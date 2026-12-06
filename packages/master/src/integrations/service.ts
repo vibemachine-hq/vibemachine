@@ -26,6 +26,7 @@ import {
   type IntegrationHealth,
   type IntegrationHealthOutcome,
   type IntegrationKind,
+  IntegrationMcpServer,
   type IntegrationMcpInput,
   type IntegrationPatch,
   type RunMode,
@@ -95,7 +96,14 @@ export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'co
  * sidecar form comes later), except on a legacy row whose toggle maps a catalog entry (the built-in gitea server).
  */
 export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['mcp']): IntegrationRow['mcp'] {
-  const server = input.server === undefined ? (current.server ?? null) : input.server;
+  const given = input.server === undefined ? (current.server ?? null) : input.server;
+  const parsed = given ? IntegrationMcpServer.safeParse(given) : null;
+  if (parsed && !parsed.success) {
+    throw HttpError.badRequest(`mcp.server: ${parsed.error.issues.map((i) => i.message).join('; ')}`, {
+      field: 'mcp.server',
+    });
+  }
+  const server = parsed?.data ?? null;
   if (input.enabled && !server && typeof current.catalog !== 'string') {
     throw HttpError.badRequest('MCP for agents needs mcp.server (the remote MCP endpoint)', { field: 'mcp.server' });
   }
