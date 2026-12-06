@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { deprecationNotice, type Deprecation } from '@vibem/shared/light';
+import { closest, didYouMean } from './suggest.js';
 import type { CliIO } from './io.js';
 import type { Context } from './context.js';
 
@@ -173,7 +174,7 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
   } catch (err) {
     // `--help` wins over every other mistake on the line (an agent asks for help to learn the options).
     if (wantsHelp(rest)) return { command: cmd, values: { help: true }, args: {} };
-    throw new UsageError((err as Error).message.replace(/\. To specify a positional.*$/s, ''), cmd);
+    throw new UsageError(optionHint((err as Error).message.replace(/\. To specify a positional.*$/s, ''), cmd), cmd);
   }
   // Help needs no arguments: `vibem project new --help` shows the help instead of "missing <name>".
   if (parsed.values.help === true) return { command: cmd, values: parsed.values as Parsed['values'], args: {} };
@@ -229,6 +230,16 @@ function rejectRepeats(cmd: Command, tokens: readonly { kind: string; name?: str
     }
     seen.set(t.name, t.value ?? '');
   }
+}
+
+/** An unknown option's error names the closest options of the command (task VM-807). */
+function optionHint(message: string, cmd: Command): string {
+  const m = /^Unknown option '--?([^'=]+)'/.exec(message);
+  if (!m) return message;
+  const names = Object.entries(optionsOf(cmd))
+    .filter(([, o]) => !o.hidden)
+    .map(([n]) => n);
+  return `${message}${didYouMean(closest(m[1]!, names).map((n) => `--${n}`))}`;
 }
 
 /** `-h`/`--help` among the options (before a `--` terminator). */

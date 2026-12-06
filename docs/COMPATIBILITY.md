@@ -62,5 +62,9 @@ Not deprecations (kept on purpose, no removal planned):
 
 - `-p <slug>` on commands scoped by `--projects` (`secret set`, `account add|set`) means `--projects <slug>` (task 500).
 - `-p` on commands addressed by an id is accepted and ignored (task 465) or names the project of a name (task 473).
+- Guessed command words (task VM-807): `list` → `ls` in any group, `nodes`/`tasks`/`runs` → `node`/`task`/`run`,
+  `scheduler [status]` → `run scheduler`, `pause` → `pause-point`, `revert` → `history revert`, `run transcript` →
+  `run log`, `health` → `status`; `task ls --search` = `-q`, `--note` on task actions = `-m`. An alias never shadows
+  a real command.
 - Former names of renamed accounts, git providers, skills and MCP entries keep resolving for a while; the CLI prints a
   note to use the new name (tasks VM-46, VM-104). These are lookups, not interface aliases.

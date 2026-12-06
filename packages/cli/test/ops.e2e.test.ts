@@ -195,7 +195,10 @@ describe('vibem job', () => {
     expect(missing.code).toBe(1);
     expect(missing.err[0]).toMatch(/not_found/);
     expect((await vibem(['job', 'ls', '--limit', '0'])).code).toBe(2);
-    expect((await vibem(['job'])).code).toBe(2);
+    // A bare group lists its commands (task VM-807).
+    const group = await vibem(['job']);
+    expect(group.code).toBe(0);
+    expect(group.out[0]).toMatch(/^usage: vibem job <command>/);
   });
 });
 

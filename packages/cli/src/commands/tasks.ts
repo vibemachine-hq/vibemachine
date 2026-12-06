@@ -306,6 +306,8 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
   write: true,
   options: {
     message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' },
+    // What controllers guess for -m (task VM-807).
+    note: { type: 'string', value: '<note>', description: 'same as -m', hidden: true },
     ...(action === 'cancel'
       ? {
           'duplicate-of': {
@@ -326,7 +328,10 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
       : {}),
   },
   async run(ctx) {
-    const note = await textArg(ctx, ctx.str('message'));
+    if (ctx.str('note') !== undefined && ctx.str('message') !== undefined) {
+      throw new UsageError('-m and --note both given: use -m', ctx.command);
+    }
+    const note = await textArg(ctx, ctx.str('message') ?? ctx.str('note'));
     const duplicateOf = action === 'cancel' ? ctx.str('duplicate-of') : undefined;
     const noBrowser = action === 'verify' && ctx.flag('no-browser');
     if (noBrowser && !note?.trim()) throw new UsageError('--no-browser needs a reason: -m "<why>"', ctx.command);
@@ -408,7 +413,7 @@ async function bulkOps(ctx: Context): Promise<Record<string, unknown>[]> {
 }
 
 /** `10m`, `2h`, `1d`, `30s` before now, or an ISO time as is. */
-function timeArg(ctx: Context, name: string): string | undefined {
+export function timeArg(ctx: Context, name: string): string | undefined {
   const v = ctx.str(name);
   if (v === undefined) return undefined;
   const m = /^(\d+)([smhd])$/.exec(v);
@@ -484,9 +489,15 @@ export const taskCommands: Command[] = [
       label: { type: 'string', value: '<label>', description: 'only tasks with this label' },
       source: { type: 'string', value: '<source>', description: 'only this source (owner, agent, project:<id>, …)' },
       query: { type: 'string', short: 'q', value: '<text>', description: 'text search in key, title, description' },
+      // What controllers guess for -q (task VM-807).
+      search: { type: 'string', value: '<text>', description: 'same as -q', hidden: true },
     },
     async run(ctx) {
       const id = ctx.project();
+      if (ctx.str('search') !== undefined) {
+        if (ctx.str('query') !== undefined) throw new UsageError('-q and --search both given: use -q', ctx.command);
+        ctx.values.query = ctx.str('search');
+      }
       if (ctx.flag('open') && ctx.listValues('status').length > 0) {
         throw new UsageError('--open and --status both given: use one of them', ctx.command);
       }
@@ -835,6 +846,8 @@ export const taskCommands: Command[] = [
       passed: { type: 'boolean', description: 'the acceptance holds' },
       failed: { type: 'boolean', description: 'the acceptance does not hold (clears a previous check)' },
       message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' },
+      // What controllers guess for -m (task VM-807).
+      note: { type: 'string', value: '<note>', description: 'same as -m', hidden: true },
     },
     async run(ctx) {
       if (ctx.flag('passed') === ctx.flag('failed')) {
