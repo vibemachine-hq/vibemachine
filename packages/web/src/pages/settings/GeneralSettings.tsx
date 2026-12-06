@@ -228,8 +228,9 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           {order.length === 0 && accounts.length > 0
             ? "No order set: this is the accounts' priority order. Moving one saves it as the order. "
             : ''}
-          Runs take the first available account allowed for the project; on a limit the next one is used per the limit
-          policy.
+          {configValue(rows, editing, 'limits.account_strategy') === 'order'
+            ? 'Runs take the first available account allowed for the project; on a limit the next one is used per the limit policy.'
+            : 'Runs take the available account with the most headroom (Account choice); this order breaks ties and ranks accounts without limit reports.'}
         </p>
       </Card>
     </div>

@@ -622,6 +622,35 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('account choice: the run details explain the account, the Accounts page names the strategy (VM-968)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const live = runs.find((r) => r.status === 'running');
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
+  await page.goto(`${base()}/projects/shop/runs/${live!.id}?tab=details`);
+  await settle(page);
+  const row = page.getByText(/^claude-max by balanced: claude-max 0\.34/);
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeVisible();
+  await expect(page.getByText('Account choice', { exact: true })).toBeVisible();
+  // The long reason wraps inside the card instead of widening the page.
+  const viewport = page.viewportSize()!.width;
+  expect((await row.boundingBox())!.x + (await row.boundingBox())!.width).toBeLessThanOrEqual(viewport);
+  await check(page, w, info, 'vm968-run-account-choice');
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await expect(page.getByRole('link', { name: 'balanced by headroom · order breaks ties' })).toBeVisible();
+  await check(page, w, info, 'vm968-accounts-strategy');
+  // The note links to the setting (Settings › Limits).
+  await page.getByRole('link', { name: 'balanced by headroom · order breaks ties' }).click();
+  await settle(page);
+  await expect(page.locator('[data-setting="limits.account_strategy"]').first()).toBeVisible();
+  await check(page, w, info, 'vm968-setting');
+});
+
 test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer (VM-937)', async ({
   page,
 }, info) => {

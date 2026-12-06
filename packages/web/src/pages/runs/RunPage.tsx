@@ -790,7 +790,12 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
             {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
             {s?.account_reason ? (
               <Row label="Account choice">
-                <span className="break-words">{s.account_reason}</span>
+                {/* One candidate per line (VM-968): `<chosen> by <strategy>: <a> … · <b> …; run ≈ $x`. */}
+                {s.account_reason.split(' · ').map((part, i) => (
+                  <span key={i} className="block break-words">
+                    {part}
+                  </span>
+                ))}
               </Row>
             ) : null}
             {runGpusText(run) ? (
