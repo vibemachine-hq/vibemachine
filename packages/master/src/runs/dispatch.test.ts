@@ -123,7 +123,7 @@ describe('NodeRunDispatcher', () => {
     // What the run's role may do, ask for and may not do, from its stamp (VM-902).
     expect(msg.prompt).toContain('## Your permissions (Dev runs)');
     expect(msg.prompt).toContain(`vibem permissions show --run ${run.id}`);
-    expect(msg.prompt).toMatch(/- May: tasks \(read, create, edit, [^\n]*git \(clone, fetch, commit, push_own\)/);
+    expect(msg.prompt).toMatch(/- May: tasks \(read, create, note, edit, [^\n]*git \(clone, fetch, commit, push_own\)/);
     expect(msg.prompt).toMatch(/- May not: [^\n]*secrets \(read_value, write\); tokens \(manage\)/);
     expect(msg.prompt.indexOf('## Your permissions')).toBeLessThan(msg.prompt.indexOf('## Run context'));
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');

@@ -3477,6 +3477,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the route; SPEC §12.1). VM-225's handoff copy of research findings stays as it is. The run protocol line now says:
   notes on any task with `vibem task note`, edit only tasks you work on or filed, controller requests only for what a
   run may not do. The dev/test/merge harness token budgets in `harness.test.ts` grew by 25–30 tokens for that line.
+- **2026-12-06 — Run edits are scoped to related tasks; handoffs of others are appended to; runs revert their own last
+  write (task VM-886, VM-803 T-scope, owner's answer to Q2).** The scope is a rule of the task service, not a new route
+  check: `tasks.edit`, `tasks.depends_on` and `tasks.priority` stay `allow` in the catalog (the route lets a run in) and
+  the service narrows a run to related tasks (priority: tasks it filed); an explicit `allow` in a `permissions.<role>`
+  layer widens the role back to the project, a `deny` still closes the route. Refusals are 403 with
+  `details.hint = "vibem task note <KEY>"`. A handoff's author is not a new column: it is the actor of the newest task
+  history version that changed the handoff. A run appends a section headed `--- handoff by run:<id> (<mode> run, <time>)
+  ---` to a handoff anyone else wrote (also the owner's or a controller's — they keep their wording), and its later
+  writes replace only its own section, so a run that writes its handoff several times does not stack sections.
+  `POST /tasks/:id/revert` (`tasks.revert_own`, every role) restores the version before the caller's newest version
+  only when that version is still the task's newest; any later write by someone else makes it 409 `changed_since`
+  (undoing it would also drop their write — that stays a controller's history revert). A second revert undoes the
+  first.
 - **2026-12-06 — Duplicate tasks are caught on create by a lexical check, not by agents (task VM-1021).** Creates through
   the API (`POST /projects/:id/tasks`, bulk create ops; CLI and MCP use them) compare the new title/description with the
   project's open tasks (not `done`/`cancelled`): a normalised exact title (case, accents, punctuation, whitespace) always

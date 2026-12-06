@@ -192,6 +192,45 @@ export class HistoryService {
     });
   }
 
+  /**
+   * Undoes the caller's own last write on a task (task VM-886, `tasks.revert_own`, `vibem task revert`): restores the
+   * version before it as a new version. Refused (409) when the caller has no write on the task, when someone else
+   * wrote since (their versions are not the caller's to undo: the project controller reverts those), and when the
+   * caller's last write created the task. A second revert undoes the first.
+   */
+  revertOwn(ref: string, grant: Grant | null, who: TaskActor): HistoryEntry {
+    const { id } = this.resolve('task', ref, grant);
+    return this.atomic(() => {
+      const task = this.repos.tasks.get(id);
+      if (!task) throw new HttpError(409, 'conflict', 'the task was deleted; it cannot be reverted');
+      const versions = this.repos.history.list('task', id, 1000);
+      const me = who.actor.toUpperCase();
+      const index = versions.findIndex((v) => v.actor.toUpperCase() === me);
+      if (index < 0) {
+        throw new HttpError(409, 'conflict', `${task.key} has no write of ${who.actor} to revert`, { reason: 'none' });
+      }
+      if (index > 0) {
+        const newer = versions[0]!;
+        throw new HttpError(
+          409,
+          'conflict',
+          `${task.key} was changed by ${newer.actor} after your last write (version ${newer.version}); a run reverts ` +
+            `only its own last write — write a note (vibem task note ${task.key}) or ask the project controller`,
+          { reason: 'changed_since', version: newer.version, actor: newer.actor },
+        );
+      }
+      const own = versions[0]!;
+      const previous = own.op === 'create' ? undefined : this.repos.history.get('task', id, own.version - 1);
+      if (!previous || previous.op === 'delete') {
+        throw new HttpError(409, 'conflict', `your last write created ${task.key}; there is no earlier version`, {
+          reason: 'created',
+        });
+      }
+      this.apply('task', id, previous.data, who, `reverted to version ${previous.version} (own last write undone)`);
+      return this.repos.history.list('task', id, 1)[0] as HistoryEntry;
+    });
+  }
+
   private current(entity: HistoryEntity, id: string): { version: number } | undefined {
     switch (entity) {
       case 'task':

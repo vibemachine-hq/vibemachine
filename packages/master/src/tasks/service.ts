@@ -1359,6 +1359,70 @@ export class TaskService {
     }
   }
 
+  /** Whether a run filed the task (`created_by` = `run:<id>`). */
+  private filedBy(task: Task, runId: string): boolean {
+    return task.created_by.toUpperCase() === `RUN:${runId.toUpperCase()}`;
+  }
+
+  /**
+   * Tasks related to a run (task VM-886, SPEC §12.1 "related"): the tasks it holds or filed, plus their parent, their
+   * subtasks and the task they answer (`for_task_id`, the asking task).
+   */
+  isRelated(task: Task, runId: string): boolean {
+    const held = new Set(this.repos.runs.get(runId)?.task_ids ?? []);
+    const own = (t: Task | undefined) => !!t && (held.has(t.id) || this.filedBy(t, runId));
+    if (own(task)) return true;
+    // A subtask of one of its tasks.
+    if (task.parent_id && own(this.repos.tasks.get(task.parent_id))) return true;
+    // The parent or the asking task of one of its tasks.
+    return [...this.repos.tasks.children(task.id), ...this.repos.tasks.filedFor(task.id)].some(own);
+  }
+
+  /**
+   * Narrowed run edits (task VM-886, SPEC §12.1): title, description, acceptance, type and labels (`tasks.edit`) and
+   * `depends_on` (`tasks.depends_on`) only on related tasks, the priority (`tasks.priority`) only on tasks the run
+   * filed. Anything else gets 403 with a hint to `vibem task note`. A config layer's explicit allow of the capability
+   * (`permissions.<role>`, VM-898) widens it back to the whole project.
+   */
+  private checkRunScope(task: Task, patch: TaskPatch, who: Extract<TaskActor, { kind: 'run' }>): void {
+    const editFields = (['title', 'description', 'acceptance', 'type', 'labels'] as const).filter(
+      (k) => patch[k] !== undefined,
+    );
+    const hint = `write a note instead: vibem task note ${task.key} "<text>"`;
+    const refuse = (fields: string[], scope: string, capability: string): never => {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `a run can change ${fields.join(', ')} only on ${scope}; ${task.key} is not one — ${hint}`,
+        { fields, capability, hint: `vibem task note ${task.key}` },
+      );
+    };
+    const outside: string[] = [];
+    let related: boolean | undefined;
+    const isRelated = () => (related ??= this.isRelated(task, who.runId));
+    if (editFields.length && !this.granted(who, 'tasks.edit', task.project_id) && !isRelated()) {
+      outside.push(...editFields);
+    }
+    if (patch.depends_on !== undefined && !this.granted(who, 'tasks.depends_on', task.project_id) && !isRelated()) {
+      outside.push('depends_on');
+    }
+    if (outside.length) {
+      refuse(
+        outside,
+        'tasks it holds or filed, their parent, subtasks and asking task',
+        outside.includes('depends_on') && outside.length === 1 ? 'tasks.depends_on' : 'tasks.edit',
+      );
+    }
+    if (
+      patch.priority !== undefined &&
+      patch.priority !== task.priority &&
+      !this.filedBy(task, who.runId) &&
+      !this.granted(who, 'tasks.priority', task.project_id)
+    ) {
+      refuse(['priority'], 'tasks it filed', 'tasks.priority');
+    }
+  }
+
   private doUpdate(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
     // Fields with a capability (VM-898): an explicit deny refuses them to anyone governed, an explicit allow opens the
     // run-locked ones to a run.
@@ -1373,6 +1437,7 @@ export class TaskService {
       if (locked.length > 0) {
         throw new HttpError(403, 'forbidden', `a run cannot change ${locked.join(', ')}`, { fields: locked });
       }
+      this.checkRunScope(task, patch, who);
     }
     const statusSet = patch.status !== undefined && patch.status !== task.status;
     if (patch.status !== undefined && (patch.reason?.trim().length ?? 0) < STATUS_REASON_MIN) {
@@ -1962,9 +2027,64 @@ export class TaskService {
   }
 
   private doHandoff(task: Task, text: string, who: TaskActor): Task {
-    const updated = this.repos.tasks.update(task.id, { handoff: text }) ?? task;
-    this.publish('task.updated', updated, who, `${task.key}: handoff written`, { fields: ['handoff'] });
+    const next = who.kind === 'run' ? this.runHandoff(task, text, who) : { handoff: text, appended: false };
+    const updated = this.repos.tasks.update(task.id, { handoff: next.handoff }) ?? task;
+    this.publish(
+      'task.updated',
+      updated,
+      who,
+      `${task.key}: handoff ${next.appended ? 'section appended' : 'written'}`,
+      next.appended ? { fields: ['handoff'], appended: true } : { fields: ['handoff'] },
+    );
     return updated;
+  }
+
+  /**
+   * Who wrote a task's current handoff (task VM-886): the actor of the newest history version that changed it; null
+   * without a history repository or a recorded change.
+   */
+  handoffAuthor(task: Task): string | null {
+    const history = this.repos.history;
+    if (!history || !task.handoff) return null;
+    const versions = history.list('task', task.id, 1000);
+    for (let i = 0; i < versions.length; i++) {
+      const cur = versions[i]!;
+      const prev = versions[i + 1];
+      if (!prev || (cur.data.handoff ?? null) !== (prev.data.handoff ?? null)) return cur.actor;
+    }
+    return null;
+  }
+
+  /**
+   * A run's handoff write (task VM-886, SPEC §12.1 `tasks.handoff`): it replaces an empty handoff or one the same run
+   * wrote; a handoff written by anyone else keeps its text and gets a section signed with the run, its mode and the
+   * time appended. A run that already appended a section replaces only its own section on the next write.
+   */
+  private runHandoff(
+    task: Task,
+    text: string,
+    who: Extract<TaskActor, { kind: 'run' }>,
+  ): { handoff: string; appended: boolean } {
+    const current = task.handoff ?? '';
+    if (!current.trim()) return { handoff: text, appended: false };
+    const author = this.handoffAuthor(task);
+    const mine = author !== null && author.toUpperCase() === who.actor.toUpperCase();
+    const marker = `--- handoff by ${who.actor} (`;
+    const own = current.lastIndexOf(marker);
+    if (mine && own < 0) return { handoff: text, appended: false };
+    const base = (own >= 0 && mine ? current.slice(0, own) : current).trimEnd();
+    const section = `${marker}${who.mode} run, ${new Date(this.now()).toISOString()}) ---\n${text}`;
+    const handoff = base ? `${base}\n\n${section}` : section;
+    if (handoff.length > TEXT_MAX) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `${task.key}'s handoff was written by ${author ?? 'someone else'}; appending your section would exceed ` +
+          `${TEXT_MAX} characters — shorten it or write a note (vibem task note ${task.key})`,
+        { field: 'text' },
+      );
+    }
+    return { handoff, appended: true };
   }
 
   /**
