@@ -3438,3 +3438,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `${VIBEM_API}/api/v1/integrations/<id>/mcp` with the session token as header: MCP urls take no references, so the
   node replaces that one prefix with the master URL the run reaches (an older node skips the server with a reason).
   The toggle is owner-only like the url (it decides where the credential is sent on behalf of runs).
+- **2026-12-06 — The rights matrix of run types and controllers is the contract (task VM-878, VM-803 T-spec).** SPEC
+  §12.1 "Rights of run types and controllers" holds the VM-803 matrix (proposal §4.1): run type × capability for dev,
+  test (incl. parallel test), merge, research, design, chat and both controllers, today's value and the target, each
+  change with its reason and task (VM-879..888). It is the shipped default of `permissions.<role>` (VM-864): the
+  capability ids are the catalog's (`packages/shared/src/permissions-catalog.ts`; the proposal's singular `task.*`,
+  `node.*`, `search.project` became `tasks.*`, `nodes.*`, `activity.search`; `tasks.revert_own`, `notices.create`
+  and `followups.create` are new ids their tasks add). Since VM-864 landed first, "today" is what the catalog ships
+  now; VM-804/VM-806 (git) and VM-815 (project controllers read nodes) are already in. The research probe moved into
+  the gate as `packages/master/test/rights.e2e.test.ts`: tokens minted by `NodeRunDispatcher.sessionEnv`, one call
+  per row asserted for nine roles, and an owner-only block (secrets, tokens, inbox secret answers, danger switches,
+  `controllers.*`, `permissions.*`, gates, gate approvals, host exec, node runtime switches) that must stay refused for
+  all of them. Host exec is called on a connected node (a real `NodeAgent` on a test port): without one the global
+  controller, which the route admits, was stopped by "node not connected" (409) and the probe could not show that the
+  owner-only setting `runtime.allow_host_exec` refuses it. A task that changes a right changes the catalog default,
+  its test rows and the SPEC cell in one commit.
