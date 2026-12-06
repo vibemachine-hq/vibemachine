@@ -42,7 +42,14 @@ export type ConfigDocument = z.infer<typeof ConfigDocument>;
 export const ConfigGetQuery = z.object({ effective: QueryFlag.optional(), explain: QueryFlag.optional() });
 
 /** `PATCH …/config?force=1` (task VM-117): save run limits no online node fits (the answer carries a warning). */
-export const ConfigPatchQuery = z.object({ force: QueryFlag.optional() });
+export const ConfigPatchQuery = z.object({
+  force: QueryFlag.optional(),
+  /**
+   * The owner confirms that the patch grants dangerous permissions (task VM-900): without it such a patch answers 409
+   * `dangerous_grant` with the warning and the capabilities.
+   */
+  confirm_danger: QueryFlag.optional(),
+});
 
 /**
  * `PATCH /config`, `PATCH /projects/:id/config`: a JSON Merge Patch (RFC 7396) of the layer's overrides — objects

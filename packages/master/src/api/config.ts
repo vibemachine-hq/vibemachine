@@ -39,6 +39,7 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
   registerRoute(api, routes.patchConfig, deps, ({ body, query, principal, ifMatch }) =>
     config.patchGlobal(body, actorOf(principal), ifMatch, {}, globalWriter(principal), undefined, {
       force: query.force === true,
+      confirmDanger: query.confirm_danger === true,
     }),
   );
   registerRoute(api, routes.checkConfig, deps, () => ({ dangling: config.dangling() }));
@@ -58,6 +59,7 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
       undefined,
       {
         force: query.force === true,
+        confirmDanger: query.confirm_danger === true,
       },
     ),
   );

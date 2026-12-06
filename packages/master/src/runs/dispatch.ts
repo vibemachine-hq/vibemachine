@@ -67,6 +67,7 @@ import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
+import { PermissionService } from '../auth/permissions.js';
 import { READ_PROXY_PREFIX, readProxyName, type GitReadProxy } from '../git/read-proxy.js';
 import { claimedByOtherTests, supersededMerge, testRunScope, unmergedReview } from '../tasks/test-scope.js';
 
@@ -208,9 +209,17 @@ export class NodeRunDispatcher implements RunDispatcher {
     // prompt-builder blocks and options join with task 142.
     const promptHash = stampHash(payload.prompt.replaceAll(run.id, '{run}'));
     // The time limit as configured now is the run's (task VM-171): later config changes apply to the next runs.
+    // The run's permissions are fixed at its start (task VM-900): a later permissions change applies to the next runs.
+    const permissions =
+      this.opts.repos.runs.get(run.id)?.stamps.permissions ??
+      new PermissionService(this.opts.repos).snapshotFor(run.id, new Date(this.now()).toISOString());
     this.opts.repos.runs.update(run.id, {
       status: 'starting',
-      stamps: { prompt_hash: promptHash, max_run_minutes: payload.max_run_minutes },
+      stamps: {
+        prompt_hash: promptHash,
+        max_run_minutes: payload.max_run_minutes,
+        ...(permissions ? { permissions } : {}),
+      },
     });
     // What went into the prompt (task 46): sections with token estimates and the ids of included/dropped items.
     this.opts.events?.publish({

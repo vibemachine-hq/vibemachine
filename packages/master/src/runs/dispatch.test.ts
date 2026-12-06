@@ -1458,6 +1458,24 @@ describe('a lost run’s review tasks (VM-632)', () => {
   });
 });
 
+describe('permissions snapshot (task VM-900)', () => {
+  it('a run’s permissions are fixed at dispatch; a later change does not alter them; controllers get none', async () => {
+    mdb.repos.config.put({ permissions: { dev: { memory: { read: 'deny' } } } } as never);
+    const dev = mkRun();
+    await dispatcher.start(dev);
+    const stamp = mdb.repos.runs.get(dev.id)!.stamps.permissions!;
+    expect(stamp).toMatchObject({ role: 'dev', global: { memory: { read: 'deny' } }, project: null });
+    expect(stamp.at).toMatch(/^\d{4}-/);
+    mdb.repos.config.put({ permissions: { dev: { '*': 'allow' } } } as never);
+    // A re-dispatch keeps the first snapshot.
+    await dispatcher.start(mdb.repos.runs.get(dev.id)!);
+    expect(mdb.repos.runs.get(dev.id)!.stamps.permissions).toEqual(stamp);
+    const ctl = mkRun({ mode: 'controller' } as never);
+    await dispatcher.start(ctl, { message: 'Status?' });
+    expect(mdb.repos.runs.get(ctl.id)!.stamps.permissions).toBeUndefined();
+  });
+});
+
 describe('interactive sessions (task 360)', () => {
   const withRef = (extra: Partial<Run>, ref: string) => {
     const r = mkRun(extra);

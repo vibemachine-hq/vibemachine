@@ -6,7 +6,7 @@ import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
 import { EFFORTS, REGISTRY_KINDS } from './enums.js';
-import { PermissionRoleDoc } from '../permissions.js';
+import { PermissionRoleDoc, PermissionUntilDoc } from '../permissions.js';
 import { PERMISSION_ROLES } from '../permissions-catalog.js';
 
 export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums.js';
@@ -951,6 +951,16 @@ function build() {
         typeof PermissionRoleDoc
       >,
     ),
+    /**
+     * When keys of `permissions.<role>` in the same layer expire (task VM-900): `{"dev": {"nodes.host_exec":
+     * "2026-12-07T10:00:00Z"}}`; the key stops counting at that time and the sweep removes it. Strict owner-only key.
+     */
+    permissions_until: obj(
+      Object.fromEntries(PERMISSION_ROLES.map((r) => [r, PermissionUntilDoc])) as Record<
+        (typeof PERMISSION_ROLES)[number],
+        typeof PermissionUntilDoc
+      >,
+    ),
     parallel: obj({
       max_lanes: z.number().int().min(1).max(8),
       /**
@@ -1398,6 +1408,18 @@ export const DEFAULT_CONFIG: Config = {
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
   permissions: {
+    dev: {},
+    test: {},
+    parallel_test: {},
+    merge: {},
+    research: {},
+    design: {},
+    chat: {},
+    workshop_chat: {},
+    project_controller: {},
+    global_controller: {},
+  },
+  permissions_until: {
     dev: {},
     test: {},
     parallel_test: {},

@@ -1195,6 +1195,12 @@ export async function buildApp({
         } catch (err) {
           app.log.warn({ err }, 'danger switch auto-revert failed');
         }
+        try {
+          // Expired permission grants (task VM-900): removed and audited.
+          configService.revertExpiredPermissions();
+        } catch (err) {
+          app.log.warn({ err }, 'permission expiry failed');
+        }
       }, 30_000);
       dangerTimer.unref();
     });

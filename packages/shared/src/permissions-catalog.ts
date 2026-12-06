@@ -318,11 +318,66 @@ export interface PermissionEntry {
   key: string | null;
   /** The shipped default (for diffs). */
   default: PermissionValue;
+  /** When the deciding key expires (`permissions_until`, VM-900); absent = no expiry. */
+  until?: string;
 }
+
+/**
+ * `permissions_until` in a config layer (task VM-900): per role, when a key of that layer's `permissions.<role>`
+ * expires (`{"dev": {"nodes.host_exec": "2026-12-07T10:00:00Z", "*": "…"}}`). An expired key no longer counts; the
+ * master's sweep then removes it and the expiry, audited.
+ */
+export type PermissionsUntilDoc = Partial<Record<PermissionRole, Record<string, string>>>;
 
 export interface PermissionLayers {
   global?: PermissionsDoc | null | undefined;
   project?: PermissionsDoc | null | undefined;
+  /** Expiries per layer (VM-900). */
+  until?: { global?: PermissionsUntilDoc | null | undefined; project?: PermissionsUntilDoc | null | undefined };
+  /** Now in ms for expiries (default `Date.now()`). */
+  now?: number;
+}
+
+/** Whether `key` of a role document (`*`, `group.*`, `group.action`) exists in it. */
+export function roleDocHas(doc: PermissionRoleDoc | null | undefined, key: string): boolean {
+  if (!doc) return false;
+  if (key === '*') return typeof doc['*'] === 'string';
+  const [group, action] = key.split('.', 2) as [string, string | undefined];
+  const g = doc[group];
+  return !!action && typeof g === 'object' && g !== null && typeof g[action] === 'string';
+}
+
+/** The keys of `until` that have expired at `nowMs`. */
+export function expiredKeys(until: Record<string, string> | null | undefined, nowMs: number): string[] {
+  return Object.entries(until ?? {})
+    .filter(([, at]) => Number.isFinite(Date.parse(at)) && Date.parse(at) <= nowMs)
+    .map(([key]) => key);
+}
+
+/** A role document without its expired keys (VM-900); the same object when nothing expired. */
+export function activeRoleDoc(
+  doc: PermissionRoleDoc | null | undefined,
+  until: Record<string, string> | null | undefined,
+  nowMs: number,
+): PermissionRoleDoc | undefined {
+  if (!doc) return undefined;
+  const gone = expiredKeys(until, nowMs);
+  if (gone.length === 0) return doc;
+  const out: PermissionRoleDoc = {};
+  for (const [k, v] of Object.entries(doc)) out[k] = typeof v === 'object' ? { ...v } : v;
+  for (const key of gone) {
+    if (key === '*') {
+      delete out['*'];
+      continue;
+    }
+    const [group, action] = key.split('.', 2) as [string, string];
+    const g = out[group];
+    if (typeof g === 'object') {
+      delete g[action];
+      if (Object.keys(g).length === 0) delete out[group];
+    }
+  }
+  return out;
 }
 
 /** What one layer's document says about a capability: exact key, then group wildcard, then `*`. */
@@ -344,9 +399,22 @@ function inLayer(doc: PermissionRoleDoc | undefined, cap: Capability): { value: 
 export function resolvePermission(layers: PermissionLayers, role: PermissionRole, id: string): PermissionEntry {
   const cap = BY_ID.get(id);
   if (!cap) throw new Error(`unknown capability ${id}`);
+  const now = layers.now ?? Date.now();
   for (const source of ['project', 'global'] as const) {
-    const hit = inLayer(layers[source]?.[role], cap);
-    if (hit) return { role, capability: id, value: hit.value, source, key: hit.key, default: cap.defaults[role] };
+    const until = layers.until?.[source]?.[role];
+    const hit = inLayer(activeRoleDoc(layers[source]?.[role], until, now), cap);
+    if (hit) {
+      const at = until?.[hit.key];
+      return {
+        role,
+        capability: id,
+        value: hit.value,
+        source,
+        key: hit.key,
+        default: cap.defaults[role],
+        ...(at ? { until: at } : {}),
+      };
+    }
   }
   const d = cap.defaults[role];
   return { role, capability: id, value: d, source: 'default', key: null, default: d };
@@ -355,6 +423,30 @@ export function resolvePermission(layers: PermissionLayers, role: PermissionRole
 /** Every capability of a role (catalog order). */
 export function effectivePermissions(layers: PermissionLayers, role: PermissionRole): PermissionEntry[] {
   return CAPABILITIES.map((c) => resolvePermission(layers, role, c.id));
+}
+
+/** A capability a change newly allows to a role although it is dangerous (VM-900: warning, audit). */
+export interface DangerousGrant {
+  role: PermissionRole;
+  capability: string;
+  label: string;
+  /** The value before the change. */
+  from: PermissionValue;
+}
+
+/** Dangerous capabilities that are `allow` after a change and were not before, per role (catalog order). */
+export function dangerousGrants(before: PermissionLayers, after: PermissionLayers): DangerousGrant[] {
+  const out: DangerousGrant[] = [];
+  for (const role of PERMISSION_ROLES) {
+    for (const cap of CAPABILITIES) {
+      if (!cap.danger) continue;
+      const was = resolvePermission(before, role, cap.id).value;
+      if (was !== 'allow' && resolvePermission(after, role, cap.id).value === 'allow') {
+        out.push({ role, capability: cap.id, label: cap.label, from: was });
+      }
+    }
+  }
+  return out;
 }
 
 export const PERMISSION_PRESETS = ['default', 'full', 'read-only', 'no-git-push'] as const;
