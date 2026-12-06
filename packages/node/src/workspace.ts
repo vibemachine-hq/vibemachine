@@ -201,6 +201,12 @@ export interface PrepareInput {
    * the TLS read proxy under the certificate's name without an `/etc/hosts` entry.
    */
   readProxyResolve?: string;
+  /**
+   * The run may push its session branch through {@link readProxy} (task VM-806, the master checks every push): the
+   * session repos it may change (not reference, not read-only) get `<proxy>/<repo name>.git` as their push URL instead
+   * of the dead one. Repos in `push_allow` keep pushing to their remote.
+   */
+  pushProxy?: boolean;
 }
 
 /** Where session repos start instead of their merge branch heads (VM-255). */
@@ -533,6 +539,15 @@ export class WorkspaceManager {
       );
     }
 
+    // Pushes of the session branch through the master's proxy (VM-806); set on every prepare (a resume may move it).
+    if (input.pushProxy && input.readProxy && /^https?:\/\//.test(input.readProxy)) {
+      const base = input.readProxy.replace(/\/+$/, '');
+      for (const [i, repo] of repos.entries()) {
+        const p = prepared[i]!;
+        if (p.pushAllowed || p.readonly || p.role === 'reference' || p.missing) continue;
+        await this.run(['-C', p.dir, 'config', 'remote.origin.pushurl', `${base}/${repo.name}.git`]);
+      }
+    }
     const allowedRemotes = repos.filter((_, i) => prepared[i]!.pushAllowed).map((r) => r.remote);
     const deniedRemotes = repos
       .filter((_, i) => !prepared[i]!.pushAllowed)

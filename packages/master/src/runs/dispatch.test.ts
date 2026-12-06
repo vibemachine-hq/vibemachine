@@ -1025,7 +1025,7 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(env.VIBEM_GIT_ORIGIN).toBeUndefined();
     expect(JSON.parse(env.VIBEM_GIT_REMOTE_CREDS!)).toHaveLength(1);
     const grant = readProxy.access(env.VIBEM_GIT_TOKEN!);
-    expect(grant).toEqual({ runId: run.id, scope: 'project' });
+    expect(grant).toMatchObject({ runId: run.id, scope: 'project', push: { branch: expect.stringContaining(run.id) } });
     expect(env.VIBEM_GIT_READ_TOKEN).toBe(env.VIBEM_GIT_TOKEN);
     expect(redactor.redactString(env.VIBEM_GIT_TOKEN!)).not.toContain(env.VIBEM_GIT_TOKEN!);
     // The run ends: the token is dead.
@@ -1050,7 +1050,7 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(env2.VIBEM_GIT_PROXY).toBeUndefined();
     expect(env2.VIBEM_GIT_READ_PROXY).toBe('/git-proxy');
     expect(readProxy.access(env2.VIBEM_GIT_TOKEN!)).toBeUndefined();
-    expect(readProxy.access(env2.VIBEM_GIT_READ_TOKEN!)).toEqual({ runId: run2.id, scope: 'project' });
+    expect(readProxy.access(env2.VIBEM_GIT_READ_TOKEN!)).toMatchObject({ runId: run2.id, scope: 'project' });
     expect(env2.VIBEM_GIT_ORIGIN).toBeDefined();
   });
 
@@ -1077,7 +1077,13 @@ describe('NodeRunDispatcher git (task 269)', () => {
       await d.start(run);
       const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
       expect(env, mode).toMatchObject({ VIBEM_GIT_READ_PROXY: '/git-proxy', VIBEM_GIT_PROXY: '/git-proxy' });
-      expect(readProxy.access(env.VIBEM_GIT_READ_TOKEN!), mode).toEqual({ runId: run.id, scope: 'project' });
+      // The same token pushes the session branch, and only that one (VM-806).
+      expect(readProxy.access(env.VIBEM_GIT_READ_TOKEN!), mode).toEqual({
+        runId: run.id,
+        scope: 'project',
+        push: { branch: started.at(-1)!.branch },
+      });
+      expect(env.VIBEM_GIT_PUSH_BRANCH, mode).toBe(started.at(-1)!.branch);
       // No provider: the proxy token is also the session's git token (older nodes read it there), without an origin.
       expect(env.VIBEM_GIT_TOKEN, mode).toBe(env.VIBEM_GIT_READ_TOKEN);
       expect(env.VIBEM_GIT_ORIGIN, mode).toBeUndefined();
@@ -1113,12 +1119,12 @@ describe('NodeRunDispatcher git (task 269)', () => {
     } as never) as Run;
     await d.start(gc);
     const genv = d.sessionEnv({ id: gc.id, project_id: internal.id, node_id: nodeId });
-    expect(readProxy.access(genv.VIBEM_GIT_READ_TOKEN!)).toEqual({ runId: gc.id, scope: 'all' });
+    expect(readProxy.access(genv.VIBEM_GIT_READ_TOKEN!)).toMatchObject({ runId: gc.id, scope: 'all' });
     // A project's own controller stays within its project.
     const pc = mkRun({ mode: 'controller' } as never);
     await d.start(pc);
     const penv = d.sessionEnv({ id: pc.id, project_id: project.id, node_id: nodeId });
-    expect(readProxy.access(penv.VIBEM_GIT_READ_TOKEN!)).toEqual({ runId: pc.id, scope: 'project' });
+    expect(readProxy.access(penv.VIBEM_GIT_READ_TOKEN!)).toMatchObject({ runId: pc.id, scope: 'project' });
   });
 
   it('regular mode: the gitea MCP server is left out (not installed, not configured) and the run log says why (VM-238)', async () => {

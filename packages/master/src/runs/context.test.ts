@@ -110,17 +110,17 @@ describe('repos in the run context (task VM-153)', () => {
     { name: 'vendored', path: 'vendor/lib/', role: 'code', merge_to: 'develop', readonly: true },
   ];
 
-  it('says push URLs are dead by design and which repos the platform merges after the run', () => {
+  it('says only the run branch is pushed and which repos the platform merges after the run (VM-806)', () => {
     expect(reposBlock(repos)).toBe(
-      'Repos (their push URL is `vibem-push-denied://…` by design: never ask for push access, push_allow changes or ' +
+      "Repos (`git push` takes only this run's branch; never ask for other push access, push_allow changes or " +
         'hand-applied bundles — the platform merges your branch):\n' +
-        "- workspace `.` (workspace): commit on this run's branch; merged into main after the run\n" +
-        "- internal `internal/` (code): commit on this run's branch; merged into main after the run\n" +
+        "- workspace `.` (workspace): commit and push this run's branch; merged into main after the run\n" +
+        "- internal `internal/` (code): commit and push this run's branch; merged into main after the run\n" +
         '- design-kit `ref/design-kit/` (reference): not merged — changes here are lost; file a task or ask instead\n' +
         '- vendored `vendor/lib/` (code, read-only): not merged — changes here are lost; file a task or ask instead',
     );
     const ctx = assembleContext({ ...base, task: null, budgetTokens: 4000, repos });
-    expect(ctx.prompt).toContain("- internal `internal/` (code): commit on this run's branch; merged into main");
+    expect(ctx.prompt).toContain("- internal `internal/` (code): commit and push this run's branch; merged into main");
     expect(assembleContext({ ...base, task: null, budgetTokens: 4000 }).prompt).not.toContain('Repos (');
   });
 });

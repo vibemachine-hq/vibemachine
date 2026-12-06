@@ -350,6 +350,21 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Push on demand (task VM-154): the node pushed the run's branch now; per-repo results.
   .define(v1('run.pushed', loose({ repos: z.array(RunPushRepoResult) })))
+  // An agent pushed its run branch through the master's git proxy (task VM-806): checked, then sent upstream or refused.
+  .define(
+    v1(
+      'run.agent_push',
+      loose({
+        run_id: z.string(),
+        project: z.string(),
+        repo: z.string(),
+        updates: z.array(loose({ ref: z.string(), old: z.string(), new: z.string() })),
+        bytes: z.number(),
+        result: z.enum(['ok', 'refused', 'upstream_error']),
+        reason: z.string().optional(),
+      }),
+    ),
+  )
   // The owner's host root setup ran as root on the run's node (task VM-35): its version and how it ended.
   // The session's other repos were fetched before it started (task VM-772): heads before/after, new commits.
   .define(

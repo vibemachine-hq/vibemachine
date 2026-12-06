@@ -3052,3 +3052,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rewritten to the proxy. `vibem repo clone/fetch` build the proxy URL from `VIBEM_GIT_PROXY_URL` (set by the node) or
   `VIBEM_API` + `/git-proxy` (older nodes) and store an env-reading credential helper, never the token. Each proxied
   fetch is a master log line (run, project, repo, scope), not an event: fetches are frequent and carry no decision.
+
+- **2026-12-06 — Agents push their run branch through the master's proxy, checked in plain JS (task VM-806).** The
+  owner chose proxy-enforced pushes to the own branch (option 2 of 3) and confirmed one branch per run. The master
+  image has no git binary, so the proxy parses the receive-pack request itself: ref commands, then the pack (deltas
+  resolved within the pack; a thin delta on an object the upstream has is judged by its result size and its literal
+  inserts). Force is "the new commit does not reach the old one through the pushed commits": exact for every normal
+  push, and a push that only moves the branch to a commit the upstream already has (no pack) is refused as well — the
+  agent can merge instead. The old value itself is checked by the upstream's receive-pack (stale values fail there).
+  Secret checks use only the distinctive token shapes of the transcript redaction rules: the broad ones (URL
+  passwords, `*_TOKEN=` assignments, 40-hex next to `token`) match ordinary code and this repo's own tests, and a
+  refused push only delays sharing (post-run git still pushes the branch, with its own VM-675 size guard). The push is
+  buffered in memory up to `git.push_max_mb` (200 MiB default) to check it before anything reaches the upstream.
+  The token is the VM-804 proxy token (same lifetime, revoked at run end), not a second one: one secret in the
+  session, and the grant names the one branch it may push.

@@ -841,7 +841,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     // Every run type reads through the proxy (VM-804), whatever the provider issued (or failed to issue).
-    const proxy = this.readProxyEnv(run, this.gitEnv.get(run.id) ?? {});
+    const proxy = this.readProxyEnv(run, this.gitEnv.get(run.id) ?? {}, payload.branch);
     if (Object.keys(proxy).length) this.gitEnv.set(run.id, { ...this.gitEnv.get(run.id), ...proxy });
     this.dropGiteaMcp(run, payload);
     await this.dangerCredentials(run);
@@ -967,9 +967,11 @@ export class NodeRunDispatcher implements RunDispatcher {
    * `VIBEM_GIT_PROXY` as before (older nodes read them); there is no `VIBEM_GIT_ORIGIN` for it, so the node never uses
    * it for its own git.
    */
-  private readProxyEnv(run: Run, issued: Readonly<Record<string, string>>): Record<string, string> {
+  private readProxyEnv(run: Run, issued: Readonly<Record<string, string>>, branch?: string): Record<string, string> {
     if (!this.opts.readProxy) return {};
-    const read = this.opts.readProxy.issue(run.id, this.isGlobalController(run) ? 'all' : 'project');
+    // The same token pushes the session branch of the run's own repos (VM-806); the proxy checks every push.
+    const push = branch && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) ? { branch } : undefined;
+    const read = this.opts.readProxy.issue(run.id, this.isGlobalController(run) ? 'all' : 'project', push);
     this.addOwnSecret(run.id, read.token);
     // `VIBEM_GIT_PROXY` only next to a proxy `VIBEM_GIT_TOKEN`: an older node pairs the two, and would answer the proxy
     // with a provider token. Newer nodes read `VIBEM_GIT_READ_PROXY` + `VIBEM_GIT_READ_TOKEN`.
@@ -979,6 +981,8 @@ export class NodeRunDispatcher implements RunDispatcher {
         : { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token, VIBEM_GIT_PROXY: READ_PROXY_PREFIX }),
       VIBEM_GIT_READ_TOKEN: read.token,
       VIBEM_GIT_READ_PROXY: READ_PROXY_PREFIX,
+      // The node points the session repos' push URL at the proxy for this branch (VM-806).
+      ...(push ? { VIBEM_GIT_PUSH_BRANCH: push.branch } : {}),
     };
   }
 

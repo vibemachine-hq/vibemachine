@@ -842,6 +842,35 @@ export async function buildApp({
         return ['git.clone', 'git.fetch'].every((cap) => permissionService?.override(subject, cap)?.allowed !== false);
       },
       (access) => app.log.info({ git_read: access }, 'git read proxy fetch'),
+      // Agents push their own run branch through the proxy (VM-806), checked here before it goes upstream.
+      {
+        mayPush: (runId) => {
+          const subject = permissionService?.subjectOfActor(`run:${runId}`) ?? null;
+          return permissionService?.override(subject, 'git.push_own')?.allowed !== false;
+        },
+        limits: (runId) => {
+          const run = db.repos.runs.get(runId);
+          const project = run ? db.repos.projects.get(run.project_id) : undefined;
+          const { git } = resolveConfig({
+            global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+            project: (project?.config_overrides ?? {}) as ConfigOverrides,
+          }).config;
+          return { maxBlobBytes: git.push_max_blob_mb * 1048576, maxBytes: git.push_max_mb * 1048576 };
+        },
+        onPush: (push) => {
+          app.log.info({ git_push: push }, 'git proxy push');
+          bus?.publish({
+            type: 'run.agent_push',
+            actor: `run:${push.run_id}`,
+            ...(db.repos.runs.get(push.run_id)?.project_id
+              ? { project_id: db.repos.runs.get(push.run_id)!.project_id }
+              : {}),
+            run_id: push.run_id,
+            summary: `agent push ${push.result}: ${push.repo} ${push.updates.map((u) => u.ref.replace(/^refs\/heads\//, '')).join(', ')}${push.reason ? ` (${push.reason.slice(0, 200)})` : ''}`,
+            data: { ...push },
+          });
+        },
+      },
     );
   }
   const outbox =

@@ -682,6 +682,12 @@ describe('generic remotes with their own credential (task 332)', () => {
       git(code.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-am', 'change');
       await http.push('p', 'G1', repos[1]!, 'vibem/run-G1', generic);
       expect(git(join(remotes, 'code.git'), 'log', '-1', '--format=%s', 'vibem/run-G1')).toBe('change');
+      // The agent already pushed the branch itself (VM-806): post-run git pushes it again as a no-op, and its commits
+      // are still the session's (counted from the session base, not the remote), so the merge still happens.
+      await expect(http.push('p', 'G1', repos[1]!, 'vibem/run-G1', generic)).resolves.toBeUndefined();
+      expect((await http.commits('p', 'G1', repos[1]!, 'vibem/run-G1', code.base)).map((c) => c.message)).toEqual([
+        'change',
+      ]);
       expect(server!.seen.every((c) => c === 'bot:gen-332')).toBe(true);
       expect(server!.seen.length).toBeGreaterThan(0);
     } finally {
@@ -749,6 +755,20 @@ describe('fetch through the master read proxy (VM-237)', () => {
       ).toBe(1);
       expect((await runGit(code.dir, runEnv, 'push', 'origin', 'HEAD:refs/heads/x')).code).toBe(1);
       expect(provider!.seen.length).toBe(providerCalls);
+      // Without the push grant the push URL stays dead; with it (VM-806) the session branch goes to the proxy.
+      expect(git(code.dir, 'config', 'remote.origin.pushurl')).toMatch(/^vibem-push-denied:/);
+      const pushing = await http.prepare({
+        projectSlug: 'p',
+        sessionId: 'P2',
+        branch: 'vibem/run-P2',
+        repos,
+        remoteCredentials: { code: node },
+        readProxy: `${proxy!.url}/`,
+        pushProxy: true,
+      });
+      expect(git(pushing.repos.find((r) => r.name === 'code')!.dir, 'config', 'remote.origin.pushurl')).toBe(
+        `${proxy!.url}/code.git`,
+      );
     } finally {
       await provider?.close();
       await proxy?.close();

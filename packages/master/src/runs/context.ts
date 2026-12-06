@@ -242,8 +242,9 @@ export function relevantMemory(memory: readonly Memory[], task: Task | null): Me
 }
 
 /**
- * The run context's repo list (task VM-153): push URLs are dead by design (`vibem-push-denied://…`); the platform
- * merges the agent branch of every code repo after the run, never a reference or read-only one.
+ * The run context's repo list (tasks VM-153, VM-806): agents push only this run's branch (through the master's git
+ * proxy, which refuses everything else); the platform merges the agent branch of every code repo after the run, never
+ * a reference or read-only one (their push URL stays `vibem-push-denied://…`).
  */
 export function reposBlock(repos: NonNullable<ContextInput['repos']>): string {
   const lines = repos.map((r) => {
@@ -252,12 +253,12 @@ export function reposBlock(repos: NonNullable<ContextInput['repos']>): string {
     return (
       `- ${r.name} \`${where}\` (${r.role}${r.readonly ? ', read-only' : ''}): ` +
       (merged
-        ? `commit on this run's branch; merged into ${r.merge_to} after the run`
+        ? `commit and push this run's branch; merged into ${r.merge_to} after the run`
         : 'not merged — changes here are lost; file a task or ask instead')
     );
   });
   return (
-    'Repos (their push URL is `vibem-push-denied://…` by design: never ask for push access, push_allow changes or ' +
+    "Repos (`git push` takes only this run's branch; never ask for other push access, push_allow changes or " +
     'hand-applied bundles — the platform merges your branch):\n' +
     lines.join('\n')
   );

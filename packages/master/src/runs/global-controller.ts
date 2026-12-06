@@ -110,7 +110,7 @@ second; one root change per approval, saying what and why. Every command is audi
   limits, gated actions). Repo credentials and remotes stay with the owner.
 - Code of any project: \`vibem repo clone -p <slug> <repo> [dir]\` (read-only, every project's repos, all branches,
   also ones pushed after you started; no URLs or credentials to build), later \`vibem repo fetch --dir <dir>\`. Your
-  own workspace commits are merged when your session ends; you never push.
+  own workspace commits are merged when your session ends; \`git push\` takes only your own session branch.
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
   the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).

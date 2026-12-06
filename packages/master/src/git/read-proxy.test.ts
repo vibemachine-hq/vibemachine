@@ -3,7 +3,7 @@
 // (also ones pushed after the token was issued), every project's for the global controller; other projects' repos,
 // pushes and revoked tokens fail.
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -12,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listenOnTestPort } from '../../test/ports.js';
 import { BuiltinGitProvider } from './builtin.js';
 import { registerGitHttp } from './http.js';
-import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy, type ReadProxyAccess } from './read-proxy.js';
+import {
+  GitReadProxy,
+  projectReadProxyUpstream,
+  registerGitReadProxy,
+  type ProxyPushAudit,
+  type ReadProxyAccess,
+} from './read-proxy.js';
 
 const run = promisify(execFile);
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };
@@ -58,11 +64,15 @@ async function listenFresh(build: (port: number) => FastifyInstance): Promise<{ 
 const deniedRuns = new Set<string>();
 /** Fetches the proxy audited (VM-804). */
 let audited: ReadProxyAccess[] = [];
+/** Pushes audited, runs denied git.push_own, push limits (VM-806). */
+let pushes: ProxyPushAudit[] = [];
+const noPushRuns = new Set<string>();
+const pushLimits = { blob: 1 << 20, total: 8 << 20 };
 let seeder: BuiltinGitProvider;
 let upUrl: string;
 
 /** Two projects on one upstream: `shop` (the runs' own) and `other`; `ext` is a generic remote with a vault credential. */
-type Row = { name: string; remote: string; credential: string | null; provider_access: boolean };
+type Row = { name: string; remote: string; credential: string | null; provider_access: boolean; readonly?: boolean };
 const projects = [
   { id: 'p-shop', slug: 'shop' },
   { id: 'p-other', slug: 'other' },
@@ -100,6 +110,9 @@ beforeEach(async () => {
   runProject['01RUN0000000000000000000009'] = 'p-shop';
   runProject[GLOBAL_RUN] = 'p-shop';
   audited = [];
+  pushes = [];
+  pushLimits.blob = 1 << 20;
+  pushLimits.total = 8 << 20;
   proxy = new GitReadProxy();
   const fr = await listenFresh(() => {
     const app = Fastify();
@@ -121,6 +134,11 @@ beforeEach(async () => {
       ),
       (runId) => !deniedRuns.has(runId),
       (a) => audited.push(a),
+      {
+        mayPush: (runId) => !noPushRuns.has(runId),
+        limits: () => ({ maxBlobBytes: pushLimits.blob, maxBytes: pushLimits.total }),
+        onPush: (a) => pushes.push(a),
+      },
     );
     return app;
   });
@@ -267,5 +285,117 @@ describe('git read proxy (task VM-236)', () => {
     const other = join(tmp, 'other');
     await git(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x');
     expect((await git(other, 'push', '-q', 'origin', 'HEAD:refs/heads/x')).code).not.toBe(0);
+  });
+
+  describe('agent pushes of the own run branch (VM-806)', () => {
+    const BRANCH = `vibem/run-${OWN_RUN}`;
+    const id = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+    async function session() {
+      const t = proxy.issue(OWN_RUN, 'project', { branch: BRANCH });
+      const url = `http://${t.username}:${t.token}@${base}/workspace.git`;
+      const dir = join(tmp, `s-${Math.random().toString(36).slice(2)}`);
+      expect((await git(tmp, 'clone', '-q', url, dir)).code).toBe(0);
+      await git(dir, 'checkout', '-q', '-b', BRANCH);
+      const commit = async (file: string, content: string | Buffer, msg = file) => {
+        await writeFile(join(dir, file), content);
+        await git(dir, 'add', file);
+        return git(dir, ...id, 'commit', '-q', '-m', msg);
+      };
+      return { t, url, dir, commit };
+    }
+    const upstreamLog = async (ref: string) => {
+      const bare = seeder.repoDir('shop-code');
+      return git(bare, 'log', '-1', '--format=%s', ref);
+    };
+
+    it('pushes the own branch (create, then fast-forward); another run sees it at once; audited', async () => {
+      const { dir, commit } = await session();
+      await commit('a.txt', 'a\n', 'first push');
+      const first = await git(dir, 'push', '-q', 'origin', 'HEAD');
+      expect(first, first.out).toMatchObject({ code: 0 });
+      expect((await upstreamLog(BRANCH)).out).toBe('first push');
+      await commit('b.txt', 'b\n', 'second push');
+      expect((await git(dir, 'push', '-q', 'origin', 'HEAD')).code).toBe(0);
+      expect((await upstreamLog(BRANCH)).out).toBe('second push');
+      // Another session of the project fetches it right away.
+      const other = proxy.issue('01RUN0000000000000000000002');
+      const seen = join(tmp, 'seen');
+      expect((await git(tmp, 'clone', '-q', `http://x:${other.token}@${base}/workspace.git`, seen)).code).toBe(0);
+      expect((await git(seen, 'log', '-1', '--format=%s', `origin/${BRANCH}`)).out).toBe('second push');
+      expect(pushes.map((p) => [p.repo, p.result, p.updates[0]!.ref])).toEqual([
+        ['workspace', 'ok', `refs/heads/${BRANCH}`],
+        ['workspace', 'ok', `refs/heads/${BRANCH}`],
+      ]);
+      expect(pushes[0]!.updates[0]!.old).toBe('0'.repeat(40));
+    });
+
+    it('refuses main, other branches, tags, force pushes and deletions with a clear message', async () => {
+      const { dir, commit } = await session();
+      await commit('a.txt', 'a\n');
+      const main = await git(dir, 'push', 'origin', 'HEAD:main');
+      expect(main.code).not.toBe(0);
+      expect(main.out).toMatch(/main changes only through the platform merge/);
+      const other = await git(dir, 'push', 'origin', 'HEAD:refs/heads/vibem/run-SOMEONEELSE');
+      expect(other.code).not.toBe(0);
+      expect(other.out).toMatch(/only refs\/heads\/vibem\/run-.* can be pushed/);
+      await git(dir, 'tag', 'v1');
+      const tag = await git(dir, 'push', 'origin', 'v1');
+      expect(tag.code).not.toBe(0);
+      expect(tag.out).toMatch(/tags are not pushed by runs/);
+      expect((await upstreamLog('main')).out).toBe('seed');
+      // Force: push, rewrite, force-push.
+      expect((await git(dir, 'push', '-q', 'origin', 'HEAD')).code).toBe(0);
+      await git(dir, ...id, 'commit', '-q', '--amend', '-m', 'rewritten');
+      const force = await git(dir, 'push', '--force', 'origin', 'HEAD');
+      expect(force.code).not.toBe(0);
+      expect(force.out).toMatch(/non-fast-forward: force pushes are not allowed/);
+      const del = await git(dir, 'push', 'origin', `:${BRANCH}`);
+      expect(del.code).not.toBe(0);
+      expect(del.out).toMatch(/deleting your run branch is not allowed/);
+      expect((await upstreamLog(BRANCH)).out).toBe('a.txt');
+      expect(pushes.filter((p) => p.result === 'refused')).toHaveLength(5);
+    });
+
+    it('refuses a blob over the limit and a secret, naming the file and the rule', async () => {
+      pushLimits.blob = 4096;
+      const { dir, commit } = await session();
+      await git(dir, 'checkout', '-q', '-b', 'tmp');
+      await git(dir, 'checkout', '-q', BRANCH);
+      await commit('core.1234', Buffer.alloc(10_000, 7), 'core dump');
+      const big = await git(dir, 'push', 'origin', 'HEAD');
+      expect(big.code).not.toBe(0);
+      expect(big.out).toMatch(/core\.1234: .* over the blob limit .*git\.push_max_blob_mb/);
+      await git(dir, 'reset', '-q', '--hard', 'HEAD~1');
+      await mkdir(join(dir, 'conf'), { recursive: true });
+      await commit('conf/app.env', `GH=ghp_${'a1B2'.repeat(9)}\n`, 'token');
+      const secret = await git(dir, 'push', 'origin', 'HEAD');
+      expect(secret.code).not.toBe(0);
+      expect(secret.out).toMatch(/conf\/app\.env: looks like a secret \(rule github-token\)/);
+      expect((await upstreamLog(BRANCH)).code).not.toBe(0); // nothing reached the upstream
+    });
+
+    it('a read-only token, a run denied git.push_own, a read-only repo and another project get no push', async () => {
+      const ro = proxy.issue('01RUN0000000000000000000002');
+      const { dir, commit } = await session();
+      await commit('a.txt', 'a\n');
+      const roPush = await git(dir, 'push', `http://x:${ro.token}@${base}/workspace.git`, `HEAD:${BRANCH}`);
+      expect(roPush.code).not.toBe(0);
+      expect(roPush.out).toMatch(/403/);
+      noPushRuns.add(OWN_RUN);
+      try {
+        expect((await git(dir, 'push', 'origin', 'HEAD')).code).not.toBe(0);
+      } finally {
+        noPushRuns.delete(OWN_RUN);
+      }
+      const g = proxy.issue(GLOBAL_RUN, 'all', { branch: BRANCH });
+      const foreign = await git(dir, 'push', `http://x:${g.token}@${base}/other/workspace.git`, `HEAD:${BRANCH}`);
+      expect(foreign.code).not.toBe(0);
+      expect(foreign.out).toMatch(/404|not found/i);
+      repoRows['p-shop']![0]!.readonly = true;
+      const t = proxy.issue(OWN_RUN, 'project', { branch: BRANCH });
+      const readonly = await git(dir, 'push', `http://x:${t.token}@${base}/workspace.git`, `HEAD:${BRANCH}`);
+      expect(readonly.code).not.toBe(0);
+      expect(pushes).toEqual([]);
+    });
   });
 });

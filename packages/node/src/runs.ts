@@ -2200,6 +2200,8 @@ export class RunExecutor {
         repos: run.repos,
         asRoot: run.as_root,
         ...(readProxy ? { readProxy } : {}),
+        // The master lets the run push its own branch through the proxy (VM-806).
+        ...(readProxy && secrets.VIBEM_GIT_PUSH_BRANCH === run.branch ? { pushProxy: true } : {}),
         ...(readProxy && proxyBase?.tls ? { readProxyCaFile: RUN_MASTER_CA_PATH } : {}),
         ...(readProxy && proxyBase?.tls?.resolve ? { readProxyResolve: proxyBase.tls.resolve } : {}),
         ...(credentials ? { credentials } : {}),

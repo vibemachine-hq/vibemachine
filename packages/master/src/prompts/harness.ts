@@ -60,7 +60,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   check \`vibem repo show <name>\`: default branch and merge-to are the real branch. Repos added later are not in
   your workspace: \`vibem repo clone <name>\` (read-only). \`git fetch\` sees branches runs pushed after you started:
   read a run's work there (\`origin/vibem/run-<id>\`), not from artifacts.
-- **No pushes** from your session: code and doc changes go through tasks.
+- **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
 - **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
 - **Language.** Answer the owner in their language; everything written into the project is English.
@@ -71,8 +71,8 @@ const CHAT = `# Chat with the owner
 
 You work with the owner in a chat inside VibeMachine, in this project's repos, on the chat's own branch
 (\`vibem/chat-<id>\`). There is no task loop: do what the owner asks in this conversation, nothing else.
-- **Commit** finished steps to the current branch with clear conventional messages; when the chat ends VibeMachine
-  merges the branch like a run's. Leftovers are committed as WIP when the chat goes idle: keep the tree tidy.
+- **Commit** finished steps to the current branch with clear conventional messages and \`git push\` it to share them
+  (only this branch); when the chat ends VibeMachine merges the branch like a run's. Leftovers are committed as WIP when the chat goes idle: keep the tree tidy.
 - **Git reads**: \`git fetch\`/\`git pull\` see every branch, also ones runs pushed after the chat started; another
   repo of this project: \`vibem repo clone <repo> [dir]\` (read-only), later \`vibem repo fetch --dir <dir>\`.
 - **Tasks, memory, inbox** through \`vibem\`: \`vibem task ls\`, \`vibem task show <KEY>\`, \`vibem memory search <words>\`.
@@ -120,6 +120,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '4c14b08abcdeb8c8580f9438e20e77dc8b29ad6ac659d2ed34a54835b2b8286d', // task VM-523 (file design tasks with --type design --for)
     '057006646fd6e83b41554b02d22ac2ec1bfb0e9bc1d2aa5e174afb03b3e44591', // task VM-876 (vibem tool add instead of pkg install)
     '54c61bc6302c01673cd4ec3d1132184c347c048018dc751ac49e91ea42417907', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
+    '9145a0007009292a73c6be6b7ac4e18cfce4f3d8dade07f983ecccb69924e001', // task VM-806 (agents git push their own run branch)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -138,6 +139,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '02e8dfb1444c81003096515b0007bb5984a102880109485326d851a042784791', // task VM-511 (test runs loop vibem next until the queue is empty)
     '8dfe3f14b8eed05a139fa0e3bb73bb7efa1bd457ae92a0f3897ad762c4dddf54', // task VM-876 (vibem tool add instead of pkg install)
     '96959d94f840042404a658332394f82baa47dbf59f9f0b0a7b3d65c778fc10fb', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
+    '892479f6e26e05b2b92ef9001f2cecbe1e71c02e263a32794d00fc210fd102db', // task VM-806 (agents git push their own run branch)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -154,12 +156,14 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '100f182a5867f99cafb1f9f75114192e78be07e33c9dd29c79091b72d94f4367', // task VM-787 (merge tasks filed during the run wait for the next merge run)
     '6187c372c534b1f924bedaa2a7c969619bed127b0e8b8baa085a91ca82a3b431', // task VM-876 (vibem tool add instead of pkg install)
     'cc25647df6431103b1aa738fb628aa12177a70dbeac3dde729c670eb6e5b61c0', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
+    '3a67139784b903d28231b2f396abc69d73ced8124f1bdc530c29b3bab9a20889', // task VM-806 (agents git push their own run branch)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
     'c6304b3da5cf8c80edd61ab44c70eee77b6a145adc4819aed6946abdf47c0d75', // task VM-445 (raise the task limit once, then file)
     '66c4bb1d16364b8daf1da85290effb5fc1bad039f856aa1b1205a0fdebba39d7', // task VM-876 (vibem tool add instead of pkg install)
     'f58228ae88534a5e291239c2d760616017fce45abab010d6b0288d91d203a9da', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
+    '44d5cbe2ea2dc228384d46bfc6a44e447544737df3ac55e0ba584123d3559221', // task VM-806 (agents git push their own run branch)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -168,6 +172,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'e6d4b41ae63abd11dcaa5f1a5616d70d9719c6ddf6b322a187258546a451b710', // task VM-504 (design variants write to their variant folder)
     '3d796bf03d02e607b4423e24a763e199ace36ab940705bd2833bb3b8eab213a2', // task VM-876 (vibem tool add instead of pkg install)
     '7d2b8fdbdb1ecaa4cf801e97d77d63a8f3106ce6f010f2abcd5725b56219047e', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
+    'e0078fb7d75616ccbcb26ef71a6681aff20cec11535a60310953cfe812b20788', // task VM-806 (agents git push their own run branch)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
@@ -181,10 +186,12 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd5e6c3fb6d95916029cac6fac3a4cc14104ec054f59cc1fc727130fa3d0bb34f', // task VM-812 (the CLI is primary: no 'or the vibem MCP tools')
     'efbff9216dc99f8dce16716868e647a1fc81cbab845a5b7c9b56e97023a1d1d2', // task VM-814 (CLI primary, MCP for long bodies, command names, no curl/parsing/sleep)
     '0fc71b83161d98bf5042bb16bde3da6b6eed9bdc66f2f14b9f267081101ea90a', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
+    'd0c61021fbc744d86caba7440a34d77f5c418bbb6ab242accfd5e70cfff5cc96', // task VM-806 (agents git push their own run branch)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)
     'be0295912233f1588757bbce541c0b16430229b9937df4be28cfaaf8a98f5e6e', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
+    'b545657267324e47ec96e3636feda03a62c3ff4e1e25d6c84da055c80a215e26', // task VM-806 (agents git push their own run branch)
   ],
 };
 
