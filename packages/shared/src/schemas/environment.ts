@@ -198,7 +198,7 @@ export const DeployRefName = z
     message: 'expected a branch or tag name',
   });
 
-/** A commit id: 7–64 hex digits (abbreviated ids work when the node's mirror has the commit). */
+/** A commit id: 7–64 hex digits (abbreviated ids work when the session's clone has the commit). */
 export const CommitSha = z.string().regex(/^[0-9a-f]{7,64}$/, 'expected a commit id (7–64 hex digits)');
 
 /**

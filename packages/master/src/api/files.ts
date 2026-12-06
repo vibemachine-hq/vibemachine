@@ -1,8 +1,8 @@
 /**
  * File browser API (SPEC §14.1, task 167): `GET /projects/:id/files/{tree,read,search,diff}`, read-only, owner and
  * project controllers. A `run` query browses that run's live worktree on its node (uncommitted changes included);
- * otherwise a `ref` (default: the repo's default branch) of the repo mirror on a node — the node of the project's
- * latest run first, then any other connected node of protocol ≥ 13 that has a copy.
+ * otherwise a `ref` (default: the repo's default branch) of a node's browse copy of the repo (refreshed after its pushes,
+ * VM-955) — the node of the project's latest run first, then any other connected node of protocol ≥ 13 that has a copy.
  */
 import {
   FILES_DOWNLOAD_MAX_BYTES,
@@ -142,7 +142,7 @@ export async function browseFiles(
     ...(op === 'diff' ? { base: query.base ?? repo.merge_to } : {}),
     source: { ref: query.ref ?? repo.default_branch },
   };
-  // Nodes with a mirror: the node of the latest run of the project first, then every other capable node.
+  // Nodes with a browse copy: the node of the latest run of the project first, then every other capable node.
   const latest = repos.runs
     .list({ project_id: project.id })
     .filter((r) => r.node_id)

@@ -3195,3 +3195,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   spelling and its `ssh://`/scp-like equivalents: tools often rewrite one form into the other, and hosted forges take
   both. The deploy key still reaches the node (never a container) for post-run pushes, merges and salvage; moving those
   to the master is the proposal's phase 4, pushes from runs are VM-962.
+
+- **2026-12-06 — Node repo mirrors leave the run path; the file browser keeps a copy of its own (task VM-955, last
+  part of VM-805).** Where a run cannot clone itself (older master without the proxy, a run image without the clone
+  step, SSH under a master that does not serve it) the node no longer falls back to the shared mirror: it clones each
+  repo fresh into the session dir before the run, with its credentials on the command line only — slower than a warm
+  mirror for big repos, but the owner's "no repo cache" rule (VM-805) holds on every path and the old mirror lock queue
+  and alternates handling go. The only remaining node-wide repo is the file browser's ref-mode copy
+  (`<slug>/browse/<repo>.git`), refreshed after pushes, never mounted; merges already used throwaway repos (VM-953) and
+  backups never contained node workspaces. Old `mirrors/` dirs are removed at node start and after releases once no
+  session borrows from them; kept pre-VM-955 sessions (idle chats) are dissociated with `git repack -a -d` on their
+  next turn rather than mounted, so no run mounts a mirror even during the upgrade.

@@ -2956,6 +2956,10 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
           seen.push(['sessions', ...active]);
           return Promise.resolve(['LOST']);
         },
+        removeLegacyMirrors: () => {
+          seen.push(['mirrors']);
+          return Promise.resolve(['/w/p/mirrors']);
+        },
       },
       dataDir: data,
       locks,
@@ -2965,8 +2969,9 @@ describe('RunExecutor.reapOrphans (task 269)', () => {
       nodeId: 'NODE1',
     });
     expect(await ex.reapOrphans()).toEqual(['01M8A0000000000000000000ZZ']);
-    // Leftover session dirs go too (task 274); containers scoped to this node (task 232).
-    expect(seen).toEqual([['node=NODE1'], ['sessions']]);
+    // Leftover session dirs go too (task 274), then the old repo mirrors no session borrows from (VM-955);
+    // containers scoped to this node (task 232).
+    expect(seen).toEqual([['node=NODE1'], ['sessions'], ['mirrors']]);
     // A runtime without the capability is left alone.
     expect(await executor.reapOrphans()).toEqual([]);
   });

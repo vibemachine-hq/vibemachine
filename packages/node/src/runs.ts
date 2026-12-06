@@ -190,12 +190,14 @@ export interface RunExecutorOptions {
       branch: string,
       credentials?: GitCredentials,
       ssh?: SshCredentials,
-      /** Push on demand (task VM-154): the branch is already in the mirror; `timeoutMs` bounds the push. */
+      /** Push on demand (task VM-154): the branch is already in the staging repo; `timeoutMs` bounds the push. */
       opts?: { imported?: boolean; timeoutMs?: number },
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
     /** Removes session dirs of sessions not in `active` (node start, task 274). */
     reapSessions?(active: ReadonlySet<string>): Promise<string[]>;
+    /** Removes the old shared repo mirrors no session borrows from any more (node start, VM-955). */
+    removeLegacyMirrors?(): Promise<string[]>;
   };
   dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir' | 'currentTool' | 'path'>>;
   /**
@@ -643,6 +645,14 @@ export class RunExecutor {
           })
       : [];
     if (sessions?.length) this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
+    // Old shared repo mirrors (before VM-955): gone once no kept session borrows from them.
+    if (running) {
+      const mirrors = await this.opts.workspace.removeLegacyMirrors?.().catch((err: Error) => {
+        this.opts.log?.(`removing old repo mirrors failed: ${err.message}`);
+        return [];
+      });
+      if (mirrors?.length) this.opts.log?.(`removed ${mirrors.length} old repo mirror dir(s): ${mirrors.join(', ')}`);
+    }
     for (const t of leftovers) void this.salvageTerminal(t);
     for (const s of lostRuns) void this.salvageRun(s);
     return reaped.map((r) => r.runId ?? '?');
@@ -2985,7 +2995,7 @@ export class RunExecutor {
             : p;
         }
         entry.exited = true;
-        // A push on demand still importing holds the mirror lock; post-run git queues behind it.
+        // A push on demand still importing holds the staging repo's lock; post-run git queues behind it.
         await entry.frozen;
         // VM-527: steer messages that came while the session took no live input resume it as its next input — the
         // same workspace and conversation in a new process (Claude `--resume`), before post-run.
@@ -3222,8 +3232,8 @@ export class RunExecutor {
   /**
    * Push on demand (task VM-154, protocol 28): pushes the run's own branch of every writable code repo of the session
    * to its remote now, with the node's credentials (the push token never enters the container). The session repos are
-   * the run's (untrusted, task 220): the container is frozen while the branch is imported into the node-owned mirror
-   * (layout checks + fetch, as for post-run git), then thawed; the push reads only the mirror, never forced, bounded
+   * the run's (untrusted, task 220): the container is frozen while the branch is imported into the node-owned staging
+   * repo (layout checks + fetch, as for post-run git), then thawed; the push reads only that repo, never forced, bounded
    * by {@link RUN_PUSH_GIT_TIMEOUT_MS}. A run the owner paused stays paused. Per-repo results; errors are per repo
    * except when nothing could be tried (not running here, ending, host runtime, a push already in progress).
    */
@@ -3306,7 +3316,7 @@ export class RunExecutor {
       entry.frozen = undefined;
       thaw();
     }
-    // Phase 2: the push reads only the node-owned mirror.
+    // Phase 2: the push reads only the node-owned staging repo.
     const pushed = (entry.pushed ??= new Map());
     for (const t of targets) {
       const tip = tips.get(t.repo.name);

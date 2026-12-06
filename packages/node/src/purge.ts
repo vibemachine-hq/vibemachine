@@ -1,7 +1,7 @@
 /**
  * `project.purge` (protocol 20, decision 65, task 452): removes everything one purged project left on this node —
- * containers, images and volumes labelled `vibem.project=<id>`, its workspace (`<workspaces>/<slug>/`: mirrors and
- * sessions), its cache (`<data>/cache/<id>`), its browser profile (`<data>/browser-profiles/<id>`) and its Nix profile
+ * containers, images and volumes labelled `vibem.project=<id>`, its workspace (`<workspaces>/<slug>/`: sessions,
+ * the file browser's copies and old mirrors), its cache (`<data>/cache/<id>`), its browser profile (`<data>/browser-profiles/<id>`) and its Nix profile
  * with GC root (`<data>/nix/var/vibem/profiles/project-<id>`, `<data>/nix/var/nix/gcroots/vibem/project-<id>`).
  * Idempotent: whatever is already gone is skipped. Every OS/Docker access goes through small interfaces (fakes in tests).
  */

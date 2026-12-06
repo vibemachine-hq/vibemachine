@@ -1431,10 +1431,18 @@ of all settings plus the settings sections, and jump to the platform or project 
    commit ids in `<root>/<slug>/tracked-heads.json`) and writes `state.json` (`cloned: true`). Attachments, worktree
    context (repo map, code search), the project image's `.vibemachine/` and host setup scripts then read the clone as
    before. A **kept session** (an interactive turn, a resume, a takeover of it) has `state.json` and keeps its clone:
-   no plan, nothing cloned or fetched; only a new session clones. A run image without the clone step (it prints no
-   marker) makes the node prepare the repos itself, as does a master without the proxy. SSH repos clone in the run
-   through the proxy too (task VM-961, §4.2 read proxy); only under a master whose proxy does not serve them (no
-   `VIBEM_GIT_READ_PROXY_SSH`) does a session with an SSH remote stay on the mirror path below.
+   no plan, nothing cloned or fetched; only a new session clones. SSH repos clone in the run through the proxy too
+   (task VM-961, §4.2 read proxy).
+   *Node-prepared sessions (task VM-955):* where the run cannot clone itself — a master without the proxy, a run
+   image without the clone step (it prints no marker), a host run without the script, an SSH remote under a master
+   whose proxy does not serve SSH (no `VIBEM_GIT_READ_PROXY_SSH`) — the node clones each repo **fresh into the
+   session** before the run starts: `git init` in the session dir, `origin` = the record URL, a fetch of every branch
+   as `origin/*` with the node's credentials for that repo (command line and env only, never in the repo's config;
+   SSH with the session's deploy key dir), then the same start as the clone step (start ref, else the continued
+   session branch, else the tracked branch; reference repos detached, an empty directory when their branch is
+   missing; an empty remote leaves the branch unborn), rule files and the `fetched` report from `tracked-heads.json`.
+   No shared mirror, no `objects/info/alternates`, nothing of another session; the run mounts only its session `ws`
+   (rw) and `meta` (ro).
    **Workspace terminals and scripts** (task VM-971) check out the same way on a Docker node: the master gives them a
    read-only proxy token for their project's repos (revoked when they end), the node writes the clone plan, runs the
    clone step in a short first container of the session (`<id>-clone`, the node's run image, the session's mounts,
@@ -1449,9 +1457,19 @@ of all settings plus the settings sections, and jump to the platform or project 
    the session). A push first fetches the remote's branches into it with the node's credentials (mostly known
    objects: the import brought the session's history), runs the size/core-dump check (VM-675) against them and pushes
    to the record URL. Node-side merges (task 333, `git.merge`) fetch the remote into a throwaway bare repo
-   (`<root>/<slug>/merges/<id>.git`, full history for the merge base) and remove it afterwards. The shared
-   `mirrors/<repo>.git` is now only the file browser's copy (§14.1), refreshed best-effort after each push, plus the
-   SSH interim; VM-955 settles it. A later session continues its branch when the remote still has it.
+   (`<root>/<slug>/merges/<id>.git`, full history for the merge base) and remove it afterwards. A later session
+   continues its branch when the remote still has it.
+   *What is left of node repo copies (task VM-955):* no run path reads, fetches or mounts a node-wide repo. The only
+   node-owned repos outside a session are (a) the **file browser's copy** `<root>/<slug>/browse/<repo>.git` (§14.1:
+   bare, every remote branch as `origin/*`), refreshed best-effort after each push of a run branch from this node with
+   the node's credentials for the repo, read only by the `files` command at a ref; (b) the throwaway merge repos
+   above; (c) `tracked-heads.json` (commit ids only). Backups never contained node workspaces (§15: node caches and
+   workspaces stay out; repos are backed up on the master/git side). The old per-project mirrors
+   (`<root>/<slug>/mirrors/`, before VM-955) are removed by the node at start and after each release once no session
+   of the project borrows from them any more (a session prepared before VM-955 has an alternates file in its workspace
+   repo); a kept old session (an idle chat) gets its own copy of the borrowed objects (`git repack -a -d`, alternates
+   dropped) on its next turn, so its next release or the next node start removes the mirror. A post-run import still
+   accepts that one alternate (the old mirror of the same project) until then.
 3. Node builds/pulls the project run image (cached by Dockerfile hash, built natively for the node arch). Task 34:
    the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
@@ -1866,16 +1884,16 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (`POST /runs/:id/push`, MCP `push_run`; node protocol 28 `run.push`): its node pushes the run's own branch of
   every writable code repo now with the credentials it already holds for post-run git — never force, never another
   branch — and answers per repo (pushed sha / already pushed / nothing / error). The session repos stay untrusted
-  (task 220): the node freezes the run container while it checks the git dir and imports the branch into its mirror,
-  thaws it, then pushes from the mirror. At most once a minute per run; running Docker runs only (host runs: not yet).
+  (task 220): the node freezes the run container while it checks the git dir and imports the branch into the
+  session's staging repo (VM-953), thaws it, then pushes from that repo. At most once a minute per run; running Docker runs only (host runs: not yet).
   Post-run git is unchanged (it pushes the rest and merges).
   They can read every session repo with it (fetch/pull/ls-remote: the session credential helper answers for all of
   them; task 300).
   **Push guard (task VM-675):** before every push of a run branch (post-run git and push on demand) the node checks
-  the commits that are not on the remote yet (not reachable from an `origin` ref of its mirror): a commit that adds or
+  the commits that are not on the remote yet (not reachable from an `origin` ref of the staging repo): a commit that adds or
   changes a file over 50 MB (`PUSH_FILE_LIMIT_BYTES`) or a file named like a core dump (`core`, `core.<digits>`,
-  `*.core`) stops the push of that repo — nothing is pushed or merged, the branch stays in the node's mirror and the
-  session for a fix. The error (`push refused: commit <sha> adds <path> (<size>) …`) is in the node log, the run's
+  `*.core`) stops the push of that repo — nothing is pushed or merged, the branch stays in the node's staging repo and
+  the session for a fix. The error (`push refused: commit <sha> adds <path> (<size>) …`) is in the node log, the run's
   `git_errors` / reason and the push-on-demand result; the master raises one `health` item per run
   (`push-refused:<run>`, linked to the run's tasks) and appends the same lines to each of the run's task handoffs.
   The gate's `files` step (VM-678) catches the same earlier; this guard covers runs that commit without the gate.
@@ -2741,16 +2759,17 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   - UI (task 166): Workbench › Browser — the owner's view connects with the session cookie to
     `/api/v1/browsers/<id>/cdp/devtools/page/<target>` (CDP `Page.startScreencast`, `Input.dispatch*` only while the
     owner has taken control); screenshots become `screenshot` artifacts of the project's running run.
-- **File viewer**: browse a project's repos at a ref (branch/commit, via the node mirror) or a run/chat **worktree**
+- **File viewer**: browse a project's repos at a ref (branch/commit, via the node's browse copy) or a run/chat **worktree**
   (live, including uncommitted changes); tree with search (name + content via ripgrep), syntax-highlighted code,
   rendered Markdown, **images** (png, jpg, gif, webp, svg — zoom, fit, side-by-side compare), PDF, binary info +
   download, diff vs `merge_to` or between refs, size limits with "download instead". Read-only in v1, with
   "open in chat" to ask an agent about/change a file. Artifacts use the same viewers.
   Implemented (task 167, API): `GET /projects/:id/files/{tree,read,search,diff}` through node protocol 13 `files`;
-  the node (`packages/node/src/files.ts`) reads the bare mirror at a ref or a live session worktree with git (hooks
+  the node (`packages/node/src/files.ts`) reads its bare browse copy (`<root>/<slug>/browse/<repo>.git`, VM-955: no
+  longer the runs' mirror) at a ref or a live session worktree with git (hooks
   and fsmonitor off), resolves symlinks inside the repo only, sends text ≤ 2 MB inline and png/jpg/gif/webp/pdf as
   base64; content search uses `git grep` (not ripgrep: no extra tool on nodes, decision 45). Streaming downloads of
-  larger files are a follow-up of the viewer (task 168). The mirror is as fresh as the node's last session there;
+  larger files are a follow-up of the viewer (task 168). The copy is as fresh as the node's last push there;
   the master adds the remote's branch head (`git ls-remote`, cached 60 s) to ref-mode trees and the UI shows "the
   remote is at …" when they differ (task 325). The node is not made to fetch: that would need git credentials on the
   node outside a session (decision 58 keeps repo credentials with the master).
@@ -2995,19 +3014,17 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    node gets the prompt section only). `vibem next` names a task's files and `vibem task files <KEY> [--dir d]`
    saves them, for the later tasks of a run. Controllers are told to attach the owner's chat screenshots to the tasks
    they describe.
-6. **Worktree per run.** Since task VM-952 a run clones its repos itself in a first container of the run (§6.1 step
-   2) and post-run git stages in a per-session repo (VM-953); what follows describes the mirror path, which remains for
-   sessions with SSH remotes under a master whose proxy does not serve them (VM-961), masters without the git proxy and run images without the clone step
-   (where "imports the session branch into the mirror" now means the session's staging repo). The node keeps one
-   bare/mirror clone per repo per project and creates a **separate session repo per run** (and per chat/takeover) on
-   `vibem/run-<id>`; removed after merge/retention. No two sessions share a
+6. **Worktree per run.** Every session (run, chat, takeover, workspace terminal, script) gets a **separate session
+   repo per repo**, cloned fresh from the remote: by the run itself in a first container (task VM-952, §6.1 step 2) or,
+   where it cannot, by the node into the session dir before the run starts (VM-955); post-run git stages in a
+   per-session repo (VM-953). Nodes keep no shared repo mirror, no alternates and no reused checkout (VM-805); the
+   session branch is `vibem/run-<id>` and the session dir is removed after merge/retention. No two sessions share a
    working directory or a git dir, which makes parallel runs (M9), chats and takeover safe. Layout (tasks 35, 154,
-   206): `<root>/<slug>/mirrors/<repo>.git` (bare clone, `origin/*` remote-tracking refs, fetched before every
-   session; node-only, **mounted read-only** into runs) and `<root>/<slug>/sessions/<id>/ws` (workspace repo; code
-   repos at their `path`, reference repos detached at `origin/<default_branch>`; nested paths are in the workspace
-   repo's exclude file) plus `…/<id>/meta` (session git config + credential helper, mounted read-only) and
-   `…/<id>/state.json` (node bookkeeping, not mounted). Session repos are ordinary repos with their own `.git` that
-   borrow the mirror's objects via `objects/info/alternates` (the mirror never auto-gcs). In the run
+   206, VM-955): `<root>/<slug>/sessions/<id>/ws` (workspace repo; code repos at their `path`, reference repos
+   detached at `origin/<default_branch>`; nested paths are in the workspace repo's exclude file) plus `…/<id>/meta`
+   (session git config + credential helper + clone plan, mounted read-only), `…/<id>/push/<repo>.git` (staging repo
+   of post-run git, never mounted) and `…/<id>/state.json` (node bookkeeping, not mounted); per project only the file
+   browser's copy `<root>/<slug>/browse/<repo>.git` (§14.1, never mounted) and `tracked-heads.json`. In the run
    `GIT_CONFIG_GLOBAL` points at the session config: the helper gives `$VIBEM_GIT_USER`/`$VIBEM_GIT_TOKEN` only for
    repos whose `origin` is in `push_allow` (not in `push_deny`, not read-only/reference); the others get a dead
    `pushurl` plus a `pushInsteadOf` rewrite in the read-only session config. **Git tokens (task 238):** the
@@ -3019,11 +3036,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    provider's admin identity the master acts as (no force push/deletion); applied after seeding at provisioning, when a
    repo's branches or remote change, and reconciled on every master start (`GitProvider.protectBranches`). **Run isolation (task 206):** everything a
    run can write (its session `.git`: config, hooks, refs) is untrusted. After the run the node checks the session
-   git dir (plain directory, no `commondir`, alternates = the mirror only, and — task 220 — no symlink or special
-   file anywhere below `.git`, checked only after the run's container has exited), imports the session branch into the
-   mirror and pushes it to the remote URL from the master record — every node git call runs with
-   `core.hooksPath=/dev/null` and `core.fsmonitor=false`. Runs mount the session `ws` (rw), `meta` and the mirrors
-   (ro), each at its own path (absolute paths in the alternates file), as `PreparedWorkspace.user` (the node uid).
+   git dir (plain directory, no `commondir`, no alternates — only the old shared mirror of the same project for a
+   session prepared before VM-955 — and, task 220, no symlink or special file anywhere below `.git`, checked only
+   after the run's container has exited), imports the session branch into the session's staging repo and pushes it to
+   the remote URL from the master record — every node git call runs with `core.hooksPath=/dev/null` and
+   `core.fsmonitor=false`. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
+   `PreparedWorkspace.user` (the node uid).
 7. **Full version stamping.** A run records the exact versions of everything that shaped it: provider + CLI version,
    model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills
    (name@version), MCP entries (name@version + tool allowlist), config snapshot hash, VibeMachine version. Queries
@@ -4034,12 +4052,12 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     resolve the provider per project. The built-in hosting is served whenever the master has a data dir.
   Implemented (task 332): `repo.credential` names the vault secret of a generic http(s) remote; the master sends it
   to the run's node only (`VIBEM_GIT_REMOTE_CREDS` in the session env, stripped before the container starts — there is
-  no read-only variant to give the run), and the node fetches the mirror and pushes the run branch with it, scoped to
+  no read-only variant to give the run), and the node fetches and pushes the run branch with it, scoped to
   the remote's origin. Repos with a credential are never provisioned, protected or given provider tokens; post-run
   merges of them are node-side (task 333).
-- **Merges without an API**: the node merges in its mirror (fast-forward, else merge commit) and pushes `merge_to`
+- **Merges without an API**: the node merges in a throwaway repo (fast-forward, else merge commit) and pushes `merge_to`
   with the remote's credential; conflicts → merge task as before.
-  Implemented (task 333): node protocol 14 `git.merge` on the **run's node** (it has the mirror); the master sends the
+  Implemented (task 333): node protocol 14 `git.merge` on the **run's node** (it has the credentials); the master sends the
   credential only over TLS/loopback (like session secrets). A `merge_to` that moved between fetch and push is refused
   by the remote (no force) and reported as `run.merge_failed`; an offline node too. Conflict-branch cleanup (task
   300) stays provider-only — on generic remotes the old conflicting branch is kept. PR mode (§17.13) requires a provider with
@@ -4154,7 +4172,7 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   (inactive project); `Project.dormant_since` is set (event `project.dormant`). The next run or chat wakes it
   (`project.woke`). `workshop.archive_after_days` (default null) archives a workshop dormant that long. **Attached
   repos** (task 442): ordinary project repos (`POST /projects/:id/repos` with any remote, `path`, and the ref as
-  `default_branch`). Every new session fetches them into the node's mirror and starts at the upstream head, so each
+  `default_branch`). Every new session clones them fresh and starts at the upstream head, so each
   chat sees current code (a resumed idle chat keeps its worktree). Upstream tools are attached as `reference` repos —
   read-only, fresh every chat, local changes not kept; repos the owner can push to are `code` repos whose changes go on
   the chat branch and merge like any work. Workshop prompts say so (tweaks belong in the auto-committed workspace).
@@ -4276,7 +4294,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   are paused gets them in the reason, to report in its summary instead of "no merge requests". When dev is the chosen mode but its work only waits in streams that cannot start
   (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
-  runs of one project on one node serialize their git operations on the shared repo mirror (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
+  runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
 - Test sessions beside dev (task VM-183, `parallel.concurrent_test: true`; off = everything above unchanged): a test
   session is a stream of its own. Dev runs (lanes and the main stream, or the one stream of a project without lanes)

@@ -45,7 +45,7 @@ import { NIX_MOUNT, nixSessionPaths } from './nix.js';
 import { packageCacheEnv } from './package-caches.js';
 import { toolSessionEnv } from './tools.js';
 
-/** `workspaces` holds the project mirrors and session repos (node-only, never mounted as a whole; task 132). */
+/** `workspaces` holds the session repos and the file browser's copies (node-only, never mounted as a whole; task 132). */
 export const NODE_DATA_SUBDIRS = [
   'tools',
   'accounts',

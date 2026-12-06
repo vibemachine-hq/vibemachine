@@ -54,7 +54,7 @@ describe('disk accounting (task 132)', () => {
     const fs = fakeFs({
       '/d/cache/P1/npm': 100,
       '/d/cache/shared': 10,
-      '/d/workspaces/shop/mirrors/app.git': 50,
+      '/d/workspaces/shop/browse/app.git': 50,
       '/d/workspaces/shop/sessions/R1/ws': 30,
       '/d/workspaces/blog/sessions/R2/ws': 5,
     });
@@ -85,7 +85,7 @@ describe('disk accounting (task 132)', () => {
       '/d/cache/shared': 10,
       '/d/workspaces/shop/sessions/R1/ws': 30, // active
       '/d/workspaces/old/sessions/R7/ws': 300, // archived
-      '/d/workspaces/gone/mirrors/x.git': 70, // unknown → archived, but holds an active session
+      '/d/workspaces/gone/browse/x.git': 70, // unknown → archived, but holds an active session
       '/d/workspaces/gone/sessions/R8/ws': 1,
     });
     const images = [

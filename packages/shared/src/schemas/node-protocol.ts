@@ -1553,7 +1553,7 @@ export type NodeFilesMessage = z.infer<typeof NodeFilesMessage>;
 
 /**
  * Master → node (protocol 14, task 333): merge `head` into `base` of a repo without a merging provider (a generic
- * remote, SPEC §17.33) in the node's mirror and push `base`; answered by `command.result` with a `MergeBranchResult`.
+ * remote, SPEC §17.33) in a throwaway repo on the node and push `base`; answered by `command.result` with a `MergeBranchResult`.
  * `credentials` = the remote's credential (only sent over a secure channel, like session secrets); error codes
  * `invalid`, `failed`.
  */

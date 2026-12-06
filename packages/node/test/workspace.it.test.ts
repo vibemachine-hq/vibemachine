@@ -49,7 +49,7 @@ afterAll(async () => {
 });
 
 describe.skipIf(!enabled)('session repos in the run image (tasks 206, 207)', () => {
-  it('the run edits, adds and commits as the node uid; a denied push is readable; the mirror is read-only', async () => {
+  it('the run edits, adds and commits as the node uid; a denied push is readable; meta is read-only', async () => {
     const origin = bareRemote('origin');
     const repo: WorkspaceRepo = {
       name: 'workspace',
@@ -64,18 +64,19 @@ describe.skipIf(!enabled)('session repos in the run image (tasks 206, 207)', () 
     };
     const wm = new WorkspaceManager(join(tmp, 'nodes'), undefined, { protocols: ['file'] });
     const p = await wm.prepare({ projectSlug: 'demo', sessionId: 'RUNA', branch: 'vibem/run-RUNA', repos: [repo] });
-    const mirror = p.mounts[2]!.target;
+    // Only the session and its meta dir are mounted (no node mirror since VM-955).
+    expect(p.mounts.map((m) => m.target)).toEqual([p.dir, p.metaDir]);
     const script = [
       'set -u',
       'echo "user=$(id -un) uid=$(id -u) home=$HOME"',
       'touch "$HOME/.probe" && echo "home writable"',
       'echo y > b.txt && git add b.txt && git commit -qm "run work" && echo "committed"',
-      `echo x > ${mirror}/hooks/pre-push 2>/dev/null && echo "mirror writable" || echo "mirror read-only"`,
+      `echo x > ${p.metaDir}/gitconfig 2>/dev/null && echo "meta writable" || echo "meta read-only"`,
       'git push origin HEAD; echo "push exit=$?"',
     ].join('\n');
     const h = await rt.start({
       runId: `01WSIT${tag}`,
-      image: 'vibemachine-run:dev',
+      image: process.env.VIBEM_IT_RUN_IMAGE ?? 'vibemachine-run:dev',
       argv: ['bash', '-c', script],
       env: p.env,
       cwd: p.dir,
@@ -91,13 +92,13 @@ describe.skipIf(!enabled)('session repos in the run image (tasks 206, 207)', () 
     expect(text).toContain('user=vibem-run');
     expect(text).toContain('home writable');
     expect(text).toContain('committed');
-    expect(text).toContain('mirror read-only');
+    expect(text).toContain('meta read-only');
     expect(text).toContain("vibem: pushing 'workspace' is not allowed in this run");
     expect(text).toMatch(/push exit=(?!0)\d+/);
     // The node pushes the run's commit after the run.
     await wm.push('demo', 'RUNA', repo, 'vibem/run-RUNA');
     expect(git(origin, 'log', '--format=%s', '-1', 'vibem/run-RUNA')).toBe('run work');
-    await wm.release('demo', 'RUNA', [repo], { branch: 'vibem/run-RUNA' });
+    await wm.release('demo', 'RUNA', [repo]);
   }, 120_000);
 });
 
@@ -124,7 +125,7 @@ describe.skipIf(!enabled)('automation scripts in the run image (task 356)', () =
       dataDir: data,
       locks: new AccountLocks(data.path('locks')),
       adapters: {},
-      image: 'vibemachine-run:dev',
+      image: process.env.VIBEM_IT_RUN_IMAGE ?? 'vibemachine-run:dev',
       masterUrl: 'http://127.0.0.1:1',
       nodeId: `NODEIT${tag}`,
       stopGraceMs: 1000,

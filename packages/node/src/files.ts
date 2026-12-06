@@ -1,6 +1,7 @@
 /**
  * Read-only file browser of a node (SPEC §14.1, task 167): tree, read, search and diff of a project repo at a ref
- * (the node's bare mirror `<root>/<slug>/mirrors/<repo>.git`) or of a live session worktree
+ * (the node's browse copy `<root>/<slug>/browse/<repo>.git`, refreshed after each push from this node; VM-955) or of a
+ * live session worktree
  * (`<root>/<slug>/sessions/<id>/ws[/<path>]`, uncommitted and untracked files included).
  *
  * Git runs with hooks and fsmonitor off and `safe.directory=*` (session repos may belong to the session owner).
@@ -118,7 +119,7 @@ function nulSplit(buf: Buffer): string[] {
 }
 
 interface Located {
-  /** Directory git runs in (bare mirror or worktree). */
+  /** Directory git runs in (bare browse copy or worktree). */
   dir: string;
   /** Commit to read (ref mode) — null for a live worktree. */
   commit: string | null;
@@ -155,14 +156,14 @@ export class FileBrowser {
     const project = join(this.root, slug);
     if ('ref' in req.source) {
       const refName = req.source.ref;
-      const dir = join(project, 'mirrors', `${repo.name}.git`);
+      const dir = join(project, 'browse', `${repo.name}.git`);
       if (!(await stat(dir).catch(() => null))?.isDirectory()) {
         throw new FilesError(
           'not_found',
-          `this node has no copy of ${repo.name} yet (it appears after the first run here)`,
+          `this node has no copy of ${repo.name} yet (it appears after the first push of a run here)`,
         );
       }
-      const commit = await this.resolveMirrorRef(dir, refName);
+      const commit = await this.resolveCopyRef(dir, refName);
       if (!commit) throw new FilesError('not_found', `unknown ref ${refName}`);
       return { dir, commit, sessionBase: null };
     }
@@ -182,11 +183,11 @@ export class FileBrowser {
   }
 
   /**
-   * Resolves a branch/tag/sha in a node mirror. Mirrors track the remote's branches as `refs/remotes/origin/<b>`
-   * (workspace.ts syncMirror); only session branches live in `refs/heads`. So a plain branch name is tried as the
+   * Resolves a branch/tag/sha in a node's browse copy. It tracks the remote's branches as `refs/remotes/origin/<b>`
+   * (workspace.ts syncBrowseCopy). So a plain branch name is tried as the
    * remote branch first, then as a local head, then as given (sha, tag, `origin/<b>`).
    */
-  private async resolveMirrorRef(dir: string, name: string): Promise<string | null> {
+  private async resolveCopyRef(dir: string, name: string): Promise<string | null> {
     const candidates = name.startsWith('refs/') ? [name] : [`refs/remotes/origin/${name}`, `refs/heads/${name}`, name];
     for (const c of candidates) {
       const out = await this.git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${c}^{commit}`], dir).catch(
@@ -377,7 +378,7 @@ export class FileBrowser {
     let head: string;
     if (at.commit) {
       const ref = baseRef ?? 'HEAD';
-      const baseCommit = await this.resolveMirrorRef(at.dir, ref);
+      const baseCommit = await this.resolveCopyRef(at.dir, ref);
       if (!baseCommit) throw new FilesError('not_found', `unknown base ${ref}`);
       const b = await this.git(['merge-base', '--end-of-options', baseCommit, at.commit], at.dir).catch(() => {
         throw new FilesError('not_found', `no common history between ${ref} and the browsed ref`);
