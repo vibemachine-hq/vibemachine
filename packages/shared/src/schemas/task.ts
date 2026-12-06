@@ -215,7 +215,10 @@ export const TaskPatch = named(
   z
     .object({
       status: TaskStatus,
-      /** Why the status is set (required with `status`); recorded in the task history and Activity. */
+      /**
+       * Why the status is set (required with `status`), or a note on a field edit (task VM-854); recorded in the
+       * task history and Activity.
+       */
       reason: BodyText,
       source: TaskSource,
       attempts: z.int().min(0),

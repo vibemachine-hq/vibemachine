@@ -220,7 +220,7 @@ describe('vibem activity', () => {
 
     const paged = await vibem(['activity', '-n', '1', '--type', 'project']);
     expect(paged.out).toHaveLength(1);
-    const cursor = paged.err[0]!.replace('more: --cursor ', '');
+    const cursor = paged.err[0]!.split(' ')[2]!;
     const next = await vibem(['activity', '-n', '1', '--type', 'project', '--cursor', cursor]);
     expect(next.out[0]).toBe(all.out[1]);
 

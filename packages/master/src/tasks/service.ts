@@ -182,8 +182,8 @@ const RUN_LOCKED_FIELDS = [
   // A run files a task with it (VM-225) but never widens an existing task's permissions.
   'allow_tasks',
   // Owner/controller only (task VM-344): a run moves status through its actions and never re-labels a task's origin.
+  // `reason` is open (task VM-854): without `status` it is only a note on a field edit.
   'status',
-  'reason',
   'source',
   'attempts',
 ] as const;
@@ -1166,8 +1166,15 @@ export class TaskService {
         { field: 'reason' },
       );
     }
-    if (patch.reason !== undefined && patch.status === undefined) {
-      throw new HttpError(400, 'validation_failed', 'reason goes with status', { field: 'reason' });
+    const changed = Object.keys(patch).filter(
+      (k) => k !== 'status' && k !== 'reason' && patch[k as keyof TaskPatch] !== undefined,
+    );
+    // A note with any edit (task VM-854): why the fields changed, recorded with the change in the task history.
+    const note = patch.reason?.trim() || undefined;
+    if (patch.reason !== undefined && patch.status === undefined && changed.length === 0) {
+      throw new HttpError(400, 'validation_failed', 'reason goes with a change (status or fields)', {
+        field: 'reason',
+      });
     }
     const updated = this.opts.db.transaction(() => {
       const values: Parameters<Repos['tasks']['update']>[1] = {};
@@ -1194,11 +1201,15 @@ export class TaskService {
         values.milestone_id = this.checkMilestone(task.project_id, patch.milestone_id);
       return this.repos.tasks.update(task.id, values) ?? task;
     });
-    const fields = Object.keys(patch).filter(
-      (k) => k !== 'status' && k !== 'reason' && patch[k as keyof TaskPatch] !== undefined,
-    );
+    const fields = changed;
     if (fields.length > 0) {
-      this.publish('task.updated', updated, who, `${task.key} updated (${fields.join(', ')})`, { fields });
+      this.publish(
+        'task.updated',
+        updated,
+        who,
+        `${task.key} updated (${fields.join(', ')})${note ? `: ${note}` : ''}`,
+        note ? { fields, note } : { fields },
+      );
       if (task.milestone_id && task.milestone_id !== updated.milestone_id) {
         this.opts.milestoneTouched?.(task.milestone_id, who.actor);
       }

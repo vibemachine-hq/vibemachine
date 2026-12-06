@@ -548,6 +548,33 @@ describe('owner and controllers edit tasks freely (task VM-344)', () => {
     expect((await call('PATCH', `/tasks/${t.key}`, { reason: 'a reason without status' }, c)).status).toBe(400);
   });
 
+  it('a reason goes with any field edit and lands in the history (task VM-854)', async () => {
+    const c = ctl();
+    const t = await add({ title: 'Edit with a note' });
+    const r = await call<Task>(
+      'PATCH',
+      `/tasks/${t.key}`,
+      { acceptance: ['works'], reason: 'the owner narrowed the scope' },
+      c,
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.acceptance).toEqual(['works']);
+    const ev = events()
+      .filter((e) => e.task_id === t.id && (e.data as { fields?: string[] }).fields)
+      .at(-1)!;
+    expect(ev).toMatchObject({
+      summary: `${t.key} updated (acceptance): the owner narrowed the scope`,
+      data: { fields: ['acceptance'], note: 'the owner narrowed the scope' },
+    });
+    const history = await call<{ items: { event_seq: number | null }[] }>('GET', `/history?entity=task&id=${t.id}`);
+    expect(events().find((e) => e.seq === history.body.items[0]!.event_seq)?.summary).toBe(ev.summary);
+    // A run may give a note on its own field edit too; status stays closed to it.
+    const dev = runToken('dev');
+    const byRun = await call<Task>('PATCH', `/tasks/${t.key}`, { title: 'Renamed', reason: 'clearer title' }, dev);
+    expect(byRun.status, JSON.stringify(byRun.body)).toBe(200);
+    expect(events().at(-1)?.summary).toBe(`${t.key} updated (title): clearer title`);
+  });
+
   it('blocked and verified open their inbox items; leaving resolves them; requests release their waiters', async () => {
     const c = ctl();
     const t = await add({ title: 'Inbox follows' });

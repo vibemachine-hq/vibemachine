@@ -1,6 +1,8 @@
 // Artifact commands (SPEC §17.5, API.md "Artifacts"; task 155): upload run outputs, list, show, download, remove.
 // Upload and download move raw bytes, so they use the IO's binary helpers and WHATWG fetch instead of the JSON client.
 import type { Artifact } from '@vibem/shared';
+import { ApiError } from '@vibem/shared/light';
+import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import { raw } from '../raw.js';
 import { detail, line, oneLine } from '../output.js';
@@ -56,6 +58,12 @@ export const artifactCommands: Command[] = [
       name: { type: 'string', value: '<name>', description: 'artifact name (default: the file name)' },
       task: { type: 'string', multiple: true, value: '<KEY>', description: 'also link this task (repeatable)' },
       mime: { type: 'string', value: '<type>', description: 'content type (default: from the extension)' },
+      project: {
+        type: 'string',
+        short: 'p',
+        value: '<slug>',
+        description: "the tasks' project: outside the run's project the file is attached to them (as task attach)",
+      },
     },
     async run(ctx) {
       const file = ctx.arg('file') as string;
@@ -69,10 +77,40 @@ export const artifactCommands: Command[] = [
       const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
       const query = new URLSearchParams({ name, kind });
       for (const t of ctx.strs('task')) query.append('task', t);
-      const res = await raw(ctx, 'POST', `/runs/${encodeURIComponent(run)}/artifacts?${query.toString()}`, {
-        body: data,
-        type: ctx.str('mime') ?? MIME[ext] ?? 'application/octet-stream',
-      });
+      const tasks = ctx.strs('task');
+      let res: Response;
+      try {
+        res = await raw(ctx, 'POST', `/runs/${encodeURIComponent(run)}/artifacts?${query.toString()}`, {
+          body: data,
+          type: ctx.str('mime') ?? MIME[ext] ?? 'application/octet-stream',
+        });
+      } catch (err) {
+        // A task of another project (the global controller's run has none of its own; task VM-854): with -p the
+        // file goes to the tasks as an attachment, as `vibem task attach` does; without, say how.
+        if (!(err instanceof ApiError) || err.status !== 400 || !/not found in the run's project/.test(err.message)) {
+          throw err;
+        }
+        if (!ctx.str('project')) {
+          ctx.io.err(
+            `hint: the task is in another project: vibem task attach ${tasks[0] ?? '<KEY>'} ${file} (or add -p <slug>)`,
+          );
+          throw err;
+        }
+        const [attachment] = await readAttachments(ctx.io, [file]);
+        const added: Pick<Artifact, 'id' | 'kind' | 'name' | 'size'>[] = [];
+        for (const key of tasks) {
+          const r = await ctx.call('addTaskAttachments', {
+            params: { id: key },
+            body: { attachments: [{ ...attachment!, name }] },
+          });
+          added.push(...r.items);
+        }
+        ctx.print({ items: added }, () => [
+          `the run's project has no task ${tasks.join(', ')}: attached to the task${tasks.length === 1 ? '' : 's'} instead`,
+          ...added.map((a) => line(a.id, a.kind, oneLine(a.name, 80), bytes(a.size))),
+        ]);
+        return;
+      }
       const a = (await res.json()) as Artifact;
       ctx.print(a, () => [`${a.id}  ${a.kind}  ${a.name}  ${bytes(a.size)}  sha256 ${a.sha256.slice(0, 16)}…`]);
     },

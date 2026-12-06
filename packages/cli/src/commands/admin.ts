@@ -318,6 +318,10 @@ export function parseDuration(text: string): number | null {
 async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promise<void> {
   // `--force` saves run limits no online node fits (task VM-117); the answer carries the warning.
   const query = ctx.flag('force') ? { query: { force: true } } : {};
+  // A write never falls back to the global layer: name both ways (task VM-854).
+  if (!ctx.flag('global') && (ctx.str('project') ?? ctx.settings.project) === undefined) {
+    throw new UsageError('no project: pass --project <slug>, or --global for the global layer', ctx.command);
+  }
   const doc = ctx.flag('global')
     ? await ctx.call('patchConfig', { body: patch, ...query } as never)
     : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch, ...query } as never);
@@ -1035,7 +1039,8 @@ export const adminCommands: Command[] = [
   // ── Config ──────────────────────────────────────────────────────────────
   {
     path: ['config', 'get'],
-    summary: 'config overrides of a project (or --global); --effective merged, --explain with sources',
+    summary:
+      'config overrides of a project (or --global; no project given = global); --effective merged, --explain with sources',
     args: [{ name: 'path' }],
     options: {
       ...configScope,
@@ -1047,7 +1052,11 @@ export const adminCommands: Command[] = [
         ...(ctx.flag('effective') ? { effective: true } : {}),
         ...(ctx.flag('explain') ? { explain: true } : {}),
       };
-      const doc = ctx.flag('global')
+      // No project anywhere (the global controller, an owner without a default; task VM-854): the global layer.
+      const global = ctx.flag('global') || (ctx.str('project') ?? ctx.settings.project) === undefined;
+      if (global && !ctx.flag('global'))
+        ctx.io.err('note: no project given: the global layer (--project <slug> for one)');
+      const doc = global
         ? await ctx.call('getConfig', { query })
         : await ctx.call('getProjectConfig', { params: { id: ctx.project() }, query });
       const prefix = ctx.arg('path');

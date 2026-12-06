@@ -77,6 +77,35 @@ export class Context {
     return out;
   }
 
+  /**
+   * Values of a repeatable list flag (`multiple`): repeats and comma lists add up — `--status ready --status backlog`
+   * = `--status ready,backlog` — trimmed, without duplicates (task VM-854).
+   */
+  listValues(name: string): string[] {
+    const out = this.strs(name)
+      .flatMap((v) => v.split(','))
+      .map((v) => v.trim())
+      .filter((v) => v !== '');
+    return [...new Set(out)];
+  }
+
+  /**
+   * List query of repeatable shorthand flags (task VM-854): per flag, one value → the endpoint's shorthand
+   * (`status=ready`), several → `filter[<field>]=a,b` (any of them, the same as `--filter status=a,b`). A flag is
+   * `name` (shorthand and filter field alike) or `[flag, shorthand, field]`.
+   */
+  anyOf(...flags: (string | readonly [string, string, string?])[]): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    const filter: Record<string, string> = {};
+    for (const f of flags) {
+      const [flag, shorthand, field] = typeof f === 'string' ? [f, f, f] : [f[0], f[1], f[2] ?? f[1]];
+      const vs = this.listValues(flag);
+      if (vs.length === 1) out[shorthand] = vs[0];
+      else if (vs.length > 1) filter[field] = vs.join(',');
+    }
+    return Object.keys(filter).length > 0 ? { ...out, filter } : out;
+  }
+
   arg(name: string): string | undefined {
     const v = this.args[name];
     return typeof v === 'string' ? v : undefined;
@@ -184,7 +213,7 @@ export class Context {
     format: (item: T) => string,
     extraQuery: Record<string, unknown> = {},
   ): Promise<T[]> {
-    const query = { ...extraQuery, ...this.listQuery() };
+    const query = mergeQuery(extraQuery, this.listQuery(), this.command);
     const items: T[] = [];
     let next: string | null = null;
     for (let page = 0; page < 1000; page++) {
@@ -203,10 +232,34 @@ export class Context {
         .filter((f) => f !== '');
       const print = fields && fields.length > 0 ? (item: T) => fieldsLine(item, fields) : format;
       for (const item of items) this.io.out(print(item));
-      if (next) this.io.err(`more: --cursor ${next}`);
+      // On stderr, and loud (task VM-854): a script grepping stdout sees this page only — say how to get the rest.
+      if (next) {
+        this.io.err(
+          `more: --cursor ${next}  (only ${items.length} item${items.length === 1 ? '' : 's'} shown, more exist: use --all for every page)`,
+        );
+      }
     }
     return items;
   }
+}
+
+/**
+ * Shorthand query + the list flags' query; `filter` objects are merged (a multi-value shorthand is a filter, task
+ * VM-854). The same field from both is a usage error, never one silently winning.
+ */
+export function mergeQuery(
+  extra: Record<string, unknown>,
+  list: Record<string, unknown>,
+  command?: Command,
+): Record<string, unknown> {
+  const a = extra.filter as Record<string, unknown> | undefined;
+  const b = list.filter as Record<string, unknown> | undefined;
+  if (!a || !b) return { ...extra, ...list, ...(a || b ? { filter: a ?? b } : {}) };
+  for (const field of Object.keys(a)) {
+    if (field in b)
+      throw new UsageError(`${field} is filtered twice (a flag and --filter ${field}=…): use one of them`, command);
+  }
+  return { ...extra, ...list, filter: { ...a, ...b } };
 }
 
 /** The chosen fields of an item, in the given order, two spaces apart (`-` for a missing or null value). */

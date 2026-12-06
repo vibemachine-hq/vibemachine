@@ -129,7 +129,7 @@ describe('vibem task', () => {
     const page = await vibem(['task', 'ls', '-n', '2'], { env });
     expect(page.out).toHaveLength(2);
     expect(page.err[0]).toMatch(/^more: --cursor /);
-    const cursor = page.err[0]!.replace('more: --cursor ', '');
+    const cursor = page.err[0]!.split(' ')[2]!;
     expect((await vibem(['task', 'ls', '--cursor', cursor], { env })).out).toHaveLength(1);
     expect((await vibem(['task', 'ls', '-n', '1', '--all'], { env })).out).toHaveLength(3);
     const fields = await vibem(['task', 'ls', '--fields', 'key,status', '--json'], { env });

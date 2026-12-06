@@ -163,6 +163,7 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
       ),
       allowPositionals: true,
       strict: true,
+      tokens: true,
     });
   } catch (err) {
     // `--help` wins over every other mistake on the line (an agent asks for help to learn the options).
@@ -171,6 +172,7 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
   }
   // Help needs no arguments: `vibem project new --help` shows the help instead of "missing <name>".
   if (parsed.values.help === true) return { command: cmd, values: parsed.values as Parsed['values'], args: {} };
+  rejectRepeats(cmd, parsed.tokens ?? []);
   const positionals = [...parsed.positionals];
   const args: Record<string, string | string[] | undefined> = {};
   for (const spec of cmd.args ?? []) {
@@ -187,6 +189,28 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
   }
   if (positionals.length > 0) throw new UsageError(`unexpected argument ${positionals[0]}`, cmd);
   return { command: cmd, values: parsed.values as Parsed['values'], args };
+}
+
+/**
+ * A single-value option given twice fails loudly (task VM-854): `parseArgs` keeps the last value, so
+ * `task ls --status ready --status backlog` silently listed backlog only. Booleans may repeat (harmless).
+ */
+function rejectRepeats(cmd: Command, tokens: readonly { kind: string; name?: string; value?: string }[]): void {
+  const options = optionsOf(cmd);
+  const seen = new Map<string, string>();
+  for (const t of tokens) {
+    if (t.kind !== 'option' || !t.name) continue;
+    const spec = options[t.name];
+    if (!spec || spec.type !== 'string' || spec.multiple) continue;
+    const prev = seen.get(t.name);
+    if (prev !== undefined && prev !== t.value) {
+      throw new UsageError(
+        `--${t.name} given twice (${prev}, ${t.value ?? ''}): it takes one value; the last one would be used silently`,
+        cmd,
+      );
+    }
+    seen.set(t.name, t.value ?? '');
+  }
 }
 
 /** `-h`/`--help` among the options (before a `--` terminator). */

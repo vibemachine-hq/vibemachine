@@ -188,22 +188,27 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
 }
 
 const listOptions = {
-  status: { type: 'string', short: 's', value: '<status>', description: 'open|answered|resolved|expired' },
+  status: {
+    type: 'string',
+    short: 's',
+    multiple: true,
+    value: '<status,…>',
+    description: 'open|answered|resolved|expired (repeatable or a,b)',
+  },
   type: {
     type: 'string',
-    value: '<type>',
-    description: 'question|decision|approval|blocked|owner_task|proposal|health|limit|node',
+    multiple: true,
+    value: '<type,…>',
+    description: 'question|decision|approval|blocked|owner_task|proposal|health|limit|node (a,b)',
   },
-  urgency: { type: 'string', value: '<urgency>', description: 'low|normal|urgent' },
+  urgency: { type: 'string', multiple: true, value: '<urgency,…>', description: 'low|normal|urgent (a,b)' },
   project: { ...projectOpt, value: '<slug|global>', description: 'only this project, or global (default all)' },
 } as const;
 
 function listInbox(ctx: Context, mine: boolean): Promise<InboxItem[]> {
   const project = ctx.str('project');
   const extra = {
-    ...(ctx.str('status') ? { status: ctx.str('status') } : {}),
-    ...(ctx.str('type') ? { type: ctx.str('type') } : {}),
-    ...(ctx.str('urgency') ? { urgency: ctx.str('urgency') } : {}),
+    ...ctx.anyOf('status', 'type', 'urgency'),
     ...(project ? { project } : {}),
     ...(mine ? { mine: true } : {}),
   };
