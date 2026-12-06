@@ -1,0 +1,55 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "registry:2 (scripts/it-services.mjs)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Basic realm=\"vibem-test\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\",\"detail\":null}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Basic realm=\"vibem-test\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\",\"detail\":null}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Basic realm=\"vibem-test\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\",\"detail\":null}]}\n"
+      }
+    }
+  ]
+}

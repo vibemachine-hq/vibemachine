@@ -354,7 +354,9 @@ export class FakeIntegrationStrategy implements IntegrationStrategy {
 /**
  * Integration adapter with scripted answers (SPEC §17.44.3, task VM-817): every capability of its kinds is detected
  * unless listed in `missing` (capability → scopes the credential lacks); `health` answers from `healthQueue` (then ok);
- * `failWith` makes `test` fail. `calls` records the configs it got (credentials included, for isolation tests).
+ * `failWith` makes `test` fail as unreachable; `acceptSecret` (when set) rejects any other credential like a provider
+ * answering 401 (test: reachable but not ok; health: `revoked`). `calls` records the configs it got (credentials
+ * included, for isolation tests). It passes the adapter contract suite (VM-822, `packages/master/test/integration-contract.ts`).
  */
 export class FakeIntegrationAdapter implements IntegrationAdapter {
   readonly capabilities = { dryRun: true };
@@ -363,6 +365,7 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
   missing: Record<string, string[]> = {};
   healthQueue: IntegrationHealthOutcome[] = [];
   failWith: string | null = null;
+  acceptSecret: string | null = null;
   version = '1.0.0-fake';
 
   constructor(
@@ -371,28 +374,31 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
   ) {}
 
   private caps(): IntegrationCapability[] {
-    return this.kinds.flatMap((k) =>
-      INTEGRATION_CAPABILITIES[k].map((name) => {
-        const missing = this.missing[name] ?? [];
-        return {
-          name,
-          ok: missing.length === 0,
-          missing_scopes: missing,
-          detail: missing.length ? 'missing scopes' : null,
-        };
-      }),
-    );
+    // A name shared by two kinds (`webhooks`: git and tracker) is reported once.
+    return [...new Set(this.kinds.flatMap((k) => INTEGRATION_CAPABILITIES[k]))].map((name) => {
+      const missing = this.missing[name] ?? [];
+      return {
+        name,
+        ok: missing.length === 0,
+        missing_scopes: missing,
+        detail: missing.length ? 'missing scopes' : null,
+      };
+    });
   }
 
   detect(cfg: IntegrationConfig): Promise<readonly IntegrationCapability[]> {
     this.calls.push({ op: 'detect', cfg });
-    return Promise.resolve(this.caps());
+    if (this.failWith) return Promise.reject(new Error(this.failWith));
+    return Promise.resolve(this.rejected(cfg) ? [] : this.caps());
   }
 
   test(cfg: IntegrationConfig): Promise<IntegrationTestOutcome> {
     this.calls.push({ op: 'test', cfg });
     if (this.failWith) {
       return Promise.resolve({ ok: false, reachable: false, capabilities: [], error: this.failWith });
+    }
+    if (this.rejected(cfg)) {
+      return Promise.resolve({ ok: false, reachable: true, capabilities: [], error: 'credential rejected (401)' });
     }
     return Promise.resolve({
       ok: true,
@@ -405,6 +411,14 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
 
   health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome> {
     this.calls.push({ op: 'health', cfg });
-    return Promise.resolve(this.healthQueue.shift() ?? { ok: true });
+    const queued = this.healthQueue.shift();
+    if (queued) return Promise.resolve(queued);
+    if (this.failWith) return Promise.resolve({ ok: false, error: this.failWith });
+    if (this.rejected(cfg)) return Promise.resolve({ ok: false, error: 'credential rejected (401)', revoked: true });
+    return Promise.resolve({ ok: true });
+  }
+
+  private rejected(cfg: IntegrationConfig): boolean {
+    return this.acceptSecret !== null && cfg.auth.secret !== this.acceptSecret;
   }
 }
