@@ -102,7 +102,11 @@ export function ProjectIntegrationRoles({
   );
 }
 
-function RoleRow({
+/**
+ * One role. Its picker is disabled while the page saves (VM-1089): a click then undid the edit being sent while the row
+ * still showed the old layer, so nothing was staged and the box flipped back once the saved document arrived.
+ */
+export function RoleRow({
   role: r,
   options,
   rows,
@@ -130,6 +134,7 @@ function RoleRow({
     if (stagesOverride(row, value)) editing.edit(path, { kind: 'set', value });
     else editing.undo(path);
   };
+  const busy = editing.saving;
   const tab = tabPathOf(r.kind);
   const label = roleLabel(r.role);
   return (
@@ -165,7 +170,7 @@ function RoleRow({
           <fieldset className="flex min-w-0 flex-col gap-1">
             <legend className="sr-only">{`${label} for this project`}</legend>
             <label className="flex items-center gap-2 text-[13px] max-md:min-h-11">
-              <input type="checkbox" checked={!projectSet} onChange={useDefault} />
+              <input type="checkbox" checked={!projectSet} disabled={busy} onChange={useDefault} />
               Use the default
             </label>
             {shown.map((n) => (
@@ -173,6 +178,7 @@ function RoleRow({
                 <input
                   type="checkbox"
                   checked={current.includes(n)}
+                  disabled={busy}
                   onChange={(e) => set(e.target.checked ? [...current, n] : current.filter((x) => x !== n))}
                 />
                 <span className="min-w-0 truncate font-mono">{n}</span>
@@ -187,6 +193,7 @@ function RoleRow({
             aria-label={`${label} for this project`}
             className="h-9 w-full max-w-sm min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx max-md:h-11"
             value={projectSet ? (current[0] ?? '') : ''}
+            disabled={busy}
             onChange={(e) => (e.target.value ? set([e.target.value]) : useDefault())}
           >
             <option value="">Use the default</option>

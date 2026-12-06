@@ -151,14 +151,23 @@ test('project settings: integration roles with source, set and back to the defau
   await expect(roles).toBeVisible();
   const notify = roles.getByRole('listitem').filter({ hasText: /^notify/i });
   await shot(page, info, 'project-integration-roles');
+  // The source pill alone: the row's text also holds the sr-only legend "notify for this project" (VM-1089: matching
+  // the whole row passed before the save landed and could never fail to contain it afterwards).
+  const fromProject = notify.getByText('this project', { exact: true });
+  const saveBar = page.getByTestId('save-bar');
   // Pick web push for this project only, save: the source says so.
   await notify.getByRole('checkbox', { name: 'webpush' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(notify).toContainText('this project');
+  await expect(fromProject).toBeVisible();
+  await expect(saveBar).toHaveCount(0);
+  await expect(notify.getByRole('checkbox', { name: 'webpush' })).toBeChecked();
+  await expect(notify.getByRole('checkbox', { name: 'Use the default' })).not.toBeChecked();
   await shot(page, info, 'project-integration-roles-set');
   // Back to the default.
   await notify.getByRole('checkbox', { name: 'Use the default' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(notify).not.toContainText('this project');
+  await expect(fromProject).toHaveCount(0);
+  await expect(notify.getByText(/^(global|platform) default$/)).toBeVisible();
+  await expect(saveBar).toHaveCount(0);
   expect(problems).toEqual([]);
 });
