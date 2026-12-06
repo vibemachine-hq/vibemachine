@@ -3115,6 +3115,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   sessions keep the mirror path (VM-954 until VM-961), and post-run git still stages through the mirror (VM-953). A run
   image without the clone step falls back to the mirror path, so a newer node with an older image keeps working.
 
+- **2026-12-06 — Post-run git stages in a repo per session, merges in a repo per merge (task VM-953, VM-805).**
+  Pushing through the master's proxy (VM-806) was the other option, but the node's push is the gate that never lets
+  a run's credentials push: it uses the node's own push credential, checks file sizes and core dumps against the
+  remote's branches and pushes only to the record URL. Moving that into the proxy would change who pushes. So the
+  node keeps pushing, from a bare repo inside the session dir instead of the shared mirror: nothing outlives the
+  session, parallel sessions share no lock, and a salvage after a node restart finds it with the session. The first
+  import copies the session's history (a full clone, ~30 MiB for the largest repo); the remote fetch before a push is
+  then incremental. Node merges fetch into a throwaway repo (a clone's cost, 2–3 s, VM-805 measurements) for the full
+  history the merge base needs. The shared mirror stays only as the file browser's copy (refreshed after pushes,
+  best effort, a failure never fails a push) and for SSH sessions until VM-961. VM-955 decides whether to keep it.
+
 - **2026-12-06 — A paused project stops only automatic run starts (owner decision, task VM-939).** Reverses the part
   of VM-95 that gave runs of a paused project no new task, and VM-160's refusal of manual work runs. Found when a
   design run finished VM-928 after the owner paused the project: its `task start` was refused with `project_paused`,

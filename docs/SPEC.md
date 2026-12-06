@@ -1416,9 +1416,16 @@ of all settings plus the settings sections, and jump to the platform or project 
    before. A **kept session** (an interactive turn, a resume, a takeover of it) has `state.json` and keeps its clone:
    no plan, nothing cloned or fetched; only a new session clones. A run image without the clone step (it prints no
    marker) makes the node prepare the repos itself, as does a master without the proxy. *Interim (VM-954):* a session
-   with any SSH remote stays on the mirror path below until VM-961 routes SSH repos through the proxy. Post-run git
-   (commits, changed paths, push, salvage) still stages the branch in the node's mirror, which push fetches first and
-   import creates empty when missing; VM-953 removes that.
+   with any SSH remote stays on the mirror path below until VM-961 routes SSH repos through the proxy.
+   *Post-run git without the shared mirror (task VM-953):* commits, changed paths, the push after the run, push on
+   demand (§6.5) and salvage (VM-155) import the session branch from the (checked, untrusted) session repo into a
+   node-owned **staging repo per session** (`<root>/<slug>/sessions/<id>/push/<repo>.git`: never mounted, removed with
+   the session). A push first fetches the remote's branches into it with the node's credentials (mostly known
+   objects: the import brought the session's history), runs the size/core-dump check (VM-675) against them and pushes
+   to the record URL. Node-side merges (task 333, `git.merge`) fetch the remote into a throwaway bare repo
+   (`<root>/<slug>/merges/<id>.git`, full history for the merge base) and remove it afterwards. The shared
+   `mirrors/<repo>.git` is now only the file browser's copy (§14.1), refreshed best-effort after each push, plus the
+   SSH interim; VM-955 settles it. A later session continues its branch when the remote still has it.
 3. Node builds/pulls the project run image (cached by Dockerfile hash, built natively for the node arch). Task 34:
    the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
@@ -2963,8 +2970,9 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    saves them, for the later tasks of a run. Controllers are told to attach the owner's chat screenshots to the tasks
    they describe.
 6. **Worktree per run.** Since task VM-952 a run clones its repos itself in a first container of the run (§6.1 step
-   2); what follows describes the mirror path, which remains for sessions with SSH remotes (until VM-961), masters
-   without the git proxy, run images without the clone step and post-run staging (until VM-953). The node keeps one
+   2) and post-run git stages in a per-session repo (VM-953); what follows describes the mirror path, which remains for
+   sessions with SSH remotes (until VM-961), masters without the git proxy and run images without the clone step
+   (where "imports the session branch into the mirror" now means the session's staging repo). The node keeps one
    bare/mirror clone per repo per project and creates a **separate session repo per run** (and per chat/takeover) on
    `vibem/run-<id>`; removed after merge/retention. No two sessions share a
    working directory or a git dir, which makes parallel runs (M9), chats and takeover safe. Layout (tasks 35, 154,
