@@ -763,10 +763,6 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
 }
 
 /**
- * "Run now ▾" split menu (DESIGN §4 SplitButton): one click per mode (auto, dev, test, merge, research, design; VM-956)
- * and "Choose task, node…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
- */
-/**
  * Pause with its dropdown (VM-945, the Run now split-button pattern): Pause now (no automatic run starts, VM-939) or
  * Pause after cycle (no new tasks; the work in flight is merged and tested, then the project pauses).
  */
@@ -841,6 +837,10 @@ function PauseButton({
   );
 }
 
+/**
+ * "Run now ▾" split menu (DESIGN §4 SplitButton): one click per mode (auto, dev, test, merge, research, design; VM-956)
+ * and "Choose task, node…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
+ */
 function RunNowButton({
   disabled,
   reason,
