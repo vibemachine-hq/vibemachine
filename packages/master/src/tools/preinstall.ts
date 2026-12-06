@@ -13,6 +13,7 @@
 import { cacheEnvOf, CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
   isTestNode,
+  NIX_ENTRY_PREFIX,
   resolveConfig,
   type Config,
   type ConfigOverrides,
@@ -75,17 +76,29 @@ export function preinstallList(choice: ToolsChoice | string, custom: Config['too
   return [...new Set(list)];
 }
 
+/**
+ * The nixpkgs attributes of tool-list entries (SPEC §17.32.1, task VM-872): `nix:<attr>` entries and catalog names
+ * with a `nix` source; other entries (npm tools, MCP servers, unknown names) have none.
+ */
+export function entryNixAttrs(entries: readonly string[], custom: Config['tools']['custom'] = {}): string[] {
+  const byName = new Map(catalogEntries(custom).map((e) => [e.name, e]));
+  const attrs = entries.map((t) => {
+    if (t.startsWith(NIX_ENTRY_PREFIX)) return t.slice(NIX_ENTRY_PREFIX.length);
+    const e = byName.get(t);
+    return e?.source === 'nix' && e.attr ? e.attr : null;
+  });
+  return [...new Set(attrs.filter((a): a is string => a !== null))];
+}
+
 /** The `nix` entries of the preinstall list for a node (minus its exclusions): attrs for its shared profile. */
 export function preinstallNixAttrs(repos: Pick<Repositories, 'config'>, node?: Pick<Node, 'name'>): string[] {
   const global = repos.config.get()?.data as ConfigOverrides | undefined;
   const tools = resolveConfig(global ? { global } : {}).config.tools;
   const excluded = new Set(node ? (tools.exclude[node.name] ?? []) : []);
-  const byName = new Map(catalogEntries(tools.custom).map((e) => [e.name, e]));
-  return tools.preinstall
-    .filter((t) => !excluded.has(t))
-    .map((t) => byName.get(t))
-    .filter((e): e is CatalogEntry => e?.source === 'nix' && !!e.attr)
-    .map((e) => e.attr!);
+  return entryNixAttrs(
+    tools.preinstall.filter((t) => !excluded.has(t)),
+    tools.custom,
+  );
 }
 
 type Repos = Pick<Repositories, 'config' | 'inbox' | 'projects'>;
@@ -169,6 +182,11 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
       progress(Math.round((i / Math.max(wanted.length, 1)) * 100), name);
       const current = listed.find((t) => t.name === name)?.current ?? null;
       const entry = entries.get(name);
+      if (name.startsWith(NIX_ENTRY_PREFIX)) {
+        results[name] = { outcome: 'packages', version: null };
+        log(`${name}: via the shared package profile (package_sync)`);
+        continue;
+      }
       if (entry?.source === 'nix') {
         results[name] = { outcome: 'packages', version: null };
         log(`${name}: nixpkgs ${entry.attr} via the shared package profile (package_sync)`);

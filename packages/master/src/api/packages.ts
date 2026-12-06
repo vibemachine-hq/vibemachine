@@ -4,6 +4,7 @@ import type { Principal } from '../auth/routes.js';
 import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
 import { addCustomEntry, removeCustomEntry } from '../tools/preinstall.js';
+import { ToolListService, type ToolListEditor } from '../tools/list.js';
 import { HttpError } from '../errors.js';
 import type { PackageRequester, PackageService } from '../packages/service.js';
 import { actorOf } from './actor.js';
@@ -18,13 +19,33 @@ function requester(principal: Principal | null): PackageRequester {
   throw new HttpError(403, 'forbidden', 'not allowed to request packages');
 }
 
+function editor(principal: Principal | null): ToolListEditor {
+  const actor = actorOf(principal);
+  const grant = principal?.grant;
+  if (grant?.kind === 'controller') return { kind: 'controller', project: grant.project, actor };
+  if (grant?.kind === 'owner') return { kind: 'owner', actor };
+  throw new HttpError(403, 'forbidden', 'not allowed to edit tool lists');
+}
+
 /** `/packages` (SPEC §17.32, task 298): package lists (config edits), per-node state, sync and GC jobs. */
 export function registerPackageRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'projects'> },
   packages: PackageService,
-  config: Pick<ConfigService, 'patchGlobal'>,
+  config: Pick<ConfigService, 'patchGlobal' | 'patchProject'>,
 ): void {
+  // The tool lists (SPEC §17.32.1, task VM-872): the only lists owners and agents edit.
+  const toolLists = new ToolListService({
+    repos: deps.repos,
+    config,
+    assertKnown: (attrs, path) => packages.assertKnown(attrs, path),
+    describe: (attrs) => packages.describe(attrs),
+  });
+  registerRoute(api, routes.getToolList, deps, ({ query }) => toolLists.get(query.project));
+  registerRoute(api, routes.editToolList, deps, ({ body, principal }) => toolLists.edit(editor(principal), body));
+  registerRoute(api, routes.requestTools, deps, ({ body, principal }) =>
+    packages.request(requester(principal), body.attrs, body.project, body.reason),
+  );
   // Custom tool catalog entries (task 296) live in config like the package lists.
   registerRoute(api, routes.addCatalogEntry, deps, async ({ body, principal }) => {
     await packages.assertKnown([body.attr]);

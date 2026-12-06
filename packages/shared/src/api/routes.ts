@@ -73,6 +73,9 @@ import {
   NixpkgsPreviewRequest,
   NixpkgsRevisionChanged,
   NixpkgsRevisionRequest,
+  ToolList,
+  ToolListChange,
+  ToolListQuery,
 } from '../schemas/packages.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
@@ -3581,6 +3584,40 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: ToolCatalogNameParams,
     response: ToolCatalog,
+  },
+  getToolList: {
+    method: 'GET',
+    path: '/tools/list',
+    summary:
+      'A tool list (SPEC §17.32.1, task VM-872): the global list every node has (config tools.preinstall) or ' +
+      "?project= a project's own (tools.project); entries are catalog names or nix:<attr>",
+    tags: ['nodes'],
+    scopes: [O, C],
+    query: ToolListQuery,
+    response: ToolList,
+  },
+  editToolList: {
+    method: 'POST',
+    path: '/tools/list',
+    summary:
+      'Add or remove tools of the global list or a project list in one audited config change: catalog names, ' +
+      'nixpkgs attributes or nix:<attr>; an attribute outside the catalog becomes a custom entry (owner, global ' +
+      'controller) or a nix:<attr> entry (project controllers); Nix profiles follow in package_sync jobs',
+    tags: ['nodes'],
+    scopes: [O, C],
+    body: ToolListChange,
+    response: ToolList,
+  },
+  requestTools: {
+    method: 'POST',
+    path: '/tools/requests',
+    summary:
+      'An agent asks for tools (Nix packages) for its project: tools.agent_policy decides — listed in tools.project ' +
+      'at once or after an approval inbox item (alias of POST /packages/requests, task VM-872)',
+    tags: ['nodes'],
+    scopes: [O, C, R],
+    body: PackageRequest,
+    response: PackageRequestResult,
   },
   getPackages: {
     method: 'GET',

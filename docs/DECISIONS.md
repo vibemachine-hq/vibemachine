@@ -2910,11 +2910,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - **2026-12-06 — One tool list: the choices decision 71 left open (task VM-871, SPEC §17.32.1).** (1) The project
   list is a new key `tools.project` (effective per project, `tools.require` becomes its alias), not a project-layer
   `tools.preinstall`: config arrays are replaced whole across layers, so a project value of `tools.preinstall` would
-  hide the node-wide list in the effective config. (2) Only the owner's adds create custom catalog entries; a
-  controller or an approved agent request lists `nix:<attr>` in the project list. The catalog is the set agents may
-  add without asking (`agent_policy: catalog`), so a project-level add must not widen it for every project. For the
-  same reason project lists migrate to `nix:` entries, while the owner's `packages.shared` and `packages.catalog`
-  migrate to custom entries as the owner asked. (3) The migration is an owner action (dry run, then apply), not an
+  hide the node-wide list in the effective config. (2) Only the owner's (and the global controller's, which may already
+  add custom entries) adds create custom catalog entries; a project controller or an approved agent request lists
+  `nix:<attr>` in the project list, because the catalog is global and owner-curated. For the same reason project lists
+  migrate to `nix:` entries, while the owner's `packages.shared` migrates to custom entries as the owner asked. The
+  agent allowlist `packages.catalog` stays its own list: the seed catalog has 26 `nix` tools the default allowlist
+  lacks (trivy, semgrep, dotnet-sdk, …), so "catalog = the tool catalog" would let agents add them unasked. (3) The migration is an owner action (dry run, then apply), not an
   automatic upgrade step; until it is applied the legacy lists are unioned into the derived profiles, so neither the
   upgrade nor the migration can remove a package (apply refuses a profile that would shrink). (4) `tools.preinstall`
   grows to 500 entries, the size of `packages.shared`. (5) `POST /tools/list {add, remove, project?}` does the

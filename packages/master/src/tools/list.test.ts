@@ -1,0 +1,164 @@
+// One tool list (SPEC §17.32.1, task VM-872): tools.preinstall / tools.project are the edited lists, the Nix profiles
+// are derived from them (still unioned with the legacy packages.* lists), agent requests land in tools.project and the
+// agent policy keeps its legacy name per layer.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { ConfigService } from '../config/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { agentPolicy, desiredPackages, PackageService, projectWanted, sharedWanted } from '../packages/service.js';
+import { customNameFor, ToolListService } from './list.js';
+
+let mdb: MasterDatabase;
+let config: ConfigService;
+beforeEach(() => {
+  mdb = memoryDb();
+  config = new ConfigService({ db: mdb });
+});
+afterEach(() => mdb.close());
+
+const owner = { kind: 'owner' as const, actor: 'owner' };
+
+function lists(opts: { known?: string[] } = {}) {
+  return new ToolListService({
+    repos: mdb.repos,
+    config,
+    ...(opts.known
+      ? {
+          assertKnown: (attrs: readonly string[]) => {
+            const unknown = attrs.filter((a) => !opts.known!.includes(a));
+            return unknown.length ? Promise.reject(new Error(`unknown ${unknown.join(',')}`)) : Promise.resolve();
+          },
+          describe: (attrs: readonly string[]) =>
+            Promise.resolve(new Map(attrs.map((a) => [a, `the ${a} package`] as [string, string]))),
+        }
+      : {}),
+  });
+}
+
+describe('tool lists (task VM-872)', () => {
+  it('derives the shared and project Nix profiles from the tool lists, unioned with the legacy lists', () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    mdb.repos.config.put({
+      tools: { preinstall: ['codex', 'jq', 'nix:hello'] },
+      packages: { shared: ['tree'] },
+    });
+    mdb.repos.projects.update(p.id, {
+      config_overrides: { tools: { project: ['ripgrep', 'nix:ffmpeg'] }, packages: { project: ['redis'] } },
+    });
+    const project = mdb.repos.projects.get(p.id)!;
+    // codex is an npm tool (tool_preinstall), jq a seed nix entry, hello a raw attribute.
+    expect(sharedWanted(mdb.repos).sort()).toEqual(['hello', 'jq', 'tree']);
+    expect(projectWanted(mdb.repos, project).sort()).toEqual(['ffmpeg', 'redis', 'ripgrep']);
+    const desired = desiredPackages(mdb.repos);
+    expect(desired.profiles.find((x) => x.scope === 'project')?.attrs.sort()).toEqual(['ffmpeg', 'redis', 'ripgrep']);
+  });
+
+  it('owner adds: catalog names stay, a known attribute becomes its entry, an unknown one a custom entry', async () => {
+    const out = await lists({ known: ['hello', 'python3Packages.requests'] }).edit(owner, {
+      add: ['codex', 'ripgrep', 'hello', 'nix:python3Packages.requests'],
+    });
+    expect(out.scope).toBe('global');
+    expect(out.custom_added).toEqual(['hello', 'python3packages-requests']);
+    expect(out.entries.map((e) => e.entry)).toEqual(['codex', 'ripgrep', 'hello', 'python3packages-requests']);
+    const tools = (mdb.repos.config.get()?.data as { tools: Record<string, unknown> }).tools;
+    expect(tools.preinstall).toEqual(['codex', 'ripgrep', 'hello', 'python3packages-requests']);
+    expect(tools.custom).toEqual({
+      hello: { attr: 'hello', category: 'custom', description: 'the hello package' },
+      'python3packages-requests': {
+        attr: 'python3Packages.requests',
+        category: 'custom',
+        description: 'the python3Packages.requests package',
+      },
+    });
+    expect(sharedWanted(mdb.repos)).toEqual(expect.arrayContaining(['ripgrep', 'hello', 'python3Packages.requests']));
+    // The next add of the same attribute finds the custom entry instead of making another one.
+    const again = await lists().edit(owner, { add: ['hello'] });
+    expect(again.custom_added).toEqual([]);
+    // Unknown attributes are refused before anything changes.
+    await expect(lists({ known: [] }).edit(owner, { add: ['nope'] })).rejects.toThrow(/unknown nope/);
+  });
+
+  it('a project controller gets nix:<attr> in its own project list and leaves the catalog alone', async () => {
+    const a = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const b = mdb.repos.projects.create({ slug: 'beta', name: 'Beta' });
+    const ctl = { kind: 'controller' as const, project: a.id, actor: 'controller:alpha' };
+    const out = await lists().edit(ctl, { add: ['hello', 'jq'] });
+    expect(out).toMatchObject({ scope: 'project', project_id: a.id, custom_added: [] });
+    expect(out.entries.map((e) => [e.entry, e.source, e.attr])).toEqual([
+      ['nix:hello', 'nix', 'hello'],
+      ['jq', 'nix', 'jq'],
+    ]);
+    expect(mdb.repos.projects.get(a.id)?.config_overrides).toEqual({ tools: { project: ['nix:hello', 'jq'] } });
+    expect(mdb.repos.config.get()?.data ?? {}).toEqual({});
+    // Another project or the global list: refused.
+    await expect(lists().edit(ctl, { add: ['jq'], project: b.slug })).rejects.toThrow(/another project/);
+    // Removing by attribute drops the entry whatever form it has.
+    const removed = await lists().edit(ctl, { remove: ['hello', 'nix:jq'] });
+    expect(removed.entries).toEqual([]);
+  });
+
+  it('a project list takes Nix packages only (npm tools and MCP servers stay in tools.require for now)', async () => {
+    const a = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    await expect(lists().edit(owner, { add: ['playwright'], project: a.slug })).rejects.toThrow(/tools\.require/);
+    await expect(lists().edit(owner, { add: [] })).rejects.toThrow(/nothing to add/);
+  });
+
+  it('custom entry names are derived from the attribute and never collide', () => {
+    expect(customNameFor('ripgrep', new Set())).toBe('ripgrep');
+    expect(customNameFor('python3Packages.requests', new Set())).toBe('python3packages-requests');
+    expect(customNameFor('gtk+3', new Set(['gtk-3']))).toBe('gtk-3-2');
+    expect(customNameFor('_private', new Set())).toBe('private');
+  });
+});
+
+describe('agent requests and policy (task VM-872)', () => {
+  function packages() {
+    return new PackageService({ repos: mdb.repos, config, nodes: {} as never });
+  }
+
+  it('the agent policy resolves its legacy name per layer: a project packages.agent_policy beats a global tools.agent_policy', () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    expect(agentPolicy(mdb.repos, null)).toBe('catalog');
+    mdb.repos.config.put({ tools: { agent_policy: 'allow' }, packages: { agent_policy: 'ask' } });
+    expect(agentPolicy(mdb.repos, null)).toBe('allow');
+    mdb.repos.projects.update(p.id, { config_overrides: { packages: { agent_policy: 'ask' } } });
+    expect(agentPolicy(mdb.repos, mdb.repos.projects.get(p.id)!)).toBe('ask');
+    mdb.repos.projects.update(p.id, { config_overrides: { tools: { agent_policy: 'catalog' } } });
+    expect(agentPolicy(mdb.repos, mdb.repos.projects.get(p.id)!)).toBe('catalog');
+  });
+
+  it('allowed requests land in tools.project (catalog names where a nix entry has the attribute, else nix:<attr>)', async () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    mdb.repos.config.put({ packages: { catalog: ['jq', 'ripgrep'] } });
+    const run = { kind: 'run' as const, run: 'R1', project: p.id, actor: 'run:R1' };
+    const r = await packages().request(run, ['jq', 'ripgrep'], undefined);
+    expect(r).toMatchObject({ status: 'installing', project: 'alpha' });
+    expect(mdb.repos.projects.get(p.id)?.config_overrides).toEqual({ tools: { project: ['jq', 'ripgrep'] } });
+    // Already listed (through tools.project) → nothing changes.
+    expect((await packages().request(run, ['jq'], undefined)).status).toBe('listed');
+    // tools.agent_policy allow: a non-catalog package is added as nix:<attr>.
+    mdb.repos.projects.update(p.id, {
+      config_overrides: { tools: { project: ['jq', 'ripgrep'], agent_policy: 'allow' } },
+    });
+    expect((await packages().request(run, ['hello'], undefined)).status).toBe('installing');
+    expect(mdb.repos.projects.get(p.id)?.config_overrides).toMatchObject({
+      tools: { project: ['jq', 'ripgrep', 'nix:hello'] },
+    });
+  });
+
+  it('an approved request adds its packages to tools.project', async () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const run = { kind: 'run' as const, run: 'R1', project: p.id, actor: 'run:R1' };
+    const svc = packages();
+    const r = await svc.request(run, ['hello'], undefined, 'needs it');
+    expect(r.status).toBe('pending_approval');
+    const item = mdb.repos.inbox.get(r.approval_id!)!;
+    expect(item.context).toContain('tools.project');
+    expect(item.context).toContain('tools.agent_policy');
+    svc.onEvent({
+      type: 'inbox.answered',
+      data: { ...item, answer: { option: 'approve', by: 'owner' } } as never,
+    });
+    expect(mdb.repos.projects.get(p.id)?.config_overrides).toEqual({ tools: { project: ['nix:hello'] } });
+  });
+});

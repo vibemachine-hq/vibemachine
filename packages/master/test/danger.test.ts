@@ -98,6 +98,7 @@ const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
   gates: { gates: ['deploy'] },
   gate_hooks: { gate_hooks: { deploy: { webhook: 'http://127.0.0.1:3109/hook' } } },
   'packages.agent_policy': { packages: { agent_policy: 'allow' } },
+  'tools.agent_policy': { tools: { agent_policy: 'allow' } },
   network: { network: { dev: { policy: 'none' } } },
   runtime: { runtime: { dev: 'host' } },
   run_as: { run_as: { dev: 'root' } },
