@@ -1,0 +1,76 @@
+/** Chat requests of controller and chat sessions (task VM-994). */
+import type { ChatRequest, ChatRequestKind, ChatRequestState } from '@vibem/shared';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { chatRequests } from '../schema.js';
+import type { RepoContext } from './context.js';
+
+export interface ChatRequestInput {
+  project_id: string;
+  run_id: string;
+  kind: ChatRequestKind;
+  spec: Record<string, unknown>;
+  created_by: string;
+  expires_at: string;
+  created_at?: string;
+}
+
+export type ChatRequestResolution = Pick<ChatRequest, 'state' | 'answer' | 'summary' | 'resolved_by' | 'delivered_to'>;
+
+const row = (r: typeof chatRequests.$inferSelect): ChatRequest => ({
+  ...r,
+  kind: r.kind as ChatRequestKind,
+  state: r.state as ChatRequestState,
+  answer: r.answer ?? null,
+});
+
+export function chatRequestsRepository({ db, newId, now }: RepoContext) {
+  return {
+    create(input: ChatRequestInput): ChatRequest {
+      return row(
+        db
+          .insert(chatRequests)
+          .values({
+            id: newId(),
+            ...input,
+            state: 'pending',
+            answer: null,
+            summary: null,
+            resolved_by: null,
+            delivered_to: null,
+            created_at: input.created_at ?? now(),
+            resolved_at: null,
+          })
+          .returning()
+          .get(),
+      );
+    },
+
+    get(id: string): ChatRequest | undefined {
+      const r = db.select().from(chatRequests).where(eq(chatRequests.id, id)).get();
+      return r ? row(r) : undefined;
+    },
+
+    /** Oldest first; optionally only some states. */
+    listByRun(runId: string, states?: readonly ChatRequestState[]): ChatRequest[] {
+      const byRun = eq(chatRequests.run_id, runId);
+      return db
+        .select()
+        .from(chatRequests)
+        .where(states?.length ? and(byRun, inArray(chatRequests.state, [...states])) : byRun)
+        .orderBy(asc(chatRequests.created_at), asc(chatRequests.id))
+        .all()
+        .map(row);
+    },
+
+    /** Resolves a pending request; undefined when it is no longer pending (a concurrent answer won). */
+    resolve(id: string, res: ChatRequestResolution): ChatRequest | undefined {
+      const r = db
+        .update(chatRequests)
+        .set({ ...res, resolved_at: now() })
+        .where(and(eq(chatRequests.id, id), eq(chatRequests.state, 'pending')))
+        .returning()
+        .get();
+      return r ? row(r) : undefined;
+    },
+  };
+}

@@ -1,0 +1,253 @@
+/**
+ * Chat requests (task VM-994, SPEC §10): a controller or chat session sends a structured request into its chat
+ * (`vibem chat request`), the chat renders it as an inline window, and the owner's answer reaches the session as a
+ * message — a one-line summary and the answer as JSON — through the normal input path, which wakes a sleeping session.
+ * The widgets (secret, questions, apply as owner) are kinds of this mechanism.
+ *
+ * States: pending → answered | cancelled | expired. Expiry and the end of a chat are applied when a request is read.
+ * A controller session that ended (refreshed) does not cancel its requests: the answer goes to the project's current
+ * controller session.
+ */
+import {
+  CHAT_REQUEST_EXPIRY_S,
+  CHAT_REQUEST_KIND_RULES,
+  CHAT_REQUEST_STATES,
+  chatRequestDismissedMessage,
+  chatRequestMessage,
+  type ChatRequest,
+  type ChatRequestCreate,
+  type ChatRequestState,
+  type JsonObject,
+  type Project,
+  type Run,
+} from '@vibem/shared';
+import type { Grant } from '../auth/tokens.js';
+import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+export interface ChatRequestDeps {
+  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'>;
+  /**
+   * Delivers a message to the session of a request and returns the run it went to: the session itself while it is
+   * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
+   */
+  deliver: (run: Run, project: Project, text: string, actor: string) => Promise<Run>;
+  events?: Pick<EventBus, 'publish'>;
+  now?: () => number;
+}
+
+const OPEN: ReadonlySet<string> = new Set(['running', 'idle', 'starting', 'queued']);
+
+export class ChatRequests {
+  private readonly now: () => number;
+
+  constructor(private readonly deps: ChatRequestDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  /** `POST /runs/:id/chat-requests`: only controller and chat sessions, run tokens their own run. */
+  create(runId: string, body: ChatRequestCreate, grant: Grant | undefined, actor: string): ChatRequest {
+    const run = this.run(runId);
+    this.checkAccess(run, grant);
+    if (run.mode !== 'controller' && run.mode !== 'chat') {
+      throw HttpError.conflict(`run ${run.id} is a ${run.mode} run; only controller and chat sessions have a chat`, {
+        reason: 'not_interactive',
+      });
+    }
+    if (TERMINAL_RUN_STATUSES.has(run.status)) {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}`, { reason: 'not_running' });
+    }
+    const rules = CHAT_REQUEST_KIND_RULES[body.kind];
+    const spec = rules.spec.safeParse(body.spec);
+    if (!spec.success) {
+      throw HttpError.badRequest(`invalid ${body.kind} request: ${issues(spec.error)}`, { reason: 'invalid_spec' });
+    }
+    const expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
+    const req = this.deps.repos.chatRequests.create({
+      project_id: run.project_id,
+      run_id: run.id,
+      kind: body.kind,
+      spec: spec.data as Record<string, unknown>,
+      created_by: actor,
+      created_at: new Date(this.now()).toISOString(),
+      expires_at: new Date(this.now() + expiresIn * 1000).toISOString(),
+    });
+    this.publish(req, run, actor, `asks: ${rules.title(req.spec)}`);
+    return req;
+  }
+
+  /** `GET /runs/:id/chat-requests`, oldest first. */
+  list(runId: string, grant: Grant | undefined, states?: string): { items: ChatRequest[] } {
+    const run = this.run(runId);
+    this.checkAccess(run, grant);
+    const wanted = states ? parseStates(states) : undefined;
+    const items = this.deps.repos.chatRequests.listByRun(run.id).map((r) => this.settle(r, run));
+    return { items: wanted ? items.filter((r) => wanted.includes(r.state)) : items };
+  }
+
+  /** `GET /chat-requests/:id`. */
+  get(id: string, grant: Grant | undefined): ChatRequest {
+    const { req, run } = this.load(id, grant);
+    return this.settle(req, run);
+  }
+
+  /** `POST /chat-requests/:id/answer` (owner): the answer goes to the session first, then the request is answered. */
+  async answer(id: string, answer: Record<string, unknown>, actor: string): Promise<ChatRequest> {
+    const { req: stored, run } = this.load(id, { kind: 'owner' });
+    const req = this.pending(this.settle(stored, run));
+    const rules = CHAT_REQUEST_KIND_RULES[req.kind];
+    const parsed = rules.answer.safeParse(answer);
+    if (!parsed.success) {
+      throw HttpError.badRequest(`invalid answer: ${issues(parsed.error)}`, { reason: 'invalid_answer' });
+    }
+    const value = parsed.data as Record<string, unknown>;
+    // Delivered first: an answer the session never got must stay answerable.
+    const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor);
+    const done = this.deps.repos.chatRequests.resolve(req.id, {
+      state: 'answered',
+      answer: value,
+      summary: oneLine(rules.summary(value)),
+      resolved_by: actor,
+      delivered_to: to.id,
+    });
+    if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    this.publish(done, run, actor, `answered: ${done.summary}`);
+    return done;
+  }
+
+  /**
+   * `POST /chat-requests/:id/cancel`: the session that sent it withdraws it, or the owner dismisses it — then the
+   * session is told, so it does not wait for an answer that never comes.
+   */
+  async cancel(id: string, reason: string | undefined, grant: Grant | undefined, actor: string): Promise<ChatRequest> {
+    const { req: stored, run } = this.load(id, grant);
+    const req = this.pending(this.settle(stored, run));
+    const byOwner = grant === undefined || grant.kind === 'owner';
+    let deliveredTo: string | null = null;
+    if (byOwner) {
+      const to = await this.deps
+        .deliver(run, this.project(run), chatRequestDismissedMessage(req, reason), actor)
+        .catch(() => null);
+      deliveredTo = to?.id ?? null;
+    }
+    const done = this.deps.repos.chatRequests.resolve(req.id, {
+      state: 'cancelled',
+      answer: null,
+      summary: reason?.trim() || (byOwner ? 'dismissed by the owner' : 'withdrawn by the session'),
+      resolved_by: actor,
+      delivered_to: deliveredTo,
+    });
+    if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    this.publish(done, run, actor, `cancelled: ${done.summary}`);
+    return done;
+  }
+
+  // ── helpers ──────────────────────────────────────────────────────────────
+
+  /** Applies expiry and the end of a chat to a pending request (stored, so it happens once). */
+  private settle(req: ChatRequest, run: Run): ChatRequest {
+    if (req.state !== 'pending') return req;
+    let state: ChatRequestState | null = null;
+    let summary = '';
+    if (Date.parse(req.expires_at) <= this.now()) {
+      state = 'expired';
+      summary = 'expired unanswered';
+    } else if (run.mode === 'chat' && TERMINAL_RUN_STATUSES.has(run.status)) {
+      state = 'cancelled';
+      summary = 'the chat ended';
+    }
+    if (!state) return req;
+    const done = this.deps.repos.chatRequests.resolve(req.id, {
+      state,
+      answer: null,
+      summary,
+      resolved_by: 'system',
+      delivered_to: null,
+    });
+    if (!done) return this.deps.repos.chatRequests.get(req.id) ?? req;
+    this.publish(done, run, 'system', summary);
+    return done;
+  }
+
+  private pending(req: ChatRequest): ChatRequest {
+    if (req.state !== 'pending') throw this.notPending(req);
+    return req;
+  }
+
+  private notPending(req: ChatRequest): HttpError {
+    return HttpError.conflict(`chat request ${req.id} is ${req.state}`, { reason: 'not_pending', request: req });
+  }
+
+  private load(id: string, grant: Grant | undefined): { req: ChatRequest; run: Run } {
+    const req = this.deps.repos.chatRequests.get(id);
+    if (!req) throw HttpError.notFound('chat request not found');
+    const run = this.run(req.run_id);
+    this.checkAccess(run, grant);
+    return { req, run };
+  }
+
+  private run(id: string): Run {
+    const run = this.deps.repos.runs.get(id) as Run | undefined;
+    if (!run) throw HttpError.notFound('run not found');
+    return run;
+  }
+
+  private project(run: Run): Project {
+    const project = this.deps.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project) throw HttpError.notFound('project not found');
+    return project;
+  }
+
+  /** Run tokens: their own run; controller tokens: the controller sessions of their project (global: internal). */
+  private checkAccess(run: Run, grant: Grant | undefined): void {
+    if (!grant || grant.kind === 'owner') return;
+    if (grant.kind === 'run' && grant.run === run.id) return;
+    if (grant.kind === 'controller') {
+      if (grant.project === null ? this.project(run).internal === true : grant.project === run.project_id) {
+        if (run.mode === 'controller' || grant.project !== null) return;
+      }
+    }
+    throw new HttpError(403, 'forbidden', "a session can only use its own chat's requests");
+  }
+
+  private publish(req: ChatRequest, run: Run, actor: string, what: string): void {
+    this.deps.events?.publish({
+      type: 'run.chat_request',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `chat request ${req.id} ${what}`.slice(0, 200),
+      data: { request_id: req.id, kind: req.kind, state: req.state } as JsonObject,
+    });
+  }
+}
+
+/** Whether the session a request belongs to can still take a message itself. */
+export function sessionOpen(run: Run): boolean {
+  return OPEN.has(run.status);
+}
+
+function parseStates(raw: string): ChatRequestState[] {
+  const out = raw.split(',').filter(Boolean);
+  for (const s of out) {
+    if (!(CHAT_REQUEST_STATES as readonly string[]).includes(s)) {
+      throw HttpError.badRequest(`unknown state ${s}; one of ${CHAT_REQUEST_STATES.join(', ')}`);
+    }
+  }
+  return out as ChatRequestState[];
+}
+
+function issues(err: { issues: readonly { path: readonly PropertyKey[]; message: string }[] }): string {
+  return err.issues
+    .slice(0, 5)
+    .map((i) => `${i.path.length ? `${i.path.map(String).join('.')}: ` : ''}${i.message}`)
+    .join('; ');
+}
+
+function oneLine(s: string): string {
+  const t = s.replace(/\s+/g, ' ').trim();
+  return t.length > 300 ? `${t.slice(0, 299)}…` : t;
+}

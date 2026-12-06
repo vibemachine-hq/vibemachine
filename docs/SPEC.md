@@ -2359,6 +2359,22 @@ event's `data.placement`.
   keep" field) next to Fresh context; `/compact …` typed in the composer does the same. A running session compacts
   after its current turn; an idle one is resumed with it. Codex cannot compact in place (its `exec` JSON mode has no
   such command): the button is disabled with that reason and the API answers 409 `not_supported`.
+- **Chat requests** (owner 2026-12-06, task VM-994): a controller (project or global) or chat session asks the owner
+  for data or a choice through a small window in its chat instead of plain text — `vibem chat request <kind> <spec>`
+  (spec: JSON, `-` or `@file`; MCP `create_chat_request`), `POST /runs/:id/chat-requests`. The request is stored
+  (`chat_requests`: kind, spec, state `pending` → `answered` | `cancelled` | `expired`, answer, one-line summary, who
+  resolved it, the session the answer went to) and shown inline in the chat at the time it was asked; pending ones stay
+  answerable after a reload and on another device (desktop and phone). The owner's answer (`POST
+  /chat-requests/:id/answer`) reaches the session as a message through the normal input path — so it wakes a sleeping
+  session — as a one-line summary (`[chat request <id> answered] <title> → <answer>`) followed by the answer as JSON;
+  it is delivered before the request is marked answered, so an answer the session never got stays answerable. A
+  refreshed controller's request is answered into the project's current controller session; a chat that ended cancels
+  its requests (`the chat ended`); unanswered requests expire after 7 days (`expires_in_s`, at most 30). The owner's
+  Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
+  request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
+  answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
+  10 quick picks; answer `{text}`); the secret, questions and apply-as-owner widgets are further kinds (VM-995,
+  VM-996, VM-998). Run tokens reach only their own run's requests, controller tokens their project's.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,
@@ -2381,8 +2397,8 @@ event's `data.placement`.
   input: the run becomes **`idle`** — shown as **sleeping** (not ended, no merge, run tokens revoked, no node
   reservation, no account slot) — and the node keeps its session dir and worktree. **Sleep** (task VM-957) does this on
   demand: `POST /runs/:id/control {action: sleep}` (node protocol 38), `vibem run sleep <id>`, `vibem controller sleep
-  [--global]` and the Sleep button of the controller/chat bar (desktop widths); the node lets the session go at once
-  between turns, else right after the current one (reason `put to sleep`). The provider's prompt cache is cold after a
+  [--global]` and the Sleep button of the controller/chat bar (on narrow cards such as phones an item of the bar's "⋯"
+  session menu, with Fresh context and End chat, task VM-967); the node lets the session go at once between turns, else right after the current one (reason `put to sleep`). The provider's prompt cache is cold after a
   long sleep, so the first turn after it costs more; auto-sleep is never shorter than 5 min. **Background jobs and wake-ups** (task VM-958): the jobs of a session (Bash/Agent `run_in_background`, Monitor) die with its container, so a session whose jobs still run stays awake past its auto-sleep time — the system log says `staying awake: 1 background job running (pnpm build); it sleeps when they end`; it checks every minute and sleeps once they end, at most 2 h past the auto-sleep time for a job that never reports its end — and Sleep is refused while they run (`cannot sleep yet: …`; one asked for mid-turn waits for them). A wake-up the session scheduled (Claude `ScheduleWakeup`, transcript activity `wake`) survives the sleep: the master checks sleeping controller and chat sessions every 30 s and resumes one whose wake-up is due with a short message (`Scheduled wake-up (<reason>): the session slept …`), through the controller's delivery (held on a usage limit) for a project's current controller, as input otherwise; each wake-up once, a failed resume is logged and not retried. **Waking elsewhere** (task VM-959): a message (or wake-up) for a sleeping session whose node was removed, is unreachable, draining or not connected, or whose account was removed, switched off, is at its limit or had its login on that node refused (a cordoned node still resumes its own sessions) does not resume it there: when a fresh session can start (another node or account; checked first), the sleeping one ends `refreshed (it slept and could not wake on its node: <cause>; the message went to a new session)` — a controller with its refresh summary, which the fresh controller session starts from; a chat's fresh session is told it starts without the context; what it pushed is merged and its node drops the kept worktree — and the message goes to the fresh session (`run.resume_lost` with `continued_in` and `reason`, like a conversation the provider lost). When nothing can take it, it stays asleep and the message is refused with 409 `resume_blocked`. **Expiry**: a session asleep for 14 days (the node's kept-session lifetime, VM-288) ends `expired (asleep since …)`, a controller writing its refresh summary first. The next message resumes it on the same node (`run.start` with the
   provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
   A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.

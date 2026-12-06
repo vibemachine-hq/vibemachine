@@ -878,6 +878,30 @@ export const controllerPending = sqliteTable(
   (t) => [index('controller_pending_project_idx').on(t.project_id)],
 );
 
+/** Chat requests (task VM-994): structured requests a session sends into its chat, answered by the owner inline. */
+export const chatRequests = sqliteTable(
+  'chat_requests',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    run_id: text('run_id').notNull(),
+    kind: text('kind').notNull(),
+    spec: json<Record<string, unknown>>('spec').notNull(),
+    state: text('state').notNull(),
+    answer: json<Record<string, unknown>>('answer'),
+    summary: text('summary'),
+    resolved_by: text('resolved_by'),
+    delivered_to: text('delivered_to'),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    resolved_at: text('resolved_at'),
+    expires_at: text('expires_at').notNull(),
+  },
+  (t) => [index('chat_requests_run_idx').on(t.run_id), index('chat_requests_state_idx').on(t.state)],
+);
+
 export const mcpCatalog = sqliteTable('mcp_catalog', {
   name: text('name').primaryKey(),
   version: ver(),

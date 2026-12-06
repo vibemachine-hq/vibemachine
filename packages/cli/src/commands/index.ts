@@ -15,6 +15,7 @@ import { terminalCommands } from './terminals.js';
 import { containerActionCommands, containerCommands } from './containers.js';
 import { coreCommands } from './core.js';
 import { inboxCommands } from './inbox.js';
+import { chatRequestCommands } from './chat-requests.js';
 import { knowledgeCommands } from './knowledge.js';
 import { integrationCommands } from './integrations.js';
 import { mcpCommands } from './mcp.js';
@@ -47,6 +48,7 @@ export const COMMANDS: readonly Command[] = [
   ...dbMaintenanceCommands,
   ...taskCommands,
   ...inboxCommands,
+  ...chatRequestCommands,
   ...knowledgeCommands,
   ...opsCommands,
   ...nodeCommands,

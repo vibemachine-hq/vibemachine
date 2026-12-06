@@ -36,6 +36,7 @@ import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { DangerModeStrip } from './DangerModeStrip.js';
+import { SessionMenu } from './SessionMenu.js';
 import { LimitStatus } from './LimitStatus.js';
 import { EarlierSessions, useEarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
@@ -45,6 +46,7 @@ import { useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
+import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
 
 export interface ControllerChatProps {
   /**
@@ -133,6 +135,11 @@ export function sessionHint(run: Run | null, nodeDown?: string | null, hadEarlie
 export function replacedSession(shown: string | null, next: string | null): string | null {
   return shown !== null && shown !== next ? shown : null;
 }
+
+const SLEEP_HINT =
+  'Sleep: after its current turn the session frees its node; your next message wakes it with its context';
+const FRESH_HINT = 'Fresh context: end this session and start the next one from a summary';
+const END_HINT = 'End the chat; its commits merge';
 
 export function ControllerChat({
   draftKey,
@@ -292,6 +299,9 @@ export function ControllerChat({
   const starting = run?.status === 'queued' || run?.status === 'starting';
   const open = run?.status === 'running' || run?.status === 'idle';
   const canRefresh = Boolean(refresh) && open;
+  const canEnd = Boolean(end) && open;
+  // Only a running session can be put to sleep; an idle one already sleeps (task VM-957).
+  const sleepable = run?.status === 'running' ? run : null;
   // A chat that ended is closed: a new chat is a new session (the controller's next message starts one instead).
   const closed = Boolean(end) && run !== null && !open && !starting;
   const used = run ? contextTokens(run) : 0;
@@ -537,40 +547,69 @@ export function ControllerChat({
               onCompact={(instructions) => doCompact.mutate(instructions)}
             />
           ) : null}
-          {/* Narrow cards (phones) leave it out so the state stays readable: auto-sleep and `vibem run sleep` cover
-              them (task VM-957). */}
-          {run?.status === 'running' ? (
-            <span className="hidden @md:inline-flex">
+          {/* Wide cards: the session actions as icon buttons. Narrow cards (phones) fold them into one "⋯" menu so
+              the state stays readable and Sleep is still reachable (tasks VM-957, VM-967). */}
+          <div className="hidden shrink-0 items-center gap-2 max-md:gap-1.5 @md:flex">
+            {sleepable ? (
               <Button
                 square
                 disabled={doSleep.isPending}
-                onClick={() => doSleep.mutate(run.id)}
-                title={
-                  doSleep.error
-                    ? `Sleep failed: ${errorMessage(doSleep.error)}`
-                    : 'Sleep: after its current turn the session frees its node; your next message wakes it with its context'
-                }
+                onClick={() => doSleep.mutate(sleepable.id)}
+                title={doSleep.error ? `Sleep failed: ${errorMessage(doSleep.error)}` : SLEEP_HINT}
                 label="Sleep"
               >
                 <Moon size={14} aria-hidden="true" />
               </Button>
-            </span>
-          ) : null}
-          {canRefresh ? (
-            <Button
-              square
-              onClick={() => setConfirmRefresh(true)}
-              title="Fresh context: end this session and start the next one from a summary"
-              label="Fresh context"
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-            </Button>
-          ) : null}
-          {end && open ? (
-            <Button square onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
-              <Square size={13} aria-hidden="true" />
-            </Button>
-          ) : null}
+            ) : null}
+            {canRefresh ? (
+              <Button square onClick={() => setConfirmRefresh(true)} title={FRESH_HINT} label="Fresh context">
+                <RotateCcw size={14} aria-hidden="true" />
+              </Button>
+            ) : null}
+            {canEnd ? (
+              <Button square onClick={() => setConfirmEnd(true)} title={END_HINT} label="End chat">
+                <Square size={13} aria-hidden="true" />
+              </Button>
+            ) : null}
+          </div>
+          <div className="@md:hidden">
+            <SessionMenu
+              items={[
+                ...(sleepable
+                  ? [
+                      {
+                        label: 'Sleep',
+                        icon: <Moon size={14} />,
+                        hint: 'Frees its node after this turn; your next message wakes it with its context',
+                        disabled: doSleep.isPending,
+                        onSelect: () => doSleep.mutate(sleepable.id),
+                      },
+                    ]
+                  : []),
+                ...(canRefresh
+                  ? [
+                      {
+                        label: 'Fresh context',
+                        icon: <RotateCcw size={14} />,
+                        hint: 'Ends this session; the next one starts from a summary',
+                        onSelect: () => setConfirmRefresh(true),
+                      },
+                    ]
+                  : []),
+                ...(canEnd
+                  ? [
+                      {
+                        label: 'End chat',
+                        icon: <Square size={13} />,
+                        hint: 'Stops the session; its commits merge',
+                        danger: true,
+                        onSelect: () => setConfirmEnd(true),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </div>
         </div>
         {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
         {run && nodeDown ? (
@@ -584,6 +623,12 @@ export function ControllerChat({
             <span className="min-w-0 [overflow-wrap:anywhere]">
               {`Node ${nodeDown} offline — messages reach the session once it is back.`}
             </span>
+          </div>
+        ) : null}
+        {/* A failed Sleep on a narrow card (task VM-967): the menu has no tooltip to carry it. */}
+        {doSleep.error ? (
+          <div role="alert" className="border-b border-bd px-2 py-1.5 text-[12px] text-red @md:hidden">
+            {`Sleep failed: ${errorMessage(doSleep.error)}`}
           </div>
         ) : null}
         {/* Past the refresh threshold (task VM-78): say when the automatic refresh happens and offer it now. */}
@@ -970,17 +1015,21 @@ function ChatTranscript({
       (await api.ops.listActivity({ query: { run: run.id, type: 'run.repos_fetched', limit: 5 } }))
         .items as ActivityEvent[],
   });
+  const requests = useChatRequests(run.id);
   const blocks = useMemo(() => {
     const wake = (fetched.data ?? [])
       .map(reposFetchedOf)
       .filter((w): w is ReposFetched => w !== null && w.repos.length > 0)
       .sort((a, b) => a.ts.localeCompare(b.ts))
       .map(wakeBlock);
-    const owner = [...ownerBlocks(inputs.data ?? [], delivery.data?.items), ...wake].sort((a, b) =>
-      a.at.localeCompare(b.at),
-    );
+    // Requests the session sent into the chat (task VM-994) sit where they were asked.
+    const owner = [
+      ...ownerBlocks(inputs.data ?? [], delivery.data?.items),
+      ...wake,
+      ...chatRequestBlocks(requests.data ?? []),
+    ].sort((a, b) => a.at.localeCompare(b.at));
     return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
-  }, [snap, inputs.data, delivery.data, fetched.data, live]);
+  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, live]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);

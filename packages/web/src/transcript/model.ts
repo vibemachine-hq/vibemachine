@@ -4,7 +4,7 @@
  * images, so the optional raw provider lines (`format=raw`) are reduced to `RawFacts` — tool call ids per seq,
  * tool results by id (text, error flag, images), Codex todo lists — and joined in by seq. Pure functions only.
  */
-import type { AgentUsage } from '@vibem/shared';
+import type { AgentUsage, ChatRequest } from '@vibem/shared';
 import { diffsOfTool, type DiffFile } from './diff.js';
 
 /** One stored transcript entry in the normalised format. */
@@ -177,7 +177,9 @@ export type Block =
       summary: string | null;
     }
   /** The session scheduled its own wake-up (`delaySeconds`) or cancelled it (null) (task VM-242). */
-  | { type: 'wakeup'; key: string; seq: number; at: string; delaySeconds: number | null; reason: string };
+  | { type: 'wakeup'; key: string; seq: number; at: string; delaySeconds: number | null; reason: string }
+  /** A request the session sent into its chat (task VM-994): an inline window the owner answers. */
+  | { type: 'chat_request'; key: string; seq: number; at: string; request: ChatRequest };
 
 export type BlockType = Block['type'];
 

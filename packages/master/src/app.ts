@@ -171,6 +171,8 @@ import {
 import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
+import { registerChatRequestRoutes } from './api/chat-requests.js';
+import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
 import { InboxService } from './inbox/index.js';
 import { MemoryService } from './memory/index.js';
 import { PromptService } from './prompts/index.js';
@@ -4399,6 +4401,29 @@ export async function buildApp({
         }
       }
       if (db && previewHost) registerPreviewSettingsRoutes(api, { repos: db.repos }, previewHost);
+      // Chat requests (task VM-994): answers reach the session through the normal input path (waking a sleeping one); a
+      // refreshed controller's go to the project's current controller session.
+      if (db && runService) {
+        const runs = runService;
+        const global = globalController;
+        registerChatRequestRoutes(
+          api,
+          { repos: db.repos },
+          new ChatRequests({
+            repos: db.repos,
+            ...(bus ? { events: bus } : {}),
+            deliver: async (run, project, text, actor) => {
+              if (sessionOpen(run)) return runs.controllerInput(run, text, actor);
+              if (run.mode === 'controller') {
+                return project.internal && global ? global.say(text, actor) : runs.controllerSay(project, text, actor);
+              }
+              throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
+                reason: 'session_ended',
+              });
+            },
+          }),
+        );
+      }
       if (db && transcriptService)
         registerRunRoutes(
           api,

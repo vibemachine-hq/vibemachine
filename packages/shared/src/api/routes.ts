@@ -41,6 +41,13 @@ import {
   AuthSetupInfo,
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
+import {
+  ChatRequest,
+  ChatRequestAnswerBody,
+  ChatRequestCancelBody,
+  ChatRequestCreate,
+  ChatRequestListQuery,
+} from '../schemas/chat-request.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
 import {
   PROJECT_ARCHIVE_MAX_BYTES,
@@ -2584,6 +2591,63 @@ export const routes = defineRoutes({
     body: RunInputRequest,
     response: Run,
     bodyLimit: ATTACHMENT_BODY_LIMIT,
+  },
+  // Chat requests (task VM-994): a session asks the owner through an inline window in its chat.
+  createChatRequest: {
+    method: 'POST',
+    path: '/runs/:id/chat-requests',
+    summary:
+      'Send a structured request into your chat (kind text: a prompt with a free answer and quick picks); the ' +
+      "owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      'session. Controller and chat sessions only; run tokens: their own run',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: ChatRequestCreate,
+    response: ChatRequest,
+    status: 201,
+  },
+  getRunChatRequests: {
+    method: 'GET',
+    path: '/runs/:id/chat-requests',
+    summary: "List a session's chat requests, oldest first (run tokens: their own run)",
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    query: ChatRequestListQuery,
+    response: z.object({ items: z.array(ChatRequest) }),
+  },
+  getChatRequest: {
+    method: 'GET',
+    path: '/chat-requests/:id',
+    summary: 'Show a chat request with its state and answer (run tokens: their own requests)',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: ChatRequest,
+  },
+  answerChatRequest: {
+    method: 'POST',
+    path: '/chat-requests/:id/answer',
+    summary:
+      "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
+      'current session). 409 not_pending',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    body: ChatRequestAnswerBody,
+    response: ChatRequest,
+  },
+  cancelChatRequest: {
+    method: 'POST',
+    path: '/chat-requests/:id/cancel',
+    summary:
+      'Cancel a pending chat request: by the session that sent it, or dismissed by the owner (the session is told)',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: ChatRequestCancelBody,
+    response: ChatRequest,
   },
   getRunInputs: {
     method: 'GET',
