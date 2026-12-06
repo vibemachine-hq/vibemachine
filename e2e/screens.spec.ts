@@ -7227,11 +7227,10 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
   expect(w.problems).toEqual([]);
 });
 
-test('inbox cosmetics: urgent rows keep their option line on desktop, Got it is secondary, stall time is human (VM-624)', async ({
+test('inbox cosmetics: urgent rows carry their option buttons, Got it is secondary, stall time is human (VM-624)', async ({
   page,
 }, info) => {
   const w = watch(page);
-  const phone = info.project.name === 'phone';
   // A stall item as the master writes it (stubbed: a real one needs three empty runs).
   const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&type=health&limit=1');
   const at = new Date().toISOString();
@@ -7277,16 +7276,11 @@ test('inbox cosmetics: urgent rows keep their option line on desktop, Got it is 
   await settle(page);
   const row = page.locator('article').filter({ hasText: 'Shop: 3 runs without progress' });
   await expect(row).toBeVisible();
-  // Desktop: the option line in the row; phone: the quick buttons instead.
-  const line = row.getByTestId('option-line');
-  if (phone) {
-    await expect(line).toBeHidden();
-    await expect(row.getByRole('group', { name: 'Options' }).getByRole('button', { name: 'Resume now' })).toBeVisible();
-  } else {
-    await expect(line).toBeVisible();
-    await expect(line).toContainText('Resume now');
-    await expect(line).toContainText('Keep the cooldown');
-  }
+  // One-click option buttons on the card at both widths (VM-930 replaced the option line and the phone buttons).
+  const answer = row.getByRole('group', { name: 'Answer' });
+  await expect(answer.getByRole('button', { name: /Resume now/ })).toBeVisible();
+  await expect(answer.getByRole('button', { name: /Keep the cooldown/ })).toBeVisible();
+  await expect(row.getByTestId('option-line')).toHaveCount(0);
   // Got it on health rows is a secondary button: no accent fill.
   const got = page.getByTestId('got-it').first().getByRole('button', { name: 'Got it', exact: true });
   await expect(got).toBeVisible();

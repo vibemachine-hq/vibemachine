@@ -1,3 +1,4 @@
+import type { InboxItem } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   answerLabel,
@@ -9,7 +10,18 @@ import {
   recommendedOf,
 } from './answers.js';
 
-const base = {
+const base: Pick<
+  InboxItem,
+  | 'status'
+  | 'type'
+  | 'options'
+  | 'default_option'
+  | 'recommended_option'
+  | 'has_owner_value'
+  | 'account_id'
+  | 'gate'
+  | 'auto_resolve_at'
+> = {
   status: 'open',
   type: 'question',
   options: [
@@ -23,7 +35,7 @@ const base = {
   account_id: null,
   gate: null,
   auto_resolve_at: null,
-} as const;
+};
 const NOW = Date.parse('2026-12-06T12:00:00Z');
 
 describe('one-click answers (VM-930)', () => {

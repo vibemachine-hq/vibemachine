@@ -10,7 +10,8 @@
     "e2e/inbox-gone-project.spec.ts",
     "e2e/inbox-groups.spec.ts",
     "e2e/inbox-grouping.spec.ts",
-    "e2e/inbox-stale.spec.ts"
+    "e2e/inbox-stale.spec.ts",
+    "e2e/inbox-answers.spec.ts"
   ],
   "rules": [
     {

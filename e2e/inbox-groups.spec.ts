@@ -77,7 +77,9 @@ test('inbox: a question group shows together, each question answered on its own 
   await expect(head.getByRole('button', { name: new RegExp(`3 questions · ${group}`) })).toBeVisible();
   await expect(head.getByTestId('group-progress')).toHaveText('0 of 3 answered');
   await expect(head.locator('article')).toHaveCount(3);
-  await expect(head.getByText('★ recommended').filter({ visible: true }).first()).toBeVisible();
+  // The asker's recommendation is the marked option button on each card (VM-930).
+  await expect(head.locator('[data-recommended]').first()).toContainText('OAuth login');
+  await expect(head.locator('[data-recommended]').first()).toContainText(/recommended/i);
   await shot(page, info, 'inbox-question-group');
 
   // Answer one question from its detail: only that one closes; the head counts it.
