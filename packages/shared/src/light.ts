@@ -17,6 +17,7 @@ export { formatTaskNext } from './format/next.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
 export { hideMarkers } from './format/markers.js';
 export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.js';
+export * from './format/transcript-scan.js';
 export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';
 export * from './permissions-catalog.js';
 export { createClientCore as createClient } from './client/core.js';
