@@ -323,7 +323,12 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(git(a.dir, 'rev-parse', 'origin/main')).toBe(git(ws, 'rev-parse', 'main'));
     git(a.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qam', 'A work');
     await wm.push('p', 'A', repos[0]!, 'vibem/run-A');
-    expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toContain('vibem/run-A');
+    // Pushed from the session's own staging repo (VM-953), not through the shared mirror.
+    expect(git(ws, 'log', '--format=%s', '-1', 'vibem/run-A')).toBe('A work');
+    expect(git(join(tmp, 'nodes', 'p', 'sessions', 'A', 'push', 'workspace.git'), 'branch', '--list')).toContain(
+      'vibem/run-A',
+    );
+    expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toBe('');
     // The run's commits since the session base (task 269); B has none; a bad base is refused.
     const commits = await wm.commits('p', 'A', repos[0]!, 'vibem/run-A', a.repos[0]!.base);
     expect(commits).toEqual([{ sha: git(a.dir, 'rev-parse', 'HEAD'), message: 'A work' }]);
@@ -335,9 +340,10 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(changed.length).toBeGreaterThan(0);
     await expect(wm.changedPaths('p', 'A', repos[0]!, 'vibem/run-A', 'nope')).rejects.toThrow(/invalid base/);
 
+    // After the merge the provider deletes the run branch; release removes the session with its staging repo.
+    git(ws, 'branch', '-D', 'vibem/run-A');
     await wm.release('p', 'A', repos, { branch: 'vibem/run-A' });
     await expect(stat(join(tmp, 'nodes', 'p', 'sessions', 'A'))).rejects.toThrow();
-    expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toBe('');
     expect(git(b.dir, 'status', '--porcelain')).toBe('');
     // A later session on an existing branch continues it.
     git(b.dir, '-c', 'user.name=b', '-c', 'user.email=b@b', 'commit', '-q', '--allow-empty', '-m', 'B work');

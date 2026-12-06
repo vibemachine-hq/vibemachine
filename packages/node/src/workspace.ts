@@ -961,8 +961,12 @@ export class WorkspaceManager {
     at?: string,
   ): Promise<string | null> {
     const reference = repo.role === 'reference';
-    // An existing session branch in the mirror (pushed by an earlier session) is continued.
-    const existing = reference || at ? '' : await this.revParse(mirror, `refs/heads/${branch}`);
+    // An existing session branch on the remote (pushed by an earlier session) is continued.
+    const existing =
+      reference || at
+        ? ''
+        : (await this.revParse(mirror, `refs/remotes/origin/${branch}`)) ||
+          (await this.revParse(mirror, `refs/heads/${branch}`));
     const startRef = reference ? `refs/remotes/origin/${repo.default_branch}` : `refs/remotes/origin/${repo.merge_to}`;
     const start = at || existing || (await this.revParse(mirror, startRef));
     await mkdir(dir, { recursive: true });
@@ -1075,18 +1079,31 @@ export class WorkspaceManager {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
     const env = { ...credentialEnv(credentials), ...(await this.sshEnv(slug, sessionId, ssh)) };
-    await this.withMirror(this.mirrorDir(slug, repo.name), async () => {
-      // The remote's branches first: the file check compares against them, and a session the run cloned itself
-      // (VM-952) never fetched the mirror (it is only the node's post-run staging repo, VM-953 removes it).
-      await this.syncMirror(slug, repo, env);
-      const mirror = opts.imported
-        ? this.mirrorDir(slug, repo.name)
-        : await this.importBranch(slug, sessionId, repo, branch);
-      await this.checkPushedFiles(mirror, repo, branch);
+    const staging = this.stagingDir(slug, sessionId, repo.name);
+    await this.withMirror(staging, async () => {
+      if (!opts.imported) await this.importBranch(slug, sessionId, repo, branch);
+      // The remote's branches (the file check compares against them), fetched with the node's credentials from the
+      // record URL; mostly known objects already, the import brought the session's history.
+      await this.run(
+        [
+          ...this.remoteArgs(repo, env),
+          ...(env.VIBEM_GIT_TOKEN && env.VIBEM_GIT_ORIGIN ? credentialArgsFromEnv(env.VIBEM_GIT_ORIGIN) : []),
+          '-C',
+          staging,
+          'fetch',
+          '--quiet',
+          '--prune',
+          '--no-tags',
+          repo.remote,
+          '+refs/heads/*:refs/remotes/origin/*',
+        ],
+        { env },
+      );
+      await this.checkPushedFiles(staging, repo, branch);
       await this.run(
         [
           '-C',
-          mirror,
+          staging,
           ...this.remoteArgs(repo, env),
           ...credentialArgs(credentials),
           'push',
@@ -1097,6 +1114,11 @@ export class WorkspaceManager {
         { env, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) },
       );
     });
+    // The file browser's copy of the repo (SPEC §14.1, task 167; never read or mounted by runs, VM-952/953): refreshed
+    // after a push now that session starts no longer fetch it. Best effort.
+    await this.withMirror(this.mirrorDir(slug, repo.name), () => this.syncMirror(slug, repo, env)).catch(
+      () => undefined,
+    );
   }
 
   /**
@@ -1176,7 +1198,7 @@ export class WorkspaceManager {
     if (repo.role === 'reference') return [];
     let mirror: string;
     try {
-      mirror = await this.withMirror(this.mirrorDir(slug, repo.name), () =>
+      mirror = await this.withMirror(this.stagingDir(slug, sessionId, repo.name), () =>
         this.importBranch(slug, sessionId, repo, branch),
       );
     } catch (err) {
@@ -1216,7 +1238,7 @@ export class WorkspaceManager {
   ): Promise<string[]> {
     if (repo.role === 'reference') return [];
     if (base !== '' && !/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
-    const mirror = await this.withMirror(this.mirrorDir(slug, repo.name), () =>
+    const mirror = await this.withMirror(this.stagingDir(slug, sessionId, repo.name), () =>
       this.importBranch(slug, sessionId, repo, branch),
     );
     const out = base
@@ -1226,23 +1248,25 @@ export class WorkspaceManager {
   }
 
   /**
-   * Imports the session branch from the (untrusted) session repo into the node-owned mirror; returns the mirror.
-   * Callers hold the mirror's lock.
+   * Imports the session branch from the (untrusted) session repo into the session's node-owned staging repo (task
+   * VM-953: `<session>/push/<repo>.git`, never mounted, removed with the session; no shared mirror) and returns it.
+   * Callers hold the staging repo's lock.
    */
   private async importBranch(slug: string, sessionId: string, repo: WorkspaceRepo, branch: string): Promise<string> {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
-    const mirror = this.mirrorDir(slug, repo.name);
+    const staging = this.stagingDir(slug, sessionId, repo.name);
     const ws = join(this.sessionDir(slug, sessionId), 'ws');
     const gitDir = join(repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path)), '.git');
-    await assertPlainGitDir(gitDir, join(mirror, 'objects'));
-    await this.ensureMirror(repo, mirror);
+    // Mirror-path sessions (SSH, VM-954) borrow the mirror's objects: the only alternate allowed.
+    await assertPlainGitDir(gitDir, join(this.mirrorDir(slug, repo.name), 'objects'));
+    await this.ensureBare(repo, staging);
     await this.run(
       [
         '-c',
         `safe.directory=${gitDir}`,
         '-C',
-        mirror,
+        staging,
         'fetch',
         '--quiet',
         '--no-tags',
@@ -1252,7 +1276,12 @@ export class WorkspaceManager {
       ],
       { env: { GIT_CONFIG_NOSYSTEM: '1' } },
     );
-    return mirror;
+    return staging;
+  }
+
+  /** The session's staging repo for post-run git (task VM-953): inside the session dir, outside every mount. */
+  private stagingDir(slug: string, sessionId: string, repo: string): string {
+    return join(this.sessionDir(slug, sessionId), 'push', `${repo}.git`);
   }
 
   /**
@@ -1293,30 +1322,46 @@ export class WorkspaceManager {
       ssh?: SshCredentials;
     },
   ): Promise<MergeBranchResult> {
-    const id = `merge-${process.pid}-${Date.now()}`;
+    const id = `merge-${process.pid}-${Date.now()}-${randomBytes(3).toString('hex')}`;
+    assertSafeName(slug, 'project slug');
+    assertSafeName(repo.name, 'repo name');
+    // A throwaway bare repo per merge (task VM-953): fresh from the remote with full history (merge-base), no shared
+    // mirror; removed afterwards.
+    const dir = join(this.projectDir(slug), 'merges', `${id}.git`);
     try {
       const ssh = await this.sshEnv(slug, id, input.ssh);
-      assertSafeName(slug, 'project slug');
-      assertSafeName(repo.name, 'repo name');
-      return await this.withMirror(this.mirrorDir(slug, repo.name), () => this.mergeIn(slug, repo, input, ssh));
+      return await this.mergeIn(dir, repo, input, ssh);
     } finally {
+      await rm(dir, { recursive: true, force: true });
       await rm(this.sshDir(slug, id), { recursive: true, force: true });
     }
   }
 
   private async mergeIn(
-    slug: string,
+    mirror: string,
     repo: WorkspaceRepo,
     input: { head: string; base: string; title: string; deleteHead?: boolean; credentials?: GitCredentials },
     ssh: Record<string, string>,
   ): Promise<MergeBranchResult> {
-    assertSafeName(slug, 'project slug');
-    assertSafeName(repo.name, 'repo name');
     for (const b of [input.head, input.base]) {
       if (!SAFE_BRANCH.test(b) || b.includes('..')) throw new GitError(`invalid branch name: ${b}`);
     }
     const env = { ...credentialEnv(input.credentials), ...ssh };
-    const mirror = await this.syncMirror(slug, repo, env);
+    await this.ensureBare(repo, mirror);
+    await this.run(
+      [
+        ...this.remoteArgs(repo, env),
+        ...(env.VIBEM_GIT_TOKEN && env.VIBEM_GIT_ORIGIN ? credentialArgsFromEnv(env.VIBEM_GIT_ORIGIN) : []),
+        '-C',
+        mirror,
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        repo.remote,
+        '+refs/heads/*:refs/remotes/origin/*',
+      ],
+      { env },
+    );
     const resolve = (b: string) =>
       this.run(['-C', mirror, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${b}^{commit}`]).then(
         (out) => out.trim(),
@@ -1384,20 +1429,17 @@ export class WorkspaceManager {
     return { status, sha };
   }
 
-  /**
-   * An empty bare mirror (origin = the record URL) where none exists yet: a session the run cloned itself (VM-952)
-   * imports its branch into it after the run without the node ever having fetched the remote. Callers hold the lock.
-   */
-  private async ensureMirror(repo: WorkspaceRepo, mirror: string): Promise<void> {
-    if (await isDir(mirror)) return;
-    await mkdir(join(mirror, '..'), { recursive: true });
-    const tmp = `${mirror}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+  /** An empty bare repo (origin = the record URL) at `dir` unless one is there. Callers hold its lock. */
+  private async ensureBare(repo: WorkspaceRepo, dir: string): Promise<void> {
+    if (await isDir(dir)) return;
+    await mkdir(join(dir, '..'), { recursive: true });
+    const tmp = `${dir}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
     try {
       await this.run(['init', '--quiet', '--bare', tmp]);
       await this.run(['-C', tmp, 'remote', 'add', 'origin', repo.remote]);
       await this.run(['-C', tmp, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
-      await rename(tmp, mirror).catch(async (err: NodeJS.ErrnoException) => {
-        if (!(await isDir(mirror))) throw err;
+      await rename(tmp, dir).catch(async (err: NodeJS.ErrnoException) => {
+        if (!(await isDir(dir))) throw err;
       });
     } finally {
       await rm(tmp, { recursive: true, force: true });

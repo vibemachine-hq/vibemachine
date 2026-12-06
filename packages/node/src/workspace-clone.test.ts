@@ -4,7 +4,7 @@
 // `afterClone` finishes the session. Real git, local bare repositories as remotes.
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -236,6 +236,120 @@ describe('sessions the run clones itself (VM-952)', () => {
     expect(await wm.changedPaths('alpha', 'P1', repos[0]!, 'vibem/run-P1', ws.repos[0]!.base)).toEqual(['new.md']);
     await wm.push('alpha', 'P1', repos[0]!, 'vibem/run-P1');
     expect(git(wsRemote, 'log', '--format=%s', '-1', 'vibem/run-P1')).toBe('feat: new');
+  });
+
+  it('VM-953: push after the run, push on demand and salvage go from the clone through a per-session staging repo', async () => {
+    const wsRemote = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote })];
+    const ws = await session(input('Q1', repos));
+    // The file browser's shared copy cannot even be written: post-run git does not need it.
+    await writeFile(join(tmp, 'nodes', 'alpha', 'mirrors'), 'not a directory\n');
+    const commit = (file: string, msg: string) => {
+      execFileSync('sh', ['-c', 'printf %s "$2" > "$1"', 'sh', join(ws.dir, file), `${file}\n`]);
+      git(ws.dir, 'add', file);
+      git(ws.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-m', msg);
+    };
+    // Push on demand (VM-154): the branch is imported while the run is frozen, then pushed from the staging repo.
+    commit('one.md', 'one');
+    expect((await wm.commits('alpha', 'Q1', repos[0]!, 'vibem/run-Q1', ws.repos[0]!.base)).length).toBe(1);
+    await wm.push('alpha', 'Q1', repos[0]!, 'vibem/run-Q1', undefined, undefined, { imported: true });
+    expect(git(wsRemote, 'log', '--format=%s', '-1', 'vibem/run-Q1')).toBe('one');
+    // After the run.
+    commit('two.md', 'two');
+    await wm.push('alpha', 'Q1', repos[0]!, 'vibem/run-Q1');
+    expect(git(wsRemote, 'log', '--format=%s', '-1', 'vibem/run-Q1')).toBe('two');
+    // Salvage (VM-155): a later node process finds the session dir and pushes from it.
+    commit('three.md', 'WIP salvaged');
+    const later = new WorkspaceManager(join(tmp, 'nodes'), undefined, { protocols: ['file'] });
+    expect(
+      (await later.commits('alpha', 'Q1', repos[0]!, 'vibem/run-Q1', ws.repos[0]!.base)).map((c) => c.message),
+    ).toEqual(['WIP salvaged', 'two', 'one']);
+    await later.push('alpha', 'Q1', repos[0]!, 'vibem/run-Q1');
+    expect(git(wsRemote, 'log', '--format=%s', '-1', 'vibem/run-Q1')).toBe('WIP salvaged');
+    // The staging repo lives in the session dir (never mounted) and goes with it.
+    const staging = join(tmp, 'nodes', 'alpha', 'sessions', 'Q1', 'push', 'workspace.git');
+    expect(existsSync(staging)).toBe(true);
+    expect(ws.mounts.some((m) => m.source.includes('/push/'))).toBe(false);
+    await wm.release('alpha', 'Q1', repos);
+    expect(existsSync(staging)).toBe(false);
+  });
+
+  it('VM-953: the size and core-dump checks still apply to a clone; the agent cannot push to the remote itself', async () => {
+    const wsRemote = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote })];
+    const small = new WorkspaceManager(join(tmp, 'nodes'), undefined, {
+      protocols: ['file'],
+      pushFileLimitBytes: 4096,
+    });
+    const prepIn = input('Z1', repos);
+    const prepared = await small.prepare(prepIn);
+    const { tracker } = await cloneStep(prepared);
+    const ws = await small.afterClone(prepIn, prepared, { repos: tracker.repos, warnings: tracker.warnings });
+    execFileSync('sh', [
+      '-c',
+      'head -c 10000 /dev/zero > "$1"; printf x > "$2"',
+      'sh',
+      join(ws.dir, 'big.bin'),
+      join(ws.dir, 'core.1234'),
+    ]);
+    git(ws.dir, 'add', '-A');
+    git(ws.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-m', 'oops');
+    await expect(small.push('alpha', 'Z1', repos[0]!, 'vibem/run-Z1')).rejects.toThrow(
+      /big\.bin.*core\.1234|core\.1234.*big\.bin/,
+    );
+    expect(git(wsRemote, 'branch', '--list', 'vibem/run-Z1')).toBe('');
+    // The agent's own push goes to the dead push URL of the plan (push_allow is empty).
+    const pushed = await exec('git', ['-C', ws.dir, 'push', 'origin', 'HEAD'], {
+      env: { PATH: hostGitPath(), HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...ws.env },
+    }).then(
+      () => 'pushed',
+      (err: { stderr?: string }) => err.stderr ?? '',
+    );
+    expect(pushed).toMatch(/vibem-push-denied/);
+    expect(git(wsRemote, 'branch', '--list', 'vibem/run-Z1')).toBe('');
+  });
+
+  it('VM-953: a merge run merges a run branch pushed after it started with full merge-base history; node merges use a throwaway repo', async () => {
+    const wsRemote = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote })];
+    const merge = await session(input('M1', repos, { branch: 'vibem/run-M1' }));
+    // A dev run's branch, pushed after the merge run cloned; main moves on too.
+    const seed = join(remotes, 'ws-seed');
+    git(seed, 'checkout', '--quiet', '-b', 'vibem/run-DEV');
+    commitTo(seed, wsRemote, { 'feature.md': 'f\n' }, 'feature');
+    git(seed, 'push', '--quiet', wsRemote, 'vibem/run-DEV');
+    git(seed, 'checkout', '--quiet', 'main');
+    push('ws', { 'main.md': 'm\n' }, 'main moves');
+    git(merge.dir, 'fetch', '--quiet', 'origin');
+    const mb = git(merge.dir, 'merge-base', 'origin/main', 'origin/vibem/run-DEV');
+    expect(mb).toBe(git(wsRemote, 'rev-parse', 'main~1'));
+    git(
+      merge.dir,
+      '-c',
+      'user.name=m',
+      '-c',
+      'user.email=m@m',
+      'merge',
+      '--quiet',
+      '--no-ff',
+      '--no-edit',
+      '-m',
+      'merge',
+      'origin/vibem/run-DEV',
+    );
+    expect(git(merge.dir, 'ls-files').split('\n')).toEqual(expect.arrayContaining(['feature.md', 'a.md']));
+    // A node-side merge (generic remotes, task 333): fresh, full history, nothing left behind.
+    const result = await wm.mergeBranch('alpha', repos[0]!, {
+      head: 'vibem/run-DEV',
+      base: 'main',
+      title: 'Merge DEV',
+    });
+    expect(result.status).toBe('merged');
+    expect(git(wsRemote, 'log', '--format=%s', '-1', 'main')).toBe('Merge DEV');
+    expect(
+      existsSync(join(tmp, 'nodes', 'alpha', 'merges')) ? readdirSync(join(tmp, 'nodes', 'alpha', 'merges')) : [],
+    ).toEqual([]);
+    expect(existsSync(join(tmp, 'nodes', 'alpha', 'mirrors'))).toBe(false);
   });
 
   it('start refs (VM-255), an empty remote and a missing reference branch', async () => {
