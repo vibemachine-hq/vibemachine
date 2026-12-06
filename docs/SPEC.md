@@ -5092,6 +5092,9 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   resolves a `failing` health item when the test passes.
 
 #### 17.44.5 Project roles
+Implemented in VM-818 (config `integrations.roles.*`, `GET /projects/:id/integrations`, `vibem integration use|roles`);
+the roles are not read by the git, registry, notification and account code until the migration (VM-819) and the provider
+milestones; the dedicated Project settings section is VM-820 (until then the keys show in the generic settings).
 A project picks one integration per role. Roles are config keys under `integrations.roles.*` with the usual layers
 (global default → project override, §5; the effective value and its source are shown), **owner-only** (security keys,
 like `notifications.*`: a controller that could re-point a role could route code or approvals elsewhere).

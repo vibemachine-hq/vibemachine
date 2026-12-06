@@ -8,6 +8,12 @@
  */
 import {
   INTEGRATION_PROVIDER_KINDS,
+  INTEGRATION_ROLE_NAMES,
+  INTEGRATION_ROLES,
+  type IntegrationRole,
+  type JsonObject,
+  type ProjectIntegrationRole,
+  type ProjectIntegrations,
   integrationHealthKey,
   type ExtensionRegistry,
   type Integration,
@@ -41,7 +47,7 @@ const TEXT_MAX = 2000;
 const MASK = '***';
 
 export interface IntegrationServiceDeps {
-  repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> & Partial<Pick<Repositories, 'events'>>;
+  repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> & Partial<Pick<Repositories, 'events' | 'config'>>;
   /** Adapters by provider (extension kind `adapter`). */
   registry: ExtensionRegistry;
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
@@ -371,6 +377,7 @@ export class IntegrationService {
         field: 'auth.method',
       });
     }
+    this.checkNarrowing(row, kinds, allowed);
     const credentialChanged = body.auth !== undefined;
     const updated = this.atomic(() => {
       const auth =
@@ -419,6 +426,13 @@ export class IntegrationService {
         },
       );
     }
+    const users = this.roleUsers(row);
+    if (users.length) {
+      throw HttpError.conflict(
+        `integration ${row.name} is used by ${users.map(userText).join(', ')}: change those roles first`,
+        { reason: 'in_use', users },
+      );
+    }
     const refs = [row.auth.secret, ...Object.values(row.auth.extra)];
     const result = this.atomic(() => {
       this.repo.delete(row.id);
@@ -429,6 +443,143 @@ export class IntegrationService {
     });
     this.health().resolve(integrationHealthKey(row.id), 'integration removed');
     return { ok: true, ...result };
+  }
+
+  // ── project roles (SPEC §17.44.5, task VM-818) ──────────────────────────────
+
+  /** The global config layer. */
+  private globalLayer(): JsonObject {
+    return (this.deps.repos.config?.get()?.data ?? {}) as JsonObject;
+  }
+
+  /** A layer's role values: role → names (a scalar role gives one name or none); undefined = not set there. */
+  private layerRoles(layer: JsonObject | null | undefined): Partial<Record<IntegrationRole, string[]>> {
+    const roles = ((layer?.integrations as JsonObject | undefined)?.roles ?? {}) as Record<string, unknown>;
+    const out: Partial<Record<IntegrationRole, string[]>> = {};
+    for (const role of INTEGRATION_ROLE_NAMES) {
+      const v = roles[role];
+      if (v === undefined) continue;
+      out[role] = v === null ? [] : Array.isArray(v) ? v.map(String) : [String(v)];
+    }
+    return out;
+  }
+
+  /** Why `name` cannot fill `role` (for `projectId`, or as the global default); null when it can. */
+  private roleProblem(
+    name: string,
+    role: IntegrationRole,
+    projectId: string | null,
+  ): { reason: 'unknown_reference' | 'not_allowed' | 'wrong_kind'; message: string; row?: IntegrationRow } | null {
+    const row = this.find(name);
+    const kind = INTEGRATION_ROLES[role].kind;
+    if (!row) return { reason: 'unknown_reference', message: `unknown integration ${name}` };
+    if (!row.kinds.includes(kind)) {
+      return {
+        reason: 'wrong_kind',
+        message: `${row.name} is not a ${kind} integration (${row.kinds.join(', ')})`,
+        row,
+      };
+    }
+    if (!row.enabled) return { reason: 'not_allowed', message: `${row.name} is disabled`, row };
+    if (projectId && row.allowed_projects.length > 0 && !row.allowed_projects.includes(projectId)) {
+      const slug = this.deps.repos.projects.get(projectId)?.slug ?? projectId;
+      return { reason: 'not_allowed', message: `${row.name} is not allowed for project ${slug}`, row };
+    }
+    return null;
+  }
+
+  /**
+   * Checks role values a config patch adds (names already in the layer before are let through, like other references):
+   * 400 `unknown_reference`, `wrong_kind` or `not_allowed` (disabled, or not allowed for the project). The global layer
+   * is the default of every project, so only a project layer checks allowed projects.
+   */
+  checkRoles(before: JsonObject | null | undefined, next: JsonObject, projectId?: string): void {
+    const had = this.layerRoles(before);
+    const problems: { path: string; reason: string; message: string }[] = [];
+    for (const [role, names] of Object.entries(this.layerRoles(next)) as [IntegrationRole, string[]][]) {
+      for (const name of names) {
+        if (had[role]?.includes(name)) continue;
+        const p = this.roleProblem(name, role, projectId ?? null);
+        if (p) problems.push({ path: `integrations.roles.${role}`, reason: p.reason, message: p.message });
+      }
+    }
+    if (problems.length) {
+      throw new HttpError(400, 'validation_failed', problems.map((p) => `${p.path}: ${p.message}`).join('; '), {
+        reason: problems[0]!.reason,
+        problems,
+      });
+    }
+  }
+
+  /** The roles of a project: value and layer per role, the integrations it resolves to, warnings. */
+  roles(projectId: string): ProjectIntegrations {
+    const project = this.deps.repos.projects.get(projectId);
+    if (!project) throw HttpError.notFound(`project ${projectId} not found`);
+    const own = this.layerRoles(project.config_overrides as JsonObject);
+    const global = this.layerRoles(this.globalLayer());
+    const roles: ProjectIntegrationRole[] = INTEGRATION_ROLE_NAMES.map((role) => {
+      const { kind, multiple } = INTEGRATION_ROLES[role];
+      const source = own[role] !== undefined ? 'project' : global[role] !== undefined ? 'global' : 'default';
+      const names = own[role] ?? global[role] ?? [];
+      const effective: ProjectIntegrationRole['effective'] = [];
+      const warnings: string[] = [];
+      for (const name of names) {
+        const p = this.roleProblem(name, role, project.id);
+        if (p) {
+          warnings.push(
+            `${p.message}: left out${p.message.endsWith('disabled') ? ' (the role falls back as if unset)' : ''}`,
+          );
+          continue;
+        }
+        const row = this.find(name)!;
+        if (!effective.some((e) => e.id === row.id))
+          effective.push({ id: row.id, name: row.name, provider: row.provider });
+      }
+      const value = multiple ? names : (names[0] ?? null);
+      return { role, kind, multiple, value, source, effective, warnings };
+    });
+    return { project_id: project.id, roles };
+  }
+
+  /** Config layers whose roles name this integration (any of its names resolves to it). */
+  roleUsers(row: Pick<IntegrationRow, 'id'>): { project: string | null; role: IntegrationRole }[] {
+    const out: { project: string | null; role: IntegrationRole }[] = [];
+    const scan = (layer: JsonObject | null | undefined, project: string | null) => {
+      for (const [role, names] of Object.entries(this.layerRoles(layer)) as [IntegrationRole, string[]][]) {
+        if (names.some((n) => this.find(n)?.id === row.id)) out.push({ project, role });
+      }
+    };
+    scan(this.globalLayer(), null);
+    for (const p of this.deps.repos.projects.list()) scan(p.config_overrides as JsonObject, p.slug);
+    return out;
+  }
+
+  /** Narrowing kinds or allowed projects under a role that uses it → 409 with the users (§17.44.5). */
+  private checkNarrowing(
+    row: IntegrationRow,
+    kinds: IntegrationKind[] | undefined,
+    allowed: string[] | undefined,
+  ): void {
+    const users: { project: string | null; role: IntegrationRole }[] = [];
+    if (kinds) {
+      for (const u of this.roleUsers(row)) if (!kinds.includes(INTEGRATION_ROLES[u.role].kind)) users.push(u);
+    }
+    if (allowed && allowed.length > 0) {
+      for (const p of this.deps.repos.projects.list()) {
+        if (allowed.includes(p.id)) continue;
+        const own = this.layerRoles(p.config_overrides as JsonObject);
+        for (const role of INTEGRATION_ROLE_NAMES) {
+          if (own[role] === undefined) continue; // the global default falls back per project; only own choices count
+          if (own[role]!.some((n) => this.find(n)?.id === row.id)) users.push({ project: p.slug, role });
+        }
+      }
+    }
+    if (users.length) {
+      throw HttpError.conflict(
+        `integration ${row.name} is used by ${users.map(userText).join(', ')}: change those roles first`,
+        { reason: 'in_use', users },
+      );
+    }
   }
 
   // ── secrets (inline secret users, task VM-65) ──────────────────────────────
@@ -706,3 +857,6 @@ export class IntegrationService {
     return checked;
   }
 }
+
+const userText = (u: { project: string | null; role: string }) =>
+  `${u.project ? `project ${u.project}` : 'the global default'} (${u.role})`;

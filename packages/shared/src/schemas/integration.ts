@@ -269,3 +269,40 @@ export type IntegrationPatch = z.infer<typeof IntegrationPatch>;
 
 /** `:ref` = the integration's id or name (a former name resolves through its rename). */
 export const IntegrationParams = z.object({ ref: z.string().min(1).max(64) });
+
+/** Project roles (SPEC §17.44.5, task VM-818): config key `integrations.roles.<role>`, the kind it needs. */
+export const INTEGRATION_ROLES = {
+  repo_host: { kind: 'git', multiple: false },
+  registry: { kind: 'registry', multiple: false },
+  issue_sources: { kind: 'tracker', multiple: true },
+  notify: { kind: 'notify', multiple: true },
+  ai: { kind: 'ai', multiple: true },
+  deploy: { kind: 'deploy', multiple: false },
+} as const satisfies Record<string, { kind: IntegrationKind; multiple: boolean }>;
+export type IntegrationRole = keyof typeof INTEGRATION_ROLES;
+export const INTEGRATION_ROLE_NAMES = Object.keys(INTEGRATION_ROLES) as IntegrationRole[];
+
+export const ProjectIntegrationRole = named(
+  'ProjectIntegrationRole',
+  z.object({
+    role: z.enum(INTEGRATION_ROLE_NAMES as [IntegrationRole, ...IntegrationRole[]]),
+    kind: IntegrationKind,
+    multiple: z.boolean(),
+    /** The configured value (names) of the layer it comes from. */
+    value: z.union([z.string(), z.array(z.string()), z.null()]),
+    /** Which layer set it: the project, the global default, or nobody (built-in default). */
+    source: z.enum(['project', 'global', 'default']),
+    /** The integrations the role resolves to now (unknown, disabled, wrong-kind or not allowed names left out). */
+    effective: z.array(z.object({ id: Ulid, name: z.string(), provider: z.string() })),
+    /** Why a configured name is left out (a disabled integration falls back as if unset). */
+    warnings: z.array(z.string()),
+  }),
+);
+export type ProjectIntegrationRole = z.infer<typeof ProjectIntegrationRole>;
+
+export const ProjectIntegrations = named(
+  'ProjectIntegrations',
+  z.object({ project_id: Ulid, roles: z.array(ProjectIntegrationRole) }),
+  'Integration roles of a project (SPEC §17.44.5): value, source layer and effective integrations per role',
+);
+export type ProjectIntegrations = z.infer<typeof ProjectIntegrations>;

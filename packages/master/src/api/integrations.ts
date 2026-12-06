@@ -7,6 +7,7 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { IntegrationService } from '../integrations/service.js';
+import { HttpError } from '../errors.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { ownerOnlyFields, permissionOpens } from './owner-only.js';
@@ -50,4 +51,8 @@ export function registerIntegrationRoutes(
     integrations.test(params.ref, actorOf(principal)),
   );
   registerRoute(api, routes.testIntegrationDraft, deps, ({ body }) => integrations.testDraft(body));
+  registerRoute(api, routes.getProjectIntegrations, deps, ({ target }) => {
+    if (target.kind !== 'project') throw HttpError.notFound('project not found');
+    return integrations.roles(target.id);
+  });
 }

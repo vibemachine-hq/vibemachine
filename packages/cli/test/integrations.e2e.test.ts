@@ -81,3 +81,30 @@ describe('vibem integration (VM-817)', () => {
     for (const r of [add, ls, test, show, set, rm]) expect(r.out + r.err).not.toContain(TOKEN);
   });
 });
+
+describe('vibem integration use|roles (VM-818)', () => {
+  it('picks integrations per role for a project and as the global default, and shows them', async () => {
+    for (const n of ['tracker-a', 'tracker-b']) {
+      expect((await run(['integration', 'add', n, '--provider', 'fakehub'])).code).toBe(0);
+    }
+    const use = await run(['integration', 'use', 'tracker-a', '--role', 'repo_host', '--project', 'shop']);
+    expect(use, use.err).toMatchObject({ code: 0, out: 'repo_host of project shop: tracker-a' });
+    expect((await run(['integration', 'use', 'tracker-a', '--role', 'issue_sources', '--global'])).code).toBe(0);
+    expect((await run(['integration', 'use', 'tracker-b', '--role', 'issue_sources', '-p', 'shop'])).out).toBe(
+      'issue_sources of project shop: tracker-a, tracker-b',
+    );
+    const roles = await run(['integration', 'roles', '-p', 'shop']);
+    expect(roles.out).toContain('repo_host  tracker-a  from project');
+    expect(roles.out).toContain('issue_sources  tracker-a, tracker-b  from project');
+    expect(roles.out).toContain('registry  —  not set');
+    expect(
+      (await run(['integration', 'use', 'tracker-a', '--role', 'issue_sources', '-p', 'shop', '--remove'])).code,
+    ).toBe(0);
+    expect((await run(['integration', 'roles', '-p', 'shop'])).out).toContain('issue_sources  tracker-b  from project');
+    // Wrong kind: refused by the master.
+    const bad = await run(['integration', 'use', 'tracker-a', '--role', 'notify', '-p', 'shop']);
+    expect(bad.code).toBe(1);
+    expect(bad.err).toMatch(/not a notify integration/);
+    expect((await run(['integration', 'use', 'tracker-a', '--role', 'nope', '-p', 'shop'])).code).toBe(2);
+  });
+});

@@ -82,6 +82,12 @@ const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 export const AUTO_RESOLVE_MAX_MINUTES = 90 * 24 * 60;
 
 const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
+/** An integration named in config (SPEC §17.44.5): its name, 1-64 characters without `/`. */
+const IntegrationRef = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((s) => !s.includes('/'), { message: 'an integration name has no "/"' });
 
 const channelList = z.array(z.enum(NOTIFICATION_CHANNELS));
 /** Free-text prompt block ("additional instructions"), null = none. */
@@ -885,6 +891,18 @@ function build() {
     integrations: obj({
       /** Minutes between health checks of enabled integrations (§17.44.3); 0 = off. Owner-only. */
       health_minutes: z.number().int().min(0).max(1440),
+      /**
+       * Project roles (SPEC §17.44.5, task VM-818): the integration (by name) a project uses per role; global default →
+       * project override. Owner-only. Null/empty = not set (the platform's behaviour without integrations).
+       */
+      roles: obj({
+        repo_host: IntegrationRef.nullable(),
+        registry: IntegrationRef.nullable(),
+        issue_sources: z.array(IntegrationRef).max(50),
+        notify: z.array(IntegrationRef).max(50),
+        ai: z.array(IntegrationRef).max(50),
+        deploy: IntegrationRef.nullable(),
+      }),
     }),
     /**
      * Pre-push scan of public mirror pushes (task VM-869): every `mirror_push` first scans the commits the mirror lacks
@@ -1449,6 +1467,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   integrations: {
     health_minutes: 15,
+    roles: { repo_host: null, registry: null, issue_sources: [], notify: [], ai: [], deploy: null },
   },
   mirrors: {
     max_blob_mb: 50,

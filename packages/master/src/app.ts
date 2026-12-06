@@ -1255,6 +1255,13 @@ export async function buildApp({
         refs: () => configRefs(),
         // Accounts per role (VM-503): a mode lists only accounts of its provider.
         checkModeAccounts: (config) => modeAccountProblems(config),
+        // Integration roles (VM-818): enabled integrations of the role's kind allowed for the project.
+        ...(integrationService
+          ? {
+              checkIntegrationRoles: (before: JsonObject | null | undefined, next: JsonObject, projectId?: string) =>
+                integrationService.checkRoles(before, next, projectId),
+            }
+          : {}),
         // Danger mode's host node (task VM-471): by id or name.
         resolveNode: (ref) => {
           const n = db.repos.nodes.get(ref) ?? db.repos.nodes.list().find((x) => x.name === ref);

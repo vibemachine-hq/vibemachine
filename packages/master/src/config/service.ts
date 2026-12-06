@@ -84,6 +84,11 @@ export interface ConfigServiceOptions {
    * than the mode's); checked when a patch changes `limits.accounts`, a mode's or the controller's provider.
    */
   checkModeAccounts?: (effective: Config) => string[];
+  /**
+   * Integration roles (task VM-818): throws 400 when a patch adds a name that is unknown, of the wrong kind, disabled
+   * or (project layer) not allowed for the project. Checked when a patch changes `integrations.roles`.
+   */
+  checkIntegrationRoles?: (before: JsonObject | null | undefined, next: JsonObject, projectId?: string) => void;
   /** A node by id or name (danger mode's host node, task VM-471). */
   resolveNode?: (ref: string) => { id: string; name: string } | null;
 }
@@ -570,6 +575,7 @@ export class ConfigService {
         opts,
       );
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
+      this.rolesCheck(paths, before as JsonObject, next);
       this.modeAccountsCheck(paths, { global: next as ConfigOverrides });
       const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
       if (paths.length > 0) {
@@ -730,6 +736,15 @@ export class ConfigService {
     });
   }
 
+  /** Integration roles (VM-818): see {@link ConfigServiceOptions.checkIntegrationRoles}. */
+  private rolesCheck(paths: string[], before: JsonObject, next: JsonObject, projectId?: string): void {
+    const relevant = (p: string) =>
+      p === 'integrations' || p === 'integrations.roles' || p.startsWith('integrations.roles.');
+    if (this.opts.checkIntegrationRoles && paths.some(relevant)) {
+      this.opts.checkIntegrationRoles(before, next, projectId);
+    }
+  }
+
   /** Accounts per role (VM-503): an account of another provider than the mode's is refused with 400. */
   private modeAccountsCheck(paths: string[], layers: { global: ConfigOverrides; project?: ConfigOverrides }): void {
     const check = this.opts.checkModeAccounts;
@@ -783,6 +798,7 @@ export class ConfigService {
         opts,
       );
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? [], current.id);
+      this.rolesCheck(paths, before as JsonObject, next, current.id);
       this.modeAccountsCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides });
       const warnings = [
         ...refWarnings,

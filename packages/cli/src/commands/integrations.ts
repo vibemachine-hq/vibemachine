@@ -1,12 +1,22 @@
 // Integration commands (SPEC §17.44, task VM-817): ls|add|show|set|test|rm. `use` is VM-818, `ops`/`call` VM-821.
 // Credentials never go on the command line: --token reads stdin (-) or a file (@path), --token-secret names a vault secret.
-import type { Integration, IntegrationTestResult, SecretInput } from '@vibem/shared';
+import type { Integration, IntegrationTestResult, ProjectIntegrations, SecretInput } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
+import { projectOpt } from './inbox.js';
 import { loadProjectSlugs } from './slugs.js';
 
 const KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'];
+/** Project roles (SPEC §17.44.5): list roles take several integrations. */
+const ROLES: Record<string, boolean> = {
+  repo_host: false,
+  registry: false,
+  issue_sources: true,
+  notify: true,
+  ai: true,
+  deploy: false,
+};
 const METHODS = ['token', 'basic', 'ssh_key', 'app', 'device_login', 'none'];
 
 const options = {
@@ -309,6 +319,75 @@ export const integrationCommands: Command[] = [
         `removed integration ${ref}`,
         ...r.deleted_secrets.map((s) => `deleted secret ${s}`),
         ...r.unused_secrets.map((s) => `secret ${s} is now unused: vibem secret rm ${s}`),
+      ]);
+    },
+  },
+  {
+    path: ['integration', 'roles'],
+    summary: "a project's integration roles: value, where it is set (project, global, default) and what it resolves to",
+    options: { project: projectOpt },
+    async run(ctx) {
+      const r = await ctx.call('getProjectIntegrations', { params: { id: ctx.project() } });
+      ctx.print(r, () =>
+        (r as ProjectIntegrations).roles.flatMap((x) => [
+          line(
+            x.role,
+            x.effective.length ? x.effective.map((e) => e.name).join(', ') : '—',
+            x.source === 'default' ? 'not set' : `from ${x.source}`,
+          ),
+          ...x.warnings.map((w) => `  warning: ${w}`),
+        ]),
+      );
+    },
+  },
+  {
+    path: ['integration', 'use'],
+    summary:
+      'pick an integration for a role (owner): <name> --role repo_host|registry|issue_sources|notify|ai|deploy [--project p | --global] [--remove]',
+    args: [{ name: 'integration', required: true }],
+    write: true,
+    options: {
+      role: { type: 'string', value: '<role>', description: Object.keys(ROLES).join(', ') },
+      project: projectOpt,
+      global: { type: 'boolean', description: 'set the global default instead of a project' },
+      remove: { type: 'boolean', description: 'take it out of the role (a single-value role is cleared)' },
+    },
+    async run(ctx) {
+      const name = ctx.arg('integration') as string;
+      const role = ctx.str('role');
+      if (!role || !(role in ROLES))
+        throw new UsageError(`--role must be one of ${Object.keys(ROLES).join(', ')}`, ctx.command);
+      const global = ctx.flag('global');
+      if (global && ctx.str('project')) throw new UsageError('--project or --global, not both', ctx.command);
+      const project = global ? undefined : ctx.project();
+      const remove = ctx.flag('remove');
+      let value: string | string[] | null;
+      if (!ROLES[role]) {
+        value = remove ? null : name;
+      } else {
+        // A list role starts from what applies now there: the project's effective list, or the global default.
+        let current: string[];
+        if (project) {
+          const r = (await ctx.call('getProjectIntegrations', { params: { id: project } })) as ProjectIntegrations;
+          const v = r.roles.find((x) => x.role === role)?.value;
+          current = Array.isArray(v) ? v : [];
+        } else {
+          const doc = await ctx.call('getConfig', { query: {} as never });
+          const roles = (doc.data.integrations as { roles?: Record<string, unknown> } | undefined)?.roles;
+          const v = roles?.[role];
+          current = Array.isArray(v) ? (v as string[]) : [];
+        }
+        const others = current.filter((n) => n.toLowerCase() !== name.toLowerCase());
+        value = remove ? others : [...others, name];
+      }
+      const body = { integrations: { roles: { [role]: value } } };
+      if (project) await ctx.call('patchProjectConfig', { params: { id: project }, body: body as never });
+      else await ctx.call('patchConfig', { body: body as never });
+      const where = project ? `project ${project}` : 'the global default';
+      ctx.print({ role, value, project: project ?? null }, () => [
+        remove
+          ? `${name} removed from ${role} of ${where}`
+          : `${role} of ${where}: ${Array.isArray(value) ? value.join(', ') : name}`,
       ]);
     },
   },

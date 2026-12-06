@@ -1965,6 +1965,51 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
+    'integrations.roles.repo_host': {
+      label: 'Repo host',
+      description:
+        'The git integration that hosts new repos of the project (kind git). Repos may name their own (repo.host). Only enabled integrations of that kind allowed for the project. Only you can change it.',
+      control: text,
+      effect: 'immediate',
+      nullLabel: 'not set',
+    },
+    'integrations.roles.registry': {
+      label: 'Container registry',
+      description:
+        'The registry integration for run, deploy and node images (kind registry). Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+      control: text,
+      effect: 'immediate',
+      nullLabel: 'not set',
+    },
+    'integrations.roles.issue_sources': {
+      label: 'Issue sources',
+      description:
+        'Tracker integrations whose issues become tasks (kind tracker); each repo still opts in. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+      control: chips(),
+      effect: 'immediate',
+    },
+    'integrations.roles.notify': {
+      label: 'Notification channels (integrations)',
+      description:
+        'Notification integrations the owner is notified through (kind notify); routing stays in Notifications. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+      control: chips(),
+      effect: 'immediate',
+    },
+    'integrations.roles.ai': {
+      label: 'AI accounts',
+      description:
+        'AI integrations runs may use, in order (kind ai). Empty = every allowed account. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+      control: chips(),
+      effect: 'immediate',
+    },
+    'integrations.roles.deploy': {
+      label: 'Deploy target',
+      description:
+        'Default deploy target integration of new environments (kind deploy). Empty = the node script. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+      control: text,
+      effect: 'immediate',
+      nullLabel: 'not set',
+    },
     'git.push_max_blob_mb': {
       label: 'Agent push blob limit',
       description:

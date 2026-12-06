@@ -197,6 +197,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   // Integrations (VM-817).
   listIntegrations: 'integrations.read',
   getIntegration: 'integrations.read',
+  getProjectIntegrations: 'integrations.read',
   patchIntegration: 'integrations.edit',
   deleteIntegration: 'integrations.edit',
   testIntegration: 'integrations.edit',

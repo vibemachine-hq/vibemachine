@@ -7,6 +7,7 @@ import {
   IntegrationParams,
   IntegrationPatch,
   IntegrationTestResult,
+  ProjectIntegrations,
 } from '../schemas/integration.js';
 import {
   Account,
@@ -1197,6 +1198,18 @@ export const routes = defineRoutes({
     scopes: [O],
     body: IntegrationCreate,
     response: IntegrationTestResult,
+  },
+
+  getProjectIntegrations: {
+    method: 'GET',
+    path: '/projects/:id/integrations',
+    summary:
+      'Integration roles of a project (repo_host, registry, issue_sources, notify, ai, deploy): configured value, its ' +
+      'layer and the integrations it resolves to, with warnings. Set them with config integrations.roles.*',
+    tags: ['integrations'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: ProjectIntegrations,
   },
 
   // ── Tasks ─────────────────────────────────────────────────────────────────

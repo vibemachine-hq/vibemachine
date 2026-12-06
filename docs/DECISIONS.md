@@ -3142,4 +3142,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   restore of that backup with the master stopped (`vibem-master migrate rollback <id>`) plus a `rolled_back` record so
   the same binary does not re-apply it; `migrate retry <id>` releases it. "Dev before prod" stays a runbook step: the
   deploy scripts are installation-specific (private companion repo).
+- 2026-12-06 (task VM-818, integration roles): role values are integration **names** (an old name resolves through the
+  rename alias). A config write checks only the names it adds (like other references), so an integration disabled later
+  does not block unrelated edits; a disabled integration is refused on write (`not_allowed`) and left out on read with a
+  warning. The global layer is checked for existence, kind and enabled only — it is every project's default, so a
+  project the integration is not allowed for drops it with a warning. Narrowing allowed projects is refused only for
+  projects whose **own** role names it (the global default falls back per project). `vibem integration use` adds to list
+  roles (from the role's current value there) and sets single roles; `--remove` takes a name out.
 
