@@ -11,7 +11,13 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listenOnTestPort } from '../../test/ports.js';
 import { GitProxyLimiter } from './proxy-limiter.js';
-import { GitReadProxy, readProxyName, registerGitReadProxy, type ResolvedUpstream } from './read-proxy.js';
+import {
+  GitReadProxy,
+  projectReadProxyUpstream,
+  readProxyName,
+  registerGitReadProxy,
+  type ResolvedUpstream,
+} from './read-proxy.js';
 import { remoteCommand, SshBridge, sshArgv, sshTarget } from './ssh-bridge.js';
 import { generateDeployKey } from './ssh.js';
 
@@ -226,5 +232,38 @@ describe('SSH remotes through the git proxy (VM-960)', () => {
     const argv = sshArgv(sshTarget(REMOTE)!, '/k', '/kh', 'git-upload-pack x');
     // The host comes after `--`: a host name never becomes an option.
     expect(argv.slice(argv.indexOf('--'))).toEqual(['--', 'ssh.example.invalid', 'git-upload-pack x']);
+  });
+});
+
+describe('projectReadProxyUpstream with SSH repos (VM-960)', () => {
+  const rows = [
+    { name: 'workspace', remote: 'git@h.example:acme/shop.git', credential: null, provider_access: false },
+    { name: 'lib', remote: 'ssh://git@h.example:2222/srv/lib.git', credential: null, provider_access: false },
+  ];
+  const repos = {
+    runs: { get: (id: string) => (id === 'RUN' ? { project_id: 'p1' } : undefined) },
+    projects: {
+      get: (id: string) => (id === 'p1' ? { id: 'p1', slug: 'shop' } : undefined),
+      getBySlug: (slug: string) => (slug === 'shop' ? { id: 'p1', slug: 'shop' } : undefined),
+    },
+    repos: { list: () => rows },
+  };
+  const target = (repo: string) => ({ runId: 'RUN', scope: 'project' as const, repo, write: false });
+
+  it('resolves SSH repos by name or remote to the deploy key and pinned keys; none without a key or the option', async () => {
+    let key: string | null = 'KEY';
+    const up = projectReadProxyUpstream(repos, () => ({}), undefined, {
+      key: (id) => (id === 'p1' ? key : null),
+      knownHosts: (remote) => `pinned for ${remote}\n`,
+    });
+    expect(await up.resolve(target('workspace'))).toEqual({
+      ssh: { remote: rows[0]!.remote, key: 'KEY', knownHosts: `pinned for ${rows[0]!.remote}\n` },
+      project: 'shop',
+    });
+    expect(await up.resolve(target('shop'))).toMatchObject({ ssh: { remote: rows[0]!.remote } });
+    expect(await up.resolve(target('lib'))).toMatchObject({ ssh: { remote: rows[1]!.remote } });
+    key = null;
+    expect(await up.resolve(target('workspace'))).toBeUndefined();
+    expect(await projectReadProxyUpstream(repos, () => ({})).resolve(target('workspace'))).toBeUndefined();
   });
 });
