@@ -52,6 +52,7 @@ export function registerPackageRoutes(
     config,
     assertKnown: (attrs, path) => packages.assertKnown(attrs, path),
     describe: (attrs) => packages.describe(attrs),
+    onRemoved: (attrs, actor) => packages.dropStalePins(attrs, actor),
   });
   registerRoute(api, routes.getToolList, deps, ({ query }) => toolLists.get(query.project));
   registerRoute(api, routes.editToolList, deps, ({ body, principal }) => toolLists.edit(editor(principal), body));

@@ -38,6 +38,8 @@ export interface ToolListServiceOptions {
   assertKnown?: (attrs: readonly string[], path?: string) => Promise<void>;
   /** nixpkgs descriptions of attributes for new custom entries (no index → a generic text). */
   describe?: (attrs: readonly string[]) => Promise<Map<string, string>>;
+  /** Called with the nixpkgs attributes of removed entries (global pins of unlisted packages go, task 307). */
+  onRemoved?: (attrs: readonly string[], actor: string) => void;
 }
 
 /** A custom entry name for a nixpkgs attribute: lower case, `.`/`+` → `-`, cut to 64, `-2`… on a collision. */
@@ -148,6 +150,7 @@ export class ToolListService {
 
     const current = project ? (projectTools(this.opts.repos, project)?.project ?? []) : g.preinstall;
     const drop = new Set<string>();
+    const droppedAttrs = new Set<string>();
     for (const raw of remove) {
       const item = raw.trim();
       const attr = item.startsWith(NIX_ENTRY_PREFIX) ? item.slice(NIX_ENTRY_PREFIX.length) : item;
@@ -157,7 +160,10 @@ export class ToolListService {
           : byName.get(entry)?.source === 'nix'
             ? byName.get(entry)!.attr
             : undefined;
-        if (entry === item || entryAttr === attr) drop.add(entry);
+        if (entry === item || entryAttr === attr) {
+          drop.add(entry);
+          if (entryAttr) droppedAttrs.add(entryAttr);
+        }
       }
     }
     const next = [...new Set([...current.filter((e) => !drop.has(e)), ...resolved])];
@@ -174,6 +180,7 @@ export class ToolListService {
         who.actor,
       );
     }
+    if (droppedAttrs.size) this.opts.onRemoved?.([...droppedAttrs], who.actor);
     return this.view(project, next, { ...g.custom, ...this.globalTools().custom }, added);
   }
 

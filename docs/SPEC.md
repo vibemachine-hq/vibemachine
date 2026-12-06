@@ -3732,7 +3732,9 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   `GET`/`POST /tools/list` (`packages/master/src/tools/list.ts`) and `POST /tools/requests`; agent requests and their
   approvals list packages in `tools.project`. The migration is `POST /tools/migrate` (task VM-873,
   `packages/master/src/tools/migrate.ts`; a catalog name a node excludes moves as `nix:<attr>`, since the legacy list
-  ignored exclusions). The CLI, UI and prompts follow in VM-874..876.
+  ignored exclusions). CLI (task VM-874): `vibem tool add|rm|ls|search|migrate` (`tool ls` without `--node` = the
+  list; with `--node` the node's installed tools as before); `vibem pkg install|rm` warn on stderr and call the tool
+  list (inside a run: `POST /tools/requests`). The UI and prompts follow in VM-875/876.
 
 ### 17.33 Any git, no mandatory Gitea (owner 2026-11-26)
 Planned (§17.44): git providers become integrations of kind `git`; projects pick one through the `repo_host` role.

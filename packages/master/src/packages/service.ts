@@ -785,13 +785,17 @@ export class PackageService {
   remove(attrs: readonly string[], projectRef: string | undefined, actor: string): { scope: string; wanted: string[] } {
     const drop = new Set(attrs);
     const result = this.edit(attrs, projectRef, actor, (list) => list.filter((a) => !drop.has(a)));
-    // A global pin goes with the package's last list entry (task 307): no list → nothing installs it any more.
+    this.dropStalePins(attrs, actor);
+    return result;
+  }
+
+  /** A global pin goes with the package's last list entry (task 307): no list → nothing installs it any more. */
+  dropStalePins(attrs: readonly string[], actor: string): void {
     const g = globalPackages(this.opts.repos);
-    const stale = [...drop].filter((a) => g.pins[a] && !this.onAnyList(a));
+    const stale = [...new Set(attrs)].filter((a) => g.pins[a] && !this.onAnyList(a));
     if (stale.length) {
       this.opts.config.patchGlobal({ packages: { pins: Object.fromEntries(stale.map((a) => [a, null])) } }, actor);
     }
-    return result;
   }
 
   /** Whether a package is on the shared list or the list of any live project. */
