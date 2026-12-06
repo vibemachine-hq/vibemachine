@@ -49,6 +49,21 @@ export const Usage = named(
     cost_unknown: z.boolean().optional(),
     /** Provider limit windows the usage counted against (e.g. `five_hour`). */
     window_ids: z.array(z.string()).optional(),
+    /**
+     * The provisional part of the totals (task VM-938): per-call usage of a turn that is still running (cost
+     * estimated from the price table), already included in the counters above and replaced by the provider's exact
+     * figures at the turn's result. Absent when every turn is settled.
+     */
+    live: z
+      .object({
+        input: z.int().min(0),
+        output: z.int().min(0),
+        cache_read: z.int().min(0),
+        cache_write: z.int().min(0),
+        cost_usd: z.number().min(0),
+        requests: z.int().min(0),
+      })
+      .optional(),
   }),
   'Normalised token usage and cost (SPEC §17.8)',
 );

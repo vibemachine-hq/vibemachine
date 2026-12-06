@@ -35,6 +35,8 @@ import {
   isFailedLike,
   noUsage,
   startFact,
+  costText,
+  liveTitle,
 } from './model.js';
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
@@ -427,7 +429,7 @@ function RunCard({
           {run.task_ids.length ? <span>{taskCountLabel(run)}</span> : null}
           {peakMemoryText(run) ? <span>{peakMemoryText(run)}</span> : null}
           {noUsage(run) ? null : <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>}
-          {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
+          {run.usage.cost_usd > 0 ? <span title={liveTitle(run)}>{costText(run)}</span> : null}
           {run.commits.length ? <span>{plural(run.commits.length, 'commit')}</span> : null}
         </span>
       </Link>

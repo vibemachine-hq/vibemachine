@@ -32,6 +32,8 @@ import {
   minutesOver,
   noUsage,
   startFact,
+  costText,
+  liveTitle,
 } from './model.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { OomRetryPills } from './OomRetry.js';
@@ -361,7 +363,7 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
       v: `in ${tokens(run.usage.input)} · out ${tokens(run.usage.output)} · cache ${tokens(run.usage.cache_read)}`,
     });
   }
-  if (run.usage.cost_usd > 0) items.push({ k: 'cost', v: usd(run.usage.cost_usd) });
+  if (run.usage.cost_usd > 0) items.push({ k: 'cost', v: costText(run), title: liveTitle(run) });
   // Peak memory against the limit (task VM-441), once the run ended.
   const peak = peakMemoryText(run);
   if (peak) {

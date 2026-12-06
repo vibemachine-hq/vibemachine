@@ -89,6 +89,13 @@ export type AgentEvent =
   | { kind: 'tool'; name: string; input?: unknown }
   | { kind: 'usage'; model: string; usage: AgentUsage }
   /**
+   * Provisional usage of one model call while the turn runs (task VM-938; Claude assistant `message.usage`). The
+   * provider repeats a call's usage on every line of that call, so `id` (the call) replaces an earlier report of the
+   * same id within `stream` (the main session `''` or a sub-agent's tool call). The turn's `usage` events at its result
+   * are the exact figures and replace every `usage_live` since the previous result.
+   */
+  | { kind: 'usage_live'; model: string; id: string; stream: string; usage: AgentUsage }
+  /**
    * Usage limit hit (SPEC §6.4): structured where available; `resetAt` ISO time when known. `reason` tells a plan
    * window (`usage`, wait for the reset) from exhausted spend/credits (`credits`, account `exhausted`); default usage.
    */

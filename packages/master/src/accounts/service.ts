@@ -883,11 +883,12 @@ export class AccountService {
       const base = fresh ? { ...EMPTY_WINDOW, window_start: start } : w;
       return {
         window_start: base.window_start,
-        input: base.input + delta.input,
-        output: base.output + delta.output,
-        cache_read: base.cache_read + delta.cache_read,
-        cache_write: base.cache_write + delta.cache_write,
-        cost_usd: Math.round((base.cost_usd + delta.cost_usd) * 1e6) / 1e6,
+        // Never below zero: provisional usage taken back at a turn's result (VM-938) may span a window restart.
+        input: Math.max(0, base.input + delta.input),
+        output: Math.max(0, base.output + delta.output),
+        cache_read: Math.max(0, base.cache_read + delta.cache_read),
+        cache_write: Math.max(0, base.cache_write + delta.cache_write),
+        cost_usd: Math.max(0, Math.round((base.cost_usd + delta.cost_usd) * 1e6) / 1e6),
         runs: base.runs + delta.runs,
       };
     };

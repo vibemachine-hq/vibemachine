@@ -3,6 +3,7 @@
  * list and the run page (short label, duration, which actions a run allows).
  */
 import type { Run, RunMonitor } from '@vibem/shared';
+import { usd } from '../../ui/format.js';
 
 /**
  * Failed-like statuses (VM-400): a run that failed or was lost with its node. Both are failures the owner has to
@@ -104,6 +105,19 @@ export function startFact(run: Pick<Run, 'started_at' | 'created_at' | 'ended_at
 export function noUsage(run: Pick<Run, 'started_at' | 'usage'>): boolean {
   const u = run.usage;
   return !run.started_at && u.input === 0 && u.output === 0 && u.cache_read === 0 && u.cost_usd === 0;
+}
+
+/**
+ * The run's cost; `≈` while part of it is the running turn's estimate (task VM-938: `usage.live`, replaced by the
+ * provider's figures at the turn's result).
+ */
+export function costText(run: Pick<Run, 'usage'>): string {
+  return `${(run.usage.live?.cost_usd ?? 0) > 0 ? '≈' : ''}${usd(run.usage.cost_usd)}`;
+}
+
+/** Tooltip of live usage figures (task VM-938); undefined when every turn is settled. */
+export function liveTitle(run: Pick<Run, 'usage'>): string | undefined {
+  return run.usage.live ? 'Includes the running turn: estimated until its result' : undefined;
 }
 
 /** Stop applies to runs that have not ended (a queued run ends `stopped` at once). */

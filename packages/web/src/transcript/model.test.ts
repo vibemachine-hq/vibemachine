@@ -43,6 +43,30 @@ describe('transcript blocks from recorded fixtures (task 65)', () => {
     expect(stats.output).toBeGreaterThan(0);
   });
 
+  it('Claude live usage (task VM-938): the running turn counts in the stats, a hidden block the result replaces', () => {
+    const { items, facts } = claudeFixture();
+    const result = items.findIndex((i) => i.events.some((e) => e.kind === 'result'));
+    const running = buildBlocks(items.slice(0, result), facts);
+    const live = running.filter((b) => b.type === 'usage');
+    expect(live).toEqual([expect.objectContaining({ type: 'usage', live: true, key: 'usage-live' })]);
+    expect(statsOf(running)).toMatchObject({ input: 4, output: 22, cache: 30345 + 6777, cost: null });
+    // Once the result is in, only its exact figures count.
+    const done = buildBlocks(items, facts);
+    expect(done.filter((b) => b.type === 'usage' && b.live)).toEqual([]);
+    expect(statsOf(done)).toMatchObject({ input: 4, output: 73, cache: 30345 + 6777 });
+    // A call reported twice counts once; a new session keeps what a turn without a result spent.
+    const call = (seq: number, id: string, output: number) => ({
+      seq,
+      at: AT,
+      events: [
+        { kind: 'usage_live', model: 'm', id, stream: '', usage: { input: 1, output, cache_read: 0, cache_write: 0 } },
+      ],
+    });
+    const session = (seq: number) => ({ seq, at: AT, events: [{ kind: 'session', sessionId: 's' }] });
+    const blocks = buildBlocks([call(1, 'a', 2), call(2, 'a', 5), call(3, 'b', 1), session(4), call(5, 'c', 3)]);
+    expect(statsOf(blocks)).toMatchObject({ input: 3, output: 9 });
+  });
+
   it('Claude without raw lines: tool calls render without results', () => {
     const { items } = claudeFixture();
     const tool = buildBlocks(items).find((b) => b.type === 'tool') as Extract<Block, { type: 'tool' }>;

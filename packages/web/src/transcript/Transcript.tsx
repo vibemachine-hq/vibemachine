@@ -342,7 +342,7 @@ function StatsPopover({ live, summary, children }: { live: boolean; summary: str
 }
 
 export function TranscriptView({
-  blocks,
+  blocks: allBlocks,
   live = false,
   loading = false,
   error = null,
@@ -377,6 +377,8 @@ export function TranscriptView({
   defaultExpanded?: readonly string[];
 }) {
   const [filter, setFilter] = useState<TranscriptFilter>('all');
+  // The running turn's live usage (task VM-938) counts in the stats but is no row.
+  const blocks = useMemo(() => allBlocks.filter((b) => !(b.type === 'usage' && b.live)), [allBlocks]);
   const [expanded, setExpanded] = useState(() => new Set(defaultExpanded));
   // Tool call groups (VM-51): collapsed unless a call failed or "Expand all tool calls" is on (remembered); the
   // owner's own toggles win.
@@ -407,7 +409,7 @@ export function TranscriptView({
     const f = FILTERS.find((x) => x.id === filter)!;
     return filter === 'all' ? blocks : blocks.filter(f.match);
   }, [blocks, filter]);
-  const stats = useMemo(() => statsOf(blocks), [blocks]);
+  const stats = useMemo(() => statsOf(allBlocks), [allBlocks]);
   // Running tool: the last tool call of a live run while it has no result.
   const lastTool = useMemo(() => {
     if (!live) return undefined;

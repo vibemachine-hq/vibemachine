@@ -27,7 +27,7 @@ export interface TranscriptServiceOptions {
   store: TranscriptStore;
   events?: EventBus;
   /** Records `usage` events (task 157). */
-  usage?: Pick<UsageService, 'record'>;
+  usage?: Pick<UsageService, 'record' | 'recordLive' | 'settleLive'>;
   /** Account state from `limit` and auth `error` events (task 41). */
   accounts?: Pick<AccountService, 'observe'>;
   /** Redacts secrets (vault values, token patterns) from stored text. */
@@ -222,6 +222,10 @@ export class TranscriptService {
         for (const ev of e.events) {
           if (ev.kind === 'usage')
             this.opts.usage.record(run, e.at, ev as unknown as Parameters<UsageService['record']>[2]);
+          // Live usage while a turn runs (task VM-938); a new provider session settles what never got a result.
+          else if (ev.kind === 'usage_live' && typeof ev.id === 'string')
+            this.opts.usage.recordLive(run, e.at, ev as unknown as Parameters<UsageService['recordLive']>[2]);
+          else if (ev.kind === 'session') this.opts.usage.settleLive(run);
         }
       }
     }

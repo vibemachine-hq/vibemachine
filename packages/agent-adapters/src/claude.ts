@@ -175,6 +175,9 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     // The session's current context (task VM-78): this call's prompt (uncached + cache read + cache write) and its
     // output. Sub-agent calls (`parent_tool_use_id`) have their own context and do not count.
     const usage = obj(message?.usage);
+    // Live usage of this call (task VM-938), sub-agents included: replaced by the exact figures at the turn's result.
+    const live = liveUsageOf(ev, message, usage);
+    if (live) out.push(live);
     if (usage && !ev.parent_tool_use_id) {
       const tokens =
         num(usage.input_tokens) +
@@ -285,6 +288,27 @@ function usageOf(ev: Json): AgentEvent[] {
     };
     return { kind: 'usage', model, usage } satisfies AgentEvent;
   });
+}
+
+/**
+ * Provisional usage of one assistant call (task VM-938): `message.usage` of the line, keyed by the message id (the
+ * CLI writes one line per content block, each with the call's usage so far). Synthetic messages (`<synthetic>`, the
+ * CLI's own notes) and lines without an id or tokens give nothing.
+ */
+function liveUsageOf(ev: Json, message: Json | null, usage: Json | null): AgentEvent | null {
+  if (!usage || typeof message?.id !== 'string' || !message.id) return null;
+  const model = typeof message.model === 'string' ? message.model : '';
+  if (model === '<synthetic>') return null;
+  const u: AgentUsage = {
+    input: num(usage.input_tokens),
+    output: num(usage.output_tokens),
+    cache_read: num(usage.cache_read_input_tokens),
+    cache_write: num(usage.cache_creation_input_tokens),
+    requests: 1,
+  };
+  if (u.input + u.output + u.cache_read + u.cache_write === 0) return null;
+  const stream = typeof ev.parent_tool_use_id === 'string' ? ev.parent_tool_use_id : '';
+  return { kind: 'usage_live', model, id: message.id, stream, usage: u };
 }
 
 /**
