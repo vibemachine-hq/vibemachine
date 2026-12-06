@@ -13,8 +13,9 @@ import { join } from 'node:path';
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
 
-async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
-  await quiet(page);
+async function shot(page: Page, info: TestInfo, name: string, settle = true): Promise<void> {
+  // The undo window's progress bar is a 5 s animation: `quiet()` would wait it out (and the answer would be sent).
+  if (settle) await quiet(page);
   const overflow = await page.evaluate(() => {
     const els = [document.documentElement, document.getElementById('main')].filter(Boolean) as HTMLElement[];
     return els.some((e) => e.scrollWidth > e.clientWidth + 1);
@@ -30,7 +31,7 @@ async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
       document.documentElement.classList.remove('vm-dark', 'vm-light');
       document.documentElement.classList.add(`vm-${t}`);
     }, theme);
-    await quiet(page);
+    if (settle) await quiet(page);
     await page.screenshot({ path: join(dir, `${name}-${theme}.png`) });
   }
   await page.evaluate((c) => (document.documentElement.className = c), was);
@@ -135,7 +136,7 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
   const toast = page.getByTestId('undo-toast');
   await expect(toast).toContainText('Answered C · Ask me at deploy time');
   await expect(toast).toContainText(`${task.key} · Undo within 5 s`);
-  await shot(page, info, 'vm930-inbox-answered');
+  await shot(page, info, 'vm930-inbox-answered', false);
   await toast.getByRole('button', { name: 'Undo' }).click();
   await expect(row).toHaveCount(0);
   await expect(toast).toHaveCount(0);

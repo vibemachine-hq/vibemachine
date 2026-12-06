@@ -71,7 +71,7 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   const bar = page.getByTestId('bulk-bar');
   await expect(bar.getByTestId('bulk-count')).toHaveText('0 selected');
-  await bar.getByRole('button', { name: 'Select' }).click();
+  await bar.getByRole('button', { name: 'Select', exact: true }).click();
   await page.getByRole('menuitem', { name: /^Agent decisions/ }).click();
   await expect(bar.getByTestId('bulk-count')).toHaveText(`${all.items.length} selected`);
   await expect(bar.getByRole('button', { name: `Acknowledge · ${all.items.length}` })).toBeEnabled();
