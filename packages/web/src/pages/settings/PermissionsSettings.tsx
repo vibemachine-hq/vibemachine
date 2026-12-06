@@ -1,0 +1,799 @@
+/**
+ * Settings › Permissions (task VM-901, part of VM-864; SPEC §12 "Permissions"): what every run type and controller may
+ * do, as a matrix of roles × capabilities with allow / deny / ask. One page for the global layer (`/settings/permissions`)
+ * and a project's layer (`?section=permissions` in a project's settings): each cell shows the effective value and the
+ * layer that decided it (shipped default, global, this project), marks values that differ from the shipped default
+ * and dangerous capabilities. "Changed" lists the diff from the defaults. Edits are pending until Save, which sends one
+ * merge patch with If-Match; a dangerous grant answers 409 `dangerous_grant` and asks for the owner's confirmation
+ * (with an optional expiry, `permissions_until`). Presets replace a role's document of this layer. The web UI is the
+ * owner's session; the master refuses `permissions.*` writes from anyone else.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CAPABILITIES,
+  CAPABILITY_GROUPS,
+  PERMISSION_PRESETS,
+  PERMISSION_ROLES,
+  PRESET_LABELS,
+  presetDoc,
+  replaceRoleDocPatch,
+  ROLE_LABELS,
+  type PermissionPreset,
+  type PermissionRole,
+  type PermissionRoleDoc,
+  type PermissionValue,
+} from '@vibem/shared/light';
+import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
+import { AlertTriangle } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { fullTime } from '../../ui/format.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Button, Dialog, INPUT, Segmented } from '../controls.js';
+
+type Layer = 'global' | 'project';
+type Entry = PermissionsView['roles'][number]['entries'][number];
+/** A pending cell: a value, or null = remove this layer's exact key (inherit). */
+type Pending = Map<string, PermissionValue | null>;
+
+export const permissionsKey = (projectId: string | null) => ['permissions', projectId ?? 'global'] as const;
+
+/** Short column heads of the matrix. */
+export const ROLE_SHORT: Record<PermissionRole, string> = {
+  dev: 'Dev',
+  test: 'Test',
+  parallel_test: 'Par. test',
+  merge: 'Merge',
+  research: 'Research',
+  design: 'Design',
+  chat: 'Chat',
+  workshop_chat: 'Workshop',
+  project_controller: 'Project ctrl.',
+  global_controller: 'Global ctrl.',
+};
+
+const PRESET_SHORT: Record<PermissionPreset, string> = {
+  default: 'Default',
+  full: 'Full',
+  'read-only': 'Read-only',
+  'no-git-push': 'No git push',
+};
+
+export const DANGER_WARNING =
+  'Dangerous capabilities (secret values, host exec, push to main, danger switches, gates) let an agent act as you: ' +
+  'a prompt-injected or misbehaving agent could use them. Grant them for a short, supervised time only.';
+
+const EXPIRY_CHOICES = [
+  { label: 'No expiry', hours: 0 },
+  { label: '1 hour', hours: 1 },
+  { label: '2 hours', hours: 2 },
+  { label: '8 hours', hours: 8 },
+  { label: '24 hours', hours: 24 },
+] as const;
+
+/** The input style without its full width (toolbar fields side by side on desktop). */
+const NARROW_INPUT = INPUT.replace('w-full ', '');
+
+const VALUE_COLOR: Record<PermissionValue, string> = { allow: 'text-green', deny: 'text-tx3', ask: 'text-yellow' };
+
+const cellKey = (role: PermissionRole, cap: string) => `${role} ${cap}`;
+
+interface DangerGrant {
+  role: PermissionRole;
+  capability: string;
+  label: string;
+  from: PermissionValue;
+}
+
+/** The merge patch of pending cells (setting a value without an expiry drops an old one; inherit drops both). */
+export function pendingPatch(
+  pending: Pending,
+  until: Map<string, string> = new Map(),
+): { permissions: Record<string, unknown>; permissions_until: Record<string, unknown> } {
+  const permissions: Record<string, Record<string, Record<string, PermissionValue | null>>> = {};
+  const expiry: Record<string, Record<string, string | null>> = {};
+  for (const [k, value] of pending) {
+    const [role, cap] = k.split(' ') as [PermissionRole, string];
+    const [group, action] = cap.split('.') as [string, string];
+    ((permissions[role] ??= {})[group] ??= {})[action] = value;
+    (expiry[role] ??= {})[cap] = value === null ? null : (until.get(k) ?? null);
+  }
+  return { permissions, permissions_until: expiry };
+}
+
+/** The master's 409 for a dangerous grant without `confirm_danger` (VM-900). */
+function isDangerousGrant(err: unknown): err is ApiError {
+  return err instanceof ApiError && (err.details as { reason?: string } | undefined)?.reason === 'dangerous_grant';
+}
+
+/** Whether a cell is set by this layer's exact key (it can be reset to inherit). */
+const ownExact = (e: Entry, layer: Layer) => e.source === layer && e.key === e.capability;
+
+function sourceText(e: Entry): string {
+  if (e.source === 'default') return 'shipped default';
+  return `${e.source === 'global' ? 'global' : 'project'} · ${e.key}`;
+}
+
+export function PermissionsSettings({
+  project,
+  doc,
+  configKey,
+}: {
+  project: Project | null;
+  /** The layer's config document (its `data.permissions` and version). */
+  doc: ConfigDocument | undefined;
+  configKey: readonly unknown[];
+}) {
+  const layer: Layer = project ? 'project' : 'global';
+  const qc = useQueryClient();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const view = useQuery({
+    queryKey: permissionsKey(project?.id ?? null),
+    queryFn: () =>
+      api.ops.getPermissions({ query: project ? { project: project.id } : {} } as never) as Promise<PermissionsView>,
+  });
+  // What a project cell inherits: the global layer over the defaults.
+  const inherited = useQuery({
+    queryKey: permissionsKey(null),
+    queryFn: () => api.ops.getPermissions({ query: {} } as never) as Promise<PermissionsView>,
+    enabled: !!project,
+  });
+  const [mode, setMode] = useState<'matrix' | 'changed'>('matrix');
+  const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>('all');
+  const [search, setSearch] = useState('');
+  const [pending, setPending] = useState<Pending>(new Map());
+  const [danger, setDanger] = useState<DangerGrant[] | null>(null);
+  const [presetOpen, setPresetOpen] = useState(false);
+
+  // Phones show one role at a time.
+  const role: PermissionRole | 'all' = phone && roleFilter === 'all' ? 'dev' : roleFilter;
+  const roles = role === 'all' ? PERMISSION_ROLES : [role];
+
+  const entries = useMemo(() => {
+    const m = new Map<string, Entry>();
+    for (const r of view.data?.roles ?? []) for (const e of r.entries) m.set(cellKey(r.role, e.capability), e);
+    return m;
+  }, [view.data]);
+  const inheritedValue = (r: PermissionRole, cap: string): PermissionValue | undefined => {
+    if (!project) return CAPABILITIES.find((c) => c.id === cap)?.defaults[r];
+    return inherited.data?.roles.find((x) => x.role === r)?.entries.find((e) => e.capability === cap)?.value;
+  };
+
+  const q = search.trim().toLowerCase();
+  const caps = CAPABILITIES.filter((c) => !q || c.id.toLowerCase().includes(q) || c.label.toLowerCase().includes(q));
+
+  const save = useMutation({
+    mutationFn: ({ confirm, until }: { confirm: boolean; until: Map<string, string> }) => {
+      const body = pendingPatch(pending, until) as never;
+      const query = confirm ? { query: { confirm_danger: true } as never } : {};
+      const options = { ifVersion: doc!.version };
+      return project
+        ? api.ops.patchProjectConfig({ params: { id: project.id }, body, ...query }, options)
+        : api.ops.patchConfig({ body, ...query }, options);
+    },
+    onSuccess: () => {
+      setPending(new Map());
+      setDanger(null);
+    },
+    onError: (err) => {
+      if (isDangerousGrant(err)) setDanger((err.details as { grants?: DangerGrant[] }).grants ?? []);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['permissions'] });
+      void qc.invalidateQueries({ queryKey: configKey });
+    },
+  });
+  const blockingError = save.error && !danger ? save.error : null;
+
+  const setCell = (r: PermissionRole, e: Entry, next: string) => {
+    const k = cellKey(r, e.capability);
+    const value = next === 'inherit' ? null : (next as PermissionValue);
+    setPending((p) => {
+      const out = new Map(p);
+      // Back to what is saved: nothing pending.
+      const same = value === null ? !ownExact(e, layer) : ownExact(e, layer) && e.value === value;
+      if (same) out.delete(k);
+      else out.set(k, value);
+      return out;
+    });
+  };
+
+  const changedByRole = new Map(view.data?.roles.map((r) => [r.role, r.changed]) ?? []);
+  const layerDoc = (doc?.data as { permissions?: Partial<Record<PermissionRole, PermissionRoleDoc>> } | undefined)
+    ?.permissions;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <Card>
+        <CardHeader
+          title={project ? 'Permissions of this project' : 'Permissions'}
+          right={<Pill tone="tx3">owner-only</Pill>}
+          wrap
+        />
+        <div className="flex flex-col gap-2 px-4 py-3 text-[13px] text-tx2">
+          <p>
+            What each run type and controller may do. A value set here wins over{' '}
+            {project ? 'the global settings and ' : ''}the shipped defaults; ask means the owner approves each call.
+            Only you can change permissions — agents never can, not even under a danger switch.
+          </p>
+          <p className="flex items-start gap-1.5 text-[12px] text-red">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{DANGER_WARNING}</span>
+          </p>
+          <Legend project={!!project} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5">
+          <Segmented
+            label="Show"
+            value={mode}
+            options={['matrix', 'changed'] as const}
+            labels={{ matrix: 'Matrix', changed: 'Changed from default' }}
+            onChange={setMode}
+          />
+          <select
+            aria-label="Role"
+            className={`${NARROW_INPUT} w-auto max-md:w-full`}
+            value={role}
+            onChange={(e) => setRoleFilter(e.target.value as PermissionRole | 'all')}
+          >
+            {phone ? null : <option value="all">All roles</option>}
+            {PERMISSION_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {`${ROLE_LABELS[r]}${changedByRole.get(r) ? ` (${changedByRole.get(r)} changed)` : ''}`}
+              </option>
+            ))}
+          </select>
+          <input
+            type="search"
+            aria-label="Filter capabilities"
+            placeholder="Filter capabilities"
+            className={`${NARROW_INPUT} w-56 max-md:w-full`}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <span className="flex-1" />
+          <Button onClick={() => setPresetOpen(true)} disabled={!doc || pending.size > 0}>
+            Apply preset…
+          </Button>
+        </div>
+      </Card>
+
+      {view.error ? (
+        <Note tone="red">{errorMessage(view.error)}</Note>
+      ) : !view.data ? (
+        <Note>Loading…</Note>
+      ) : mode === 'changed' ? (
+        <ChangedList view={view.data} roles={roles} caps={caps.map((c) => c.id)} />
+      ) : phone || roles.length === 1 ? (
+        <RoleList
+          role={roles[0]!}
+          caps={caps}
+          entries={entries}
+          pending={pending}
+          layer={layer}
+          inherited={inheritedValue}
+          onChange={setCell}
+        />
+      ) : (
+        <Matrix
+          caps={caps}
+          entries={entries}
+          pending={pending}
+          layer={layer}
+          inherited={inheritedValue}
+          changedByRole={changedByRole}
+          onChange={setCell}
+        />
+      )}
+
+      {pending.size > 0 ? (
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-ac bg-s1 px-4 py-2.5 shadow-lg">
+          <span className="min-w-0 flex-1 text-[13px]">
+            {`${pending.size} unsaved permission change${pending.size === 1 ? '' : 's'}`}
+          </span>
+          {blockingError ? <span className="w-full text-[12px] text-red">{errorMessage(blockingError)}</span> : null}
+          <Button onClick={() => setPending(new Map())} disabled={save.isPending}>
+            Discard
+          </Button>
+          <Button
+            kind="primary"
+            onClick={() => save.mutate({ confirm: false, until: new Map() })}
+            disabled={save.isPending || !doc}
+          >
+            Save
+          </Button>
+        </div>
+      ) : null}
+
+      {danger ? (
+        <DangerDialog
+          grants={danger}
+          busy={save.isPending}
+          error={save.error && !isDangerousGrant(save.error) ? save.error : null}
+          onClose={() => {
+            setDanger(null);
+            save.reset();
+          }}
+          onConfirm={(hours) => {
+            const until = new Map<string, string>();
+            if (hours > 0) {
+              const at = new Date(Date.now() + hours * 3_600_000).toISOString();
+              // Expire the pending dangerous allows (the cells the warning is about).
+              for (const g of danger) {
+                const k = cellKey(g.role, g.capability);
+                if (pending.get(k) === 'allow') until.set(k, at);
+              }
+            }
+            save.mutate({ confirm: true, until });
+          }}
+        />
+      ) : null}
+
+      {presetOpen && doc ? (
+        <PresetDialog
+          initialRole={role === 'all' ? 'dev' : role}
+          layerDoc={layerDoc}
+          project={project}
+          version={doc.version}
+          onDone={() => {
+            setPresetOpen(false);
+            void qc.invalidateQueries({ queryKey: ['permissions'] });
+            void qc.invalidateQueries({ queryKey: configKey });
+          }}
+          onClose={() => setPresetOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function Legend({ project }: { project: boolean }) {
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-tx3">
+      <li>
+        <span className="text-green">allow</span> · <span className="text-yellow">ask</span> · deny
+      </li>
+      <li>
+        <span className="font-semibold text-blue">●</span> set {project ? 'in this project' : 'here (global)'}
+      </li>
+      {project ? (
+        <li>
+          <span className="font-semibold text-tx2">○</span> set globally
+        </li>
+      ) : null}
+      <li>
+        <span className="rounded border border-yellow px-1">changed</span> differs from the shipped default
+      </li>
+      <li>
+        <AlertTriangle size={12} className="inline text-red" aria-label="dangerous" /> dangerous
+      </li>
+    </ul>
+  );
+}
+
+interface CellProps {
+  role: PermissionRole;
+  entry: Entry;
+  pending: Pending;
+  layer: Layer;
+  inherited: (r: PermissionRole, cap: string) => PermissionValue | undefined;
+  onChange: (r: PermissionRole, e: Entry, next: string) => void;
+  /** Accessible name: role and capability. */
+  label: string;
+  /** The all-roles matrix: a narrow select, marks in its corners. */
+  compact?: boolean;
+}
+
+/** One cell: a select of allow / deny / ask (and inherit when this layer sets it), the source mark, the diff ring. */
+function Cell({ role, entry, pending, layer, inherited, onChange, label, compact = false }: CellProps) {
+  const k = cellKey(role, entry.capability);
+  const p = pending.get(k);
+  const isPending = pending.has(k);
+  const inh = inherited(role, entry.capability);
+  const value: PermissionValue = isPending ? (p ?? inh ?? entry.default) : entry.value;
+  const changed = value !== entry.default;
+  const selectValue = isPending && p === null ? 'inherit' : value;
+  const setHere = isPending ? p !== null : entry.source === layer;
+  const setGlobal = !isPending && layer === 'project' && entry.source === 'global';
+  const mark = setHere ? (
+    <span className="font-semibold text-blue" title={`Set ${layer === 'project' ? 'in this project' : 'globally'}`}>
+      ●
+    </span>
+  ) : setGlobal ? (
+    <span className="font-semibold text-tx2" title="Set globally">
+      ○
+    </span>
+  ) : null;
+  const title = [
+    `${ROLE_LABELS[role]} · ${entry.capability}`,
+    isPending ? 'unsaved' : `from ${sourceText(entry)}`,
+    `shipped default: ${entry.default}`,
+    entry.until ? `expires ${fullTime(entry.until)}` : '',
+    entry.danger ? 'dangerous' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return (
+    <span className={`relative inline-flex items-center ${compact ? '' : 'gap-1'}`} title={title}>
+      {compact ? (
+        mark ? (
+          <span className="pointer-events-none absolute -top-1.5 -left-1 text-[9px] leading-none">{mark}</span>
+        ) : null
+      ) : (
+        (mark ?? <span className="invisible">●</span>)
+      )}
+      <select
+        aria-label={label}
+        value={selectValue}
+        onChange={(e) => onChange(role, entry, e.target.value)}
+        className={`rounded border bg-s1 max-md:h-11 ${
+          compact ? 'h-7 w-[46px] appearance-none px-0 text-center text-[11px]' : 'h-7 w-28 px-1 text-[12px]'
+        } ${VALUE_COLOR[value]} ${
+          isPending ? 'border-ac' : changed ? 'border-yellow' : 'border-bd'
+        } ${entry.danger && value === 'allow' ? 'font-semibold' : ''}`}
+      >
+        {(['allow', 'ask', 'deny'] as const).map((v) => (
+          <option key={v} value={v}>
+            {v}
+          </option>
+        ))}
+        {ownExact(entry, layer) || (isPending && p === null) ? (
+          <option value="inherit">{`inherit (${inh ?? entry.default})`}</option>
+        ) : null}
+      </select>
+      {entry.until ? (
+        <span
+          className={`text-[10px] text-tx3 ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
+          aria-label={`expires ${fullTime(entry.until)}`}
+        >
+          ⏱
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function CapLabel({ cap }: { cap: (typeof CAPABILITIES)[number] }) {
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className="flex items-center gap-1 text-[13px] text-tx">
+        {cap.danger ? <AlertTriangle size={12} className="shrink-0 text-red" aria-label="dangerous" /> : null}
+        <span className="min-w-0 break-words">{cap.label}</span>
+      </span>
+      <span className="font-mono text-[11px] break-all text-tx3">{cap.id}</span>
+    </span>
+  );
+}
+
+function Matrix({
+  caps,
+  entries,
+  changedByRole,
+  ...cell
+}: {
+  caps: typeof CAPABILITIES;
+  entries: Map<string, Entry>;
+  pending: Pending;
+  layer: Layer;
+  inherited: CellProps['inherited'];
+  changedByRole: Map<PermissionRole, number>;
+  onChange: CellProps['onChange'];
+}) {
+  if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
+  return (
+    <Card className="overflow-x-auto">
+      <table className="w-full border-collapse text-left">
+        <thead className="sticky top-0 z-[1] bg-s1">
+          <tr className="border-b border-bd">
+            <th scope="col" className="min-w-[200px] px-3 py-2 text-[12px] font-semibold text-tx2">
+              Capability
+            </th>
+            {PERMISSION_ROLES.map((r) => (
+              <th
+                key={r}
+                scope="col"
+                title={ROLE_LABELS[r]}
+                className="w-[54px] px-1 py-2 text-center align-bottom text-[11px] font-semibold text-tx2"
+              >
+                <span className="block leading-tight">{ROLE_SHORT[r]}</span>
+                {changedByRole.get(r) ? (
+                  <span className="block font-normal text-yellow" title={`${changedByRole.get(r)} changed`}>
+                    {`${changedByRole.get(r)} chg.`}
+                  </span>
+                ) : null}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        {CAPABILITY_GROUPS.map((g) => {
+          const rows = caps.filter((c) => c.group === g);
+          if (rows.length === 0) return null;
+          return (
+            <tbody key={g}>
+              <tr className="bg-s2">
+                <th
+                  colSpan={PERMISSION_ROLES.length + 1}
+                  scope="rowgroup"
+                  className="px-3 py-1 text-[12px] font-semibold"
+                >
+                  {g}
+                </th>
+              </tr>
+              {rows.map((c) => (
+                <tr key={c.id} className="border-b border-bd last:border-b-0 hover:bg-s2">
+                  <th scope="row" className="px-3 py-1.5 font-normal">
+                    <CapLabel cap={c} />
+                  </th>
+                  {PERMISSION_ROLES.map((r) => {
+                    const e = entries.get(cellKey(r, c.id));
+                    return (
+                      <td key={r} className="px-0.5 py-1.5 text-center whitespace-nowrap">
+                        {e ? <Cell role={r} entry={e} label={`${ROLE_LABELS[r]}: ${c.id}`} compact {...cell} /> : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          );
+        })}
+      </table>
+    </Card>
+  );
+}
+
+function RoleList({
+  role,
+  caps,
+  entries,
+  ...cell
+}: {
+  role: PermissionRole;
+  caps: typeof CAPABILITIES;
+  entries: Map<string, Entry>;
+  pending: Pending;
+  layer: Layer;
+  inherited: CellProps['inherited'];
+  onChange: CellProps['onChange'];
+}) {
+  if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
+  return (
+    <Card>
+      <CardHeader title={ROLE_LABELS[role]} />
+      {CAPABILITY_GROUPS.map((g) => {
+        const rows = caps.filter((c) => c.group === g);
+        if (rows.length === 0) return null;
+        return (
+          <section key={g}>
+            <h3 className="bg-s2 px-4 py-1 text-[12px] font-semibold">{g}</h3>
+            <ul>
+              {rows.map((c) => {
+                const e = entries.get(cellKey(role, c.id));
+                return (
+                  <li key={c.id} className="flex items-center gap-3 border-b border-bd px-4 py-1.5 last:border-b-0">
+                    <span className="min-w-0 flex-1">
+                      <CapLabel cap={c} />
+                      {e && e.source !== 'default' ? (
+                        <span className="block text-[11px] text-tx3">{`from ${sourceText(e)}`}</span>
+                      ) : null}
+                    </span>
+                    {e ? <Cell role={role} entry={e} label={`${ROLE_LABELS[role]}: ${c.id}`} {...cell} /> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
+    </Card>
+  );
+}
+
+/** The diff from the shipped defaults: default → value and where it is set. */
+function ChangedList({
+  view,
+  roles,
+  caps,
+}: {
+  view: PermissionsView;
+  roles: readonly PermissionRole[];
+  caps: readonly string[];
+}) {
+  const shown = new Set(caps);
+  const groups = view.roles
+    .filter((r) => roles.includes(r.role))
+    .map((r) => ({ ...r, diff: r.entries.filter((e) => e.value !== e.default && shown.has(e.capability)) }))
+    .filter((r) => r.diff.length > 0);
+  if (groups.length === 0) {
+    return (
+      <Card>
+        <Note>Every role shown has the shipped defaults.</Note>
+      </Card>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      {groups.map((r) => (
+        <Card key={r.role}>
+          <CardHeader title={r.label} right={<span>{`${r.diff.length} changed`}</span>} />
+          <ul>
+            {r.diff.map((e) => (
+              <li
+                key={e.capability}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-4 py-1.5 last:border-b-0"
+              >
+                <span className="min-w-0 flex-1 basis-60">
+                  <CapLabel cap={CAPABILITIES.find((c) => c.id === e.capability)!} />
+                </span>
+                <span className="font-mono text-[12px] whitespace-nowrap">
+                  <span className={VALUE_COLOR[e.default]}>{e.default}</span>
+                  {' → '}
+                  <span className={`font-semibold ${VALUE_COLOR[e.value]}`}>{e.value}</span>
+                </span>
+                <span className="text-[11px] text-tx3">
+                  {sourceText(e)}
+                  {e.until ? ` · until ${fullTime(e.until)}` : ''}
+                </span>
+                {e.danger && e.value === 'allow' ? <Pill tone="red">dangerous</Pill> : null}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function DangerDialog({
+  grants,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  grants: DangerGrant[];
+  busy: boolean;
+  error: unknown;
+  onClose: () => void;
+  onConfirm: (hours: number) => void;
+}) {
+  const [hours, setHours] = useState(2);
+  return (
+    <Dialog
+      title="Grant dangerous capabilities?"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="danger" disabled={busy} onClick={() => onConfirm(hours)}>
+            Grant
+          </Button>
+        </>
+      }
+    >
+      <p className="text-red">{DANGER_WARNING}</p>
+      <ul className="mt-2 flex flex-col gap-1">
+        {grants.map((g) => (
+          <li key={`${g.role} ${g.capability}`}>
+            <span className="font-semibold text-tx">{ROLE_LABELS[g.role]}</span>
+            {`: ${g.label} `}
+            <span className="font-mono text-[11px] text-tx3">{`${g.capability} (${g.from} → allow)`}</span>
+          </li>
+        ))}
+      </ul>
+      <label className="mt-3 flex flex-col gap-1">
+        <span className="text-[12px] text-tx3">Expire the grant after</span>
+        <select className={INPUT} value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+          {EXPIRY_CHOICES.map((c) => (
+            <option key={c.hours} value={c.hours}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error ? <p className="mt-2 text-red">{errorMessage(error)}</p> : null}
+    </Dialog>
+  );
+}
+
+function PresetDialog({
+  initialRole,
+  layerDoc,
+  project,
+  version,
+  onDone,
+  onClose,
+}: {
+  initialRole: PermissionRole;
+  layerDoc: Partial<Record<PermissionRole, PermissionRoleDoc>> | undefined;
+  project: Project | null;
+  version: number;
+  onDone: () => void;
+  onClose: () => void;
+}) {
+  const [role, setRole] = useState<PermissionRole>(initialRole);
+  const [preset, setPreset] = useState<PermissionPreset>('default');
+  const [hours, setHours] = useState(2);
+  const apply = useMutation({
+    mutationFn: () => {
+      const until = preset === 'full' && hours > 0 ? new Date(Date.now() + hours * 3_600_000).toISOString() : null;
+      // A preset replaces the role's document of this layer; its expiries go with it (the full preset's `*` may get one).
+      const body = {
+        ...replaceRoleDocPatch(layerDoc?.[role], role, presetDoc(preset, role)),
+        permissions_until: { [role]: until ? { '*': until } : null },
+      } as never;
+      const query = preset === 'full' ? { query: { confirm_danger: true } as never } : {};
+      const options = version > 0 ? { ifVersion: version } : {};
+      return project
+        ? api.ops.patchProjectConfig({ params: { id: project.id }, body, ...query }, options)
+        : api.ops.patchConfig({ body, ...query }, options);
+    },
+    onSuccess: onDone,
+  });
+  return (
+    <Dialog
+      title="Apply a preset"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            kind={preset === 'full' ? 'danger' : 'primary'}
+            disabled={apply.isPending}
+            onClick={() => apply.mutate()}
+          >
+            {`Apply ${PRESET_SHORT[preset]}`}
+          </Button>
+        </>
+      }
+    >
+      <label className="flex flex-col gap-1">
+        <span className="text-[12px] text-tx3">Role</span>
+        <select
+          aria-label="Preset role"
+          className={INPUT}
+          value={role}
+          onChange={(e) => setRole(e.target.value as PermissionRole)}
+        >
+          {PERMISSION_ROLES.map((r) => (
+            <option key={r} value={r}>
+              {ROLE_LABELS[r]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <fieldset className="mt-3 flex flex-col gap-1.5">
+        <legend className="mb-1 text-[12px] text-tx3">Preset</legend>
+        {PERMISSION_PRESETS.map((p) => (
+          <label key={p} className="flex items-start gap-2">
+            <input type="radio" name="preset" className="mt-1" checked={preset === p} onChange={() => setPreset(p)} />
+            <span>
+              <span className="font-semibold text-tx">{PRESET_SHORT[p]}</span>
+              <span className="block text-[12px]">{PRESET_LABELS[p]}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <p className="mt-3 text-[12px]">
+        {`It replaces what ${project ? 'this project' : 'the global settings'} set for ${ROLE_LABELS[role]}.`}
+      </p>
+      {preset === 'full' ? (
+        <>
+          <p className="mt-2 text-red">{DANGER_WARNING}</p>
+          <label className="mt-2 flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">Expire after</span>
+            <select className={INPUT} value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+              {EXPIRY_CHOICES.map((c) => (
+                <option key={c.hours} value={c.hours}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      ) : null}
+      {apply.error ? <p className="mt-2 text-red">{errorMessage(apply.error)}</p> : null}
+    </Dialog>
+  );
+}

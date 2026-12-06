@@ -1,6 +1,6 @@
 /**
  * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
- * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Git (provider, remote test, SSH
+ * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Permissions (roles × capabilities, VM-901), Git (provider, remote test, SSH
  * host keys), Tools (catalog, preinstall, policies), Packages, MCP, Skills (task 148), Prompt builder, Templates (VM-776), Notifications, Preview
  * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (backups, Back up now, restore; task VM-579), About — plus
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
@@ -36,6 +36,7 @@ import { NodeImagesCard } from './NodeImagesCard.js';
 import { RegistryUsageCard } from './RegistryUsageCard.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
+import { PermissionsSettings } from './PermissionsSettings.js';
 import { ToolsSettings } from './ToolsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { McpSettings } from '../mcp/McpSettings.js';
@@ -52,6 +53,7 @@ export { Secrets, SECRETS_KEY, TOKENS_KEY } from './VaultSettings.js';
 type SectionKey =
   | 'general'
   | 'security'
+  | 'permissions'
   | 'git'
   | 'registry'
   | 'tools'
@@ -73,6 +75,7 @@ type SectionKey =
 export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   { key: 'security', label: 'Security' },
+  { key: 'permissions', label: 'Permissions' },
   { key: 'git', label: 'Git' },
   { key: 'registry', label: 'Registry' },
   { key: 'tools', label: 'Tools' },
@@ -209,6 +212,8 @@ export function GlobalSettings() {
               editing={editing}
               advancedByDefault={!!raw && raw !== 'general' && ALIASES[raw] === 'general'}
             />
+          ) : section === 'permissions' ? (
+            <PermissionsSettings project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
           ) : section === 'tools' ? (
             <ToolsSettings rows={rows} editing={editing} />
           ) : section === 'preview' ? (

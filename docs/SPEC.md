@@ -2362,8 +2362,14 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   role's documents and expiries of both layers then). Enforcement for its token resolves against that stamp, so a
   change applies from the next run, and a re-dispatch keeps the first stamp. Controllers stay live, and runs from
   before VM-900 resolve live. `GET /permissions?run=<id>` (CLI `vibem permissions show --run <id>`, `vibem run
-  show`) and the run page's Permissions card show them with `fixed_at`. Still to come: the Settings matrix (VM-901)
-  and the generated rights summary in prompts (VM-902).
+  show`) and the run page's Permissions card show them with `fixed_at`. Settings › Permissions (global,
+  `/settings/permissions`) and a project's Settings › Permissions (task VM-901) show the matrix of roles ×
+  capabilities: every cell is the effective value with the layer that set it (this layer, the global one under a
+  project) and a mark when it differs from the shipped default; "Changed from default" lists the diff (default →
+  value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
+  grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
+  no git push) replace a role's document of the layer. Phones show one role at a time. Still to come: the generated
+  rights summary in prompts (VM-902).
 
 ## 13. MCP and skills
 Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers
