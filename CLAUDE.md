@@ -107,7 +107,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
   itself (`scripts/it-docker.sh`: the service gets a network of its own, listens on the test port and is reached by
   container name `vibem-test-<suite>-<run id suffix>`; published ports would bind to the host only). They need the
-  `docker` CLI (`vibem pkg install docker-client`). A handoff must not call them host-only. `probe-it.sh` and
+  `docker` CLI (`vibem tool add docker-client`). A handoff must not call them host-only. `probe-it.sh` and
   `compose-smoke.sh` stay host-only: they bind-mount host paths (the probe binary; the host Docker socket and data
   dirs), which the run's Docker proxy refuses, and the probe boots systemd as PID 1.
 - Test machines (task VM-534): where the owner allowed them (node `runtime.allow_test_machines`, project

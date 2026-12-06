@@ -114,7 +114,8 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 ## Knowledge and output
 - \`vibem memory search <words>\` before guessing; \`vibem memory add "<title>" --kind decision\` for lasting facts.
 - \`vibem artifact add <file> --task <KEY>\` for screenshots, reports and logs worth keeping.
-- \`vibem pkg install <attr>\` asks for a system package instead of installing it yourself.
+- \`vibem tool add <name|attr>\` asks for a tool or system package (catalog name or nixpkgs attribute) instead of
+  installing it yourself; it waits until it is on PATH.
 - End of run: \`vibem summary "<what moved, what is open, what comes next>"\`.
 
 ## Errors
@@ -279,8 +280,10 @@ description: Inspect VibeMachine nodes and provider accounts - node health, reso
 ## Nodes
 - \`vibem node ls\` (status, last heartbeat), \`vibem node show <node>\` (resources, labels, taints, allocatable,
   per-run max, work windows, protocol version).
-- Tools and packages: \`vibem tool ls --node <node>\` (claude, codex versions), \`vibem pkg ls\` (what every node has
-  of the shared list), \`vibem job ls\` for failed tool/package jobs.
+- Tools: one list per scope. \`vibem tool ls [-p <project>]\` shows it, \`vibem tool add|rm <name|attr> [-p]\` edits
+  it (catalog names or nixpkgs attributes; \`vibem tool search <text>\` finds them), never \`packages.*\` by hand.
+  \`vibem tool ls --node <node>\` (claude, codex versions), \`vibem pkg ls\` (what every node has of the Nix
+  packages), \`vibem job ls\` for failed tool/package jobs.
 - Disk: \`vibem node gc <node>\` previews what it would free (\`--apply\` asks the owner
   to confirm; once they approved the inbox item, repeat it with \`--confirm <id>\`).
 - Runs waiting for placement: \`vibem run show <id>\` names the reason (no node with the labels, devices or free
@@ -319,7 +322,7 @@ description: Diagnose VibeMachine runs that failed, stalled, looped, hit usage l
 - **Stall / time limit** - the transcript ends in a long wait: a background loop without timeout, a server in the
   foreground, an interactive prompt. Fix the task's instructions or the project rules.
 - **Same task fails repeatedly** - unclear acceptance, too big, missing dependency or tool: split, clarify, add the
-  package (\`vibem pkg install\`) or block with a question.
+  tool (\`vibem tool add\`) or block with a question.
 - **Test rejects** - read the rejection notes; a dev/test disagreement on acceptance needs a clearer criterion.
 - **Merge conflicts** - a merge run handles them; repeated ones point at two tasks editing the same files at once.
 - **Placement** - no node fits (labels, devices, memory): see node-and-accounts.
