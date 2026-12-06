@@ -16398,3 +16398,56 @@ test('workshop chat: the wake row and the attached repos show what the fetch bro
   await expect(repo).toContainText('6 new');
   await check(page, w, info, 'workshop-attached-fetched');
 });
+
+test('global schedule runs the live smoke tests; project schedules do not offer it (VM-822)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const tag = info.project.name.replace(/\W+/g, '-');
+  const name = `Nightly live smoke ${tag}`;
+  await page.goto(`${base()}/settings?section=automations`);
+  await settle(page);
+  const schedules = page.getByRole('region', { name: 'Schedules' });
+  await schedules.getByRole('button', { name: 'Add schedule' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New schedule' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
+  await dialog.getByRole('combobox', { name: 'Then' }).selectOption('integration_smoke');
+  await expect(dialog).toContainText('test-account tokens stored as SMOKE_* secrets');
+  await expect(dialog).not.toContainText('schedule.fired only');
+  await check(page, w, info, 'schedule-live-smoke-dialog');
+  await dialog.getByRole('button', { name: 'Add schedule' }).click();
+  await expect(dialog).toBeHidden();
+  const row = schedules.getByRole('listitem').filter({ hasText: name });
+  await expect(row).toContainText('live smoke of every cloud provider');
+  // Run now: the master checks every provider; the seeded master has no SMOKE_* tokens, so all are skipped and one
+  // owner check lists them.
+  await row.getByRole('button', { name: `Run ${name} now` }).click();
+  await expect
+    .poll(async () => {
+      const items = await api<{ items: { dedup_key: string | null; title: string }[] }>(
+        page,
+        '/inbox?filter[status]=open&filter[type]=owner_task&limit=200',
+      );
+      return items.items.find((i) => i.dedup_key === 'live-smoke:tokens')?.title ?? null;
+    })
+    .toMatch(/^Live smoke: \d+ providers need test-account tokens$/);
+  await check(page, w, info, 'schedule-live-smoke-row');
+  // Clean up (other screens list global schedules).
+  await row.getByRole('button', { name: `Delete ${name}` }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Delete/ })
+    .click();
+  await expect(row).toHaveCount(0);
+  // A project schedule cannot pick it: the tokens are global.
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  await page.getByRole('region', { name: 'Schedules' }).getByRole('button', { name: 'Add schedule' }).click();
+  const projectDialog = page.getByRole('dialog', { name: 'New schedule' });
+  await expect(
+    projectDialog.getByRole('combobox', { name: 'Then' }).locator('option[value="integration_smoke"]'),
+  ).toHaveCount(0);
+  await projectDialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(w.problems).toEqual([]);
+});
