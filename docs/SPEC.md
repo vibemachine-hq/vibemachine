@@ -462,8 +462,13 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 - **Status actions**: `pause` (active → paused), `resume` (paused|archived|done → active), `archive`
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
-  Paused stops work: no work runs start (scheduler or manual, 409), while the owner's controller and chat sessions
-  start and resume as usual (task VM-160); archived/done projects start nothing.
+  Paused stops only the automatic run starts (owner decision 2026-12-06, task VM-939): the scheduler (main stream,
+  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`. Everything else works: active
+  runs keep working (`tasks/next`, start, handoff, review, inbox, memory, push and merge at the end), the owner and
+  controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
+  sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
+  scheduler line says "the project is paused: automatic runs stopped; manual runs and active runs continue".
+  Archived/done projects start nothing.
 - **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
   first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
@@ -1424,15 +1429,15 @@ of all settings plus the settings sections, and jump to the platform or project 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
 word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
-one-shot unless recurring. When it fires the project pauses (the scheduler starts no runs), a running run finishes its
-own tasks but gets 409 `project_paused` for new ones, and a question "Paused: … — check and resume" asks the owner
+one-shot unless recurring. When it fires the project pauses (no run starts automatically; active runs and manual
+starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
 (Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
 tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
 on. API.md "pause-points". UI (task VM-175): *Pause after this* in the task and milestone drawers (a dialog: done or
 review for a task, focus, every time; once set the drawer names the point with Remove) and the pending points as chips
 with Remove under the project header. `GET /scheduler` (per project) and `vibem run mode` (`next-mode`) carry `pause
 {paused_by, pending[]}`: the point that paused the project while its question is open, and the pending ones; the
-scheduler's reason then reads "the project is paused — pause point reached: <label>". Project controllers get
+scheduler's reason then reads "the project is paused — pause point reached: <label>: automatic runs stopped; …". Project controllers get
 `list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
 controller has the `projects` group).
 `merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,

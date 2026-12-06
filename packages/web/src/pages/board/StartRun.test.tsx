@@ -113,10 +113,8 @@ describe('Start run on a task (task VM-499)', () => {
       expect(startOffer(task(1, { status }), active, undefined)).toBeNull();
     }
     expect(startOffer(task(1, { status: 'in_progress' }), active, run())).toEqual({ kind: 'held', run: run() });
-    expect(startOffer(task(1), { status: 'paused' }, undefined)).toEqual({
-      kind: 'refused',
-      reason: 'The project is paused; resume it to start runs.',
-    });
+    // A paused project stops only automatic starts (VM-939): a start by hand is offered.
+    expect(startOffer(task(1), { status: 'paused' }, undefined)).toEqual({ kind: 'start' });
     expect(startOffer(task(1), { status: 'archived' }, undefined)).toMatchObject({ kind: 'refused' });
   });
 
@@ -138,7 +136,7 @@ describe('Start run on a task (task VM-499)', () => {
     expect(r.status).toBe('queued');
   });
 
-  it('the drawer row: Start run… for a ready task, the holding run as a link, the reason in a paused project', () => {
+  it('the drawer row: Start run… for a ready task, the holding run as a link, offered in a paused project too', () => {
     const ready = render(<StartRunAction task={task(1)} project={project} runs={[]} />);
     expect(ready).toContain('Start run…');
     const held = render(<StartRunAction task={task(1, { status: 'in_progress' })} project={project} runs={[run()]} />);
@@ -146,8 +144,9 @@ describe('Start run on a task (task VM-499)', () => {
     expect(held).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
     expect(held).toContain('Run on it');
     const paused = render(<StartRunAction task={task(1)} project={{ ...project, status: 'paused' }} runs={[]} />);
-    expect(paused).toMatch(/<button[^>]*disabled=""[^>]*>.*Start run…/);
-    expect(paused).toContain('resume it to start runs');
+    // VM-939: paused stops only automatic starts; a start by hand stays offered.
+    expect(paused).not.toMatch(/<button[^>]*disabled=""[^>]*>.*Start run…/);
+    expect(paused).toContain('Start run…');
     expect(render(<StartRunAction task={task(1, { status: 'done' })} project={project} runs={[]} />)).toBe('');
   });
 

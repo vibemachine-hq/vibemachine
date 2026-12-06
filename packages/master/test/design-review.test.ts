@@ -1,5 +1,6 @@
 // Design run finish (task VM-523): a design run that sends its design task to review raises one owner inbox item with
-// the screenshots, the proposal folder and its handoff; a design filed `--for` a task makes that task wait for it.
+// the screenshots, the proposal folder and its handoff (so does the owner or a controller sending it, VM-939); a design
+// filed `--for` a task makes that task wait for it.
 // Design review (task VM-218): Approve / Request changes on that item, `modes.design.approval`.
 import type { Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -86,19 +87,39 @@ describe('design run finish (VM-523)', () => {
     expect(item!.context).toContain('open question: show bytes or GB?');
   });
 
-  it('no item for other tasks, other runs or the owner sending a design to review', () => {
+  it('no item for other tasks or a dev run sending a design to review', () => {
     const dev = runOf('dev');
     const feature = tasks.create(projectId, { title: 'Feature' }, owner);
     tasks.act(feature, 'start', dev);
     tasks.act(tasks.load(feature.id), 'review', dev);
-    // A design task a dev run took (design mode off) and one the owner moves: no design review item.
+    // A design task a dev run took (design mode off): no design review item.
     const d1 = tasks.create(projectId, { title: 'Design A', type: 'design' }, owner);
     tasks.act(d1, 'start', dev);
     tasks.act(tasks.load(d1.id), 'review', dev);
+    expect(items()).toEqual([]);
+  });
+
+  it('the owner or a controller sending a finished design to review creates its review item (VM-939)', () => {
+    // The design run finished but could not send it (e.g. refused while the project was paused): a controller does.
+    const design = tasks.create(projectId, { title: 'Design the tools page', type: 'design' }, owner);
+    const run = runOf('design') as Extract<TaskActor, { kind: 'run' }>;
+    tasks.act(design, 'start', run);
+    mdb.repos.runs.update(run.runId, { task_ids: [design.id] });
+    const controller: TaskActor = { kind: 'controller', actor: `controller:${projectId}` };
+    tasks.act(tasks.load(design.id), 'review', controller);
+    expect(tasks.load(design.id).status).toBe('review');
+    const [item, ...rest] = items();
+    expect(rest).toEqual([]);
+    expect(item).toMatchObject({ type: 'approval', gate: 'design', status: 'open', run_id: run.runId });
+    expect(item!.context).toContain(`controller:${projectId} sent the design **${design.key}`);
+    expect(item!.context).toContain(`for its design run ${run.runId}`);
+    // The owner, for a design without a run: the item has no run.
     const d2 = tasks.create(projectId, { title: 'Design B', type: 'design' }, owner);
     tasks.act(d2, 'start', owner);
     tasks.act(tasks.load(d2.id), 'review', owner);
-    expect(items()).toEqual([]);
+    const second = items().find((i) => i.task_ids[0] === d2.id);
+    expect(second).toMatchObject({ gate: 'design', status: 'open', run_id: null });
+    expect(tasks.load(d2.id).status).toBe('review');
   });
 
   it('setting for_task_id on an existing design (or making a task a design) makes the asking task wait (VM-544)', () => {

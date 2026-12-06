@@ -1435,13 +1435,20 @@ test('task keys in the controller chat are links with a preview popover (VM-159)
   expect(w.problems).toEqual([]);
 });
 
-test('controller chat works on a paused project (VM-160)', async ({ page }, info) => {
+test('controller chat works on a paused project (VM-160); the line says what pause stops, Run now stays (VM-939)', async ({
+  page,
+}, info) => {
   const w = watch(page);
   expect((await page.request.post(`${base()}/api/v1/projects/sync-music/pause`)).ok()).toBe(true);
   try {
     await page.goto(`${base()}/projects/sync-music/controller`);
     await settle(page);
-    await expect(page.getByTestId('project-head')).toContainText('paused');
+    const head = page.getByTestId('project-head');
+    await expect(head).toContainText('paused');
+    // Paused stops only automatic starts: the scheduler line says so, and a start by hand stays offered.
+    await expect(head).toContainText('automatic runs stopped; manual runs and active runs continue');
+    await expect(head.getByRole('button', { name: /^Run now/ }).first()).toBeEnabled();
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'vm939-paused-head.png') });
     await page.getByRole('textbox', { name: 'Message' }).fill('What is still open before the release?');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     // The pause no longer refuses the session; this throwaway master has no connected node, so placement answers.

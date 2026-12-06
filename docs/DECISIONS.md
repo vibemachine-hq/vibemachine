@@ -3075,3 +3075,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   buffered in memory up to `git.push_max_mb` (200 MiB default) to check it before anything reaches the upstream.
   The token is the VM-804 proxy token (same lifetime, revoked at run end), not a second one: one secret in the
   session, and the grant names the one branch it may push.
+
+- **2026-12-06 — A paused project stops only automatic run starts (owner decision, task VM-939).** Reverses the part
+  of VM-95 that gave runs of a paused project no new task, and VM-160's refusal of manual work runs. Found when a
+  design run finished VM-928 after the owner paused the project: its `task start` was refused with `project_paused`,
+  and the controller's start + review moved the status without the design review item (only a design run's review
+  created it). Now `RunService.start` refuses with 409 `project_paused` only for the automatic actors (`scheduler`,
+  `system` for OOM retries, `schedule:*`, `automation:*`); the owner, controllers and runs start any mode by hand. The
+  task API no longer checks the pause, so active runs claim, finish and send tasks to review as usual. A design task
+  sent to review by the owner or a controller gets the same design review item as from its design run (naming the
+  task's newest design run, if any); a dev run reviewing a design task still goes to tests. An OOM retry counts as an
+  automatic start: a paused project does not restart a killed run by itself.

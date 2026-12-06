@@ -467,7 +467,8 @@ function ProjectHeader({
             </button>
           )}
           <RunNowButton
-            disabled={project.status !== 'active' || run.isPending || blocker !== null}
+            // Paused stops only automatic starts (VM-939): Run now works.
+            disabled={(project.status !== 'active' && project.status !== 'paused') || run.isPending || blocker !== null}
             reason={blocker ? `Nothing can start: ${blocker.reason}` : undefined}
             onRun={(m) => run.mutate({ mode: m })}
           />

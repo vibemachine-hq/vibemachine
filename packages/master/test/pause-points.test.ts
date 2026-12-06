@@ -1,6 +1,7 @@
 // Pause points (task VM-95): opt-in — without one nothing pauses; after tasks (done or review) or a milestone the
-// project pauses, a question asks to resume ("Resume now" resumes; resuming resolves it), a running run gets 409
-// project_paused for new tasks but finishes its own; focus gives out only the trigger's tasks (+ allow) while pending.
+// project pauses, a question asks to resume ("Resume now" resumes; resuming resolves it); focus gives out only the
+// trigger's tasks (+ allow) while pending. Paused stops only automatic run starts (VM-939): a running run keeps working
+// and takes new tasks, and no task, inbox, memory, config or manual run call answers 409 project_paused.
 import type { InboxItem, NextModeView, PausePoint, Project, Task, TaskNext } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -73,7 +74,7 @@ describe('pause points (task VM-95)', () => {
     expect(pauseItems()).toHaveLength(0);
   });
 
-  it('after tasks done: pauses, asks to resume; a running run takes no new task but finishes its own; Resume now resumes', async () => {
+  it('after tasks done: pauses, asks to resume; a running run keeps working and takes new tasks; Resume now resumes', async () => {
     const [a, b, c] = [await create('A'), await create('B'), await create('C')];
     const added = await call<PausePoint>('POST', '/projects/pause/pause-points', { after_tasks: [a.key, b.key] });
     expect(added.status, JSON.stringify(added.body)).toBe(201);
@@ -95,15 +96,16 @@ describe('pause points (task VM-95)', () => {
     });
     expect(mdb.repos.pausePoints.get(added.body.id)!.fired_at).not.toBeNull();
 
-    // The run finishes its own task; a new one answers 409.
+    // The run finishes its own task and takes the next one (VM-939: paused stops only automatic starts).
     const d = await create('D');
     const own = await call<TaskNext>('GET', '/projects/pause/tasks/next', undefined, run.token);
     expect(own.body.task?.id).toBe(c.id);
     expect((await act(c, 'review', run.token)).status).toBe(200);
-    const next = await call<{ error: { code: string } }>('GET', '/projects/pause/tasks/next', undefined, run.token);
-    expect(next.status).toBe(409);
-    expect(next.body.error.code).toBe('project_paused');
-    expect((await act(d, 'start', run.token)).status).toBe(409);
+    const next = await call<TaskNext>('GET', '/projects/pause/tasks/next', undefined, run.token);
+    expect(next.status, JSON.stringify(next.body)).toBe(200);
+    expect(next.body.task?.id).toBe(d.id);
+    expect((await act(d, 'start', run.token)).status).toBe(200);
+    expect((await act(d, 'review', run.token)).status).toBe(200);
 
     // "Resume now" resumes the project and the one-shot point does not fire again.
     const answered = await call<InboxItem>('POST', `/inbox/${item!.id}/answer`, { option: 'resume' });
@@ -182,5 +184,71 @@ describe('pause points (task VM-95)', () => {
     await call('POST', '/projects/pause/pause', {});
     expect(status()).toBe('paused');
     expect((await call<NextModeView>('GET', '/projects/pause/next-mode')).body.pause?.paused_by).toBeNull();
+  });
+});
+
+describe('a paused project refuses nothing but automatic starts (VM-939)', () => {
+  it('task, handoff, inbox, memory, config and run calls of a run, a controller and the owner never answer project_paused', async () => {
+    const [a, b] = [await create('A'), await create('B')];
+    expect((await call('POST', '/projects/pause/pause')).status).toBe(200);
+    expect(status()).toBe('paused');
+    const run = devRun();
+    const controller = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const calls: { who: string; method: 'GET' | 'POST'; url: string; body?: object; bearer: string }[] = [
+      { who: 'run', method: 'GET', url: '/projects/pause/tasks/next', bearer: run.token },
+      { who: 'run', method: 'POST', url: `/tasks/${a.key}/start`, body: {}, bearer: run.token },
+      { who: 'run', method: 'POST', url: `/tasks/${a.key}/handoff`, body: { text: 'done: x' }, bearer: run.token },
+      { who: 'run', method: 'POST', url: `/tasks/${a.key}/review`, body: {}, bearer: run.token },
+      {
+        who: 'run',
+        method: 'POST',
+        url: '/projects/pause/tasks',
+        body: { title: 'Found on the way' },
+        bearer: run.token,
+      },
+      {
+        who: 'run',
+        method: 'POST',
+        url: '/projects/pause/memory',
+        body: { kind: 'fact', title: 'A fact' },
+        bearer: run.token,
+      },
+      {
+        who: 'run',
+        method: 'POST',
+        url: '/inbox',
+        body: { type: 'question', title: 'Which one?', options: [{ key: 'a', label: 'A' }], default_option: 'a' },
+        bearer: run.token,
+      },
+      { who: 'controller', method: 'POST', url: `/tasks/${b.key}/start`, body: {}, bearer: controller },
+      { who: 'controller', method: 'POST', url: `/tasks/${b.key}/review`, body: {}, bearer: controller },
+      { who: 'controller', method: 'GET', url: '/inbox?project=pause', bearer: controller },
+      { who: 'owner', method: 'POST', url: '/projects/pause/tasks', body: { title: 'Owner task' }, bearer: owner },
+      { who: 'owner', method: 'GET', url: '/config', bearer: owner },
+      { who: 'owner', method: 'POST', url: '/projects/pause/runs', body: { mode: 'dev' }, bearer: owner },
+      { who: 'controller', method: 'POST', url: '/projects/pause/runs', body: { mode: 'test' }, bearer: controller },
+    ];
+    for (const c of calls) {
+      const res = await call<{ error?: { code: string } }>(c.method, c.url, c.body, c.bearer);
+      expect(res.body.error?.code, `${c.who} ${c.method} ${c.url}: ${JSON.stringify(res.body)}`).not.toBe(
+        'project_paused',
+      );
+      // Runs cannot start without a node here; every other call succeeds.
+      if (!c.url.endsWith('/runs')) expect(res.status, `${c.who} ${c.method} ${c.url}`).toBeLessThan(300);
+    }
+    expect(mdb.repos.tasks.get(a.id)!.status).toBe('review');
+    expect(mdb.repos.tasks.get(b.id)!.status).toBe('review');
+    // The controller side: a run's request to the controller and the owner's "discuss" of an item reach it (here no
+    // node can run its session, so they may fail on placement, never on the pause).
+    const request = await call<{ id?: string; error?: { code: string } }>(
+      'POST',
+      `/runs/${run.id}/controller-request`,
+      { summary: 'Cancel B: A covers it' },
+      run.token,
+    );
+    expect(request.body.error?.code, JSON.stringify(request.body)).not.toBe('project_paused');
+    const question = mdb.repos.inbox.list({ project_id: project.id, status: 'open' })[0]!;
+    const discuss = await call<{ error?: { code: string } }>('POST', `/inbox/${question.id}/discuss`, {});
+    expect(discuss.body.error?.code, JSON.stringify(discuss.body)).not.toBe('project_paused');
   });
 });

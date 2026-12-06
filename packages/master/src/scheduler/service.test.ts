@@ -279,7 +279,9 @@ describe('Scheduler (task 48)', () => {
     const state = (slug: string) => s.status().projects.find((p) => p.slug === slug);
     expect(state('stopped')).toMatchObject({
       state: 'waiting',
-      reason: 'the project is paused — pause point reached: after milestone M5 (resume to continue)',
+      reason:
+        'the project is paused — pause point reached: after milestone M5: automatic runs stopped; manual runs and ' +
+        'active runs continue (resume to continue)',
       pause: { paused_by: 'after milestone M5' },
     });
     expect(state('watched')).toMatchObject({ state: 'ready', pause: { pending: [{ label: 'after VM-9 done' }] } });
@@ -914,7 +916,10 @@ describe('Scheduler status (task 530)', () => {
       reason: expect.stringMatching(/^dev run starts on the next pass/),
     });
     expect(state('idle')).toMatchObject({ state: 'idle', reason: 'no work in any mode' });
-    expect(state('paused')).toMatchObject({ state: 'waiting', reason: 'the project is paused' });
+    expect(state('paused')).toMatchObject({
+      state: 'waiting',
+      reason: 'the project is paused: automatic runs stopped; manual runs and active runs continue',
+    });
     await s.tick();
     expect(state('a')).toMatchObject({ state: 'running', reason: 'dev run' });
     expect(a.id).toBe(state('a')!.project_id);
@@ -1387,7 +1392,14 @@ describe('side modes (VM-112)', () => {
     for (const r of mdb.repos.runs.list({ project_id: d.id })) runs.end(r, 'succeeded', 'done', 'research');
     research(d, 'Another question');
     mdb.repos.projects.update(d.id, { status: 'paused' } as never);
-    expect(side()).toEqual([{ mode: 'research', state: 'waiting', reason: 'the project is paused', runs: 0 }]);
+    expect(side()).toEqual([
+      {
+        mode: 'research',
+        state: 'waiting',
+        reason: 'the project is paused: automatic runs stopped; manual runs and active runs continue',
+        runs: 0,
+      },
+    ]);
     // Research off: no side slot at all.
     mdb.repos.projects.update(d.id, { status: 'active' } as never);
     setGlobal({ modes: { research: { enabled: false } } });
