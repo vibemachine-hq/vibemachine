@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Project, Run } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { ControllerRequests } from '../inbox/controller-requests.js';
+import { inboxContext } from '../inbox/context.js';
 import type { InboxService } from '../inbox/index.js';
 import type { TaskService } from '../tasks/index.js';
 import { actorOf } from './actor.js';
@@ -22,14 +23,18 @@ export function registerInboxRoutes(
     tasks.actorFor(grantOf(principal as never), actorOf(principal));
 
   // Newest first.
-  registerRoute(api, routes.listInbox, deps, ({ query, principal }) =>
-    pageList(inbox.list(query, grantOf(principal), actorOf(principal)), query, principal, {
+  // Every item read carries its project and linked tasks (task VM-929: the inbox groups by them).
+  registerRoute(api, routes.listInbox, deps, ({ query, principal }) => {
+    const page = pageList(inbox.list(query, grantOf(principal), actorOf(principal)), query, principal, {
       filters: filtersOf(routes.listInbox),
       sort: (i) => [i.created_at, i.id],
       order: 'desc',
-    }),
+    });
+    return { ...page, items: page.items.map(inboxContext(deps.repos)) };
+  });
+  registerRoute(api, routes.getInboxItem, deps, ({ params, principal }) =>
+    inboxContext(deps.repos)(inbox.load(params.id, grantOf(principal))),
   );
-  registerRoute(api, routes.getInboxItem, deps, ({ params, principal }) => inbox.load(params.id, grantOf(principal)));
   // Owner only by its scope and never opened by allow_all (task VM-437).
   registerRoute(api, routes.getInboxSecret, deps, ({ params }) => inbox.secret(params.id));
   registerRoute(api, routes.createInboxItem, deps, ({ body, principal }) => {

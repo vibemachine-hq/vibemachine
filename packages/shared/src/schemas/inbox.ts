@@ -101,6 +101,13 @@ export const InboxMessage = named(
 );
 export type InboxMessage = z.infer<typeof InboxMessage>;
 
+/** The project of an inbox item (task VM-929). */
+export const InboxProjectRef = z.object({ id: Ulid, slug: z.string(), name: z.string() });
+export type InboxProjectRef = z.infer<typeof InboxProjectRef>;
+/** A task linked to an inbox item (task VM-929). */
+export const InboxTaskRef = z.object({ id: Ulid, key: z.string(), title: z.string(), status: z.string() });
+export type InboxTaskRef = z.infer<typeof InboxTaskRef>;
+
 export const InboxItem = named(
   'InboxItem',
   z.object({
@@ -155,6 +162,13 @@ export const InboxItem = named(
      */
     stale_reason: z.string().nullable().optional(),
     stale_at: Timestamp.nullable().optional(),
+    /**
+     * Grouping context (task VM-929), filled by `GET /inbox` and `GET /inbox/:id`: the item's project (null = a global
+     * item or a project that is gone) and its linked tasks in `task_ids` order (tasks that are gone are left out). The
+     * inbox groups by project, then by the first task.
+     */
+    project: InboxProjectRef.nullable().optional(),
+    tasks: z.array(InboxTaskRef).optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the
