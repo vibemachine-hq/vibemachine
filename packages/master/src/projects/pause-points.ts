@@ -3,9 +3,10 @@
  * review/done or after a milestone's tasks are all done. Checked on every task and milestone event of the project;
  * firing pauses it (`pause`, actor `system`), marks the point fired (one-shot points stop being pending; recurring
  * ones fire again the next time the condition turns true) and opens a question "Paused: … — check and resume" whose
- * "Resume now" answer resumes the project; resuming it any other way resolves that question. While paused, a running
- * run finishes its own tasks but gets 409 `project_paused` for new ones. With `focus`, `task next` offers only the
- * trigger's tasks (plus `allow`) while the point is pending.
+ * "Resume now" answer resumes the project; resuming it any other way resolves that question. Paused means only that no
+ * run starts automatically (VM-939): active runs keep working and take tasks, and the owner and controllers still
+ * start runs by hand. With `focus`, `task next` offers only the trigger's tasks (plus `allow`) while the point is
+ * pending.
  */
 import type {
   InboxItem,
@@ -15,7 +16,6 @@ import type {
   PausePointTrigger,
   PauseState,
   Project,
-  Run,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -158,8 +158,9 @@ export class PausePointService {
       type: 'question',
       title: `Paused: ${point.label} — check and resume`.slice(0, 200),
       context:
-        `${line}\n\nThe project is paused: the scheduler starts no runs and a running run finishes its own tasks ` +
-        'but takes no new one. Check the work, then resume (here, the project header, or `vibem project resume`).',
+        `${line}\n\nThe project is paused: automatic runs stopped; manual runs and active runs continue (the owner and ` +
+        'controllers still start runs by hand). Check the work, then resume (here, the project header, or ' +
+        '`vibem project resume`).',
       options: [
         { key: 'resume', label: 'Resume now' },
         { key: 'keep', label: 'Keep paused' },
@@ -255,22 +256,4 @@ export function pauseFocus(
     }
   }
   return ids;
-}
-
-/**
- * 409 `project_paused` when a run of a paused project asks for a task it has not claimed (`taskId`; null = `task next`
- * found none of its own). Its own tasks stay allowed, so the current one is finished and handed over.
- */
-export function checkProjectPaused(
-  project: Pick<Project, 'status' | 'name'>,
-  run: Pick<Run, 'task_ids'> | undefined,
-  taskId: string | null,
-): void {
-  if (!run || project.status !== 'paused') return;
-  if (taskId !== null && run.task_ids.includes(taskId)) return;
-  throw new HttpError(
-    409,
-    'project_paused',
-    `project ${project.name} is paused: take no new task — finish and hand over the ones you have, then end the run`,
-  );
 }

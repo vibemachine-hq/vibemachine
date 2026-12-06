@@ -974,15 +974,19 @@ export class TaskService {
    */
   private designReviewItem(
     task: Task,
-    who: Extract<TaskActor, { kind: 'run' }>,
+    who: TaskActor,
     note: string | undefined,
     approval: 'owner' | 'controller' | 'none',
   ): InboxItem {
     const shots = (this.repos.artifacts?.list({ project_id: task.project_id }) ?? [])
       .filter((a) => a.kind === 'screenshot' && a.task_ids.includes(task.id))
       .slice(0, 20);
+    const runId = this.designRunOf(task, who);
     const context = [
-      `A design run finished **${task.key} ${task.title}** and sent it to review.`,
+      who.kind === 'run'
+        ? `A design run finished **${task.key} ${task.title}** and sent it to review.`
+        : `${who.actor} sent the design **${task.key} ${task.title}** to review` +
+          (runId ? ` for its design run ${runId}.` : '.'),
       `Proposal: \`${designFolder(task)}\` on the run's branch (merged into the merge branch after the run).`,
       approval === 'none'
         ? 'Design approval is off for this project (`modes.design.approval: none`): the design is done and the tasks ' +
@@ -1017,7 +1021,7 @@ export class TaskService {
         },
       ],
       task_ids: [task.id, ...(task.for_task_id ? [task.for_task_id] : [])],
-      run_id: who.runId,
+      ...(runId ? { run_id: runId } : {}),
       created_by: who.actor,
     });
     return approval === 'none' ? (this.repos.inbox.update(item.id, { status: 'resolved' }) ?? item) : item;
@@ -1030,7 +1034,17 @@ export class TaskService {
    * task. Null while a variant is still drawn or an item is open already. Whatever `modes.design.approval` says, a
    * pick needs the reviewer: with `none` it is the owner's.
    */
-  private variantsReviewItem(child: Task, who: Extract<TaskActor, { kind: 'run' }>): InboxItem | null {
+  /** The run a design review item names (VM-939): the reviewing design run, else the task's newest design run. */
+  private designRunOf(task: Task, who: TaskActor): string | null {
+    if (who.kind === 'run') return who.runId;
+    const runs = this.repos.runs
+      .list({ project_id: task.project_id })
+      .filter((r) => r.mode === 'design' && r.task_ids.includes(task.id))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return runs[0]?.id ?? null;
+  }
+
+  private variantsReviewItem(child: Task, who: TaskActor): InboxItem | null {
     const parent = child.parent_id ? this.repos.tasks.get(child.parent_id) : undefined;
     if (!parent) return null;
     const variants = this.repos.tasks
@@ -1106,7 +1120,7 @@ export class TaskService {
         })),
       ],
       task_ids: [parent.id, ...variants.map((v) => v.id), ...(parent.for_task_id ? [parent.for_task_id] : [])],
-      run_id: who.runId,
+      ...(who.kind === 'run' ? { run_id: who.runId } : {}),
       created_by: who.actor,
     });
   }
@@ -1791,8 +1805,9 @@ export class TaskService {
           waiting_on: null,
         });
       case 'review':
-        // A design run's finished design goes to its reviewer (VM-523, VM-218: `modes.design.approval`), not to tests.
-        if (task.type === 'design' && who.kind === 'run' && who.mode === 'design') {
+        // A design run's finished design goes to its reviewer (VM-523, VM-218: `modes.design.approval`), not to tests;
+        // so does one the owner or a controller sends to review for its design run (VM-939: e.g. while the run could not).
+        if (task.type === 'design' && (who.kind !== 'run' || who.mode === 'design')) {
           // A design variant (VM-504) waits in review for its siblings; the last one makes the one item for all.
           if (isVariant(task)) {
             const updated = repos.tasks.update(task.id, { status: 'review' });

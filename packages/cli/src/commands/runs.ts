@@ -797,6 +797,24 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['controller', 'sleep'],
+    options: { project: projectOpt, global: globalControllerOpt },
+    summary:
+      "put the controller's session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message wakes it",
+    write: true,
+    async run(ctx) {
+      const current = ctx.flag('global')
+        ? await ctx.call('getGlobalController', {})
+        : await ctx.call('getProjectController', { params: { id: ctx.project() } });
+      if (current.status === 'idle') {
+        ctx.print(current, () => [`${current.id} is asleep already — the next message wakes it`]);
+        return;
+      }
+      const r = await ctx.call('controlRun', { params: { id: current.id }, body: { action: 'sleep' } });
+      ctx.print(r, () => [sleepLine(r)]);
+    },
+  },
+  {
     path: ['controller', 'compact'],
     options: { project: projectOpt, global: globalControllerOpt, instructions: instructionsOpt },
     summary:
@@ -891,6 +909,17 @@ export const runCommands: Command[] = [
     }),
   ),
   controlCommand(['run', 'resume'], 'continue a paused run', () => ({ action: 'resume' })),
+  {
+    path: ['run', 'sleep'],
+    summary:
+      'put a controller or chat session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message (vibem run say) wakes it',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const r = await ctx.call('controlRun', { params: { id: ctx.arg('id') as string }, body: { action: 'sleep' } });
+      ctx.print(r, () => [sleepLine(r)]);
+    },
+  },
   {
     ...controlCommand(
       ['run', 'kill'],
@@ -1195,6 +1224,11 @@ function controlCommand(
       ctx.print(r, () => [controlLine(r)]);
     },
   };
+}
+
+/** `<id> goes to sleep after its current turn — the next message wakes it` (task VM-957). */
+function sleepLine(r: Run): string {
+  return `${r.id} goes to sleep after its current turn — the next message wakes it`;
 }
 
 export function controlLine(r: Run): string {

@@ -14,7 +14,7 @@ import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
 import { TaskService } from '../tasks/service.js';
-import { NodeRunDispatcher, runGitTokenNames, SECRET_RETIRE_MS, warnBefore } from './dispatch.js';
+import { NodeRunDispatcher, runGitTokenNames, SECRET_RETIRE_MS, sleepAfterMinutes, warnBefore } from './dispatch.js';
 import { RunLogService } from './run-log.js';
 import { RunService } from './service.js';
 
@@ -2089,5 +2089,15 @@ describe('turns and held messages (task VM-172)', () => {
     expect(runs.inputs(mdb.repos.runs.get(ended.id)!).items).toEqual([
       expect.objectContaining({ text: 'never delivered', state: 'dropped', drop_reason: 'session ended' }),
     ]);
+  });
+});
+
+describe('sleepAfterMinutes (task VM-957)', () => {
+  const config = (controller: number, chat: number) => ({ sessions: { auto_sleep_minutes: { controller, chat } } });
+  it('controller and chat sessions use their mode; 0 = never (the longest the node accepts); taken-over runs 30', () => {
+    expect(sleepAfterMinutes({ mode: 'controller' }, config(45, 20))).toBe(45);
+    expect(sleepAfterMinutes({ mode: 'chat' }, config(45, 20))).toBe(20);
+    expect(sleepAfterMinutes({ mode: 'chat' }, config(45, 0))).toBe(7 * 24 * 60);
+    expect(sleepAfterMinutes({ mode: 'dev' }, config(45, 20))).toBe(30);
   });
 });

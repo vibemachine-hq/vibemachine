@@ -257,6 +257,16 @@ const TURN_EVENTS = new Set(['text', 'tool', 'compacting']);
 /** A node's refusal of a message that the session takes once it is idle (it is answering or letting go). */
 const RESUMABLE_REFUSAL = /take no live input|went idle/;
 
+/**
+ * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules and
+ * automations. A paused project refuses only these; the owner, controllers and runs start by hand.
+ */
+export function automaticStart(actor: string): boolean {
+  return (
+    actor === 'scheduler' || actor === 'system' || actor.startsWith('schedule:') || actor.startsWith('automation:')
+  );
+}
+
 export class RunService {
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
@@ -438,8 +448,16 @@ export class RunService {
     }
     const interactive = opts.interactive;
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
-    // Pause stops work (scheduler, dev/test/merge runs), not the owner's controller or chats (task VM-160).
-    if (project.status !== 'active' && !(interactive && project.status === 'paused')) {
+    // Pause stops only the automatic starts (VM-939, owner decision 2026-12-06; VM-160 kept controller and chats): the
+    // owner's and controllers' starts work while paused. Archived or done projects start nothing.
+    if (project.status === 'paused' && !interactive && automaticStart(actor)) {
+      throw new HttpError(
+        409,
+        'project_paused',
+        `project ${project.slug} is paused: no automatic run starts (${actor}); start it by hand or resume the project`,
+      );
+    }
+    if (project.status !== 'active' && project.status !== 'paused') {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
     // Attachments are checked before anything is created (task 537).
@@ -831,6 +849,12 @@ export class RunService {
     }
     if (!this.dispatcher?.control || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
+    }
+    // Sleep (task VM-957): controller and chat sessions only; a work run ends instead.
+    if (action.action === 'sleep' && run.mode !== 'controller' && run.mode !== 'chat') {
+      throw HttpError.conflict(`run ${run.id} is a ${run.mode} run; only controller and chat sessions sleep`, {
+        reason: 'not_interactive',
+      });
     }
     if (action.action === 'limits') {
       if (action.cpus === undefined && action.memory_mb === undefined) {
@@ -2398,5 +2422,7 @@ function describeControl(a: RunControlAction): string {
         .join(', ')}`;
     case 'time_limit':
       return `time limit → ${a.max_run_minutes} min`;
+    case 'sleep':
+      return 'put to sleep';
   }
 }

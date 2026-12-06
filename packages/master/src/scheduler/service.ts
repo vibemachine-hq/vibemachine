@@ -41,6 +41,9 @@ import type { Repositories } from '../db/index.js';
 import { closedModes, type ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
 
+/** What a paused project waits for (VM-939): only the automatic starts are stopped. */
+export const PAUSED_REASON = 'the project is paused: automatic runs stopped; manual runs and active runs continue';
+
 export const SCHEDULER_TICK_MS = 15_000;
 /** Delay of an event-triggered pass; events arriving meanwhile join it. */
 export const SCHEDULER_EVENT_DELAY_MS = 1_000;
@@ -602,7 +605,13 @@ export class Scheduler {
         );
         const testAt = parts.findIndex((p) => p.endsWith('test sessions'));
         if (testAt > 0) parts.unshift(...parts.splice(testAt, 1));
-        entry('running', parts.join(', ') + (beside ? ' — test running beside dev (concurrent_test)' : ''));
+        // A paused project's runs go on (VM-939): the line says so, since nothing else starts by itself.
+        entry(
+          'running',
+          parts.join(', ') +
+            (beside ? ' — test running beside dev (concurrent_test)' : '') +
+            (project.status === 'paused' ? ` — ${PAUSED_REASON}` : ''),
+        );
         if (tests > 0) projects[projects.length - 1]!.test_sessions = tests;
         this.addWaits(projects[projects.length - 1]!, project, running, { off, hasNodes, full });
         continue;
@@ -611,8 +620,9 @@ export class Scheduler {
         entry(
           'waiting',
           pause?.paused_by
-            ? `the project is paused — pause point reached: ${pause.paused_by} (resume to continue)`
-            : 'the project is paused',
+            ? `the project is paused — pause point reached: ${pause.paused_by}: automatic runs stopped; manual runs and ` +
+                'active runs continue (resume to continue)'
+            : PAUSED_REASON,
         );
         continue;
       }
@@ -826,7 +836,7 @@ export class Scheduler {
     config: Config,
     ctx: { off: string | null; hasNodes: boolean; takenOver: ReadonlySet<string> },
   ): string | null {
-    if (project.status === 'paused') return 'the project is paused';
+    if (project.status === 'paused') return PAUSED_REASON;
     if (ctx.takenOver.has(project.id)) return 'the owner took over a run (release it to continue)';
     if (ctx.off) return ctx.off;
     if (!ctx.hasNodes) return 'no node is connected';

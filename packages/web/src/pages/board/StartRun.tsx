@@ -1,7 +1,8 @@
 /**
  * Start run on a task (task VM-499, DESIGN §4 `TaskDrawer`): like `vibem run start --task KEY`. Offered for a ready
  * task (dev, or the task's side mode / merge) and a task in review (test); a task a run holds links to that run;
- * done/verified/cancelled tasks and the other states offer nothing. A paused or archived project shows why not.
+ * done/verified/cancelled tasks and the other states offer nothing. An archived or done project shows why not; a paused
+ * one still starts by hand (VM-939).
  *
  * Before anything starts, the confirm dialog asks the master for a preview of exactly that start
  * (`POST /projects/:id/runs/preview`): the mode and why, provider/model/effort, the node (auto or an eligible one) and
@@ -29,7 +30,7 @@ export type StartOffer =
   | { kind: 'start' }
   /** A run already holds the task: link to it instead. */
   | { kind: 'held'; run: Run }
-  /** Shown disabled with the reason (paused or archived project). */
+  /** Shown disabled with the reason (archived or done project). */
   | { kind: 'refused'; reason: string };
 
 /** The active work run holding the task, if any (controllers and chats do not hold tasks). */
@@ -48,9 +49,9 @@ export function startOffer(
   if (CLOSED.has(task.status)) return null;
   if (held) return { kind: 'held', run: held };
   if (!STARTABLE.has(task.status)) return null;
-  if (project.status === 'paused')
-    return { kind: 'refused', reason: 'The project is paused; resume it to start runs.' };
-  if (project.status !== 'active') return { kind: 'refused', reason: `The project is ${project.status}: no runs.` };
+  // A paused project stops only automatic starts (VM-939): a start by hand works.
+  if (project.status !== 'active' && project.status !== 'paused')
+    return { kind: 'refused', reason: `The project is ${project.status}: no runs.` };
   return { kind: 'start' };
 }
 

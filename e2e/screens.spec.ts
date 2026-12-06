@@ -622,6 +622,116 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer (VM-937)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (
+    await api<{ items: (Item & { mode: string; session_ref?: string | null })[] }>(
+      page,
+      `/runs?project=${shop.id}&limit=50`,
+    )
+  ).items;
+  const live = runs.find((r) => r.status === 'running' && r.mode === 'dev' && r.session_ref)!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
+  // A long run: 90 messages, one with an unbreakable path, and a long image reference in the header.
+  const at = (i: number) => new Date(Date.now() - (90 - i) * 20_000).toISOString();
+  const entries = Array.from({ length: 90 }, (_, i) => ({
+    seq: i + 1,
+    at: at(i),
+    events: [
+      {
+        kind: 'text',
+        text:
+          i === 40
+            ? `cd /var/lib/vibemachine/node/workspaces/vibe-machine/sessions/${'X'.repeat(80)}/ws && timeout 600 pnpm vitest`
+            : `Step ${i + 1}: must run vitest from the repo root (root config); then commit and go on with the next part.`,
+      },
+    ],
+  }));
+  await page.route(`**/api/v1/runs/${live.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    await r.fulfill({
+      json: {
+        run_id: live.id,
+        format: 'normalized',
+        items: entries.filter((e) => e.seq > after),
+        last_seq: entries.length,
+        next_after_seq: null,
+      },
+    });
+  });
+  await page.route(`**/api/v1/runs/${live.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const run = (await res.json()) as { stamps: Record<string, unknown>; image_digest: string | null };
+    run.stamps = {
+      ...run.stamps,
+      image: `vibemachine-run:prod-4250c6c459f1@10.0.1.140:3200/${'vibemachine/'.repeat(4)}run`,
+    };
+    run.image_digest = `sha256:${'4250c6c459f1'.repeat(5)}`;
+    await r.fulfill({ response: res, json: run });
+  });
+  const widths = info.project.name === 'phone' ? [390] : [1280, 1440, 2000];
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+    await settle(page);
+    const main = page.locator('#main');
+    const box = page.getByTestId('transcript-box');
+    const composer = page.getByTestId('composer-box');
+    await expect(page.getByText('Step 90: must run vitest')).toBeVisible();
+    // 1. No horizontal overflow; the header's actions and the right column end inside the main area.
+    const overflow = await page.evaluate(() => {
+      const els = [document.documentElement, document.getElementById('main')!];
+      return els.some((e) => e.scrollWidth > e.clientWidth + 1);
+    });
+    expect(overflow, `run page ${width}: horizontal scrolling`).toBe(false);
+    const right = await main.evaluate((m) => m.getBoundingClientRect().left + m.clientWidth);
+    const header = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
+    for (const name of ['Terminal', 'Take over', 'Stop']) {
+      const b = await header.getByRole(name === 'Terminal' ? 'link' : 'button', { name, exact: true }).boundingBox();
+      expect(b && b.x >= 0 && b.x + b.width <= right + 0.5, `${name} fully visible at ${width}`).toBe(true);
+    }
+    if (width >= 1024) {
+      const side = await page.getByRole('complementary', { name: 'Run context' }).boundingBox();
+      expect(side && side.x + side.width <= right + 0.5, `right column fully visible at ${width}`).toBe(true);
+    }
+    // 2. The box ends above the composer, the composer ends inside the main area, and the page does not scroll: no
+    // transcript row can show below the composer. Phones keep the 60vh box under a pinned composer: checked at the
+    // page's end, where the box has scrolled up above it.
+    if (width < 768) await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    const [b, c, m] = await Promise.all([
+      box.boundingBox(),
+      composer.boundingBox(),
+      main.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { bottom: r.top + el.clientHeight, scroll: el.scrollHeight - el.clientHeight };
+      }),
+    ]);
+    expect(b!.y + b!.height, `box above the composer at ${width}`).toBeLessThanOrEqual(c!.y + 0.5);
+    expect(c!.y + c!.height, `composer in view at ${width}`).toBeLessThanOrEqual(m.bottom + 0.5);
+    if (width >= 1024) expect(m.scroll, `the run page fits at ${width}`).toBeLessThan(2);
+    // The newest message sits inside the box, above the composer.
+    const newest = await page.getByText('Step 90: must run vitest').boundingBox();
+    expect(newest!.y + newest!.height).toBeLessThanOrEqual(b!.y + b!.height + 0.5);
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}.png`) });
+    // Scrolled into the middle: rows that pass the box's top fade out under a solid edge below the filter chips.
+    await box.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+    const fade = await box.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+    expect(fade).toContain('linear-gradient');
+    const chips = await page.getByRole('button', { name: /^All/ }).first().boundingBox();
+    expect(chips!.y + chips!.height, 'filter chips above the box').toBeLessThanOrEqual(b!.y);
+    // The page scrolled to its end (phones): the composer is still the last thing in view.
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(composer).toBeInViewport();
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}-scrolled.png`) });
+  }
+  expect(w.problems, 'run page layout: errors').toEqual([]);
+});
+
 test('run live: a failed monitor request keeps the cards under a framed notice with Retry (VM-617)', async ({
   page,
 }, info) => {
@@ -1146,6 +1256,49 @@ test('tool call groups: collapsed rows with counts, failed group open, expand al
   await page.evaluate(() => localStorage.removeItem('vm-expand-tool-calls'));
 });
 
+test('chat Sleep (VM-957): a running chat offers Sleep, the request asks the node to sleep, an idle one reads sleeping', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  let status = 'running';
+  const bodies: unknown[] = [];
+  // The seeded chat is idle and its node never connects: the run shows as running until the (mocked) sleep.
+  await page.route(`**/api/v1/runs/${chat.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), status } });
+  });
+  await page.route(`**/api/v1/runs/${chat.id}/control`, async (r) => {
+    bodies.push(r.request().postDataJSON());
+    status = 'idle';
+    const res = await page.request.get(`${base()}/api/v1/runs/${chat.id}`);
+    await r.fulfill({ json: { ...(await res.json()), status: 'running' } });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  const sleep = page.getByRole('button', { name: 'Sleep', exact: true });
+  // Phones leave it out of the narrow status bar so the state stays readable (auto-sleep and the CLI cover them).
+  if (info.project.name === 'phone') {
+    await expect(sleep).toBeHidden();
+    await expect(page.getByText('running', { exact: true }).first()).toBeVisible();
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-phone.png') });
+    expect(w.problems, 'chat sleep: errors').toEqual([]);
+    return;
+  }
+  await expect(sleep).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleep-running.png') });
+  await sleep.click();
+  await expect.poll(() => bodies).toEqual([{ action: 'sleep' }]);
+  await expect(page.getByText('sleeping', { exact: true }).first()).toBeVisible();
+  await expect(sleep).toHaveCount(0);
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleeping.png') });
+  expect(w.problems, 'chat sleep: errors').toEqual([]);
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
@@ -1325,13 +1478,21 @@ test('task keys in the controller chat are links with a preview popover (VM-159)
   expect(w.problems).toEqual([]);
 });
 
-test('controller chat works on a paused project (VM-160)', async ({ page }, info) => {
+test('controller chat works on a paused project (VM-160); the line says what pause stops, Run now stays (VM-939)', async ({
+  page,
+}, info) => {
   const w = watch(page);
   expect((await page.request.post(`${base()}/api/v1/projects/sync-music/pause`)).ok()).toBe(true);
   try {
     await page.goto(`${base()}/projects/sync-music/controller`);
     await settle(page);
-    await expect(page.getByTestId('project-head')).toContainText('paused');
+    const head = page.getByTestId('project-head');
+    await expect(head).toContainText('paused');
+    // Paused stops only automatic starts: the scheduler line says so, and a start by hand stays offered.
+    // (below the sticky head on phones)
+    await expect(page.locator('#main')).toContainText('automatic runs stopped; manual runs and active runs continue');
+    await expect(head.getByRole('button', { name: /^Run now/ }).first()).toBeEnabled();
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'vm939-paused-head.png') });
     await page.getByRole('textbox', { name: 'Message' }).fill('What is still open before the release?');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     // The pause no longer refuses the session; this throwaway master has no connected node, so placement answers.
@@ -1628,7 +1789,7 @@ test('controller chat follows a session the platform started in place of a lost 
   await page.goto(`${base()}/projects/shop/controller`);
   await settle(page);
   const transcript = page.getByRole('region', { name: 'Transcript' }).last();
-  await expect(bar.getByText('idle', { exact: true })).toBeVisible();
+  await expect(bar.getByText('sleeping', { exact: true })).toBeVisible();
   expect(socket, 'the page listens on the events socket').not.toBeNull();
 
   replaced = true;

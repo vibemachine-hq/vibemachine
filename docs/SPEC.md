@@ -462,8 +462,13 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 - **Status actions**: `pause` (active → paused), `resume` (paused|archived|done → active), `archive`
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
-  Paused stops work: no work runs start (scheduler or manual, 409), while the owner's controller and chat sessions
-  start and resume as usual (task VM-160); archived/done projects start nothing.
+  Paused stops only the automatic run starts (owner decision 2026-12-06, task VM-939): the scheduler (main stream,
+  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`. Everything else works: active
+  runs keep working (`tasks/next`, start, handoff, review, inbox, memory, push and merge at the end), the owner and
+  controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
+  sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
+  scheduler line says "the project is paused: automatic runs stopped; manual runs and active runs continue".
+  Archived/done projects start nothing.
 - **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
   first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
@@ -1256,6 +1261,7 @@ require_test_verification: true
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
 runs: { background_hold_minutes: 10 }   # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
+sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
   on_limit: wait                 # wait | fallback | ask
   fallback: { dev: codex, test: none, merge: none }
@@ -1449,15 +1455,15 @@ of all settings plus the settings sections, and jump to the platform or project 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
 word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
-one-shot unless recurring. When it fires the project pauses (the scheduler starts no runs), a running run finishes its
-own tasks but gets 409 `project_paused` for new ones, and a question "Paused: … — check and resume" asks the owner
+one-shot unless recurring. When it fires the project pauses (no run starts automatically; active runs and manual
+starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
 (Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
 tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
 on. API.md "pause-points". UI (task VM-175): *Pause after this* in the task and milestone drawers (a dialog: done or
 review for a task, focus, every time; once set the drawer names the point with Remove) and the pending points as chips
 with Remove under the project header. `GET /scheduler` (per project) and `vibem run mode` (`next-mode`) carry `pause
 {paused_by, pending[]}`: the point that paused the project while its question is open, and the pending ones; the
-scheduler's reason then reads "the project is paused — pause point reached: <label>". Project controllers get
+scheduler's reason then reads "the project is paused — pause point reached: <label>: automatic runs stopped; …". Project controllers get
 `list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
 controller has the `projects` group).
 `merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,
@@ -2139,8 +2145,13 @@ event's `data.placement`.
   unchanged as normal text.
 - **Session lifecycle** (tasks 359, 360): controller and chat runs are interactive — the node keeps the CLI's input
   open across messages (`POST /runs/:id/input` → `run.input`) and lets the session go after
-  `INTERACTIVE_IDLE_MINUTES` (30) without input: the run becomes **`idle`** (not ended, no merge, run tokens revoked)
-  and the node keeps its session dir and worktree. The next message resumes it on the same node (`run.start` with the
+  `sessions.auto_sleep_minutes.<controller|chat>` (default 30, 0 = never; task VM-957; taken-over work runs: 30) without
+  input: the run becomes **`idle`** — shown as **sleeping** (not ended, no merge, run tokens revoked, no node
+  reservation, no account slot) — and the node keeps its session dir and worktree. **Sleep** (task VM-957) does this on
+  demand: `POST /runs/:id/control {action: sleep}` (node protocol 38), `vibem run sleep <id>`, `vibem controller sleep
+  [--global]` and the Sleep button of the controller/chat bar (desktop widths); the node lets the session go at once
+  between turns, else right after the current one (reason `put to sleep`). The provider's prompt cache is cold after a
+  long sleep, so the first turn after it costs more; auto-sleep is never shorter than 5 min. The next message resumes it on the same node (`run.start` with the
   provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
   A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.
   Stopping an idle run ends it `stopped`; the master also sends its node `run.stop` (no `keep`), which drops the kept

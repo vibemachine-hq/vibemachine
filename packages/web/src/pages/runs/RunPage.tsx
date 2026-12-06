@@ -223,12 +223,13 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <RunLive
           run={run}
           project={project}
-          steer={canSteer(run) && !run.takeover ? <SteerBox run={run} inline /> : null}
+          steer={canSteer(run) && !run.takeover ? <SteerBox run={run} /> : null}
           stop={canStop(run) ? <StopControls run={run} /> : null}
         />
       ) : tab === 'transcript' ? (
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="flex min-w-0 flex-col gap-2">
+          {/* The column the live transcript box fits into (VM-937): the box ends above the composer. */}
+          <div data-fit-column className="flex min-w-0 flex-col gap-2">
             {live && !run.takeover ? <ReadOnlyBanner run={run} /> : null}
             <PromptRow run={run} />
             <RunTranscript
@@ -238,6 +239,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               // A live transcript follows its end inside its own box (VM-399): opening the run never scrolls the run
               // header, its status and Stop / Take over out of view.
               boxed={live}
+              fit
               empty={
                 isFailedLike(run.status) ? (
                   <>
@@ -293,12 +295,12 @@ function RunActivityBlock({ run }: { run: Run }) {
   );
 }
 
-/** "Send a note to the running agent" (`POST /runs/:id/steer`; shown as an owner event in the transcript). */
 /**
- * `inline`: below the Live tab's own scrolling transcript box — not sticky on desktop, so it never covers the box (task
- * 365); pinned on phones (VM-623).
+ * "Send a note to the running agent" (`POST /runs/:id/steer`; shown as an owner event in the transcript). On desktop it
+ * sits right below the transcript's own scrolling box, which ends above it (VM-937), so it never covers rows — on the
+ * Transcript tab as below the Live tab's box (task 365). Phones pin it above the bottom nav (VM-623, task 355).
  */
-function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
+function SteerBox({ run }: { run: Run }) {
   const [text, setText] = useDraft(`steer:${run.id}`);
   const att = useComposerAttachments(`steer:${run.id}`);
   const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
@@ -320,12 +322,7 @@ function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
     // Phone: the shell's main keeps 76 px for the bottom nav below the sticky box; a page-coloured shadow fills that
     // strip so transcript text never shows between the box and the nav (task 355).
     <Composer
-      className={
-        inline
-          ? // Phones pin it above the bottom nav (VM-623): the Live tab is long there.
-            'border-t border-bd bg-bg pt-2 pb-1 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:shadow-[0_28px_0_0_var(--bg)]'
-          : 'sticky bottom-0 z-10 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]'
-      }
+      className="border-t border-bd bg-bg pt-2 pb-1 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:shadow-[0_28px_0_0_var(--bg)]"
       label="Steer"
       value={text}
       onChange={setText}

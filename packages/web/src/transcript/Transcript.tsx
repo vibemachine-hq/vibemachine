@@ -20,7 +20,17 @@ import {
   Paperclip,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
@@ -113,11 +123,14 @@ export function RunTranscript({
   runId,
   live,
   boxed = false,
+  fit = false,
   empty,
 }: {
   runId: string;
   live: boolean;
   boxed?: boolean;
+  /** With `boxed`: the box ends above what follows it in its `[data-fit-column]` (VM-937). */
+  fit?: boolean;
   /** What an ended run without a transcript says instead of "This run has no transcript." (VM-371). */
   empty?: ReactNode;
 }) {
@@ -139,6 +152,7 @@ export function RunTranscript({
       blocks={blocks}
       live={live}
       boxed={boxed}
+      fit={fit}
       loading={snap.loading}
       error={snap.error ? errorMessage(snap.error) : null}
       empty={empty}
@@ -334,6 +348,7 @@ export function TranscriptView({
   error = null,
   defaultExpanded = [],
   boxed = false,
+  fit = false,
   toolbarIn,
   empty,
 }: {
@@ -351,6 +366,11 @@ export function TranscriptView({
    * scrolls the page, so the monitor above the transcript stays in view on a phone.
    */
   boxed?: boolean;
+  /**
+   * With `boxed` (run page, VM-937): the box is as tall as the space above what follows it in its `[data-fit-column]`
+   * (the composer), so its newest rows are never under the composer and the page needs no scrolling.
+   */
+  fit?: boolean;
   loading?: boolean;
   error?: string | null;
   /** Keys of tool rows expanded initially (tests, deep links). */
@@ -463,7 +483,7 @@ export function TranscriptView({
                 : (empty ?? 'This run has no transcript.')}
         </p>
       ) : (
-        <TranscriptBox boxed={boxed}>
+        <TranscriptBox boxed={boxed} fit={fit}>
           <VirtualList
             count={items.length}
             keyOf={keyOf}
@@ -649,14 +669,82 @@ function OwnerBubble({ block }: { block: OwnerBlock }) {
   );
 }
 
-function TranscriptBox({ boxed, children }: { boxed: boolean; children: ReactNode }) {
+/** The lowest height a fitted transcript box gets (VM-937): below it the page scrolls instead. */
+export const FIT_MIN_PX = 160;
+
+/**
+ * The height that lets a fitted box end where its column's following content (the run page's composer) still fits
+ * above the bottom of the scroll area at its top position (VM-937): the scroller's visible height minus the box's
+ * offset in it, what follows the box in `column` and the scroller's bottom padding. At least {@link FIT_MIN_PX}.
+ */
+export function fitHeight(m: {
+  /** Visible height of the scroller (`clientHeight`). */
+  viewport: number;
+  /** The box's top in the scroller's content (independent of the scroll position). */
+  top: number;
+  /** Height of what follows the box in its column. */
+  below: number;
+  /** The scroller's bottom padding (the phone's bottom-nav strip). */
+  padBottom: number;
+}): number {
+  return Math.max(FIT_MIN_PX, Math.floor(m.viewport - m.top - m.below - m.padBottom));
+}
+
+/**
+ * Keeps a fitted box (VM-937) as tall as {@link fitHeight} allows: measured against its scroll ancestor and its
+ * column (`[data-fit-column]`), again whenever either resizes. Null while not fitted, not measured yet or on a phone
+ * (below `md` the box keeps its 60vh and the page scrolls under a pinned composer).
+ */
+function useFitHeight(ref: RefObject<HTMLDivElement | null>, on: boolean): number | null {
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!on || !el) return;
+    const scroller = el.parentElement?.closest<HTMLElement>('#main') ?? null;
+    const column = el.closest<HTMLElement>('[data-fit-column]');
+    const phone = matchMedia('(max-width: 767.98px)');
+    const measure = () => {
+      if (phone.matches) return setHeight(null);
+      const box = el.getBoundingClientRect();
+      const viewport = scroller ? scroller.clientHeight : window.innerHeight;
+      const top = scroller ? box.top - scroller.getBoundingClientRect().top + scroller.scrollTop : box.top + scrollY;
+      const below = column ? Math.max(0, column.getBoundingClientRect().bottom - box.bottom) : 0;
+      const padBottom = scroller ? parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
+      setHeight(fitHeight({ viewport, top, below, padBottom }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    for (const t of [scroller, scroller?.firstElementChild, column]) if (t) ro.observe(t);
+    addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      removeEventListener('resize', measure);
+    };
+  }, [ref, on]);
+  return on ? height : null;
+}
+
+/**
+ * The bounded box of a boxed transcript. Its top edge fades what scrolls under it, and a padding keeps the first row
+ * clear of the fade, so a half-cut line never sits under the filter bar (VM-937). `fit`: as tall as the space above
+ * what follows it in its column (the run page's composer), so the newest rows never sit under that composer.
+ */
+function TranscriptBox({ boxed, fit, children }: { boxed: boolean; fit: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const height = useFitHeight(ref, boxed && fit);
   if (!boxed) return <>{children}</>;
   return (
-    <div
-      data-testid="transcript-box"
-      className="max-h-[min(70vh,760px)] min-w-0 overflow-y-auto overscroll-contain pr-1 max-md:max-h-[60vh]"
-    >
-      {children}
+    <div className="min-w-0 border-t border-bd">
+      <div
+        ref={ref}
+        data-testid="transcript-box"
+        style={height !== null ? { maxHeight: height } : undefined}
+        className={`min-w-0 overflow-y-auto overscroll-contain pt-3 pr-1 [mask-image:linear-gradient(to_bottom,transparent,black_12px)] ${
+          height !== null ? '' : 'max-h-[min(70vh,760px)] max-md:max-h-[60vh]'
+        }`}
+      >
+        {children}
+      </div>
     </div>
   );
 }

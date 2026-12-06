@@ -2223,6 +2223,45 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     expect((await stat(configDir)).isDirectory()).toBe(true);
   });
 
+  it('sleep (task VM-957): goes idle at once between turns, the session dir stays', async () => {
+    const released: string[] = [];
+    const ex = make(released);
+    runtime.script({ hang: true, output: [result('hello')], echo: () => [result('again')] });
+    await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+    await until(() => results() === 1);
+    await ex.control(RUN, { action: 'sleep' });
+    await until(() => exitReport() !== undefined, 2000);
+    // Its own reason, not the idle timer's ("idle for 1 s").
+    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'put to sleep' });
+    expect(released).toEqual([]);
+    await expect(ex.control(RUN, { action: 'sleep' })).rejects.toThrow(/not running/);
+  });
+
+  it('sleep asked during a turn: the message is answered first, then the session sleeps', async () => {
+    const ex = make([]);
+    runtime.script({
+      hang: true,
+      output: [result('hello')],
+      echo: (line) => [result(`echo ${(JSON.parse(line) as { message: { content: string } }).message.content}`)],
+    });
+    await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+    await until(() => results() === 1);
+    await ex.input(RUN, 'one more thing');
+    await ex.control(RUN, { action: 'sleep' });
+    await until(() => exitReport() !== undefined, 2000);
+    expect(results()).toBe(2);
+    expect(events.some((e) => e.line.includes('echo one more thing'))).toBe(true);
+    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'put to sleep' });
+  });
+
+  it('a work run cannot sleep', async () => {
+    const ex = make([]);
+    runtime.script({ hang: true, output: [result('working')] });
+    await ex.start(run({ provider: 'claude', model: 'claude-haiku-5-5', mode: 'dev' }));
+    await until(() => results() === 1);
+    await expect(ex.control(RUN, { action: 'sleep' })).rejects.toThrow(/only a live controller or chat session/);
+  });
+
   it('workshop chats (task 439): every answered turn auto-commits inside the container, other repos excluded', async () => {
     const ex = make([]);
     runtime.script({

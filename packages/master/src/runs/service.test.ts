@@ -8,7 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SecretVault } from '../secrets/vault.js';
 import { HttpError } from '../errors.js';
-import { RunService, type RunDispatcher } from './service.js';
+import { automaticStart, RunService, type RunDispatcher } from './service.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -160,7 +160,8 @@ describe('RunService.start', () => {
     } as never);
     expect((await svc.start(mdb.repos.projects.get(project.id)!, {}, 'owner')).as_root).toBe(false);
     mdb.repos.projects.update(project.id, { status: 'paused' } as never);
-    await expect(svc.start(mdb.repos.projects.get(project.id)!, {}, 'owner')).rejects.toThrow(/is paused/);
+    // Paused refuses only automatic starts (VM-939).
+    await expect(svc.start(mdb.repos.projects.get(project.id)!, {}, 'scheduler')).rejects.toThrow(/is paused/);
   });
 
   it('runtime host (task 467): only nodes that offer it, only with network policy full; recorded on the run', async () => {
@@ -253,16 +254,33 @@ describe('RunService.start', () => {
   });
 });
 
-describe('paused projects (task VM-160)', () => {
-  it('a paused project refuses work runs but starts the controller and chats; archived refuses all', async () => {
+describe('paused projects (task VM-160, VM-939)', () => {
+  it('a paused project refuses only automatic starts; the owner and controllers start every mode, controller and chats; archived refuses all', async () => {
     const pi = node('pi');
     connected.add(pi.id);
     accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
     mdb.repos.projects.update(project.id, { status: 'paused' } as never);
     const paused = mdb.repos.projects.get(project.id)!;
-    for (const mode of [undefined, 'dev', 'test', 'merge'] as const) {
-      await expect(svc.start(paused, mode ? { mode } : {}, 'owner')).rejects.toThrow(/is paused; resume it/);
+    for (const actor of ['scheduler', 'system', 'schedule:01SCHED', 'automation:01RULE']) {
+      const err = await svc.start(paused, { mode: 'dev' }, actor).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err, actor).toMatchObject({ statusCode: 409, code: 'project_paused' });
     }
+    for (const [mode, actor] of [
+      ['dev', 'owner'],
+      ['test', 'owner'],
+      ['merge', 'controller:global'],
+      ['research', 'owner'],
+      ['design', `controller:${project.id}`],
+    ] as const) {
+      const run = await svc.start(paused, { mode, force: actor === 'owner' }, actor);
+      expect(run, `${mode} by ${actor}`).toMatchObject({ mode });
+      expect(run.status, `${mode} by ${actor}: ${run.reason}`).not.toBe('failed');
+    }
+    expect(automaticStart('owner')).toBe(false);
+    expect(automaticStart('run:01RUN')).toBe(false);
     const controller = await svc.controllerSay(paused, 'What is open?', 'owner');
     expect(controller).toMatchObject({ mode: 'controller' });
     const chat = await svc.startChat(paused, { text: 'Explain the build' }, 'owner');
