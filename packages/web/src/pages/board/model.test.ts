@@ -24,6 +24,7 @@ import {
   isFiltered,
   createBody,
   createTask,
+  duplicateCandidates,
   editTask,
   EMPTY_FORM,
   formOf,
@@ -396,6 +397,19 @@ describe('create / edit / move flows against a fake master (task 63)', () => {
       `/tasks/${t.id}/done`,
     ]);
     expect(calls.at(-1)!.ifMatch).toBe(`"${t.version - 1}"`);
+  });
+
+  it('allow_duplicate is sent only for "Create anyway"; possible_duplicate candidates are read (VM-1021)', async () => {
+    const { client, calls } = fakeMaster();
+    await createTask(P, { ...EMPTY_FORM, title: 'One' }, client);
+    await createTask(P, { ...EMPTY_FORM, title: 'Two' }, client, true);
+    const bodies = calls.filter((c) => c.method === 'POST').map((c) => c.body as Record<string, unknown>);
+    expect(bodies[0]).not.toHaveProperty('allow_duplicate');
+    expect(bodies[1]).toMatchObject({ allow_duplicate: true });
+    const candidates = [{ key: 'SH-1', title: 'One', status: 'ready', score: 1 }];
+    expect(duplicateCandidates({ code: 'possible_duplicate', details: { candidates } })).toEqual(candidates);
+    expect(duplicateCandidates({ code: 'version_conflict', details: {} })).toBeNull();
+    expect(duplicateCandidates(null)).toBeNull();
   });
 
   it('an illegal move never reaches the master; a stale edit gets version_conflict with the current task', async () => {
