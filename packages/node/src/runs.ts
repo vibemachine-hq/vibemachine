@@ -2360,6 +2360,8 @@ export class RunExecutor {
         ...(readProxy ? { readProxy } : {}),
         // The master lets the run push its own branch through the proxy (VM-806).
         ...(readProxy && secrets.VIBEM_GIT_PUSH_BRANCH === run.branch ? { pushProxy: true } : {}),
+        // The master's proxy serves SSH remotes (VM-960): SSH repos go through it and clone in the run (VM-961).
+        ...(readProxy && secrets[READ_PROXY_SSH_ENV] === '1' ? { readProxySsh: true } : {}),
         ...(readProxy && proxyBase?.tls ? { readProxyCaFile: RUN_MASTER_CA_PATH } : {}),
         ...(readProxy && proxyBase?.tls?.resolve ? { readProxyResolve: proxyBase.tls.resolve } : {}),
         ...(credentials ? { credentials } : {}),
@@ -3609,6 +3611,9 @@ export function registryContainerEnv(env: Readonly<Record<string, string>>): Rec
   const access = registryAccessOf(env);
   return access ? { VIBEM_REGISTRY: access.registry, VIBEM_IMAGE_PREFIX: access.prefix } : {};
 }
+
+/** Set (`1`) by a master whose git proxy serves SSH remotes (task VM-960); not a secret. */
+export const READ_PROXY_SSH_ENV = 'VIBEM_GIT_READ_PROXY_SSH';
 
 /** Session env variables with the SSH deploy key and pinned host keys (task 323): node-only. */
 export const SSH_KEY_ENV = 'VIBEM_GIT_SSH_KEY';

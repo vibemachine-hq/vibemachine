@@ -9,10 +9,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { standSshRemote, startReadProxyStand } from '../../master/test/read-proxy-stand.js';
 import { hostGitPath } from '../test/git-path.js';
 import { CloneStepTracker } from './clone-plan.js';
 import { hostCloneScript } from './runs.js';
-import { WorkspaceManager, type PrepareInput, type PreparedWorkspace, type WorkspaceRepo } from './workspace.js';
+import {
+  sshRemoteSpellings,
+  WorkspaceManager,
+  type PrepareInput,
+  type PreparedWorkspace,
+  type WorkspaceRepo,
+} from './workspace.js';
 
 const exec = promisify(execFile);
 let tmp: string;
@@ -60,7 +67,7 @@ const repo = (over: Partial<WorkspaceRepo> & Pick<WorkspaceRepo, 'name' | 'remot
 });
 
 /** Runs the clone step like the run image's entrypoint: only the session env. */
-async function cloneStep(ws: PreparedWorkspace) {
+async function cloneStep(ws: PreparedWorkspace, extraEnv: Record<string, string> = {}) {
   const steps: string[] = [];
   const tracker = new CloneStepTracker((state, extra) => steps.push(`${state} ${extra.detail ?? ''}`));
   let code = 0;
@@ -68,7 +75,7 @@ async function cloneStep(ws: PreparedWorkspace) {
   try {
     stderr = (
       await exec(process.execPath, [hostCloneScript()!, ws.clone!.path], {
-        env: { PATH: hostGitPath(), HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...ws.env },
+        env: { PATH: hostGitPath(), HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...ws.env, ...extraEnv },
       })
     ).stderr;
   } catch (err) {
@@ -380,7 +387,7 @@ describe('sessions the run clones itself (VM-952)', () => {
     );
   });
 
-  it('SSH remotes stay on the mirror path until VM-961 (VM-954); without clone the node prepares as before', async () => {
+  it('SSH remotes stay on the mirror path where the proxy does not serve them; without clone the node prepares as before', async () => {
     const wsRemote = remote('ws', { 'a.md': 'a\n' });
     const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote })];
     const ssh = [...repos, repo({ name: 'gh', remote: 'git@github.example.com:acme/gh.git', path: 'gh' })];
@@ -392,5 +399,73 @@ describe('sessions the run clones itself (VM-952)', () => {
     // Transports the node does not allow are refused before any plan is written.
     const strict = new WorkspaceManager(join(tmp, 'nodes'), undefined, {});
     await expect(strict.prepare(input('X1', repos))).rejects.toThrow(/remote transport file is not allowed/);
+  });
+
+  it('SSH repos clone in the run through the proxy (VM-961): every spelling resolves to it, no key reaches the run', async () => {
+    const RUN = '01RUNSSHCLONE0000000000001';
+    const stand = await startReadProxyStand(join(tmp, 'stand'), {}, { [RUN]: 'alpha' }, { alpha: { gh: 'gh-up' } });
+    try {
+      const token = stand.proxy.issue(RUN, 'project').token;
+      const wsRemote = remote('ws', { 'a.md': 'a\n' });
+      const remoteUrl = standSshRemote('gh-up');
+      const repos = [
+        repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote, push_allow: ['origin'] }),
+        repo({ name: 'gh', remote: remoteUrl, path: 'gh' }),
+      ];
+      const ssh = {
+        key: '-----BEGIN PRIVATE KEY-----\nnode-only\n-----END PRIVATE KEY-----\n',
+        knownHosts: 'pinned\n',
+      };
+      const inp = input(RUN, repos, { readProxy: stand.proxyUrl, readProxySsh: true, ssh });
+      const prepared = await wm.prepare(inp);
+      expect(prepared.clone?.plan.repos.map((r) => r.remote)).toEqual([wsRemote, remoteUrl]);
+      expect(prepared.mounts.map((m) => m.source).join(' ')).not.toMatch(/mirrors|\.ssh/);
+      const gitconfig = await readFile(prepared.env.GIT_CONFIG_GLOBAL!, 'utf8');
+      for (const spelling of sshRemoteSpellings(remoteUrl)!.spellings)
+        expect(gitconfig).toContain(`insteadOf = "${spelling}"`);
+      expect(gitconfig).not.toMatch(/node-only|pinned|sshCommand/);
+      expect(Object.keys(prepared.env).join(' ')).not.toMatch(/SSH/);
+      const { code, tracker, steps } = await cloneStep(prepared, { VIBEM_GIT_READ_TOKEN: token });
+      expect(code, steps.join('\n')).toBe(0);
+      const ws = await wm.afterClone(inp, prepared, { repos: tracker.repos, warnings: tracker.warnings });
+      const gh = ws.repos.find((r) => r.name === 'gh')!;
+      const head = git(stand.seeder.repoDir('gh-up'), 'rev-parse', 'main');
+      expect(gh.base).toBe(head);
+      expect(await readFile(join(gh.dir, 'README.md'), 'utf8')).toBe('# gh-up\n');
+      // The other spellings an agent or tool may write reach the proxy too (ls-remote over the session's config).
+      const env = { ...process.env, ...prepared.env, VIBEM_GIT_READ_TOKEN: token, GIT_CONFIG_NOSYSTEM: '1' };
+      for (const spelling of [
+        'ssh://git@ssh.example.invalid/acme/gh-up.git',
+        'git@ssh.example.invalid:/acme/gh-up.git',
+      ]) {
+        const { stdout } = await exec('git', ['ls-remote', spelling, 'refs/heads/main'], { env });
+        expect(stdout.split('\t')[0]).toBe(head);
+      }
+    } finally {
+      await stand.close();
+    }
+  });
+
+  it('spellings of SSH remotes', () => {
+    expect(sshRemoteSpellings('git@h.example:acme/r.git')).toEqual({
+      name: 'r',
+      spellings: [
+        'git@h.example:acme/r.git',
+        'ssh://git@h.example/acme/r.git',
+        'ssh://git@h.example:22/acme/r.git',
+        'git@h.example:/acme/r.git',
+      ],
+    });
+    expect(sshRemoteSpellings('ssh://git@h.example:2222/srv/r.git')).toEqual({
+      name: 'r',
+      spellings: ['ssh://git@h.example:2222/srv/r.git'],
+    });
+    expect(sshRemoteSpellings('ssh://h.example/srv/r')?.spellings).toEqual([
+      'ssh://h.example/srv/r',
+      'ssh://h.example:22/srv/r',
+    ]);
+    expect(sshRemoteSpellings('git@h.example:-oProxyCommand=x')).toBeUndefined();
+    expect(sshRemoteSpellings('https://h.example/r.git')).toBeUndefined();
+    expect(sshRemoteSpellings('git@h.example:acme/')?.name).toBe('acme');
   });
 });

@@ -543,7 +543,11 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   for the channel only (0600 under `<data>/ssh-bridge`, removed when it ends) and never leaves the master. A failure
   before the first byte answers 502 with ssh's message and a hint (git prints it); a host key mismatch also starts the
   rescan + pending-key inbox flow of §17.33 (task 323). A project without a deploy key answers 404 for its SSH repos.
-  VM-857 limits and stats cover these operations. Sessions keep their node-side SSH path until VM-961 switches them.
+  VM-857 limits and stats cover these operations. The master tells the node with `VIBEM_GIT_READ_PROXY_SSH=1` in the
+  session env; the node then rewrites SSH repos to the proxy like provider repos (task VM-961): `url.<proxy>/<name>.git`
+  `insteadOf` the record remote and its other spellings (`ssh://` with and without `:22`, scp-like with and without a
+  leading `/`), so remote URLs agents or tools write in either form fetch through the proxy too. The deploy key and
+  pinned host keys stay node-only for the node's own git (post-run push, merges, salvage) and reach no container.
   The node rewrites the repos it holds node-only credentials for (provider fallback and generic remotes) to the proxy,
   sets `VIBEM_GIT_PROXY_URL` (the proxy as the container reaches it, with the master's CA in the session git config)
   and the session credential helper answers for any URL under the proxy with the read token, read from the env at
@@ -1426,8 +1430,9 @@ of all settings plus the settings sections, and jump to the platform or project 
    context (repo map, code search), the project image's `.vibemachine/` and host setup scripts then read the clone as
    before. A **kept session** (an interactive turn, a resume, a takeover of it) has `state.json` and keeps its clone:
    no plan, nothing cloned or fetched; only a new session clones. A run image without the clone step (it prints no
-   marker) makes the node prepare the repos itself, as does a master without the proxy. *Interim (VM-954):* a session
-   with any SSH remote stays on the mirror path below until VM-961 routes SSH repos through the proxy.
+   marker) makes the node prepare the repos itself, as does a master without the proxy. SSH repos clone in the run
+   through the proxy too (task VM-961, §4.2 read proxy); only under a master whose proxy does not serve them (no
+   `VIBEM_GIT_READ_PROXY_SSH`) does a session with an SSH remote stay on the mirror path below.
    *Post-run git without the shared mirror (task VM-953):* commits, changed paths, the push after the run, push on
    demand (§6.5) and salvage (VM-155) import the session branch from the (checked, untrusted) session repo into a
    node-owned **staging repo per session** (`<root>/<slug>/sessions/<id>/push/<repo>.git`: never mounted, removed with
@@ -2982,7 +2987,7 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    they describe.
 6. **Worktree per run.** Since task VM-952 a run clones its repos itself in a first container of the run (§6.1 step
    2) and post-run git stages in a per-session repo (VM-953); what follows describes the mirror path, which remains for
-   sessions with SSH remotes (until VM-961), masters without the git proxy and run images without the clone step
+   sessions with SSH remotes under a master whose proxy does not serve them (VM-961), masters without the git proxy and run images without the clone step
    (where "imports the session branch into the mirror" now means the session's staging repo). The node keeps one
    bare/mirror clone per repo per project and creates a **separate session repo per run** (and per chat/takeover) on
    `vibem/run-<id>`; removed after merge/retention. No two sessions share a

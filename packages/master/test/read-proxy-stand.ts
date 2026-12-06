@@ -1,9 +1,13 @@
 // A master read proxy in front of a real smart HTTP git server (the built-in provider's), for tests outside the master
 // package (task VM-804: `vibem repo clone/fetch` in packages/cli): projects by slug with named repos, runs by id.
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { BuiltinGitProvider } from '../src/git/builtin.js';
 import { registerGitHttp } from '../src/git/http.js';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from '../src/git/read-proxy.js';
+import { SshBridge } from '../src/git/ssh-bridge.js';
+import { generateDeployKey } from '../src/git/ssh.js';
 import { listenOnTestPort } from './ports.js';
 
 export interface ReadProxyStand {
@@ -17,14 +21,19 @@ export interface ReadProxyStand {
 
 const SECRET = 'vbm_stand-upstream-secret';
 
+/** The SSH remote of an upstream repo in {@link startReadProxyStand}'s `ssh` option (scp-like). */
+export const standSshRemote = (upstreamName: string) => `git@ssh.example.invalid:acme/${upstreamName}.git`;
+
 /**
  * `projects`: slug → repo name → upstream repo name (created and seeded with one `seed` commit); `runs`: run id → the
- * slug of its project.
+ * slug of its project. `ssh` (task VM-961): slug → repo name → upstream repo name of repos with an SSH remote
+ * ({@link standSshRemote}), served through the master's SSH bridge whose channel is a local `git upload-pack` (no sshd).
  */
 export async function startReadProxyStand(
   root: string,
   projects: Record<string, Record<string, string>>,
   runs: Record<string, string>,
+  ssh: Record<string, Record<string, string>> = {},
 ): Promise<ReadProxyStand> {
   const apps: FastifyInstance[] = [];
   const listen = (build: () => FastifyInstance) =>
@@ -39,7 +48,7 @@ export async function startReadProxyStand(
       apps.push(app);
     });
   const seeder = new BuiltinGitProvider({ root, baseUrl: 'http://127.0.0.1/' });
-  for (const upstreamName of Object.values(projects).flatMap((r) => Object.values(r))) {
+  for (const upstreamName of [...Object.values(projects), ...Object.values(ssh)].flatMap((r) => Object.values(r))) {
     await seeder.createRepo({ name: upstreamName });
     await seeder.seedFiles({
       repo: upstreamName,
@@ -55,16 +64,34 @@ export async function startReadProxyStand(
     return app;
   });
   const up = `http://127.0.0.1:${upPort}/git`;
-  const rows = Object.entries(projects).map(([slug, repos]) => ({
+  const slugs = [...new Set([...Object.keys(projects), ...Object.keys(ssh)])];
+  const rows = slugs.map((slug) => ({
     id: `p-${slug}`,
     slug,
-    repos: Object.entries(repos).map(([name, upstreamName]) => ({
-      name,
-      remote: `${up}/${upstreamName}.git`,
-      credential: null,
-      provider_access: true,
-    })),
+    repos: [
+      ...Object.entries(projects[slug] ?? {}).map(([name, upstreamName]) => ({
+        name,
+        remote: `${up}/${upstreamName}.git`,
+        credential: null,
+        provider_access: true,
+      })),
+      ...Object.entries(ssh[slug] ?? {}).map(([name, upstreamName]) => ({
+        name,
+        remote: standSshRemote(upstreamName),
+        credential: null,
+        provider_access: false,
+      })),
+    ],
   }));
+  const deployKey = generateDeployKey();
+  const bridge = new SshBridge({
+    dir: join(root, 'ssh-bridge'),
+    // The remote command is `git-upload-pack 'acme/<upstream>.git'`: the seeder's bare repo of that name.
+    spawnSsh: (argv, env) => {
+      const name = /acme\/([A-Za-z0-9._-]+)\.git'$/.exec(argv.at(-1) ?? '')?.[1] ?? 'missing';
+      return spawn('git', ['upload-pack', seeder.repoDir(name)], { env: { ...process.env, ...env }, stdio: 'pipe' });
+    },
+  });
   const proxy = new GitReadProxy();
   const port = await listen(() => {
     const app = Fastify();
@@ -81,7 +108,14 @@ export async function startReadProxyStand(
           repos: { list: (id) => rows.find((p) => p.id === id)?.repos ?? [] },
         },
         () => ({ gitCredential: async () => ({ username: 'owner', password: SECRET }) }),
+        undefined,
+        { key: () => deployKey, knownHosts: () => '' },
       ),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      bridge,
     );
     return app;
   });

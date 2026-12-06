@@ -221,10 +221,16 @@ export interface PrepareInput {
    * The run clones its repos itself (task VM-952, VM-805): a fresh session gets a clone plan
    * ({@link PreparedWorkspace.clone}) instead of session repos borrowing a mirror — no mirror fetch, no alternates, no
    * mirror mount. The caller runs the clone step in the run's container, then {@link WorkspaceManager.afterClone}.
-   * Ignored while any repo has an SSH remote (VM-954: SSH stays on the mirror path until VM-961) or the project has no
-   * repos. A kept session keeps the way it was prepared.
+   * Ignored while any repo has an SSH remote the proxy does not serve ({@link readProxySsh}; then the mirror path) or the
+   * project has no repos. A kept session keeps the way it was prepared.
    */
   clone?: boolean;
+  /**
+   * The master's proxy serves SSH remotes too (task VM-960, `VIBEM_GIT_READ_PROXY_SSH`): SSH repos are rewritten to it
+   * like provider repos, in every spelling of the remote ({@link sshRemoteSpellings}), and clone in the run (VM-961).
+   * The deploy key stays on the node for its own git (post-run push, merges) and never reaches the run.
+   */
+  readProxySsh?: boolean;
 }
 
 /** Where session repos start instead of their merge branch heads (VM-255). */
@@ -473,10 +479,11 @@ export class WorkspaceManager {
     const statePath = join(session, 'state.json');
     // A session is reused only when its preparation finished (state written last); a half-prepared one is redone.
     const state = await readState(statePath);
-    // The run clones its repos itself (VM-952); SSH remotes stay on the mirror path until VM-961 (VM-954).
+    // The run clones its repos itself (VM-952); SSH remotes too where the master's proxy serves them (VM-961).
     const inRun = state
       ? state.cloned === true
-      : input.clone === true && repos.every((r) => remoteProtocol(r.remote) !== 'ssh');
+      : input.clone === true &&
+        repos.every((r) => remoteProtocol(r.remote) !== 'ssh' || (input.readProxySsh === true && !!input.readProxy));
     if (inRun) return this.prepareInRun(input, repos, state);
     if (!state) await rm(ws, { recursive: true, force: true });
     await mkdir(metaDir, { recursive: true });
@@ -627,7 +634,7 @@ export class WorkspaceManager {
       .map((r) => ({ name: r.name, remote: r.remote }));
     const helper = join(metaDir, 'git-credential-vibem');
     // Repos fetched through the master's read proxy (task VM-237): their remotes are rewritten inside the run.
-    const proxied = readProxyRewrites(input.readProxy, repos, input.remoteCredentials);
+    const proxied = readProxyRewrites(input.readProxy, repos, input.remoteCredentials, input.readProxySsh === true);
     // Reads (fetch/pull/ls-remote) work for every session repo: the run's token is read-only (task 238), push denial
     // is the dead pushurl + pushInsteadOf below and the provider refusing the token (task 300).
     // The proxy answers for every repo the run's token may read (VM-804: its project's, the global controller's every
@@ -710,8 +717,11 @@ export class WorkspaceManager {
         ...(kept?.missing ? { missing: true } : {}),
       });
       if (state) continue;
-      // Only the node's allowed transports, as for its own fetches (never `ext::`/`fd::` helpers).
-      this.remoteArgs(repo);
+      // Only the node's allowed transports, as for its own fetches (never `ext::`/`fd::` helpers); SSH remotes reach
+      // the run only rewritten to the proxy (VM-961).
+      if (remoteProtocol(repo.remote) !== 'ssh') this.remoteArgs(repo);
+      else if (!sshRemoteSpellings(repo.remote))
+        throw new GitError(`${repo.name}: the SSH remote ${repo.remote} cannot be served through the git proxy`);
       const at =
         start && !reference
           ? 'commits' in start
@@ -1634,6 +1644,46 @@ function credentialArgs(c: GitCredentials | undefined): string[] {
 }
 
 /**
+ * The spellings of an SSH remote that name the same repo (task VM-961), the record one first: `ssh://` with and
+ * without the default port and scp-like `user@host:path` (with and without a leading `/`, as hosted forges take both),
+ * so a remote URL an agent or tool writes in either form still resolves through the proxy (`insteadOf`). `name` is the
+ * repo's name under the proxy (the last path segment without `.git`, as the master resolves it). Undefined for other
+ * remotes and paths that could be options.
+ */
+export function sshRemoteSpellings(remote: string): { name: string; spellings: string[] } | undefined {
+  const r = remote.trim();
+  if (remoteProtocol(r) !== 'ssh' || /[\s\0]/.test(r)) return undefined;
+  let user: string | undefined;
+  let host: string;
+  let port: string | undefined;
+  let path: string;
+  const url = /^(?:ssh|git\+ssh|ssh\+git):\/\/(?:([^@/]+)@)?(\[[^\]/]+\]|[^:/@]+)(?::(\d+))?(\/.+)$/i.exec(r);
+  const scp = url ? null : /^([^/:@]+)@(\[[^\]/]+\]|[^/:]+):(.+)$/.exec(r);
+  if (url)
+    [, user, host, port, path] = url as unknown as [string, string | undefined, string, string | undefined, string];
+  else if (scp) [, user, host, path] = scp as unknown as [string, string, string, string];
+  else return undefined;
+  const rel = path.replace(/^\/+/, '');
+  if (!rel || rel.startsWith('-')) return undefined;
+  const name = rel
+    .split('/')
+    .filter(Boolean)
+    .pop()
+    ?.replace(/\.git$/, '');
+  if (!name || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name)) return undefined;
+  const u = user ? `${user}@` : '';
+  const defaultPort = !port || port === '22';
+  const spellings = [
+    r,
+    `ssh://${u}${host}${defaultPort ? '' : `:${port}`}/${rel}`,
+    ...(defaultPort
+      ? [`ssh://${u}${host}:22/${rel}`, ...(u ? [`${u}${host}:${rel}`, `${u}${host}:/${rel}`] : [])]
+      : []),
+  ];
+  return { name, spellings: [...new Set(spellings)] };
+}
+
+/**
  * Transport of a git remote: `http`/`https`/`ssh`/`file` (local paths too), or undefined for remote helpers
  * (`ext::…`, `fd::…`) and unknown schemes.
  */
@@ -1720,17 +1770,25 @@ echo "password=$VIBEM_GIT_TOKEN"
 
 /**
  * Remote rewrites to the master's read proxy (task VM-237): every http(s) repo with node-only credentials fetches from
- * `<proxy>/<last path segment of its remote>.git` (the name the master granted). None without a proxy.
+ * `<proxy>/<last path segment of its remote>.git` (the name the master granted). With `ssh` (the proxy serves SSH
+ * remotes, VM-960/VM-961) every SSH repo too, one rewrite per spelling of its remote. None without a proxy.
  */
 export function readProxyRewrites(
   proxy: string | undefined,
   repos: readonly Pick<WorkspaceRepo, 'name' | 'remote'>[],
   remoteCreds: Readonly<Record<string, GitCredentials>> | undefined,
+  ssh = false,
 ): { remote: string; proxy: string }[] {
   if (!proxy || !/^https?:\/\//.test(proxy)) return [];
   const base = proxy.replace(/\/+$/, '');
   const out: { remote: string; proxy: string }[] = [];
   for (const r of repos) {
+    const viaSsh = ssh && remoteProtocol(r.remote) === 'ssh' ? sshRemoteSpellings(r.remote) : undefined;
+    if (viaSsh) {
+      // The record spelling first: the credential helper and the push rules key on it.
+      for (const spelling of viaSsh.spellings) out.push({ remote: spelling, proxy: `${base}/${viaSsh.name}.git` });
+      continue;
+    }
     if (!remoteCreds?.[r.name] || !/^https?:\/\//.test(r.remote)) continue;
     const name = new URL(r.remote).pathname
       .split('/')

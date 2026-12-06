@@ -3157,4 +3157,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   advertisement is dropped; a v0 negotiation round makes upload-pack hang up after its ACK/NAK lines, which is not
   a failure once bytes reached the client. No cache or mirror on the master (VM-805 still holds); the key file lives
   only while its channel does. A host key mismatch reuses task 323's rescan + pending-key inbox flow. Pushes to SSH
-  remotes are VM-962, the sessions' switch to the proxy (and nodes without the key) VM-961.
+  remotes are VM-962, the sessions' switch to the proxy VM-961; nodes keep the key for their own git until the
+  proposal's phase 4 moves merges and salvage to the master.
+
+- **2026-12-06 — SSH repos clone in the run through the proxy; the master says when it can (task VM-961).** With
+  VM-960's bridge the node rewrites SSH repos to the proxy like provider repos and drops VM-952's interim mirror path
+  for them. A node cannot tell from the proxy URL whether its master serves SSH, and a fresh clone of an SSH repo
+  against an older master would fail with a 404, so the master adds `VIBEM_GIT_READ_PROXY_SSH=1` to the session env
+  and only then do SSH sessions clone in the run (else the mirror path, as before). `insteadOf` covers the record
+  spelling and its `ssh://`/scp-like equivalents: tools often rewrite one form into the other, and hosted forges take
+  both. The deploy key still reaches the node (never a container) for post-run pushes, merges and salvage; moving those
+  to the master is the proposal's phase 4, pushes from runs are VM-962.

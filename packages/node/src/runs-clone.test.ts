@@ -325,6 +325,13 @@ describe('runs clone their repos themselves (VM-952)', () => {
       },
     );
     const id = '01M8A00000000000000000DCK1';
+    // A master whose proxy serves SSH remotes (VM-960) and a project with an SSH repo: the deploy key stays node-side.
+    secrets = {
+      ...secrets,
+      VIBEM_GIT_READ_PROXY_SSH: '1',
+      VIBEM_GIT_SSH_KEY: '-----BEGIN PRIVATE KEY-----\nnode-only-key\n-----END PRIVATE KEY-----',
+      VIBEM_GIT_KNOWN_HOSTS: '[ssh.example.invalid]:22 ssh-ed25519 AAAApinned',
+    };
     runtime.script({
       output: [
         'vibem: clone: started 1 repo(s)',
@@ -338,6 +345,8 @@ describe('runs clone their repos themselves (VM-952)', () => {
     await until(() => !!exitOf(id));
     expect(exitOf(id)?.outcome, exitOf(id)?.reason ?? '').toBe('succeeded');
     expect(prepared[0]!.clone).toBe(true);
+    expect(prepared[0]!.readProxySsh).toBe(true);
+    expect(prepared[0]!.ssh?.key).toMatch(/node-only-key/); // the node's own git (post-run push) keeps it
     expect(finished).toEqual([`workspace@${'c'.repeat(40)}`]);
     const [clone, agent] = runtime.started;
     expect(clone!.runId).toBe(`${id}-clone`);
@@ -354,6 +363,9 @@ describe('runs clone their repos themselves (VM-952)', () => {
     expect(agent!.runId).toBe(id);
     expect(agent!.env.VIBEM_CLONE_PLAN).toBeUndefined();
     expect(agent!.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
+    // The deploy key and pinned host keys reach no container of the run (VM-961).
+    for (const c of [clone!, agent!])
+      expect(JSON.stringify([c.env, c.secretEnv ?? {}])).not.toMatch(/node-only-key|AAAApinned|VIBEM_GIT_SSH_KEY/);
     // One workspace step: started, then ok with what the fetch brought (VM-772).
     const w = steps.filter((s) => s.step === 'workspace');
     expect(w.map((s) => s.state)).toEqual(['started', 'ok']);
