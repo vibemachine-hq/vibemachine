@@ -22,6 +22,8 @@ const SECRET_NAMES = new Set([
   'drainNode .env[].secret',
   'addNodeMount .env[].secret',
   'createAccount .secret',
+  // Integrations (VM-817): a vault secret ref, never a value.
+  'createIntegration .auth.secret',
   'refreshAccountLimits .account.secret',
   'finishSetupToken .secret',
 ]);

@@ -1,0 +1,315 @@
+// Integration commands (SPEC §17.44, task VM-817): ls|add|show|set|test|rm. `use` is VM-818, `ops`/`call` VM-821.
+// Credentials never go on the command line: --token reads stdin (-) or a file (@path), --token-secret names a vault secret.
+import type { Integration, IntegrationTestResult, SecretInput } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { detail, line, oneLine } from '../output.js';
+import { loadProjectSlugs } from './slugs.js';
+
+const KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'];
+const METHODS = ['token', 'basic', 'ssh_key', 'app', 'device_login', 'none'];
+
+const options = {
+  kinds: {
+    type: 'string',
+    value: '<kind,…>',
+    description: `roles it serves (${KINDS.join(', ')}); default all of the provider's`,
+  },
+  url: { type: 'string', value: '<url>', description: 'service base URL (http(s), no credentials in it)' },
+  auth: {
+    type: 'string',
+    value: '<method>',
+    description: `auth method: ${METHODS.join(', ')} (default token with a token)`,
+  },
+  username: { type: 'string', value: '<user>', description: 'login for basic/registry auth' },
+  token: {
+    type: 'string',
+    value: '<-|@file>',
+    description: 'credential read from stdin (-) or a file (@path), stored in the vault for you (never echoed)',
+  },
+  'token-secret': { type: 'string', value: '<secret>', description: 'an existing vault secret with the credential' },
+  setting: {
+    type: 'string',
+    multiple: true,
+    value: '<key=value>',
+    description: 'a provider setting (JSON values parsed: true, 3, ["a"]); never a secret',
+  },
+  projects: {
+    type: 'string',
+    multiple: true,
+    value: '<slug,…|all>',
+    description: 'allowed projects (all = every project)',
+  },
+} as const;
+
+async function tokenInput(ctx: Context): Promise<SecretInput | undefined> {
+  const secret = ctx.str('token-secret');
+  const raw = ctx.str('token');
+  if (secret && raw !== undefined) throw new UsageError('give --token or --token-secret, not both', ctx.command);
+  if (secret) return secret;
+  if (raw === undefined) return undefined;
+  // Like `secret set`: never a value on the command line (shell history, `ps`).
+  if (raw !== '-' && !raw.startsWith('@')) {
+    throw new UsageError('--token takes - (stdin) or @file, never the value itself', ctx.command);
+  }
+  const value = (raw === '-' ? await ctx.io.readStdin() : await ctx.io.readFile(raw.slice(1))).trim();
+  if (!value) throw new UsageError('--token is empty', ctx.command);
+  return { value };
+}
+
+function list(ctx: Context, name: string): string[] | undefined {
+  const raw = ctx.strs(name);
+  if (raw.length === 0) return undefined;
+  const out = raw
+    .flatMap((p) => p.split(','))
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return out.length === 1 && out[0] === 'all' ? [] : out;
+}
+
+function settings(ctx: Context): Record<string, unknown> | undefined {
+  const raw = ctx.strs('setting');
+  if (raw.length === 0) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const pair of raw) {
+    const at = pair.indexOf('=');
+    if (at <= 0) throw new UsageError(`--setting takes key=value, got ${pair}`, ctx.command);
+    const value = pair.slice(at + 1);
+    try {
+      out[pair.slice(0, at)] = JSON.parse(value);
+    } catch {
+      out[pair.slice(0, at)] = value;
+    }
+  }
+  return out;
+}
+
+/** auth from --auth/--token/--token-secret/--username; undefined when none is given. */
+async function authInput(ctx: Context, required: boolean) {
+  const secret = await tokenInput(ctx);
+  const method = ctx.str('auth') ?? (secret ? 'token' : required ? 'none' : undefined);
+  const username = ctx.str('username');
+  if (method === undefined) {
+    if (username !== undefined) throw new UsageError('--username needs --auth (and the credential)', ctx.command);
+    return undefined;
+  }
+  if (!METHODS.includes(method)) throw new UsageError(`--auth must be one of ${METHODS.join(', ')}`, ctx.command);
+  return {
+    method: method as (typeof METHODS)[number],
+    ...(secret ? { secret } : {}),
+    ...(username !== undefined ? { username: username === '' ? null : username } : {}),
+  };
+}
+
+function kindsOf(ctx: Context): string[] | undefined {
+  const kinds = list(ctx, 'kinds');
+  const bad = kinds?.filter((k) => !KINDS.includes(k)) ?? [];
+  if (bad.length) throw new UsageError(`unknown kind ${bad.join(', ')} (${KINDS.join(', ')})`, ctx.command);
+  return kinds;
+}
+
+const health = (i: Integration) =>
+  i.enabled ? `${i.health.state}${i.health.error ? `: ${oneLine(i.health.error, 60)}` : ''}` : 'disabled';
+
+function testLines(r: IntegrationTestResult): string[] {
+  const missing = r.capabilities.filter((c) => !c.ok);
+  return [
+    `${r.ok ? 'ok' : 'FAILED'}${r.version ? ` version ${r.version}` : ''}${r.identity ? ` as ${r.identity}` : ''}${r.reachable ? '' : ' (not reachable)'}`,
+    ...(r.error ? [`error: ${oneLine(r.error, 300)}`] : []),
+    ...(r.capabilities.length
+      ? [
+          `capabilities: ${
+            r.capabilities
+              .filter((c) => c.ok)
+              .map((c) => c.name)
+              .join(', ') || 'none'
+          }`,
+        ]
+      : []),
+    ...missing.map(
+      (c) => `missing ${c.name}${c.missing_scopes.length ? `: needs ${c.missing_scopes.join(', ')}` : ''}`,
+    ),
+  ];
+}
+
+export const integrationCommands: Command[] = [
+  {
+    path: ['integration', 'ls'],
+    summary: 'integrations: name, provider, kinds, URL, health, allowed projects (SPEC §17.44)',
+    list: true,
+    async run(ctx) {
+      await ctx.list(
+        (query) => ctx.call('listIntegrations', { query: query as never }),
+        (i) =>
+          line(
+            i.name,
+            i.provider,
+            i.kinds.join(','),
+            i.url ?? '—',
+            health(i),
+            i.allowed_projects.length ? `${i.allowed_projects.length} projects` : 'all projects',
+            i.source === 'owner' ? '' : i.source,
+          ),
+      );
+    },
+  },
+  {
+    path: ['integration', 'show'],
+    summary: 'show an integration (id or name): auth refs, settings, capabilities, last test, health',
+    args: [{ name: 'integration', required: true }],
+    async run(ctx) {
+      const ref = ctx.arg('integration') as string;
+      const i = await ctx.call('getIntegration', { params: { ref } });
+      if (ref.toLowerCase() !== i.name.toLowerCase()) ctx.renamedHint('integration', ref, i.name);
+      const slugs = await loadProjectSlugs(ctx, i.allowed_projects.length > 0);
+      ctx.print(i, () =>
+        detail([
+          ['integration', `${oneLine(i.name)} (${i.id})`],
+          ['provider', `${i.provider}${i.adapter ? '' : ' (no adapter on this master yet)'}`],
+          ['kinds', i.kinds.join(', ')],
+          ['url', i.url ?? undefined],
+          [
+            'auth',
+            `${i.auth.method}${i.auth.username ? ` as ${i.auth.username}` : ''}${i.auth.secret ? `, vault ${i.auth.secret}` : ''}`,
+          ],
+          ['auth extra', Object.entries(i.auth.extra).map(([k, v]) => `${k}: vault ${v}`)],
+          ['settings', Object.keys(i.settings).length ? JSON.stringify(i.settings) : undefined],
+          [
+            'projects',
+            i.allowed_projects.length ? i.allowed_projects.map((id) => slugs.get(id) ?? id).join(', ') : 'all',
+          ],
+          ['enabled', i.enabled ? 'yes' : 'no'],
+          ['health', `${i.health.state}${i.health.checked_at ? ` (checked ${i.health.checked_at})` : ''}`],
+          ['error', i.health.error ? oneLine(i.health.error, 300) : undefined],
+          [
+            'capabilities',
+            i.capabilities.items.length
+              ? i.capabilities.items.map((c) =>
+                  c.ok ? c.name : `${c.name} (missing ${c.missing_scopes.join(', ') || 'access'})`,
+                )
+              : 'not detected yet (vibem integration test)',
+          ],
+          ['source', i.source],
+          ['version', i.version],
+        ]),
+      );
+    },
+  },
+  {
+    path: ['integration', 'add'],
+    summary:
+      'add an integration (owner): <name> --provider p [--url] [--kinds] [--token - | --token-secret s] [--auth m] [--setting k=v] [--projects] [--test]',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: {
+      provider: { type: 'string', value: '<provider>', description: 'gitea, github, gitlab, ntfy, telegram, …' },
+      ...options,
+      disabled: { type: 'boolean', description: 'add it switched off' },
+      test: { type: 'boolean', description: 'test the connection right after adding it' },
+      'dry-run': { type: 'boolean', description: 'only test the connection; nothing is stored' },
+    },
+    async run(ctx) {
+      const provider = ctx.str('provider');
+      if (!provider) throw new UsageError('--provider is required', ctx.command);
+      const kinds = kindsOf(ctx);
+      const auth = await authInput(ctx, false);
+      const set = settings(ctx);
+      const projects = list(ctx, 'projects');
+      const body = {
+        name: ctx.arg('name') as string,
+        provider,
+        ...(kinds ? { kinds } : {}),
+        ...(ctx.str('url') ? { url: ctx.str('url') } : {}),
+        ...(auth ? { auth } : {}),
+        ...(set ? { settings: set } : {}),
+        ...(projects ? { allowed_projects: projects } : {}),
+        ...(ctx.flag('disabled') ? { enabled: false } : {}),
+      };
+      if (ctx.flag('dry-run')) {
+        const r = await ctx.call('testIntegrationDraft', { body: body as never });
+        ctx.print(r, () => testLines(r));
+        return r.ok ? undefined : 1;
+      }
+      const i = await ctx.call('createIntegration', { body: body as never });
+      const r = ctx.flag('test') ? await ctx.call('testIntegration', { params: { ref: i.id } }) : undefined;
+      ctx.print(r ? { ...i, test: r } : i, () => [
+        `added ${i.provider} integration ${i.name} (${i.kinds.join(', ')})`,
+        ...(i.auth.secret ? [`credential stored in vault as ${i.auth.secret}`] : []),
+        ...(r ? testLines(r) : [`test it: vibem integration test ${i.name}`]),
+      ]);
+      return r && !r.ok ? 1 : undefined;
+    },
+  },
+  {
+    path: ['integration', 'set'],
+    summary:
+      'change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth, --setting (replaces settings), --projects, --enable/--disable',
+    args: [{ name: 'integration', required: true }],
+    write: true,
+    options: {
+      name: { type: 'string', value: '<new>', description: 'rename (the old name keeps resolving)' },
+      ...options,
+      enable: { type: 'boolean', description: 'switch it on' },
+      disable: { type: 'boolean', description: 'switch it off (kept, unused)' },
+    },
+    async run(ctx) {
+      const ref = ctx.arg('integration') as string;
+      if (ctx.flag('enable') && ctx.flag('disable'))
+        throw new UsageError('--enable or --disable, not both', ctx.command);
+      const kinds = kindsOf(ctx);
+      const auth = await authInput(ctx, false);
+      const set = settings(ctx);
+      const projects = list(ctx, 'projects');
+      const url = ctx.str('url');
+      const body = {
+        ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
+        ...(kinds ? { kinds } : {}),
+        ...(url !== undefined ? { url: url === '' ? null : url } : {}),
+        ...(auth ? { auth } : {}),
+        ...(set ? { settings: set } : {}),
+        ...(projects ? { allowed_projects: projects } : {}),
+        ...(ctx.flag('enable') ? { enabled: true } : ctx.flag('disable') ? { enabled: false } : {}),
+      };
+      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const i = await ctx.call('patchIntegration', { params: { ref }, body: body as never });
+      ctx.print(i, () => [
+        `${i.name}: version ${i.version}${ref.toLowerCase() !== i.name.toLowerCase() ? ` (was ${ref})` : ''}`,
+        ...(auth?.secret ? ['credential changed: re-testing now (vibem integration show for the result)'] : []),
+      ]);
+    },
+  },
+  {
+    path: ['integration', 'test'],
+    summary: 'test an integration now: reachable, version, identity, capabilities and missing token scopes',
+    args: [{ name: 'integration', required: true }],
+    async run(ctx) {
+      const r = await ctx.call('testIntegration', { params: { ref: ctx.arg('integration') as string } });
+      ctx.print(r, () => testLines(r));
+      return r.ok ? undefined : 1;
+    },
+  },
+  {
+    path: ['integration', 'rm'],
+    summary: 'remove an integration (not built-in or env-seeded ones)',
+    args: [{ name: 'integration', required: true }],
+    write: true,
+    options: {
+      'delete-secret': {
+        type: 'boolean',
+        description: 'also delete its secrets when they were created from pasted values and nothing else uses them',
+      },
+    },
+    async run(ctx) {
+      const ref = ctx.arg('integration') as string;
+      const r = await ctx.call('deleteIntegration', {
+        params: { ref },
+        ...(ctx.flag('delete-secret') ? { query: { delete_secret: true } } : {}),
+      });
+      ctx.print(r, () => [
+        `removed integration ${ref}`,
+        ...r.deleted_secrets.map((s) => `deleted secret ${s}`),
+        ...r.unused_secrets.map((s) => `secret ${s} is now unused: vibem secret rm ${s}`),
+      ]);
+    },
+  },
+];

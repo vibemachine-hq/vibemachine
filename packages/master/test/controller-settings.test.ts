@@ -121,6 +121,7 @@ describe('controller settings coverage (task 147)', () => {
         'cleanupRegistry',
         'createMcp',
         'deleteGitProvider',
+        'deleteIntegration',
         'deleteMcp',
         'deleteNode',
         'execNode',

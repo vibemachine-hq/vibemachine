@@ -1,0 +1,83 @@
+// `vibem integration ls|add|show|set|test|rm` (task VM-817) against a real test master with a fake adapter.
+import { FakeIntegrationAdapter } from '@vibem/shared/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+const TOKEN = 'cli-integration-token-value-9921';
+let m: TestMaster;
+const adapter = new FakeIntegrationAdapter('fakehub', ['git', 'tracker']);
+beforeAll(async () => {
+  m = await startTestMaster({ adapters: [adapter] });
+  m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+});
+afterAll(async () => {
+  await m.close();
+});
+
+const run = async (argv: string[], stdin?: string) => {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner }, ...(stdin !== undefined ? { stdin } : {}) });
+  const code = await main(argv, io);
+  return { code, out: io.stdout.join('\n'), err: io.stderr.join('\n') };
+};
+
+describe('vibem integration (VM-817)', () => {
+  it('adds with a token from stdin, lists, shows, tests, changes and removes', async () => {
+    // Never a value on the command line.
+    expect((await run(['integration', 'add', 'hub', '--provider', 'fakehub', '--token', TOKEN])).code).toBe(2);
+    const add = await run(
+      [
+        'integration',
+        'add',
+        'hub',
+        '--provider',
+        'fakehub',
+        '--url',
+        'https://hub.example.com',
+        '--token',
+        '-',
+        '--setting',
+        'org=acme',
+        '--projects',
+        'shop',
+        '--test',
+      ],
+      `${TOKEN}\n`,
+    );
+    expect(add, add.err).toMatchObject({ code: 0 });
+    expect(add.out).toContain('added fakehub integration hub (git, tracker)');
+    expect(add.out).toContain('credential stored in vault as INTEGRATION_HUB_TOKEN');
+    expect(add.out).toContain('ok version 1.0.0-fake');
+
+    const ls = await run(['integration', 'ls']);
+    expect(ls.out).toMatch(/^hub {2}fakehub {2}git,tracker {2}https:\/\/hub\.example\.com {2}ok {2}1 projects$/);
+
+    adapter.missing = { pull_requests: ['pull_requests: write'] };
+    const test = await run(['integration', 'test', 'hub']);
+    expect(test.code).toBe(0);
+    expect(test.out).toContain('missing pull_requests: needs pull_requests: write');
+
+    const show = await run(['integration', 'show', 'hub']);
+    expect(show.out).toMatch(/auth: token, vault INTEGRATION_HUB_TOKEN/);
+    expect(show.out).toMatch(/projects: shop/);
+    expect(show.out).toMatch(/pull_requests \(missing pull_requests: write\)/);
+
+    const set = await run(['integration', 'set', 'hub', '--name', 'hub2', '--disable', '--projects', 'all']);
+    expect(set, set.err).toMatchObject({ code: 0 });
+    expect(set.out).toBe('hub2: version 2 (was hub)');
+    expect((await run(['integration', 'show', 'hub'])).err).toMatch(/renamed to hub2/);
+    expect((await run(['integration', 'set', 'hub2'])).code).toBe(2);
+
+    const dry = await run(
+      ['integration', 'add', 'draft', '--provider', 'fakehub', '--token', '-', '--dry-run'],
+      'draft-token-value-7777\n',
+    );
+    expect(dry).toMatchObject({ code: 0 });
+    expect((await run(['integration', 'ls', '--json'])).out).not.toContain('draft');
+
+    const rm = await run(['integration', 'rm', 'hub2', '--delete-secret']);
+    expect(rm.out).toBe('removed integration hub2\ndeleted secret INTEGRATION_HUB_TOKEN');
+    for (const r of [add, ls, test, show, set, rm]) expect(r.out + r.err).not.toContain(TOKEN);
+  });
+});

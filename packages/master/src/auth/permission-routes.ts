@@ -194,6 +194,12 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   deleteGitProvider: 'integrations.edit',
   setDefaultGitProvider: 'integrations.edit',
   testGitProvider: 'integrations.edit',
+  // Integrations (VM-817).
+  listIntegrations: 'integrations.read',
+  getIntegration: 'integrations.read',
+  patchIntegration: 'integrations.edit',
+  deleteIntegration: 'integrations.edit',
+  testIntegration: 'integrations.edit',
   createMcp: 'integrations.edit',
   patchMcp: 'integrations.edit',
   deleteMcp: 'integrations.edit',

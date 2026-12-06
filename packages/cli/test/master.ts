@@ -3,7 +3,7 @@ import type { NixpkgsSource } from '../../master/src/packages/nixpkgs.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ExtensionRegistry } from '@vibem/shared';
+import { ExtensionRegistry, type IntegrationAdapter } from '@vibem/shared';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
 import type { MasterDatabase } from '../../master/src/db/index.js';
@@ -32,6 +32,8 @@ export async function startTestMaster(
     nixpkgsSource?: NixpkgsSource;
     /** A provider registry (fake `builtin` as the default) instead of one fixed provider (git providers, task 412). */
     providers?: boolean;
+    /** Integration adapters (fakes) the master knows (task VM-817). */
+    adapters?: IntegrationAdapter[];
   } = {},
 ): Promise<TestMaster> {
   const db = memoryDb();
@@ -53,12 +55,15 @@ export async function startTestMaster(
     dbMaintenanceDir: join(dataDir, 'backups'),
     ...(opts.providers
       ? {
-          extensions: new ExtensionRegistry().registerBuiltin(
-            'git',
-            Object.assign(new FakeGitProvider(), { name: 'builtin' }),
+          extensions: withAdapters(
+            new ExtensionRegistry().registerBuiltin('git', Object.assign(new FakeGitProvider(), { name: 'builtin' })),
+            opts.adapters,
           ),
         }
-      : { git: new FakeGitProvider() }),
+      : {
+          git: new FakeGitProvider(),
+          ...(opts.adapters ? { extensions: withAdapters(new ExtensionRegistry(), opts.adapters) } : {}),
+        }),
     // Never the real channels.nixos.org from tests (task 304).
     nixpkgsSource: opts.nixpkgsSource ?? {
       current: () => Promise.reject(new Error('no nixpkgs source in tests')),
@@ -89,4 +94,9 @@ export async function startTestMaster(
       await rm(dataDir, { recursive: true, force: true });
     },
   };
+}
+
+function withAdapters(registry: ExtensionRegistry, adapters: IntegrationAdapter[] = []): ExtensionRegistry {
+  for (const a of adapters) registry.register('adapter', a);
+  return registry;
 }
