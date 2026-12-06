@@ -5,7 +5,7 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
-import { CloneStepTracker } from './clone-plan.js';
+import { CLONE_FAILED_EXIT, CloneStepTracker } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
@@ -54,6 +54,9 @@ import { dockerArch } from './image-build.js';
 import { ImageBuildError, type ProjectImages } from './images.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
 import { codexRateWindows } from './codex-limits.js';
@@ -67,7 +70,14 @@ import type { RunControl } from './docker/run-control.js';
 import { skillDelivery } from './skills.js';
 import { cachedCertNames, localGitVersion, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
-import type { GitCredentials, PreparedWorkspace, PrepareInput, SshCredentials, WorkspaceRepo } from './workspace.js';
+import type {
+  CloneResult,
+  GitCredentials,
+  PreparedWorkspace,
+  PrepareInput,
+  SshCredentials,
+  WorkspaceRepo,
+} from './workspace.js';
 
 export type RunStart = NodeRunStartMessage['run'];
 export type ScriptStart = NodeScriptRunMessage['script'];
@@ -152,6 +162,11 @@ export interface RunExecutorOptions {
   hostRunUser?: string;
   workspace: {
     prepare(input: PrepareInput): Promise<PreparedWorkspace>;
+    /**
+     * Finishes a session after the run's clone step (task VM-952). Without it runs never clone in the container: their
+     * workspace prepares the repos itself.
+     */
+    afterClone?(input: PrepareInput, ws: PreparedWorkspace, result: CloneResult): Promise<PreparedWorkspace>;
     /** Post-run git (task 269); optional for runtimes without repos. */
     commits?(
       slug: string,
@@ -183,6 +198,12 @@ export interface RunExecutorOptions {
     reapSessions?(active: ReadonlySet<string>): Promise<string[]>;
   };
   dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir' | 'currentTool' | 'path'>>;
+  /**
+   * Runs a session's clone step (task VM-952) and feeds its output lines to `line`; resolves with its exit code.
+   * Default: docker runs start a short first container of the run (the run image's entrypoint clones from
+   * `VIBEM_CLONE_PLAN`, then exits); host runs run the same script as a node child process. Tests inject one.
+   */
+  cloneStep?: (req: CloneStepRequest, line: (text: string) => void) => Promise<number | null>;
   /**
    * Id/digest and labels of the run image (version stamping, task 156): the provider CLI version comes from the
    * image's `io.vibemachine.versions` label when the data dir has no `tools/<provider>/current`.
@@ -440,6 +461,112 @@ export class RunExecutor {
 
   constructor(private readonly opts: RunExecutorOptions) {
     this.now = opts.now ?? Date.now;
+  }
+
+  /**
+   * How a run's clone step runs here (task VM-952), or undefined when runs cannot clone themselves (the node then
+   * prepares their repos): the injected one, a first container of the run on the docker runtime, the script as a child
+   * process for host runs when the node has it.
+   */
+  private cloneStepFor(host: boolean): RunExecutorOptions['cloneStep'] {
+    if (this.opts.cloneStep) return this.opts.cloneStep;
+    if (host) {
+      const script = hostCloneScript();
+      return script ? (req, line) => this.cloneOnHost(script, req, line) : undefined;
+    }
+    return this.opts.runtime.name === 'docker' ? (req, line) => this.cloneInContainer(req, line) : undefined;
+  }
+
+  /**
+   * The clone step in a short first container of the run (task VM-952): the run image, the session's mounts, user,
+   * secrets (over stdin, as for the run) and network policy; its entrypoint clones from `VIBEM_CLONE_PLAN` and the
+   * command (`true`) exits. The agent's container then finds the repos and keeps them.
+   */
+  private async cloneInContainer(req: CloneStepRequest, line: (text: string) => void): Promise<number | null> {
+    const { run, ws } = req;
+    const id = `${run.id}-clone`;
+    const plan = planRunNetwork({
+      runId: id,
+      projectId: run.project_id,
+      policy: run.network.policy,
+      allow: run.network.allow,
+      provider: run.provider,
+      masterUrl: this.opts.masterUrl,
+      ...(this.sessionCa() ? { masterCaPinned: true } : {}),
+      gitUrls: run.repos.map((r) => r.remote).filter((r) => /^https?:\/\//.test(r)),
+    });
+    const handle = await this.opts.runtime.start({
+      runId: id,
+      image: req.image,
+      argv: ['true'],
+      ...splitSecretEnv(
+        {
+          ...run.node_env,
+          ...ws.env,
+          VIBEM_API: this.opts.masterUrl,
+          ...this.sessionCaEnv(),
+          VIBEM_CLONE_PLAN: ws.clone!.path,
+        },
+        containerSecrets(req.secrets),
+        plan.env,
+      ),
+      cwd: ws.dir,
+      ...(this.sessionCa() ? { files: { [RUN_MASTER_CA_PATH]: this.sessionCa()! } } : {}),
+      mounts: ws.mounts,
+      limits: {
+        memoryMb: Math.min(run.resources.mem_limit_mb, 1024),
+        cpus: run.resources.cpus,
+        pids: Math.min(run.resources.pids ?? 512, 512),
+      },
+      ...(run.dns?.length ? { dns: run.dns } : {}),
+      ...(run.extra_hosts?.length || req.extraHost
+        ? { extraHosts: [...(run.extra_hosts ?? []), ...(req.extraHost ? [req.extraHost] : [])] }
+        : {}),
+      labels: {
+        'vibem.run': run.id,
+        'vibem.project': run.project_id,
+        'vibem.mode': run.mode,
+        ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
+      },
+      user: ws.user,
+      ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
+    });
+    const stop = () => void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+    req.signal.addEventListener('abort', stop, { once: true });
+    try {
+      for await (const text of handle.output()) line(text);
+      const ended = await handle.wait();
+      return ended.exitCode;
+    } finally {
+      req.signal.removeEventListener('abort', stop);
+    }
+  }
+
+  /** The clone step of a host run (task VM-952): the run image's script as a node child process, same env. */
+  private cloneOnHost(script: string, req: CloneStepRequest, line: (text: string) => void): Promise<number | null> {
+    return new Promise((resolve) => {
+      const child = execFile(
+        process.execPath,
+        [script, req.ws.clone!.path],
+        {
+          cwd: req.ws.dir,
+          env: {
+            PATH: process.env.PATH ?? '/usr/bin:/bin',
+            HOME: process.env.HOME ?? '/tmp',
+            ...req.ws.env,
+            ...containerSecrets(req.secrets),
+          },
+          maxBuffer: 16 << 20,
+          signal: req.signal,
+        },
+        (err, stdout, stderr) => {
+          for (const l of `${stdout}\n${stderr}`.split('\n')) if (l.trim()) line(l);
+          const code = (err as { code?: unknown } | null)?.code;
+          resolve(err ? (typeof code === 'number' ? code : CLONE_FAILED_EXIT) : 0);
+        },
+      );
+      child.stdin?.end();
+    });
   }
 
   /** Where salvaged workspace terminals report what they pushed (task 498). */
@@ -2220,8 +2347,11 @@ export class RunExecutor {
       if (proxyBase?.plainBecause) this.opts.log?.(`run ${run.id}: ${proxyBase.plainBecause}`);
       const readProxy = proxyBase ? readProxyUrl(proxyBase.base, secrets) : undefined;
       if (proxyBase?.tls?.extraHost) proxyHost = proxyBase.tls.extraHost;
-      begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
-      ws = await this.opts.workspace.prepare({
+      // The run clones its repos itself (task VM-952, VM-805): with the master's git proxy (the run's own read token)
+      // and a way to run the clone step; else (an older master, a runtime without the run image) the node prepares
+      // them as before.
+      const cloneRunner = this.cloneStepFor(entry.host === true);
+      const prepInput: PrepareInput = {
         projectSlug: run.project_slug,
         sessionId: run.id,
         branch: run.branch,
@@ -2235,7 +2365,48 @@ export class RunExecutor {
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
-      });
+        ...(readProxy && cloneRunner && this.opts.workspace.afterClone ? { clone: true } : {}),
+      };
+      // The clone container runs the run image: resolved before the workspace when the run clones.
+      let resolvedBase: string | undefined;
+      if (prepInput.clone && !entry.host && !run.image) resolvedBase = await this.runImage(run, secrets, report);
+      begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
+      ws = await this.opts.workspace.prepare(prepInput);
+      if (ws.clone && cloneRunner && this.opts.workspace.afterClone) {
+        // Before the clone: a node that dies from here on finds the session and removes it.
+        await this.saveRunState(run, ws).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
+        const tracker = new CloneStepTracker((state, extra) => {
+          if (state === 'failed') report('workspace', 'failed', extra);
+        });
+        const output: string[] = [];
+        const code = await cloneRunner(
+          {
+            run,
+            ws,
+            secrets,
+            image: resolvedBase ?? run.image ?? this.opts.image,
+            ...(proxyHost ? { extraHost: proxyHost } : {}),
+            signal: entry.abort.signal,
+          },
+          (text) => {
+            if (!tracker.feed(text) && output.length < 40) output.push(text);
+          },
+        );
+        if (tracker.failure || code !== 0) {
+          open = null;
+          const reason =
+            tracker.failure ??
+            `clone failed: the clone step exited with ${code ?? 'a signal'}${output.length ? `: ${output.slice(-5).join(' | ')}` : ''}`;
+          if (!tracker.failure) report('workspace', 'failed', { detail: reason, output: output.join('\n') });
+          exit = { ...exit, outcome: entry.stopReason ? 'stopped' : 'failed', reason: entry.stopReason ?? reason };
+          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+          return;
+        }
+        ws = await this.opts.workspace.afterClone(prepInput, ws, {
+          repos: tracker.repos,
+          warnings: tracker.warnings,
+        });
+      }
       done(ws.warnings?.length ? 'warn' : 'ok', {
         detail: ws.repos.map((r) => `${r.name}${r.branch ? ` → ${r.branch}` : ' (read-only)'}`).join(', '),
         ...(ws.warnings?.length ? { output: ws.warnings.join('\n') } : {}),
@@ -2268,7 +2439,8 @@ export class RunExecutor {
       // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
       // else the node's own with a warning. Resolved before the tool installs: they start helper containers on the
       // image runs resolved (VM-314), and a fresh node has no `vibemachine-run:latest` of its own.
-      const baseImage = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
+      const baseImage =
+        resolvedBase ?? run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
       // The project's run image (task VM-302): `.vibemachine/Dockerfile` on top of the run image, cached by key,
       // pulled from or pushed to the registry. A failed build warns and runs the base image; the agent hears why.
       let image = baseImage;
@@ -3138,6 +3310,27 @@ export class RunExecutor {
 }
 
 /** A workspace terminal's checkout + container (task 481). */
+/** A run's clone step (task VM-952): what {@link RunExecutorOptions.cloneStep} gets. */
+export interface CloneStepRequest {
+  run: RunStart;
+  /** The prepared session with its clone plan. */
+  ws: PreparedWorkspace;
+  secrets: Readonly<Record<string, string>>;
+  image: string;
+  /** `host:ip` of the master's read proxy name (VM-580), as for the run's container. */
+  extraHost?: string;
+  signal: AbortSignal;
+}
+
+/**
+ * The clone step script on this node for host runs (task VM-952): the run image's copy is not on the host, the source
+ * tree's is (`images/vibemachine-run/vibem-clone.mjs`, from `src/` and `dist/` alike); undefined when missing.
+ */
+export function hostCloneScript(): string | undefined {
+  const path = fileURLToPath(new URL('../../../images/vibemachine-run/vibem-clone.mjs', import.meta.url));
+  return existsSync(path) ? path : undefined;
+}
+
 export interface WorkspaceShellSpec {
   id: string;
   project_id: string;
