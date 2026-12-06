@@ -15,7 +15,10 @@ import { loadEnv } from '../../../packages/master/src/env.js';
 import { memoryDb } from '../../../packages/master/test/db.js';
 
 // pino is the master package's dependency, not resolvable from docs/: load it from there.
-const { pino } = createRequire(new URL('../../../packages/master/package.json', import.meta.url))('pino') as typeof import('pino');
+type Logger = Parameters<typeof buildApp>[0]['logger'];
+const { pino } = createRequire(new URL('../../../packages/master/package.json', import.meta.url))('pino') as {
+  pino: (opts: { level: string }) => Logger;
+};
 
 let db: MasterDatabase;
 let app: FastifyInstance;
@@ -37,7 +40,6 @@ beforeAll(async () => {
   node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
 });
 afterAll(async () => {
-  // eslint-disable-next-line no-console
   console.log(['| session | call | status | code / message |', '|---|---|---|---|', ...rows].join('\n'));
   await app.close();
   db.close();
