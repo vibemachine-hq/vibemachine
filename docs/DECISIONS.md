@@ -3021,3 +3021,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   unchanged); a task another run filed is still refused. `POST /tasks/:id/review` from `ready` is allowed for such a
   task (start + review, two task events) because the fix is already committed; for every other task review still
   needs `in_progress`.
+- **2026-12-06 — Tool migration drops a project layer's `packages.shared` (task VM-916).** The config API accepted
+  `packages.shared` on a project layer, but only the global layer's list feeds the shared profile, so the copy did
+  nothing, and `vibem tool migrate` left it behind while saying nothing was left. The migration now drops it from
+  project layers without moving it (moving it into the project's tool list would install packages that were never
+  installed). It leaves that layer's tool lists alone (a fresh `tools.project` would freeze what the project inherits),
+  and the CLI names the reason. Refusing the key on project layers is left to the legacy keys' deprecation.

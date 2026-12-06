@@ -3803,7 +3803,9 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   that has the attribute, else as a new custom entry (owner-set list); `packages.project` attributes join that
   layer's `tools.project` as a catalog name or `nix:<attr>` (no new catalog entries from project lists);
   `tools.require` joins the same layer's `tools.project` and is dropped (VM-896; a project layer that sets any of
-  these keys gets its effective `tools.require` too, so what its runs install does not change).
+  these keys gets its effective `tools.require` too, so what its runs install does not change). A project layer's
+  `packages.shared` (accepted there but never read: only the global layer's feeds the shared profile) is dropped
+  without moving anywhere (VM-916).
   The dry run returns the config diff per layer and the derived profiles per node and project before and after. Apply
   refuses unless every profile is the same set or a superset, writes one config change per layer (history, undo) and
   then drops the legacy keys from those layers. Reading the legacy keys keeps working for the deprecation window.

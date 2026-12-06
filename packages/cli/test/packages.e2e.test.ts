@@ -289,7 +289,15 @@ describe('vibem pkg', () => {
     ]);
     // migrate: a dry run by default, --apply changes; the shared legacy list moves into the global tool list.
     m.db.repos.config.put({ ...(m.db.repos.config.get()?.data ?? {}), packages: { shared: ['cowsay'] } } as never);
+    // A project layer's packages.shared is never read: the migration drops it and says so (VM-916).
+    m.db.repos.projects.update(project.id, {
+      config_overrides: { ...m.db.repos.projects.get(project.id)!.config_overrides, packages: { shared: ['htop'] } },
+    });
     const dry = await vibem(['tool', 'migrate']);
+    expect(dry.out).toContainEqual('  packages.shared: htop → (unset)');
+    expect(dry.out).toContainEqual(
+      '  (packages.shared counts on the global layer only: this copy had no effect and is dropped)',
+    );
     expect(dry.out).toContainEqual('  packages.shared: cowsay → (unset)');
     expect(dry.out.slice(-2)).toEqual(['every node keeps every package', 'dry run: --apply to change']);
     const applied = await vibem(['tool', 'migrate', '--apply']);
