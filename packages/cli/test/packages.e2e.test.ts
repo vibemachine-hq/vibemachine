@@ -265,10 +265,13 @@ describe('vibem pkg', () => {
       expect.stringMatching(/^ {2}figlet {2}nix {2}the figlet tool$/),
     ]);
     expect(m.db.repos.projects.get(project.id)?.config_overrides).toEqual({ tools: { project: ['figlet'] } });
-    // npm tools are refused for project lists for now (tools.require covers them).
+    // npm tools join project lists too: runs install them before they start (VM-896).
     const npm = await vibem(['tool', 'add', 'playwright', '-p', 'tl']);
-    expect(npm.code).toBe(1);
-    expect(npm.err.join('\n')).toMatch(/tools\.require/);
+    expect(npm.code).toBe(0);
+    expect(npm.out).toContainEqual(expect.stringMatching(/^ {2}playwright {2}tool {2}/));
+    expect(m.db.repos.projects.get(project.id)?.config_overrides).toEqual({
+      tools: { project: ['figlet', 'playwright'] },
+    });
     // tool ls without --node = the global list; with --node = the node's installed tools (unchanged).
     const ls = await vibem(['tool', 'ls']);
     expect(ls.out[0]).toBe('global tool list (every node):');

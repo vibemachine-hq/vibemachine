@@ -5,7 +5,9 @@ import { memoryDb } from '../../test/db.js';
 import { ConfigService } from '../config/index.js';
 import type { MasterDatabase } from '../db/index.js';
 import { projectWanted, sharedWanted } from '../packages/service.js';
+import { resolveConfig, type ConfigOverrides } from '@vibem/shared';
 import { ToolMigrationService } from './migrate.js';
+import { entryRunInstalls } from './preinstall.js';
 
 let mdb: MasterDatabase;
 let config: ConfigService;
@@ -144,6 +146,44 @@ describe('package-list migration (task VM-873)', () => {
     expect(projectWanted(mdb.repos, mdb.repos.projects.get(inherits.id)!)).toEqual(['hello']);
     // B's own list would hide the global default: the migration writes the inherited package into it.
     expect(mdb.repos.projects.get(own.id)?.config_overrides).toEqual({ tools: { project: ['jq', 'nix:hello'] } });
+  });
+
+  it('tools.require joins tools.project per layer; what runs install stays the same (VM-896)', async () => {
+    mdb.repos.config.put({ tools: { require: ['playwright'] } });
+    const make = (slug: string, overrides: Record<string, unknown>) => {
+      const p = mdb.repos.projects.create({ slug, name: slug });
+      if (Object.keys(overrides).length) mdb.repos.projects.update(p.id, { config_overrides: overrides });
+      return p.id;
+    };
+    const ids = {
+      inherits: make('a', {}),
+      ownList: make('b', { tools: { project: ['jq'] } }),
+      ownRequire: make('c', { tools: { require: ['axe'] } }),
+      cancels: make('d', { tools: { require: [] } }),
+    };
+    // What a run of the project installs: tools.require plus the tool entries of tools.project (dispatch reads both).
+    const runTools = (id: string) => {
+      const global = mdb.repos.config.get()?.data as ConfigOverrides | undefined;
+      const project = mdb.repos.projects.get(id)!.config_overrides as ConfigOverrides;
+      const t = resolveConfig({ ...(global ? { global } : {}), project }).config.tools;
+      return [...new Set([...t.require, ...entryRunInstalls(t.project, t.custom).tools])].sort();
+    };
+    const before = Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, runTools(id)]));
+    expect(before).toEqual({ inherits: ['playwright'], ownList: ['playwright'], ownRequire: ['axe'], cancels: [] });
+    const dry = await service().migrate(true, 'owner');
+    expect(dry.layers.find((l) => l.layer === 'global')).toMatchObject({
+      before: { 'tools.require': ['playwright'] },
+      after: { 'tools.project': ['playwright'] },
+    });
+    expect((await service().migrate(false, 'owner')).applied).toBe(true);
+    expect(mdb.repos.config.get()?.data).toEqual({ tools: { project: ['playwright'] } });
+    const cfg = (id: string) => mdb.repos.projects.get(id)?.config_overrides ?? {};
+    expect(cfg(ids.inherits)).toEqual({});
+    expect(cfg(ids.ownList)).toEqual({ tools: { project: ['jq', 'playwright'] } });
+    expect(cfg(ids.ownRequire)).toEqual({ tools: { project: ['axe'] } });
+    expect(cfg(ids.cancels)).toEqual({ tools: { project: [] } });
+    expect(Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, runTools(id)]))).toEqual(before);
+    expect((await service().migrate(true, 'owner')).layers).toEqual([]);
   });
 
   it('nothing to migrate: no layers, nothing applied', async () => {

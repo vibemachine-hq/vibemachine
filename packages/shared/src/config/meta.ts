@@ -1348,7 +1348,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Required tools',
       description:
         'Tools every run of the project needs besides its provider CLI, e.g. playwright for its own browser tests; ' +
-        'a node installs a missing one before the run starts.',
+        'a node installs a missing one before the run starts. Alias of Project tools: vibem tool migrate moves it there.',
       control: chips(),
       example: 'playwright',
     },
@@ -1363,7 +1363,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Project tools',
       description:
         'Tools this project’s runs have besides the global list: catalog names or nix:<attribute> for any nixpkgs ' +
-        'package; Nix packages go into the project’s profile on every node.',
+        'package; Nix packages go into the project’s profile on every node, npm tools and MCP servers are ' +
+        'installed on the node before a run starts.',
       control: chips(),
       example: 'ffmpeg',
     },

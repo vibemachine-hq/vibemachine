@@ -97,9 +97,16 @@ describe('tool lists (task VM-872)', () => {
     expect(removed.entries).toEqual([]);
   });
 
-  it('a project list takes Nix packages only (npm tools and MCP servers stay in tools.require for now)', async () => {
+  it('a project list takes npm tools and MCP servers too (VM-896)', async () => {
     const a = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
-    await expect(lists().edit(owner, { add: ['playwright'], project: a.slug })).rejects.toThrow(/tools\.require/);
+    const list = await lists().edit(owner, { add: ['playwright', 'mcp-context7', 'jq'], project: a.slug });
+    expect(list.entries.map((e) => [e.entry, e.source])).toEqual([
+      ['playwright', 'tool'],
+      ['mcp-context7', 'mcp'],
+      ['jq', 'nix'],
+    ]);
+    // Only the nix entry reaches the project's profile; the others are installed before its runs start.
+    expect(projectWanted(mdb.repos, mdb.repos.projects.get(a.id)!)).toEqual(['jq']);
     await expect(lists().edit(owner, { add: [] })).rejects.toThrow(/nothing to add/);
   });
 

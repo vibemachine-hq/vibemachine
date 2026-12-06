@@ -90,6 +90,28 @@ export function entryNixAttrs(entries: readonly string[], custom: Config['tools'
   return [...new Set(attrs.filter((a): a is string => a !== null))];
 }
 
+/**
+ * What a run installs on its node before it starts for the entries of a project's `tools.project` (SPEC §17.32.1,
+ * VM-896): `tool` entries (node tools of TOOL_CATALOG) join `run.start.needs` like `tools.require`, `mcp` entries name
+ * MCP catalog servers for `run.start.mcp_installs`. `nix` entries come with the project's profile, `image` entries
+ * are in the run image; unknown names are skipped (the config API validates names).
+ */
+export function entryRunInstalls(
+  entries: readonly string[],
+  custom: Config['tools']['custom'] = {},
+): { tools: string[]; mcp: string[] } {
+  const byName = new Map(catalogEntries(custom).map((e) => [e.name, e]));
+  const tools = new Set<string>();
+  const mcp = new Set<string>();
+  for (const name of entries) {
+    if (name.startsWith(NIX_ENTRY_PREFIX)) continue;
+    const e = byName.get(name);
+    if (e?.source === 'tool' && name in TOOL_CATALOG) tools.add(name);
+    else if (e?.source === 'mcp' && e.package) mcp.add(e.package);
+  }
+  return { tools: [...tools], mcp: [...mcp] };
+}
+
 /** The `nix` entries of the preinstall list for a node (minus its exclusions): attrs for its shared profile. */
 export function preinstallNixAttrs(repos: Pick<Repositories, 'config'>, node?: Pick<Node, 'name'>): string[] {
   const global = repos.config.get()?.data as ConfigOverrides | undefined;

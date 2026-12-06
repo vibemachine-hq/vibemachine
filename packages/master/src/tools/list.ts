@@ -6,8 +6,8 @@
  * - a catalog name stays itself; an attribute a `nix` catalog entry has becomes that entry's name;
  * - any other attribute becomes a new `tools.custom` entry when the owner or the global controller adds it (the
  *   catalog is global and owner-curated), else a `nix:<attr>` entry (project controllers);
- * - a project list takes `nix` entries only until runs install a project list's npm tools and MCP servers
- *   (`tools.require` covers those meanwhile).
+ * - a project list takes any catalog entry: `nix` entries go into the project's profile, `tool` and `mcp` entries are
+ *   installed on the node before the project's runs start (VM-896; `tools.require` reads as an alias of the list).
  */
 import {
   NIX_ATTR,
@@ -106,15 +106,6 @@ export class ToolListService {
       const item = raw.trim();
       const catalog = byName.get(item);
       if (catalog && !item.startsWith(NIX_ENTRY_PREFIX)) {
-        if (project && catalog.source !== 'nix') {
-          throw new HttpError(
-            400,
-            'validation_failed',
-            `${item} is not a Nix package: a project's tool list takes Nix packages for now; ` +
-              `npm tools and MCP servers a project needs go into tools.require (vibem config set tools.require …)`,
-            [{ path: 'body.add', message: `${item} has source ${catalog.source}` }],
-          );
-        }
         resolved.push(item);
         continue;
       }

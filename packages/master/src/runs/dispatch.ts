@@ -58,6 +58,7 @@ import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { outsideWritePaths, projectConfigOf } from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
+import { entryRunInstalls } from '../tools/preinstall.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
 import { parseCredential, REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
@@ -1242,6 +1243,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       repo_map_tokens > 0 || code_search_tokens > 0
         ? { terms: taskTerms(task), repo_map_tokens, code_search_tokens }
         : null;
+    // The project's tool list (`tools.project`): its npm tools and MCP servers are installed before the run (VM-896).
+    const listed = entryRunInstalls(config.tools.project, config.tools.custom);
     const payload: NodeRunStartMessage['run'] = {
       id: run.id,
       project_id: project.id,
@@ -1307,14 +1310,21 @@ export class NodeRunDispatcher implements RunDispatcher {
       // Tool versions the project pins (task 280).
       ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),
       ...((needs) => (needs.length ? { needs } : {}))(
-        this.needs(run, project.id, config.tools.require, config.mcp[run.mode]),
+        this.needs(
+          run,
+          [...config.tools.require, ...listed.tools],
+          [...this.mcpServers(run, project.id, config.mcp[run.mode]), ...this.listedMcp(project.id, listed.mcp)],
+        ),
       ),
-      // MCP servers a node installs (task 257): installed when missing, on the session PATH at their pinned version.
-      ...((installs) => (installs.length ? { mcp_installs: installs } : {}))(
-        this.mcpServers(run, project.id, config.mcp[run.mode])
-          .filter(nodeInstallable)
-          .map((e) => ({ name: e.name, command: e.command, install: e.install })),
-      ),
+      // MCP servers a node installs (task 257): installed when missing, on the session PATH at their pinned version;
+      // also the `mcp` entries of the project's tool list (VM-896), configured for the session or not.
+      ...((installs) => (installs.length ? { mcp_installs: installs } : {}))([
+        ...new Map(
+          [...this.mcpServers(run, project.id, config.mcp[run.mode]), ...this.listedMcp(project.id, listed.mcp)]
+            .filter(nodeInstallable)
+            .map((e) => [e.name, { name: e.name, command: e.command, install: e.install }] as const),
+        ).values(),
+      ]),
       // What the provider CLI is told (task 292): the node resolves the references and renders the config.
       ...((servers) => (servers.length ? { mcp_servers: servers } : {}))(
         this.mcpServers(run, project.id, config.mcp[run.mode]).map((e) => ({
@@ -1344,16 +1354,25 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /**
-   * Tools the run needs on its node besides the provider CLI (task 288): config `tools.require` plus those of the
-   * enabled stdio MCP servers of its mode (the browser MCPs need Playwright's Chromium).
+   * Tools the run needs on its node besides the provider CLI (task 288): config `tools.require` and the `tool` entries
+   * of `tools.project` (VM-896: `tools.require` reads as its alias), plus those of the MCP servers it installs (the
+   * enabled stdio servers of its mode and the list's `mcp` entries; the browser MCPs need Playwright's Chromium).
    */
-  private needs(run: Run, projectId: string, require: readonly string[], mcp: readonly string[]): string[] {
+  private needs(run: Run, require: readonly string[], servers: readonly McpServer[]): string[] {
     const needs = new Set(require);
-    for (const entry of this.mcpServers(run, projectId, mcp)) {
+    for (const entry of servers) {
       for (const tool of MCP_COMMAND_TOOLS[entry.command ?? ''] ?? []) needs.add(tool);
     }
     needs.delete(run.provider);
     return [...needs].sort();
+  }
+
+  /** Enabled MCP catalog servers a project's tool list names (any provider: they are installed, not configured). */
+  private listedMcp(projectId: string, names: readonly string[]): McpServer[] {
+    return names
+      .map((name) => this.opts.repos.mcpCatalog?.get(name))
+      .filter((e): e is McpServer => !!e && e.enabled)
+      .filter((e) => e.scope !== 'project' || e.project_id === projectId);
   }
 
   /** Enabled MCP entries of the run's mode it may use (provider, project scope). */

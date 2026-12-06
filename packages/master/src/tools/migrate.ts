@@ -4,11 +4,13 @@
  *   catalog name that has the attribute (unless a node excludes that name: then `nix:<attr>`, since exclusions are
  *   by name and the legacy list ignored them), else as a new custom entry (the owner's own list);
  *   `packages.project` of the global layer (a default for projects) joins the global `tools.project`;
- * - every project layer that sets `packages.project` or `tools.project`: its `tools.project` becomes the project's
- *   effective tool list plus its effective legacy list (catalog names or `nix:<attr>`, no new catalog entries), so a
- *   list the project inherited is not hidden by its own;
+ * - `tools.require` (read as an alias of `tools.project` since runs install a project list's npm tools and MCP
+ *   servers, VM-896) joins `tools.project` of the same layer;
+ * - every project layer that sets `packages.project`, `tools.project` or `tools.require`: its `tools.project` becomes
+ *   the project's effective tool list plus its effective legacy list (catalog names or `nix:<attr>`, no new catalog
+ *   entries) and its effective `tools.require`, so a list the project inherited is not hidden by its own;
  * - the legacy keys are dropped from those layers. `packages.catalog` (the agent allowlist), pins and the revision
- *   stay. `tools.require` moves once runs read `tools.project`'s npm tools (VM-896).
+ *   stay.
  * The derived Nix profiles are computed before and after for every node and the cluster view; apply refuses when any
  * would lose a package. Each layer is one config change (history, undo).
  */
@@ -140,6 +142,14 @@ export class ToolMigrationService {
       const current = Array.isArray(gTools.project) ? (gTools.project as string[]) : [];
       gTools.project = [...new Set([...current, ...globalLegacyProject.map(asEntry)])];
     }
+    const globalRequire = Array.isArray(gTools.require) ? (gTools.require as string[]) : [];
+    if (gTools.require !== undefined) {
+      if (globalRequire.length) {
+        const current = Array.isArray(gTools.project) ? (gTools.project as string[]) : [];
+        gTools.project = [...new Set([...current, ...globalRequire])];
+      }
+      delete gTools.require;
+    }
     if (gPackages) {
       delete gPackages.shared;
       delete gPackages.project;
@@ -152,13 +162,14 @@ export class ToolMigrationService {
     for (const project of projects) {
       const before = (clone(project.config_overrides) ?? {}) as Layer;
       const setsLegacy = before.packages?.project !== undefined;
-      const setsTools = before.tools?.project !== undefined;
+      const setsTools = before.tools?.project !== undefined || before.tools?.require !== undefined;
       if (!setsLegacy && !setsTools) continue;
       const eff = resolve(globalBefore, before);
       if (!eff) continue; // an invalid project config wants nothing today; the config API reports it
       const after = clone(before);
       const tools = (after.tools ??= {}) as Record<string, unknown>;
-      tools.project = [...new Set([...eff.tools.project, ...eff.packages.project.map(asEntry)])];
+      tools.project = [...new Set([...eff.tools.project, ...eff.packages.project.map(asEntry), ...eff.tools.require])];
+      delete tools.require;
       if (after.packages) {
         delete after.packages.project;
         if (Object.keys(after.packages).length === 0) delete after.packages;
@@ -238,7 +249,7 @@ function pick(layer: Layer): JsonObject {
   const tools = layer.tools ?? {};
   const packages = layer.packages ?? {};
   const out: Record<string, unknown> = {};
-  for (const k of ['preinstall', 'project', 'custom'] as const)
+  for (const k of ['preinstall', 'project', 'custom', 'require'] as const)
     if (tools[k] !== undefined) out[`tools.${k}`] = tools[k];
   for (const k of ['shared', 'project'] as const) {
     if (packages[k] !== undefined) out[`packages.${k}`] = packages[k];
@@ -249,7 +260,7 @@ function pick(layer: Layer): JsonObject {
 /** A merge patch for the touched keys (null deletes a key, RFC 7396). */
 function mergePatch(before: Layer, after: Layer): JsonObject {
   const tools: Record<string, unknown> = {};
-  for (const k of ['preinstall', 'project', 'custom'] as const) {
+  for (const k of ['preinstall', 'project', 'custom', 'require'] as const) {
     if (JSON.stringify(before.tools?.[k]) !== JSON.stringify(after.tools?.[k])) tools[k] = after.tools?.[k] ?? null;
   }
   const packages: Record<string, unknown> = {};

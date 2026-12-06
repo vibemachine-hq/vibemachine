@@ -3470,8 +3470,8 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   Chromium's system libraries/fonts and a `/usr/local/bin/chromium` wrapper that execs the `chromium` of the session
   PATH (the browser MCP configs keep pointing at it) without the entrypoint's nss_wrapper preload (the full Chromium's
   crashpad handler deadlocked with it and the browser hung at launch, task VM-478) and with core dumps off. `run.start.needs` lists the tools a run needs besides its
-  provider: config `tools.require` plus the tools of the enabled stdio MCP servers of its mode (`playwright-mcp` →
-  playwright; `chrome-devtools-mcp` → playwright; `MCP_COMMAND_TOOLS`); the node installs a
+  provider: config `tools.require` and the `tool` entries of `tools.project` (VM-896) plus the tools of the MCP servers
+  it installs (`playwright-mcp` → playwright; `chrome-devtools-mcp` → playwright; `MCP_COMMAND_TOOLS`); the node installs a
   missing one (latest, made current) before the session starts, failing like a provider install. A project's own
   Playwright tests should pin `tools.pins.playwright` to their Playwright version, so the browser revision matches.
   MCP servers are node tools too (`tools/mcp-<name>/<version>/`, §13 Install, task 257).
@@ -3696,9 +3696,11 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
     `mcp` entries through `mcp.install`; `nix` entries go into every node's shared profile. `tools.exclude.<node>`
     still drops entries per node.
   - `tools.project` (effective per project, any layer from global down, like `packages.project` today): what the
-    project's runs have besides the global list. `nix` entries go into the project's profile on every node; `tool` and
-    `mcp` entries will be installed on a node before the project's run starts there (today's `tools.require`, which
-    then becomes an alias of `tools.project`; until runs read the list, `tools.project` takes `nix` entries only). A project-layer value replaces a global-layer one (config arrays are leaves, §5);
+    project's runs have besides the global list. `nix` entries go into the project's profile on every node; `tool`
+    entries join `run.start.needs` and `mcp` entries (enabled MCP catalog servers) `run.start.mcp_installs`, so a
+    node installs them before the project's run starts there, whether or not `mcp.<mode>` configures the server for
+    the session (VM-896). `tools.require` reads as an alias: runs install the union of both until the migration
+    moves it. A project-layer value replaces a global-layer one (config arrays are leaves, §5);
     the global-layer value is a default for projects that set none, not a second node-wide list.
   - Entries are catalog names (seed or `tools.custom`) or `nix:<attr>` for a nixpkgs attribute outside the catalog.
     `tools.preinstall` takes up to 500 entries (today 50, the size of `packages.shared`).
@@ -3743,8 +3745,8 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   layer: `packages.shared` attributes not covered by a `nix` entry of `tools.preinstall` join it as the catalog name
   that has the attribute, else as a new custom entry (owner-set list); `packages.project` attributes join that
   layer's `tools.project` as a catalog name or `nix:<attr>` (no new catalog entries from project lists);
-  `tools.require` moves into `tools.project` once runs install a project list's `tool`/`mcp` entries before they start
-  (until then `tools.project` carries `nix` entries only and `tools.require` stays as it is).
+  `tools.require` joins the same layer's `tools.project` and is dropped (VM-896; a project layer that sets any of
+  these keys gets its effective `tools.require` too, so what its runs install does not change).
   The dry run returns the config diff per layer and the derived profiles per node and project before and after. Apply
   refuses unless every profile is the same set or a superset, writes one config change per layer (history, undo) and
   then drops the legacy keys from those layers. Reading the legacy keys keeps working for the deprecation window.

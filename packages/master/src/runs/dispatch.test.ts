@@ -339,6 +339,33 @@ describe('NodeRunDispatcher', () => {
     expect(sent[3]!.run.mcp_installs).toBeUndefined();
   });
 
+  it("needs and mcp_installs: a project tool list's npm tools and MCP servers, like tools.require (VM-896)", async () => {
+    seedMcpCatalog(mdb.repos);
+    mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        mcp: { dev: [] },
+        tools: { require: ['lighthouse'], project: ['axe', 'mcp-chrome-devtools', 'jq', 'nix:hello', 'claude'] },
+      },
+    } as never);
+    await dispatcher.start(mkRun());
+    // tool entries and tools.require (its alias) are needs; the listed chrome-devtools MCP needs Playwright's
+    // Chromium; nix entries come with the profile; the provider is never a need.
+    expect(sent[0]!.run.needs).toEqual(['axe', 'lighthouse', 'playwright']);
+    // The listed MCP server is installed although mcp.dev does not configure it for the session.
+    expect(sent[0]!.run.mcp_installs?.map((m) => m.name)).toEqual(['chrome-devtools']);
+    expect(sent[0]!.run.mcp_servers).toBeUndefined();
+    // Listed and configured: installed once. Disabled in the catalog: not installed.
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { mcp: { dev: ['chrome-devtools'] }, tools: { project: ['mcp-chrome-devtools'] } },
+    } as never);
+    await dispatcher.start(mkRun());
+    expect(sent[1]!.run.mcp_installs?.map((m) => m.name)).toEqual(['chrome-devtools']);
+    mdb.repos.mcpCatalog.update('chrome-devtools', { enabled: false });
+    await dispatcher.start(mkRun());
+    expect(sent[2]!.run.mcp_installs).toBeUndefined();
+    expect(sent[2]!.run.needs).toBeUndefined();
+  });
+
   it('mcp_servers: the effective mcp.<mode> entries for the provider, references kept (task 292)', async () => {
     seedMcpCatalog(mdb.repos);
     await dispatcher.start(mkRun());
