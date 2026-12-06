@@ -250,6 +250,10 @@ export const lanes = sqliteTable(
     name: text('name').notNull(),
     status: text('status').$type<'open' | 'closed'>().notNull().default('open'),
     task_ids: json<string[]>('task_ids').notNull(),
+    /** VM-863: strict order (`task_ids` in order), the policy for a held first task, merge wait. */
+    ordered: integer('ordered', { mode: 'boolean' }).notNull().default(false),
+    order_policy: text('order_policy').$type<'stop' | 'skip'>().notNull().default('stop'),
+    wait_for_merge: integer('wait_for_merge', { mode: 'boolean' }).notNull().default(false),
     filter: json<{ milestone_id?: string; labels?: string[] }>('filter'),
     owned_paths: json<string[]>('owned_paths').notNull(),
     model: text('model'),

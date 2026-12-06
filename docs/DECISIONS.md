@@ -2921,3 +2921,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   grows to 500 entries, the size of `packages.shared`. (5) `POST /tools/list {add, remove, project?}` does the
   resolve-and-patch in one audited call, so the CLI and UI do not create the custom entry and patch the list in two
   steps.
+- **2026-12-06 — Ordered lanes (task VM-863).** The owner asked for a strict order inside a lane instead of depends_on
+  chains (which misuse dependencies). The lane's explicit task list is the order (no second list): `ordered`,
+  `order_policy` (`stop` default, `skip`) and `wait_for_merge` are lane fields, and the order walk lives in
+  `tasks/next` so the scheduler, `vibem next`, idle reasons and the manual start all see the same task. "Unfinished"
+  for dev means not done, cancelled, verified or in review — review/test never hold the next dev task, as asked;
+  `wait_for_merge` reuses the test sessions' "work not on the merge branch yet" check (VM-529) and holds the lane
+  regardless of the policy, since the next task builds on the merged branch. A container's subtasks take its place
+  and filter matches follow the list, so filters and subtasks keep working in ordered lanes. Positions in order edits
+  name a neighbour task (`before`/`after`) rather than an index, so concurrent edits do not shift each other.
+- **2026-12-06 — Permissions foundation: shipped defaults are today's rights; permissions.* is a strict owner key
+  (task VM-897, part of VM-864).** VM-864 says the defaults are the VM-803 target matrix and that the upgrade keeps
+  today's behaviour. The targets are not built yet (VM-878..888), so the catalog ships today's measured rights and each
+  of those tasks flips its own default as it lands — the two statements hold at every step. `permissions` joins the
+  strict owner keys (with `controllers.*`, `host_root_setup`, `full_access`): `allow_all` and danger mode do not open
+  it, so a prompt-injected controller cannot grant itself or a run anything. Inside a layer the most specific key wins,
+  across layers the higher layer wins even with a wildcard, so a project can narrow (or widen) everything for its runs
+  with one `*`. Presets are documents written into a layer (a version-checked merge patch that replaces the role's
+  document), not a separate field, so the stored config always shows what is in force. The catalog lives in a zod-free
+  module exported from `@vibem/shared/light` because the CLI must not load zod at startup.

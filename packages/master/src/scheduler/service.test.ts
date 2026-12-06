@@ -608,6 +608,40 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     await expect(runs.start(p, { lane: 'Z' }, 'owner')).rejects.toMatchObject({ statusCode: 404 });
   });
 
+  it("two ordered lanes run in parallel, each taking its own list in order, never the other lane's tasks (VM-863)", async () => {
+    const owner = { actor: 'owner', kind: 'owner' } as const;
+    const mk = (title: string, priority: number) =>
+      mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready', priority } as never);
+    // Priorities would interleave the lists; the order is what counts.
+    const web = [mk('web 1', 3), mk('web 2', 1), mk('web 3', 2)];
+    const nodeTasks = [mk('node 1', 3), mk('node 2', 2)];
+    mdb.repos.tasks.update(tasks.docs!, { status: 'cancelled' } as never);
+    const a = mdb.repos.lanes.getByKey(p.id, 'A')!;
+    const b = mdb.repos.lanes.getByKey(p.id, 'B')!;
+    lanes.update(a, { ordered: true, tasks: [...web.map((t) => t.key), tasks.web!] }, owner);
+    lanes.update(b, { ordered: true, tasks: [...nodeTasks.map((t) => t.key), tasks.node!] }, owner);
+    expect((await laneScheduler().tick()).started).toHaveLength(2);
+    expect(active().map(laneKeyOf).sort()).toEqual(['A', 'B']);
+    const service = new TaskService({ db: mdb, laneScope });
+    const nextOf = (key: string) => {
+      const run = active().find((r) => laneKeyOf(r) === key)!;
+      return service.next(p.id, 'dev', { runId: run.id }).task?.title;
+    };
+    expect([nextOf('A'), nextOf('B')]).toEqual(['web 1', 'node 1']);
+    // Lane A moves on (its first task in review); lane B stays on its first task.
+    mdb.repos.tasks.update(web[0]!.id, { status: 'review' } as never);
+    expect([nextOf('A'), nextOf('B')]).toEqual(['web 2', 'node 1']);
+    // A stopped lane waits; the other lane goes on and nothing of A leaks into B (or the main stream).
+    mdb.repos.tasks.update(web[1]!.id, { status: 'blocked' } as never);
+    mdb.repos.tasks.update(nodeTasks[0]!.id, { status: 'done' } as never);
+    expect([nextOf('A'), nextOf('B')]).toEqual([undefined, 'node 2']);
+    expect(service.next(p.id, 'dev', { lane: null }).task).toBeNull();
+    for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+    const pass = await laneScheduler().tick();
+    expect(pass.started).toHaveLength(1);
+    expect(active().map(laneKeyOf)).toEqual(['B']);
+  });
+
   it('parallel.max_lanes caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
     mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 2 } } } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(2);

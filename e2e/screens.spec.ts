@@ -13689,6 +13689,76 @@ test('board: a lane paused on a merge task whose run was lost shows as stuck in 
   await check(page, w, info, 'vm632-lanes-view-stuck');
 });
 
+test('board: an ordered lane lists its tasks in order, the next one marked; drag or Alt+↑ reorders, add and remove edit the list (VM-863)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  type L = { version: number; ordered: boolean; tasks: { key: string; title: string }[] };
+  const before = await api<L>(page, '/projects/sync-music/lanes/A');
+  expect(before.ordered).toBe(true);
+  const keys = before.tasks.map((t) => t.key);
+  expect(keys).toHaveLength(3);
+  const keysNow = async () => (await api<L>(page, '/projects/sync-music/lanes/A')).tasks.map((t) => t.key);
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await page.evaluate(() => localStorage.setItem('vm-lanes-panel', 'open'));
+  await page.reload();
+  await settle(page);
+  const panel = page.getByRole('region', { name: 'Lanes' });
+  await panel
+    .getByRole('list', { name: 'Open lanes' })
+    .getByRole('listitem')
+    .first()
+    .getByRole('button')
+    .first()
+    .click();
+  const details = panel.getByRole('article', { name: 'Lane A details' });
+  const order = details.getByRole('region', { name: 'Lane A task order' });
+  await expect(order).toContainText('strict: runs take the first unfinished task');
+  const rows = order.locator('[data-drag-item]');
+  await expect(rows).toHaveCount(3);
+  // Seeded: done, in progress, ready — the in-progress one is next.
+  await expect(rows.nth(1)).toContainText('next');
+  await check(page, w, info, 'vm863-lane-order');
+  try {
+    if (phone) {
+      // Keyboard move (Alt+↑): the last task goes up one place.
+      await rows.nth(2).focus();
+      await page.keyboard.press('Alt+ArrowUp');
+    } else {
+      // Drag the last task to the top.
+      const from = (await rows.nth(2).boundingBox())!;
+      const to = (await rows.nth(0).boundingBox())!;
+      await page.mouse.move(from.x + 40, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 40, from.y - 10, { steps: 5 });
+      await page.mouse.move(to.x + 40, to.y + 2, { steps: 10 });
+      await page.mouse.up();
+    }
+    const moved = phone ? [keys[0], keys[2], keys[1]] : [keys[2], keys[0], keys[1]];
+    await expect.poll(keysNow).toEqual(moved);
+    await expect(rows.first()).toContainText(moved[0]!);
+    await check(page, w, info, 'vm863-lane-order-moved');
+    // Add a free task first, then remove it again.
+    const add = order.getByRole('combobox', { name: 'Task to add to lane A' });
+    const option = (await add.locator('option').nth(1).getAttribute('value'))!;
+    await add.selectOption(option);
+    await order.getByRole('combobox', { name: 'Where to add it' }).selectOption('start');
+    await order.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(keysNow).toEqual([option, ...moved]);
+    await order.getByRole('button', { name: `Remove ${option} from the lane` }).click();
+    await expect.poll(keysNow).toEqual(moved);
+  } finally {
+    // The seeded order back for the other tests of this worker's master.
+    const now = await api<L>(page, '/projects/sync-music/lanes/A');
+    const res = await page.request.patch(`${base()}/api/v1/projects/sync-music/lanes/A`, {
+      data: { tasks: keys },
+      headers: { 'if-match': `"${now.version}"` },
+    });
+    expect(res.ok()).toBe(true);
+  }
+});
+
 test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({
   page,
 }, info) => {

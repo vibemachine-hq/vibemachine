@@ -2308,6 +2308,23 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the
   trust boundary.
 
+- **Permissions** (owner 2026-12-06, task VM-864; foundation VM-897): what each run type and controller may do is a
+  setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `research`, `design`, `chat`, `workshop_chat`,
+  `project_controller`, `global_controller`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
+  activity, lanes, artifacts, git, nodes, config, accounts, integrations, secrets, tokens, safety, projects) are listed
+  with a label, a danger flag and a shipped value per role in `packages/shared/src/permissions-catalog.ts`; the
+  shipped values are today's rights (VM-803 §2.2), and each right that VM-878..888 change lands there as a new default.
+  `permissions.<role>` (global and project layers) is a document of allow / deny / ask per capability, per group
+  (`{"git": {"*": "deny"}}`) or for everything (`{"*": "allow"}`). Resolution: the highest layer that says anything
+  about a capability decides (project, then global, then the shipped default); inside a layer the exact key beats the
+  group wildcard, which beats `*`. Presets replace a role's document in one layer: `default` (none), `full`
+  (`{"*": "allow"}`), `read-only` (`*` denied, the reads the role has by default kept), `no-git-push`. **Only the
+  owner** changes `permissions.*`: it is a strict owner key (like `controllers.*`), so no controller or run can widen
+  or narrow any role, whatever config-write right or danger switch it holds. `GET /permissions` and `vibem permissions
+  show` explain each value and the layer and key that decided it. Still to come: API enforcement per role (VM-898),
+  `ask` approval cards (VM-899), danger warnings, audit, expiry and the per-run snapshot (VM-900), the Settings matrix
+  (VM-901) and the generated rights summary in prompts (VM-902).
+
 ## 13. MCP and skills
 Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers
 ("MCP for agents").
@@ -3962,6 +3979,22 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   the stuck delay it raises the "runs cannot start" inbox item (task VM-117).
   `parallel.*` stays owner-only even with `controllers.allow_security_changes` on; only `controllers.allow_all` (owner,
   time-limited, VM-264) opens it to controllers. Workshops have no lanes.
+- **Ordered lanes** (owner 2026-12-06, task VM-863): a lane may be `ordered` — its explicit task list (`task_ids`) is
+  then the order its dev runs take the tasks in, instead of priority and age; depends_on chains are no longer needed to
+  force an order. The order: the list, each task followed by its subtasks (recursively, in filing order: a container's
+  subtasks take its place), then the tasks only the filter matches (priority, then filing order). `tasks/next` for the
+  lane walks it and returns the **first task that is not done, cancelled, verified or in review** (review and test of a
+  task never hold the next dev task) — unless the lane sets `wait_for_merge`: a task in review whose run's branch has
+  not reached the merge branch yet (its run still active, or lost and not merged) then holds the lane whatever the
+  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, or held by its
+  dependencies, devices or placement), `order_policy` decides: `stop` (default) — the lane waits and its `idle_reason`
+  names the task; `skip` — the next task of the order goes, and the lane comes back to the first one as soon as it can
+  be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
+  `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
+  `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
+  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.max_lanes`). UI: the
+  lane details list the tasks in order with the next one marked, drag (or ↑/↓, Alt+↑/↓) to reorder, add and remove,
+  and switch the order, its policy and wait-for-merge; the open-lane dialog takes the tasks in the order ticked.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
   of no open lane), together at most `parallel.max_lanes` dev runs; a lane run's `vibem next` only offers its lane's

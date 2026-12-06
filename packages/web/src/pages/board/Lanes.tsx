@@ -1,6 +1,7 @@
 /**
  * Parallel lanes on the Board (SPEC §17.35, task 476; DESIGN §5 `Lanes`): the owner-set limit (`LaneLimit`), one
- * compact item per open lane with its details on click (VM-481: owned paths, justification, its tasks, Close lane;
+ * compact item per open lane with its details on click (VM-481: owned paths, justification, its tasks in order with
+ * drag to reorder for ordered lanes (VM-863), Close lane;
  * the panel collapses to its header line), the open-lane dialog,
  * the swimlane board (rows = lanes + main stream; ready / in progress / review / done) and the runs grouped by lane
  * with test sessions on their own "all" row.
@@ -16,6 +17,7 @@ import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
+import { LaneOrder } from './LaneOrder.js';
 import { boardKey, priorityTone, taskFlags, type Flag } from './model.js';
 
 /**
@@ -343,6 +345,7 @@ export function LanesPanel({
               lane={selected}
               run={live(selected)}
               pausedKey={pausedTaskKey(selected, tasks)}
+              addable={freeTasks(tasks, lanes)}
               onHide={() => setSelectedKey(null)}
               onClose={() => setClosing(selected)}
             />
@@ -468,12 +471,19 @@ function LaneItem({
   );
 }
 
+/** Open tasks outside every lane (they may join one); merge tasks are the merge runs', never lane work. */
+export function freeTasks(tasks: readonly Task[], lanes: readonly LaneView[]): Task[] {
+  const taken = laneIndex(lanes);
+  return tasks.filter((t) => !taken.has(t.id) && t.type !== 'merge' && !['done', 'cancelled'].includes(t.status));
+}
+
 /** The details of one lane, in place below the strip: owned paths, why, its tasks, Close lane (VM-481). */
 export function LaneDetails({
   project,
   lane,
   run,
   pausedKey,
+  addable = [],
   onHide,
   onClose,
 }: {
@@ -481,6 +491,8 @@ export function LaneDetails({
   lane: LaneView;
   run: Run | undefined;
   pausedKey: string | null;
+  /** Open tasks outside every lane, for adding to this one (VM-863). */
+  addable?: readonly Task[];
   onHide: () => void;
   onClose: () => void;
 }) {
@@ -538,6 +550,7 @@ export function LaneDetails({
         ))}
       </div>
       <p className="text-[12px] break-words text-tx3">{lane.justification}</p>
+      <LaneOrder project={project} lane={lane} addable={addable} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
         <Link
           to={`/projects/${project.slug}/board?view=lanes&lane=${lane.key}`}
@@ -577,14 +590,14 @@ function OpenLaneDialog({
   onClose: () => void;
 }) {
   const client = useQueryClient();
-  const taken = laneIndex(lanes);
-  const free = tasks.filter((t) => !taken.has(t.id) && !['done', 'cancelled'].includes(t.status));
+  const free = freeTasks(tasks, lanes);
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [milestone, setMilestone] = useState('');
   const [labels, setLabels] = useState('');
   const [paths, setPaths] = useState('');
   const [why, setWhy] = useState('');
+  const [ordered, setOrdered] = useState(false);
   const open = useMutation({
     mutationFn: () => {
       const labelList = labels
@@ -601,6 +614,7 @@ function OpenLaneDialog({
             .filter(Boolean),
           justification: why.trim(),
           ...(picked.length ? { tasks: picked } : {}),
+          ...(ordered ? { ordered: true } : {}),
           ...(milestone || labelList.length
             ? { filter: { ...(milestone ? { milestone } : {}), ...(labelList.length ? { labels: labelList } : {}) } }
             : {}),
@@ -657,7 +671,12 @@ function OpenLaneDialog({
                     checked={picked.includes(t.id)}
                     onChange={(e) => setPicked((l) => (e.target.checked ? [...l, t.id] : l.filter((x) => x !== t.id)))}
                   />
-                  <span className="font-mono text-[11px] text-tx3">{t.key}</span>
+                  {ordered ? (
+                    <span className="w-5 shrink-0 text-right font-mono text-[11px] text-ac">
+                      {picked.includes(t.id) ? `${picked.indexOf(t.id) + 1}.` : ''}
+                    </span>
+                  ) : null}
+                  <span className="shrink-0 font-mono text-[11px] text-tx3">{t.key}</span>
                   <span className="min-w-0 truncate text-tx">{t.title}</span>
                   <span className="ml-auto">
                     <Pill tone={priorityTone(t.priority)} mono>{`P${t.priority}`}</Pill>
@@ -666,6 +685,18 @@ function OpenLaneDialog({
               ))}
             </div>
           )}
+          <label className="mt-1 flex items-start gap-2 text-[12px] text-tx2 max-md:min-h-11">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={ordered}
+              onChange={(e) => setOrdered(e.target.checked)}
+            />
+            <span>
+              Strict order: runs take the tasks in the order you tick them (the first unfinished one first) instead of
+              by priority. You can reorder them later in the lane&apos;s details.
+            </span>
+          </label>
           <div className="mt-1 grid grid-cols-2 gap-2 max-md:grid-cols-1">
             <label className="flex flex-col gap-1">
               <span className="text-[12px] text-tx3">or all open tasks of milestone</span>

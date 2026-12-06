@@ -161,16 +161,18 @@ describe('lanes on the board (task 476)', () => {
       idle_reason: 'ignored while paused',
     } as Partial<LaneView>);
     const html = renderToString(
-      <StaticRouter location="/projects/shop/board">
-        <LaneDetails
-          project={project}
-          lane={paused}
-          run={undefined}
-          pausedKey={pausedTaskKey(paused, [merge])}
-          onHide={() => {}}
-          onClose={() => {}}
-        />
-      </StaticRouter>,
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/projects/shop/board">
+          <LaneDetails
+            project={project}
+            lane={paused}
+            run={undefined}
+            pausedKey={pausedTaskKey(paused, [merge])}
+            onHide={() => {}}
+            onClose={() => {}}
+          />
+        </StaticRouter>
+      </QueryClientProvider>,
     );
     expect(html).toContain('aria-label="Lane B details"');
     expect(html).toContain('packages/node/**');
@@ -189,16 +191,18 @@ describe('lanes on the board (task 476)', () => {
       stuck: 'its run was lost (SH-9 in review)',
     } as Partial<LaneView>);
     const details = renderToString(
-      <StaticRouter location="/projects/shop/board">
-        <LaneDetails
-          project={project}
-          lane={stuck}
-          run={undefined}
-          pausedKey={pausedTaskKey(stuck, [merge])}
-          onHide={() => {}}
-          onClose={() => {}}
-        />
-      </StaticRouter>,
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/projects/shop/board">
+          <LaneDetails
+            project={project}
+            lane={stuck}
+            run={undefined}
+            pausedKey={pausedTaskKey(stuck, [merge])}
+            onHide={() => {}}
+            onClose={() => {}}
+          />
+        </StaticRouter>
+      </QueryClientProvider>,
     );
     expect(details).toContain('data-testid="lane-stuck"');
     expect(details).toMatch(/stuck<\/span>: <!-- -->its run was lost \(SH-9 in review\)/);

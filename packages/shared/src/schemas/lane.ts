@@ -7,6 +7,14 @@ export const LANE_STATUSES = ['open', 'closed'] as const;
 export const LaneStatus = named('LaneStatus', z.enum(LANE_STATUSES));
 export type LaneStatus = z.infer<typeof LaneStatus>;
 
+/**
+ * What an ordered lane (VM-863) does when its first unfinished task cannot be taken (blocked, waiting, not ready, or
+ * held by its dependencies): `stop` = the lane waits for it; `skip` = take the next one and come back to it.
+ */
+export const LANE_ORDER_POLICIES = ['stop', 'skip'] as const;
+export const LaneOrderPolicy = named('LaneOrderPolicy', z.enum(LANE_ORDER_POLICIES));
+export type LaneOrderPolicy = z.infer<typeof LaneOrderPolicy>;
+
 /** `A`, `B`, … (`AA` after `Z`). */
 export const LANE_KEY_PATTERN = /^[A-Z]{1,2}$/;
 
@@ -42,8 +50,20 @@ export const Lane = named(
     key: z.string().regex(LANE_KEY_PATTERN),
     name: NonEmptyString,
     status: LaneStatus,
-    /** Explicit task set (task ULIDs). */
+    /** Explicit task set (task ULIDs); in an ordered lane also the order its runs take them in. */
     task_ids: z.array(Ulid),
+    /**
+     * Strict order (VM-863): the lane's dev runs take the first task of `task_ids` that is not finished (a container's
+     * subtasks take its place; filter matches follow the list), instead of the highest priority.
+     */
+    ordered: z.boolean(),
+    /** Ordered lanes: what happens when the first unfinished task cannot be taken. */
+    order_policy: LaneOrderPolicy,
+    /**
+     * Ordered lanes: a task in review holds the next one until its run's branch is merged (default off: review and
+     * test of a task do not hold the next dev task).
+     */
+    wait_for_merge: z.boolean(),
     /** Dynamic task set (in addition to `task_ids`); the milestone stored as its ULID. */
     filter: z.object({ milestone_id: Ulid.optional(), labels: z.array(z.string()).optional() }).nullable(),
     /** Globs (relative to each repo root) the lane's runs own; disjoint from the other open lanes. */
@@ -96,22 +116,46 @@ export const LaneCreate = named(
     owned_paths: z.array(LaneGlob).min(1).max(50),
     model: NonEmptyString.optional(),
     node: NonEmptyString.optional(),
+    /** Strict order: `tasks` in the order the lane's runs take them (VM-863). */
+    ordered: z.boolean().optional(),
+    order_policy: LaneOrderPolicy.optional(),
+    wait_for_merge: z.boolean().optional(),
     /** Required: why this work is independent of the other lanes (no cross-lane deps, disjoint paths). */
     justification: BodyText.refine((s) => s.trim().length >= 10, { message: 'justify the independence in a sentence' }),
   }),
 );
 export type LaneCreate = z.input<typeof LaneCreate>;
 
+/** Where tasks go in a lane's list (VM-863): before or after a task of the list; neither = the end. */
+const LanePosition = z.object({ before: NonEmptyString.optional(), after: NonEmptyString.optional() });
+const onePosition = (p: { before?: string | undefined; after?: string | undefined }) =>
+  p.before === undefined || p.after === undefined;
+
 export const LanePatch = named(
   'LanePatch',
   z
     .object({
       name: TitleText,
+      /** Replaces the explicit task list (in this order). */
       tasks: z.array(NonEmptyString).max(500),
       filter: LaneFilter.nullable(),
       owned_paths: z.array(LaneGlob).min(1).max(50),
       model: NonEmptyString.nullable(),
       node: NonEmptyString.nullable(),
+      ordered: z.boolean(),
+      order_policy: LaneOrderPolicy,
+      wait_for_merge: z.boolean(),
+      /** Inserts tasks (keys or ULIDs) before/after a task of the list, else at the end (VM-863). */
+      add_tasks: LanePosition.extend({ tasks: z.array(NonEmptyString).min(1).max(500) }).refine(onePosition, {
+        message: 'before or after, not both',
+      }),
+      /** Removes tasks from the explicit list. */
+      remove_tasks: z.array(NonEmptyString).min(1).max(500),
+      /** Moves one task of the list before or after another one (VM-863). */
+      move: LanePosition.extend({ task: NonEmptyString }).refine(
+        (m) => onePosition(m) && (m.before !== undefined || m.after !== undefined),
+        { message: 'move needs before or after (one of them)' },
+      ),
     })
     .partial(),
 );
