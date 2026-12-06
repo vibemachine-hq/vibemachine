@@ -87,7 +87,11 @@ export const artifactCommands: Command[] = [
       } catch (err) {
         // A task of another project (the global controller's run has none of its own; task VM-854): with -p the
         // file goes to the tasks as an attachment, as `vibem task attach` does; without, say how.
-        if (!(err instanceof ApiError) || err.status !== 400 || !/not found in the run's project/.test(err.message)) {
+        if (
+          !(err instanceof ApiError) ||
+          err.status !== 400 ||
+          !/(not found in|is not in) the run's project/.test(err.message)
+        ) {
           throw err;
         }
         if (!ctx.str('project')) {

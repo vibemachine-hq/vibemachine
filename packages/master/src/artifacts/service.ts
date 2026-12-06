@@ -38,7 +38,7 @@ export interface ArtifactUpload {
 }
 
 export interface ArtifactServiceOptions {
-  repos: Pick<Repositories, 'artifacts' | 'runs' | 'tasks'>;
+  repos: Pick<Repositories, 'artifacts' | 'runs' | 'tasks'> & Partial<Pick<Repositories, 'projects'>>;
   store: ArtifactStore;
   events?: EventBus;
   now?: () => number;
@@ -69,8 +69,17 @@ export class ArtifactService {
     const taskIds = new Set(run.task_ids);
     for (const ref of input.tasks) {
       const task = this.repos.tasks.resolve(ref);
-      if (!task || task.project_id !== run.project_id)
-        throw HttpError.badRequest(`task ${ref} not found in the run's project`);
+      if (!task) throw HttpError.badRequest(`task ${ref} not found in the run's project`);
+      if (task.project_id !== run.project_id) {
+        // An artifact belongs to its run's project (VM-866: the global controller's run lives in its internal project,
+        // so its links to real projects' tasks end here): say where the task is and how its file gets there.
+        const slug = (id: string) => this.repos.projects?.get(id)?.slug ?? id;
+        throw HttpError.badRequest(
+          `task ${task.key} is not in the run's project (${slug(run.project_id)}) but in ${slug(task.project_id)}: ` +
+            `artifacts belong to their run's project; attach the file to the task instead ` +
+            `(POST /tasks/${task.key}/attachments, vibem task attach ${task.key} <file> -p ${slug(task.project_id)})`,
+        );
+      }
       taskIds.add(task.id);
     }
     const max = this.opts.store.capabilities.maxBytes;
