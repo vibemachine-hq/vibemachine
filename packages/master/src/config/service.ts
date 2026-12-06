@@ -139,6 +139,8 @@ const STRICT_OWNER_PATHS = [
   // What every run type and controller may do (task VM-864/VM-897): no agent widens its own or another role's rights,
   // whatever config-write capability or danger switch it has — one prompt injection must not be enough.
   'permissions',
+  // Public mirror pre-push scan (task VM-869): limits and accepted findings decide what becomes public.
+  'mirrors',
 ] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */

@@ -26,7 +26,7 @@ export interface JobContext {
 
 /**
  * Does the work of one job kind; the returned object becomes `job.result`. Throwing fails the attempt (an object on
- * the error's `result` property becomes the failed job's result).
+ * the error's `result` property becomes the failed job's result; `permanent: true` on it skips the retries).
  */
 export type JobRunner = (ctx: JobContext) => Promise<JsonObject | void>;
 
@@ -52,7 +52,8 @@ const PROGRESS_INTERVAL_MS = 1000;
 const SHUTDOWN_GRACE_MS = 5000;
 const SYSTEM = 'system';
 
-type Outcome = { ok: true; result: JsonObject } | { ok: false; error: string; result?: JsonObject };
+type Outcome =
+  { ok: true; result: JsonObject } | { ok: false; error: string; result?: JsonObject; permanent?: boolean };
 
 type Change = 'started' | 'progress' | 'retry_scheduled' | 'cancel_requested' | 'requeued';
 
@@ -431,6 +432,8 @@ export class JobService {
         outcome = {
           ok: false,
           error: err instanceof Error ? err.message : String(err),
+          // `err.permanent` (e.g. a mirror push blocked by its scan, VM-869): retrying cannot help, fail at once.
+          ...((err as { permanent?: unknown } | null)?.permanent === true ? { permanent: true } : {}),
           ...(partial && typeof partial === 'object' && !Array.isArray(partial)
             ? { result: partial as JsonObject }
             : {}),
@@ -476,7 +479,7 @@ export class JobService {
         progress: { percent: 100, message: this.repo.get(job.id)?.progress.message ?? '' },
       };
       note = `attempt ${attempt} succeeded`;
-    } else if (attempt < job.max_attempts) {
+    } else if (attempt < job.max_attempts && !outcome.permanent) {
       const delay = this.retryDelay(attempt);
       patch = { status: 'queued', error: outcome.error, next_attempt_at: this.iso(this.now() + delay) };
       note = `attempt ${attempt} failed: ${outcome.error}; retry in ${Math.round(delay / 1000)} s`;

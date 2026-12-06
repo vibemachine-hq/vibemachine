@@ -1,7 +1,7 @@
 // Push-only mirror remotes (task 335): the push job between two authenticated smart-HTTP remotes, auto pushes after
 // merges (gated by push_public or straight away) and approved mirror pushes.
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxItem } from '@vibem/shared';
@@ -12,7 +12,42 @@ import { listenOnTestPort } from '../../test/ports.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { HealthItems } from '../inbox/health.js';
-import { MIRROR_PUSH_JOB, mirrorHealthKey, mirrorPushHint, mirrorPushRunner, MirrorTriggers } from './mirrors.js';
+import { InboxService } from '../inbox/service.js';
+import { TaskService } from '../tasks/index.js';
+import type { GitleaksRunner } from './mirror-scan.js';
+import {
+  MIRROR_PUSH_JOB,
+  MIRROR_SCAN_GATE,
+  MIRROR_SCAN_OPTIONS,
+  mirrorHealthKey,
+  mirrorPushHint,
+  mirrorPushRunner,
+  MirrorTriggers,
+} from './mirrors.js';
+
+/** gitleaks stand-in (task VM-869): flags `leak.txt` in any commit of the range. */
+const fakeGitleaks: GitleaksRunner = {
+  version: async () => 'gitleaks v8.30.1',
+  scan: async (dir, range) => {
+    const log = execFileSync('git', ['-C', dir, 'log', '--format=%H', '--name-only', ...range.split(' ')], {
+      encoding: 'utf8',
+    });
+    const out: unknown[] = [];
+    let commit = '';
+    for (const line of log.split('\n')) {
+      if (/^[0-9a-f]{40}$/.test(line)) commit = line;
+      else if (line === 'leak.txt')
+        out.push({
+          RuleID: 'aws-access-token',
+          Secret: 'AKIA-planted-fake-0001',
+          File: line,
+          Commit: commit,
+          StartLine: 1,
+        });
+    }
+    return JSON.stringify(out);
+  },
+};
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -68,6 +103,7 @@ describe('mirror_push job (task 335)', () => {
         vault: { reveal: (n) => secrets[n]! },
         cacheDir: join(tmp, 'cache'),
         events,
+        gitleaks: fakeGitleaks,
       });
       const logs: string[] = [];
       const ctx = (params: Record<string, unknown>) =>
@@ -77,17 +113,20 @@ describe('mirror_push job (task 335)', () => {
           log: (l: string) => logs.push(l),
           signal: new AbortController().signal,
         }) as never;
-      expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' }))).toEqual({
+      expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' }))).toMatchObject({
+        status: 'pushed',
         repo: 'code',
         mirror: 'gh',
         branch: 'main',
         sha: head,
+        scan: { status: 'clean', commits: 1, gitleaks: 'gitleaks v8.30.1', findings: [] },
       });
+      expect(logs.some((l) => /^scan: clean \(1 commit, gitleaks v8\.30\.1, /.test(l))).toBe(true);
       expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(head);
       expect(src.seen.every((c) => c === 'src:src-pw')).toBe(true);
       expect(dst.seen.every((c) => c === 'dst:dst-pw')).toBe(true);
-      expect(mdb.repos.events.list({ type: 'repo.mirrored' })[0]?.summary).toBe(
-        `code main pushed to mirror gh (${head.slice(0, 12)})`,
+      expect(mdb.repos.events.list({ type: 'repo.mirrored' })[0]?.summary).toMatch(
+        new RegExp(`^code main pushed to mirror gh \\(${head.slice(0, 12)}; scan: clean \\(1 commit, `),
       );
       expect(logs.join('\n')).not.toContain('pw');
       // Task VM-59: failures name the step, keep git's message and hint at the cause; no secret in the error.
@@ -167,14 +206,38 @@ describe('MirrorTriggers (task 335)', () => {
     return { queued, asked, triggers, repo, merged };
   }
 
-  it('with push_public in the gates (default): one approval per mirror/branch; approving queues the push', () => {
+  it('with push_public in the gates (default): a scan-only job first, one approval after a clean scan', () => {
     const { queued, asked, triggers, repo, merged } = setup();
     merged();
-    merged(); // still open: no second item
     merged('up_to_date'); // nothing new merged
     merged('merged', 'develop'); // not merge_to
+    expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true }]);
+    expect(asked).toEqual([]);
+    const scanned = (id: string) =>
+      triggers.onEvent({
+        type: 'job.finished',
+        data: {
+          job: {
+            id,
+            kind: MIRROR_PUSH_JOB,
+            status: 'succeeded',
+            params: queued[0],
+            result: {
+              status: 'awaiting_approval',
+              sha: 'a'.repeat(40),
+              scan: { status: 'clean', commits: 3, gitleaks: 'gitleaks v8.30.1', findings: [], duration_ms: 1200 },
+            },
+          },
+        },
+      } as never);
+    scanned('01JOBAAAAAAAAAAAAAAAAAAAAA');
+    scanned('01JOBBBBBBBBBBBBBBBBBBBBBB'); // still open: no second item
     expect(asked.map((a) => a.title)).toEqual(['Push code main to mirror gh']);
-    expect(queued).toEqual([]);
+    expect(asked[0]!.context).toMatch(
+      /^\*\*scan: clean \(3 commits, gitleaks v8\.30\.1, 1\.2 s\)\*\* at `aaaaaaaaaaaa`/,
+    );
+    merged(); // an open approval covers later merges: no new scan job
+    expect(queued).toHaveLength(1);
     const item = mdb.repos.inbox.list({ status: 'open' })[0]!;
     const answered = (by: string, option: string) =>
       triggers.onEvent({
@@ -183,9 +246,9 @@ describe('MirrorTriggers (task 335)', () => {
       });
     answered('owner', 'reject');
     answered('run:01X', 'approve');
-    expect(queued).toEqual([]);
+    expect(queued).toHaveLength(1);
     answered('owner', 'approve');
-    expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gh', branch: 'main' }]);
+    expect(queued[1]).toEqual({ repo_id: repo.id, mirror: 'gh', branch: 'main' });
   });
 
   it('without the gate: auto mirrors are pushed after every merge', () => {
@@ -274,5 +337,231 @@ describe('mirror push failures (task VM-59)', () => {
       },
     } as never);
     expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
+  });
+});
+
+describe('pre-push scan of mirror pushes (task VM-869)', () => {
+  it('blocks a push with a planted secret, a large blob and a denied path; allow-once and approval runs', async () => {
+    const srcRoot = join(tmp, 'src');
+    const dstRoot = join(tmp, 'dst');
+    await mkdir(srcRoot);
+    await mkdir(dstRoot);
+    git('init', '--quiet', '--bare', '-b', 'main', join(srcRoot, 'code.git'));
+    git('init', '--quiet', '--bare', '-b', 'main', join(dstRoot, 'mirror.git'));
+    const work = join(tmp, 'w');
+    git('init', '--quiet', '-b', 'main', work);
+    const commit = async (files: Record<string, string | Buffer>) => {
+      for (const [name, content] of Object.entries(files)) await writeFile(join(work, name), content);
+      git('-C', work, 'add', '-A');
+      git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'c');
+      git('-C', work, 'push', '--quiet', join(srcRoot, 'code.git'), 'main');
+      return git('-C', work, 'rev-parse', 'HEAD');
+    };
+    const first = await commit({ 'README.md': 'hi\n' });
+    git('-C', work, 'push', '--quiet', join(dstRoot, 'mirror.git'), 'main'); // the mirror has the first commit
+    const tip = await commit({
+      'leak.txt': 'planted\n',
+      'core.4242': 'ELF',
+      'big.bin': Buffer.alloc(1024 * 1024 + 1, 7),
+    });
+    mdb.repos.projects.update(projectId, { config_overrides: { mirrors: { max_blob_mb: 1 } } });
+    const servers: HttpGitServer[] = [];
+    try {
+      const auth = { username: 'u', password: 'pw' };
+      await listenOnTestPort(async (port) => void servers.push(await startHttpGit(srcRoot, port, auth)));
+      await listenOnTestPort(async (port) => void servers.push(await startHttpGit(dstRoot, port, auth)), 3112);
+      const [src, dst] = servers as [HttpGitServer, HttpGitServer];
+      const repo = mdb.repos.repos.create({
+        project_id: projectId,
+        name: 'code',
+        remote: `${src.url}/code.git`,
+        credential: 'C',
+        mirrors: [{ name: 'gh', url: `${dst.url}/mirror.git`, credential: 'C' }],
+      });
+      const run = mirrorPushRunner({
+        repos: mdb.repos,
+        git: {},
+        vault: { reveal: () => 'u:pw' },
+        cacheDir: join(tmp, 'cache'),
+        gitleaks: fakeGitleaks,
+      });
+      const logs: string[] = [];
+      const ctx = (params: Record<string, unknown>) =>
+        ({
+          job: { id: 'J1' },
+          params,
+          log: (l: string) => logs.push(l),
+          signal: new AbortController().signal,
+        }) as never;
+      const err = (await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' })).then(
+        () => null,
+        (e: unknown) => e,
+      )) as Error & { permanent?: boolean; result?: { status: string; scan: { findings: { rule: string }[] } } };
+      expect(err?.message).toMatch(/^push of main to mirror gh blocked by the pre-push scan: 3 finding\(s\) in 1 new/);
+      expect(err.permanent).toBe(true);
+      expect(err.result?.status).toBe('blocked');
+      expect(err.result!.scan.findings.map((f) => f.rule).sort()).toEqual([
+        'aws-access-token',
+        'denied-path',
+        'max-blob-size',
+      ]);
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(first); // nothing pushed
+      expect(logs.filter((l) => l.startsWith('finding: '))).toHaveLength(3);
+      expect(logs.join('\n')).not.toContain('planted-fake');
+      expect(logs.join('\n')).toContain(`scan ${tip.slice(0, 12)} --not ${first.slice(0, 12)}`);
+
+      // A clean scan under push_public stops before the push; the owner's one-off allowance pushes.
+      const fps = (err.result!.scan.findings as unknown as { fingerprint: string }[]).map((f) => f.fingerprint);
+      expect(
+        await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main', allow: fps, await_approval: true })),
+      ).toMatchObject({ status: 'awaiting_approval', scan: { status: 'clean', allowed: 3 } });
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(first);
+      expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main', allow: fps }))).toMatchObject({
+        status: 'pushed',
+        sha: tip,
+      });
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(tip);
+      // The mirror has everything now: the next scan has nothing to look at.
+      expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' }))).toMatchObject({
+        scan: { status: 'clean', commits: 0 },
+      });
+    } finally {
+      for (const s of servers) await s.close();
+    }
+  });
+
+  function blockedSetup() {
+    const tasks = new TaskService({ db: mdb });
+    const inbox = new InboxService({ db: mdb, tasks });
+    const queued: Record<string, unknown>[] = [];
+    const allowedFps: string[][] = [];
+    const triggers = new MirrorTriggers({
+      repos: mdb.repos,
+      jobs: {
+        enqueue: (input) => {
+          queued.push(input.params as Record<string, unknown>);
+          return { job: { id: 'J' } as never, created: true };
+        },
+      },
+      ask: () => undefined,
+      block: ({ project_id, title, context }) =>
+        inbox.raiseInternalApproval({
+          projectId: project_id,
+          title,
+          context,
+          actor: 'system',
+          gate: MIRROR_SCAN_GATE,
+          options: MIRROR_SCAN_OPTIONS,
+        }),
+      fileTask: (pid, input) =>
+        tasks.create(pid, { ...input, type: 'bug' } as never, { kind: 'controller', actor: 'system' }).key,
+      allowFindings: (_pid, fps) => void allowedFps.push(fps),
+      events,
+      health: new HealthItems({ repos: mdb.repos, events }),
+    });
+    const repo = mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'code',
+      remote: 'https://h/o/code.git',
+      mirrors: [{ name: 'gh', url: 'https://github.com/o/code.git', auto: true }],
+    });
+    const findings = [
+      {
+        kind: 'secret',
+        rule: 'aws-access-token',
+        commit: 'c'.repeat(40),
+        file: 'leak.txt',
+        line: 1,
+        match: 'AKIA…(20 chars)',
+        fingerprint: `${'c'.repeat(40)}:leak.txt:aws-access-token:1`,
+      },
+      {
+        kind: 'path',
+        rule: 'denied-path',
+        commit: 'c'.repeat(40),
+        file: 'core.4242',
+        line: null,
+        match: 'core.[0-9]*',
+        fingerprint: `${'c'.repeat(40)}:core.4242:denied-path`,
+      },
+    ];
+    const job = mdb.repos.jobs.create({
+      kind: MIRROR_PUSH_JOB,
+      scope: 'project',
+      project_id: projectId,
+      runs_on: 'master',
+      params: { repo_id: repo.id, mirror: 'gh', branch: 'main' },
+      created_by: 'system',
+    });
+    const failed = mdb.repos.jobs.update(job.id, {
+      status: 'failed',
+      error: 'blocked',
+      result: {
+        status: 'blocked',
+        sha: 'c'.repeat(40),
+        scan: { status: 'findings', commits: 2, gitleaks: 'gitleaks v8.30.1', duration_ms: 900, findings, allowed: 0 },
+      } as never,
+    })!;
+    triggers.onEvent({ type: 'job.finished', data: { job: failed } } as never);
+    triggers.onEvent({ type: 'job.finished', data: { job: failed } } as never); // one open item
+    const items = mdb.repos.inbox.list({ status: 'open', type: 'approval' });
+    const answer = (option: string, by = 'owner') => {
+      const item = mdb.repos.inbox.get(items[0]!.id)!;
+      const answered = inbox.answer(item, { option }, {
+        kind: by === 'owner' ? 'owner' : 'controller',
+        actor: by,
+      } as never);
+      triggers.onEvent({ type: 'inbox.answered', data: answered } as never);
+    };
+    return { items, answer, queued, allowedFps, repo, job: failed, tasks };
+  }
+
+  it('a blocked push opens one owner-only item with commit, file, rule and redacted match (no health item)', () => {
+    const { items, answer, job } = blockedSetup();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ title: 'Mirror push blocked: code main to gh', gate: MIRROR_SCAN_GATE });
+    expect(items[0]!.options.map((o) => o.key)).toEqual(['fix', 'allow_once', 'false_positive', 'dismiss']);
+    expect(items[0]!.context).toContain(`(job ${job.id})`);
+    expect(items[0]!.context).toContain(
+      '- **aws-access-token** in `leak.txt` line 1, commit `cccccccccccc`: AKIA…(20 chars)',
+    );
+    expect(items[0]!.context).toContain('- **denied-path** in `core.4242`, commit `cccccccccccc`: core.[0-9]*');
+    expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
+    // Controllers cannot answer it, even with approvals opened to them.
+    mdb.repos.config.put({ controllers: { allow_approvals: { on: true, until: null } } } as never);
+    expect(() => answer('allow_once', 'controller:p')).toThrow(/only the owner/);
+  });
+
+  it('allow once pushes with exactly these findings accepted and is audited', () => {
+    const { answer, queued, repo, job } = blockedSetup();
+    answer('allow_once');
+    expect(queued).toEqual([
+      {
+        repo_id: repo.id,
+        mirror: 'gh',
+        branch: 'main',
+        allow: [`${'c'.repeat(40)}:leak.txt:aws-access-token:1`, `${'c'.repeat(40)}:core.4242:denied-path`],
+      },
+    ]);
+    const audit = mdb.repos.events.list({ type: 'repo.mirror_scan_allowed' })[0]!;
+    expect(audit).toMatchObject({ actor: 'owner', project_id: projectId });
+    expect(audit.data).toMatchObject({ job_id: job.id, repo: 'code', mirror: 'gh' });
+  });
+
+  it('mark false positive allowlists the findings (paths for any commit) and scans again before asking', () => {
+    const { answer, queued, allowedFps, repo } = blockedSetup();
+    answer('false_positive');
+    expect(allowedFps).toEqual([[`${'c'.repeat(40)}:leak.txt:aws-access-token:1`, '*:core.4242:denied-path']]);
+    expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true }]);
+  });
+
+  it('fix and retry files a prefilled task; dismiss does nothing', () => {
+    const { answer, queued, tasks: _t } = blockedSetup();
+    answer('fix');
+    const task = mdb.repos.tasks.list(projectId, {}).find((t) => t.title.startsWith('Remove what blocks'))!;
+    expect(task.title).toBe('Remove what blocks the mirror push of code main to gh');
+    expect(task.description).toContain('aws-access-token in leak.txt:1 @ cccccccccccc: AKIA…(20 chars)');
+    expect(task.description).toContain('core.4242');
+    expect(queued).toEqual([]);
   });
 });

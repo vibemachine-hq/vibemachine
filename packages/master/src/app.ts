@@ -233,8 +233,11 @@ import {
   SSH_KEY_ENV,
   sshRemote,
   MIRROR_GATE,
+  MIRROR_SCAN_GATE,
+  MIRROR_SCAN_OPTIONS,
   MIRROR_PUSH_JOB,
   mirrorPushRunner,
+  mirrorScanConfig,
   MirrorTriggers,
   parseCredential,
   reconcileBranchProtection,
@@ -985,6 +988,8 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  // Tasks filed by the mirror scan's "Fix and retry" (task VM-869); set once the task service exists below.
+  let mirrorTaskService: TaskService | undefined;
   // SSH remotes (task 323): project deploy keys in the vault, host keys pinned on first connect.
   const deployKeys = secretVault ? new DeployKeys(secretVault) : undefined;
   const knownHosts = db
@@ -1091,6 +1096,37 @@ export async function buildApp({
               app.log.warn({ err }, 'mirror push approval could not be created');
             }
           }),
+        // Pushes blocked by the pre-push scan (task VM-869): an owner-only item with the actions.
+        block: ({ project_id, title, context }) =>
+          queueMicrotask(() => {
+            try {
+              inboxService?.raiseInternalApproval({
+                projectId: project_id,
+                title,
+                context,
+                actor: 'system',
+                gate: MIRROR_SCAN_GATE,
+                options: MIRROR_SCAN_OPTIONS,
+                urgency: 'urgent',
+              });
+            } catch (err) {
+              app.log.warn({ err }, 'mirror scan item could not be created');
+            }
+          }),
+        fileTask: (projectId, input) =>
+          mirrorTaskService?.create(
+            projectId,
+            { ...input, type: 'bug', priority: 1, labels: ['mirror-scan'] } as never,
+            { kind: 'controller', actor: 'system' },
+          ).key ?? '',
+        allowFindings: (projectId, fingerprints) => {
+          const project = db.repos.projects.get(projectId);
+          if (!project || !configService) return;
+          const current = mirrorScanConfig(db.repos, projectId).scan_allow;
+          const next = [...new Set([...current, ...fingerprints])];
+          configService.patchProject(project, { mirrors: { scan_allow: next } }, 'owner');
+        },
+        events: bus,
         health: new HealthItems({ repos: db.repos, events: bus, now }),
         log: (msg) => app.log.warn(msg),
       });
@@ -2714,6 +2750,7 @@ export async function buildApp({
             }).config.review.complete_parent_on;
           },
         });
+        mirrorTaskService = taskService;
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
         // Pause points (task VM-95): checked on task/milestone events, pause the project and ask to resume.
         if (projectService) {

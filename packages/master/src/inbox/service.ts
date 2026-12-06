@@ -33,6 +33,7 @@ import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { MIRROR_SCAN_GATE } from '../git/mirrors.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
 import {
   DESIGN_APPROVE,
@@ -77,7 +78,9 @@ export const OWNER_CHECK_EVIDENCE_MIN = 40;
 export const CONFIRM_GATE = 'confirm';
 
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
-const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE]);
+const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE, MIRROR_SCAN_GATE]);
+/** Gates only the owner answers, whatever danger switch is on: confirmations and blocked mirror pushes (VM-869). */
+const OWNER_ONLY_GATES = new Set([CONFIRM_GATE, MIRROR_SCAN_GATE]);
 
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';
@@ -382,22 +385,48 @@ export class InboxService {
     input: { projectId: string | null; title: string; context: string; actor: string },
     extra?: (item: InboxItem) => void,
   ): InboxItem {
+    return this.raiseInternalApproval(
+      {
+        ...input,
+        gate: CONFIRM_GATE,
+        options: [
+          { key: 'approve', label: 'Approve' },
+          { key: 'reject', label: 'Reject' },
+        ],
+      },
+      extra,
+    );
+  }
+
+  /**
+   * An approval of a gate only the master raises (`INTERNAL_GATES`: confirmations, blocked mirror pushes of task
+   * VM-869): skips the configured-gates check; `extra` runs in the same transaction.
+   */
+  raiseInternalApproval(
+    input: {
+      projectId: string | null;
+      title: string;
+      context: string;
+      actor: string;
+      gate: string;
+      options: InboxItem['options'];
+      urgency?: InboxItem['urgency'];
+    },
+    extra?: (item: InboxItem) => void,
+  ): InboxItem {
     return this.atomic(() => {
       const item = this.repos.inbox.create({
         project_id: input.projectId,
         type: 'approval',
         title: input.title.slice(0, 200),
         context: input.context.slice(0, TEXT_MAX),
-        options: [
-          { key: 'approve', label: 'Approve' },
-          { key: 'reject', label: 'Reject' },
-        ],
+        options: input.options,
         default_option: null,
-        urgency: 'normal',
+        urgency: input.urgency ?? 'normal',
         blocking: false,
         task_ids: [],
         run_id: null,
-        gate: CONFIRM_GATE,
+        gate: input.gate,
         auto_resolve_after: null,
         auto_resolve_at: null,
         created_by: input.actor,
@@ -489,7 +518,7 @@ export class InboxService {
     if (
       item.type === 'approval' &&
       who.kind !== 'owner' &&
-      (item.gate === CONFIRM_GATE ||
+      (OWNER_ONLY_GATES.has(item.gate ?? '') ||
         !(
           who.kind === 'controller' &&
           (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||

@@ -62,6 +62,8 @@ FROM ${NODE_IMAGE} AS docker-cli
 ARG TARGETARCH
 ARG DOCKER_VERSION=29.10.1
 ARG BUILDX_VERSION=v0.39.1
+# gitleaks (MIT) for the pre-push scan of public mirror pushes, a master job (task VM-869).
+ARG GITLEAKS_VERSION=8.30.1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
@@ -69,9 +71,11 @@ RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "$arch" in \
       arm64) d_arch=aarch64; d_sha=a38c8a9ef6d17bce07499bfd3a3688542274769dc3b4f75c06ea2705fe65053e; \
-             b_sha=05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8 ;; \
+             b_sha=05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8; \
+             g_arch=arm64; g_sha=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;; \
       amd64) d_arch=x86_64; d_sha=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962; \
-             b_sha=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4 ;; \
+             b_sha=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4; \
+             g_arch=x64; g_sha=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;; \
       *) echo "no pinned docker CLI for $arch" >&2; exit 1 ;; \
     esac; \
     mkdir -p /out; cd /tmp; \
@@ -81,8 +85,12 @@ RUN set -eu; \
     curl -fsSLo /out/docker-buildx \
       "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-${arch}"; \
     echo "${b_sha}  /out/docker-buildx" | sha256sum -c -; \
-    chmod 755 /out/docker /out/docker-buildx; \
-    /out/docker --version; /out/docker-buildx version
+    curl -fsSLo gitleaks.tgz \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${g_arch}.tar.gz"; \
+    echo "${g_sha}  gitleaks.tgz" | sha256sum -c -; \
+    tar -xzf gitleaks.tgz gitleaks; mv gitleaks /out/gitleaks; \
+    chmod 755 /out/docker /out/docker-buildx /out/gitleaks; \
+    /out/docker --version; /out/docker-buildx version; /out/gitleaks version
 
 FROM ${NODE_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="vibemachine" \
@@ -111,6 +119,7 @@ COPY --from=build --chown=node:node /out/probe /app/probe
 COPY --from=source --chown=node:node /node-source.tar.gz /app/node-source.tar.gz
 COPY --from=docker-cli /out/docker /usr/local/bin/docker
 COPY --from=docker-cli /out/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx
+COPY --from=docker-cli /out/gitleaks /usr/local/bin/gitleaks
 COPY --chmod=755 images/vibemachine/entrypoint.sh /usr/local/bin/vibem-entrypoint
 COPY --chmod=755 images/vibemachine/healthcheck.sh /usr/local/bin/vibem-healthcheck
 RUN ln -s /app/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /app/cli/dist/bundle/vibem.mjs \

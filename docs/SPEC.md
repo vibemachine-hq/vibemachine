@@ -3849,6 +3849,29 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   fails for good raises a `health` item at once (key `mirror:<repo id>:<mirror>`, with the error and the retry
   command); the mirror's next successful push (`repo.mirrored`) resolves it. Setting up a public GitHub mirror:
   `docs/PUBLISHING.md`.
+  **Pre-push scan** (task VM-869): before every mirror push (auto after a merge, `vibem repo push-mirror`, approved
+  items) the job scans the commits the mirror lacks — the branch tip `--not` every mirror head (`git ls-remote`) the
+  cache has; the whole history on the first push — with gitleaks (`gitleaks git --log-opts=<range>`, the repo's
+  `.gitleaks.toml` at the tip if present, else its default rules), a blob-size limit (`mirrors.max_blob_mb`, default
+  50: blobs of the range over it) and denied path patterns (`mirrors.denied_paths`: files the range's commits add or
+  change; a pattern without `/` matches the file name). Each finding has a fingerprint `<commit>:<file>:<rule>[:<line>]`
+  (gitleaks' own for secrets); fingerprints in `mirrors.scan_allow` (owner-only, `*` as commit = any commit), the
+  repo's `.gitleaksignore` at the tip or the job's one-off `allow` list are dropped. Matches are redacted (first 4
+  characters of long secrets + length) everywhere. Without a gitleaks binary on the master (`$VIBEM_GITLEAKS` or
+  PATH; the image ships a pinned one) the scan fails closed with a `gitleaks-unavailable` finding. Findings fail the
+  job at once (no retry; result `{status: blocked, scan}`) and open one owner-only approval item per repo/mirror/branch,
+  "Mirror push blocked: <repo> <branch> to <mirror>" (gate `mirror_scan`, raised by the master only, never answerable
+  by a controller even with `allow_approvals`), listing commit, file, rule and redacted match, with the options
+  **Fix and retry** (files a prefilled bug task; the next push scans again), **Allow this once** (pushes with exactly
+  these fingerprints allowed, audited as `repo.mirror_scan_allowed`), **Mark false positive** (adds the fingerprints —
+  denied paths as `*:<file>:denied-path` — to the project's `mirrors.scan_allow`, then pushes again through the gate)
+  and **Leave blocked**. Under `push_public` an auto push is first a scan-only job (`await_approval`): a clean scan
+  returns `{status: awaiting_approval, scan}` and only then opens the approval, whose card starts with `scan: clean
+  (N commits, gitleaks vX, t s)`; approving runs a push job, which scans again (new commits included). Without the
+  gate a clean scan pushes straight away. Results (`scan {status, commits, range, gitleaks, duration_ms, findings,
+  allowed, at}`) stay on the job (`vibem job logs` has one line per finding and the summary) and the Repos page shows
+  the last scan and last push per mirror from the project's `mirror_push` jobs. Merge commits' own changes are not
+  path-checked (their blobs are size- and gitleaks-checked).
 - **Settings → Git**: list of providers/credentials (builtin, generic remotes, Gitea, …), capability badges per provider,
   "test connection", deploy-key display/copy, known_hosts fingerprints.
 

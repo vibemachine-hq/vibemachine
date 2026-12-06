@@ -850,6 +850,18 @@ function build() {
       poll_minutes: z.number().int().min(0).max(1440),
     }),
     /**
+     * Pre-push scan of public mirror pushes (task VM-869): every `mirror_push` first scans the commits the mirror lacks
+     * with gitleaks, this blob-size limit and the denied path patterns; findings block the push. Owner-only.
+     */
+    mirrors: obj({
+      /** Largest blob (MiB) a pushed commit may add. */
+      max_blob_mb: z.number().int().min(1).max(10_240),
+      /** Glob patterns of paths a pushed commit may not add (no `/` = matched against the file name). */
+      denied_paths: z.array(z.string().min(1).max(200)).max(100),
+      /** Findings accepted as false positives: `<commit|*>:<file>:<rule>[:<line>]` (gitleaks fingerprints). */
+      scan_allow: z.array(z.string().min(1).max(1200)).max(2000),
+    }),
+    /**
      * Config as code (SPEC §17.25, task VM-24): two-way sync of the project's config, automations, environments
      * (and milestones with `milestones`) with `.vibemachine/project.yaml` in the workspace repo. Never synced itself.
      */
@@ -1372,6 +1384,11 @@ export const DEFAULT_CONFIG: Config = {
     danger_changelog_path: '~/CHANGELOG.md',
   },
   git: { poll_minutes: 5 },
+  mirrors: {
+    max_blob_mb: 50,
+    denied_paths: ['core', 'core.[0-9]*', '*.pem', '*.p12', '*.pfx', 'id_rsa', 'id_ecdsa', 'id_ed25519', '.env'],
+    scan_allow: [],
+  },
   config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   runs: { background_hold_minutes: 10 },

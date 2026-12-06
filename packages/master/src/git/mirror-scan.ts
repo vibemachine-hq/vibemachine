@@ -1,0 +1,371 @@
+/**
+ * Pre-push scan of public mirror pushes (task VM-869, SPEC §17.33). Before a `mirror_push` sends a branch to a mirror,
+ * the commits the mirror does not have yet — `<tip> --not <mirror heads we have>`, the whole history on the first
+ * push — are checked:
+ *
+ * - gitleaks (`gitleaks git --log-opts=<range>`) with the repo's `.gitleaks.toml` at the tip, else its default rules;
+ * - a blob-size limit (`mirrors.max_blob_mb`): blobs the range adds that are larger;
+ * - denied path patterns (`mirrors.denied_paths`): files the range's commits add or change.
+ *
+ * Every finding has a fingerprint `<commit>:<file>:<rule>[:<line>]` (gitleaks' own for secrets); fingerprints in
+ * `mirrors.scan_allow`, the repo's `.gitleaksignore` or the job's one-off allowance are dropped, and an allow entry
+ * whose commit is `*` matches that file and rule in any commit. Secrets never leave this module unredacted.
+ * Without a gitleaks binary the scan fails closed with a `gitleaks-unavailable` finding.
+ */
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { GitExec } from './mirrors.js';
+
+export const RULE_BLOB_SIZE = 'max-blob-size';
+export const RULE_DENIED_PATH = 'denied-path';
+export const RULE_GITLEAKS_UNAVAILABLE = 'gitleaks-unavailable';
+
+export interface ScanFinding {
+  kind: 'secret' | 'size' | 'path' | 'scanner';
+  rule: string;
+  commit: string;
+  file: string;
+  line: number | null;
+  /** Redacted match (secrets), size (blobs) or the pattern (paths); never the secret. */
+  match: string;
+  fingerprint: string;
+}
+
+export interface MirrorScan {
+  status: 'clean' | 'findings';
+  /** Commits the mirror lacks (scanned). */
+  commits: number;
+  /** `<tip>` or `<tip> --not <head>…` as given to git. */
+  range: string;
+  /** `gitleaks vX.Y.Z`, or `unavailable`. */
+  gitleaks: string;
+  duration_ms: number;
+  findings: ScanFinding[];
+  /** Findings dropped by the allowlists or the one-off allowance. */
+  allowed: number;
+  at: string;
+}
+
+/** Runs gitleaks; null when there is no binary. */
+export interface GitleaksRunner {
+  version(): Promise<string | null>;
+  /** `gitleaks git` over `repoDir` for `logOpts`; resolves with the JSON report (stdout). */
+  scan(repoDir: string, logOpts: string, configPath: string | null): Promise<string>;
+}
+
+/** The host's gitleaks: `$VIBEM_GITLEAKS` or `gitleaks` on PATH. */
+export function hostGitleaks(bin = process.env.VIBEM_GITLEAKS || 'gitleaks'): GitleaksRunner {
+  const env = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: process.env.HOME ?? '/tmp',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+  };
+  const run = (args: string[]) =>
+    new Promise<string>((resolve, reject) => {
+      execFile(bin, args, { env, timeout: 30 * 60_000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+        // stderr never carries findings (no --verbose); cut it anyway.
+        if (err)
+          reject(
+            Object.assign(
+              new Error(
+                String(stderr || err.message)
+                  .trim()
+                  .slice(0, 1000),
+              ),
+              { cause: err },
+            ),
+          );
+        else resolve(stdout);
+      });
+    });
+  return {
+    async version() {
+      try {
+        const v = (await run(['version'])).trim();
+        return v ? `gitleaks ${v.startsWith('v') ? v : `v${v}`}` : null;
+      } catch {
+        return null;
+      }
+    },
+    scan: (repoDir, logOpts, configPath) =>
+      run([
+        'git',
+        repoDir,
+        `--log-opts=${logOpts}`,
+        '--report-format',
+        'json',
+        '--report-path',
+        '-',
+        '--no-banner',
+        '--log-level',
+        'error',
+        '--exit-code',
+        '0',
+        ...(configPath ? ['--config', configPath] : []),
+      ]),
+  };
+}
+
+/** A secret shown in an inbox item or log: its first 4 characters (long ones only) and its length. */
+export function redactSecret(secret: string): string {
+  const s = secret.trim();
+  if (!s) return '(empty)';
+  return s.length >= 16 ? `${s.slice(0, 4)}…(${s.length} chars)` : `…(${s.length} chars)`;
+}
+
+/** A glob as a RegExp: `*` within a path segment, `**` across them, `?` one character, `[…]` a class. */
+export function globToRegExp(glob: string): RegExp {
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        i++;
+        if (glob[i + 1] === '/') {
+          i++;
+          out += '(?:.*/)?';
+        } else out += '.*';
+      } else out += '[^/]*';
+    } else if (c === '?') out += '[^/]';
+    else if (c === '[') {
+      const end = glob.indexOf(']', i + 1);
+      if (end > i + 1) {
+        let cls = glob.slice(i + 1, end).replace(/\\/g, '\\\\');
+        if (cls.startsWith('!')) cls = `^${cls.slice(1)}`;
+        out += `[${cls}]`;
+        i = end;
+      } else out += '\\[';
+    } else out += c.replace(/[.+^${}()|\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}$`);
+}
+
+/** The first pattern a path matches (no `/` in the pattern = the file name anywhere), else null. */
+export function deniedPattern(path: string, patterns: readonly string[]): string | null {
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  for (const p of patterns) {
+    const anchored = p.replace(/^\//, '');
+    const re = globToRegExp(anchored);
+    if (anchored.includes('/') ? re.test(path) : re.test(base)) return p;
+  }
+  return null;
+}
+
+/** Whether an allow entry covers a fingerprint (exact, or `*` as the commit). */
+export function allowed(fingerprint: string, allow: ReadonlySet<string>): boolean {
+  if (allow.has(fingerprint)) return true;
+  const i = fingerprint.indexOf(':');
+  return i > 0 && allow.has(`*${fingerprint.slice(i)}`);
+}
+
+export interface ScanOptions {
+  exec: GitExec;
+  gitleaks: GitleaksRunner;
+  /** The (bare) repo holding the tip and the mirror's heads. */
+  repoDir: string;
+  tip: string;
+  /** Commits the mirror already has (its heads that exist here). */
+  exclude: readonly string[];
+  maxBlobBytes: number;
+  deniedPaths: readonly string[];
+  /** `mirrors.scan_allow` plus a one-off allowance. */
+  allow: readonly string[];
+  now?: () => Date;
+  log?: (line: string) => void;
+}
+
+const HEX = /^[0-9a-f]{40,64}$/;
+
+/** Scans the commits `tip --not exclude` (see the module comment). */
+export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
+  const started = Date.now();
+  const now = opts.now ?? (() => new Date());
+  const { exec, repoDir, tip } = opts;
+  if (!HEX.test(tip)) throw new Error(`invalid tip ${tip}`);
+  const exclude = opts.exclude.filter((x) => HEX.test(x));
+  const revs = [tip, ...(exclude.length ? ['--not', ...exclude] : [])];
+  const range = revs.join(' ');
+  const commits = Number((await exec(['-C', repoDir, 'rev-list', '--count', ...revs])).trim()) || 0;
+  const findings: ScanFinding[] = [];
+  let gitleaks = 'not run (nothing new)';
+
+  if (commits > 0) {
+    // Denied paths: files added or changed by the new commits (renames count as added).
+    if (opts.deniedPaths.length) {
+      const out = await exec([
+        '-C',
+        repoDir,
+        'log',
+        '--no-renames',
+        '--diff-filter=AMT',
+        '--name-only',
+        '--format=%x01%H',
+        ...revs,
+      ]);
+      const seen = new Set<string>();
+      let commit = '';
+      for (const line of out.split('\n')) {
+        if (line.startsWith('\x01')) commit = line.slice(1).trim();
+        else if (line && !seen.has(line)) {
+          const pattern = deniedPattern(line, opts.deniedPaths);
+          if (!pattern) continue;
+          // git log lists the newest commit first: the finding names the latest commit touching the file.
+          seen.add(line);
+          findings.push({
+            kind: 'path',
+            rule: RULE_DENIED_PATH,
+            commit,
+            file: line,
+            line: null,
+            match: pattern,
+            fingerprint: `${commit}:${line}:${RULE_DENIED_PATH}`,
+          });
+        }
+      }
+    }
+
+    // Blob sizes: blobs of the range at or over the limit, found by git's own object filter.
+    const omitted = await exec([
+      '-C',
+      repoDir,
+      'rev-list',
+      '--objects',
+      `--filter=blob:limit=${opts.maxBlobBytes + 1}`,
+      '--filter-print-omitted',
+      ...revs,
+    ]);
+    const big = omitted
+      .split('\n')
+      .filter((l) => l.startsWith('~'))
+      .map((l) => l.slice(1).trim())
+      .filter((oid) => HEX.test(oid));
+    for (const oid of big.slice(0, 50)) {
+      const size = Number((await exec(['-C', repoDir, 'cat-file', '-s', oid])).trim());
+      const raw = await exec([
+        '-C',
+        repoDir,
+        'log',
+        '--no-renames',
+        '--raw',
+        '--no-abbrev',
+        '--format=%x01%H',
+        `--find-object=${oid}`,
+        ...revs,
+      ]);
+      let commit = '';
+      let file = '';
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('\x01')) commit = line.slice(1).trim();
+        else if (line.startsWith(':') && line.includes(oid)) {
+          file = line.slice(line.indexOf('\t') + 1);
+          break;
+        }
+      }
+      findings.push({
+        kind: 'size',
+        rule: RULE_BLOB_SIZE,
+        commit,
+        file: file || oid,
+        line: null,
+        match: `${(size / 1024 / 1024).toFixed(1)} MiB (limit ${Math.round(opts.maxBlobBytes / 1024 / 1024)} MiB)`,
+        fingerprint: `${commit}:${file || oid}:${RULE_BLOB_SIZE}`,
+      });
+    }
+
+    // Secrets: gitleaks over the same range, with the repo's config at the tip when it has one.
+    const version = await opts.gitleaks.version();
+    if (!version) {
+      gitleaks = 'unavailable';
+      findings.push({
+        kind: 'scanner',
+        rule: RULE_GITLEAKS_UNAVAILABLE,
+        commit: tip,
+        file: '',
+        line: null,
+        match: 'gitleaks is not installed on the master (or VIBEM_GITLEAKS points nowhere)',
+        fingerprint: `${tip}::${RULE_GITLEAKS_UNAVAILABLE}`,
+      });
+    } else {
+      gitleaks = version;
+      const tmp = await mkdtemp(join(tmpdir(), 'vibem-scan-'));
+      try {
+        const config = await exec(['-C', repoDir, 'show', `${tip}:.gitleaks.toml`]).catch(() => null);
+        let configPath: string | null = null;
+        if (config !== null) {
+          configPath = join(tmp, 'gitleaks.toml');
+          await writeFile(configPath, config, { mode: 0o600 });
+          opts.log?.('gitleaks: using the repo’s .gitleaks.toml');
+        }
+        const report = await opts.gitleaks.scan(repoDir, range, configPath);
+        for (const f of parseReport(report)) findings.push(f);
+      } finally {
+        await rm(tmp, { recursive: true, force: true });
+      }
+    }
+  }
+
+  const ignore = await exec(['-C', repoDir, 'show', `${tip}:.gitleaksignore`]).catch(() => '');
+  const allow = new Set(
+    [...opts.allow, ...ignore.split('\n')].map((l) => l.trim()).filter((l) => l && !l.startsWith('#')),
+  );
+  const kept = findings.filter((f) => !allowed(f.fingerprint, allow));
+  return {
+    status: kept.length ? 'findings' : 'clean',
+    commits,
+    range,
+    gitleaks,
+    duration_ms: Date.now() - started,
+    findings: kept,
+    allowed: findings.length - kept.length,
+    at: now().toISOString(),
+  };
+}
+
+/** gitleaks' JSON report → findings with redacted matches. */
+export function parseReport(report: string): ScanFinding[] {
+  const text = report.trim();
+  if (!text) return [];
+  let rows: unknown;
+  try {
+    rows = JSON.parse(text);
+  } catch {
+    throw new Error('gitleaks wrote no readable JSON report');
+  }
+  if (!Array.isArray(rows)) throw new Error('gitleaks wrote no readable JSON report');
+  return rows.map((r: Record<string, unknown>) => {
+    const commit = String(r.Commit ?? '');
+    const file = String(r.File ?? '');
+    const rule = String(r.RuleID ?? 'secret');
+    const line = typeof r.StartLine === 'number' ? r.StartLine : null;
+    return {
+      kind: 'secret' as const,
+      rule,
+      commit,
+      file,
+      line,
+      match: redactSecret(String(r.Secret ?? r.Match ?? '')),
+      fingerprint:
+        typeof r.Fingerprint === 'string' && r.Fingerprint ? r.Fingerprint : `${commit}:${file}:${rule}:${line ?? 0}`,
+    };
+  });
+}
+
+/** One log/inbox line per finding. */
+export function findingLine(f: ScanFinding): string {
+  const where = f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : '(repo)';
+  return `${f.rule} in ${where} @ ${f.commit.slice(0, 12)}: ${f.match}`;
+}
+
+/** `scan: clean (N commits, gitleaks vX)` / `scan: 3 findings (…)`. */
+export function scanSummary(
+  s: Pick<MirrorScan, 'status' | 'commits' | 'gitleaks' | 'findings' | 'duration_ms'>,
+): string {
+  const n = `${s.commits} commit${s.commits === 1 ? '' : 's'}, ${s.gitleaks}, ${(s.duration_ms / 1000).toFixed(1)} s`;
+  return s.status === 'clean'
+    ? `scan: clean (${n})`
+    : `scan: ${s.findings.length} finding${s.findings.length === 1 ? '' : 's'} (${n})`;
+}

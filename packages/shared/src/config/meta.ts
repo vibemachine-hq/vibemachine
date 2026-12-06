@@ -1886,6 +1886,37 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
+    'mirrors.max_blob_mb': {
+      label: 'Mirror push blob limit',
+      description:
+        'Largest file (MiB) a commit pushed to a public mirror may add. Every mirror push first scans the commits the ' +
+        'mirror does not have yet (gitleaks, this limit, the denied paths); a finding blocks the push and opens an ' +
+        'inbox item.',
+      control: num(1, 10240),
+      unit: 'MiB',
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'mirrors.denied_paths': {
+      label: 'Paths never pushed to mirrors',
+      description:
+        'Glob patterns of files a commit pushed to a public mirror may not add, e.g. core.[0-9]* (core dumps), *.pem, ' +
+        '.env. A pattern without / matches the file name anywhere; * stays within one directory, ** crosses them.',
+      control: chips(),
+      example: '*.key',
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'mirrors.scan_allow': {
+      label: 'Accepted mirror scan findings',
+      description:
+        'Findings of the mirror push scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
+        'adds them): <commit>:<file>:<rule>[:<line>], the commit may be * for any commit. A .gitleaksignore in the ' +
+        'repo works too.',
+      control: chips(),
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
     'config_sync.enabled': {
       label: 'Config as code',
       description:

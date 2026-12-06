@@ -55,6 +55,24 @@ With `auto`, every merge VibeMachine makes into `merge_to` queues a push:
 Each push fetches the branch from the primary remote into `<data>/mirror-cache/` on the master and pushes it to the
 mirror without force. The `repo.mirrored` event in Activity records the pushed commit.
 
+Before pushing, every mirror push scans the commits the mirror does not have yet (task VM-869): gitleaks (with the
+repo's `.gitleaks.toml` if it has one), a blob-size limit (`mirrors.max_blob_mb`, default 50 MiB) and denied paths
+(`mirrors.denied_paths`, by default core dumps, `*.pem`, `*.p12`, `*.pfx`, SSH private key names and `.env`). The
+first push to an empty mirror scans the whole history (about 9 s for 2,250 commits on a small host); later pushes
+scan only what is new.
+
+- Anything found blocks the push and opens "Mirror push blocked: <repo> <branch> to <mirror>" in the inbox, listing
+  each finding (commit, file, rule, redacted match). Only you can answer it: **Fix and retry** files a task for a dev
+  run, **Allow this once** pushes with exactly these findings accepted (recorded in Activity), **Mark false
+  positive** adds them to the project's `mirrors.scan_allow` and pushes again, **Leave blocked** does nothing. Known
+  fake test values can also go into a `.gitleaksignore` in the repo (one gitleaks fingerprint per line).
+- With `push_public` in the gates, the approval is asked only after a clean scan, and the item starts with
+  `scan: clean (N commits, gitleaks vX)`. With the scan in place you can remove `push_public` from the gates and let
+  clean merges reach the mirror on their own.
+- The Repos page shows each mirror's last scan (linked to the job log) and last push. The master image ships
+  gitleaks; a master without it blocks every push with a `gitleaks-unavailable` finding until it is installed (or
+  `VIBEM_GITLEAKS` points at it).
+
 ## 5. When a push fails
 
 The `mirror_push` job error says which step failed (fetch from the primary remote, or push to the mirror) and keeps
