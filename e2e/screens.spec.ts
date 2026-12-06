@@ -3086,6 +3086,137 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
   await check(page, w, info, 'vm869-repos-mirror-scan');
 });
 
+test('repos mirrors managed on the page: add, edit, auto, push now, remove; project settings gates as checkboxes (VM-870)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const p = info.project.name;
+  const mirror = `pub-${p}`;
+  const secret = `MIRROR_PICK_${p.toUpperCase()}`;
+  type R = {
+    name: string;
+    version: number;
+    merge_to: string;
+    mirrors: { name: string; url: string; credential: string | null; auto: boolean }[];
+  };
+  const repo = `mirrored-${p}`;
+  const workspace = async () =>
+    (await api<{ items: R[] }>(page, '/projects/shop/repos?limit=100')).items.find((r) => r.name === repo)!;
+  // The seeded shop has no repos: one of its own with a generic remote (the push job queues; it never reaches it).
+  const created = await page.request.post(`${base()}/api/v1/projects/shop/repos`, {
+    data: { name: repo, remote: `https://git.example.test/team/${repo}.git` },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  expect(
+    (await page.request.post(`${base()}/api/v1/secrets`, { data: { name: secret, value: 'ghp_e2e_0123456789' } })).ok(),
+  ).toBe(true);
+  const gatesOf = async () => (await api<{ data: { gates?: string[] } }>(page, '/projects/shop/config')).data.gates;
+  try {
+    await page.goto(`${base()}/projects/shop/repos`);
+    await settle(page);
+    const card = page.getByRole('region', { name: `Mirrors of ${repo}` });
+    // Add with a pasted credential: stored in the vault for the mirror (VM-68).
+    await card.getByRole('button', { name: `Add a mirror to ${repo}` }).click();
+    let dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Mirror name').fill(mirror);
+    await dialog
+      .getByLabel('Mirror URL')
+      .fill(`https://github.example.com/acme/${mirror}-with-a-rather-long-repository-name.git`);
+    await dialog.getByLabel('Credential value').fill('ghp_e2e_pasted_0123456789');
+    await check(page, w, info, `vm870-mirror-add`);
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const row = card.locator(`[data-mirror="${mirror}"]`);
+    await expect(row).toContainText(/MIRROR_SHOP_/);
+    await expect(row).toContainText('manual pushes only');
+    await expect(row).toContainText('never pushed');
+    // The push_public gate is on by default: the note links to the gates setting.
+    await expect(card.getByTestId('mirror-gate-note')).toContainText('auto pushes still ask for your approval');
+    // Auto on, in place.
+    await row.getByRole('switch', { name: `Auto push to ${mirror}` }).click();
+    await expect(row.getByRole('switch', { name: `Auto push to ${mirror}` })).toHaveAttribute('aria-checked', 'true');
+    await expect.poll(async () => (await workspace()).mirrors.find((m) => m.name === mirror)?.auto).toBe(true);
+    // Edit: pick an existing vault secret instead.
+    await row.getByRole('button', { name: `Edit mirror ${mirror}` }).click();
+    dialog = page.getByRole('dialog');
+    await dialog.getByRole('radio', { name: 'Use existing secret' }).click();
+    await dialog.getByLabel('Search vault secrets for Credential').fill(secret);
+    await dialog.getByRole('option', { name: new RegExp(secret) }).click();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toContainText(secret);
+    const saved = (await workspace()).mirrors.find((m) => m.name === mirror)!;
+    expect(saved).toMatchObject({ credential: secret, auto: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      await check(page, w, info, `vm870-repos-mirrors-${theme}`);
+    }
+    // Push now with a branch choice: a mirror_push job for that branch.
+    await row.getByRole('button', { name: `Push now to ${mirror}` }).click();
+    dialog = page.getByRole('dialog');
+    const ws = await workspace();
+    await expect(dialog.getByLabel('Branch to push')).toHaveValue(ws.merge_to);
+    await dialog.getByLabel('Branch to push').fill(ws.merge_to);
+    await check(page, w, info, `vm870-mirror-push`);
+    await dialog.getByRole('button', { name: 'Push now' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toContainText(`Push of ${ws.merge_to} to ${mirror} queued.`);
+    const jobs = await api<{ items: { kind: string; params: Record<string, unknown> }[] }>(
+      page,
+      '/jobs?filter[kind][eq]=mirror_push&limit=50',
+    );
+    expect(jobs.items.some((j) => j.params.mirror === mirror && j.params.branch === ws.merge_to)).toBe(true);
+    // Remove: the other mirrors (none here) are untouched, the secret is kept.
+    await row.getByRole('button', { name: `Remove mirror ${mirror}` }).click();
+    dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Remove' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(card.locator(`[data-mirror="${mirror}"]`)).toHaveCount(0);
+    expect((await workspace()).mirrors.some((m) => m.name === mirror)).toBe(false);
+
+    // Project settings: gates as checkboxes with descriptions and the value's source.
+    await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
+    await page.goto(`${base()}/projects/shop/settings?setting=gates`);
+    await settle(page);
+    const gates = page.locator('[data-setting="gates"]');
+    await expect(gates.getByRole('checkbox')).toHaveCount(5);
+    await expect(gates).toContainText('Push to public remotes');
+    await expect(gates).toContainText('auto pushes to repo mirrors');
+    await expect(gates.getByText('default', { exact: true }).first()).toBeVisible();
+    await check(page, w, info, 'vm870-settings-gates-light');
+    await page
+      .locator('[data-setting="gates"]')
+      .screenshot({ path: join(SHOTS, info.project.name, 'vm870-gates-row-light.png') });
+    const pushPublic = gates.getByRole('checkbox', { name: /Push to public remotes/ });
+    await expect(pushPublic).toBeChecked();
+    await pushPublic.uncheck();
+    await gates.getByLabel('Add a custom value to Gated actions').fill('send_email');
+    await gates.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByTestId('save-bar').getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByTestId('save-bar')).toHaveCount(0);
+    expect(await gatesOf()).toEqual(['deploy', 'publish', 'delete_data', 'hardware_write', 'send_email']);
+    await expect(gates.getByText('project', { exact: true }).first()).toBeVisible();
+    await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+    await page.reload();
+    await settle(page);
+    await check(page, w, info, 'vm870-settings-gates-dark');
+    await page
+      .locator('[data-setting="gates"]')
+      .screenshot({ path: join(SHOTS, info.project.name, 'vm870-gates-row-dark.png') });
+    // Without push_public the Repos page shows no approval note.
+    await page.goto(`${base()}/projects/shop/repos`);
+    await settle(page);
+    await expect(page.getByTestId('mirror-gate-note')).toHaveCount(0);
+  } finally {
+    await page.evaluate(() => localStorage.removeItem('vm-theme')).catch(() => undefined);
+    await page.request.delete(`${base()}/api/v1/projects/shop/repos/${repo}?delete_secret=true`);
+    await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { gates: null } });
+    await page.request.delete(`${base()}/api/v1/secrets/${secret}`);
+  }
+});
+
 test('inbox: a mirror push blocked by the pre-push scan lists the findings and its four actions (VM-869)', async ({
   page,
 }, info) => {

@@ -3848,7 +3848,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   write access, non-fast-forward, branch protection/ruleset, GitHub push protection, repo not found). A push that
   fails for good raises a `health` item at once (key `mirror:<repo id>:<mirror>`, with the error and the retry
   command); the mirror's next successful push (`repo.mirrored`) resolves it. Setting up a public GitHub mirror:
-  `docs/PUBLISHING.md`.
+  `docs/PUBLISHING.md`. Managing mirrors (task VM-870): the Repos page's Mirrors section per repo (owner: add / edit /
+  remove, the `auto` switch, credential picked from the vault or pasted, "Push now" with a branch; last scan, last push
+  and the last push result per mirror; a note with a link to the gates setting when `push_public` is gated; read-only
+  for everybody else) and `vibem repo mirror ls|add|set|rm` change one mirror and send the others back as they are.
+  Project settings show `gates` as a checkbox per shipped gate with its description (custom gates stay addable).
   **Pre-push scan** (task VM-869): before every mirror push (auto after a merge, `vibem repo push-mirror`, approved
   items) the job scans the commits the mirror lacks — the branch tip `--not` every mirror head (`git ls-remote`) the
   cache has; the whole history on the first push — with gitleaks (`gitleaks git --log-opts=<range>`, the repo's
