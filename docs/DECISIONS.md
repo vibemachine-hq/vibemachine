@@ -3329,3 +3329,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `it-service.vibemachine` (the run's Docker proxy reserves `vibem.*` labels). Ollama is left out (dropped from the
   plan, owner 2026-12-06); docker-in-docker and kind need privileged containers and therefore a test machine; Harbor
   and Plane are multi-container and stay unwired until a node fits them (VM-860) / the tracker milestone.
+
+- **2026-12-06 — The SSH deploy key is master-only: nodes use a node token of the git proxy, SSH merges run on the
+  master (task VM-963, VM-954 phase 4).** After VM-960–VM-962 only the node's own git still needed the key (node
+  clones, post-run push, push on demand, salvage, terminal pushes, `git.merge`). Instead of a node-side SSH path the
+  node now reaches SSH repos through the same proxy as runs, with its **own** token (`VIBEM_GIT_NODE_PROXY_TOKEN`,
+  node-only): a separate grant because the run's read token is revoked at run end while post-run git and salvage come
+  later, and because the node pushes the session branch for every run type, so the agent's `git.push_own` permission
+  must not apply to it — VM-806's push rules (own branch only, no force/delete, size and secret checks) still do. It
+  lives 6 h, is re-issued on every `secrets.request` and revoked on `run.salvaged`. The node reaches the proxy as a host
+  run does (`vibem-master` + `http.curloptResolve` over TLS) and passes the token as an `extraHeader` through
+  `GIT_CONFIG_*` env, so it is in no argv, file or container; ssh is no longer an allowed transport on nodes at all.
+  Merges of SSH remotes run on the master like the built-in provider's (a throwaway bare repo per merge, removed
+  afterwards, no repo cache — VM-805 holds); `git.merge` lost its `ssh` field (an older master's is stripped by the
+  schema). Older nodes that still expect the key get none: their SSH repos fail visibly until they update, which is
+  acceptable because SSH sessions already required the VM-961 node. Generic remotes with vault credentials keep the
+  node path for now; the same move fits them later (`VIBEM_GIT_REMOTE_CREDS`).
