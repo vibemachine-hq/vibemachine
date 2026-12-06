@@ -333,6 +333,9 @@ describe('integration ops and MCP for agents (VM-821)', () => {
       await toggle(false);
       const off = await api('POST', '/integrations/hub/mcp', rpc, runOf(shopId).token);
       expect(off.statusCode).toBe(404);
+      // No GET stream and no session DELETE: 405, the answer Streamable HTTP clients fall back on.
+      expect((await api('GET', '/integrations/hub/mcp', undefined, runOf(shopId).token)).statusCode).toBe(405);
+      expect((await api('DELETE', '/integrations/hub/mcp', undefined, runOf(shopId).token)).statusCode).toBe(405);
     });
   });
 });

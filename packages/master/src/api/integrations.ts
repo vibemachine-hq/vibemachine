@@ -97,6 +97,15 @@ export function registerIntegrationRoutes(
     reply.status(answer.status);
     return answer.body;
   });
+  // Streamable HTTP clients open a GET stream and end sessions with DELETE: the proxy offers neither (JSON answers to
+  // POSTs only), and 405 is the answer the MCP spec lets them fall back on.
+  for (const method of ['GET', 'DELETE'] as const) {
+    api.route({
+      method,
+      url: '/integrations/:ref/mcp',
+      handler: (_request, reply) => reply.code(405).header('allow', 'POST').send(),
+    });
+  }
   registerRoute(api, routes.getProjectIntegrations, deps, ({ target }) => {
     if (target.kind !== 'project') throw HttpError.notFound('project not found');
     return integrations.roles(target.id);
