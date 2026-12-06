@@ -50,7 +50,10 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   const runs = await (await page.request.get(`${base()}/api/v1/runs?project=shop&status=running`)).json();
   const runId = (runs as { items: { id: string }[] }).items[0]!.id;
   const bot = await post<{ secret: string }>(page, '/tokens', { scope: `run:${runId}`, name: `vm933 ${tag}` });
-  const task = await post<{ key: string }>(page, '/projects/shop/tasks', { title: `Bulk replay store ${tag}` });
+  const task = await post<{ key: string }>(page, '/projects/shop/tasks', {
+    title: `Bulk replay store ${tag}`,
+    allow_duplicate: true,
+  });
   const texts = ['Kept raw payloads for replay', 'Used idempotency keys', 'Hashed signatures in logs'];
   for (const t of texts) await post(page, `/tasks/${task.key}/assumptions`, { text: `${t} (${tag})` }, bot.secret);
   const all = (await (

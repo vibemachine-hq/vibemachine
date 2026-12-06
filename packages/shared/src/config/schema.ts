@@ -301,6 +301,18 @@ function build() {
        */
       complete_parent_on: z.enum(['done', 'review']),
     }),
+    /**
+     * Duplicate tasks (task VM-1021): a create through the API is compared with the project's open tasks — a normalised
+     * exact title, or a lexical similarity (title trigrams, description words; no LLM) from `threshold` on (null = exact
+     * titles only). Runs are refused (`duplicate_task`), the owner and controllers warned (`possible_duplicate`,
+     * `allow_duplicate` proceeds); a run repeating a create of the same title within `window_minutes` gets its first
+     * task back (0 = off).
+     */
+    duplicates: obj({
+      enabled: z.boolean(),
+      threshold: z.number().min(0.5).max(1).nullable(),
+      window_minutes: z.number().int().min(0).max(1440),
+    }),
     stall: obj({ limit: z.number().int().positive(), cooldown_minutes: z.number().int().nonnegative() }),
     limits: obj({
       on_limit: z.enum(ON_LIMIT_POLICIES),
@@ -1207,6 +1219,7 @@ export const DEFAULT_CONFIG: Config = {
   require_test_verification: true,
   retrospective: { every_tasks: null },
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
+  duplicates: { enabled: true, threshold: 0.85, window_minutes: 10 },
   stall: { limit: 3, cooldown_minutes: 60 },
   limits: {
     on_limit: 'wait',

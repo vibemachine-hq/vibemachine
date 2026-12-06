@@ -13387,7 +13387,7 @@ test('research side mode: runs list mode, the side slot under the project header
 }, info) => {
   const w = watch(page);
   const created = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
-    data: { title: 'Compare message queues for the order events', type: 'research' },
+    data: { title: 'Compare message queues for the order events', type: 'research', allow_duplicate: true },
   });
   expect(created.ok()).toBe(true);
   const task = (await created.json()) as { id: string; key: string };
@@ -13429,7 +13429,9 @@ test('research tasks filed for an asking task: Filed for / Research links in the
 }, info) => {
   const w = watch(page);
   const post = async (data: object) => {
-    const res = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, { data });
+    const res = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
+      data: { ...data, allow_duplicate: true },
+    });
     expect(res.ok()).toBe(true);
     return (await res.json()) as { id: string; key: string };
   };

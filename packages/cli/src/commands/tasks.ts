@@ -547,6 +547,10 @@ export const taskCommands: Command[] = [
       project: projectOpt,
       ...taskFieldOptions,
       backlog: { type: 'boolean', description: 'create in backlog instead of ready' },
+      'allow-duplicate': {
+        type: 'boolean',
+        description: 'create it although open tasks look like it (owner/controllers; runs are always refused)',
+      },
       attach: taskAttachOpt,
     },
     async run(ctx) {
@@ -555,6 +559,7 @@ export const taskCommands: Command[] = [
         title: ctx.arg('title') as string,
         ...(await taskFields(ctx, () => Promise.resolve(project))),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
+        ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),
       };
       // Files are read before the task exists: a missing file creates nothing (task VM-149).
       const files = ctx.strs('attach');

@@ -198,6 +198,11 @@ export const TaskCreate = named(
     model_override: ModelOverride.optional(),
     owner_review: z.boolean().optional(),
     max_attempts: z.int().min(1).optional(),
+    /**
+     * Create it even though open tasks look like it (task VM-1021: owner and controllers, after a
+     * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
+     */
+    allow_duplicate: z.boolean().optional(),
   }),
 );
 export type TaskCreate = z.input<typeof TaskCreate>;

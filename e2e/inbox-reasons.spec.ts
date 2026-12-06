@@ -69,9 +69,11 @@ test('inbox: negative answers ask for a reason in a dialog; it lands in the thre
   const project = await post<{ id: string; slug: string }>(page, '/projects', { name: `Reasons shop ${tag}` });
   const mobile = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
     title: 'Mobile checkout layout',
+    allow_duplicate: true,
   });
   const webhooks = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
     title: 'Stripe webhooks',
+    allow_duplicate: true,
   });
   const item = (extra: object) => post<Item>(page, '/inbox', { project_id: project.id, ...extra });
   const check = await item({

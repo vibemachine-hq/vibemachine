@@ -688,8 +688,30 @@ export async function loadBoard(projectId: string, client: BoardClient = default
   return out;
 }
 
-export function createTask(projectId: string, form: TaskForm, client: BoardClient = defaultApi): Promise<Task> {
-  return client.ops.createTask({ params: { id: projectId }, body: createBody(form) }) as Promise<Task>;
+/** `allowDuplicate`: create it after a `possible_duplicate` warning (task VM-1021). */
+export function createTask(
+  projectId: string,
+  form: TaskForm,
+  client: BoardClient = defaultApi,
+  allowDuplicate = false,
+): Promise<Task> {
+  const body = { ...createBody(form), ...(allowDuplicate ? { allow_duplicate: true } : {}) };
+  return client.ops.createTask({ params: { id: projectId }, body }) as Promise<Task>;
+}
+
+/** An open task a new one looks like (`possible_duplicate` details, task VM-1021). */
+export interface DuplicateCandidate {
+  key: string;
+  title: string;
+  status: string;
+  score: number;
+}
+
+/** The candidates of a `possible_duplicate` answer, else null. */
+export function duplicateCandidates(err: unknown): DuplicateCandidate[] | null {
+  const e = err as { code?: unknown; details?: { candidates?: unknown } } | null;
+  if (!e || e.code !== 'possible_duplicate' || !Array.isArray(e.details?.candidates)) return null;
+  return e.details.candidates as DuplicateCandidate[];
 }
 
 /** Saves the changed fields with If-Match on the version the form was opened at (409 `version_conflict` if stale). */

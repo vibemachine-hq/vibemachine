@@ -66,7 +66,10 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
 
   const tag = info.project.name;
   const project = await post<{ id: string; slug: string }>(page, '/projects', { name: `One-click shop ${tag}` });
-  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, { title: 'Checkout webhooks' });
+  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
+    title: 'Checkout webhooks',
+    allow_duplicate: true,
+  });
   const item = (extra: object) => post<Item>(page, '/inbox', { project_id: project.id, ...extra });
   const options = [
     { key: 'a', label: 'Vault secret per environment' },

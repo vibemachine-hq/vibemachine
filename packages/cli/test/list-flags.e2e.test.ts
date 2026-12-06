@@ -32,7 +32,8 @@ async function project(name: string): Promise<Project> {
 async function tasks(p: Project, statuses: string[]): Promise<Map<string, string>> {
   const keys = new Map<string, string>();
   for (const status of statuses) {
-    const res = await vibem(['task', 'add', `Task ${status}`, '-p', p.slug, '--json']);
+    // Repeated statuses repeat the title: confirmed past the duplicate check (VM-1021).
+    const res = await vibem(['task', 'add', `Task ${status}`, '-p', p.slug, '--json', '--allow-duplicate']);
     expect(res.code, res.err.join('\n')).toBe(0);
     const t = parse<{ id: string; key: string }>(res.out);
     m.db.repos.tasks.update(t.id, { status } as never);

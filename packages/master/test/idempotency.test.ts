@@ -74,7 +74,7 @@ describe('Idempotency-Key', () => {
   it('keys are per principal: another token with the same key runs its own request', async () => {
     const second = tokens.create({ scope: 'owner' }).secret;
     await post('/projects/sync-music/tasks', { title: 'x' }, 'shared');
-    const r = await post('/projects/sync-music/tasks', { title: 'x' }, 'shared', second);
+    const r = await post('/projects/sync-music/tasks', { title: 'x', allow_duplicate: true }, 'shared', second);
     expect(r.headers['idempotent-replayed']).toBeUndefined();
     expect(taskCount()).toBe(2);
   });
@@ -98,7 +98,7 @@ describe('Idempotency-Key', () => {
   it('entries expire after 24 h and expired rows are purged', async () => {
     await post('/projects/sync-music/tasks', { title: 'day1' }, 'k-4');
     clock += 24 * 60 * 60 * 1000 + 1;
-    const next = await post('/projects/sync-music/tasks', { title: 'day1' }, 'k-4');
+    const next = await post('/projects/sync-music/tasks', { title: 'day1', allow_duplicate: true }, 'k-4');
     expect(next.headers['idempotent-replayed']).toBeUndefined();
     expect(taskCount()).toBe(2);
     await post('/projects/sync-music/tasks', { title: 'x' }, 'k-5');
@@ -155,7 +155,7 @@ describe('Idempotency-Key', () => {
 
     const auto = createClient({ baseUrl: 'http://master', token: owner, fetch, idempotencyKeys: 'auto' });
     await auto.ops.createTask({ params: { id: 'sync-music' }, body: { title: 'a' } });
-    await auto.ops.createTask({ params: { id: 'sync-music' }, body: { title: 'a' } });
+    await auto.ops.createTask({ params: { id: 'sync-music' }, body: { title: 'a', allow_duplicate: true } });
     expect(seen[2]).toMatch(/^[0-9a-f-]{36}$/);
     expect(seen[3]).not.toBe(seen[2]);
     expect(taskCount()).toBe(3);

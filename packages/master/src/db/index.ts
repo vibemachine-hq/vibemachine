@@ -154,6 +154,8 @@ export interface MasterDatabase extends DatabaseHandle {
   repos: Repositories;
   /** Runs `fn` in one SQLite transaction (better-sqlite3 is synchronous, so `fn` must be too). */
   transaction: <T>(fn: () => T) => T;
+  /** The clock the repositories stamp rows with (ms; a fake one in tests), for code comparing stored times. */
+  clock?: () => number;
 }
 
 export interface CreateMasterDatabaseOptions extends OpenDatabaseOptions {
@@ -176,5 +178,6 @@ export function createMasterDatabase(opts: CreateMasterDatabaseOptions): MasterD
     ...handle,
     repos: createRepositories(ctx),
     transaction: (fn) => handle.sqlite.transaction(fn)(),
+    clock,
   };
 }

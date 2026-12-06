@@ -48,7 +48,10 @@ test('inbox: stale items are marked and cleared with one click (VM-934)', async 
     data: { inbox: { stale: 'mark' } },
   });
   expect(cfg.ok()).toBe(true);
-  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, { title: `Checkout ${tag}` });
+  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
+    title: `Checkout ${tag}`,
+    allow_duplicate: true,
+  });
   const q = await post<Item>(page, '/inbox', {
     project_id: project.id,
     type: 'question',

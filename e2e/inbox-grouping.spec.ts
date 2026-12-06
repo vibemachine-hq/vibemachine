@@ -61,10 +61,15 @@ test('inbox: grouped by project and task, filters in the URL, deep links open th
   });
   const webhooks = await post<{ key: string }>(page, `/projects/${shop.slug}/tasks`, {
     title: 'Checkout: Stripe webhooks',
+    allow_duplicate: true,
   });
-  const release = await post<{ key: string }>(page, `/projects/${shop.slug}/tasks`, { title: 'Release 2.4 to prod' });
+  const release = await post<{ key: string }>(page, `/projects/${shop.slug}/tasks`, {
+    title: 'Release 2.4 to prod',
+    allow_duplicate: true,
+  });
   const csv = await post<{ key: string }>(page, `/projects/${long.slug}/tasks`, {
     title: 'Імпорт виписок ПриватБанку (CSV) та автоматичне зіставлення платежів з рахунками постачальників',
+    allow_duplicate: true,
   });
   const ask = (project: string, title: string, extra: object = {}) =>
     post<Item>(page, '/inbox', { project_id: project, type: 'question', title, ...extra });
@@ -92,7 +97,10 @@ test('inbox: grouped by project and task, filters in the URL, deep links open th
   const runs = await (await page.request.get(`${base()}/api/v1/runs?project=shop&status=running`)).json();
   const runId = (runs as { items: { id: string }[] }).items[0]!.id;
   const bot = await post<{ secret: string }>(page, '/tokens', { scope: `run:${runId}`, name: `vm929 ${tag}` });
-  const bundled = await post<{ key: string }>(page, '/projects/shop/tasks', { title: `Webhook replay store ${tag}` });
+  const bundled = await post<{ key: string }>(page, '/projects/shop/tasks', {
+    title: `Webhook replay store ${tag}`,
+    allow_duplicate: true,
+  });
   const decisions: Item[] = [];
   for (const t of ['Kept the raw payload for replay', 'Used idempotency keys', 'Logged signatures only as hashes']) {
     const res = await page.request.post(`${base()}/api/v1/tasks/${bundled.key}/assumptions`, {

@@ -630,6 +630,34 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
       nullLabel: 'off',
     },
+    'duplicates.enabled': {
+      label: 'Catch duplicate tasks',
+      description:
+        'On = every task created through the API, CLI or MCP is compared with the open tasks of its project (same ' +
+        'title, or similar title and description; plain text comparison, no AI). A run gets "duplicate of <key>" ' +
+        'and no new task; you and controllers get the candidates and confirm with --allow-duplicate.',
+      control: sw,
+      related: ['duplicates.threshold', 'duplicates.window_minutes'],
+    },
+    'duplicates.threshold': {
+      label: 'Similarity that counts as a duplicate',
+      description:
+        'How alike a new task must be to an open one (0.5–1; 1 = practically the same text). Lower catches more ' +
+        'rephrased duplicates and warns more often. Empty = only exactly the same title (ignoring case and ' +
+        'punctuation).',
+      control: { kind: 'slider', min: 0.5, max: 1, step: 0.05 },
+      nullLabel: 'exact title only',
+      related: ['duplicates.enabled'],
+    },
+    'duplicates.window_minutes': {
+      label: 'Repeated creates from one run return the first task within',
+      description:
+        'A run creating a task with the same title again within this time (e.g. a retried command) gets the task it ' +
+        'already created instead of an error. 0 = off.',
+      control: minutes,
+      unit: 'min',
+      related: ['duplicates.enabled'],
+    },
     'review.complete_parent_on': {
       label: 'Complete a parent task when its subtasks are',
       description:

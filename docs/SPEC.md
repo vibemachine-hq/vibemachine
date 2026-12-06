@@ -637,6 +637,13 @@ asking task's (`for_task_id`), else, for a task a run files, the milestone of th
 `in_progress` task, else its first task); same project only. An explicit `milestone_id: null` keeps none. `vibem task
 add` prints a hint when the task ends up without one, and a project controller's run context names the open tasks
 without a milestone (count + newest keys).
+**Duplicates (VM-1021):** the platform, not the agent, catches duplicate tasks. Every create through the API (single,
+bulk, so CLI and MCP too) is compared with the project's open tasks: a normalised exact title, or a lexical similarity
+(title trigrams, description words; no LLM) from `duplicates.threshold`. A run is refused with 409 `duplicate_task`
+naming the existing key; a run repeating the same title within `duplicates.window_minutes` gets its first task back.
+The owner and controllers get 409 `possible_duplicate` with the candidates and confirm with `allow_duplicate`
+(`--allow-duplicate`, the task form's "Create anyway"). Bulk create ops are checked against each other too. Internal
+creates (merge tasks, retrospectives, automations, webhooks) skip the check. `duplicates.enabled: false` turns it off.
 **Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
 inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `cancelled`.
@@ -1370,6 +1377,7 @@ modes:
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
 alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true }   # null = count trigger off (task 532); review_gate §6.2 (VM-305)
 require_test_verification: true
+duplicates: { enabled: true, threshold: 0.85, window_minutes: 10 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
 runs: { background_hold_minutes: 10,     # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
