@@ -1,4 +1,4 @@
-// Tests of the VM-801 transcript scan: `node --test docs/research/vm-801/`.
+// Tests of the VM-801 transcript scan: `node --test docs/research/vm-801/controller-scan.test.mjs`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { classify, parseRun, providerLines, redact, scanRun, markdown, vibemPath, program } from './controller-scan.mjs';

@@ -16,7 +16,7 @@ prompt says, and for a deliberate choice of the primary controller interface (MC
 ### 2.1 How the scan was done
 
 - **Script:** [`docs/research/vm-801/controller-scan.mjs`](../research/vm-801/controller-scan.mjs). It has no
-  dependencies and comes with `node:test` tests (`node --test docs/research/vm-801/`).
+  dependencies and comes with `node:test` tests (`node --test docs/research/vm-801/controller-scan.test.mjs`; Node 22 takes no directory argument).
 - **What it reads:** raw provider transcripts (`vibem run log <id> --raw --json`: Claude stream-json, Codex
   `exec --json`).
 - **What it reports per run:**
@@ -289,6 +289,30 @@ Each phase ships on its own. Tasks are filed as backlog (M5, labels `cli`/`contr
    done/failed by exit code, and a master-run join step that keeps the token out of the agent's shell.
 10. **Project controller read access to nodes (P4), VM-815 (owner review):** read-only `nodes` reads (`node ls/show/logs`, `image ls`) for
     project controllers, if the owner agrees (§7).
+
+## 6a. Acceptance status (2026-12-06 08:10Z, research run `01M9561BCW2TWZVD62SAS2Z6KW`)
+
+Attempt 1 was rejected because two of the minimum fixes are product code that a research run may not write. They
+belong to other tasks, so on the reviewer's advice VM-801 now depends on them and is not run again until they land.
+`vibem next` answers "VM-801 waits for VM-809 (ready), VM-814 (ready)".
+
+| Acceptance item | Delivered by | State on 2026-12-06 08:10Z |
+| --- | --- | --- |
+| Repeatable scan with tool-call stats, non-vibem commands, CLI errors | `docs/research/vm-801/controller-scan.mjs` (7/7 tests); `vibem run scan` as a command is VM-811 | done (script) |
+| Gap report with run id and command per workaround | §3 of this proposal, plus §2.2a/§3.4 from the all-project scan | done |
+| Did-you-mean, aliases, group help | VM-807, VM-854 | review |
+| Field selection on show commands | VM-808 | review |
+| Wait option for node join, job and provision step | VM-809 | ready (VM-801 depends on it) |
+| Larger gaps filed | VM-807..VM-815, VM-854, VM-867 | filed |
+| Permissions table, owner-only calls refused | §2.4 and `docs/research/vm-801/permissions-probe.test.ts` (9/9) | done |
+| Primary-interface decision in memory | memory `01M94VZGDTPK26JHMSCXHJ95B4` (option C, CLI primary) | done |
+| Controller prompt and skills match the decision | VM-814 | ready (VM-801 depends on it) |
+
+How the reviewer verifies VM-801 once VM-809 and VM-814 are done:
+`vibem node --help`, `vibem job --help` and `vibem provision --help` list a wait command. The controller harness
+(`packages/master/src/runs/global-controller.ts`, the project controller prompt) presents the CLI as the primary
+interface and says "no sleep loops: `wait`, no JSON parsing: `--field`". Re-running the scan tests and the
+permissions probe needs no change to this research.
 
 ## 7. Open questions (owner)
 
