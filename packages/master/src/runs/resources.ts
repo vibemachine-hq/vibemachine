@@ -201,7 +201,13 @@ export function resourceShortfall(
       // `reserved 5120 / used 427`: what the runs requested and what they use now, beside what placement counted.
       const reserved = requestedBy(active).memory_mb;
       const used = liveUsed(active, live);
-      const detail = `reserved ${Math.round(reserved)} / used ${used.measured ? Math.round(used.mb) : '?'} MB`;
+      // Nothing measured yet and nothing idle: the counted memory is the requests, said as before.
+      if (!used.measured && Math.round(held[k]) === Math.round(reserved)) {
+        return `memory: ${fmt(k, held[k])} requested by ${runs} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
+      }
+      const detail = used.measured
+        ? `reserved ${Math.round(reserved)} / used ${Math.round(used.mb)} MB`
+        : `reserved ${Math.round(reserved)} MB`;
       return `memory: ${fmt(k, held[k])} held by ${runs} (${detail}) + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
     }
     return `${LABEL[k]}: ${fmt(k, held[k])} requested by ${runs} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;

@@ -180,8 +180,10 @@ describe('live memory in placement (VM-973, VM-947)', () => {
     expect(resourceRefusal(master, wanted, devs, false, view({ A: 2800, B: 1200 }, []))).toMatch(
       /memory: 4336 MB held by 2 active runs \(reserved 3072 \/ used 4000 MB\)/,
     );
-    // Unmeasured runs count their request; `used ?` when none was measured.
-    expect(resourceRefusal(master, wanted, ctl, false, view({}, []))).toMatch(/reserved 5120 \/ used \? MB/);
+    // Nothing measured: the requests are what counts, said as before VM-973.
+    expect(resourceRefusal(master, wanted, ctl, false, view({}, []))).toMatch(
+      /memory: 5120 MB requested by 2 active runs \+ 3072 MB > 6200 MB/,
+    );
   });
 
   it('tight live memory refuses even when the reservations fit; no live free RAM = no such check', () => {
