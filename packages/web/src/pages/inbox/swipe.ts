@@ -1,0 +1,84 @@
+/**
+ * Phone gestures on inbox cards (task VM-935, design VM-928 artboards 11 and 12, `SwipeRow`): what a swipe right or
+ * left does to a card, when a swipe arms, and how a long press is told from a scroll. Pure, so the card, the gesture
+ * hook and the tests share them.
+ *
+ * - Swipe right = the recommended option, or OK / Got it / Approve / Done / Mark read.
+ * - Swipe left = the negative option (Decline…, Reject…, Failed…, Change…), which opens the reason sheet.
+ * - Gated approvals and owner checks are never answered by a swipe: a right swipe only opens the card (open
+ *   question 2, default "open only"). Cards without a one-tap answer (secrets, re-logins, words, no recommendation)
+ *   open as well.
+ */
+import type { InboxItem } from '@vibem/shared';
+import { answerLabel, cardControls, needsDoubleKey, recommendedOf, type ControlsItem } from './answers.js';
+
+/** A swipe arms at this share of the card's width (design: 40 %). */
+export const SWIPE_ARM = 0.4;
+/** A press held this long without moving starts selection mode. */
+export const LONG_PRESS_MS = 500;
+/** Moves under this many px are still a press (finger jitter); past it the gesture picks an axis. */
+export const SLOP_PX = 10;
+
+export type SwipeAction =
+  /** Answer with an option (held for the undo window like a tap). */
+  | { kind: 'answer'; option: string; label: string }
+  /** "Got it" on a health item. */
+  | { kind: 'acknowledge'; label: string }
+  /** Open the card in place (the expanded card), nothing is answered. */
+  | { kind: 'open'; label: string }
+  /** A negative option: the reason sheet opens, nothing is sent before it. */
+  | { kind: 'reason'; option: string; label: string };
+
+export interface SwipeActions {
+  right: SwipeAction | null;
+  left: SwipeAction | null;
+}
+
+export type SwipeItem = ControlsItem & Pick<InboxItem, 'id'>;
+
+const OPEN: SwipeAction = { kind: 'open', label: 'Open' };
+
+/** What a swipe right and a swipe left do to a card (null: that side does nothing). */
+export function swipeActions(item: SwipeItem): SwipeActions {
+  if (item.status !== 'open') return { right: null, left: null };
+  if (item.type === 'health') return { right: { kind: 'acknowledge', label: 'Got it' }, left: null };
+  if (item.type === 'digest') {
+    const read = item.options.find((o) => o.key === 'read');
+    return { right: read ? { kind: 'answer', option: 'read', label: read.label } : OPEN, left: null };
+  }
+  const controls = cardControls(item);
+  if (controls.layout === 'none' || controls.layout === 'words') return { right: OPEN, left: null };
+  const negative = controls.controls.find((c) => c.tone === 'negative');
+  const left: SwipeAction | null = negative ? { kind: 'reason', option: negative.key, label: negative.label } : null;
+  if (needsDoubleKey(item)) return { right: OPEN, left };
+  let key: string | null;
+  if (controls.layout === 'pair') key = controls.controls.find((c) => c.tone === 'positive')?.key ?? null;
+  else key = recommendedOf(item);
+  // The recommended option is never a negative one by a swipe right (it would skip the reason).
+  if (!key || controls.controls.find((c) => c.key === key)?.tone === 'negative') return { right: OPEN, left };
+  return { right: { kind: 'answer', option: key, label: answerLabel(controls, key) }, left };
+}
+
+/** Which side a drag of `dx` px on a card `width` px wide has armed (null: not far enough, or nothing there). */
+export function armedSide(dx: number, width: number, actions: SwipeActions): 'right' | 'left' | null {
+  if (width <= 0) return null;
+  if (dx >= width * SWIPE_ARM && actions.right) return 'right';
+  if (-dx >= width * SWIPE_ARM && actions.left) return 'left';
+  return null;
+}
+
+/**
+ * How far the card follows the finger: freely towards a side with an action, with resistance (a quarter) towards a
+ * side without one, never past the card's width.
+ */
+export function swipeOffset(dx: number, width: number, actions: SwipeActions): number {
+  const has = dx > 0 ? !!actions.right : !!actions.left;
+  const moved = has ? dx : dx / 4;
+  return Math.max(-width, Math.min(width, moved));
+}
+
+/** The axis a move picks once it leaves the slop: horizontal = a swipe, vertical = a scroll (the page's). */
+export function gestureAxis(dx: number, dy: number): 'x' | 'y' | null {
+  if (Math.abs(dx) < SLOP_PX && Math.abs(dy) < SLOP_PX) return null;
+  return Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+}

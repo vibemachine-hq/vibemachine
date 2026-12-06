@@ -104,3 +104,41 @@ export function useInstallState(): InstallState {
     () => 'unavailable',
   );
 }
+
+/** The service worker's message on a notification tap (task VM-935): open `url` in the running app. */
+export const NAVIGATE_MESSAGE = 'vibem:navigate';
+
+/**
+ * In-app navigation for notification taps (task VM-935): the service worker posts `{type, url}` with a reply port to
+ * an open window; the app routes there without a reload (the inbox opens the card in its group) and answers on the
+ * port. A window that does not answer (an old build) is navigated by the service worker instead.
+ */
+export function routeFromWorker(
+  data: unknown,
+  port: MessagePort | undefined,
+  navigate: (url: string) => void,
+  origin: string = window.location.origin,
+): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const { type, url } = data as { type?: unknown; url?: unknown };
+  if (type !== NAVIGATE_MESSAGE || typeof url !== 'string') return false;
+  let target: URL;
+  try {
+    target = new URL(url, origin);
+  } catch {
+    return false;
+  }
+  // Only this app's own pages.
+  if (target.origin !== origin) return false;
+  navigate(`${target.pathname}${target.search}${target.hash}`);
+  port?.postMessage({ ok: true });
+  return true;
+}
+
+/** Listens for the service worker's navigation messages; returns the cleanup. */
+export function listenForWorkerNavigation(navigate: (url: string) => void): () => void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return () => undefined;
+  const on = (e: MessageEvent) => void routeFromWorker(e.data, e.ports[0], navigate);
+  navigator.serviceWorker.addEventListener('message', on);
+  return () => navigator.serviceWorker.removeEventListener('message', on);
+}

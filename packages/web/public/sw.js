@@ -3,7 +3,8 @@
 // - Navigations: network first; offline, the cached app shell (index.html) loads and says the master is unreachable.
 // - Hashed bundles (`/assets/*`) are immutable: cache first, kept to the newest ASSETS_MAX entries.
 // - Other static files (icons, fonts, manifest): stale while revalidate.
-// Web Push (task 86): `push` shows the master's notification, a click opens (or focuses) its deep link. Inbox items
+// Web Push (task 86): `push` shows the master's notification, a click opens (or focuses) its deep link; an open app
+// window routes there itself without a reload (task VM-935). Inbox items
 // carry up to two answer buttons (task 488): pressing one POSTs its signed one-time answer link and shows the result.
 // BUILD is stamped by the web build (task VM-343, vite.config.ts): every build is a new service worker, which installs
 // and takes over at once (skipWaiting + clients.claim) with a fresh shell cache. Hashed assets keep their cache.
@@ -127,6 +128,23 @@ async function answer(notification, button) {
   });
 }
 
+function routed(client, url) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(false), 1000);
+    channel.port1.onmessage = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    try {
+      client.postMessage({ type: 'vibem:navigate', url }, [channel.port2]);
+    } catch {
+      clearTimeout(timer);
+      resolve(false);
+    }
+  });
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const button = event.action && (event.notification.data?.actions || []).find((a) => a.action === event.action);
@@ -137,6 +155,9 @@ self.addEventListener('notificationclick', (event) => {
       const open = list.find((c) => new URL(c.url).origin === self.location.origin);
       if (open) {
         await open.focus();
+        // The running app routes there itself, without a reload (task VM-935: the inbox opens the card in its
+        // group); a window that does not answer within a second (an old build, a page without the app) is navigated.
+        if (await routed(open, target)) return;
         return open.navigate(target);
       }
       return self.clients.openWindow(target);

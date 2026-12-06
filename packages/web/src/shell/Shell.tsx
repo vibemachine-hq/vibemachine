@@ -36,7 +36,7 @@ import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
-import { promptInstall, useInstallState } from '../lib/pwa.js';
+import { listenForWorkerNavigation, promptInstall, useInstallState } from '../lib/pwa.js';
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
@@ -131,6 +131,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const title = titleOf(pathname);
   // A deploy since this page loaded (task VM-343): reload by itself, or the banner while the owner is mid-edit.
   const update = useBuildWatch(useQueryClient(), live);
+  // Notification taps route inside the running app (task VM-935): the inbox opens the card in its group.
+  const navigate = useNavigate();
+  useEffect(() => listenForWorkerNavigation((url) => void navigate(url)), [navigate]);
 
   const [pageTitle, setPageTitle] = useState<string | null>(null);
   useEffect(() => {
