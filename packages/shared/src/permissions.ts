@@ -10,6 +10,7 @@ import {
   permissionDocIssues,
   type PermissionPreset as PresetName,
   type PermissionRole as RoleName,
+  type PermissionRoleDoc as RoleDocName,
   type PermissionValue as ValueName,
 } from './permissions-catalog.js';
 
@@ -31,6 +32,8 @@ export const PermissionRoleDoc = z
   .superRefine((doc, ctx) => {
     for (const issue of permissionDocIssues(doc)) ctx.addIssue({ code: 'custom', ...issue });
   });
+// The local const hides the catalog's type of the same name from `export *`; re-export it explicitly.
+export type PermissionRoleDoc = RoleDocName;
 
 export const PermissionEntryView = z.object({
   capability: z.string(),
