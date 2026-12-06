@@ -3,10 +3,18 @@
  * latest handoff and answered inbox items, in well under 2 KB for a typical task. Long fields are cut with a pointer
  * to the full object (`vibem task show <key>`).
  */
-import type { ApprovedDesign, TaskNext } from '../schemas/task.js';
+import type { ApprovedDesign, TaskNext, TaskNote } from '../schemas/task.js';
 import { isOpenAssumption } from '../constants.js';
 
-const LIMITS = { title: 200, description: 700, acceptance: 200, acceptanceItems: 12, handoff: 500, answer: 200 };
+const LIMITS = {
+  title: 200,
+  description: 700,
+  acceptance: 200,
+  acceptanceItems: 12,
+  handoff: 500,
+  answer: 200,
+  note: 300,
+};
 
 function cut(text: string, max: number): string {
   const t = text.trim();
@@ -33,6 +41,16 @@ export function formatApprovedDesigns(designs: readonly ApprovedDesign[]): strin
   return lines.join('\n');
 }
 
+/**
+ * One task note (VM-879) as a line: who (the run's mode, or the actor), when, the text — `- test run run:01M… 2026-12-06
+ * 21:40: <text>`. `max` cuts the text (`vibem next`); without it the text is kept whole (`vibem task show`).
+ */
+export function formatTaskNote(n: TaskNote, max?: number): string {
+  const who = n.run_mode ? `${n.run_mode} run ${n.actor}` : n.actor;
+  const text = max === undefined ? n.text.trim() : cut(oneLine(n.text), max);
+  return `- ${who} ${n.created_at.slice(0, 16).replace('T', ' ')}: ${text}`;
+}
+
 export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): string {
   const t = next.task;
   if (!t) return `No actionable task${opts.mode ? ` for ${opts.mode}` : ''}.${next.reason ? `\n${next.reason}` : ''}`;
@@ -53,6 +71,11 @@ export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): st
   if (t.handoff?.trim()) lines.push('', `Handoff: ${cut(t.handoff, LIMITS.handoff)}`);
   const open = t.assumptions.filter(isOpenAssumption).length;
   if (open > 0) lines.push('', `Open assumptions: ${open}`);
+  if (next.notes?.length) {
+    const total = next.notes_total ?? next.notes.length;
+    lines.push('', `Notes (newest first${total > next.notes.length ? `, ${next.notes.length} of ${total}` : ''}):`);
+    for (const n of next.notes) lines.push(formatTaskNote(n, LIMITS.note));
+  }
   if (next.answers.length > 0) {
     lines.push('', 'Answers:');
     for (const item of next.answers) {
@@ -64,7 +87,9 @@ export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): st
   const truncated =
     t.description.trim().length > LIMITS.description ||
     (t.handoff?.trim().length ?? 0) > LIMITS.handoff ||
-    t.acceptance.length > LIMITS.acceptanceItems;
+    t.acceptance.length > LIMITS.acceptanceItems ||
+    (next.notes_total ?? 0) > (next.notes?.length ?? 0) ||
+    (next.notes ?? []).some((n) => n.text.trim().length > LIMITS.note);
   if (truncated) lines.push('', `(cut; full task: vibem task show ${t.key} --json)`);
   return lines.join('\n');
 }

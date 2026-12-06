@@ -268,6 +268,12 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         call: (f) => ['PATCH', `/tasks/${f.ownerTask.id}`, { allow_tasks: true }],
       },
       {
+        // VM-879: every role (was controllers only, no route).
+        row: "tasks.note: note another's task",
+        expect: ALL_OK,
+        call: (f, r) => ['POST', `/tasks/${f.ownerTask.id}/notes`, { text: `evidence from ${r}` }],
+      },
+      {
         row: "tasks.handoff: overwrite another's handoff",
         expect: ALL_OK,
         call: (f, r) => ['POST', `/tasks/${f.review.id}/handoff`, { text: `overwritten by ${r}` }],

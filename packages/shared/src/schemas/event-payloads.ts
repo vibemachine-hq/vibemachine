@@ -127,6 +127,16 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('task.created', TaskChange))
   .define(v1('task.updated', TaskChange))
   .define(v1('task.deleted', loose({ id: Ulid, key: z.string() })))
+  /** A note appended to a task (task VM-879): the task's id and key and the note. */
+  .define(
+    v1(
+      'task.note',
+      loose({
+        task: loose({ id: Ulid, key: z.string() }),
+        note: loose({ id: Ulid, actor: z.string(), run_id: Ulid.nullable(), text: z.string() }),
+      }),
+    ),
+  )
   .define(v1('inbox.created', InboxItem))
   .define(v1('inbox.resolved', InboxItem))
   .define(v1('inbox.answered', InboxItem))

@@ -286,6 +286,32 @@ export const TextBody = named(
 );
 export type TextBody = z.input<typeof TextBody>;
 
+/**
+ * A note on a task (task VM-879, SPEC §4.3 "Task notes"): append-only evidence or a remark by anyone who may read the
+ * task (every run type of the project, controllers, the owner), signed with the actor, the run and the time. Notes are
+ * never edited or deleted (they go with their task).
+ */
+export const TaskNote = named(
+  'TaskNote',
+  z.object({
+    id: Ulid,
+    task_id: Ulid,
+    /** `owner`, `controller:<project>` / `controller:global`, `run:<id>`. */
+    actor: z.string(),
+    /** The run that wrote it; null for the owner and controllers. */
+    run_id: Ulid.nullable(),
+    /** The writing run's mode (`dev`, `test`, …), when a run wrote it. */
+    run_mode: z.string().nullable(),
+    text: z.string(),
+    created_at: Timestamp,
+  }),
+);
+export type TaskNote = z.infer<typeof TaskNote>;
+
+/** `GET /tasks/:id/notes`: newest first. */
+export const TaskNoteList = named('TaskNoteList', z.object({ items: z.array(TaskNote) }));
+export type TaskNoteList = z.infer<typeof TaskNoteList>;
+
 /** `GET /projects/:id/tasks` */
 export const TASK_FILTERS = {
   key: 'string',
@@ -438,6 +464,12 @@ export const TaskNext = named(
     reason: z.string().optional(),
     /** Dev work (VM-218): the approved designs the task depends on; the implementation matches them. */
     designs: z.array(ApprovedDesign).optional(),
+    /** Notes on the task (VM-879), newest first, at most {@link NEXT_NOTES_MAX}; absent when it has none. */
+    notes: z.array(TaskNote).optional(),
+    /** How many notes the task has in all (more than `notes` shows: `vibem task show`). */
+    notes_total: z.int().min(0).optional(),
   }),
 );
+/** Notes `GET /projects/:id/tasks/next` carries (VM-879). */
+export const NEXT_NOTES_MAX = 10;
 export type TaskNext = z.infer<typeof TaskNext>;

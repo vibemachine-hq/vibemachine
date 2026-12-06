@@ -102,6 +102,8 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 - \`vibem task start <KEY>\` - claim it before working. \`vibem task show <KEY>\` - full details.
 - \`vibem handoff <KEY> "<text>"\` - what was done, what is open, how to verify. Write it before review.
 - \`vibem task review <KEY>\` - hand over for verification. Never verify or close your own work.
+- \`vibem task note <KEY> "<text>"\` - evidence or a finding on any task of the project (append-only, signed);
+  edit only tasks you work on or filed.
 - Blocked: \`vibem task block <KEY> -m "<why>"\`; split big work: \`vibem task add "<title>" --parent <KEY>\`.
 
 ## Decisions and questions

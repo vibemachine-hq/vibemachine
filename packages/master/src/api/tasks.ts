@@ -1,4 +1,4 @@
-import { filterKinds, routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
+import { filterKinds, NEXT_NOTES_MAX, routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -114,12 +114,15 @@ export function registerTaskRoutes(
     if (runId && next.task) {
       checkRunDeadline(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task.id, now());
     }
+    // The task's notes (VM-879), newest first and capped: evidence other runs left on it.
+    const notes = next.task ? service.notes(next.task, NEXT_NOTES_MAX) : { items: [], total: 0 };
+    const withNotes = notes.total ? { ...next, notes: notes.items, notes_total: notes.total } : next;
     // The approved designs the task depends on (VM-218): a dev run matches them.
     if (mode === 'dev' && next.task) {
       const designs = approvedDesigns(deps.repos, next.task);
-      if (designs.length) return { ...next, designs };
+      if (designs.length) return { ...withNotes, designs };
     }
-    return next;
+    return withNotes;
   });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
     service.create(project(params.id).id, body, who(principal)),
@@ -201,6 +204,13 @@ export function registerTaskRoutes(
   registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal, expectVersion }) =>
     service.handoff(expectVersion(service.load(params.id)), body.text, who(principal)),
   );
+  // Notes (task VM-879): append-only; the task's version is not checked (a note never collides with an edit).
+  registerRoute(api, routes.addTaskNote, deps, ({ params, body, principal }) =>
+    service.addNote(service.load(params.id), body.text, who(principal)),
+  );
+  registerRoute(api, routes.getTaskNotes, deps, ({ params }) => ({
+    items: service.notes(service.load(params.id)).items,
+  }));
   // Every assumption also becomes a low-urgency `assumption` inbox item (task VM-97) when the inbox is wired.
   registerRoute(api, routes.addAssumption, deps, ({ params, body, principal, expectVersion }) => {
     const task = expectVersion(service.load(params.id));

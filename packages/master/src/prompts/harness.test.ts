@@ -177,9 +177,9 @@ describe('harness prompts (task 44)', () => {
 
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
-    expect(tokens.dev).toBeLessThanOrEqual(1725); // VM-927: one question per ask
-    expect(tokens.test).toBeLessThanOrEqual(1650);
-    expect(tokens.merge).toBeLessThanOrEqual(1350);
+    expect(tokens.dev).toBeLessThanOrEqual(1750); // VM-927: one question per ask; VM-879: task notes line
+    expect(tokens.test).toBeLessThanOrEqual(1675); // VM-879: task notes line
+    expect(tokens.merge).toBeLessThanOrEqual(1380); // VM-879: task notes line
     expect(tokens.controller).toBeLessThanOrEqual(960); // VM-927: one question per inbox card
   });
 

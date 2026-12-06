@@ -369,6 +369,8 @@ import {
   TaskNextQuery,
   TaskPatch,
   TextBody,
+  TaskNote,
+  TaskNoteList,
   WaitOwnerBody,
 } from '../schemas/task.js';
 import {
@@ -1470,6 +1472,25 @@ export const routes = defineRoutes({
     params: TaskParams,
     body: TextBody,
     response: Task,
+  },
+  addTaskNote: {
+    method: 'POST',
+    path: '/tasks/:id/notes',
+    summary: 'Append a signed note to a task (evidence, a remark; never edited or deleted; task VM-879)',
+    tags: ['tasks'],
+    scopes: [O, R, C],
+    params: TaskParams,
+    body: TextBody,
+    response: TaskNote,
+  },
+  getTaskNotes: {
+    method: 'GET',
+    path: '/tasks/:id/notes',
+    summary: 'Notes of a task, newest first (task VM-879)',
+    tags: ['tasks'],
+    scopes: [O, R, C],
+    params: TaskParams,
+    response: TaskNoteList,
   },
   addAssumption: {
     method: 'POST',

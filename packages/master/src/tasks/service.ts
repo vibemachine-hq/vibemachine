@@ -9,6 +9,7 @@ import {
   type RunMode,
   type ScheduledMode,
   type Task,
+  type TaskNote,
   type TaskAction,
   type TaskBulkOp,
   type TaskBulkResult,
@@ -67,7 +68,7 @@ import { PermissionService } from '../auth/permissions.js';
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
-  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts'>>;
+  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes'>>;
 
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -1899,6 +1900,40 @@ export class TaskService {
     const updated = this.repos.tasks.update(task.id, { handoff: text }) ?? task;
     this.publish('task.updated', updated, who, `${task.key}: handoff written`, { fields: ['handoff'] });
     return updated;
+  }
+
+  /**
+   * Appends a signed note to a task (task VM-879): evidence or a remark from anyone who may read the task — every run
+   * of the project, controllers, the owner (`tasks.note`, checked by the route). The task itself does not change (no
+   * version bump), so a note never collides with the holder's edits; audited as `task.note`.
+   */
+  addNote(task: Task, text: string, who: TaskActor): TaskNote {
+    const notes = this.repos.taskNotes;
+    if (!notes) throw new HttpError(503, 'unavailable', 'task notes are not available');
+    const note = notes.append({
+      task_id: task.id,
+      project_id: task.project_id,
+      actor: who.actor,
+      run_id: who.kind === 'run' ? who.runId : null,
+      run_mode: who.kind === 'run' ? who.mode : null,
+      text,
+    });
+    this.opts.events?.publish({
+      type: 'task.note',
+      project_id: task.project_id,
+      actor: who.actor,
+      summary: `${task.key}: note by ${who.actor}`,
+      task_id: task.id,
+      data: { task: { id: task.id, key: task.key }, note },
+    });
+    return note;
+  }
+
+  /** Notes of a task, newest first; `limit` caps them (task VM-879). */
+  notes(task: Task, limit?: number): { items: TaskNote[]; total: number } {
+    const notes = this.repos.taskNotes;
+    if (!notes) return { items: [], total: 0 };
+    return { items: notes.list(task.id, limit), total: notes.count(task.id) };
   }
 
   addAssumption(task: Task, text: string, who: TaskActor): Task {

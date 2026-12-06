@@ -101,9 +101,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     read: all('Read tasks of the project', { read: true }),
     create: all('File tasks (research and design runs: their own types unless the task allows more)'),
     create_bulk: ctl('File many tasks in one call'),
-    note: ctl('Append a note to any task of the project', {
-      unenforced: 'a note goes with a change (status or fields), decided by tasks.edit or tasks.set_status',
-    }),
+    // Every role since VM-879: notes are append-only, signed and audited and destroy nothing (SPEC §12.1).
+    note: all('Append a note to any task of the project'),
     edit: all('Edit title, description, acceptance, type and labels of tasks of the project'),
     priority: all('Set the priority of tasks'),
     depends_on: all('Change task dependencies'),
