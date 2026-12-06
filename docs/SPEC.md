@@ -529,7 +529,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   as before, for older nodes; never `VIBEM_GIT_PROXY` next to a provider token, which an older node would pair). Its scope is resolved
   per fetch, not fixed at session start: every http(s) repo of the run's project (workspace and code repos, all
   branches, also branches, commits and repos that appear after the session started) — **every project's repos for the
-  global controller** (the internal project's controller) — and never another project's for any other run. The proxy
+  global controller** (the internal project's controller) — and never another project's for any other run. Workspace
+  terminals and scripts get the same read-only token for their own project (task VM-971: the grant names the project,
+  as they are no runs; no push), revoked when they end. The proxy
   path is `/git-proxy/<repo>.git` (the run's project; `<repo>` = the repo name or the last segment of its remote) or
   `/git-proxy/<slug>/<repo>.git`. Upstream the master uses the repo's own vault credential (a generic remote), else the
   project's provider credential where the project has provider access, else none; no credential reaches the run.
@@ -1433,6 +1435,14 @@ of all settings plus the settings sections, and jump to the platform or project 
    marker) makes the node prepare the repos itself, as does a master without the proxy. SSH repos clone in the run
    through the proxy too (task VM-961, §4.2 read proxy); only under a master whose proxy does not serve them (no
    `VIBEM_GIT_READ_PROXY_SSH`) does a session with an SSH remote stay on the mirror path below.
+   **Workspace terminals and scripts** (task VM-971) check out the same way on a Docker node: the master gives them a
+   read-only proxy token for their project's repos (revoked when they end), the node writes the clone plan, runs the
+   clone step in a short first container of the session (`<id>-clone`, the node's run image, the session's mounts,
+   user and network; a terminal's memory cap, a script's resources) and finishes with `afterClone`; their own
+   container then gets the master's CA file and the proxy's host entry when the proxy is TLS. A failed clone refuses
+   the terminal or fails the script with the clone step's reason. A restarted node salvages a terminal from its saved
+   checkout (task 498) without cloning again. Without the token (an older master), on another runtime or with an image
+   without the clone step they keep the node-prepared checkout.
    *Post-run git without the shared mirror (task VM-953):* commits, changed paths, the push after the run, push on
    demand (§6.5) and salvage (VM-155) import the session branch from the (checked, untrusted) session repo into a
    node-owned **staging repo per session** (`<root>/<slug>/sessions/<id>/push/<repo>.git`: never mounted, removed with

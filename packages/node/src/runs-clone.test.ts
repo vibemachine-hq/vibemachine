@@ -455,3 +455,90 @@ describe('runs clone their repos themselves (VM-952)', () => {
     expect(runtime.views[2]!.files).toContain('later.md');
   });
 });
+
+describe('workspace terminals and scripts clone their repos themselves (VM-971)', () => {
+  const repos = () => run('01M8A00000000000000000XXXX').repos;
+
+  it('a new terminal and a script clone fresh in a first container: no alternates, no mirror mount', async () => {
+    const root = join(tmp, 'nodes');
+    const wm = new WorkspaceManager(root, undefined, { protocols: ['file'] });
+    const runtime = new ViewingRuntime('fake');
+    const calls: CloneStepRequest[] = [];
+    const ex = executor(runtime, wm, { cloneStep: hostCloneStep(calls) });
+    const TERM = '01M8T00000000000000000CLT1';
+    const forTerminal = pushToRemote({ 't.md': 't\n' }, 'for the terminal');
+    runtime.script({ hang: true });
+    const shell = await ex.workspaceShell({
+      id: TERM,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      branch: `vibem/term-${TERM.toLowerCase()}`,
+      repos: repos(),
+      memory_mb: 512,
+    });
+    expect(calls.map((c) => [c.run.id, c.run.mode, c.run.resources.mem_limit_mb])).toEqual([[TERM, 'terminal', 512]]);
+    const term = runtime.views[0]!;
+    expect(term.head).toBe(forTerminal);
+    expect(term.alternates).toBe(false);
+    expect(term.mirrors).toBe(false);
+    expect(term.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
+    expect(term.spec.env.GIT_CONFIG_GLOBAL).toMatch(/meta\/gitconfig$/);
+    await shell.close();
+
+    const SCRIPT = '01M8S00000000000000000CLS1';
+    const forScript = pushToRemote({ 's.md': 's\n' }, 'for the script');
+    runtime.script({ output: ['deployed'], exitCode: 0 });
+    const result = await ex.script({
+      id: SCRIPT,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      command: 'make deploy',
+      branch: `vibem/script-${SCRIPT.toLowerCase()}`,
+      timeout_s: 60,
+      resources: { mem_limit_mb: 256, cpus: 1, pids: 64 },
+      repos: repos(),
+    });
+    expect(result.exit_code, result.output).toBe(0);
+    expect(calls.map((c) => [c.run.id, c.run.mode])).toEqual([
+      [TERM, 'terminal'],
+      [SCRIPT, 'script'],
+    ]);
+    const script = runtime.views[1]!;
+    expect(script.head).toBe(forScript);
+    expect(script.alternates).toBe(false);
+    expect(script.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
+  });
+
+  it('a failed clone refuses the terminal; without the proxy token the node prepares the repos as before', async () => {
+    const root = join(tmp, 'nodes');
+    const wm = new WorkspaceManager(root, undefined, { protocols: ['file'] });
+    const runtime = new ViewingRuntime('fake');
+    const calls: CloneStepRequest[] = [];
+    const failing: RunExecutorOptions['cloneStep'] = (req, line) => {
+      calls.push(req);
+      line('vibem: clone: started 1 repo(s)');
+      line(
+        'vibem: clone: failed 40 {"repo":"workspace","error":"fatal: repository not found","hint":"Check the remote."}',
+      );
+      return Promise.resolve(CLONE_FAILED_EXIT);
+    };
+    const ex = executor(runtime, wm, { cloneStep: failing });
+    const spec = (id: string) => ({
+      id,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      branch: `vibem/term-${id.toLowerCase()}`,
+      repos: repos(),
+      memory_mb: 512,
+    });
+    await expect(ex.workspaceShell(spec('01M8T00000000000000000CLT2'))).rejects.toThrow(/clone failed|not found/);
+    expect(runtime.started).toHaveLength(0);
+    // An older master (no proxy token): no clone step, the node's own checkout.
+    secrets = { VIBEM_TOKEN: 'vbm_run_token' };
+    runtime.script({ hang: true });
+    const shell = await ex.workspaceShell(spec('01M8T00000000000000000CLT3'));
+    expect(calls).toHaveLength(1);
+    expect(runtime.views[0]!.alternates).toBe(true);
+    await shell.close();
+  });
+});

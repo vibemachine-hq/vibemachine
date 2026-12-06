@@ -1231,17 +1231,31 @@ export class RunExecutor {
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`script ${spec.id}: ${msg}`));
       const ssh = sshCredentials(secrets);
-      ws = await this.opts.workspace.prepare({
-        projectSlug: spec.project_slug,
-        sessionId: spec.id,
-        branch: spec.branch,
-        repos: spec.repos,
-        ...(credentials ? { credentials } : {}),
-        ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
-        ...(ssh ? { ssh } : {}),
-        // A deployment's source (VM-255): exact commits, or a branch/tag in the repos that have it.
-        ...(spec.checkout ? { start: spec.checkout } : {}),
-      });
+      const checkout = await this.sessionCheckout(
+        `script ${spec.id}`,
+        {
+          projectSlug: spec.project_slug,
+          sessionId: spec.id,
+          branch: spec.branch,
+          repos: spec.repos,
+          ...(credentials ? { credentials } : {}),
+          ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
+          ...(ssh ? { ssh } : {}),
+          // A deployment's source (VM-255): exact commits, or a branch/tag in the repos that have it.
+          ...(spec.checkout ? { start: spec.checkout } : {}),
+        },
+        {
+          id: spec.id,
+          project_id: spec.project_id,
+          mode: 'script',
+          network: { policy: 'full', allow: [] },
+          provider: 'claude',
+          repos: spec.repos,
+          resources: spec.resources,
+        },
+        secrets,
+      );
+      ws = checkout.ws;
       // A deployment to a node deploy target (task VM-231): the target's scoped Docker socket as the container's
       // docker.sock, its env, and the project's tools (Nix profiles: docker CLI and compose from `docker-client`).
       const deploy: { env: Record<string, string>; mounts: PreparedWorkspace['mounts'] } = { env: {}, mounts: [] };
@@ -1291,6 +1305,8 @@ export class RunExecutor {
           ...registryContainerEnv(secrets),
         }),
         cwd: ws.dir,
+        // The master's CA and the proxy's host entry when its repos fetch through the git proxy (VM-971).
+        ...checkout.container,
         mounts: [...ws.mounts, ...deploy.mounts],
         limits: { memoryMb: spec.resources.mem_limit_mb, cpus: spec.resources.cpus, pids: spec.resources.pids },
         labels: managedLabels({
@@ -1478,15 +1494,30 @@ export class RunExecutor {
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
       const ssh = sshCredentials(secrets);
-      ws = await this.opts.workspace.prepare({
-        projectSlug: spec.project_slug,
-        sessionId: spec.id,
-        branch: spec.branch,
-        repos: spec.repos,
-        ...(credentials ? { credentials } : {}),
-        ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
-        ...(ssh ? { ssh } : {}),
-      });
+      const checkout = await this.sessionCheckout(
+        `terminal ${spec.id}`,
+        {
+          projectSlug: spec.project_slug,
+          sessionId: spec.id,
+          branch: spec.branch,
+          repos: spec.repos,
+          ...(credentials ? { credentials } : {}),
+          ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
+          ...(ssh ? { ssh } : {}),
+        },
+        {
+          id: spec.id,
+          project_id: spec.project_id,
+          mode: 'terminal',
+          network: { policy: spec.network?.policy ?? 'full', allow: [...(spec.network?.allow ?? [])] },
+          provider: spec.network?.provider ?? 'claude',
+          repos: spec.repos,
+          ...(spec.node_env ? { node_env: spec.node_env } : {}),
+          resources: { mem_limit_mb: spec.memory_mb, cpus: 2, pids: 512 },
+        },
+        secrets,
+      );
+      ws = checkout.ws;
       // Before the container exists: a node that dies from here on finds the checkout again (task 498).
       await this.saveTerminalState({ spec, ws });
       const plan = this.terminalNetwork(spec.id, spec.project_id, spec.network);
@@ -1513,6 +1544,8 @@ export class RunExecutor {
         // The node env is the lowest layer (task VM-222), as for runs.
         env: { ...spec.node_env, ...ws.env, ...session.env, ...plan.env, VIBEM_TERMINAL_ID: spec.id },
         cwd: ws.dir,
+        // The master's CA and the proxy's host entry when its repos fetch through the git proxy (VM-971).
+        ...checkout.container,
         mounts: [...ws.mounts, ...session.mounts, ...nodeMounts],
         limits: { memoryMb: spec.memory_mb, cpus: 2, pids: 512 },
         labels: managedLabels({
@@ -1558,6 +1591,85 @@ export class RunExecutor {
    * The network of a terminal's container (task 491): the project's policy like a run of the project — `full` on the
    * project network, restricted ones behind an egress sidecar named after the terminal — never the default bridge.
    */
+  /**
+   * The checkout of a workspace terminal or a script (task VM-971), like a run's (VM-952): with the master's git proxy
+   * (the session's read token) and a clone step (Docker, or an injected one) its repos clone fresh in a short first
+   * container of the session, then `afterClone`; else (an older master, another runtime, an image without the clone
+   * step) the node prepares them as before. `container` is what the session's own container needs to keep fetching
+   * through the proxy: the master's CA file and the proxy name's host entry (VM-580).
+   */
+  private async sessionCheckout(
+    label: string,
+    input: PrepareInput,
+    session: CloneSession,
+    secrets: Readonly<Record<string, string>>,
+  ): Promise<{ ws: PreparedWorkspace; container: { files?: Record<string, string>; extraHosts?: string[] } }> {
+    const runner = this.cloneStepFor(false);
+    const afterClone = this.opts.workspace.afterClone;
+    const full: PrepareInput = { ...input };
+    let extraHost: string | undefined;
+    let ca: string | undefined;
+    if (runner && afterClone && readProxyPath(secrets)) {
+      const base = await readProxyBase({
+        masterUrl: this.opts.masterUrl,
+        ca: this.sessionCa(),
+        restricted: session.network.policy !== 'full',
+        host: false,
+        certNames: () => this.masterCertNames(),
+        resolve: this.opts.resolveHost ?? resolveHost,
+      });
+      if (base.plainBecause) this.opts.log?.(`${label}: ${base.plainBecause}`);
+      const readProxy = readProxyUrl(base.base, secrets);
+      if (readProxy) {
+        full.readProxy = readProxy;
+        full.clone = true;
+        if (secrets[READ_PROXY_SSH_ENV] === '1') full.readProxySsh = true;
+        if (base.tls) {
+          full.readProxyCaFile = RUN_MASTER_CA_PATH;
+          ca = this.sessionCa();
+        }
+        extraHost = base.tls?.extraHost;
+      }
+    }
+    let ws = await this.opts.workspace.prepare(full);
+    if (ws.clone && runner && afterClone) {
+      const tracker = new CloneStepTracker(() => undefined);
+      const output: string[] = [];
+      const code = await runner(
+        {
+          run: session,
+          ws,
+          secrets,
+          image: this.opts.image,
+          ...(extraHost ? { extraHost } : {}),
+          signal: this.closing.signal,
+        },
+        (text) => {
+          if (!tracker.feed(text) && output.length < 40) output.push(text);
+        },
+      );
+      if (tracker.failure || code !== 0) {
+        throw new Error(
+          tracker.failure ??
+            `clone failed: the clone step exited with ${code ?? 'a signal'}${output.length ? `: ${output.slice(-5).join(' | ')}` : ''}`,
+        );
+      }
+      if (!tracker.started) {
+        this.opts.log?.(`${label}: the image ${this.opts.image} has no clone step; the node prepares the repos`);
+        ws = await this.opts.workspace.prepare({ ...full, clone: false });
+      } else {
+        ws = await afterClone(full, ws, { repos: tracker.repos, warnings: tracker.warnings });
+      }
+    }
+    return {
+      ws,
+      container: {
+        ...(ca ? { files: { [RUN_MASTER_CA_PATH]: ca } } : {}),
+        ...(extraHost ? { extraHosts: [extraHost] } : {}),
+      },
+    };
+  }
+
   private terminalNetwork(id: string, projectId: string, network: TerminalNetwork | undefined) {
     return planRunNetwork({
       runId: id,
@@ -3320,8 +3432,26 @@ export class RunExecutor {
 }
 
 /** A run's clone step (task VM-952): what {@link RunExecutorOptions.cloneStep} gets. */
+/**
+ * What the clone step needs of its session: a run's fields (task VM-952), or a workspace terminal's or script's shaped
+ * like them (task VM-971).
+ */
+export interface CloneSession {
+  id: string;
+  project_id: string;
+  /** The `vibem.mode` label (a run mode, `terminal` or `script`). */
+  mode: string;
+  network: Pick<RunStart['network'], 'policy' | 'allow'>;
+  provider: RunStart['provider'];
+  repos: RunStart['repos'];
+  node_env?: RunStart['node_env'];
+  resources: Pick<RunStart['resources'], 'mem_limit_mb' | 'cpus' | 'pids'>;
+  dns?: RunStart['dns'];
+  extra_hosts?: RunStart['extra_hosts'];
+}
+
 export interface CloneStepRequest {
-  run: RunStart;
+  run: CloneSession;
   /** The prepared session with its clone plan. */
   ws: PreparedWorkspace;
   secrets: Readonly<Record<string, string>>;
