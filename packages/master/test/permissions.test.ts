@@ -109,7 +109,11 @@ describe('GET /permissions', () => {
     const own = await call('GET', '/permissions?role=research', run);
     expect(own.status).toBe(200);
     expect(own.body.project_id).toBe(project.id);
-    expect(entry(own.body, 'research', 'memory.read')).toMatchObject({ value: 'ask', source: 'project', key: 'memory.*' });
+    expect(entry(own.body, 'research', 'memory.read')).toMatchObject({
+      value: 'ask',
+      source: 'project',
+      key: 'memory.*',
+    });
     expect((await call('GET', '/permissions?project=other', run)).status).toBe(403);
     expect((await call('GET', '/permissions?project=other', ctl)).status).toBe(403);
     expect((await call('GET', '/permissions', ctl)).body.project_id).toBe(project.id);
