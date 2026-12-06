@@ -203,9 +203,9 @@ memory is written after the answer.
 
 ## 6. Phased plan
 
-Each phase ships on its own. Tasks are filed as backlog (M5) with this proposal's evidence.
+Each phase ships on its own. Tasks are filed as backlog (M5, labels `cli`/`controllers`/…) with this proposal's evidence. G9 (appending to a task description) is left to VM-808 or a later task; G9 alone is 3 occurrences.
 
-1. **CLI discoverability (G1–G3, D1 part):**
+1. **CLI discoverability (G1–G3, D1 part), VM-807:**
    - group help with exit 0 for `vibem <group>`, `vibem <group> --help` and `vibem help <group>`;
    - `list`→`ls` and `get`→`show` verb aliases;
    - did-you-mean for unknown commands, subcommands and options (edit distance ≤ 2, plus a small alias table:
@@ -213,45 +213,45 @@ Each phase ships on its own. Tasks are filed as backlog (M5) with this proposal'
      `run transcript`→`run log`, `health`→`status`);
    - `task ls --search` as an alias of `-q`;
    - multi-value `--status a,b` on `task ls`/`job ls`, mapped to the existing `filter[status][eq]=a,b`.
-2. **Field selection on `show`/`get` (G4, G10):**
+2. **Field selection on `show`/`get` (G4, G10), VM-808:**
    - `--fields a,b` on every show command, and `--field <name>` printing one raw value (no JSON, no quotes) for
      `task/run/lane/node/inbox/memory show` and `config get <path>`;
    - document the `--json` shapes;
    - `provision join-token --out <file>` (mode 0600), so the token never reaches the transcript.
-3. **Waits (G5):**
+3. **Waits (G5), VM-809:**
    - `vibem run wait <id> [--until ended|running] [--timeout s]`;
    - `vibem node wait <name> [--status online] [--timeout s]`;
    - `vibem provision wait <id> [--state …|--step n]`;
    - `vibem job wait <id>` (alias of the existing follow);
    - `vibem artifact wait --task <KEY> --name <glob>`;
    - matching MCP tools or `wait: true` bodies.
-4. **Lane ergonomics (G6, G7):** `run start --lane <lane>` and `next --lane`; `lane set --add-task/--remove-task`
+4. **Lane ergonomics (G6, G7), VM-810:** `run start --lane <lane>` and `next --lane`; `lane set --add-task/--remove-task`
    (done tasks skipped with a note instead of failing the call).
-5. **Transcript view (G8):**
+5. **Transcript view (G8), VM-811:**
    - `vibem run log <id> --tools | --errors | --grep <re> | --tail <n>`, using raw lines for tool results;
    - `vibem run scan [--mode controller,chat] [--project …]`, the report of this proposal's script as a command (or
      `GET /runs/:id/transcript/stats`).
-6. **MCP parity (M1–M3, P1, P2):**
+6. **MCP parity (M1–M3, P1, P2), VM-812:**
    - add `repos`, `jobs`, `mcp`, `skills`, `artifacts`, `history` to `vibem_mcp.tools.global_controller`, or drop
      "MCP catalog, skills" from its prompt;
    - make stdio `vibem-mcp` list the tools opened by `allow_all` and danger mode, as HTTP does;
    - write server instructions that say when to search for the tools (structured writes).
-7. **Chat session fixes (P3, D3):** a built-in `chat` harness (free work in the project, not "pick the next task");
+7. **Chat session fixes (P3, D3), VM-813:** a built-in `chat` harness (free work in the project, not "pick the next task");
    the default chat MCP allowlist limited to what a run token may call; `callerOf('chat')` → `run` in the cost
    estimate.
-8. **Prompt and skill text (D1, D2, option C):**
+8. **Prompt and skill text (D1, D2, option C), VM-814 (after VM-808 and VM-809):**
    - controller and global harnesses: CLI primary, MCP task, memory and inbox writes for long bodies;
    - a short command reference of the real names;
    - "no `curl` to the API, no JSON parsing in python/node: `--field`, no sleep loops: `wait`" once phases 2–3
      have shipped;
    - fix the `parallel.*` wording (P5).
-9. **Later, after the global scan:** first-class provision steps for the recurring `provision exec` scripts (D4).
-10. **Project controller read access to nodes (P4):** read-only `nodes` reads (`node ls/show/logs`, `image ls`) for
+9. **Later, after the global scan (not filed yet):** first-class provision steps for the recurring `provision exec` scripts (D4).
+10. **Project controller read access to nodes (P4), VM-815 (owner review):** read-only `nodes` reads (`node ls/show/logs`, `image ls`) for
     project controllers, if the owner agrees (§7).
 
 ## 7. Open questions (owner)
 
-1. **Primary interface.** Option C (default), A or B. This amends or refines decision 28 (inbox question).
+1. **Primary interface.** Option C (default), A or B. This amends or refines decision 28 (inbox `01M94V2S5JG9W01Y82JMZ6ZK8R`, auto-resolves to C at 2026-12-06T06:51Z).
 2. **Global scan.** Should the global controller run the scan over its own and other projects' runs? Inbox
    `01M94TWDTPYCMFQ0X00ZZ7NPHM`; default: skip, use the first-pass evidence.
 3. **Research-run transcript read access.** Should research runs get read-only transcript access to their project
