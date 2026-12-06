@@ -264,6 +264,7 @@ export const runCommands: Command[] = [
       },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
       task: { type: 'string', value: '<KEY>', description: 'the task to work on' },
+      lane: { type: 'string', value: '<lane>', description: 'a dev run of this open lane (key or id; vibem lane ls)' },
       force: forceOpt,
     },
     async run(ctx) {
@@ -277,6 +278,7 @@ export const runCommands: Command[] = [
           ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' | 'research' | 'design' } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
           ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
+          ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
           ...(ctx.flag('force') ? { force: true } : {}),
         },
       });

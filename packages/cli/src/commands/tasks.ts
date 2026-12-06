@@ -682,12 +682,14 @@ export const taskCommands: Command[] = [
     options: {
       project: projectOpt,
       mode: { type: 'string', value: '<dev|test|merge>', description: 'mode (default: the run’s mode, else dev)' },
+      lane: { type: 'string', value: '<lane>', description: 'what a dev run of this open lane would get (key or id)' },
     },
     async run(ctx) {
       const mode = oneOf(ctx, 'mode', ['dev', 'test', 'merge'] as const);
+      const lane = ctx.str('lane');
       const next = await ctx.call('getNextTask', {
         params: { id: ctx.project() },
-        query: mode ? { mode } : {},
+        query: { ...(mode ? { mode } : {}), ...(lane ? { lane } : {}) },
       });
       // The task's attached files (task VM-150): named, with the command that saves them into the workspace.
       const files = next.task && !ctx.json ? await taskFileNames(ctx, next.task.id) : [];

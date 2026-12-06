@@ -1,5 +1,6 @@
 import { filterKinds, routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
 import type { TaskService } from '../tasks/index.js';
@@ -30,7 +31,10 @@ type ActionRoute = (typeof routes)[
 /** Tasks API (API.md "Tasks and milestones"): CRUD, status actions per role, handoff, assumptions, bulk. */
 export function registerTaskRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { now?: () => number },
+  deps: Omit<RegisterDeps, 'repos'> & {
+    repos: RegisterDeps['repos'] & Partial<Pick<Repositories, 'lanes'>>;
+    now?: () => number;
+  },
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
   builds?: Pick<OwnerCheckBuilds, 'afterWaitOwner'>,
@@ -84,7 +88,25 @@ export function registerTaskRoutes(
       mode = own;
       runId = grant.run;
     }
-    const next = service.next(p.id, mode, { ...(runId ? { runId } : {}), explain: true });
+    // A lane's preview (VM-810): the dev task a run of that open lane would get.
+    let lane: string | undefined;
+    if (query.lane !== undefined) {
+      const l =
+        deps.repos.lanes?.getByKey(p.id, query.lane.toUpperCase()) ??
+        [deps.repos.lanes?.get(query.lane)].find((x) => x?.project_id === p.id);
+      if (!l) throw HttpError.notFound('lane not found');
+      if (l.status !== 'open') throw HttpError.conflict(`lane ${l.key} is closed`, { reason: 'lane_closed' });
+      if (mode !== 'dev') throw HttpError.conflict(`lane work is dev work (got ${mode})`, { reason: 'lane_mode' });
+      if (runId && deps.repos.runs.get(runId)?.lane_id !== l.id) {
+        throw new HttpError(403, 'forbidden', `a run picks the work of its own lane, not lane ${l.key}`);
+      }
+      lane = l.id;
+    }
+    const next = service.next(p.id, mode, {
+      ...(runId ? { runId } : {}),
+      ...(lane ? { lane } : {}),
+      explain: true,
+    });
     // A dev run at a full review queue only finishes its own tasks (task VM-88).
     if (runId && mode === 'dev') {
       checkReviewGate(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task?.id ?? null);

@@ -58,6 +58,12 @@ export interface LaneActor {
 }
 
 const FINISHED = new Set(['done', 'cancelled']);
+
+type LaneSkipped = NonNullable<LaneView['skipped']>[number];
+
+/** The view with the finished tasks a create/patch skipped (VM-810); absent when none were. */
+const withSkipped = (view: LaneView, skipped: readonly LaneSkipped[]): LaneView =>
+  skipped.length > 0 ? { ...view, skipped: [...skipped] } : view;
 /** Runs that still hold their tasks (a merge task one of them holds is being worked on). */
 const HOLDING = ['queued', 'starting', 'running', 'idle'] as const;
 /** Statuses of a merge task that no run picks up by itself (VM-632): a paused lane waiting for it is stuck. */
@@ -274,14 +280,23 @@ export class LaneService {
     return this.opts.config(project).parallel.max_lanes;
   }
 
-  /** Task refs → ids; finished tasks are refused unless the lane already holds them (`keep`, VM-505). */
-  private resolveTasks(project: Project, refs: readonly string[], keep: readonly string[] = []): string[] {
+  /**
+   * Task refs → ids. A finished task new to the lane is skipped and reported in `skipped` (VM-810: controllers name
+   * lists that include done work); finished tasks the lane already holds stay (`keep`, VM-505).
+   */
+  private resolveTasks(
+    project: Project,
+    refs: readonly string[],
+    keep: readonly string[] = [],
+    skipped: LaneSkipped[] = [],
+  ): string[] {
     const out: string[] = [];
     for (const ref of refs) {
       const t = this.repos.tasks.getByKey(ref.toUpperCase()) ?? this.repos.tasks.get(ref);
       if (!t || t.project_id !== project.id) throw HttpError.badRequest(`task ${ref} is not a task of this project`);
       if (FINISHED.has(t.status) && !keep.includes(t.id)) {
-        throw HttpError.badRequest(`task ${t.key} is already ${t.status}`);
+        if (!skipped.some((x) => x.task === t.key)) skipped.push({ task: t.key, status: t.status });
+        continue;
       }
       if (!out.includes(t.id)) out.push(t.id);
     }
@@ -300,8 +315,9 @@ export class LaneService {
    * (tasks already in the list move to the new place), `remove_tasks` drops, `move` moves one task before/after
    * another. Positions name tasks of the list.
    */
-  private editList(project: Project, lane: Lane, patch: LanePatch): string[] {
-    let list = patch.tasks !== undefined ? this.resolveTasks(project, patch.tasks, lane.task_ids) : [...lane.task_ids];
+  private editList(project: Project, lane: Lane, patch: LanePatch, skipped: LaneSkipped[]): string[] {
+    let list =
+      patch.tasks !== undefined ? this.resolveTasks(project, patch.tasks, lane.task_ids, skipped) : [...lane.task_ids];
     const keyOf = (id: string) => this.repos.tasks.get(id)?.key ?? id;
     const at = (pos: { before?: string | undefined; after?: string | undefined }, moving: readonly string[]) => {
       const ref = pos.before ?? pos.after;
@@ -313,7 +329,7 @@ export class LaneService {
       return pos.before !== undefined ? i : i + 1;
     };
     if (patch.add_tasks) {
-      const ids = this.resolveTasks(project, patch.add_tasks.tasks, list);
+      const ids = this.resolveTasks(project, patch.add_tasks.tasks, list, skipped);
       list = list.filter((id) => !ids.includes(id));
       list.splice(at(patch.add_tasks, ids), 0, ...ids);
     }
@@ -422,9 +438,10 @@ export class LaneService {
       if (open >= max) {
         throw conflict('lane_limit', `${open} of ${max} parallel lanes are open (owner-set limit)`, { max_lanes: max });
       }
+      const skipped: LaneSkipped[] = [];
       const candidate = {
         project_id: project.id,
-        task_ids: this.resolveTasks(project, input.tasks ?? []),
+        task_ids: this.resolveTasks(project, input.tasks ?? [], [], skipped),
         filter: this.resolveFilter(project, input.filter),
         owned_paths: [...new Set(input.owned_paths.map((p) => p.trim()))],
       };
@@ -461,7 +478,7 @@ export class LaneService {
       });
       const stored = this.repos.lanes.update(lane.id, { decision_id: decision.id })!;
       this.publish('lane.opened', stored, who.actor, `lane ${stored.key} opened: ${stored.name}`, { lane: stored });
-      return this.view(stored);
+      return withSkipped(this.view(stored), skipped);
     });
   }
 
@@ -474,9 +491,10 @@ export class LaneService {
         patch.add_tasks !== undefined ||
         patch.remove_tasks !== undefined ||
         patch.move !== undefined;
+      const skipped: LaneSkipped[] = [];
       const next = {
         project_id: lane.project_id,
-        task_ids: listChanged ? this.editList(project, lane, patch) : lane.task_ids,
+        task_ids: listChanged ? this.editList(project, lane, patch, skipped) : lane.task_ids,
         filter: patch.filter !== undefined ? this.resolveFilter(project, patch.filter) : lane.filter,
         owned_paths:
           patch.owned_paths !== undefined ? [...new Set(patch.owned_paths.map((p) => p.trim()))] : lane.owned_paths,
@@ -506,7 +524,7 @@ export class LaneService {
           fields,
         });
       }
-      return this.view(updated);
+      return withSkipped(this.view(updated), skipped);
     });
   }
 
