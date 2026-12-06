@@ -12,7 +12,8 @@ import { UNDO_MS } from './answers.js';
 
 export interface HeldAnswer {
   id: string;
-  option: string;
+  /** null = a text-only answer (an applied suggestion without an option, VM-932). */
+  option: string | null;
   text?: string;
   /** "A · Vault secret per environment". */
   label: string;
@@ -51,7 +52,7 @@ const sendAnswer: Send = async (a) => {
   }
   return (await api.ops.answerInboxItem({
     params: { id: a.id },
-    body: { option: a.option, ...(a.text ? { text: a.text } : {}) },
+    body: { ...(a.option ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}) },
   })) as InboxItem;
 };
 
@@ -63,7 +64,7 @@ function beacon(a: HeldAnswer): void {
       keepalive: true,
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json', 'idempotency-key': `held-${a.id}-${a.until}` },
-      body: JSON.stringify({ option: a.option, ...(a.text ? { text: a.text } : {}) }),
+      body: JSON.stringify({ ...(a.option ? { option: a.option } : {}), ...(a.text ? { text: a.text } : {}) }),
     }).catch(() => undefined);
   } catch {
     // Nothing more to do while the page goes away.

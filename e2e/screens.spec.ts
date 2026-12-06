@@ -12023,12 +12023,13 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   await page.getByRole('button', { name: /^A\s*OK/ }).click();
   await expect.poll(() => answers.at(-1)).toEqual({ option: 'ok' });
   expect(answers).toHaveLength(2);
-  // Discuss opens the project controller.
+  // Discuss opens the discussion beside the list (VM-932), still in the inbox; the card goes to the controller.
   await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
   await settle(page);
   await page.getByRole('button', { name: 'Discuss', exact: true }).click();
+  await expect(page.getByTestId('discuss-panel')).toBeVisible();
   await expect.poll(() => discussed).toBe(1);
-  await expect(page).toHaveURL(/\/projects\/shop\/controller/);
+  await expect(page).toHaveURL(new RegExp(`/inbox\\?.*discuss=${target.id}`));
   // The task drawer shows each assumption's inbox state.
   const tasks = await api<{ items: { key: string; title: string }[] }>(page, '/projects/shop/tasks');
   const vat = tasks.items.find((t) => t.title === 'Checkout: apply VAT per country')!;
