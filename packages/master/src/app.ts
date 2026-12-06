@@ -226,6 +226,7 @@ import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider 
 import { BuiltinGitProvider } from './git/builtin.js';
 import { registerGitHttp } from './git/http.js';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from './git/read-proxy.js';
+import { GitProxyLimiter } from './git/proxy-limiter.js';
 import {
   DeployKeys,
   HOST_KEY_FAILURE,
@@ -832,6 +833,18 @@ export async function buildApp({
   // Read-only git proxy (tasks VM-236/VM-237/VM-804): every run fetches its project's repos (the global controller:
   // every project's) through the master with a per-run read token; provider and repo credentials stay here.
   const gitReadProxy = db ? new GitReadProxy() : undefined;
+  // Load limit of pack transfers through the proxy (VM-857): master-wide config, read on every admission.
+  const gitProxyLimiter = db
+    ? new GitProxyLimiter(() => {
+        const { git } = resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config;
+        return {
+          maxActive: git.proxy_max_active,
+          maxQueued: git.proxy_max_queued,
+          queueWaitMs: git.proxy_queue_wait_s * 1000,
+          opTimeoutMs: git.proxy_op_timeout_min * 60_000,
+        };
+      }, now)
+    : undefined;
   if (db && gitReadProxy) {
     registerGitReadProxy(
       app,
@@ -871,6 +884,7 @@ export async function buildApp({
           });
         },
       },
+      gitProxyLimiter,
     );
   }
   const outbox =
@@ -3819,6 +3833,8 @@ export async function buildApp({
         });
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
         if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
+        if (gitProxyLimiter)
+          registerRoute(api, routes.getGitProxyStats, { repos: db.repos }, () => gitProxyLimiter.stats());
         if (masterHistory)
           registerRoute(api, routes.getMasterHistory, { repos: db.repos }, ({ query }) => masterHistory.list(query));
         // The data dir and its size for Settings › About (task VM-26), owner only.

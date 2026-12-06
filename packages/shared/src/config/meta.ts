@@ -1956,6 +1956,45 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
     },
+    'git.proxy_max_active': {
+      label: 'Git proxy: operations at once',
+      description:
+        "Clones, fetches and pushes of runs (pack transfers) the master's git proxy serves at the same time. More " +
+        'wait in order. Master-wide: only the global value counts. Packs are streamed, so each costs little master ' +
+        'memory, but a push is held in memory while it is checked (up to the push size limit).',
+      control: num(1, 256),
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['git.proxy_max_queued', 'git.proxy_queue_wait_s', 'git.proxy_op_timeout_min'],
+    },
+    'git.proxy_max_queued': {
+      label: 'Git proxy: operations waiting',
+      description:
+        'Git operations that may wait for a free slot. Beyond that the proxy refuses at once and git shows "VibeMachine ' +
+        'git proxy is busy". Master-wide.',
+      control: num(0, 10000),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'git.proxy_queue_wait_s': {
+      label: 'Git proxy: longest wait',
+      description:
+        'Seconds a git operation may wait for a free slot before it is refused with the busy message. Master-wide.',
+      control: num(1, 86400),
+      unit: 's',
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'git.proxy_op_timeout_min': {
+      label: 'Git proxy: longest operation',
+      description:
+        'Minutes one clone, fetch or push through the git proxy may take; then the proxy ends it and frees its slot. ' +
+        'Master-wide.',
+      control: num(1, 1440),
+      unit: 'min',
+      effect: 'immediate',
+      risk: 'careful',
+    },
     'mirrors.max_blob_mb': {
       label: 'Mirror push blob limit',
       description:

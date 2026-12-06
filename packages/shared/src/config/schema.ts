@@ -865,6 +865,14 @@ function build() {
       push_max_blob_mb: z.number().int().min(1).max(10_240),
       /** Largest push (MiB, the whole request) the proxy takes from an agent (task VM-806). Owner-only. */
       push_max_mb: z.number().int().min(1).max(10_240),
+      /**
+       * Git proxy load limits (task VM-857), master-wide (read from the global layer only): pack transfers running at
+       * once, more waiting in order, how long one may wait, how long one may run. Owner-only.
+       */
+      proxy_max_active: z.number().int().min(1).max(256),
+      proxy_max_queued: z.number().int().min(0).max(10_000),
+      proxy_queue_wait_s: z.number().int().min(1).max(86_400),
+      proxy_op_timeout_min: z.number().int().min(1).max(1440),
     }),
     /**
      * Pre-push scan of public mirror pushes (task VM-869): every `mirror_push` first scans the commits the mirror lacks
@@ -1410,7 +1418,15 @@ export const DEFAULT_CONFIG: Config = {
     danger_host_rules: null,
     danger_changelog_path: '~/CHANGELOG.md',
   },
-  git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200 },
+  git: {
+    poll_minutes: 5,
+    push_max_blob_mb: 50,
+    push_max_mb: 200,
+    proxy_max_active: 4,
+    proxy_max_queued: 50,
+    proxy_queue_wait_s: 600,
+    proxy_op_timeout_min: 30,
+  },
   mirrors: {
     max_blob_mb: 50,
     denied_paths: ['core', 'core.[0-9]*', '*.pem', '*.p12', '*.pfx', 'id_rsa', 'id_ecdsa', 'id_ed25519', '.env'],
