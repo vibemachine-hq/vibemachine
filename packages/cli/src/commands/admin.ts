@@ -1,5 +1,5 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
-import type { ConfigDocument, DangerState, Project, Repo, SecretInput } from '@vibem/shared';
+import type { ConfigDocument, DangerState, PausePoint, Project, Repo, SecretInput } from '@vibem/shared';
 import { ApiError, EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
@@ -164,12 +164,42 @@ const projectOpt = {
 
 const projectActions = (['pause', 'resume', 'archive', 'done'] as const).map((action): Command => ({
   path: ['project', action],
-  summary: `${action === 'done' ? 'mark the project done' : `${action} the project`}`,
+  summary:
+    action === 'pause'
+      ? 'pause the project (no automatic run starts); --after-cycle: take no new tasks, let the work in flight merge ' +
+        'and get tested, then pause'
+      : action === 'resume'
+        ? 'resume the project, or cancel its pause after cycle while it drains'
+        : `${action === 'done' ? 'mark the project done' : `${action} the project`}`,
   args: [{ name: 'project' }],
-  options: { project: projectOpt },
+  options:
+    action === 'pause'
+      ? {
+          project: projectOpt,
+          'after-cycle': {
+            type: 'boolean',
+            description: 'pause after the cycle: no new tasks, active runs finish, their work is merged and tested',
+          },
+          fixups: {
+            type: 'string',
+            value: '<leave|include>',
+            description:
+              'with --after-cycle: fix-ups test runs send back stay ready (leave, default) or count (include)',
+          },
+        }
+      : { project: projectOpt },
   write: true,
   async run(ctx) {
     const id = ctx.arg('project') ?? ctx.project();
+    // Pause after cycle (VM-945): a pause point of kind cycle; the project drains, then pauses.
+    if (action === 'pause' && ctx.flag('after-cycle')) {
+      const pt = await ctx.call('createPausePoint', { params: { id }, body: { after_cycle: true, ...fixupsOpt(ctx) } });
+      ctx.print(pt, () => drainLines(pt));
+      return;
+    }
+    if (action === 'pause' && ctx.str('fixups') !== undefined) {
+      throw new UsageError('--fixups belongs to --after-cycle', ctx.command);
+    }
     const op = (
       { pause: 'pauseProject', resume: 'resumeProject', archive: 'archiveProject', done: 'completeProject' } as const
     )[action];
@@ -177,6 +207,24 @@ const projectActions = (['pause', 'resume', 'archive', 'done'] as const).map((ac
     ctx.print(p, () => [projectLine(p)]);
   },
 }));
+
+/** `--fixups leave|include` of a pause after cycle (VM-945). */
+export function fixupsOpt(ctx: Context): { fixups?: 'leave' | 'include' } {
+  const v = ctx.str('fixups');
+  if (v === undefined) return {};
+  if (v !== 'leave' && v !== 'include') throw new UsageError('--fixups leave|include', ctx.command);
+  return { fixups: v };
+}
+
+/** What a pause after cycle answered (VM-945): draining with what it waits for, or paused at once. */
+export function drainLines(p: PausePoint): string[] {
+  if (p.fired_at !== null) return [`nothing in flight: the project is paused (${p.label})`];
+  const waiting = p.waiting ?? [];
+  return [
+    `draining ${p.label}: no new tasks; the project pauses when the cycle ends (cancel: vibem project resume)`,
+    ...(waiting.length ? ['waits for:', ...waiting.map((w) => `  ${w}`)] : []),
+  ];
+}
 
 /** Delete project with a trash (decision 65, task 452). */
 const projectTrash: Command[] = [

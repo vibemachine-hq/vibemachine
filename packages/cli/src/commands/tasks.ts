@@ -12,6 +12,7 @@ import type {
 } from '@vibem/shared';
 import { formatTaskNext, TASK_ACTIONS } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
+import { drainLines, fixupsOpt } from './admin.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
 import { readAttachments } from '../attachments.js';
@@ -996,8 +997,8 @@ export const taskCommands: Command[] = [
   {
     path: ['pause-point', 'add'],
     summary:
-      'pause the project after tasks (--after-task K,… [--on review]) or a milestone (--after-milestone M5); ' +
-      '--focus gives out only those tasks (+ --allow) until then',
+      'pause the project after tasks (--after-task K,… [--on review]), a milestone (--after-milestone M5) or the ' +
+      'work in flight (--after-cycle [--fixups include]); --focus gives out only those tasks (+ --allow) until then',
     options: {
       project: projectOpt,
       'after-task': { type: 'string', multiple: true, value: '<KEY,…>', description: 'pause after these tasks' },
@@ -1006,13 +1007,32 @@ export const taskCommands: Command[] = [
       focus: { type: 'boolean', description: 'until then, give out only the trigger tasks (and --allow)' },
       allow: { type: 'string', multiple: true, value: '<KEY,…>', description: 'more tasks allowed while focused' },
       recurring: { type: 'boolean', description: 'keep the point after it fires' },
+      'after-cycle': {
+        type: 'boolean',
+        description: 'pause after the cycle (VM-945): no new tasks; the work in flight is merged and tested first',
+      },
+      fixups: {
+        type: 'string',
+        value: '<leave|include>',
+        description: 'with --after-cycle: fix-ups test runs send back stay ready (leave, default) or count (include)',
+      },
     },
     async run(ctx) {
       const tasks = ctx.strs('after-task').length ? listOpt(ctx, 'after-task') : undefined;
       const milestone = ctx.str('after-milestone');
-      if ((tasks === undefined) === (milestone === undefined)) {
-        throw new UsageError('give --after-task <KEY,…> or --after-milestone <M>', ctx.command);
+      const cycle = ctx.flag('after-cycle');
+      if ([tasks, milestone, cycle || undefined].filter((x) => x !== undefined).length !== 1) {
+        throw new UsageError('give --after-task <KEY,…>, --after-milestone <M> or --after-cycle', ctx.command);
       }
+      if (cycle) {
+        const pt = await ctx.call('createPausePoint', {
+          params: { id: ctx.project() },
+          body: { after_cycle: true, ...fixupsOpt(ctx) },
+        });
+        ctx.print(pt, () => drainLines(pt));
+        return;
+      }
+      if (ctx.str('fixups') !== undefined) throw new UsageError('--fixups belongs to --after-cycle', ctx.command);
       const on = ctx.str('on');
       if (on !== undefined && on !== 'review' && on !== 'done') throw new UsageError('--on review|done', ctx.command);
       const p = await ctx.call('createPausePoint', {
@@ -1059,4 +1079,5 @@ const pausePointLine = (p: PausePoint) =>
     p.focus && 'focus',
     p.allow.length > 0 && `+${p.allow.length} allowed`,
     p.recurring && 'recurring',
+    !!p.waiting?.length && `draining, waits for: ${p.waiting.join('; ')}`,
   );

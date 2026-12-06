@@ -10,7 +10,8 @@
     "e2e/inbox-gone-project.spec.ts",
     "e2e/inbox-groups.spec.ts",
     "e2e/inbox-grouping.spec.ts",
-    "e2e/inbox-stale.spec.ts"
+    "e2e/inbox-stale.spec.ts",
+    "e2e/pause-after-cycle.spec.ts"
   ],
   "rules": [
     {
@@ -68,7 +69,7 @@
     { "paths": ["packages/web/src/pages/SearchPage.tsx"], "grep": "search" },
     { "paths": ["packages/web/src/pages/board/"], "grep": "board|task|lanes|research side mode|design side mode" },
     { "paths": ["packages/web/src/ui/scheduler.tsx"], "grep": "research side mode|design side mode|scheduler" },
-    { "paths": ["packages/web/src/pages/pause-points/"], "grep": "pause point" },
+    { "paths": ["packages/web/src/pages/pause-points/"], "grep": "pause point|pause after cycle" },
     { "paths": ["packages/web/src/pages/runs/"], "grep": "run" },
     {
       "paths": ["packages/web/src/pages/controller/", "packages/web/src/pages/chats/"],

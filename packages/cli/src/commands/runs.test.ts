@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '@vibem/shared';
 import { controlDetail, memoryUsed, monitorLines, pauseLines, pidsUsed, runState } from './runs.js';
+import { drainLines } from './admin.js';
 
 describe('vibem run show memory (task VM-441)', () => {
   const limits = { cpus: 2, memory_mb: 4096, pids: 1024, disk_gb: 20 };
@@ -367,5 +368,44 @@ describe('pause points in run mode / run scheduler (VM-175)', () => {
     ]);
     // The scheduler's reason already names the point.
     expect(pauseLines(pause, true)).toEqual(['pause points: after VM-12 done [focus] · after VM-13 review']);
+  });
+});
+
+describe('pause after cycle in run mode / project pause --after-cycle (VM-945)', () => {
+  const draining = {
+    id: '01J00000000000000000000003',
+    since: '2026-12-06T18:00:00.000Z',
+    fixups: 'leave' as const,
+    waiting: ['dev run ABC123 running (VM-12)', 'VM-13 in review, waits for a test run'],
+  };
+  it('says the project drains and what it waits for', () => {
+    expect(pauseLines({ paused_by: null, pending: [], draining })).toEqual([
+      'draining since 2026-12-06T18:00:00.000Z: no new tasks, pauses when the cycle ends; waits for: ' +
+        'dev run ABC123 running (VM-12); VM-13 in review, waits for a test run (cancel: vibem project resume)',
+    ]);
+  });
+  it('prints the drain a pause --after-cycle started, or the pause when nothing was in flight', () => {
+    const point = {
+      id: draining.id,
+      project_id: '01J00000000000000000000004',
+      trigger: { kind: 'cycle' as const, task_ids: [], fixups: 'leave' as const },
+      label: 'after this cycle (2 tasks in flight)',
+      focus: false,
+      allow: [],
+      recurring: false,
+      created_by: 'owner',
+      created_at: draining.since,
+      fired_at: null,
+      waiting: draining.waiting,
+    };
+    expect(drainLines(point)).toEqual([
+      'draining after this cycle (2 tasks in flight): no new tasks; the project pauses when the cycle ends (cancel: vibem project resume)',
+      'waits for:',
+      '  dev run ABC123 running (VM-12)',
+      '  VM-13 in review, waits for a test run',
+    ]);
+    expect(drainLines({ ...point, label: 'after this cycle (0 tasks in flight)', fired_at: draining.since })).toEqual([
+      'nothing in flight: the project is paused (after this cycle (0 tasks in flight))',
+    ]);
   });
 });

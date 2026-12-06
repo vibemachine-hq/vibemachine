@@ -690,8 +690,23 @@ export class Scheduler {
         continue;
       }
       const pause = this.opts.pauseState?.(project) ?? null;
+      // A draining project (pause after cycle, VM-945) says so: no new tasks, it pauses when the cycle ends.
+      const drain =
+        pause?.draining && project.status === 'active'
+          ? ` — draining (pause after cycle): no new tasks; pauses when ${
+              pause.draining.waiting.length
+                ? `these end: ${pause.draining.waiting.slice(0, 5).join('; ')}`
+                : 'the cycle ends'
+            }`
+          : '';
       const entry = (state: SchedulerProjectState, reason: string) =>
-        projects.push({ project_id: project.id, slug: project.slug, state, reason, ...(pause ? { pause } : {}) });
+        projects.push({
+          project_id: project.id,
+          slug: project.slug,
+          state,
+          reason: reason + drain,
+          ...(pause ? { pause } : {}),
+        });
       const running = active.filter((r) => r.project_id === project.id);
       if (running.length > 0) {
         const tests = running.filter((r) => r.mode === 'test').length;
