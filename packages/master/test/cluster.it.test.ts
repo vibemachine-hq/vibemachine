@@ -495,6 +495,19 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const byId = new Map(nodes.map((n) => [n.id, n.name]));
       expect(byId.get(chosen.node_id)).toBe('it-1');
       expect(byId.get(free.node_id)).toBe('it-2');
+      // The run branch status (VM-944): the master asks a running run's node over the real channel (protocol 39
+      // run.git_status) and always answers 200 — never node_outdated from a node of this tree. The replay workspace
+      // has no repo to list (and these nodes no run control), so the node's answer may be an error text or empty.
+      const git = await api<{ source: string; error: string | null; repos: unknown[] }>(
+        'GET',
+        `/runs/${chosen.id}/git`,
+      );
+      expect(git.status, JSON.stringify(git.body)).toBe(200);
+      expect(git.body.error ?? '').not.toMatch(/speaks protocol|update it for/);
+      appendFileSync(
+        join(tmpdir(), 'vibem-cluster-git-status.log'),
+        `${new Date().toISOString()} ${JSON.stringify(git.body)}\n`,
+      );
 
       for (const [run, node] of [
         [chosen, 'it-1'],
