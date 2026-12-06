@@ -199,6 +199,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   listIntegrations: 'integrations.read',
   getIntegration: 'integrations.read',
   getProjectIntegrations: 'integrations.read',
+  // Agent access (VM-821): the list is a read; calls and the MCP proxy decide read vs write per op in the service.
+  listIntegrationOps: 'integrations.ops_read',
   patchIntegration: 'integrations.edit',
   deleteIntegration: 'integrations.edit',
   testIntegration: 'integrations.edit',

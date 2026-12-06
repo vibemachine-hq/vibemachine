@@ -120,6 +120,8 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerGitAccountRoutes } from './api/git-account.js';
 import { registerGitRoutes } from './api/git.js';
 import { registerIntegrationRoutes } from './api/integrations.js';
+import { IntegrationMcpProxy } from './integrations/mcp-proxy.js';
+import { IntegrationOpsService } from './integrations/ops.js';
 import { LiveSmokeService } from './integrations/live-smoke.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
@@ -876,6 +878,29 @@ export async function buildApp({
   }
   const gitProvider = git ?? gitProviders?.default() ?? envGit;
   const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);
+  // Agent access to integrations (SPEC §17.44.6, task VM-821): ops and the "MCP for agents" proxy on the master.
+  const integrationOps =
+    db && integrationService
+      ? new IntegrationOpsService({
+          integrations: integrationService,
+          repos: db.repos,
+          ...(permissionService ? { permissions: permissionService } : {}),
+          ...(bus ? { events: bus } : {}),
+          ...(gitProviders ? { legacyGit: (name: string) => gitProviders.get(name) } : {}),
+          projectGitName: (projectId: string) => {
+            try {
+              return projectGit.forProject(projectId).name;
+            } catch {
+              return undefined;
+            }
+          },
+          now,
+        })
+      : undefined;
+  const integrationMcp =
+    db && integrationService && integrationOps
+      ? new IntegrationMcpProxy({ integrations: integrationService, ops: integrationOps, repos: db.repos })
+      : undefined;
   // Pull requests and issues of the git provider (SPEC §17.13, task VM-21): every `git.poll_minutes` and on demand.
   const providerSync = db
     ? new ProviderSync({
@@ -1492,6 +1517,7 @@ export async function buildApp({
   const mcpService = db
     ? new McpService({
         repos: db.repos,
+        ...(integrationMcp ? { generated: integrationMcp } : {}),
         allowInsecureSecrets: env.nodeSecretsInsecure === true,
         now,
         ...(secretVault ? { vault: secretVault } : {}),
@@ -2067,6 +2093,8 @@ export async function buildApp({
           gitFor: projectGit,
           ...(runLog ? { runLog } : {}),
           ...(skillService ? { skills: skillService } : {}),
+          // "MCP for agents" (VM-821): integration servers through the master's proxy.
+          ...(integrationMcp ? { integrationMcp } : {}),
           // The task's files into the run's workspace and prompt (task VM-150).
           ...(artifactService
             ? {
@@ -3073,7 +3101,15 @@ export async function buildApp({
             ...(lsRemote ? { lsRemote } : {}),
           },
         );
-        if (integrationService) registerIntegrationRoutes(api, { repos: db.repos }, integrationService, liveSmoke);
+        if (integrationService) {
+          registerIntegrationRoutes(
+            api,
+            { repos: db.repos },
+            integrationService,
+            liveSmoke,
+            integrationOps && integrationMcp ? { ops: integrationOps, mcp: integrationMcp } : undefined,
+          );
+        }
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
         registerPermissionRoutes(api, { repos: db.repos });
         registerPreferencesRoutes(

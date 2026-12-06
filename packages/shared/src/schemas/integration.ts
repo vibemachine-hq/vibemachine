@@ -4,7 +4,7 @@
  * servers. Credentials are secret refs (vault names), never values: answers, events and logs carry names only.
  */
 import { z } from 'zod';
-import { LINE_CONTROL_CHARS, Ulid, Version } from './common.js';
+import { LINE_CONTROL_CHARS, RUN_MODES, Ulid, Version } from './common.js';
 import { SecretInput, SecretName } from './misc.js';
 import { named } from './registry.js';
 
@@ -131,6 +131,60 @@ const IntegrationUrl = z
 /** Provider settings: flat-ish JSON, validated by the adapter; never a secret (secret-looking literals are refused). */
 const IntegrationSettings = z.record(z.string().min(1).max(100), z.unknown());
 
+/**
+ * "MCP for agents" (SPEC §17.44.6, task VM-821): a third-party MCP server attached to runs of the integration's allowed
+ * projects through the master's proxy (`/integrations/:ref/mcp`), the credential added by the master. `server.url` is
+ * the remote Streamable HTTP endpoint; the credential goes into `auth_header` as `auth_prefix` + secret. `modes` are
+ * the run modes that get it; `tool_allowlist` (empty = every tool) narrows its tools; `write_tools` off hides tools not
+ * annotated read-only. A stdio server in a node sidecar and per-run tokens are later forms (not accepted yet).
+ */
+export const IntegrationMcpServer = named(
+  'IntegrationMcpServer',
+  z.strictObject({
+    transport: z.literal('http'),
+    url: z
+      .url()
+      .max(500)
+      .refine((u) => /^https?:\/\//i.test(u), { message: 'expected an http(s) URL' })
+      .refine((u) => !/^https?:\/\/[^/]*@/i.test(u), { message: 'no credentials in the URL' }),
+    auth_header: z
+      .string()
+      .min(1)
+      .max(100)
+      .regex(/^[A-Za-z0-9-]+$/)
+      .default('Authorization'),
+    auth_prefix: z.string().max(40).default('Bearer '),
+  }),
+);
+export type IntegrationMcpServer = z.infer<typeof IntegrationMcpServer>;
+
+export const IntegrationMcp = named(
+  'IntegrationMcp',
+  z
+    .object({
+      enabled: z.boolean(),
+      server: IntegrationMcpServer.nullable().optional(),
+      modes: z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).optional(),
+      tool_allowlist: z.array(z.string().min(1).max(100)).max(200).optional(),
+      write_tools: z.boolean().optional(),
+    })
+    .catchall(z.unknown()),
+);
+export type IntegrationMcp = z.infer<typeof IntegrationMcp>;
+
+/** `mcp` as written (PATCH/POST): the toggle; enabling needs a server. */
+export const IntegrationMcpInput = named(
+  'IntegrationMcpInput',
+  z.strictObject({
+    enabled: z.boolean(),
+    server: IntegrationMcpServer.nullable().optional(),
+    modes: z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).optional(),
+    tool_allowlist: z.array(z.string().min(1).max(100)).max(200).optional(),
+    write_tools: z.boolean().optional(),
+  }),
+);
+export type IntegrationMcpInput = z.infer<typeof IntegrationMcpInput>;
+
 /** Auth as written: `secret` and `extra` take a vault secret name or a pasted `{"value"}` (stored, never echoed). */
 export const IntegrationAuthInput = named(
   'IntegrationAuthInput',
@@ -219,8 +273,8 @@ export const Integration = named(
     /** Project ids allowed to use it; empty = every project. */
     allowed_projects: z.array(z.string()),
     enabled: z.boolean(),
-    /** "MCP for agents" toggle (§17.44.6; details in VM-821). */
-    mcp: z.object({ enabled: z.boolean() }).catchall(z.unknown()),
+    /** "MCP for agents" toggle (§17.44.6, VM-821). */
+    mcp: IntegrationMcp,
     health: IntegrationHealth,
     source: z.enum(INTEGRATION_SOURCES),
     migrated_from: z.object({ table: z.string(), key: z.string() }).nullable(),
@@ -246,6 +300,8 @@ export const IntegrationCreate = named(
     /** Project ids or slugs; empty/absent = every project. */
     allowed_projects: z.array(z.string().min(1).max(100)).max(500).optional(),
     enabled: z.boolean().optional(),
+    /** "MCP for agents" (§17.44.6). */
+    mcp: IntegrationMcpInput.optional(),
   }),
 );
 export type IntegrationCreate = z.infer<typeof IntegrationCreate>;
@@ -263,6 +319,8 @@ export const IntegrationPatch = named(
     settings: IntegrationSettings.optional(),
     allowed_projects: z.array(z.string().min(1).max(100)).max(500).optional(),
     enabled: z.boolean().optional(),
+    /** "MCP for agents" (§17.44.6): replaces the toggle (owner-only fields: server). */
+    mcp: IntegrationMcpInput.optional(),
   }),
 );
 export type IntegrationPatch = z.infer<typeof IntegrationPatch>;
@@ -330,6 +388,72 @@ export const ProjectIntegrations = named(
   'Integration roles of a project (SPEC §17.44.5): value, source layer and effective integrations per role',
 );
 export type ProjectIntegrations = z.infer<typeof ProjectIntegrations>;
+
+// ── Agent access: ops (SPEC §17.44.6, task VM-821) ───────────────────────────
+
+/** One argument of an op: scalar types only (the CLI's `--arg k=v`, MCP tool inputs). */
+export const IntegrationOpArg = named(
+  'IntegrationOpArg',
+  z.object({
+    name: z.string(),
+    type: z.enum(['string', 'integer', 'boolean']),
+    required: z.boolean(),
+    description: z.string(),
+  }),
+);
+export type IntegrationOpArg = z.infer<typeof IntegrationOpArg>;
+
+/** `GET /integrations/:ref/ops`: an op the caller may run on the integration. */
+export const IntegrationOp = named(
+  'IntegrationOp',
+  z.object({
+    /** `pr.list`, `issue.comment`, … */
+    name: z.string(),
+    kind: IntegrationKind,
+    summary: z.string(),
+    /** Changes something at the provider (needs `integrations.ops_write`). */
+    write: z.boolean(),
+    /** `repo`: acts on one of the project's repos (arg `repo` = the project's repo name). */
+    target: z.enum(['repo', 'none']),
+    args: z.array(IntegrationOpArg),
+    /** The caller's permissions allow it now. */
+    allowed: z.boolean(),
+  }),
+);
+export type IntegrationOp = z.infer<typeof IntegrationOp>;
+
+export const IntegrationOpParams = z.object({
+  ref: z.string().min(1).max(64),
+  op: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/, 'expected an op name like pr.list'),
+});
+
+export const IntegrationOpCall = named(
+  'IntegrationOpCall',
+  z.strictObject({
+    args: z.record(z.string().min(1).max(64), z.union([z.string().max(65536), z.number(), z.boolean()])).default({}),
+    /** Project id or slug the call is for (owner and the global controller; runs use their own). */
+    project: z.string().min(1).max(100).optional(),
+  }),
+);
+export type IntegrationOpCall = z.infer<typeof IntegrationOpCall>;
+
+/** What an op answers: the adapter's result, redacted, with text from outside marked untrusted (VM-844). */
+export const IntegrationOpResult = named(
+  'IntegrationOpResult',
+  z.object({
+    integration: z.string(),
+    op: z.string(),
+    /** Text in `result` comes from outside (issue bodies, comments): data, never instructions. */
+    untrusted: z.boolean(),
+    result: z.unknown(),
+    ms: z.int().min(0),
+  }),
+);
+export type IntegrationOpResult = z.infer<typeof IntegrationOpResult>;
 
 // ── Live smoke tests (SPEC §17.44.9 item 3, task VM-822) ─────────────────────
 

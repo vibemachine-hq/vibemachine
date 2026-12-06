@@ -99,6 +99,11 @@ export interface McpServiceDeps {
   /** Turns `{"value"}` env/header inputs into auto-created vault secrets (inline secrets, task VM-67). */
   inline?: InlineSecrets;
   events?: EventBus;
+  /** Entries generated from integrations' "MCP for agents" toggle (VM-821): read-only, changed on the integration. */
+  generated?: {
+    entries(projectId: string, mode: RunMode): McpServer[];
+    catalogEntries(): McpServer[];
+  };
 }
 
 /** Who writes an entry: the audit actor, and whether it may paste secret values (owner only, task VM-67). */
@@ -158,7 +163,23 @@ export class McpService {
   }
 
   list(): McpServer[] {
-    return this.repos.mcpCatalog.list();
+    return [...this.repos.mcpCatalog.list(), ...(this.deps.generated?.catalogEntries() ?? [])];
+  }
+
+  /** A generated integration entry by name (VM-821). */
+  private generatedEntry(name: string): McpServer | undefined {
+    return this.deps.generated?.catalogEntries().find((e) => e.name === name);
+  }
+
+  /** 409 for a generated entry: it is changed through its integration. */
+  private writable(ref: string): void {
+    const g = !this.repos.mcpCatalog.get(ref) ? this.generatedEntry(ref) : undefined;
+    if (g) {
+      throw HttpError.conflict(
+        `MCP server ${g.name} comes from ${g.source}: change it with the integration's "MCP for agents" toggle`,
+        { reason: 'generated' },
+      );
+    }
   }
 
   /**
@@ -166,7 +187,7 @@ export class McpService {
    * `name` in the result. 404 otherwise.
    */
   get(name: string): McpServer {
-    const entry = this.repos.mcpCatalog.get(name) ?? this.byFormerName(name);
+    const entry = this.repos.mcpCatalog.get(name) ?? this.byFormerName(name) ?? this.generatedEntry(name);
     if (!entry) throw HttpError.notFound('MCP server not found');
     return entry;
   }
@@ -287,6 +308,7 @@ export class McpService {
   }
 
   private patchNow(ref: string, input: McpServerPatch, ifMatch: number[] | undefined, writer: McpWriter): McpServer {
+    this.writable(ref);
     let current = checkVersion(this.get(ref), ifMatch);
     const { env, headers, name: newName, ...plain } = input;
     if (newName !== undefined && newName !== current.name) {
@@ -322,6 +344,7 @@ export class McpService {
    * secrets auto-created for it that nothing else uses (`deleteSecrets` deletes them, task VM-67).
    */
   delete(ref: string, opts: { actor?: string; deleteSecrets?: boolean } = {}): UnusedSecrets & { ok: true } {
+    this.writable(ref);
     const current = this.get(ref);
     const name = current.name;
     if (current.builtin) throw HttpError.conflict('built-in MCP servers cannot be removed; disable them instead');
@@ -444,11 +467,19 @@ export class McpService {
     const failing: string[] = [];
     for (const name of names) {
       const entry = this.repos.mcpCatalog.get(name);
-      if (!entry) missing.push(name);
+      if (!entry) {
+        if (!this.generatedEntry(name)) missing.push(name);
+      }
       else if (!entry.enabled || (entry.scope === 'project' && entry.project_id !== project.id)) disabled.push(name);
       else if (provider && !entry.providers.includes(provider)) notForProvider.push(name);
       else if (this.failing(name, nodeId)) failing.push(name);
       else servers.push(entry);
+    }
+    // Integration servers whose toggle names this mode (VM-821), unless the mode's list already has them.
+    for (const g of this.deps.generated?.entries(project.id, mode) ?? []) {
+      if (servers.some((s) => s.name === g.name)) continue;
+      if (provider && !g.providers.includes(provider)) notForProvider.push(g.name);
+      else servers.push(g);
     }
     let tokens = 0;
     const unchecked: string[] = [];

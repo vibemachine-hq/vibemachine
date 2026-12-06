@@ -78,6 +78,8 @@ describe('route capabilities (VM-898)', () => {
       'promoteProject',
       'undoHistory',
       'compactGlobalController',
+      'callIntegrationOp',
+      'integrationMcp',
       'compactProjectController',
       'getProvision',
       'createProvision',

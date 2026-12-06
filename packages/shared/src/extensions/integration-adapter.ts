@@ -6,7 +6,12 @@
  * existing implementations behind adapters.
  */
 import type { ZodType } from 'zod';
-import type { IntegrationAuthMethod, IntegrationCapability, IntegrationKind } from '../schemas/integration.js';
+import type {
+  IntegrationAuthMethod,
+  IntegrationCapability,
+  IntegrationKind,
+  IntegrationOpArg,
+} from '../schemas/integration.js';
 import type { GitProvider } from './git.js';
 import type { NotificationChannel } from './notification.js';
 import type { ProviderAdapter } from './provider-adapter.js';
@@ -60,6 +65,32 @@ export interface IntegrationFacets {
   ai?: (cfg: IntegrationConfig) => ProviderAdapter;
 }
 
+/** Where an op acts: the master resolves it from the caller's project, never from a raw provider path. */
+export interface IntegrationOpTarget {
+  /** `target: repo`: the repo's name at the provider (from the project's repo record). */
+  repo?: string;
+}
+
+/**
+ * An op (SPEC §17.44.6, task VM-821): a named, typed operation an agent runs through the master, executed with the
+ * integration's credentials. Args are validated by the master against `args` before `run`; the result is redacted.
+ */
+export interface IntegrationOpDef {
+  name: string;
+  kind: IntegrationKind;
+  summary: string;
+  write: boolean;
+  target: 'repo' | 'none';
+  args: readonly IntegrationOpArg[];
+  /** The result carries text from outside (issue bodies, comments): marked untrusted. Default true. */
+  untrusted?: boolean;
+  run(
+    cfg: IntegrationConfig,
+    args: Readonly<Record<string, string | number | boolean>>,
+    target: IntegrationOpTarget,
+  ): Promise<unknown>;
+}
+
 export interface IntegrationAdapterCapabilities {
   /** The adapter can test a draft before it is stored (`POST /integrations/test`). */
   dryRun: boolean;
@@ -82,4 +113,6 @@ export interface IntegrationAdapter extends Extension<IntegrationAdapterCapabili
   /** The cheapest authenticated call, for the periodic check. */
   health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome>;
   readonly facets?: IntegrationFacets;
+  /** Ops agents may call through the master (§17.44.6); a `git` facet adds the generic git ops on its own. */
+  readonly ops?: readonly IntegrationOpDef[];
 }
