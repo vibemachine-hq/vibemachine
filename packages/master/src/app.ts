@@ -41,6 +41,7 @@ import {
   CONFIG_REFS,
   type ConfigRefKind,
   nodeSetting,
+  isSideMode,
 } from '@vibem/shared';
 import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
 import {
@@ -63,6 +64,8 @@ import { NodeImageBootstrapper } from './registry/build-script.js';
 import { registerBuildScriptRoutes } from './api/build-script.js';
 import { projectConfigOf } from './runs/side-modes.js';
 import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
+import { PLACEMENT_WAIT_PREFIX, placementWaitItem, placementWaitKey } from './scheduler/placement-wait.js';
+import { PlacementWaitFixes } from './scheduler/placement-wait-fixes.js';
 import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
@@ -2184,6 +2187,48 @@ export async function buildApp({
           new HealthItems({ repos: db.repos, events: bus, now }).resolve(sideStuckKey(project.id, mode), why);
         },
       },
+      // Ready work no node takes for `cluster.placement_wait_minutes` (task VM-948): one item per mode/lane.
+      placementWait: {
+        raise: (project, stream, reason, since, forceNode) => {
+          const nodes = db.repos.nodes.list();
+          const types = isSideMode(stream.mode)
+            ? (projectConfigOf(db.repos, project.id).modes[stream.mode].task_types as readonly string[])
+            : null;
+          const waiting = types
+            ? db.repos.tasks
+                .list(project.id)
+                .filter((t) => t.status === 'ready' && types.includes(t.type))
+                .map((t) => t.key)
+            : [];
+          const item = placementWaitItem({
+            project,
+            stream,
+            reason,
+            since,
+            nodeIds: new Map(nodes.map((n) => [n.name, n.id])),
+            forceNode,
+            waiting,
+            usage: (name) => {
+              const ram = nodes.find((n) => n.name === name)?.last_heartbeat?.ram;
+              return ram ? `free RAM now ${gb(ram.free_mb)} of ${gb(ram.total_mb)}` : null;
+            },
+          });
+          new HealthItems({ repos: db.repos, events: bus, now }).raise({
+            ...item,
+            project_id: project.id,
+            urgency: 'urgent',
+          });
+        },
+        resolve: (project, stream, why) => {
+          new HealthItems({ repos: db.repos, events: bus, now }).resolve(placementWaitKey(project.id, stream), why);
+        },
+        sweep: (live) => {
+          const health = new HealthItems({ repos: db.repos, events: bus, now });
+          for (const item of health.openWith(PLACEMENT_WAIT_PREFIX)) {
+            if (!live.has(item.dedup_key!)) health.resolve(item.dedup_key!, 'the work no longer waits for a node');
+          }
+        },
+      },
       // Work held back by a subtask whose mode cannot run is not "no work" (task VM-770).
       blockedParents: (project, lane) =>
         new TaskService({ db, laneScope })
@@ -2207,6 +2252,33 @@ export async function buildApp({
       app.addHook('preClose', async () => sched.stop());
     }
     schedulerStatus = () => ({ ...sched.status(), ...(schedulerEnabled ? {} : notRunning) });
+    // The one-click fixes of stuck-placement items (task VM-948): allow the mode on a node, start now on a node.
+    if (bus && nodeService) {
+      const fixes = new PlacementWaitFixes({
+        repos: db.repos,
+        events: bus,
+        allowMode: (node, mode) => {
+          const allowed = nodeSetting(node.settings, 'runtime.allowed_modes') as readonly string[];
+          if (allowed.includes(mode)) return;
+          nodeService.patch(node.id, { settings: { 'runtime.allowed_modes': [...allowed, mode] } });
+        },
+        start: (project, body) => runService.start(project, body, 'owner'),
+        note: (item, text) => {
+          const current = db.repos.inbox.get(item.id) ?? item;
+          db.repos.inbox.update(item.id, {
+            thread: [...current.thread, { by: 'system', text, at: new Date(now()).toISOString() }],
+          });
+        },
+        forget: (key) => sched.forgetWait(key),
+      });
+      const off = bus.subscribe((event) => {
+        if (event.type !== 'inbox.answered') return;
+        void fixes
+          .onAnswered(event.data as unknown as InboxItem)
+          .catch((err: unknown) => app.log.warn({ err }, 'placement fix failed'));
+      });
+      app.addHook('onClose', async () => void off());
+    }
   }
   // Self-test (SPEC §17.37, task VM-121): on demand, daily and after an upgrade (with the scheduler).
   const doctor = db
@@ -4359,3 +4431,6 @@ function setupPollMinutes(repos: Pick<Repositories, 'config'>): number {
     return 5;
   }
 }
+
+/** `2.1 GB` (stuck-placement items, VM-948). */
+const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;

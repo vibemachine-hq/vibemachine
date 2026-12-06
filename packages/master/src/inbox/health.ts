@@ -45,6 +45,8 @@ export interface HealthRaise {
    * `HEALTH_ONE_SHOT_DAYS` unless answered sooner.
    */
   oneShot?: boolean;
+  /** Fixes the owner can apply with one click (task VM-948); a handler of `inbox.answered` applies them. */
+  options?: { key: string; label: string; description?: string }[];
 }
 
 export interface HealthItemsOptions {
@@ -105,6 +107,7 @@ export class HealthItems {
       ...(input.run_id ? { run_id: input.run_id } : {}),
       ...(input.account_id ? { account_id: input.account_id } : {}),
       dedup_key: input.key,
+      ...(input.options?.length ? { options: input.options } : {}),
       created_by: input.by ?? 'system',
       ...(input.oneShot
         ? {
