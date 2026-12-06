@@ -51,7 +51,7 @@ beforeEach(() => {
     // A run's normal sources (the run token, the account) must not reach a salvage.
     sources: [() => ({ VIBEM_TOKEN: 'run-token', CLAUDE_CODE_OAUTH_TOKEN: 'oauth' })],
     salvage: () => salvage,
-    salvageSources: [(r) => salvage.sessionEnv(r.id), () => ({ VIBEM_GIT_SSH_KEY: 'deploy-key' })],
+    salvageSources: [(r) => salvage.sessionEnv(r.id), () => ({ VIBEM_GIT_NODE_PROXY_TOKEN: 'vgn_salvage' })],
   });
 });
 afterEach(() => mdb.close());
@@ -107,7 +107,7 @@ describe('RunSalvage (VM-155)', () => {
       VIBEM_GIT_TOKEN: 'read',
       VIBEM_GIT_PUSH_TOKEN: 'push',
       VIBEM_GIT_ORIGIN: 'http://git',
-      VIBEM_GIT_SSH_KEY: 'deploy-key',
+      VIBEM_GIT_NODE_PROXY_TOKEN: 'vgn_salvage',
     });
     expect(() => sessions.forRun(other.id, lost.id, { secure: true })).toThrow(/not assigned to this node/);
     const [delivered] = mdb.repos.events.list({ type: 'secrets.delivered', run_id: lost.id });

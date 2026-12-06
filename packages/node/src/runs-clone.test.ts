@@ -332,12 +332,13 @@ describe('runs clone their repos themselves (VM-952)', () => {
       },
     );
     const id = '01M8A00000000000000000DCK1';
-    // A master whose proxy serves SSH remotes (VM-960) and a project with an SSH repo: the deploy key stays node-side.
+    // A master whose proxy serves SSH remotes (VM-960) and a project with an SSH repo: the node's proxy token
+    // (VM-963) stays node-side; no deploy key reaches the node at all.
     secrets = {
       ...secrets,
       VIBEM_GIT_READ_PROXY_SSH: '1',
-      VIBEM_GIT_SSH_KEY: '-----BEGIN PRIVATE KEY-----\nnode-only-key\n-----END PRIVATE KEY-----',
-      VIBEM_GIT_KNOWN_HOSTS: '[ssh.example.invalid]:22 ssh-ed25519 AAAApinned',
+      VIBEM_GIT_NODE_PROXY_TOKEN: 'vgn_node-only-token',
+      VIBEM_GIT_NODE_PROXY: '/git-proxy',
     };
     runtime.script({
       output: [
@@ -353,7 +354,9 @@ describe('runs clone their repos themselves (VM-952)', () => {
     expect(exitOf(id)?.outcome, exitOf(id)?.reason ?? '').toBe('succeeded');
     expect(prepared[0]!.clone).toBe(true);
     expect(prepared[0]!.readProxySsh).toBe(true);
-    expect(prepared[0]!.ssh?.key).toMatch(/node-only-key/); // the node's own git (post-run push) keeps it
+    // The node's own git (post-run push) reaches SSH repos through the proxy with it.
+    expect(prepared[0]!.ssh?.token).toBe('vgn_node-only-token');
+    expect(prepared[0]!.ssh?.url).toMatch(/\/git-proxy$/);
     expect(finished).toEqual([`workspace@${'c'.repeat(40)}`]);
     const [clone, agent] = runtime.started;
     expect(clone!.runId).toBe(`${id}-clone`);
@@ -370,9 +373,9 @@ describe('runs clone their repos themselves (VM-952)', () => {
     expect(agent!.runId).toBe(id);
     expect(agent!.env.VIBEM_CLONE_PLAN).toBeUndefined();
     expect(agent!.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
-    // The deploy key and pinned host keys reach no container of the run (VM-961).
+    // The node token reaches no container of the run (VM-963).
     for (const c of [clone!, agent!])
-      expect(JSON.stringify([c.env, c.secretEnv ?? {}])).not.toMatch(/node-only-key|AAAApinned|VIBEM_GIT_SSH_KEY/);
+      expect(JSON.stringify([c.env, c.secretEnv ?? {}])).not.toMatch(/vgn_node-only-token|VIBEM_GIT_NODE_PROXY/);
     // One workspace step: started, then ok with what the fetch brought (VM-772).
     const w = steps.filter((s) => s.step === 'workspace');
     expect(w.map((s) => s.state)).toEqual(['started', 'ok']);

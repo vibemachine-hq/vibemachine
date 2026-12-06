@@ -146,3 +146,47 @@ export async function startReadProxyStand(
     },
   };
 }
+
+/**
+ * A bare master git proxy for SSH ITs outside the master package (task VM-963: packages/node/test/ssh.it.test.ts): one
+ * upstream resolver, a real {@link SshBridge} (real ssh), agents denied fetch and push (node tokens are not bound by
+ * that), pushes recorded. `close` stops it.
+ */
+export async function startSshProxyStand(
+  dir: string,
+  upstream: Parameters<typeof registerGitReadProxy>[2],
+): Promise<{ proxyUrl: string; proxy: GitReadProxy; pushes: ProxyPushAudit[]; close(): Promise<void> }> {
+  const proxy = new GitReadProxy();
+  const pushes: ProxyPushAudit[] = [];
+  let app: FastifyInstance | undefined;
+  const port = await listenOnTestPort(async (p) => {
+    const a = Fastify();
+    registerGitReadProxy(
+      a,
+      proxy,
+      upstream,
+      () => false,
+      undefined,
+      {
+        mayPush: () => false,
+        limits: () => ({ maxBlobBytes: 8 << 20, maxBytes: 64 << 20 }),
+        onPush: (x) => pushes.push(x),
+      },
+      undefined,
+      new SshBridge({ dir: join(dir, 'ssh-bridge') }),
+    );
+    try {
+      await a.listen({ port: p, host: '127.0.0.1' });
+    } catch (err) {
+      await a.close().catch(() => undefined);
+      throw err;
+    }
+    app = a;
+  });
+  return {
+    proxyUrl: `http://127.0.0.1:${port}/git-proxy`,
+    proxy,
+    pushes,
+    close: async () => void (await app?.close()),
+  };
+}

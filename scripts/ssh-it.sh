@@ -31,8 +31,14 @@ fi
 trap it_cleanup EXIT
 it_cleanup
 it_network
+# The tests fail authentication on purpose (the deploy key before it is added): OpenSSH >= 9.8 would then refuse the
+# test client's address for a while (PerSourcePenalties), which the master's per-request bridge connections hit (VM-963).
+penalties=()
+if docker run --rm --memory 64m "$image" /usr/sbin/sshd -t -o PerSourcePenalties=no >/dev/null 2>&1; then
+  penalties=(-o PerSourcePenalties=no)
+fi
 it_run --name "$it_name" --memory 64m --memory-swap 64m --pids-limit 64 "${it_publish[@]}" \
-  "$image" /usr/sbin/sshd -D -e -p "$it_inner" >/dev/null
+  "$image" /usr/sbin/sshd -D -e -p "$it_inner" "${penalties[@]}" >/dev/null
 for _ in $(seq 30); do
   ssh-keyscan -T 2 -p "$it_port" "$it_host" 2>/dev/null | grep -q ssh- && break
   sleep 1
