@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Ulid } from './common.js';
+import { QueryFlag, Ulid } from './common.js';
 import { named } from './registry.js';
 
 /** Searchable entity types (SPEC §4.11 / UI "Search"); `run` = the text of run transcripts (task VM-9). */
@@ -9,7 +9,10 @@ export type SearchType = z.infer<typeof SearchType>;
 
 /** `GET /search` */
 export const SearchQuery = z.object({
-  /** Words to find (prefix-matched, all must occur); a task key (`SM-12`) also finds that task first. */
+  /**
+   * Words to find (prefix-matched; all must occur, or about half with `match=any`); a task key (`SM-12`) also finds
+   * that task first.
+   */
   q: z.string().trim().min(1).max(500),
   /** Comma-separated subset of `task,inbox,memory,run` (default all). */
   types: z
@@ -36,6 +39,34 @@ export const SearchQuery = z.object({
   project: z.string().optional(),
   /** Only items changed (tasks) or created (inbox, memory) at or after this time (task 385). */
   since: z.iso.datetime().optional(),
+  /**
+   * Only tasks and inbox items with one of these statuses (comma list, task VM-891); memory and run hits are not
+   * filtered by it.
+   */
+  status: z
+    .string()
+    .transform((s) => [
+      ...new Set(
+        s
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    ])
+    .optional(),
+  /**
+   * `true`: only open work (task VM-891): tasks in every status except done and cancelled, open inbox items; memory
+   * and run hits are not filtered by it. Not together with `status`.
+   */
+  open: QueryFlag.optional(),
+  /**
+   * `all` (default): every word must occur. `any` (task VM-891): any word may occur; a hit needs at least `min_match`
+   * of the distinct words (default about half, common English stop words left out) and hits sharing more words rank
+   * first. For duplicate search with a draft title.
+   */
+  match: z.enum(['all', 'any']).optional(),
+  /** With `match=any`: the fewest distinct query words a hit must contain (default about half of them). */
+  min_match: z.coerce.number().int().min(1).max(32).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   /** Merged hits to skip (VM-699: the search screen's Load more); `offset + limit` at most `SEARCH_COUNT_CAP`. */
   offset: z.coerce.number().int().min(0).max(900).optional(),
@@ -59,6 +90,9 @@ export const SearchHit = named(
     snippet: z.string(),
     /** bm25 rank (lower = better), comparable across types. */
     rank: z.number(),
+    /** With `match=any` (task VM-891): how many of the distinct query words the hit contains, and of how many. */
+    matched: z.int().min(0).optional(),
+    words: z.int().min(0).optional(),
   }),
   'One typed search result',
 );

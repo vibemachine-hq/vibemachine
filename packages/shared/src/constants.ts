@@ -35,8 +35,15 @@ export const isOpenAssumption = (text: string): boolean => !text.startsWith(ANSW
 /**
  * Built-in skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills,
  * task 146); the UI names them instead of "not enabled" (task 451). `owner-checks` (task VM-460) is used in danger mode.
+ * `file-bug` (task VM-890) is also a project controller default; listed here so the global controller keeps it when the
+ * global `skills.controller` list is the owner's own.
  */
-export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = ['project-setup', 'node-and-accounts', 'owner-checks'];
+export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = [
+  'project-setup',
+  'node-and-accounts',
+  'owner-checks',
+  'file-bug',
+];
 
 /** What a run asks the project controller to do (task VM-244); `other` for anything else. */
 export const CONTROLLER_REQUEST_ACTIONS = ['cancel_task', 'reprioritise', 'merge', 'settings', 'other'] as const;

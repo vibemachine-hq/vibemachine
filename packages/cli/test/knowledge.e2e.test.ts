@@ -298,4 +298,60 @@ describe('vibem search', () => {
     expect((await vibem(['search', 'x', '-n', '500'])).code).toBe(2);
     expect((await vibem(['search'])).code).toBe(2);
   });
+
+  it('--open, --status, --any and --min-match (VM-891)', async () => {
+    await vibem(['project', 'new', 'Dup Proj']);
+    const D = { env: { VIBEM_PROJECT: 'dup-proj' } };
+    const open = await newTask('dup-proj', 'Playlist sync drops tracks after a conflict');
+    const done = await newTask('dup-proj', 'Playlist sync conflict loses tracks');
+    expect((await vibem(['task', 'done', done], D)).code).toBe(0);
+    const draft = 'When playlists conflict the sync drops tracks';
+    expect((await vibem(['search', draft, '-p', 'dup-proj'])).out).toEqual(['(no hits)']);
+    const any = await vibem(['search', draft, '-p', 'dup-proj', '--any']);
+    expect(any.out.map((l) => l.split('  ')[1])).toEqual([open, done]);
+    expect(any.out[0]).toMatch(/ {2}5\/5 words {2}/);
+    const anyOpen = await vibem(['search', draft, '-p', 'dup-proj', '--any', '--open']);
+    expect(anyOpen.out.map((l) => l.split('  ')[1])).toEqual([open]);
+    expect((await vibem(['search', 'playlist', '-p', 'dup-proj', '--status', 'done'])).out).toHaveLength(1);
+    expect((await vibem(['search', draft, '-p', 'dup-proj', '--any', '--min-match', '5'])).out).toHaveLength(1);
+    expect((await vibem(['search', 'x', '--open', '--status', 'done'])).code).toBe(2);
+    expect((await vibem(['search', 'x', '--min-match', '2'])).code).toBe(2);
+  });
+});
+
+describe('vibem task similar (VM-891)', () => {
+  it('top open tasks for a draft title and description; --all adds done and cancelled', async () => {
+    await vibem(['project', 'new', 'Sim Proj']);
+    const S = { env: { VIBEM_PROJECT: 'sim-proj' } };
+    const near = await newTask('sim-proj', 'Node agent memory grows until the run is killed');
+    const partial = await newTask('sim-proj', 'Node agent restarts on a lost heartbeat');
+    const closed = await newTask('sim-proj', 'Agent memory leak on long runs');
+    await newTask('sim-proj', 'Login page typo');
+    expect((await vibem(['task', 'done', closed], S)).code).toBe(0);
+
+    const res = await vibem(['task', 'similar', 'Node agent memory keeps growing during long runs'], S);
+    expect(res.code).toBe(0);
+    expect(res.out[0]).toMatch(
+      new RegExp(`^${near} {2}ready {2}Node agent memory grows until the run is killed {2}\\d+/\\d+ words$`),
+    );
+    expect(res.out.join('\n')).not.toContain(closed);
+    expect(res.out.join('\n')).not.toContain('Login page typo');
+
+    const all = await vibem(['task', 'similar', 'Node agent memory keeps growing during long runs', '--all'], S);
+    expect(all.out.map((l) => l.split('  ')[0])).toContain(closed);
+
+    // A description adds words; the threshold stays about half of the title's words.
+    const withBody = await vibem(['task', 'similar', 'Agent restarts', '-d', '@draft.md', '--json'], {
+      ...S,
+      files: { 'draft.md': 'After a lost heartbeat the node agent restarts and the run is lost.' },
+    });
+    const items = parse<{ items: { key: string; matched: number; words: number }[] }>(withBody.out).items;
+    expect(items.map((i) => i.key)).toContain(partial);
+    expect(items.every((i) => i.matched >= 1 && i.words > 2)).toBe(true);
+
+    expect((await vibem(['task', 'similar', 'zzzz qqqq'], S)).out).toEqual([
+      '(no similar open tasks; --all includes done and cancelled)',
+    ]);
+    expect((await vibem(['task', 'similar', 'x', '-n', '500'], S)).code).toBe(2);
+  });
 });

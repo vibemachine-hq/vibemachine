@@ -32,6 +32,7 @@ describe('built-in skills', () => {
   it('ship the SPEC §13.2 set with valid frontmatter and a modest context cost', () => {
     expect(BUILTIN_SKILLS.map((s) => s.name).sort()).toEqual(
       [
+        'file-bug',
         'inbox-triage',
         'merge-resolution',
         'node-and-accounts',
@@ -75,6 +76,9 @@ describe('built-in skills', () => {
     for (const s of BUILTIN_SKILLS) {
       for (const span of vibemSpans(s.content).flatMap(expandAlternatives)) {
         const words = span.split(' ').slice(1);
+        // `vibem <group> --help` lists a group's commands (VM-890): fine when some command starts with the group.
+        const group = words.slice(0, -1);
+        if (words.at(-1) === '--help' && COMMANDS.some((c) => group.every((w, i) => c.path[i] === w))) continue;
         const cmd = findCommand(COMMANDS, words);
         if (!cmd) {
           problems.push(`${s.name}: unknown command \`${span}\``);
@@ -87,6 +91,7 @@ describe('built-in skills', () => {
             .filter(Boolean),
         );
         for (const w of words.slice(cmd.path.length)) {
+          if (w === '--') break; // the rest is the command run on a node (`vibem node exec <n> -- <command>`)
           if (w.startsWith('--')) {
             const name = w.slice(2).split('=')[0]!;
             if (!(name in opts)) problems.push(`${s.name}: \`${span}\`: no option --${name}`);

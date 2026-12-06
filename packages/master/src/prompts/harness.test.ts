@@ -153,6 +153,25 @@ describe('harness prompts (task 44)', () => {
     expect(HARNESS_DEFAULTS.controller).toMatch(/`parallel\.\*`[^)]*\)[^.]*yours only while[^.]*`allow_all`/s);
   });
 
+  it('global controller: finding and filing VibeMachine bugs, and who creates join tokens (VM-890)', () => {
+    const g = GLOBAL_CONTROLLER_HARNESS;
+    const section = /^## Finding and filing VibeMachine bugs$([\s\S]*?)^## /m.exec(g)?.[1] ?? '';
+    expect(section).not.toBe('');
+    expect(section).toContain('`file-bug` skill');
+    expect(section).toMatch(/Source: read-only/);
+    expect(section).toContain('`vibem repo ls -p <slug>`');
+    expect(section).toContain('`vibem task similar "<draft title>" -p <slug>`');
+    expect(section).toContain('`vibem search "<words>" --open --any -p <slug>`');
+    expect(section).toContain('`-d @<file>`');
+    expect(section).toContain('`vibem task attach -p <slug> <KEY> <file>`');
+    // VM-437: the global controller creates join and provision tokens; the value goes to the owner's inbox.
+    const block = (label: string) => new RegExp(`\\*\\*${label}\\*\\*:([^\\n]|\\n {2})*`).exec(g)![0];
+    expect(block("The owner's")).not.toMatch(/join|provision/);
+    expect(block("Yours, like the owner's")).toMatch(
+      /join and provision tokens[^.]*`vibem node token create`[^.]*`vibem node provision`[^.]*value goes to the owner's inbox, never to you/s,
+    );
+  });
+
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
     expect(tokens.dev).toBeLessThanOrEqual(1650);

@@ -2512,7 +2512,9 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
 #### 13.2 Skills (built-in + custom)
 - **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (skill
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
-  `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts);
+  `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts),
+  `file-bug` (task VM-890: reproduce, evidence with ids, the code behind it, duplicate search, file, two lines to the
+  owner; the global controller harness section "Finding and filing VibeMachine bugs" points at it);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
@@ -2534,8 +2536,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`; chat none. The global controller additionally gets `project-setup`, `node-and-accounts` and
-  `owner-checks`
+  `troubleshoot-runs`, `file-bug`; chat none. The global controller additionally gets `project-setup`,
+  `node-and-accounts`, `owner-checks` and `file-bug` (kept when the owner's global `skills.controller` list drops it)
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
@@ -2579,6 +2581,10 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
    of every run go into an FTS5 index as they are ingested (tool calls stay out); runs from before are indexed by the
    `gc` job, and a transcript retention deletes leaves the index too. A hit is a run (its best entry, title `<mode>
    run · <first task>`) and opens the run page; the Search screen filters them with the Transcripts chip.
+   Duplicate search (task VM-891): `GET /search` also takes `open=true` / `status=<list>` (tasks and inbox items) and
+   `match=any` (a hit shares at least about half the distinct words, stop words out, more shared words first);
+   `vibem task similar "<draft title>" [-d @draft.md]` lists a project's open tasks most like a draft before a bug is
+   filed (skill `file-bug`).
 Desktop + phone (390 px) layouts; dark/light; English only.
 
 ### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)

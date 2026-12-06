@@ -1,7 +1,7 @@
 /**
  * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; task 146
  * adds the controller skills (project-setup, roadmap-planning, project-config, inbox-triage, node-and-accounts,
- * troubleshoot-runs; VM-460: owner-checks) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
+ * troubleshoot-runs; VM-460: owner-checks; VM-890: file-bug) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
  * skill and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
  * description is always in context, the body only when the agent opens the skill.
  */
@@ -438,6 +438,55 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
   vs skipped (with reasons), bugs filed. VibeMachine appends a "UI checks" line too.
 `;
 
+/**
+ * Task VM-890 (proposal VM-802 §4.1): one precise, deduplicated bug instead of the same investigation by hand. It
+ * names only commands this CLI has; source reading points at `--help` until the clone command exists. VM-891: the
+ * duplicate step uses `task similar` and `search --open --any`.
+ */
+const FILE_BUG = `---
+name: file-bug
+description: Turn a VibeMachine problem into one precise, deduplicated bug - reproduce, collect evidence, read the code, search for duplicates, file it in the right project and tell the owner in two lines. Use when the owner reports a problem, when you find one while diagnosing, or before filing any bug.
+---
+
+# Filing a bug
+
+## 1. Reproduce and pin down
+- The symptom in one line: what happened, what was expected, since when.
+- Reproduce with the smallest command or click path; note the exact command, ids and time (UTC).
+- It does not reproduce: say so and collect what is there anyway.
+
+## 2. Evidence (ids, not prose)
+- Runs: \`vibem run show <id>\`, \`vibem run log <id> --errors\`, \`vibem run log <id> --tail 50\`,
+  \`vibem run log <id> --system\` (setup and lifecycle steps), \`vibem history task <KEY>\`.
+- Jobs and nodes: \`vibem job logs <id>\`, \`vibem node logs <node>\`, \`vibem node history <node> --since 2h\`.
+- Master: \`vibem doctor --last\` (the self-test); its own log through the machine it runs on.
+- Machine: \`vibem diag inspect --node <n> -- <reading command>\`, \`vibem node exec <n> -- <command>\`.
+- Copy only the lines that matter; never secrets or tokens.
+
+## 3. Read the code
+- Find the function behind the symptom and name it as file:line. The source is a read-only clone of the project's
+  repos (\`vibem repo ls -p <project>\` lists them; \`vibem repo --help\` shows the clone command where your session has
+  one). No access: say so in the bug instead of guessing paths.
+- Say what the code does, not only what the UI shows; give the likely cause as a hypothesis.
+
+## 4. Duplicates
+- \`vibem task similar "<draft title>" -p <project>\` (add \`-d @<file>\` with the draft body; \`--all\` also shows done
+  and cancelled tasks), then \`vibem search "<key words>" --open --any -p <project>\` for inbox items and memory.
+- A match: add the new evidence to it (\`vibem task show <KEY>\`, then \`vibem task set <KEY> -d @<file>\` with its text
+  plus yours, or attach a file) instead of filing a second bug. A done task that broke again: a new bug naming it.
+
+## 5. File
+- Write the body to a file, then \`vibem task add "<symptom in one line>" -p <project> --type bug --priority <0-3>
+  -d @<file> --acc "<observable fix>"\`. Sections: Symptom, Repro, Evidence (ids, lines), Likely cause (file:line),
+  Acceptance. Give it the milestone of the area (\`vibem milestone ls -p <project>\`).
+- Priority: 0 = data loss, security or everything stuck; 1 = a main flow broken; 2 = a workaround exists;
+  3 = cosmetic.
+- Files and screenshots: \`vibem task attach <KEY> <file> -p <project>\` (works across projects).
+
+## 6. Tell the owner
+- Two lines: what is broken, the key of the bug, and whether anything needs them now.
+`;
+
 /** Skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills). */
 export { GLOBAL_CONTROLLER_SKILLS } from '@vibem/shared';
 
@@ -449,6 +498,7 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   { name: 'inbox-triage', content: INBOX_TRIAGE },
   { name: 'node-and-accounts', content: NODE_AND_ACCOUNTS },
   { name: 'troubleshoot-runs', content: TROUBLESHOOT_RUNS },
+  { name: 'file-bug', content: FILE_BUG },
   { name: 'ui-testing', content: UI_TESTING },
   { name: 'merge-resolution', content: MERGE_RESOLUTION },
   { name: 'test-session', content: TEST_SESSION },
