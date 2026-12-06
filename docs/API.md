@@ -28,8 +28,17 @@ CLI details (task 193): settings come from env (`VIBEM_API`, `VIBEM_TOKEN`, `VIB
 `vibem-master token create [--name N] [--scope S]` (SPEC §12 local recovery; task 264). Every invocation sends one `X-Request-Id` and a W3C `traceparent`; each POST carries an
 `Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries). Write commands
 take `--if-version <n>` (If-Match; a conflict prints the current version). List commands take `--limit`, `--cursor`,
-`--all` (follow `next_cursor`), `--fields a,b` and repeatable `--filter field[op]=value` (`field=value` = `eq`); the
-next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or network, 2 usage error.
+`--all` (follow `next_cursor`), `--fields a,b` and repeatable `--filter field[op]=value` (`field=value` = `eq`).
+A page with more after it ends with `more: --cursor <c>  (only N items shown, more exist: use --all for every page)` on
+**stderr**, never on stdout, so `grep` over stdout sees one page and the warning stays visible (task VM-854; the page
+size stays the server's default, 25 for agents, instead of `--all` without a TTY: a script that needs everything
+says `--all`). The shorthand filters of task/run/inbox/job/memory lists (`--status`, `--mode`, `--type`,
+`--urgency`, `--kind`, `--tag`) take repeats and comma lists (`--status ready --status backlog` = `--status
+ready,backlog`, sent as `filter[status]=ready,backlog`); `task ls --open` = every status but done and cancelled. A
+single-value option given twice with different values is a usage error, never "the last one wins". `config get`
+without `--project` (and no `$VIBEM_PROJECT`, e.g. the global controller) reads the global layer with a note on
+stderr; `config set|unset` then fail naming `--global`. Exit codes: 0 ok, 1 error from the master or network, 2 usage
+error.
 
 ## Conventions
 - Route definitions (method, path, scopes, zod schemas) live in `packages/shared/src/api/routes.ts`; the master
@@ -262,7 +271,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /projects/:id/tasks (no `milestone_id` → inherited: parent's, else the `for_task_id` task's, else the creating run's current task's; `null` keeps none — VM-340, SPEC §4.3) | O C R | `vibem task add "<title>" [-d] [--acc …] [--dep …] [--for <KEY>] [--allow-tasks]` |
 | GET | /tasks/lookup `?keys=KEY,KEY…` (≤ 100, case-insensitive, any project) → `{items: TaskPreview[]}` — `TaskPreview {id, key, project_id, project_slug, title, status, priority, type, milestone {id, key, title} \| null, run_id (running run of an in-progress task), updated_at, excerpt (first lines of the description, ≤ 240 chars)}`; unknown or malformed keys are left out, > 100 keys → 400. Backs the UI's task-key links (task VM-159: keys in rendered text link to the task drawer with a preview popover, resolved in batches with a client cache); not an MCP tool | O | — |
 | GET | /tasks/:id | O C R | `vibem task show <key>` |
-| PATCH | /tasks/:id — fields; owner/controller also `status` + `reason` (any transition, reason ≥ 10 chars), `source` (incl. `owner`) and `attempts` (task VM-344; runs → 403) | O C R | `vibem task set <key> … [--status s -m <reason>] [--source s] [--attempts n]` |
+| PATCH | /tasks/:id — fields; owner/controller also `status` + `reason` (any transition, reason ≥ 10 chars), `source` (incl. `owner`) and `attempts` (task VM-344; runs → 403). `reason` without `status` is a note on a field edit (task VM-854, runs too): the `task.updated` event linked from the task history reads `<KEY> updated (fields): <reason>` (`data.note`); a reason with no change → 400 | O C R | `vibem task set <key> … [-m <why>] [--status s -m <reason>] [--source s] [--attempts n]` |
 | DELETE | /tasks/:id | O C | `vibem task rm <key>` |
 | POST | /tasks/:id/start · /review · /verify · /done · /reject · /block · /reopen · /unready · /cancel | per rules¹ | `vibem task <action> <key> [-m note]` |
 | POST | /tasks/:id/handoff `{text}` | R C | `vibem handoff <key> "<text>"` |

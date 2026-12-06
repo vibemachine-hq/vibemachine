@@ -1195,10 +1195,10 @@ describe('interactive sessions (task 360)', () => {
       .filter((x) => x.name === `run ${started.body.id}`)
       .map((x) => x.scope);
     expect(scopes).toEqual([`controller:${t.project.id}`]);
-    // Its built-in vibem MCP server carries the controller tool set (task 350, decision 61).
+    // Its built-in vibem MCP server carries the controllers' small write set (task VM-854); the rest is the CLI.
     expect(env.VIBEM_MCP_TOOLS).toBe(
-      'tasks,milestones,inbox,memory,search,config,runs,prompts,lanes,list_pause_points,create_pause_point,delete_pause_point,' +
-        'list_task_attachments,delete_artifact',
+      'create_task,update_task,bulk_tasks,add_task_attachments,create_memory,update_memory,create_inbox_item,' +
+        'answer_inbox_item,add_inbox_message',
     );
     // What a controller does through vibem: milestones, tasks, config.
     const asController = async (method: string, path: string, body: object) => {
@@ -1457,8 +1457,8 @@ describe('interactive sessions (task 360)', () => {
     expect(scopes).toEqual(['controller:global']);
     expect(env.VIBEM_PROJECT).toBeUndefined();
     expect(env.VIBEM_MCP_TOOLS).toBe(
-      'tasks,milestones,inbox,memory,search,config,runs,prompts,projects,nodes,doctor,automations,accounts,' +
-        'list_task_attachments,delete_artifact',
+      'create_task,update_task,bulk_tasks,add_task_attachments,create_memory,update_memory,create_inbox_item,' +
+        'answer_inbox_item,add_inbox_message',
     );
     // The global harness: proposal → owner OK → setup.
     expect(JSON.stringify([spec.stdin, spec.argv, spec.files])).toContain('# Global controller');

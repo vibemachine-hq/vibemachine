@@ -101,6 +101,22 @@ const byMode = <T extends z.ZodType>(value: T) =>
     T
   >);
 /** Every session mode, the work modes plus `controller` and `chat` (keys that also apply to interactive sessions). */
+/**
+ * The default vibem MCP tools of controllers and chats (task VM-854): sessions with a shell use the CLI and keep MCP
+ * for long structured writes — task, memory and inbox bodies — and file attachments.
+ */
+export const CONTROLLER_MCP_TOOLS = [
+  'create_task',
+  'update_task',
+  'bulk_tasks',
+  'add_task_attachments',
+  'create_memory',
+  'update_memory',
+  'create_inbox_item',
+  'answer_inbox_item',
+  'add_inbox_message',
+] as const;
+
 const VIBEM_MCP_TOOL_LIST = z
   .array(z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected a tool group or tool name'))
   .max(200);
@@ -478,7 +494,7 @@ function build() {
      */
     vibem_mcp: obj({
       tools: byRunMode(VIBEM_MCP_TOOL_LIST).extend({
-        /** The global controller's allowlist (decision 61: the project set plus `projects`, `nodes`). */
+        /** The global controller's allowlist (default the controllers' small write set, task VM-854). */
         global_controller: VIBEM_MCP_TOOL_LIST,
       }),
     }),
@@ -1204,8 +1220,9 @@ export const DEFAULT_CONFIG: Config = {
     research: ['vibem-protocol'],
     design: ['vibem-protocol', 'ui-testing'],
   },
-  // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61)
-  // and their project's lanes (task 474). Runs also get push on demand (`push_run`, task VM-154).
+  // Lean defaults instead of all ~160 tools (task 350). Runs also get push on demand (`push_run`, task VM-154).
+  // Controllers and chats have a shell: the vibem CLI is their primary interface (decision VM-801, task VM-854), so
+  // their vibem MCP is the small set for long structured writes (task, memory and inbox bodies, attachments).
   vibem_mcp: {
     tools: {
       dev: ['tasks', 'memory', 'inbox', 'push_run'],
@@ -1213,43 +1230,9 @@ export const DEFAULT_CONFIG: Config = {
       merge: ['tasks', 'memory', 'inbox', 'push_run'],
       research: ['tasks', 'memory', 'inbox', 'push_run', 'raise_run_guard'],
       design: ['tasks', 'memory', 'inbox', 'push_run'],
-      // Pause points (task VM-175) live under `projects`, which project controllers do not get: by name.
-      controller: [
-        'tasks',
-        'milestones',
-        'inbox',
-        'memory',
-        'search',
-        'config',
-        'runs',
-        'prompts',
-        'lanes',
-        'list_pause_points',
-        'create_pause_point',
-        'delete_pause_point',
-        // A controller removes or replaces a task's artifacts (task VM-344).
-        'list_task_attachments',
-        'delete_artifact',
-      ],
-      chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
-      global_controller: [
-        'tasks',
-        'milestones',
-        'inbox',
-        'memory',
-        'search',
-        'config',
-        'runs',
-        'prompts',
-        'projects',
-        'nodes',
-        'doctor',
-        // Standing rights of the global controller (task VM-346): automations and account metadata.
-        'automations',
-        'accounts',
-        'list_task_attachments',
-        'delete_artifact',
-      ],
+      controller: [...CONTROLLER_MCP_TOOLS],
+      chat: [...CONTROLLER_MCP_TOOLS],
+      global_controller: [...CONTROLLER_MCP_TOOLS],
     },
   },
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },

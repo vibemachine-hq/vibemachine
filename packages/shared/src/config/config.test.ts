@@ -119,36 +119,20 @@ describe('defaults', () => {
       research: ['context7'],
       design: ['playwright'],
     });
-    expect(c.vibem_mcp.tools.controller).toEqual([
-      'tasks',
-      'milestones',
-      'inbox',
-      'memory',
-      'search',
-      'config',
-      'runs',
-      'prompts',
-      'lanes',
-      'list_pause_points',
-      'create_pause_point',
-      'delete_pause_point',
-      'list_task_attachments',
-      'delete_artifact',
-    ]);
-    // Lanes are per project (task 474): the global controller keeps decision 61's set, plus the self-test (VM-30); it
-    // has the pause point tools through its `projects` group (VM-175). Both remove task artifacts (VM-344).
-    const artifactTools = ['list_task_attachments', 'delete_artifact'];
-    expect(c.vibem_mcp.tools.global_controller).toEqual([
-      ...c.vibem_mcp.tools.controller.filter(
-        (g) => g !== 'lanes' && !g.includes('pause_point') && !artifactTools.includes(g),
-      ),
-      'projects',
-      'nodes',
-      'doctor',
-      'automations',
-      'accounts',
-      ...artifactTools,
-    ]);
+    // Controllers and chats use the CLI; their MCP is the small structured-write set (task VM-854).
+    for (const mode of ['controller', 'chat', 'global_controller'] as const) {
+      expect(c.vibem_mcp.tools[mode]).toEqual([
+        'create_task',
+        'update_task',
+        'bulk_tasks',
+        'add_task_attachments',
+        'create_memory',
+        'update_memory',
+        'create_inbox_item',
+        'answer_inbox_item',
+        'add_inbox_message',
+      ]);
+    }
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox', 'push_run']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({

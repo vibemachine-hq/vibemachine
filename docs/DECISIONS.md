@@ -2868,3 +2868,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   running session. Read-only status never resets a password (Gitea token counts stay unknown). The owner plans to
   rework the integration foundations (2026-12-05), so the provider side is one optional `machineAccount()` method,
   easy to replace.
+- **2026-12-06 — CLI list flags, paging and the controllers' MCP default (task VM-854; follows the VM-801 decision).**
+  Repeated single-value options used to keep the last value silently (`task ls --status ready --status backlog` listed
+  backlog only). The list shorthands (`--status`, `--mode`, `--type`, `--urgency`, `--kind`, `--tag`) of task, run,
+  inbox, job and memory lists now take repeats and comma lists (one value → the endpoint's shorthand, several →
+  `filter[field]=a,b`), `task ls --open` lists every status but done/cancelled, and any other single-value option
+  given twice with different values is a usage error. Paging: the hint stays on stderr and now says `use --all`; the
+  page size and the non-TTY behaviour stay as they are, because agents' tool output is never a TTY and an implicit
+  `--all` would undo the 25-item agent page (token economy) for every list. `task set -m` goes with any edit (a note
+  in the history; status still needs ≥ 10 characters). `config get` without a project reads the global layer (the
+  global controller has none); writes still need `--project` or `--global`. `artifact add -p <slug>` attaches to a
+  task outside the run's project (as `task attach`). MCP: tools were already generated from the route table the CLI
+  calls; a parity test now pins it (explicit exclusions), and controllers/chats get only the structured-write set by
+  default (≈ 3.7k instead of ≈ 12–16k tokens) — the owner widens it per mode in `vibem_mcp.tools.<mode>`.
