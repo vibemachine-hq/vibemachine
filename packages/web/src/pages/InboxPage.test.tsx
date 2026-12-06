@@ -770,6 +770,9 @@ describe('project inbox tab (VM-1027)', () => {
     expect(html).not.toContain('data-testid="project-inbox-link"');
     // History: the status picker stays (Answered / Archive of this project).
     expect(html).toContain('aria-label="Status"');
+    // The project page's flex column does not stretch an auto-margin item: the root fills it itself, else it grows
+    // to its content's width and a phone scrolls sideways (rejected attempt 1).
+    expect(html).toMatch(/data-inbox-page="true" class="[^"]*\bw-full\b[^"]*\bmin-w-0\b/);
   });
 
   it('an empty project inbox names the project', () => {
