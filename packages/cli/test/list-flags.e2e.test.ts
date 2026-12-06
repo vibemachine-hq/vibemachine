@@ -216,7 +216,9 @@ describe('artifact add -p (task VM-854)', () => {
     const put = (io: FakeIO) => io.bytes.set('shot.png', png);
     const bare = await vibem(['artifact', 'add', 'shot.png', '--task', key], { VIBEM_RUN_ID: run.id }, put);
     expect(bare.code).not.toBe(0);
-    expect(bare.err.join('\n')).toContain(`hint: the task is in another project: vibem task attach ${key} shot.png`);
+    expect(bare.err.join('\n')).toContain(
+      `hint: the task is in another project: vibem task attach ${key} shot.png -p ${other.slug}`,
+    );
     // The master says where the task is and how its file gets there (VM-866: API and MCP callers too).
     expect(bare.err.join('\n')).toContain(
       `task ${key} is not in the run's project (${home.slug}) but in ${other.slug}: artifacts belong to their run's ` +
@@ -226,6 +228,7 @@ describe('artifact add -p (task VM-854)', () => {
     // A task that does not exist anywhere stays a plain 'not found'.
     const missing = await vibem(['artifact', 'add', 'shot.png', '--task', 'NOPE-1'], { VIBEM_RUN_ID: run.id }, put);
     expect(missing.err.join('\n')).toContain("task NOPE-1 not found in the run's project");
+    expect(missing.err.join('\n')).not.toContain('hint:'); // VM-919: no 'another project' hint for a missing key
     const res = await vibem(
       ['artifact', 'add', 'shot.png', '--task', key, '-p', other.slug],
       { VIBEM_RUN_ID: run.id },

@@ -95,9 +95,15 @@ export const artifactCommands: Command[] = [
           throw err;
         }
         if (!ctx.str('project')) {
-          ctx.io.err(
-            `hint: the task is in another project: vibem task attach ${tasks[0] ?? '<KEY>'} ${file} (or add -p <slug>)`,
-          );
+          // Only when the master says where the task is (VM-866); a key that exists nowhere gets no hint (VM-919).
+          const where = /task (\S+) is not in the run's project \([^)]*\) but in ([^\s:]+):/.exec(err.message);
+          if (where) {
+            const [, key, slug] = where;
+            ctx.io.err(
+              `hint: the task is in another project: vibem task attach ${key} ${file} -p ${slug} ` +
+                `(or add -p ${slug} to this command)`,
+            );
+          }
           throw err;
         }
         const [attachment] = await readAttachments(ctx.io, [file]);
