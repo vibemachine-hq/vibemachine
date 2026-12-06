@@ -173,6 +173,7 @@ import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatRequestRoutes } from './api/chat-requests.js';
 import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
+import { ChatForms } from './runs/chat-forms.js';
 import { ChatSecrets } from './runs/chat-secrets.js';
 import { InboxService } from './inbox/index.js';
 import { MemoryService } from './memory/index.js';
@@ -4430,10 +4431,13 @@ export async function buildApp({
                   }),
                 }
               : {}),
-            deliver: async (run, project, text, actor) => {
-              if (sessionOpen(run)) return runs.controllerInput(run, text, actor);
+            forms: new ChatForms({ repos: db.repos, ...(secretVault ? { vault: secretVault } : {}) }),
+            deliver: async (run, project, text, actor, attachments = []) => {
+              if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments);
               if (run.mode === 'controller') {
-                return project.internal && global ? global.say(text, actor) : runs.controllerSay(project, text, actor);
+                return project.internal && global
+                  ? global.say(text, actor, attachments)
+                  : runs.controllerSay(project, text, actor, attachments);
               }
               throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
                 reason: 'session_ended',

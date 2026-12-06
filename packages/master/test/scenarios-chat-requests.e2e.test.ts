@@ -241,3 +241,155 @@ describe('the secret widget (VM-995)', () => {
     },
   );
 });
+
+describe('questions and forms (VM-996)', () => {
+  it(
+    'several questions answered at once and a form with pickers and a file reach the session as structured answers',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [{ steps: ['Hello.'] }, { steps: ['Q: {{prompt}}'] }, { steps: ['F: {{prompt}}'] }],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Plan the deploy.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      // Questions: three in one window; one option, one Other answer, one left unanswered.
+      const questions = {
+        kind: 'questions',
+        spec: {
+          title: 'Deploy setup',
+          questions: [
+            {
+              id: 'strategy',
+              question: 'How to roll out?',
+              options: ['blue-green', 'rolling'],
+              recommended: 'rolling',
+            },
+            { id: 'db', question: 'Which database?', options: ['postgres', 'sqlite'], required: true },
+            { id: 'notes', question: 'Anything else?' },
+          ],
+        },
+      };
+      const asked = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, questions, token);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+      const missing = await w.api<{ error: { details: { reason: string } } }>(
+        'POST',
+        `/chat-requests/${asked.body.id}/answer`,
+        { answer: { answers: { strategy: { selected: ['rolling'] } } } },
+      );
+      expect(missing.status).toBe(400);
+      expect(missing.body.error.details.reason).toBe('invalid_answer');
+      const answers = {
+        strategy: { selected: ['blue-green'] },
+        db: { selected: [], other: 'keep MariaDB' },
+        notes: { selected: [] },
+      };
+      const answered = await w.api<ChatRequest>('POST', `/chat-requests/${asked.body.id}/answer`, {
+        answer: { answers },
+      });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      expect(answered.body.answer).toEqual({
+        answers: { strategy: { selected: ['blue-green'] }, db: { selected: [], other: 'keep MariaDB' } },
+      });
+      expect(answered.body.summary).toBe('strategy: blue-green · db: Other: keep MariaDB · 1 unanswered');
+      await eventually(
+        async () =>
+          (await texts(w, id)).some(
+            (t) => t.includes(`Q: [chat request ${asked.body.id} answered] Deploy setup`) && t.includes('keep MariaDB'),
+          ),
+        30_000,
+        'the answers as the next turn',
+      );
+
+      // Form: pickers resolve to names, the file arrives as an attachment of the answer message.
+      const node = w.db.repos.nodes.list()[0]!;
+      const form = {
+        kind: 'form',
+        spec: {
+          title: 'Deploy target',
+          fields: [
+            { id: 'host', label: 'Host', type: 'text', required: true },
+            { id: 'port', label: 'Port', type: 'number', integer: true, min: 1, max: 65535, default: 22 },
+            { id: 'env', label: 'Environment', type: 'select', options: ['staging', 'production'] },
+            { id: 'dry', label: 'Dry run first', type: 'toggle' },
+            { id: 'node', label: 'Build on', type: 'node' },
+            { id: 'repo', label: 'Repo', type: 'repo' },
+            { id: 'project', label: 'Project', type: 'project' },
+            { id: 'config', label: 'Server config', type: 'file', required: true },
+          ],
+        },
+      };
+      const made = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, form, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect((made.body.spec as { fields: { id: string; project?: string }[] }).fields[5]).toMatchObject({
+        project: 'demo',
+      });
+      const content = `listen 8080 # vm996-${randomBytes(6).toString('hex')}\n`;
+      const file = { name: 'nginx.conf', mime: 'text/plain', data: Buffer.from(content).toString('base64') };
+      const unknown = await w.api<{ error: { message: string } }>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: { values: { host: 'web-1', node: 'no-such-node' }, files: { config: file } },
+      });
+      expect(unknown.status).toBe(400);
+      expect(unknown.body.error.message).toContain('node: node no-such-node not found');
+      const submitted = await w.api<ChatRequest>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: {
+          values: {
+            host: ' web-1 ',
+            port: '2222',
+            env: 'staging',
+            dry: true,
+            node: node.id,
+            repo: 'workspace',
+            project: 'demo',
+          },
+          files: { config: file },
+        },
+      });
+      expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+      expect(submitted.body.answer).toEqual({
+        values: {
+          host: 'web-1',
+          port: 2222,
+          env: 'staging',
+          dry: true,
+          node: node.name,
+          repo: 'workspace',
+          project: 'demo',
+          config: { name: 'nginx.conf', mime: 'text/plain', size: content.length, attachment: 'config-nginx.conf' },
+        },
+      });
+      // The stored request keeps no file content.
+      expect(dbCellsContaining(w, Buffer.from(content).toString('base64'))).toEqual([]);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some(
+            (t) =>
+              t.includes(`F: [chat request ${made.body.id} answered] Deploy target`) &&
+              /attachments\/\d{4}-\d{2}-\d{2}\/\d{6}-config-nginx\.conf/.test(t),
+          ),
+        30_000,
+        'the form answer with its attachment as the next turn',
+      );
+      // The file is in the session workspace (the normal attachment path; this world has no artifact store).
+      const saved = await filesContaining(w.dir, content.trim());
+      expect(
+        saved.some((p) => /attachments\/\d{4}-\d{2}-\d{2}\/\d{6}-config-nginx\.conf$/.test(p)),
+        saved.join(', '),
+      ).toBe(true);
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});

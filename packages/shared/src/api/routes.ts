@@ -2665,12 +2665,15 @@ export const routes = defineRoutes({
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
       'current session). A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
       '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
+      'A questions answer is `{answers: {<id>: {selected: [..], other?}}}`; a form answer `{values: {<id>: ..}, ' +
+      'files?: {<id>: {name, mime, data}}}` (files become attachments of the answer message). ' +
       '409 not_pending, secret_exists, secret_out_of_scope',
     tags: ['runs'],
     scopes: [O],
     params: IdParams,
     body: ChatRequestAnswerBody,
     response: ChatRequest,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   cancelChatRequest: {
     method: 'POST',

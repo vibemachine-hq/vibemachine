@@ -16,10 +16,15 @@ import {
   chatRequestMessage,
   type ChatRequest,
   type ChatRequestCreate,
+  type ChatRequestFormInput,
+  type ChatRequestFormSpec,
+  type ChatRequestQuestionsAnswer,
+  type ChatRequestQuestionsSpec,
   type ChatRequestSecretInput,
   type ChatRequestSecretSpec,
   type ChatRequestState,
   type JsonObject,
+  type MessageAttachment,
   type Project,
   type Run,
 } from '@vibem/shared';
@@ -28,6 +33,7 @@ import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ChatForms } from './chat-forms.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
 export interface ChatRequestDeps {
@@ -35,11 +41,14 @@ export interface ChatRequestDeps {
   /**
    * Delivers a message to the session of a request and returns the run it went to: the session itself while it is
    * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
+   * `attachments`: a form's uploads (VM-996), delivered like files the owner attached to a message.
    */
-  deliver: (run: Run, project: Project, text: string, actor: string) => Promise<Run>;
+  deliver: (run: Run, project: Project, text: string, actor: string, attachments?: MessageAttachment[]) => Promise<Run>;
   events?: Pick<EventBus, 'publish'>;
   /** The secret widget (VM-995); without it `secret` requests are refused. */
   secrets?: Pick<ChatSecrets, 'checkSpec' | 'prepare'>;
+  /** Questions and forms (VM-996): answer checks and pickers; without it `form` requests are refused. */
+  forms?: Pick<ChatForms, 'checkFormSpec' | 'checkQuestions' | 'prepareForm'>;
   now?: () => number;
 }
 
@@ -71,6 +80,7 @@ export class ChatRequests {
     }
     let specData = spec.data as Record<string, unknown>;
     if (body.kind === 'secret') specData = this.secrets().checkSpec(specData as ChatRequestSecretSpec, run);
+    if (body.kind === 'form') specData = this.forms().checkFormSpec(specData as ChatRequestFormSpec, run);
     const expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     const req = this.deps.repos.chatRequests.create({
       project_id: run.project_id,
@@ -112,6 +122,19 @@ export class ChatRequests {
     }
     let value = parsed.data as Record<string, unknown>;
     let store: (() => void) | undefined;
+    let attachments: MessageAttachment[] = [];
+    if (req.kind === 'questions') {
+      value = this.forms().checkQuestions(
+        req.spec as ChatRequestQuestionsSpec,
+        value as ChatRequestQuestionsAnswer,
+      ) as Record<string, unknown>;
+    }
+    if (req.kind === 'form') {
+      // Uploads travel with the answer message as its attachments; the stored answer keeps only their names.
+      const prepared = this.forms().prepareForm(req.spec as ChatRequestFormSpec, value as ChatRequestFormInput, run);
+      value = prepared.answer as Record<string, unknown>;
+      attachments = prepared.attachments;
+    }
     if (req.kind === 'secret') {
       // The owner's value stays here: the session, the stored request and the events get only the name (VM-995).
       const prepared = this.secrets().prepare(
@@ -124,12 +147,12 @@ export class ChatRequests {
       store = prepared.store;
     }
     // Delivered first: an answer the session never got must stay answerable.
-    const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor);
+    const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor, attachments);
     store?.();
     const done = this.deps.repos.chatRequests.resolve(req.id, {
       state: 'answered',
       answer: value,
-      summary: oneLine(rules.summary(value)),
+      summary: oneLine(rules.summary(value, req.spec)),
       resolved_by: actor,
       delivered_to: to.id,
     });
@@ -197,6 +220,11 @@ export class ChatRequests {
       throw HttpError.conflict('this master has no secrets vault', { reason: 'not_supported' });
     }
     return this.deps.secrets;
+  }
+
+  private forms(): NonNullable<ChatRequestDeps['forms']> {
+    if (!this.deps.forms) throw HttpError.conflict('this master has no form support', { reason: 'not_supported' });
+    return this.deps.forms;
   }
 
   private pending(req: ChatRequest): ChatRequest {
