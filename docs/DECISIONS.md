@@ -3453,3 +3453,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   controller, which the route admits, was stopped by "node not connected" (409) and the probe could not show that the
   owner-only setting `runtime.allow_host_exec` refuses it. A task that changes a right changes the catalog default,
   its test rows and the SPEC cell in one commit.
+- **2026-12-06 — Tasks get append-only notes; runs note others' tasks instead of asking the controller (task VM-879,
+  VM-803 T-notes).** Six of 47 Run requests were notes or evidence for another task: tasks had no comment thread
+  (VM-225 copies research findings into the handoff for that reason) and the protocol line sent "others' tasks" to
+  `vibem controller request`. Notes live in a table of their own (`task_notes`), not in a task column: appending one
+  does not bump the task's version (no conflict with the holder's edits), task history and its revert never touch them,
+  and only `tasks/next` carries a capped slice (newest 10 + total). They are signed (actor, run, mode, time), redacted,
+  never edited or deleted, audited as `task.note`, and allowed to every role (`tasks.note` in the catalog, enforced by
+  the route; SPEC §12.1). VM-225's handoff copy of research findings stays as it is. The run protocol line now says:
+  notes on any task with `vibem task note`, edit only tasks you work on or filed, controller requests only for what a
+  run may not do. The dev/test/merge harness token budgets in `harness.test.ts` grew by 25–30 tokens for that line.

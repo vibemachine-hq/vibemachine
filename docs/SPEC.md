@@ -656,6 +656,15 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   started yet loses it from its `task_ids`. Runs keep the action rules above. Deleting a task stays unconfirmed
   (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
+- **Task notes** (task VM-879, VM-803 §12.1 `tasks.note`): anyone who may read a task (every run type of its project,
+  controllers, the owner) appends a note — evidence, a finding, a remark — with `POST /tasks/:id/notes {text}`
+  (`vibem task note <KEY> "<text>"`, `-` for stdin or `@file`; MCP `add_task_note`). A note is signed with the actor,
+  the run and its mode and the time, redacted like other text, and never edited or deleted (it goes with its task);
+  it does not change the task (no version bump, no conflict with the holder's edits). `GET /tasks/:id/notes` lists
+  them newest first; `vibem task show` prints them all, `GET tasks/next` (`vibem next`, the run's next task) carries
+  the newest 10 and the total, and the task drawer shows them with an "Add note" box for the owner. Audited as
+  `task.note` (activity filter by actor). Runs write notes on others' tasks instead of editing them or asking the
+  controller; the run prompt says so.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
   task 532 — so work goes on and one test run verifies both — but a dependency in `review` counts only once its work
   is on the merge branch (VM-923): not while the run that did it is still active (its branch is merged when it ends;
@@ -2667,7 +2676,7 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   `allow_all`-opened checks — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields of a new
   project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`); there an
   explicit deny closes them under `allow_all` too. Capabilities that no API check can decide carry the reason in the
-  catalog (`unenforced`, shown in Settings › Permissions): `tasks.note` (a note goes with a change), `tasks.release`
+  catalog (`unenforced`, shown in Settings › Permissions): `tasks.release`
   (a status change), `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
   `accounts.use` and `secrets.use` (given to the session at start), `secrets.read_value` (no API returns a value) and
   `safety.gate_approve` (decided by `inbox.approve`).
@@ -2718,7 +2727,7 @@ target b (the task that changes it in the reason). Columns: D dev · T test (a p
 | capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
 |---|---|---|---|---|---|---|---|---|---|
 | `tasks.read` | proj | proj | proj | proj | proj | proj | proj | all | — |
-| `tasks.note` (append a note to any task) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-879: notes are append-only, signed and audited and destroy nothing; six Run requests were notes or evidence. |
+| `tasks.note` (append a note to any task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-879 (done): notes are append-only, signed and audited and destroy nothing; six Run requests were notes or evidence (§4.3 "Task notes"). |
 | `tasks.edit` (title, description, acceptance, type, labels) | proj → related | proj → related | proj → related | proj → related | proj → related | proj → related | ✓ | ✓ | VM-886: today a run can rewrite any task; a run edits what it works on and writes a note elsewhere. Owner-filed tasks keep their wording. |
 | `tasks.priority` | proj → filed by it | same | same | same | same | same | ✓ | ✓ | VM-880/VM-886: the finder triages its own find; reprioritising others' work is planning. |
 | `tasks.depends_on` | proj → related | same | same | same | same | same | ✓ | ✓ | VM-886: a run may make its own task wait, not change someone else's plan. |
