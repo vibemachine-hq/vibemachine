@@ -62,9 +62,11 @@ import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
 import {
   resolveRunResources,
+  LIVE_STATS_MAX_AGE_MS,
   requestShare,
   resourceRefusal,
   resourceShortfall,
+  type LiveMemory,
   runResources,
   type WantedResources,
 } from './resources.js';
@@ -176,6 +178,11 @@ export interface RunServiceOptions {
   afterEnd?: (run: Run) => void;
   /** The run's system log (task VM-54): queued, placement, dispatch and end steps. */
   runLog?: Pick<RunLogService, 'record'>;
+  /**
+   * Whether a running session's last turn ended and no new one started (VM-973, transcript activity `turn_ended`):
+   * an idle controller/chat session holds only a 512 MB baseline (or its live use) in placement.
+   */
+  turnEnded?: (runId: string) => boolean;
   /** Parallel lanes (SPEC §17.35, task 475): a lane by key/ULID (404 unknown) and the open lane holding a task. */
   lanes?: { load(project: Project, ref: string): Lane; ofTask(task: Task): Lane | undefined };
   /** Where message attachments are stored (task 537: artifacts of the run); without it they are only delivered. */
@@ -2310,6 +2317,28 @@ export class RunService {
         .map((r) => r.node_id)
         .filter((id): id is string => !!id),
     );
+    // Live memory (VM-973): the node's last heartbeat while fresh — per-run use and free RAM; idle sessions.
+    const liveCache = new Map<string, LiveMemory>();
+    const live = (node: Node): LiveMemory => {
+      let view = liveCache.get(node.id);
+      if (!view) {
+        const hb = node.last_heartbeat;
+        const at = hb?.at ? Date.parse(hb.at) : NaN;
+        const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
+        const stats = fresh ? (hb?.run_stats ?? {}) : {};
+        view = {
+          usedMb: (id) => stats[id]?.memory_mb ?? null,
+          idle: (run) =>
+            (run.mode === 'controller' || run.mode === 'chat') &&
+            repos.runs.get(run.id)?.status === 'running' &&
+            (this.opts.turnEnded?.(run.id) ?? false),
+          freeMb: fresh && hb?.ram ? hb.ram.free_mb : null,
+          minFreeMb: node.capacity.min_free_ram_mb,
+        };
+        liveCache.set(node.id, view);
+      }
+      return view;
+    };
     const accounts = this.opts.accounts;
     // The account strategy's reason per node (VM-968), for the chosen node's run details.
     const accountReasons = new Map<string, { reason: string; compared: boolean }>();
@@ -2351,8 +2380,8 @@ export class RunService {
         prefer: labels.prefer,
         active,
         ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
-        resourceRefusal: (node, list) => resourceRefusal(node, wanted, list, overcommit),
-        fitShare: (node, list) => requestShare(node, resolveRunResources(node, wanted), list),
+        resourceRefusal: (node, list) => resourceRefusal(node, wanted, list, overcommit, live(node)),
+        fitShare: (node, list) => requestShare(node, resolveRunResources(node, wanted), list, live(node)),
         ...(gpu ? {} : { spareGpus: (node: Node) => spareGpus(repos.devices?.list(node.id) ?? []) }),
         ...(accounts
           ? {
@@ -2384,7 +2413,7 @@ export class RunService {
     if (result.chosen) {
       const { node } = result.chosen;
       const resources = resolveRunResources(node, wanted);
-      const overcommit = force ? resourceShortfall(node, resources, active(node.id)) : null;
+      const overcommit = force ? resourceShortfall(node, resources, active(node.id), live(node)) : null;
       return {
         node,
         account: result.chosen.account,
@@ -2397,7 +2426,12 @@ export class RunService {
     // Only the requests sum refused (task VM-177): the owner may start it anyway; the answer says so and what is short.
     const forced = force ? null : attempt(true).chosen;
     const shortfall = forced
-      ? resourceShortfall(forced.node, resolveRunResources(forced.node, wanted), active(forced.node.id))
+      ? resourceShortfall(
+          forced.node,
+          resolveRunResources(forced.node, wanted),
+          active(forced.node.id),
+          live(forced.node),
+        )
       : null;
     throw new HttpError(
       409,

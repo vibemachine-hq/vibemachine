@@ -1723,6 +1723,10 @@ export async function buildApp({
         repos: db.repos,
         now,
         ...(runLog ? { runLog } : {}),
+        // Idle controller/chat sessions hold only a small baseline in placement (VM-973).
+        ...(transcriptService
+          ? { turnEnded: (runId: string) => transcriptService.activity(runId).turn_ended === true }
+          : {}),
         ...(laneService
           ? {
               lanes: {

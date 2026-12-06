@@ -789,3 +789,78 @@ describe('automatic retry after an OOM kill (task VM-322)', () => {
     expect(mdb.repos.events.list({ type: 'run.oom_retry' })).toEqual([]);
   });
 });
+
+describe('placement with live memory (VM-973, VM-947)', () => {
+  const NOW = Date.parse('2026-12-06T13:07:00.000Z');
+  const setup = (freeMb: number, stats: Record<string, number>, idle: Set<string>) => {
+    const master = node('master');
+    connected.add(master.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    // Two controller sessions holding 2048 + 3072 MB of requests.
+    const session = (memory_mb: number) => {
+      const r = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'controller',
+        node_id: master.id,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        resources: {
+          limits: { cpus: 2, memory_mb: 6000, pids: 1024, disk_gb: 10 },
+          requests: { cpus: 0.5, memory_mb, pids: 256, disk_gb: 1 },
+        },
+      } as never);
+      return mdb.repos.runs.update(r.id, { status: 'running' })!;
+    };
+    const g = session(2048);
+    const p = session(3072);
+    const ids: Record<string, string> = { G: g.id, P: p.id };
+    mdb.repos.nodes.update(master.id, {
+      resources: { allocatable: { memory_mb: 6200 } },
+      last_heartbeat: {
+        at: new Date(NOW - 20_000).toISOString(),
+        cpus: 4,
+        load: [0, 0, 0],
+        ram: { total_mb: 8062, free_mb: freeMb },
+        run_stats: Object.fromEntries(Object.entries(stats).map(([k, mb]) => [ids[k]!, { cpu_pct: 0, memory_mb: mb }])),
+      },
+    } as never);
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: { resources: { requests: { memory_mb: 3072 } } },
+    })!;
+    svc = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      now: () => NOW,
+      turnEnded: (id) => [...idle].some((k) => ids[k] === id),
+      connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+    });
+    return { master };
+  };
+
+  it('idle controller sessions do not block the node: the run is placed', async () => {
+    const { master } = setup(5600, { G: 231, P: 196 }, new Set(['G', 'P']));
+    const run = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(run.node_id).toBe(master.id);
+  });
+
+  it('a session in a turn holds its request; the refusal shows reserved vs used', async () => {
+    setup(5600, { G: 231, P: 196 }, new Set(['G']));
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      'master: not enough allocatable resources (memory: 3584 MB held by 2 active runs (reserved 5120 / used 427 MB) + 3072 MB > 6200 MB)',
+    );
+  });
+
+  it('tight live memory refuses although the reservations fit; running runs are left alone', async () => {
+    setup(3500, { G: 231, P: 196 }, new Set(['G', 'P']));
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      /master: not enough free memory now \(free 3500 MB − 3072 MB < capacity\.min_free_ram_mb 1024 MB\)/,
+    );
+    expect(mdb.repos.runs.list({ status: 'running' })).toHaveLength(2);
+  });
+});

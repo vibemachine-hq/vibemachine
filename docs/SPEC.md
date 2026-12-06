@@ -1904,9 +1904,21 @@ the run page's message box, `vibem run say`) resume the same provider session in
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
 present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**
-(requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
+(requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1;
+memory counts live use, VM-973 below),
 run limits capped at the node's `limits_per_run_max` (never refused, task VM-130), host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
+**Live memory (VM-973, part of VM-947):** while the node's last heartbeat is fresh (≤ 90 s; `run_stats` are measured
+at most every 30 s) an active run holds `max(live memory, base)` of the node's allocatable memory instead of its
+request: base = its request, but for a controller or chat session whose turn ended (waiting for a message, transcript
+`turn_ended`) the smaller of its request and 512 MB — an idle session no longer blocks a node with a request it does
+not use, a run above its request counts what it uses. A stale or missing heartbeat counts the requests (as before).
+On top, the node's live free RAM minus the new run's memory request must stay ≥ `capacity.min_free_ram_mb` (`not
+enough free memory now (free 3500 MB − 3072 MB < capacity.min_free_ram_mb 1024 MB)`), so a node whose processes use
+more than reserved gets no new run; running runs are never stopped to make room. The memory refusal shows both
+numbers: `not enough allocatable resources (memory: 3584 MB held by 2 active runs (reserved 5120 / used 427 MB) + 3072
+MB > 6200 MB)` — the same text in `409 no_placement`, the scheduler's waiting reason and the queued run. A forced start
+(VM-177) skips both checks and names what is short. The least-waste score uses the held memory too.
 Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above (devices since task VM-2, right
 after the taints, from the run's task's `requirements.devices`), in that
 order with the first failing one as the node's reason; `require` = config

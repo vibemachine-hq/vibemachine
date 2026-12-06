@@ -3136,3 +3136,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cost money per token, so "0 % used" must not make them first. A design variant's accounts stay a pin. A mode's own
   account list is balanced inside, not taken in order: the owner described eligibility per mode, and order is still
   available as a strategy (global or per project).
+
+- **2026-12-06 — Placement counts live memory, idle sessions at 512 MB (owner report, task VM-973, part of VM-947).**
+  Requests alone let two idle controllers (5120 MB requested, 427 MB used) block a 6200 MB node, while dev runs above
+  their requests could overcommit another. An active run now holds `max(live use, base)`, base = its request — except
+  a controller/chat session between turns, whose base is 512 MB: the owner's "small baseline", enough for a resumed
+  turn to start; when the turn starts its full request counts again (a short burst is allowed, as asked). Work runs
+  keep their request as the floor: their use spikes (builds, tests) faster than the 30 s stats, so their reservation
+  never shrinks, it only grows with real use. The live check uses the node's own free RAM, which also sees processes
+  outside VibeMachine, and the existing `capacity.min_free_ram_mb` as the safety margin, with the new run's request as
+  its expected peak (requests follow measured p50 with VM-974). Stats older than 90 s fall back to requests, so a node
+  that stopped reporting is judged as before.
