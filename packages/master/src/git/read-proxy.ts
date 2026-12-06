@@ -22,6 +22,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { checkPush, parseReceivePack, refusalResponse, type ReceivePackRequest } from './receive-pack.js';
 import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
+import type { SshBridge, SshUpstream } from './ssh-bridge.js';
+import { sshRemote } from './ssh.js';
 
 /**
  * What a token may read (task VM-804): `project` = every repo of the run's own project (all branches, also ones pushed
@@ -48,11 +50,16 @@ export interface ReadTarget {
 /** Where a repo lives upstream and how the master authenticates there. */
 export interface ReadProxyUpstream {
   /**
-   * The repo's clone URL and the `authorization` header for it, or undefined when the target is unknown, not http(s)
-   * or outside the grant's scope (a repo of another project for a `project` grant): those all answer 404.
+   * The repo's clone URL and the `authorization` header for it — or, for an SSH remote (task VM-960), what the
+   * {@link SshBridge} needs — or undefined when the target is unknown, served by neither or outside the grant's scope
+   * (a repo of another project for a `project` grant): those all answer 404.
    */
-  resolve(target: ReadTarget): Promise<{ url: string; authorization?: string; project: string } | undefined>;
+  resolve(target: ReadTarget): Promise<ResolvedUpstream | undefined>;
 }
+
+export type ResolvedUpstream =
+  | { url: string; authorization?: string; project: string; ssh?: undefined }
+  | { ssh: SshUpstream; project: string; url?: undefined; authorization?: undefined };
 
 interface Grant {
   runId: string;
@@ -152,6 +159,8 @@ export function registerGitReadProxy(
   push?: ProxyPushOptions,
   /** Concurrency limit of pack transfers (VM-857); absent = unlimited. */
   limiter?: GitProxyLimiter,
+  /** SSH remotes over the master's SSH bridge (VM-960); absent = SSH repos answer 404. */
+  bridge?: SshBridge,
 ): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -159,7 +168,7 @@ export function registerGitReadProxy(
     scope.route({
       method: ['GET', 'POST'],
       url: `${READ_PROXY_PREFIX}/*`,
-      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter),
+      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter, bridge),
     });
   });
 }
@@ -173,6 +182,7 @@ async function serve(
   onAccess?: (access: ReadProxyAccess) => void,
   push?: ProxyPushOptions,
   limiter?: GitProxyLimiter,
+  bridge?: SshBridge,
 ): Promise<void> {
   const url = new URL(request.url, 'http://x');
   const m = PATH.exec(url.pathname);
@@ -211,6 +221,11 @@ async function serve(
       ...(isPush ? { write: true } : {}),
     })
     .catch(() => undefined);
+  if (found?.ssh && !bridge) return fail(reply, 404, 'not_found', 'repository not found');
+  if (found?.ssh && isPush) {
+    // The agent's own-branch push to SSH remotes comes with VM-962; its node still pushes the run branch.
+    return fail(reply, 403, 'forbidden', 'pushes to SSH remotes through the proxy are not supported yet (VM-962)');
+  }
   if (!found) {
     return isPush
       ? fail(
@@ -221,13 +236,14 @@ async function serve(
         )
       : fail(reply, 404, 'not_found', 'repository not found');
   }
-  const target = new URL(`${found.url.replace(/\/+$/, '')}${rest}${url.search}`);
+  const target = found.ssh ? undefined : new URL(`${found.url.replace(/\/+$/, '')}${rest}${url.search}`);
   if (rest === '/info/refs') {
     // A full queue answers here already: git prints the plain-text body of a failed ref advertisement.
     const busy = limiter?.saturated();
     if (busy) return busyReply(reply, busy.message);
     if (!isPush) onAccess?.({ run_id: grant.runId, project: found.project, repo, scope: grant.scope });
-    return forward(request, reply, target, found.authorization);
+    if (found.ssh) return bridge!.serve(request, reply, found.ssh, true);
+    return forward(request, reply, target!, found.authorization);
   }
   let slot: GitProxySlot | undefined;
   if (limiter) {
@@ -251,8 +267,9 @@ async function serve(
     if (reply.raw.destroyed) return slot.release('error');
     holdSlot(request, reply, slot);
   }
-  if (isPush) return servePush(request, reply, target, found, repo, grant.runId, grant.push!.branch, push!, slot);
-  forward(request, reply, target, found.authorization, undefined, undefined, slot);
+  if (found.ssh) return bridge!.serve(request, reply, found.ssh, false, slot);
+  if (isPush) return servePush(request, reply, target!, found, repo, grant.runId, grant.push!.branch, push!, slot);
+  forward(request, reply, target!, found.authorization, undefined, undefined, slot);
 }
 
 /**
@@ -474,6 +491,8 @@ export function projectReadProxyUpstream(
     gitCredential?(): Promise<{ username: string; password: string } | null | undefined>;
   },
   vault?: { reveal(name: string): string },
+  /** SSH remotes (VM-960): the project's deploy key and the pinned host keys; absent = SSH repos are not served. */
+  ssh?: { key(projectId: string): string | null; knownHosts(remote: string): string },
 ): ReadProxyUpstream {
   const basic = (c: { username: string; password: string }) =>
     `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`;
@@ -483,9 +502,16 @@ export function projectReadProxyUpstream(
       if (!own) return undefined;
       const project = slug ? repos.projects.getBySlug(slug) : repos.projects.get(own);
       if (!project || (project.id !== own && (scope !== 'all' || write))) return undefined;
-      const list = repos.repos.list(project.id).filter((r) => /^https?:\/\//i.test(r.remote));
+      const list = repos.repos
+        .list(project.id)
+        .filter((r) => /^https?:\/\//i.test(r.remote) || (ssh && sshRemote(r.remote)));
       const repo = list.find((r) => r.name === name) ?? list.find((r) => readProxyName(r.remote) === name);
       if (!repo || (write && (repo.readonly || repo.role === 'reference'))) return undefined;
+      if (ssh && sshRemote(repo.remote)) {
+        const key = ssh.key(project.id);
+        if (!key) return undefined;
+        return { ssh: { remote: repo.remote, key, knownHosts: ssh.knownHosts(repo.remote) }, project: project.slug };
+      }
       let authorization: string | undefined;
       if (repo.credential) {
         if (!vault) return undefined;
@@ -501,8 +527,10 @@ export function projectReadProxyUpstream(
 
 /** The name a repo has under the proxy (`/git-proxy/<name>.git`): the last path segment of its remote, without `.git`. */
 export function readProxyName(remote: string): string | undefined {
+  // scp-like SSH remotes (`git@host:owner/repo.git`, VM-960) are no URLs: their path follows the colon.
+  const scp = sshRemote(remote) && !/^[a-z+]+:\/\//i.test(remote.trim()) ? remote.trim() : undefined;
   try {
-    const name = new URL(remote).pathname
+    const name = (scp ? scp.slice(scp.indexOf(':') + 1) : new URL(remote).pathname)
       .split('/')
       .filter(Boolean)
       .pop()

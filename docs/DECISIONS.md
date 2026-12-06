@@ -3147,3 +3147,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   bar, where it clipped the session state; phones rely on auto-sleep and the CLI. Wake-ups and background jobs of a
   sleeping session (VM-958) and waking when the node or account is gone (VM-959) are separate tasks.
 
+
+- **2026-12-06 — SSH remotes through the git proxy: a per-request SSH bridge on the master (task VM-960, from VM-954
+  option a).** Runs clone fresh through the master's proxy (VM-805), which only spoke http(s) upstream, so sessions
+  with SSH remotes stayed on the node's mirror path and nodes held the deploy key. The proxy now keeps its smart HTTP
+  side for SSH repos too and opens one SSH channel per request (`git-upload-pack '<path>'` with the deploy key and the
+  pinned host keys only, locked-down ssh options). Smart HTTP is stateless and the SSH service stateful, so `info/refs`
+  takes the advertisement up to its flush and ends the session cleanly, and each POST is a fresh channel whose
+  advertisement is dropped; a v0 negotiation round makes upload-pack hang up after its ACK/NAK lines, which is not
+  a failure once bytes reached the client. No cache or mirror on the master (VM-805 still holds); the key file lives
+  only while its channel does. A host key mismatch reuses task 323's rescan + pending-key inbox flow. Pushes to SSH
+  remotes are VM-962, the sessions' switch to the proxy (and nodes without the key) VM-961.

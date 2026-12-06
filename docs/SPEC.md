@@ -533,6 +533,17 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   path is `/git-proxy/<repo>.git` (the run's project; `<repo>` = the repo name or the last segment of its remote) or
   `/git-proxy/<slug>/<repo>.git`. Upstream the master uses the repo's own vault credential (a generic remote), else the
   project's provider credential where the project has provider access, else none; no credential reaches the run.
+  **SSH remotes (task VM-960)** — `ssh://…` and scp-like `user@host:path`, named like the others — are served too,
+  fetch only for now (an agent push to one answers 403 until VM-962): the run still talks smart HTTP to the proxy, and
+  for each request the master opens one SSH channel to the remote with the project's deploy key and only the pinned
+  host keys (`StrictHostKeyChecking=yes`, no agent, config, proxy command or forwarding) and runs
+  `git-upload-pack '<path>'` there. `info/refs` answers with the remote's advertisement; each POST (v2 `ls-refs` /
+  `fetch`, a v0 negotiation round) is a fresh channel whose advertisement is skipped. The client's `Git-Protocol`
+  (allow-listed) goes along with `SendEnv`; a server that drops it answers v0. Nothing is cached; the key is written
+  for the channel only (0600 under `<data>/ssh-bridge`, removed when it ends) and never leaves the master. A failure
+  before the first byte answers 502 with ssh's message and a hint (git prints it); a host key mismatch also starts the
+  rescan + pending-key inbox flow of §17.33 (task 323). A project without a deploy key answers 404 for its SSH repos.
+  VM-857 limits and stats cover these operations. Sessions keep their node-side SSH path until VM-961 switches them.
   The node rewrites the repos it holds node-only credentials for (provider fallback and generic remotes) to the proxy,
   sets `VIBEM_GIT_PROXY_URL` (the proxy as the container reaches it, with the master's CA in the session git config)
   and the session credential helper answers for any URL under the proxy with the read token, read from the env at
