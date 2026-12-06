@@ -6,7 +6,8 @@ import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
 import { EFFORTS, REGISTRY_KINDS } from './enums.js';
-import { PERMISSION_ROLES, PermissionRoleDoc } from '../permissions.js';
+import { PermissionRoleDoc } from '../permissions.js';
+import { PERMISSION_ROLES } from '../permissions-catalog.js';
 
 export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums.js';
 
