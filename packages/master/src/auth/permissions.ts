@@ -22,6 +22,7 @@ import {
   type PermissionsDoc,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { askApproved } from './ask-context.js';
 import { HttpError } from '../errors.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 import type { Grant } from './tokens.js';
@@ -110,10 +111,33 @@ export class PermissionService {
     return { allowed: entry.value === 'allow', entry };
   }
 
-  /** `override` for an audit actor; undefined when nothing explicit applies. */
+  /**
+   * A layer's explicit decision with `ask` resolved (VM-899): true = allowed (or asked and approved for this call),
+   * false = denied, undefined = the shipped default; an unapproved `ask` throws {@link AskRequired}.
+   */
+  decide(subject: PermissionSubject | null, capability: string, targetProject?: string | null): boolean | undefined {
+    const hit = this.override(subject, capability, targetProject);
+    if (!hit) return undefined;
+    if (hit.entry.value === 'ask') {
+      if (askApproved()) return true;
+      throw new AskRequired(hit.entry);
+    }
+    return hit.allowed;
+  }
+
+  /**
+   * `override` for an audit actor; undefined when nothing explicit applies. `ask` (VM-899) passes when the owner
+   * approved exactly this call (see `ask-context.ts`), else throws {@link AskRequired}; `deny` throws a 403.
+   */
   overrideForActor(actor: string, capability: string, targetProject?: string | null): boolean | undefined {
     const hit = this.override(this.subjectOfActor(actor), capability, targetProject);
-    if (hit && !hit.allowed) throw permissionDenied(hit.entry);
+    if (hit && !hit.allowed) {
+      if (hit.entry.value === 'ask') {
+        if (askApproved()) return true;
+        throw new AskRequired(hit.entry);
+      }
+      throw permissionDenied(hit.entry);
+    }
     return hit?.allowed;
   }
 
@@ -126,13 +150,21 @@ export class PermissionService {
   }
 }
 
-/** The 403 of a capability a config layer denies (or sets to `ask`). */
+/**
+ * A capability set to `ask` (task VM-899) that the current call has no approval for. The route guard turns it into
+ * `409 confirmation_required` with an owner approval card; outside a route (no guard) it stays a 403.
+ */
+export class AskRequired extends HttpError {
+  constructor(readonly entry: PermissionEntry) {
+    const e = permissionDenied(entry);
+    super(e.statusCode, e.code, e.message, e.details);
+  }
+}
+
+/** The 403 of a capability a config layer denies (or sets to `ask` where no approval card can be raised). */
 export function permissionDenied(entry: PermissionEntry): HttpError {
   const cap = capabilityOf(entry.capability);
-  const how =
-    entry.value === 'ask'
-      ? 'needs the owner’s approval (ask), which is not available yet; ask the owner to allow it'
-      : 'is denied';
+  const how = entry.value === 'ask' ? 'needs the owner’s approval (ask)' : 'is denied';
   return new HttpError(
     403,
     'forbidden',

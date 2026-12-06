@@ -218,7 +218,7 @@ export class DockerActionService {
     if (grant.kind === 'run') {
       const cap = kind === 'image' ? 'nodes.images_rm' : kind === 'volume' ? 'nodes.volumes_rm' : null;
       const p = this.permissions;
-      if (cap && p?.override(p.subjectOf(grant), cap)?.allowed) {
+      if (cap && p?.decide(p.subjectOf(grant), cap)) {
         // Granted like a project controller's: managed objects of its own project.
         if (!found?.managed || found.project_id !== grant.project) throw unknown();
         return false;

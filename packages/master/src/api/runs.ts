@@ -309,5 +309,5 @@ export function registerUsageRoutes(api: FastifyInstance, deps: RegisterDeps, us
 /** Whether a config layer explicitly grants the caller's role `runs.read` (other runs of the project; VM-898). */
 function readsOtherRuns(api: FastifyInstance, principal: Principal): boolean {
   const p = api.permissions;
-  return p?.override(p.subjectOf(principal.grant), 'runs.read')?.allowed === true;
+  return p?.decide(p.subjectOf(principal.grant), 'runs.read') === true;
 }

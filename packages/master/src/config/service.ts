@@ -20,6 +20,7 @@ import {
   type DangerState,
   type DangerSwitch,
   type DangerSwitchRequest,
+  type PermissionEntry,
   resolveConfig,
   RUNTIME_MAPPED_FORBID,
   SECRET_VALUE_MAX,
@@ -34,6 +35,8 @@ import {
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { askApproved } from '../auth/ask-context.js';
+import { AskRequired } from '../auth/permissions.js';
 import { secretNameFrom, secretSettingPaths, type InlineSecrets } from '../secrets/inline.js';
 import { checkRefs, danglingRefs, type ConfigRef, type DanglingRef } from './refs.js';
 
@@ -161,9 +164,19 @@ export interface ConfigWriter {
    * A config layer's explicit `config.write_security` for the writer's role (task VM-898): true opens the security
    * keys (not gates or approval channels), false closes them even under standing rights or a danger switch.
    */
-  security?: boolean;
+  security?: boolean | PermissionEntry;
   /** Explicit `safety.gates_edit` (VM-898): true opens `gates`/`gate_hooks`, false closes them. */
-  gates?: boolean;
+  gates?: boolean | PermissionEntry;
+}
+
+/**
+ * A writer's explicit value with `ask` (an entry, VM-899) resolved: approved for this call → true, else the owner is
+ * asked (AskRequired → confirmation card).
+ */
+function decided(v: boolean | PermissionEntry | undefined): boolean | undefined {
+  if (v === undefined || typeof v === 'boolean') return v;
+  if (askApproved()) return true;
+  throw new AskRequired(v);
 }
 
 /** Config paths behind `safety.gates_edit` (task VM-898). */
@@ -247,20 +260,20 @@ function checkOwnerOnly(
   const guarded = [...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS))];
   if (paths.some((p) => underAny(p, ['prompt_builder']))) guarded.push(...liftedRuntimeForbids(before, after));
   // permissions.<role> (VM-898): an explicit false closes its keys whatever standing right or switch would open them.
-  const closed = guarded.filter((p) =>
+  const decide = (p: string) =>
     underAny(p, GATE_PATHS)
-      ? writer.gates === false
-      : !underAny(p, GLOBAL_CONTROLLER_KEPT) && writer.security === false,
-  );
+      ? decided(writer.gates)
+      : underAny(p, GLOBAL_CONTROLLER_KEPT)
+        ? undefined
+        : decided(writer.security);
+  const closed = guarded.filter((p) => decide(p) === false);
   if (writer.globalController) {
     // Standing rights (task VM-346): only the approval keys stay guarded; switches still widen them as before.
     const kept = guarded.filter((p) => underAny(p, GLOBAL_CONTROLLER_KEPT));
     guarded.splice(0, guarded.length, ...kept);
   }
   // An explicit true opens its keys like the owner's write.
-  const grantedPaths = guarded.filter((p) =>
-    underAny(p, GATE_PATHS) ? writer.gates === true : !underAny(p, GLOBAL_CONTROLLER_KEPT) && writer.security === true,
-  );
+  const grantedPaths = guarded.filter((p) => decide(p) === true);
   guarded.splice(0, guarded.length, ...guarded.filter((p) => !grantedPaths.includes(p)));
   const denied = [
     ...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))),

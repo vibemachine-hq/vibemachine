@@ -103,12 +103,13 @@ describe('GET /permissions', () => {
   });
 
   it('runs and project controllers read their own project only', async () => {
-    await call('PATCH', '/projects/demo/config', owner, { permissions: { research: { '*': 'ask' } } });
+    // memory.* only: `*: ask` would also cover projects.read_other and ask the owner instead (VM-899).
+    await call('PATCH', '/projects/demo/config', owner, { permissions: { research: { memory: { '*': 'ask' } } } });
     const run = runToken(project, 'research');
     const own = await call('GET', '/permissions?role=research', run);
     expect(own.status).toBe(200);
     expect(own.body.project_id).toBe(project.id);
-    expect(entry(own.body, 'research', 'memory.read')).toMatchObject({ value: 'ask', source: 'project', key: '*' });
+    expect(entry(own.body, 'research', 'memory.read')).toMatchObject({ value: 'ask', source: 'project', key: 'memory.*' });
     expect((await call('GET', '/permissions?project=other', run)).status).toBe(403);
     expect((await call('GET', '/permissions?project=other', ctl)).status).toBe(403);
     expect((await call('GET', '/permissions', ctl)).body.project_id).toBe(project.id);

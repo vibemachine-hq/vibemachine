@@ -132,7 +132,9 @@ export function authorize(
     );
   }
   const permission = opts.permission?.();
-  if (permission && !permission.allowed) throw permissionDenied(permission.entry);
+  // `ask` (VM-899) opens the route like `allow`; the caller then needs the owner's confirmation of the call.
+  const asked = permission?.entry.value === 'ask';
+  if (permission && !permission.allowed && !asked) throw permissionDenied(permission.entry);
   let viaAllowAll = false;
   if (!permission && !scopeAllows(grant, route.scopes)) {
     viaAllowAll = grant.kind === 'controller' && route.scopes.includes('owner') && (opts.allowAll?.() ?? false);

@@ -16,7 +16,9 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
   /** A config layer's explicit `config.write_security` / `safety.gates_edit` for the caller (task VM-898). */
   const explicit = (principal: { grant?: Grant } | null, cap: string, projectId: string | null) => {
     const p = api.permissions;
-    return p?.override(p.subjectOf(principal?.grant), cap, projectId)?.allowed;
+    const hit = p?.override(p.subjectOf(principal?.grant), cap, projectId);
+    // `ask` (VM-899) is decided only when the patch touches the keys (checkOwnerOnly).
+    return hit ? (hit.entry.value === 'ask' ? hit.entry : hit.allowed) : undefined;
   };
   const writer = (principal: { grant?: Grant } | null, projectId: string | null = null) => {
     const security = explicit(principal, 'config.write_security', projectId);

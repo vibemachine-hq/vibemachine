@@ -160,16 +160,15 @@ describe('routes follow permissions.<role> for every role', () => {
     ).toBe(403);
   });
 
-  it('the full preset (*: allow) opens everything mapped, ask refuses with its own message', async () => {
+  it('the full preset (*: allow) opens everything mapped, ask asks the owner (VM-899)', async () => {
     const run = newRun(project, 'research');
     await setPermissions('research', { '*': 'allow' });
     expect((await call('GET', '/secrets', run.token)).status).toBe(200);
     expect((await call('GET', `/projects/${project.id}/repos`, run.token)).status).toBe(200);
     await setPermissions('research', { '*': 'ask' });
     const asked = await call('GET', `/projects/${project.id}/tasks`, run.token);
-    expect(asked.status).toBe(403);
-    expect(asked.body.error?.message).toMatch(/ask/);
-    expect(asked.body.error?.details).toMatchObject({ value: 'ask', key: '*' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.error?.details).toMatchObject({ reason: 'permission_ask', capability: 'tasks.read' });
   });
 
   it('no grant lets a run or controller change permissions.* (no self-escalation)', async () => {
