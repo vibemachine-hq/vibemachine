@@ -49,7 +49,7 @@ args=(
 
 if [[ $classic == 1 ]]; then
   mkdir -p .vibem-build
-  # shellcheck source=lib/classic-dockerfile.sh
+  # shellcheck source=scripts/lib/classic-dockerfile.sh
   . scripts/lib/classic-dockerfile.sh
   classic_dockerfile images/vibemachine/Dockerfile .vibem-build/vibemachine.Dockerfile
   heap=${VIBEM_IMAGE_BUILD_HEAP_MB:-1792}
