@@ -138,6 +138,7 @@ function GitAccountLine({ project }: { project: Project }) {
         {state.text}
       </Pill>
       <span className="text-tx3">per-run tokens, revoked when each run ends</span>
+      {a.error !== null ? <span className="w-full min-w-0 text-red [overflow-wrap:anywhere]">{a.error}</span> : null}
       <span className="flex-1" />
       {a.exists !== false ? (
         <Button kind="danger" onClick={() => setConfirm(true)}>

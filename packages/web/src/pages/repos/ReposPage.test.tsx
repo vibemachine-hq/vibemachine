@@ -208,7 +208,7 @@ describe('machine account line (task VM-795)', () => {
     expect(fresh).not.toContain('Re-issue tokens');
     expect(render('/projects/shop/repos', withAccount({ live_runs: 0, tokens: 0 }))).toContain('no live tokens');
     expect(render('/projects/shop/repos', withAccount({ error: 'gitea is down', exists: null }))).toContain(
-      'title="gitea is down"',
+      '>gitea is down</span>',
     );
   });
 
