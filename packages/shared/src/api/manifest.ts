@@ -135,6 +135,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   resolveInboxItem: { operationId: 'resolveInboxItem', method: 'POST', path: '/inbox/:id/resolve', body: false },
   acknowledgeInboxItem: { operationId: 'acknowledgeInboxItem', method: 'POST', path: '/inbox/:id/acknowledge', body: false },
   acknowledgeInboxItems: { operationId: 'acknowledgeInboxItems', method: 'POST', path: '/inbox/acknowledge', body: true },
+  bulkInboxItems: { operationId: 'bulkInboxItems', method: 'POST', path: '/inbox/bulk', body: true },
   clearStaleInboxItems: { operationId: 'clearStaleInboxItems', method: 'POST', path: '/inbox/stale/clear', body: true },
   muteInboxItem: { operationId: 'muteInboxItem', method: 'POST', path: '/inbox/:id/mute', body: true },
   discussInboxItem: { operationId: 'discussInboxItem', method: 'POST', path: '/inbox/:id/discuss', body: false },

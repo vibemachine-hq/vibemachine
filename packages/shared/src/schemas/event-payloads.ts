@@ -134,6 +134,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     v1('inbox.message', loose({ id: Ulid, message: loose({ by: z.string(), text: z.string(), at: z.string() }) })),
   )
   .define(v1('inbox.discuss', loose({ id: Ulid })))
+  /** A bulk action (task VM-933): per-item outcomes; each applied item also has its own event. */
+  .define(v1('inbox.bulk', loose({ action: z.string(), items: z.array(loose({ id: Ulid, outcome: z.string() })) })))
   /** An item's context changed by the master (task VM-276: an owner check's build section). */
   .define(v1('inbox.updated', InboxItem))
   .define(v1('memory.created', Memory))

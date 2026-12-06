@@ -80,6 +80,10 @@ export function registerInboxRoutes(
       actorOf(principal),
     ),
   }));
+  // Task VM-933: one action on many items, per-item results.
+  registerRoute(api, routes.bulkInboxItems, deps, ({ body, principal }) =>
+    inbox.bulk(body, grantOf(principal), who(principal)),
+  );
   // Task VM-934: "Clear stale" in the inbox header.
   registerRoute(api, routes.clearStaleInboxItems, deps, ({ body, principal }) => ({
     items: inbox.clearStale(inbox.projectRef(body.project), grantOf(principal), actorOf(principal)),

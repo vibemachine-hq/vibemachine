@@ -1,6 +1,6 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
 import { loadProjectSlugs, taskKeys } from './slugs.js';
-import type { InboxCreate, InboxItem } from '@vibem/shared';
+import type { InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
 import { hideMarkers } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -256,6 +256,63 @@ function answerText(i: InboxItem): string {
   return `${said || i.status} by ${a.by}`;
 }
 
+/** `vibem inbox bulk` action names (task VM-933). */
+const BULK_ACTIONS: Record<string, InboxBulkAction> = {
+  ack: 'acknowledge',
+  acknowledge: 'acknowledge',
+  accept: 'accept_recommended',
+  accept_recommended: 'accept_recommended',
+  resolve: 'resolve',
+  discuss: 'discuss',
+};
+/** Items per bulk call (the API's maximum). */
+const BULK_CHUNK = 200;
+
+/** Every open item of the selection, all pages. */
+async function openItems(
+  ctx: Context,
+  sel: { project: string | undefined; group: string | undefined; types: string[] },
+): Promise<InboxItem[]> {
+  const out: InboxItem[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { items: InboxItem[]; next_cursor: string | null } = await ctx.call('listInbox', {
+      query: {
+        status: 'open',
+        limit: 200,
+        ...(sel.project ? { project: sel.project } : {}),
+        ...(sel.group ? { group: sel.group } : {}),
+        ...(sel.types.length === 1 ? { type: sel.types[0] } : {}),
+        ...(sel.types.length > 1 ? { filter: { type: sel.types.join(',') } } : {}),
+        ...(cursor ? { cursor } : {}),
+      } as never,
+    });
+    out.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return out;
+}
+
+/** One line per item, then the counts. */
+function bulkLines(r: InboxBulkResult): string[] {
+  const verb = r.dry_run ? 'would apply' : 'applied';
+  const lines = r.results.map((x) =>
+    line(
+      x.outcome === 'applied' ? verb : x.outcome,
+      x.id,
+      x.type ?? '-',
+      x.option && `option:${x.option}`,
+      x.title && oneLine(x.title, 70),
+      x.message && `(${oneLine(x.message, 200)})`,
+    ),
+  );
+  lines.push(
+    `${r.dry_run ? 'dry run: ' : ''}${r.applied} ${r.dry_run ? 'would apply' : 'applied'}, ${r.skipped} skipped, ` +
+      `${r.failed} failed${r.run_ids?.length ? ` · controller sessions ${r.run_ids.join(', ')}` : ''}`,
+  );
+  return lines;
+}
+
 const listOptions = {
   status: {
     type: 'string',
@@ -400,6 +457,87 @@ export const inboxCommands: Command[] = [
       const ids = ctx.args.id as string[];
       const res = await ctx.call('acknowledgeInboxItems', { body: { ids } });
       ctx.print(res, () => res.items.map((i) => `acknowledged ${inboxLine(i)}`));
+    },
+  },
+  {
+    path: ['inbox', 'bulk'],
+    summary:
+      'one action on many items (VM-933): ack (assumptions, health, digests, updates), accept (the recommended, else ' +
+      'default option of questions/decisions/assumptions), resolve (gated approvals and owner checks only with ' +
+      '--reason), discuss (together, one message per controller). Items by id or by --type/--project/--group/--stale; ' +
+      'per-item results; gated approvals and owner checks are never approved in bulk',
+    args: [
+      { name: 'action', required: true },
+      { name: 'id', rest: true },
+    ],
+    options: {
+      type: listOptions.type,
+      project: listOptions.project,
+      group: listOptions.group,
+      stale: { type: 'boolean', description: 'only items marked stale (VM-934)' },
+      reason: {
+        type: 'string',
+        short: 'm',
+        value: '<text>',
+        description: 'one reason for all items (thread note; needed to resolve approvals and owner checks)',
+      },
+      'dry-run': { type: 'boolean', description: 'only show what would happen' },
+    },
+    write: true,
+    async run(ctx) {
+      const action = BULK_ACTIONS[ctx.arg('action') ?? ''];
+      if (!action) {
+        throw new UsageError(
+          `unknown action ${ctx.arg('action')}: ${Object.keys(BULK_ACTIONS).join('|')}`,
+          ctx.command,
+        );
+      }
+      let ids = (ctx.args.id as string[] | undefined) ?? [];
+      const project = ctx.str('project');
+      const group = ctx.str('group');
+      const types = ctx.listValues('type');
+      const stale = ctx.flag('stale');
+      if (ids.length === 0) {
+        if (!project && !group && types.length === 0 && !stale) {
+          throw new UsageError('name item ids or select them with --type, --project, --group or --stale', ctx.command);
+        }
+        ids = (await openItems(ctx, { project, group, types }))
+          .filter((i) => !stale || !!i.stale_reason)
+          .map((i) => i.id);
+        if (ids.length === 0) {
+          ctx.print({ action, dry_run: ctx.flag('dry-run'), applied: 0, skipped: 0, failed: 0, results: [] }, () => [
+            'no matching open items',
+          ]);
+          return;
+        }
+      }
+      const reason = await textArg(ctx, ctx.str('reason'));
+      const total: InboxBulkResult = {
+        action,
+        dry_run: ctx.flag('dry-run'),
+        applied: 0,
+        skipped: 0,
+        failed: 0,
+        results: [],
+        ...(action === 'discuss' ? { run_ids: [] } : {}),
+      };
+      for (let i = 0; i < ids.length; i += BULK_CHUNK) {
+        const res = await ctx.call('bulkInboxItems', {
+          body: {
+            action,
+            ids: ids.slice(i, i + BULK_CHUNK),
+            ...(reason?.trim() ? { reason } : {}),
+            ...(total.dry_run ? { dry_run: true } : {}),
+          },
+        });
+        total.applied += res.applied;
+        total.skipped += res.skipped;
+        total.failed += res.failed;
+        total.results.push(...res.results);
+        if (res.run_ids) total.run_ids!.push(...res.run_ids);
+      }
+      ctx.print(total, () => bulkLines(total));
+      return total.failed > 0 ? 1 : undefined;
     },
   },
   {

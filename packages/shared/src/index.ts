@@ -17,3 +17,4 @@ export * from './deprecation.js';
 export * from './wait.js';
 export * from './inbox-questions.js';
 export * from './inbox-reasons.js';
+export * from './inbox-bulk.js';
