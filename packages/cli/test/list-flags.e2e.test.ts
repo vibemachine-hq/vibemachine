@@ -65,6 +65,13 @@ describe('list flags take several values (task VM-854)', () => {
     const twice = await vibem(['task', 'ls', '-p', p.slug, '--status', 'a,b', '--filter', 'status=ready']);
     expect(twice.code).toBe(2);
     expect(twice.err.join('\n')).toMatch(/status is filtered twice/);
+    // One value is the same conflict (VM-912: it was ANDed into a silent empty list).
+    const once = await vibem(['task', 'ls', '-p', p.slug, '--status', 'ready', '--filter', 'status=done']);
+    expect(once.code).toBe(2);
+    expect(once.err.join('\n')).toMatch(/status is filtered twice/);
+    // --filter on another field still combines with a flag.
+    const other = await vibem(['task', 'ls', '-p', p.slug, '--status', 'ready', '--filter', 'priority=2']);
+    expect(other.code, other.err.join('\n')).toBe(0);
     // A typo in a multi-value list is the server's 400 naming the values.
     const typo = await vibem(['task', 'ls', '-p', p.slug, '--status', 'ready,redy']);
     expect(typo.code).not.toBe(0);

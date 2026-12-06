@@ -284,7 +284,8 @@ export class Context {
 
 /**
  * Shorthand query + the list flags' query; `filter` objects are merged (a multi-value shorthand is a filter, task
- * VM-854). The same field from both is a usage error, never one silently winning.
+ * VM-854). The same field from both — a one-value shorthand (`status=ready`, VM-912) or a multi-value one
+ * (`filter[status]`) and `--filter status=…` — is a usage error, never ANDed or one silently winning.
  */
 export function mergeQuery(
   extra: Record<string, unknown>,
@@ -293,11 +294,13 @@ export function mergeQuery(
 ): Record<string, unknown> {
   const a = extra.filter as Record<string, unknown> | undefined;
   const b = list.filter as Record<string, unknown> | undefined;
-  if (!a || !b) return { ...extra, ...list, ...(a || b ? { filter: a ?? b } : {}) };
-  for (const field of Object.keys(a)) {
-    if (field in b)
-      throw new UsageError(`${field} is filtered twice (a flag and --filter ${field}=…): use one of them`, command);
+  if (b) {
+    for (const field of Object.keys(b)) {
+      if ((a && field in a) || (field !== 'filter' && extra[field] !== undefined))
+        throw new UsageError(`${field} is filtered twice (a flag and --filter ${field}=…): use one of them`, command);
+    }
   }
+  if (!a || !b) return { ...extra, ...list, ...(a || b ? { filter: a ?? b } : {}) };
   return { ...extra, ...list, filter: { ...a, ...b } };
 }
 
