@@ -1,6 +1,14 @@
 /**
- * Workspace manager (SPEC §6.1 step 2, §17 item 6; tasks 35, 154, 206). Per project the node keeps one bare clone
- * ("mirror") per repo and gives every session (run, chat, takeover) its own repositories:
+ * Workspace manager (SPEC §6.1 step 2, §17 item 6; tasks 35, 154, 206, VM-952).
+ *
+ * Runs that clone their repos themselves (task VM-952, `PrepareInput.clone`): {@link WorkspaceManager.prepare} writes
+ * the session git config and a clone plan into the meta dir and leaves `ws` empty — no mirror, no alternates, no
+ * mirror mount; the run's clone step clones fresh from the remotes, then {@link WorkspaceManager.afterClone} finishes
+ * the session (rule files, fetch report, state). A kept session keeps its clone. The rest of this comment is the mirror
+ * path, still used for sessions with SSH remotes (VM-954), without the master's proxy, and for post-run staging (VM-953).
+ *
+ * Per project the node keeps one bare clone ("mirror") per repo and gives every session (run, chat, takeover) its own
+ * repositories:
  *
  *   <root>/<slug>/mirrors/<repo>.git          bare clone, fetched before each session; node-only (read-only in runs)
  *   <root>/<slug>/sessions/<id>/ws/           workspace repo on the session branch ("." in the run)

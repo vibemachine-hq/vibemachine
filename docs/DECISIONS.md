@@ -3102,6 +3102,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `git log`/merge-base fetch blobs through the proxy one by one. A failed clone has its own exit code (86) and the run
   fails at start with git's whole error and a hint, not later at the first git command.
 
+- **2026-12-06 — The clone step runs in a first container of the run; the node finishes the session on the clone
+  (task VM-952, VM-805).** VM-951 put the clone in the run image's entrypoint, but the node reads the checkout before
+  the agent's container exists: rule files, worktree context (repo map, code search) appended to the prompt, the
+  project image built from `.vibemachine/`, host setup scripts, the fetch report. Cloning only in the agent's container
+  would have dropped those. So the node starts the run image once with `argv true` and the run's mounts, secrets and
+  network policy (`<run id>-clone`), lets the entrypoint clone from the plan, then runs `afterClone` and starts the
+  agent's container, which finds the repos and keeps them. The clone still happens in a container of the run with its
+  own read token, which is what the owner decided. The node only reads the clone (hooks/fsmonitor off), as it read the
+  session repos before. Costs one extra container start, about a second. Not done: a node-side clone (it would use the
+  node's credentials) or the clone only in the agent's container (it would lose the features above). Interim: SSH
+  sessions keep the mirror path (VM-954 until VM-961), and post-run git still stages through the mirror (VM-953). A run
+  image without the clone step falls back to the mirror path, so a newer node with an older image keeps working.
+
 - **2026-12-06 — A paused project stops only automatic run starts (owner decision, task VM-939).** Reverses the part
   of VM-95 that gave runs of a paused project no new task, and VM-160's refusal of manual work runs. Found when a
   design run finished VM-928 after the owner paused the project: its `task start` was refused with `project_paused`,
