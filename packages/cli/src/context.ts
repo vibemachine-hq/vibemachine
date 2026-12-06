@@ -205,7 +205,8 @@ export class Context {
   // The implementation is untyped; the overload above gives callers the per-operation types.
   async call(operationId: OperationId, input?: unknown, options: RequestOptions = {}): Promise<unknown> {
     const meta = ROUTE_MANIFEST[operationId];
-    if (meta.deprecated && !this.warned.has(operationId)) {
+    // A deprecated command already warned (one line); its own routes do not warn again (VM-819 aliases).
+    if (meta.deprecated && !this.command.deprecated && !this.warned.has(operationId)) {
       this.warned.add(operationId);
       this.io.err(`warning: ${deprecationNotice(`${meta.method} ${meta.path}`, meta.deprecated)}`);
     }

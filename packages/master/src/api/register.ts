@@ -134,8 +134,14 @@ export function registerRoute<R extends RouteDef>(
     url: route.path,
     ...(route.bodyLimit ? { bodyLimit: route.bodyLimit } : {}),
     handler: async (request, reply) => {
-      // Deprecated routes say so on every answer (task VM-862): `Deprecation` + `Sunset`.
-      if (route.deprecated) reply.headers(deprecationHeaders(route.deprecated));
+      // Deprecated routes say so on every answer (task VM-862): `Deprecation` + `Sunset`; aliases of the integrations
+      // migration also `Link: <successor>; rel="successor-version"` with the addressed record filled in (VM-819).
+      if (route.deprecated) {
+        const d = route.deprecated;
+        const ref = Object.values((request.params ?? {}) as Record<string, string>)[0];
+        const successor = d.successor && ref ? d.successor.replace(':ref', encodeURIComponent(ref)) : d.successor;
+        reply.headers(deprecationHeaders({ ...d, ...(successor ? { successor } : {}) }));
+      }
       const raw = { params: request.params, query: request.query, body: request.body };
       let target: AccessTarget | undefined;
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));

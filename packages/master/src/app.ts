@@ -230,6 +230,9 @@ import { HttpError, installErrorHandlers } from './errors.js';
 import type { Config, ExtensionRegistry } from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
+import { dataMigrationRecords } from './db/data-migrations.js';
+import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from './integrations/legacy.js';
+import { legacyBridge, type LegacyBridge } from './integrations/legacy-bridge.js';
 import { registerGitHttp } from './git/http.js';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
@@ -786,6 +789,50 @@ export async function buildApp({
       () => integrationService.secretRefs(),
       (from, to) => integrationService.renameSecret(from, to),
     );
+  }
+  // Legacy mirror (SPEC §17.44.8, task VM-819): once the integrations migration is applied, the integration rows
+  // follow the legacy records the platform still runs on — at start and after writes through the old paths.
+  let legacyBridgeRef: LegacyBridge | undefined;
+  let legacyMirrorActive: (() => boolean) | undefined;
+  if (db && integrationService) {
+    const mirrorActive = () =>
+      dataMigrationRecords(db.sqlite).some((r) => r.id === INTEGRATIONS_MIGRATION_ID && r.status === 'applied');
+    legacyMirrorActive = mirrorActive;
+    let mirrorQueued = false;
+    const mirror = () => {
+      if (mirrorQueued) return;
+      mirrorQueued = true;
+      setImmediate(() => {
+        mirrorQueued = false;
+        try {
+          if (mirrorActive()) {
+            db.transaction(() => syncLegacyIntegrations(db, { now, log: (line) => app.log.info(line) }));
+            // Global roles the owner changed go back to the legacy settings the platform still runs on.
+            legacyBridgeRef?.rolesToLegacy('system');
+          }
+        } catch (err) {
+          app.log.warn({ err }, 'integrations mirror failed');
+        }
+      });
+    };
+    mirror();
+    const LEGACY_WRITE = /^\/api\/v1\/(git\/providers|accounts|config|projects|setup)(\/|\?|$)/;
+    app.addHook('onResponse', (request, reply, done) => {
+      if (request.method !== 'GET' && reply.statusCode < 400 && LEGACY_WRITE.test(request.url)) mirror();
+      done();
+    });
+    if (bus) {
+      const off = bus.subscribe((event) => {
+        if (
+          /^account\.(created|updated|deleted|renamed)$|^accounts\.wipe$|^config\.changed$|^git_provider\./.test(
+            event.type,
+          )
+        ) {
+          mirror();
+        }
+      });
+      app.addHook('onClose', async () => off());
+    }
   }
   // Live smoke tests of cloud providers (§17.44.9, VM-822): on demand and from `integration_smoke` schedules.
   const liveSmoke =
@@ -1388,6 +1435,17 @@ export async function buildApp({
         now,
       })
     : undefined;
+  // Writes through /integrations reach the legacy records once the integrations migration is applied (VM-819).
+  if (db && integrationService && legacyMirrorActive?.()) {
+    legacyBridgeRef = legacyBridge({
+      db,
+      ...(accountService ? { accounts: accountService } : {}),
+      ...(gitProviders ? { git: gitProviders } : {}),
+      ...(configService ? { patchGlobal: (patch, actor) => void configService.patchGlobal(patch, actor) } : {}),
+      now,
+    });
+    integrationService.setLegacyBridge(legacyBridgeRef);
+  }
   const transcriptStore = transcripts ?? new MemoryTranscriptStore();
   const transcriptService = db
     ? new TranscriptService({

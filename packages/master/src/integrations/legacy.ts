@@ -69,7 +69,7 @@ const auth = (method: IntegrationAuth['method'], secret: string | null = null, e
   extra,
 });
 
-const fingerprint = (v: unknown): string =>
+export const fingerprint = (v: unknown): string =>
   createHash('sha256')
     .update(JSON.stringify(v ?? null))
     .digest('hex')
@@ -558,4 +558,17 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     );
   }
   return report;
+}
+
+/**
+ * Whether a global role still holds the value the legacy settings gave it at the last mirror (true = nothing to write
+ * back); false = the owner changed the role since (task VM-819, {@link LegacyBridge.rolesToLegacy}).
+ */
+export function roleMatchesLegacy(db: MasterDatabase, role: string, value: unknown): boolean {
+  const row = db.db
+    .select()
+    .from(integrationLegacyState)
+    .where(eq(integrationLegacyState.key, `role:global:${role}`))
+    .get();
+  return !row || row.hash === fingerprint(value);
 }

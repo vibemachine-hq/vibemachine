@@ -1,5 +1,6 @@
 // Account commands (task 41, API.md "Nodes, devices, accounts"): the provider account pool.
 import { AccountPlan, planLabel, planRatio, windowCapacity, type Account } from '@vibem/shared';
+import { integrationAlias } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -290,6 +291,7 @@ export const accountCommands: Command[] = [
   },
   {
     path: ['account', 'add'],
+    deprecated: integrationAlias('vibem integration add'),
     summary:
       'register an account: --secret NAME for a vault credential (Claude setup-token or API key), ' +
       'none for a node-local login (Codex device login)',
@@ -388,6 +390,7 @@ export const accountCommands: Command[] = [
   },
   {
     path: ['account', 'rm'],
+    deprecated: integrationAlias('vibem integration rm'),
     summary: 'delete an account (its runs keep running history without it)',
     args: [{ name: 'account', required: true }],
     write: true,
