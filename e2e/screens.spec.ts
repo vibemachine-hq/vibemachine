@@ -1394,7 +1394,9 @@ test('chat request (VM-994): a pending request is a window in the chat; a quick 
     resolved_by: null as string | null,
     delivered_to: null as string | null,
     created_by: `run:${chat.id}`,
-    created_at: new Date().toISOString(),
+    // After the seeded chat's newest turn (seed-ui.mjs dates it an hour ahead): a pending request is the newest item;
+    // mid-transcript the windowed list would not mount it.
+    created_at: new Date(Date.now() + 2 * 3600_000).toISOString(),
     resolved_at: null as string | null,
     expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
   };
@@ -1454,7 +1456,8 @@ test('secret window (VM-995): paste or generate an SSH key pair in the chat; the
     resolved_by: null as string | null,
     delivered_to: null as string | null,
     created_by: `run:${chat.id}`,
-    created_at: new Date().toISOString(),
+    // After the seeded chat's newest turn, as in the VM-994 test above.
+    created_at: new Date(Date.now() + 2 * 3600_000).toISOString(),
     resolved_at: null as string | null,
     expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
   };
