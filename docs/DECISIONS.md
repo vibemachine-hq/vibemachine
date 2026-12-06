@@ -3195,3 +3195,24 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   spelling and its `ssh://`/scp-like equivalents: tools often rewrite one form into the other, and hosted forges take
   both. The deploy key still reaches the node (never a container) for post-run pushes, merges and salvage; moving those
   to the master is the proposal's phase 4, pushes from runs are VM-962.
+- **2026-12-06 — Integration test kit: the master runs live smoke, fixtures scrub at record time (task VM-822).**
+  Live smoke tests run **on the master**, not in a test run: principle 1/2 of §17.44 keep provider tokens out of run
+  containers, and runs have no generic way to get vault secrets into their env. The tokens live under fixed vault names
+  (`SMOKE_<PROVIDER>_…`, `LIVE_SMOKE_PROVIDERS` in `@vibem/shared`); each check is one read-only call that spends
+  nothing (no completions, no writes). "Never the owner's main accounts" is enforced where it can be: a smoke secret
+  whose value equals a secret that anything else uses (`InlineSecrets.uses()`: integrations, git providers, accounts,
+  settings) is refused. A missing token skips the provider under **one** `owner_task` item (`live-smoke:tokens`, low
+  urgency, resolved only by a run over every provider, so a subset run never hides a missing token); failures keep one
+  `health` item. Nightly = a global schedule with the new action `integration_smoke` (global only: the tokens are
+  global). The last report is kept in memory (the event `integration.smoke` is the history).
+  The contract suite (`packages/master/test/integration-contract.ts`) covers detect/test/health, capability names,
+  error shape (short, no HTML, no stack) and credential leaks in results and console output; ops join it with VM-821.
+  Its subjects in the gate are the fake adapter and a **test-only** OCI example adapter replaying fixtures recorded
+  against `registry:2` — the real registry adapters are M16. Fixtures do not record request headers (credentials
+  travel there) and keep an allowlist of response headers; the base URL becomes `{{base}}`, e-mails and non-loopback
+  IPv4 addresses are replaced, and a recording that still contains a credential value is not written.
+  `scripts/it-services.mjs` reaches services by container name on their **native** port inside runs (a network of
+  its own, like `it-docker.sh`, but without making each service listen on a test port) and labels its containers
+  `it-service.vibemachine` (the run's Docker proxy reserves `vibem.*` labels). Ollama is left out (dropped from the
+  plan, owner 2026-12-06); docker-in-docker and kind need privileged containers and therefore a test machine; Harbor
+  and Plane are multi-container and stay unwired until a node fits them (VM-860) / the tracker milestone.

@@ -157,10 +157,30 @@ export const ScheduleAction = named(
       runbook_id: Ulid,
       inputs: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), z.string().max(2000)).optional(),
     }),
+    z.object({
+      /**
+       * Live smoke tests of cloud providers (task VM-822, SPEC §17.44.9): global schedules only, e.g. nightly.
+       * `providers` = a subset of `LIVE_SMOKE_PROVIDERS` (checked by the master); omitted = all.
+       */
+      kind: z.literal('integration_smoke'),
+      providers: z
+        .array(z.string().regex(/^[a-z][a-z0-9]{0,39}$/))
+        .min(1)
+        .max(40)
+        .optional(),
+    }),
   ]),
 );
 export type ScheduleAction = z.infer<typeof ScheduleAction>;
-export const SCHEDULE_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'event', 'runbook'] as const;
+export const SCHEDULE_ACTION_KINDS = [
+  'create_task',
+  'inbox',
+  'start_run',
+  'deploy',
+  'event',
+  'runbook',
+  'integration_smoke',
+] as const;
 
 /** Five-field cron (`0 3 * * *`) or a shortcut (`@daily`), evaluated in the owner's timezone (`schedule.timezone`). */
 export const CronText = z

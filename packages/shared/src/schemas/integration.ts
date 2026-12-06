@@ -306,3 +306,73 @@ export const ProjectIntegrations = named(
   'Integration roles of a project (SPEC §17.44.5): value, source layer and effective integrations per role',
 );
 export type ProjectIntegrations = z.infer<typeof ProjectIntegrations>;
+
+// ── Live smoke tests (SPEC §17.44.9 item 3, task VM-822) ─────────────────────
+
+/**
+ * Cloud providers with a live smoke check: one cheap, read-only authenticated call each (no spend, no writes), run by
+ * the master with the owner's **test-account** tokens from the vault under these fixed secret names. `optional`
+ * secrets refine the call (a Bitbucket user for Basic auth). Never the owner's main accounts: a smoke secret whose
+ * value equals a secret any integration, provider, account or setting uses is refused.
+ */
+export const LIVE_SMOKE_PROVIDERS = {
+  github: { label: 'GitHub', secrets: ['SMOKE_GITHUB_TOKEN'], optional: [] },
+  ghcr: { label: 'GitHub Container Registry', secrets: ['SMOKE_GITHUB_TOKEN'], optional: [] },
+  gitlab: { label: 'GitLab.com', secrets: ['SMOKE_GITLAB_TOKEN'], optional: [] },
+  bitbucket: { label: 'Bitbucket Cloud', secrets: ['SMOKE_BITBUCKET_TOKEN'], optional: ['SMOKE_BITBUCKET_USER'] },
+  dockerhub: { label: 'Docker Hub', secrets: ['SMOKE_DOCKERHUB_USER', 'SMOKE_DOCKERHUB_TOKEN'], optional: [] },
+  jira: { label: 'Jira Cloud', secrets: ['SMOKE_JIRA_SITE', 'SMOKE_JIRA_EMAIL', 'SMOKE_JIRA_TOKEN'], optional: [] },
+  slack: { label: 'Slack', secrets: ['SMOKE_SLACK_TOKEN'], optional: [] },
+  discord: { label: 'Discord', secrets: ['SMOKE_DISCORD_BOT_TOKEN'], optional: [] },
+  telegram: { label: 'Telegram', secrets: ['SMOKE_TELEGRAM_BOT_TOKEN'], optional: [] },
+  gemini: { label: 'Gemini API', secrets: ['SMOKE_GEMINI_API_KEY'], optional: [] },
+  openrouter: { label: 'OpenRouter', secrets: ['SMOKE_OPENROUTER_API_KEY'], optional: [] },
+} as const satisfies Record<string, { label: string; secrets: readonly string[]; optional: readonly string[] }>;
+export type LiveSmokeProvider = keyof typeof LIVE_SMOKE_PROVIDERS;
+export const LIVE_SMOKE_PROVIDER_IDS = Object.keys(LIVE_SMOKE_PROVIDERS) as LiveSmokeProvider[];
+
+export const LiveSmokeRequest = named(
+  'LiveSmokeRequest',
+  z.object({
+    /** Providers to check; omitted = all. */
+    providers: z
+      .array(z.enum(LIVE_SMOKE_PROVIDER_IDS as [LiveSmokeProvider, ...LiveSmokeProvider[]]))
+      .min(1)
+      .max(LIVE_SMOKE_PROVIDER_IDS.length)
+      .optional(),
+  }),
+);
+export type LiveSmokeRequest = z.infer<typeof LiveSmokeRequest>;
+
+export const LiveSmokeResult = named(
+  'LiveSmokeResult',
+  z.object({
+    provider: z.enum(LIVE_SMOKE_PROVIDER_IDS as [LiveSmokeProvider, ...LiveSmokeProvider[]]),
+    label: z.string(),
+    /** `skipped` = a secret is missing (listed); `refused` = a smoke secret holds a main-account credential. */
+    status: z.enum(['ok', 'failed', 'skipped', 'refused']),
+    missing_secrets: z.array(SecretName),
+    /** Who the token belongs to (login, bot name, key label), when the provider says. */
+    identity: z.string().nullable(),
+    detail: z.string().nullable(),
+    error: z.string().nullable(),
+    ms: z.int().min(0),
+  }),
+);
+export type LiveSmokeResult = z.infer<typeof LiveSmokeResult>;
+
+export const LiveSmokeReport = named(
+  'LiveSmokeReport',
+  z.object({
+    started_at: z.string(),
+    finished_at: z.string(),
+    actor: z.string(),
+    ok: z.int().min(0),
+    failed: z.int().min(0),
+    skipped: z.int().min(0),
+    refused: z.int().min(0),
+    results: z.array(LiveSmokeResult),
+  }),
+  'Live smoke run over cloud providers with test-account tokens (SPEC §17.44.9): never part of the gate',
+);
+export type LiveSmokeReport = z.infer<typeof LiveSmokeReport>;

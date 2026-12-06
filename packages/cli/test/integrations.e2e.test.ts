@@ -108,3 +108,27 @@ describe('vibem integration use|roles (VM-818)', () => {
     expect((await run(['integration', 'use', 'tracker-a', '--role', 'nope', '-p', 'shop'])).code).toBe(2);
   });
 });
+
+describe('vibem integration smoke (VM-822)', () => {
+  it('lists the secret names, skips providers without tokens and shows the last report', async () => {
+    const names = await run(['integration', 'smoke', '--secrets', 'jira']);
+    expect(names.out).toBe('jira        SMOKE_JIRA_SITE SMOKE_JIRA_EMAIL SMOKE_JIRA_TOKEN');
+    expect((await run(['integration', 'smoke', 'myspace'])).code).toBe(2);
+
+    const r = await run(['integration', 'smoke', 'github', 'telegram']);
+    expect(r, r.err).toMatchObject({ code: 0 });
+    expect(r.out).toContain('skipped github      missing SMOKE_GITHUB_TOKEN');
+    expect(r.out).toContain('0 ok, 0 failed, 2 skipped, 0 refused');
+    expect(r.out).toContain('vibem secret set <NAME>');
+    const item = m.db.repos.inbox
+      .list({ status: 'open', type: 'owner_task' })
+      .find((i) => i.dedup_key === 'live-smoke:tokens');
+    expect(item?.title).toBe('Live smoke: 2 providers need test-account tokens');
+
+    const last = await run(['integration', 'smoke', '--last', '--json']);
+    expect(JSON.parse(last.out)).toMatchObject({
+      skipped: 2,
+      results: [{ provider: 'github' }, { provider: 'telegram' }],
+    });
+  });
+});

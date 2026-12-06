@@ -5257,6 +5257,9 @@ decision.
   (scenario tests, VM-819).
 
 #### 17.44.9 Testing strategy
+The kit is implemented in VM-822: the contract suite `packages/master/test/integration-contract.ts`, recorded
+fixtures `packages/master/test/http-fixtures.ts`, the services helper `scripts/it-services.mjs` and the live smoke
+service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations"; `docs/EXTENDING.md` has the recipe).
 1. **Adapter contract suite** per kind (VM-822): one shared suite (detect, test, health, each op, error mapping,
    missing scopes, no credential in results or logs) that every adapter must pass. The fake adapter runs it in the
    normal gate; real adapters run it on **recorded HTTP fixtures** (record/replay, credentials and personal data scrubbed
@@ -5266,10 +5269,22 @@ decision.
    Portainer CE, sshd, docker-in-docker, Ollama with a tiny model, Plane. Light services run in test runs that touch
    the area; heavy ones (GitLab CE, Harbor: ~4 GB+) only nightly on a node that fits them, with memory and pids
    requests (VM-860). Fixtures for item 1 are recorded against these where possible.
+   `scripts/it-services.mjs up|run|down <svc…>` starts them (Gitea, Forgejo, `registry:2` with htpasswd, ntfy,
+   Conduit, Mailpit, Vault dev, Portainer CE and sshd in runs; docker-in-docker and kind need a privileged container,
+   so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Harbor and Plane are multi-container and not wired
+   yet). Ollama was dropped from the plan (owner 2026-12-06).
 3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Bitbucket, Docker Hub, Jira Cloud, Slack,
    Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
    spend caps for paid APIs (checklist VM-861). On demand or nightly; a missing token skips with one owner-check item.
    Never part of the gate; never spends the owner's main accounts (rule 5).
+   The master runs them (principle 1, tokens never enter a run): fixed vault secrets `SMOKE_<PROVIDER>_…`
+   (`LIVE_SMOKE_PROVIDERS`), one read-only call each that spends nothing (GitHub `/user`, a GHCR and a Docker Hub
+   registry token, GitLab `/user`, Bitbucket `/user`, Jira `/myself`, Slack `auth.test`, Discord `/users/@me`, Telegram
+   `getMe`, the Gemini model list, the OpenRouter key info with its spend cap). Missing secrets → the provider is
+   skipped and one `owner_task` item (`live-smoke:tokens`) lists the `vibem secret set` commands; a smoke secret equal
+   to a secret any integration, provider, account or setting uses is refused (the main-account guard); failures keep
+   one `health` item. On demand: `vibem integration smoke`; nightly: a global schedule with action
+   `integration_smoke`.
 4. **Migration**: tests on a copy of the production DB shape, rerun no-op, dry-run diff, rollback scenario
    (VM-858/819).
 5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or

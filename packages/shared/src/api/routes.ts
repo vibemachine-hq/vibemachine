@@ -7,6 +7,8 @@ import {
   IntegrationParams,
   IntegrationPatch,
   IntegrationTestResult,
+  LiveSmokeReport,
+  LiveSmokeRequest,
   ProjectIntegrations,
 } from '../schemas/integration.js';
 import {
@@ -1198,6 +1200,26 @@ export const routes = defineRoutes({
     scopes: [O],
     body: IntegrationCreate,
     response: IntegrationTestResult,
+  },
+
+  runIntegrationSmoke: {
+    method: 'POST',
+    path: '/integrations/smoke',
+    summary:
+      'Live smoke tests of cloud providers (task VM-822): one read-only call each with the test-account tokens under ' +
+      'the fixed SMOKE_* vault secrets; missing tokens skip with one owner-check item, main-account tokens are refused',
+    tags: ['integrations'],
+    scopes: [O, CG],
+    body: LiveSmokeRequest,
+    response: LiveSmokeReport,
+  },
+  getIntegrationSmoke: {
+    method: 'GET',
+    path: '/integrations/smoke/last',
+    summary: 'The newest live smoke report since the master started (null before the first run)',
+    tags: ['integrations'],
+    scopes: [O, C],
+    response: LiveSmokeReport.nullable(),
   },
 
   getProjectIntegrations: {

@@ -201,6 +201,9 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   patchIntegration: 'integrations.edit',
   deleteIntegration: 'integrations.edit',
   testIntegration: 'integrations.edit',
+  // Live smoke (VM-822): calls the providers with the owner's test-account tokens.
+  runIntegrationSmoke: 'integrations.edit',
+  getIntegrationSmoke: 'integrations.read',
   createMcp: 'integrations.edit',
   patchMcp: 'integrations.edit',
   deleteMcp: 'integrations.edit',

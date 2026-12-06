@@ -36,6 +36,12 @@ provider limits.
 2. Register it in the startup module (`registerMasterBuiltins` on the master; the node daemon for runtimes and
    provider adapters).
 3. Test it against the interface's behaviour; core tests keep using the fake.
+4. Integration adapters (kind `adapter`, SPEC §17.44.9, task VM-822) must pass the shared contract suite:
+   `describeIntegrationAdapterContract(name, { setup })` from `packages/master/test/integration-contract.ts`, where
+   `setup(scenario)` returns the adapter and a config for `ok`, `missing_scopes`, `unreachable` and `unauthorized`.
+   Give the adapter an injectable `FetchLike` and run the suite on recorded fixtures (`test/http-fixtures.ts`:
+   `recordingFetch` against a container from `scripts/it-services.mjs` with `VIBEM_FIXTURES_RECORD=1`, then
+   `replayFetch` in the gate). `test/registry2.contract.test.ts` is the worked example.
 
 ## Using the registry in tests
 ```ts

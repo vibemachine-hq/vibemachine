@@ -117,6 +117,7 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerGitAccountRoutes } from './api/git-account.js';
 import { registerGitRoutes } from './api/git.js';
 import { registerIntegrationRoutes } from './api/integrations.js';
+import { LiveSmokeService } from './integrations/live-smoke.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
@@ -780,6 +781,18 @@ export async function buildApp({
       (from, to) => integrationService.renameSecret(from, to),
     );
   }
+  // Live smoke tests of cloud providers (§17.44.9, VM-822): on demand and from `integration_smoke` schedules.
+  const liveSmoke =
+    db && secretVault
+      ? new LiveSmokeService({
+          repos: db.repos,
+          vault: secretVault,
+          ...(bus ? { events: bus } : {}),
+          ...(inlineSecrets ? { usedSecrets: () => inlineSecrets.uses() } : {}),
+          redact: (text) => redactor.redactString(text),
+          now,
+        })
+      : undefined;
   if (integrationService) {
     // Health checks (§17.44.3): every minute, each integration when its `integrations.health_minutes` is due.
     let integrationTimer: NodeJS.Timeout | undefined;
@@ -2839,7 +2852,7 @@ export async function buildApp({
             ...(lsRemote ? { lsRemote } : {}),
           },
         );
-        if (integrationService) registerIntegrationRoutes(api, { repos: db.repos }, integrationService);
+        if (integrationService) registerIntegrationRoutes(api, { repos: db.repos }, integrationService, liveSmoke);
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
         registerPermissionRoutes(api, { repos: db.repos });
         registerPreferencesRoutes(
@@ -3250,6 +3263,7 @@ export async function buildApp({
         const schedules = new ScheduleService({
           repos: db.repos,
           actions: automationActions,
+          ...(liveSmoke ? { smoke: liveSmoke } : {}),
           // Scheduled runbooks ask first (task 457): a non-blocking question Run / Skip / Snooze.
           runbooks: {
             get: (id) => db.repos.runbooks.get(id),

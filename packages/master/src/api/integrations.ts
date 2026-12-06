@@ -6,6 +6,7 @@
  */
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import type { LiveSmokeService } from '../integrations/live-smoke.js';
 import type { IntegrationService } from '../integrations/service.js';
 import { HttpError } from '../errors.js';
 import { actorOf } from './actor.js';
@@ -17,6 +18,7 @@ export function registerIntegrationRoutes(
   api: FastifyInstance,
   deps: RegisterDeps,
   integrations: IntegrationService,
+  smoke?: LiveSmokeService,
 ): void {
   const viewerOf = (principal: { grant: { kind: string; project?: string | null } } | null) =>
     principal?.grant.kind === 'controller' ? { projectId: principal.grant.project ?? null } : {};
@@ -51,6 +53,12 @@ export function registerIntegrationRoutes(
     integrations.test(params.ref, actorOf(principal)),
   );
   registerRoute(api, routes.testIntegrationDraft, deps, ({ body }) => integrations.testDraft(body));
+  // Live smoke (§17.44.9, VM-822): the master calls the providers with the SMOKE_* test-account secrets.
+  registerRoute(api, routes.runIntegrationSmoke, deps, ({ body, principal }) => {
+    if (!smoke) throw new HttpError(503, 'unavailable', 'live smoke needs the secrets vault');
+    return smoke.run(body.providers, actorOf(principal));
+  });
+  registerRoute(api, routes.getIntegrationSmoke, deps, () => smoke?.last() ?? null);
   registerRoute(api, routes.getProjectIntegrations, deps, ({ target }) => {
     if (target.kind !== 'project') throw HttpError.notFound('project not found');
     return integrations.roles(target.id);
