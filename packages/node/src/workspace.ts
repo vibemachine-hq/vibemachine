@@ -5,7 +5,7 @@
  * the session git config and a clone plan into the meta dir and leaves `ws` empty — no mirror, no alternates, no
  * mirror mount; the run's clone step clones fresh from the remotes, then {@link WorkspaceManager.afterClone} finishes
  * the session (rule files, fetch report, state). A kept session keeps its clone. The rest of this comment is the mirror
- * path, still used for sessions with SSH remotes (VM-954), without the master's proxy, and for post-run staging (VM-953).
+ * path, still used for sessions with SSH remotes (VM-954) and without the master's proxy.
  *
  * Per project the node keeps one bare clone ("mirror") per repo and gives every session (run, chat, takeover) its own
  * repositories:
@@ -19,9 +19,10 @@
  * Session repos are ordinary repositories with their own `.git` (config, hooks, refs, index) that borrow the
  * mirror's objects through `objects/info/alternates`. Everything a run can write therefore lives in its own session
  * directory; the mirror — the only repo the node runs git in with credentials — is mounted read-only (task 206).
- * After the run the node imports the session branch from the (untrusted) session repo into the mirror with hooks
- * and fsmonitor disabled, after checking the repo layout, and pushes it to the URL from the master record — never
- * to a URL a run could have written.
+ * After the run (any session kind) the node imports the session branch from the (untrusted) session repo into the
+ * session's own staging repo (`sessions/<id>/push/<repo>.git`, VM-953; never mounted) with hooks and fsmonitor
+ * disabled, after checking the repo layout, and pushes it to the URL from the master record — never to a URL a run
+ * could have written.
  *
  * Inside the container git uses `GIT_CONFIG_GLOBAL=<meta>/gitconfig`, whose credential helper answers only for the
  * URLs of this session's repos (any role, so fetch/pull/ls-remote work — task 300) with the
