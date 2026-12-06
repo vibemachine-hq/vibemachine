@@ -3438,3 +3438,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `${VIBEM_API}/api/v1/integrations/<id>/mcp` with the session token as header: MCP urls take no references, so the
   node replaces that one prefix with the master URL the run reaches (an older node skips the server with a reason).
   The toggle is owner-only like the url (it decides where the credential is sent on behalf of runs).
+- **2026-12-06 — Sleep on phones through a session menu (task VM-967).** VM-957 left the Sleep button out of the narrow
+  chat/controller status bar because it clipped the session state, so a phone could not put a session to sleep. On
+  narrow cards (below the `@md` container width) the bar now shows one "⋯" Session actions button whose menu holds
+  Sleep (running sessions), Fresh context and End chat, each with a one-line description (no tooltips on touch); wide
+  cards keep the icon buttons. One 44 px button instead of up to three leaves the state pill more room than before.

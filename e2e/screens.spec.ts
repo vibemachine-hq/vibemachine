@@ -1320,7 +1320,7 @@ test('tool call groups: collapsed rows with counts, failed group open, expand al
   await page.evaluate(() => localStorage.removeItem('vm-expand-tool-calls'));
 });
 
-test('chat Sleep (VM-957): a running chat offers Sleep, the request asks the node to sleep, an idle one reads sleeping', async ({
+test('chat Sleep (VM-957, VM-967): a running chat offers Sleep (phones: in the session menu), the request asks the node to sleep, an idle one reads sleeping', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -1344,20 +1344,27 @@ test('chat Sleep (VM-957): a running chat offers Sleep, the request asks the nod
   await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
   await settle(page);
   mkdirSync(join(SHOTS, info.project.name), { recursive: true });
-  const sleep = page.getByRole('button', { name: 'Sleep', exact: true });
-  // Phones leave it out of the narrow status bar so the state stays readable (auto-sleep and the CLI cover them).
-  if (info.project.name === 'phone') {
-    await expect(sleep).toBeHidden();
+  const phone = info.project.name === 'phone';
+  const menu = page.getByRole('button', { name: 'Session actions' });
+  // Phones fold the session actions into one menu so the state stays readable; Sleep is its first item (VM-967).
+  const sleep = phone
+    ? page.getByRole('menuitem', { name: 'Sleep', exact: true })
+    : page.getByRole('button', { name: 'Sleep', exact: true });
+  if (phone) {
+    await expect(page.getByRole('button', { name: 'Sleep', exact: true })).toBeHidden();
     await expect(page.getByText('running', { exact: true }).first()).toBeVisible();
     await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-phone.png') });
-    expect(w.problems, 'chat sleep: errors').toEqual([]);
-    return;
+    await menu.click();
   }
   await expect(sleep).toBeVisible();
   await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleep-running.png') });
   await sleep.click();
   await expect.poll(() => bodies).toEqual([{ action: 'sleep' }]);
   await expect(page.getByText('sleeping', { exact: true }).first()).toBeVisible();
+  if (phone) {
+    await expect(page.getByRole('menu', { name: 'Session actions' })).toHaveCount(0);
+    await menu.click();
+  }
   await expect(sleep).toHaveCount(0);
   await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleeping.png') });
   expect(w.problems, 'chat sleep: errors').toEqual([]);
@@ -1780,7 +1787,11 @@ test('compaction and fresh context show in the chat: dividers, live state with e
   });
   await page.goto(`${base()}/projects/shop/controller`);
   await settle(page);
-  await bar.getByRole('button', { name: 'Fresh context' }).click();
+  // Phones reach it through the session menu (VM-967).
+  if (phone) {
+    await bar.getByRole('button', { name: 'Session actions' }).click();
+    await bar.getByRole('menuitem', { name: 'Fresh context' }).click();
+  } else await bar.getByRole('button', { name: 'Fresh context' }).click();
   await page
     .getByRole('dialog', { name: 'Start with fresh context?' })
     .getByRole('button', { name: 'Fresh context' })

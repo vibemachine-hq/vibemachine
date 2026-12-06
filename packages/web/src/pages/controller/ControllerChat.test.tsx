@@ -152,7 +152,11 @@ describe('controller chat (task 406)', () => {
     // An idle session reads 'sleeping' and offers no Sleep; a running one does (task VM-957).
     expect(idle).toContain('>sleeping<');
     expect(idle).not.toContain('aria-label="Sleep"');
-    expect(render(run({ status: 'running' }))).toContain('aria-label="Sleep"');
+    const running = render(run({ status: 'running' }));
+    expect(running).toContain('aria-label="Sleep"');
+    // Narrow cards (phones) reach Sleep through the session menu (task VM-967); with no action there is no menu.
+    expect(running).toContain('aria-label="Session actions"');
+    expect(idle).not.toContain('Session actions');
     // The model sits in the composer's toolbar (task VM-70), the provider in its title.
     expect(idle).toMatch(/title="claude claude-haiku-5-5"[^>]*>.*claude-haiku-5-5/);
     expect(idle).not.toContain('Describe a project');
