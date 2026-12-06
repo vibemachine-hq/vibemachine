@@ -459,13 +459,14 @@ export function drainWaits(
   const cycle = new Set(point.trigger.task_ids);
   const unmerged = unmergedReview(repos, projectId, now);
   const design = awaitingDesignReview(repos, projectId);
-  for (const t of repos.tasks.list(projectId)) {
+  const tasks = repos.tasks.list(projectId);
+  const cycleDeps = new Set(tasks.filter((t) => cycle.has(t.id)).flatMap((t) => t.depends_on));
+  for (const t of tasks) {
     // Merge tasks the cycle needs: those its tasks depend on and those filed while it drains.
     const ofCycle =
       t.type === 'merge' &&
       ['ready', 'in_progress', 'review'].includes(t.status) &&
-      (t.created_at >= point.created_at ||
-        [...cycle].some((id) => repos.tasks.get(id)?.depends_on.includes(t.id) ?? false));
+      (t.created_at >= point.created_at || cycleDeps.has(t.id));
     if (ofCycle) {
       out.push(`${t.key} (merge) ${t.status}`);
       continue;

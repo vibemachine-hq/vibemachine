@@ -220,4 +220,30 @@ describe('pause after cycle (VM-945)', () => {
       400,
     );
   });
+
+  it('a merge task filed while draining (a conflict of the cycle) holds the drain until it is done', async () => {
+    const a = await create('A');
+    const dev = startRun('dev');
+    await act(a, 'start', dev.token);
+    await call('POST', '/projects/drain/pause-points', { after_cycle: true });
+    await act(a, 'review', dev.token);
+    const merge = await create('Merge vibem/run-x', { type: 'merge' });
+    endRun(dev.id);
+    const test = startRun('test');
+    await act(a, 'verify', test.token);
+    endRun(test.id);
+    expect(status()).toBe('active');
+    const [point] = (await call<{ items: PausePoint[] }>('GET', '/projects/drain/pause-points')).body.items;
+    expect(point!.waiting).toEqual([`${merge.key} (merge) ready`]);
+    const mr = startRun('merge');
+    for (const s of ['start', 'review']) await act(merge, s, mr.token);
+    expect(status()).toBe('active'); // the merge run is still active
+    endRun(mr.id);
+    // The merged branch waits for its test like any review task.
+    expect(status()).toBe('active');
+    const tester = startRun('test');
+    expect((await act(merge, 'verify', tester.token)).status).toBe(200);
+    endRun(tester.id);
+    expect(status()).toBe('paused');
+  });
 });

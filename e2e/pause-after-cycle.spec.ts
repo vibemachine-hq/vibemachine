@@ -36,8 +36,9 @@ test('pause after cycle: Pause dropdown, draining line with what still runs and 
   const problems: string[] = [];
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
-  const slug = `drain-${info.project.name}`;
-  await post(page, '/projects', { name: `Drain ${info.project.name} — Цикл`, slug });
+  const { slug } = await post<{ slug: string }>(page, '/projects', {
+    name: `Drain ${info.project.name} ${Date.now() % 100000} — Цикл`,
+  });
   // A task in review is the cycle's work: the drain waits for its test run.
   const task = await post<{ key: string }>(page, `/projects/${slug}/tasks`, {
     title: 'Ship the drain — длинное название задачи, чтобы проверить перенос строки',

@@ -825,7 +825,7 @@ function PauseButton({
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
           {item('Pause now', 'no automatic run starts; active runs go on', onPause)}
           {item(
             'Pause after cycle',

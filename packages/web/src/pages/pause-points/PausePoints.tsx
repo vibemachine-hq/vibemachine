@@ -268,10 +268,19 @@ export function DrainingLine({ projectId }: { projectId: string }) {
       className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-yellow/40 bg-yellow/10 px-2.5 py-1.5 text-[12px] text-tx2"
     >
       <Hourglass size={13} className="shrink-0 text-yellow" aria-hidden="true" />
-      <span className="font-semibold text-yellow">Draining</span>
-      <span className="min-w-0 break-words">
-        — pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested.
+      <span className="font-semibold text-yellow">Draining:</span>
+      <span className="min-w-0 flex-1 break-words">
+        pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested.
       </span>
+      <button
+        type="button"
+        className="ml-auto inline-flex h-7 shrink-0 items-center rounded-md border border-bd bg-bg px-2.5 text-[12px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-9"
+        disabled={cancel.isPending}
+        onClick={() => cancel.mutate()}
+        title="Cancel the pause after cycle and work on normally"
+      >
+        Cancel
+      </button>
       {waiting.length > 0 ? (
         <span className="w-full min-w-0 break-words text-tx3">
           <span className="font-semibold text-tx2">Still running: </span>
@@ -279,17 +288,8 @@ export function DrainingLine({ projectId }: { projectId: string }) {
           {waiting.length > 8 ? ` · ${waiting.length - 8} more` : ''}
         </span>
       ) : (
-        <span className="text-tx3">Nothing left in flight: pausing.</span>
+        <span className="w-full text-tx3">Nothing left in flight: pausing.</span>
       )}
-      <button
-        type="button"
-        className="ml-auto inline-flex h-7 shrink-0 items-center rounded-md border border-bd px-2.5 text-[12px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-9"
-        disabled={cancel.isPending}
-        onClick={() => cancel.mutate()}
-        title="Cancel the pause after cycle and work on normally"
-      >
-        Cancel
-      </button>
       {cancel.error ? <span className="w-full text-red">{errorMessage(cancel.error)}</span> : null}
     </div>
   );
