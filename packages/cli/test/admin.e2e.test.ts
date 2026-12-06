@@ -99,6 +99,109 @@ describe('vibem repo', () => {
     expect(bad.err[0]).toMatch(/validation_failed/);
     expect((await vibem(['repo', 'rm', 'lib', '-p', 'repo-proj'])).out).toEqual(['removed lib']);
   });
+
+  it('mirror ls/add/set/rm edit one mirror and keep the others (VM-870)', async () => {
+    await vibem(['project', 'new', 'Mirror Proj']);
+    const p = ['-p', 'mirror-proj'];
+    expect((await vibem(['secret', 'set', 'VBT_TOKEN', ...p], { stdin: 'tok\n' })).code).toBe(0);
+    expect((await vibem(['repo', 'mirror', 'ls', 'workspace', ...p])).out).toEqual(['workspace has no mirrors']);
+    const added = await vibem([
+      'repo',
+      'mirror',
+      'add',
+      'workspace',
+      'vbt',
+      ...p,
+      '--url',
+      'https://github.example.com/acme/vbt.git',
+      '--credential',
+      'VBT_TOKEN',
+      '--auto',
+    ]);
+    expect(added.code).toBe(0);
+    expect(added.out[0]).toBe('added mirror vbt to workspace');
+    // A pasted credential is stored in the vault for the mirror (VM-68).
+    const second = await vibem(
+      [
+        'repo',
+        'mirror',
+        'add',
+        'workspace',
+        'backup',
+        ...p,
+        '--url',
+        'https://git.example.com/b.git',
+        '--credential-value',
+        '-',
+      ],
+      { stdin: 'user:pw\n' },
+    );
+    expect(second.code).toBe(0);
+    const dup = await vibem([
+      'repo',
+      'mirror',
+      'add',
+      'workspace',
+      'VBT',
+      ...p,
+      '--url',
+      'https://x.example.com/y.git',
+    ]);
+    expect(dup.code).toBe(2);
+    expect(dup.err.join('\n')).toMatch(/mirror VBT exists/);
+    // --no-auto changes only vbt's flag: its URL and credential and the other mirror stay.
+    const off = await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p, '--no-auto']);
+    expect(off.code).toBe(0);
+    const ls = await vibem(['repo', 'mirror', 'ls', 'workspace', ...p, '--json']);
+    const mirrors = JSON.parse(ls.out.join('\n')) as {
+      name: string;
+      url: string;
+      credential: string | null;
+      auto: boolean;
+    }[];
+    expect(mirrors).toEqual([
+      { name: 'vbt', url: 'https://github.example.com/acme/vbt.git', credential: 'VBT_TOKEN', auto: false },
+      {
+        name: 'backup',
+        url: 'https://git.example.com/b.git',
+        credential: expect.stringMatching(/^MIRROR_/),
+        auto: false,
+      },
+    ]);
+    expect((await vibem(['repo', 'mirror', 'ls', 'workspace', ...p])).out[0]).toBe(
+      'vbt  https://github.example.com/acme/vbt.git  vault VBT_TOKEN  manual',
+    );
+    const renamed = await vibem([
+      'repo',
+      'mirror',
+      'set',
+      'workspace',
+      'backup',
+      ...p,
+      '--name',
+      'bk',
+      '--no-credential',
+      '--auto',
+    ]);
+    expect(renamed.code).toBe(0);
+    expect(renamed.out).toContain('bk  https://git.example.com/b.git  anonymous  auto');
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p])).code).toBe(2);
+    const missing = await vibem(['repo', 'mirror', 'set', 'workspace', 'nope', ...p, '--auto']);
+    expect(missing.code).toBe(2);
+    expect(missing.err.join('\n')).toMatch(/no mirror nope \(mirrors: vbt, bk\)/);
+    const rm = await vibem(['repo', 'mirror', 'rm', 'workspace', 'bk', ...p]);
+    expect(rm.out).toEqual([
+      'removed mirror bk from workspace',
+      'vbt  https://github.example.com/acme/vbt.git  vault VBT_TOKEN  manual',
+    ]);
+    // A controller token gets the master's owner-only refusal.
+    const ctl = (await vibem(['token', 'new', 'controller:global', '--name', 'mirror-ctl'])).out[1]!;
+    const refused = await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p, '--auto'], {
+      env: { VIBEM_TOKEN: ctl },
+    });
+    expect(refused.code).toBe(1);
+    expect(refused.err.join('\n')).toMatch(/only the owner changes mirror remotes/);
+  });
 });
 
 describe('vibem config', () => {

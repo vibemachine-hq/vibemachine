@@ -9,6 +9,8 @@ import { ADDABLE_ROLES, gitAccountKey, reposKey } from './ReposPage.js';
 import { gitLinksKey } from './Reviews.js';
 import { boardKey } from '../board/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
+import { ME_KEY } from '../../auth/AuthGate.js';
+import { projectConfigKey } from '../settings/ProjectSettings.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -96,6 +98,37 @@ describe('repos tab (task 339)', () => {
     expect(html).not.toContain('Remove workspace');
     expect(html).toContain('Remove theme');
     expect(html).toContain('Remove api');
+  });
+});
+
+describe('mirrors (VM-870)', () => {
+  const as = (scope: string, gates: string[]) => (c: QueryClient) => {
+    c.setQueryData(ME_KEY, { scope });
+    c.setQueryData(projectConfigKey(P), { layer: 'project', data: {}, version: 1, effective: { gates } });
+  };
+  it('the owner gets add, push now, edit, remove, the auto switch and the push_public note', () => {
+    const html = render('/projects/shop/repos', as('owner', ['deploy', 'push_public']));
+    expect(html).toContain('aria-label="Add a mirror to theme"');
+    expect(html).toContain('aria-label="Push now to gh"');
+    expect(html).toContain('aria-label="Edit mirror gh"');
+    expect(html).toContain('aria-label="Remove mirror gh"');
+    expect(html).toMatch(/role="switch" aria-checked="true" aria-label="Auto push to gh"/);
+    expect(html).toContain('auto pushes still ask for your approval');
+    expect(html).toContain('href="/projects/shop/settings?setting=gates"');
+    expect(html).toContain('never pushed');
+    expect(html).toContain('not scanned yet');
+  });
+  it('without the push_public gate there is no note', () => {
+    expect(render('/projects/shop/repos', as('owner', ['deploy']))).not.toContain('mirror-gate-note');
+  });
+  it('everybody else sees mirrors read-only', () => {
+    const html = render('/projects/shop/repos', as('controller:shop', ['push_public']));
+    expect(html).toContain('https://github.com/me/shop.git');
+    expect(html).toContain('>auto</span>');
+    expect(html).not.toContain('Push now to gh');
+    expect(html).not.toContain('Edit mirror gh');
+    expect(html).not.toContain('Add a mirror');
+    expect(html).not.toContain('Auto push to gh');
   });
 });
 

@@ -1,6 +1,6 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, Project, Repo, SecretInput } from '@vibem/shared';
-import { EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
+import { ApiError, EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -133,6 +133,14 @@ const credentialValueOpt = {
   type: 'string',
   value: '<-|@file>',
   description: 'remote credential (user:password or token) from stdin (-) or a file, stored in the vault for you',
+} as const;
+
+const mirrorCredentialOpts = {
+  credential: { type: 'string', value: '<secret>', description: 'vault secret with the mirror credential' },
+  'credential-value': {
+    ...credentialValueOpt,
+    description: 'mirror credential (user:password or token) from stdin (-) or a file, stored in the vault for you',
+  },
 } as const;
 
 async function credentialValue(ctx: Context): Promise<{ value: string } | undefined> {
@@ -1025,6 +1033,101 @@ export const adminCommands: Command[] = [
     },
   },
   {
+    path: ['repo', 'mirror', 'ls'],
+    summary: "list a repo's push-only mirrors",
+    args: [{ name: 'repo', required: true }],
+    options: { project: projectOpt },
+    async run(ctx) {
+      const r = await ctx.call('getRepo', { params: { id: ctx.project(), repo: ctx.arg('repo') as string } });
+      ctx.print(r.mirrors, () => (r.mirrors.length ? r.mirrors.map(mirrorLine) : [`${r.name} has no mirrors`]));
+    },
+  },
+  {
+    path: ['repo', 'mirror', 'add'],
+    summary: 'add one push-only mirror to a repo, keeping the others (owner)',
+    args: [
+      { name: 'repo', required: true },
+      { name: 'mirror', required: true },
+    ],
+    write: true,
+    options: {
+      project: projectOpt,
+      url: { type: 'string', value: '<url>', description: 'http(s) URL of the mirror (required)' },
+      ...mirrorCredentialOpts,
+      auto: { type: 'boolean', description: 'push merge_to after every merge (through the push_public gate)' },
+    },
+    async run(ctx) {
+      const name = ctx.arg('mirror') as string;
+      const url = ctx.str('url');
+      if (!url) throw new UsageError('--url <url> is required', ctx.command);
+      const credential = await mirrorCredential(ctx);
+      const r = await editMirrors(ctx, (mirrors) => {
+        if (mirrors.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
+          throw new UsageError(`mirror ${name} exists; change it with vibem repo mirror set`, ctx.command);
+        }
+        return [...mirrors, { name, url, credential: credential ?? null, auto: ctx.flag('auto') }];
+      });
+      ctx.print(r, () => [`added mirror ${name} to ${r.name}`, ...r.mirrors.map(mirrorLine)]);
+    },
+  },
+  {
+    path: ['repo', 'mirror', 'set'],
+    summary: 'change one mirror of a repo without retyping it or the others (owner)',
+    args: [
+      { name: 'repo', required: true },
+      { name: 'mirror', required: true },
+    ],
+    write: true,
+    options: {
+      project: projectOpt,
+      name: { type: 'string', value: '<name>', description: 'new name' },
+      url: { type: 'string', value: '<url>', description: 'new http(s) URL' },
+      ...mirrorCredentialOpts,
+      'no-credential': { type: 'boolean', description: 'push anonymously' },
+      auto: { type: 'boolean', description: 'push merge_to after every merge (through the push_public gate)' },
+      'no-auto': { type: 'boolean', description: 'push only on request (vibem repo push-mirror)' },
+    },
+    async run(ctx) {
+      const name = ctx.arg('mirror') as string;
+      const credential = await mirrorCredential(ctx);
+      if (credential !== undefined && ctx.flag('no-credential')) {
+        throw new UsageError('give --credential or --no-credential, not both', ctx.command);
+      }
+      if (ctx.flag('auto') && ctx.flag('no-auto')) throw new UsageError('give --auto or --no-auto', ctx.command);
+      const change: Record<string, unknown> = {};
+      if (ctx.str('name')) change.name = ctx.str('name');
+      if (ctx.str('url')) change.url = ctx.str('url');
+      if (credential !== undefined) change.credential = credential;
+      if (ctx.flag('no-credential')) change.credential = null;
+      if (ctx.flag('auto')) change.auto = true;
+      if (ctx.flag('no-auto')) change.auto = false;
+      if (Object.keys(change).length === 0) throw new UsageError('nothing to change', ctx.command);
+      const r = await editMirrors(ctx, (mirrors) => {
+        const at = mirrorIndex(mirrors, name, ctx);
+        return mirrors.map((m, i) => (i === at ? { ...m, ...change } : m));
+      });
+      ctx.print(r, () => [`changed mirror ${name} of ${r.name}`, ...r.mirrors.map(mirrorLine)]);
+    },
+  },
+  {
+    path: ['repo', 'mirror', 'rm'],
+    summary: 'remove one mirror of a repo, keeping the others (owner; the remote itself is kept)',
+    args: [
+      { name: 'repo', required: true },
+      { name: 'mirror', required: true },
+    ],
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const name = ctx.arg('mirror') as string;
+      const r = await editMirrors(ctx, (mirrors) => {
+        const at = mirrorIndex(mirrors, name, ctx);
+        return mirrors.filter((_, i) => i !== at);
+      });
+      ctx.print(r, () => [`removed mirror ${name} from ${r.name}`, ...r.mirrors.map(mirrorLine)]);
+    },
+  },
+  {
     path: ['repo', 'rm'],
     summary: 'remove a repo from the project (the remote is kept)',
     args: [{ name: 'repo', required: true }],
@@ -1432,6 +1535,44 @@ export const adminCommands: Command[] = [
     },
   },
 ];
+
+const mirrorLine = (m: Repo['mirrors'][number]) =>
+  line(m.name, m.url, m.credential ? `vault ${m.credential}` : 'anonymous', m.auto ? 'auto' : 'manual');
+
+/** `--credential S` / `--credential-value -|@file` → the mirror's `SecretInput`; undefined = not given. */
+async function mirrorCredential(ctx: Context): Promise<SecretInput | undefined> {
+  return (await credentialValue(ctx)) ?? ctx.str('credential');
+}
+
+function mirrorIndex(mirrors: readonly { name: string }[], name: string, ctx: Context): number {
+  const at = mirrors.findIndex((m) => m.name.toLowerCase() === name.toLowerCase());
+  if (at < 0) {
+    const known = mirrors.map((m) => m.name).join(', ') || 'none';
+    throw new UsageError(`no mirror ${name} (mirrors: ${known})`, ctx.command);
+  }
+  return at;
+}
+
+/**
+ * Per-mirror edits (task VM-870): reads the repo, edits its mirror list and writes the whole list back with If-Match,
+ * so the other mirrors keep their URL, credential (by vault name) and auto flag. A concurrent change of the repo
+ * (409) is read again and the edit reapplied, at most three times.
+ */
+async function editMirrors(ctx: Context, edit: (mirrors: Repo['mirrors']) => Record<string, unknown>[]): Promise<Repo> {
+  const params = { id: ctx.project(), repo: ctx.arg('repo') as string };
+  for (let attempt = 0; ; attempt++) {
+    const repo = await ctx.call('getRepo', { params });
+    try {
+      return await ctx.call(
+        'updateRepo',
+        { params, body: { mirrors: edit(repo.mirrors) } as never },
+        { ifVersion: repo.version },
+      );
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.code !== 'version_conflict' || attempt >= 2) throw err;
+    }
+  }
+}
 
 /** `name=url[,credential=SECRET][,auto]` → a mirror body (task 335). */
 function parseMirror(spec: string, command?: Command): Record<string, unknown> {

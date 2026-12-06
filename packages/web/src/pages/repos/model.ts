@@ -2,7 +2,7 @@
  * Repo form model (task 339): form state from a repo, and the create body / the patch of changed fields. Empty
  * optional fields are left out so the master applies its defaults (path, branches, provider-hosted remote).
  */
-import type { Repo, RepoRole } from '@vibem/shared';
+import type { Repo, RepoMirror, RepoRole } from '@vibem/shared';
 
 export interface RepoForm {
   name: string;
@@ -200,13 +200,21 @@ export interface MirrorStatus {
     job_id: string;
   } | null;
   push: { sha: string; at: string } | null;
+  /**
+   * The newest finished push job (task VM-870): pushed, blocked by the scan, waiting for the `push_public` approval
+   * or failed (with the job's error).
+   */
+  last: { result: MirrorPushResult; at: string; job_id: string; error: string | null } | null;
   /** A push job queued or running now. */
   active: boolean;
 }
 
+export type MirrorPushResult = 'pushed' | 'blocked' | 'awaiting approval' | 'failed' | 'cancelled';
+
 interface MirrorJobLike {
   id: string;
   status: string;
+  error?: string | null;
   params: Record<string, unknown>;
   result?: Record<string, unknown> | null;
   ended_at?: string | null;
@@ -217,7 +225,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** The mirror's status from its `mirror_push` jobs (newest first, as the jobs list returns them). */
 export function mirrorStatus(jobs: readonly MirrorJobLike[], repoId: string, mirror: string): MirrorStatus {
-  const out: MirrorStatus = { scan: null, push: null, active: false };
+  const out: MirrorStatus = { scan: null, push: null, last: null, active: false };
   for (const j of jobs) {
     if (j.params.repo_id !== repoId || j.params.mirror !== mirror) continue;
     if (j.status === 'queued' || j.status === 'running') {
@@ -230,6 +238,19 @@ export function mirrorStatus(jobs: readonly MirrorJobLike[], repoId: string, mir
       scan?: { status?: string; commits?: number; gitleaks?: string; findings?: unknown[]; at?: string };
     };
     const at = j.ended_at ?? j.created_at;
+    if (!out.last) {
+      const result: MirrorPushResult =
+        r.status === 'blocked'
+          ? 'blocked'
+          : r.status === 'awaiting_approval'
+            ? 'awaiting approval'
+            : j.status === 'succeeded'
+              ? 'pushed'
+              : j.status === 'cancelled'
+                ? 'cancelled'
+                : 'failed';
+      out.last = { result, at, job_id: j.id, error: result === 'failed' ? (j.error ?? null) : null };
+    }
     if (!out.scan && r.scan && (r.scan.status === 'clean' || r.scan.status === 'findings')) {
       const commits = plural(r.scan.commits ?? 0, 'commit');
       out.scan = {
@@ -246,7 +267,70 @@ export function mirrorStatus(jobs: readonly MirrorJobLike[], repoId: string, mir
     if (!out.push && j.status === 'succeeded' && (r.status === 'pushed' || r.status === undefined) && r.sha) {
       out.push = { sha: r.sha, at };
     }
-    if (out.scan && out.push) break;
+    if (out.scan && out.push && out.last) break;
   }
   return out;
+}
+
+/** The mirror dialog's state (task VM-870); `credential` is the referenced secret's name ('' = anonymous). */
+export interface MirrorForm {
+  name: string;
+  url: string;
+  credential: string;
+  /** A value pasted in place (stored as `MIRROR_<PROJECT>_<REPO>_<MIRROR>`, VM-68); wins over `credential`. */
+  credentialValue: string;
+  auto: boolean;
+}
+
+export function mirrorForm(m: RepoMirror | null): MirrorForm {
+  return {
+    name: m?.name ?? '',
+    url: m?.url ?? '',
+    credential: m?.credential ?? '',
+    credentialValue: '',
+    auto: !!m?.auto,
+  };
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The repo's whole mirror list for `PATCH …/repos/:repo` with one mirror added (`original` null), changed or removed
+ * (`form` null): the others go back as they are, their credentials by vault name, so nothing is retyped.
+ */
+export function mirrorsBody(
+  mirrors: readonly RepoMirror[],
+  original: string | null,
+  form: MirrorForm | null,
+): Record<string, unknown>[] {
+  const keep = (m: RepoMirror) => ({ name: m.name, url: m.url, credential: m.credential, auto: m.auto });
+  const edited = form
+    ? {
+        name: form.name.trim(),
+        url: form.url.trim(),
+        credential: form.credentialValue ? { value: form.credentialValue } : form.credential || null,
+        auto: form.auto,
+      }
+    : null;
+  if (original === null) return [...mirrors.map(keep), ...(edited ? [edited] : [])];
+  return mirrors.flatMap((m) => (sameName(m.name, original) ? (edited ? [edited] : []) : [keep(m)]));
+}
+
+/** Why the mirror form cannot be saved yet, or null (the master checks the same, VM-870). */
+export function mirrorFormError(
+  form: MirrorForm,
+  mirrors: readonly RepoMirror[],
+  original: string | null,
+): string | null {
+  const name = form.name.trim();
+  if (!name) return 'Give the mirror a name.';
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(name)) return 'Name: letters, digits, ".", "_" or "-".';
+  if (mirrors.some((m) => sameName(m.name, name) && (original === null || !sameName(m.name, original)))) {
+    return `A mirror named ${name} exists.`;
+  }
+  const url = form.url.trim();
+  if (!url) return 'Give the mirror URL.';
+  if (!/^https?:\/\/[^\s@/]+\//i.test(url)) return 'URL: http(s), no password in it (use the credential).';
+  if (original === null && mirrors.length >= 10) return 'A repo has at most 10 mirrors.';
+  return null;
 }
