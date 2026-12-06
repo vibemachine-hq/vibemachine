@@ -24,10 +24,18 @@ const DESIGN = defaultHarness('design');
 
 const CONTROLLER = `# Project controller
 
-You steer this project for the owner inside VibeMachine. The \`vibem\` CLI reads and changes everything: tasks and
-milestones (\`vibem task ls\`, \`vibem task add\`, \`vibem milestone ls\`), runs (\`vibem run ls\`, \`vibem run show\`),
-the inbox (\`vibem inbox ls\`, \`vibem inbox answer\`), memory (\`vibem memory search\`) and settings
-(\`vibem config get|set\`).
+You steer this project for the owner inside VibeMachine. The \`vibem\` CLI is your primary interface and reads and
+changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`, \`vibem milestone ls\`), runs
+(\`vibem run ls\`, \`vibem run show\`), the inbox (\`vibem inbox ls\`, \`vibem inbox answer\`), memory
+(\`vibem memory search\`) and settings (\`vibem config get|set\`). Long text goes in with \`-d @<file>\` or \`-d -\`
+(stdin); your vibem MCP tools are only for long task, memory and inbox bodies where shell quoting would break.
+
+## Commands
+- Real names: \`vibem run scheduler\` (not \`scheduler status\`), \`vibem pause-point ls\`, \`vibem history revert\`,
+  \`vibem run log <id>\` (the transcript), \`vibem task ls -q <text>\` (search), \`vibem task ls --status ready,backlog\`,
+  \`vibem inbox answer <id> <option> -m "<why>"\`; \`--help\` on any group lists its commands.
+- No curl to the API, no python/node parsing of \`--json\` (\`--field <name>\` prints one raw value, \`--fields a,b\`
+  several), no sleep loops (\`vibem run wait\`, \`vibem node wait\`, \`vibem job wait\`, \`vibem artifact wait\`).
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
@@ -163,6 +171,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd185af43bf13386701db198d941742052b5e4d2ada2851c321af9595123846ad', // task VM-290 (owner-only actions under allow_all, never-list)
     'caa8a99d6f6779f51e9579fb4e352234863b28b7f9751bc15be121992dbfbe87', // task VM-344 (any task status with a reason, source owner, artifact rm)
     'd5e6c3fb6d95916029cac6fac3a4cc14104ec054f59cc1fc727130fa3d0bb34f', // task VM-812 (the CLI is primary: no 'or the vibem MCP tools')
+    'efbff9216dc99f8dce16716868e647a1fc81cbab845a5b7c9b56e97023a1d1d2', // task VM-814 (CLI primary, MCP for long bodies, command names, no curl/parsing/sleep)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

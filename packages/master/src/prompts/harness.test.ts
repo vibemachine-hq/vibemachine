@@ -119,12 +119,46 @@ describe('harness prompts (task 44)', () => {
     for (const body of [p, g]) expect(body).not.toMatch(/gitea|github|gitlab|admin token|VM-\d+|artifact add/i);
   });
 
+  it('controllers: the CLI is primary, real command names, no curl/JSON parsing/sleep loops (VM-814, snapshot)', () => {
+    for (const [name, body] of [
+      ['controller', HARNESS_DEFAULTS.controller],
+      ['global controller', GLOBAL_CONTROLLER_HARNESS],
+    ] as const) {
+      expect(body, name).toMatch(/`vibem` CLI is your primary\s+interface/);
+      expect(body, name).toMatch(/MCP tools are[^.]*long[^.]*(task|structured)/s);
+      expect(body, name).not.toMatch(/or the vibem MCP tools/);
+      for (const cmd of [
+        '`vibem run scheduler`',
+        '`vibem pause-point ls',
+        '`vibem history revert`',
+        '`vibem run log <id>`',
+        '`vibem task ls -q <text>`',
+        '`vibem task ls --status ready,backlog`',
+        '`vibem inbox answer <id> <option> -m "<why>"`',
+        '`-d @<file>`',
+        '`-d -`',
+        '`--field <name>`',
+        '`vibem run wait`',
+      ]) {
+        expect(body, `${name}: ${cmd}`).toContain(cmd);
+      }
+      expect(body, name).toMatch(/No curl to the API, no python\/node parsing of `--json`/);
+      expect(body, name).toMatch(/no sleep loops/);
+      expect(body, name).toMatchSnapshot(name);
+    }
+    // parallel.* is opened by allow_all (config/service.ts ALLOW_ALL_PATHS), not the owner's alone.
+    const owners = /\*\*The owner's\*\*:([^\n]|\n {2})*/.exec(GLOBAL_CONTROLLER_HARNESS)![0];
+    expect(owners).not.toContain('parallel.*');
+    expect(GLOBAL_CONTROLLER_HARNESS).toMatch(/`parallel\.\*`[^.]*yours while the owner's\s+`allow_all` is on/);
+    expect(HARNESS_DEFAULTS.controller).toMatch(/`parallel\.\*`[^)]*\)[^.]*yours only while[^.]*`allow_all`/s);
+  });
+
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
     expect(tokens.dev).toBeLessThanOrEqual(1650);
     expect(tokens.test).toBeLessThanOrEqual(1600);
     expect(tokens.merge).toBeLessThanOrEqual(1300);
-    expect(tokens.controller).toBeLessThanOrEqual(700);
+    expect(tokens.controller).toBeLessThanOrEqual(900);
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {
