@@ -816,7 +816,10 @@ export async function buildApp({
       });
     };
     mirror();
-    const LEGACY_WRITE = /^\/api\/v1\/(git\/providers|accounts|config|projects|setup)(\/|\?|$)/;
+    // Old-path writes that change what the mirror reads: providers, accounts, config, setup, and project create/patch
+    // (its git provider, its overrides) — not every write under a project (tasks, runs).
+    const LEGACY_WRITE =
+      /^\/api\/v1\/(?:(?:git\/providers|accounts|config|setup)(?:\/[^?]*)?|projects(?:\/[^/?]+(?:\/config)?)?)(?:\?|$)/;
     app.addHook('onResponse', (request, reply, done) => {
       if (request.method !== 'GET' && reply.statusCode < 400 && LEGACY_WRITE.test(request.url)) mirror();
       done();

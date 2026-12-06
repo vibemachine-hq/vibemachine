@@ -99,3 +99,32 @@ describe('vibem account', () => {
     expect(missing.err).toMatch(/not waiting/);
   });
 });
+
+describe('deprecated aliases of the integrations migration (VM-819)', () => {
+  it('account add|rm and git provider ls print one deprecation line on stderr; kind-specific commands none', async () => {
+    const add = await run(['account', 'add', 'alias-acc', '--provider', 'codex']);
+    expect(add.code).toBe(0);
+    expect(add.out).toBe('created account alias-acc (codex subscription, node login)');
+    expect(add.err).toBe(
+      'warning: deprecated: vibem account add — removed in v0.6.0 on or after 2027-02-04; use vibem integration add',
+    );
+    const ls = await run(['account', 'ls']);
+    expect(ls.err).toBe('');
+    const set = await run(['account', 'set', 'alias-acc', '--priority', '2']);
+    expect(set.err).toBe('');
+    const rm = await run(['account', 'rm', 'alias-acc']);
+    expect(rm.code).toBe(0);
+    expect(rm.err.split('\n')).toEqual([
+      'warning: deprecated: vibem account rm — removed in v0.6.0 on or after 2027-02-04; use vibem integration rm',
+    ]);
+    const providers = await run(['git', 'provider', 'ls', '--json']);
+    expect(providers.code).toBe(0);
+    expect(JSON.parse(providers.out)).toHaveProperty('items');
+    expect(providers.err.split('\n')).toEqual([
+      'warning: deprecated: vibem git provider ls — removed in v0.6.0 on or after 2027-02-04; use vibem integration ls --kind git',
+    ]);
+    expect((await run(['help', 'git', 'provider', 'ls'])).out).toContain(
+      '(deprecated: removed in v0.6.0, 2027-02-04; use vibem integration ls --kind git)',
+    );
+  });
+});

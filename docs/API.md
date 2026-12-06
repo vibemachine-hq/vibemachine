@@ -620,6 +620,20 @@ a value, and adapter text (errors, versions, details) is scrubbed of the credent
 adapter's schema and refused when a value looks like a secret. Unknown providers → 400; kinds the provider cannot serve
 → 400 `wrong_kind`; a spec provider without an adapter on this master can be recorded (its Test answers that no adapter
 is available). Events `integration.created|updated|renamed|deleted|tested|health` (no values).
+Migration and legacy records (task VM-819, SPEC §17.44.8): after the data migration `VM-819-integrations` git providers
+(not `none`), the built-in git/registry (`builtin`, provider `vibemachine`), web push (`webpush`), ntfy/Telegram
+channels, an external registry setting (`registry`, per project `registry-<slug>`) and accounts (same id) are rows with
+`source` builtin/env/migrated and `migrated_from {table, key}`; the legacy settings pin `integrations.roles.*`. The
+platform still runs on the legacy records until the provider milestones, so: the master mirrors them into the rows at
+start and after old-path writes (a value is re-applied only when its legacy record changed — integration-side edits
+stay, a row the owner deleted is not recreated); writes on a row from `accounts` or `git_providers` (and creating a
+`claude`/`codex` or `gitea`/`github`/`gitlab` integration) go to the account / git provider; rows mirrored from a
+setting (ntfy, Telegram, external registry) answer 409 `legacy_setting` to url/auth/settings/name/allowed-project
+edits and deletes (change the setting); global roles the owner sets go back to the default git provider,
+`notifications.channels` and `registry.*`. Old routes stay as aliases with `Deprecation`, `Sunset` and `Link:
+</api/v1/integrations…>; rel="successor-version"` headers (docs/COMPATIBILITY.md): `GET /git/provider`,
+`GET|POST /git/providers`, `PATCH|DELETE /git/providers/:name`, `POST /git/providers/:name/default`, `POST /accounts`,
+`DELETE /accounts/:id`.
 Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations with an adapter): one failed check =
 `degraded`, two in a row or a revoked credential = `failing` with one `health` inbox item `integration:<id>`; the next
 success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too.
