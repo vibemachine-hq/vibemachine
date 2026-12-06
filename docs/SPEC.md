@@ -3729,8 +3729,9 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   `nix:` as above) and patches the right layer in one audited change; `GET /tools/list[?project=]` returns the
   entries with source, catalog data and per-node state (tool version or Nix package version, `ok | pending | missing
   | failed`). CLI: `vibem tool add|rm <name|attr…> [-p <project>]`, `vibem tool ls [-p]`, `vibem tool search <text>`
-  (catalog plus nixpkgs index). `vibem pkg install|rm|ls` print a deprecation warning and call the tool commands
-  (deprecation window per VM-862); `vibem pkg search|pin|sync|gc|update-nixpkgs` stay for the machinery. The MCP
+  (catalog plus nixpkgs index). `vibem pkg install|rm` are deprecated aliases that call the tool commands, with
+  the standard warning (removed in v0.6.0 on or after 2027-02-04, `docs/COMPATIBILITY.md`; VM-862, VM-913);
+  `vibem pkg ls|search|pin|sync|gc|update-nixpkgs` stay for the machinery. The MCP
   tools follow the API (VM-801 decision: generated, CLI first).
 - **UI.** One Tools section (global settings, project settings, the node page's tools tab): the catalog by category on
   top, search and add any nixpkgs package below, per tool its source, version per node, preinstall or on demand

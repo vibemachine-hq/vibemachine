@@ -3,7 +3,7 @@
 // Since task VM-874 (SPEC §17.32.1) `pkg install|rm` are deprecated aliases of `vibem tool add|rm`, which edit the tool
 // lists (`tools.preinstall`, `tools.project`); search, pin, sync, gc and update-nixpkgs stay as the Nix machinery.
 import type { PackageSearchResult, PackagesOverview, ToolList } from '@vibem/shared';
-import { ApiError } from '@vibem/shared/light';
+import { ApiError, type Deprecation } from '@vibem/shared/light';
 import type { Command } from '../command.js';
 import type { Context } from '../context.js';
 import { line } from '../output.js';
@@ -149,9 +149,17 @@ export function toolListLines(res: ToolList): string[] {
   return out;
 }
 
-/** The deprecation note of `pkg install|rm` (stderr, so scripts reading stdout keep working). */
-const deprecated = (ctx: Context, old: string, now: string) =>
-  ctx.io.err(`vibem: \`vibem ${old}\` is deprecated; use \`vibem ${now}\` (one tool list, SPEC §17.32.1)`);
+/**
+ * `pkg install|rm` became aliases of `tool add|rm` with VM-874 (SPEC §17.32.1). The CLI prints the standard warning
+ * on stderr and help shows the dates (VM-862, docs/COMPATIBILITY.md; VM-913).
+ */
+const PKG_ALIAS_DEPRECATION = {
+  since_version: '0.4.0',
+  since_date: '2026-12-06',
+  removal_version: '0.6.0',
+  removal_date: '2027-02-04',
+} as const;
+const deprecatedFor = (use: string): Deprecation => ({ ...PKG_ALIAS_DEPRECATION, use });
 
 export const packageCommands: Command[] = [
   {
@@ -217,8 +225,9 @@ export const packageCommands: Command[] = [
   {
     path: ['pkg', 'install'],
     summary:
-      'deprecated alias of `vibem tool add`: add nixpkgs packages to the global tool list or -p a project list; ' +
+      'alias of `vibem tool add`: add nixpkgs packages to the global tool list or -p a project list; ' +
       'inside a run: request them for the project (tools.agent_policy may ask the owner) and wait until on PATH',
+    deprecated: deprecatedFor('vibem tool add'),
     args: [{ name: 'attrs', required: true, rest: true }],
     options: {
       project: projectOpt,
@@ -232,7 +241,6 @@ export const packageCommands: Command[] = [
       },
     },
     async run(ctx) {
-      deprecated(ctx, 'pkg install', 'tool add');
       const project = ctx.str('project');
       if (ctx.flag('request') || ctx.io.env.VIBEM_RUN_ID) return requestPackages(ctx, project);
       const res = await ctx.call('editToolList', { body: { add: attrsOf(ctx), ...(project ? { project } : {}) } });
@@ -244,11 +252,11 @@ export const packageCommands: Command[] = [
   },
   {
     path: ['pkg', 'rm'],
-    summary: 'deprecated alias of `vibem tool rm`: remove packages from the global tool list or -p a project list',
+    summary: 'alias of `vibem tool rm`: remove packages from the global tool list or -p a project list',
+    deprecated: deprecatedFor('vibem tool rm'),
     args: [{ name: 'attrs', required: true, rest: true }],
     options: { project: projectOpt },
     async run(ctx) {
-      deprecated(ctx, 'pkg rm', 'tool rm');
       const project = ctx.str('project');
       const res = await ctx.call('editToolList', { body: { remove: attrsOf(ctx), ...(project ? { project } : {}) } });
       ctx.print(res, () => toolListLines(res));

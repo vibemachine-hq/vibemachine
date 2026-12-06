@@ -98,7 +98,9 @@ describe('vibem pkg', () => {
     expect(installed.out).toContainEqual(expect.stringMatching(/^ {2}ripgrep {2}nix {2}/));
     expect(installed.out).toContainEqual(expect.stringMatching(/^ {2}jq {2}nix {2}/));
     expect(installed.out.at(-1)).toContain('package_sync');
-    expect(installed.err.join('\n')).toMatch(/`vibem pkg install` is deprecated; use `vibem tool add`/);
+    expect(installed.err.join('\n')).toMatch(
+      /^warning: deprecated: vibem pkg install — removed in v\d+\.\d+\.\d+ on or after \d{4}-\d{2}-\d{2}; use vibem tool add$/m,
+    );
     const ls = await vibem(['pkg', 'ls']);
     expect(ls.code).toBe(0);
     expect(ls.out[0]).toBe('shared list: ripgrep jq');

@@ -1,6 +1,6 @@
 // Deprecations (task VM-862, docs/COMPATIBILITY.md): warnings for deprecated commands, options and routes, and a
 // guard that every deprecation in the code follows the window and is listed in the docs.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { deprecationProblems, routes, type Deprecation, type RouteDef } from '@vibem/shared';
 import { ROUTE_MANIFEST, type FetchLike } from '@vibem/shared/light';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -128,5 +128,34 @@ describe('deprecation policy guard (task VM-862)', () => {
     const table = doc.slice(doc.indexOf('## Current aliases and deprecations'));
     const rows = table.split('\n').filter((l) => /^\| `/.test(l));
     expect(rows).toHaveLength(entries.length);
+  });
+
+  // VM-913: `pkg install|rm` said "deprecated" by hand, without an entry: no dates, no help mark, no docs row.
+  it('nothing calls itself deprecated without a Deprecation entry', () => {
+    const problems: string[] = [];
+    for (const c of COMMANDS) {
+      if (!c.deprecated && /\bdeprecated\b/i.test(c.summary)) {
+        problems.push(`vibem ${c.path.join(' ')}: summary says deprecated, the command has no entry`);
+      }
+      for (const [name, o] of Object.entries(optionsOf(c))) {
+        if (!o.deprecated && /\bdeprecated\b/i.test(o.description)) {
+          problems.push(`vibem ${c.path.join(' ')} --${name}: description says deprecated, the option has no entry`);
+        }
+      }
+    }
+    // Hand-written stderr notes (`io.err('… is deprecated …')`): the warning comes from the entry, not the command.
+    const dir = new URL('./', import.meta.url);
+    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(
+      (f) => f.endsWith('.ts') && !f.endsWith('.test.ts'),
+    );
+    for (const f of files) {
+      const src = readFileSync(new URL(f, dir), 'utf8');
+      // An err( call up to its statement end that says "deprecated", unless it prints the entry's notice.
+      for (const m of src.matchAll(/\berr\([^;]*?\bdeprecated\b[^;]*/gi)) {
+        if (m[0].includes('deprecationNotice(')) continue;
+        problems.push(`src/${f}: hand-written deprecation note \`${m[0].replace(/\s+/g, ' ').slice(0, 120)}\``);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });

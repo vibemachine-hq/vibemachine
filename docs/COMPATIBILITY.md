@@ -55,8 +55,11 @@ This page is the policy for changing it and the API behind it (task VM-862; reco
 
 | Deprecated | Kind | Since | Removed in | Not before | Use instead |
 | --- | --- | --- | --- | --- | --- |
+| `vibem pkg install` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem tool add` |
+| `vibem pkg rm` | command | 0.4.0 (2026-12-06) | 0.6.0 | 2027-02-04 | `vibem tool rm` |
 
-None today. The integrations migration (VM-819) will add its aliases here.
+`pkg install|rm` edit the tool list since VM-874 (SPEC §17.32.1). The integrations migration (VM-819) will add its
+aliases here.
 
 Not deprecations (kept on purpose, no removal planned):
 
