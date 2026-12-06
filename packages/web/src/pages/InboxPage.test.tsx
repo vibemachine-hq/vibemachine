@@ -25,7 +25,6 @@ import {
   parseType,
   parseView,
   reloginKind,
-  showsQuickOptions,
   similarOpen,
   checkPrefix,
   typeLabel,
@@ -115,13 +114,17 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('Добавить тёмную тему');
     for (const s of ['question', 'approval', 'proposal', 'urgent', 'blocking', 'Shop', 'Platform'])
       expect(html).toContain(s);
-    expect(html).toContain('>default<');
+    // One-click answers (VM-930): the default (= recommended) option carries the star.
+    expect(html).toMatch(/data-answer-key="sqlite" data-answer-index="2" data-recommended=""/);
+    expect(html).toContain('Recommended');
     // Urgent item: red left edge; approval: orange.
     expect(html).toContain('border-left-color:var(--red)');
     expect(html).toContain('border-left-color:var(--ac)');
-    // Phone quick options: approvals get two equal buttons.
-    expect(html).toContain('grid grid-cols-2');
-    expect(html).toContain('max-md:min-h-12');
+    // Approve / Reject… on the card itself; on phones two equal 44 px buttons.
+    expect(html).toMatch(/data-answer-key="approve"[^>]*data-positive=""/);
+    expect(html).toContain('Reject…');
+    expect(html).toContain('max-md:grid-cols-2');
+    expect(html).toContain('max-md:min-h-11');
     // Grouped by project (VM-929): Shop first, global items under Platform last.
     expect(html.indexOf('aria-label="Project Shop"')).toBeLessThan(html.indexOf('aria-label="Project Platform"'));
     expect(html).toContain('Not tied to a task');
@@ -288,11 +291,7 @@ describe('inbox helpers (task 67)', () => {
     expect(isUpdateDigest({ ...digest, dedup_key: 'updates-applied:2026-12-02' })).toBe(false);
   });
 
-  it('quick options on phones for open urgent items and approvals; primary option; answer note', () => {
-    expect(showsQuickOptions(question)).toBe(true);
-    expect(showsQuickOptions(approval)).toBe(true);
-    expect(showsQuickOptions({ ...approval, status: 'answered' })).toBe(false);
-    expect(showsQuickOptions(proposal)).toBe(false);
+  it('primary option; answer note', () => {
     expect(isPrimaryOption(approval, 'approve')).toBe(true);
     expect(isPrimaryOption(approval, 'reject')).toBe(false);
     expect(isPrimaryOption(question, 'sqlite')).toBe(true);
@@ -489,13 +488,11 @@ describe('system health items (VM-145)', () => {
     expect(similarOpen([g1, g2], { ...g1, status: 'resolved' })).toEqual([]);
   });
 
-  it('cosmetics (VM-624): urgent rows keep their option line on desktop; Got it is secondary', () => {
+  it('cosmetics (VM-624, VM-930): option buttons replace the option line on every width; Got it is secondary', () => {
     const html = render('/inbox', [question]);
-    // The option line (hidden on phones, where the quick buttons replace it) and the phone buttons.
-    expect(html).toMatch(
-      /data-testid="option-line" class="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-\[12px\] text-tx2 max-md:hidden"/,
-    );
-    expect(html.match(/PostgreSQL/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(html).not.toContain('data-testid="option-line"');
+    expect(html).toContain('data-testid="card-answers"');
+    expect(html).toContain('Managed, more ops');
     const health = item({ id: '01JITEM000000000000000000K', type: 'health', status: 'open', dedup_key: 'guard:R9' });
     const got = /<button[^>]*>(?:<svg[\s\S]*?<\/svg>)? ?(?:<!-- -->)?Got it<\/button>/.exec(render('/inbox', [health]));
     expect(got?.[0]).toBeDefined();

@@ -46,6 +46,9 @@ import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIAN
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
+import { cardControls, DOUBLE_KEY_MS, ignoresKey, needsDoubleKey } from './inbox/answers.js';
+import { AnsweredRow, CardAnswers, UndoToast } from './inbox/CardAnswers.js';
+import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
 import {
   COLLAPSED_STORAGE,
   fyiAck,
@@ -243,13 +246,6 @@ export const MUTE_CHOICES = [
   { minutes: 1440, label: '1 day' },
   { minutes: 10_080, label: '7 days' },
 ] as const;
-
-/** Whether a phone list card shows its option buttons inline (urgent items and approvals). */
-export function showsQuickOptions(item: Pick<InboxItem, 'status' | 'urgency' | 'type' | 'options'>): boolean {
-  // Owner checks are answered in the detail: Failed needs a note (task VM-139).
-  if (item.type === 'owner_task') return false;
-  return item.status === 'open' && item.options.length > 0 && (item.urgency === 'urgent' || item.type === 'approval');
-}
 
 /** Primary (orange) option: `approve` on approvals, else the default option. */
 export function isPrimaryOption(item: Pick<InboxItem, 'type' | 'default_option'>, key: string): boolean {
@@ -687,6 +683,9 @@ export function InboxPage() {
     return p.status === 'archived' ? `${p.name} (archived)` : p.name;
   };
   const mutations = useInboxMutations();
+  // One-click answers (task VM-930): held for the undo window, then sent.
+  const answers = useHeldAnswers();
+  const { focused, armed } = useInboxKeys(answers);
   const { collapsed, toggle } = useStoredCollapsed();
   // Urgent groups open even when closed before; closing one again holds for this visit.
   const [closedNow, setClosedNow] = useState<Set<string>>(() => new Set());
@@ -776,6 +775,13 @@ export function InboxPage() {
         item={item}
         selected={false}
         onSelect={() => set('item', item.id)}
+        held={answers.held.get(item.id) ?? null}
+        focused={focused === item.id}
+        armed={armed?.id === item.id ? armed.key : null}
+        onAnswer={(option, text, label) =>
+          answers.hold({ id: item.id, option, ...(text ? { text } : {}), label, where: item.tasks?.[0]?.key ?? null })
+        }
+        answers={answers}
         mutations={mutations}
         similar={similarOpen(loaded, item)}
         fresh={live.fresh(item.id)}
@@ -1108,8 +1114,85 @@ export function InboxPage() {
           ) : null}
         </section>
       )}
+      <UndoToast held={answers.latest} onUndo={answers.undo} onRetry={answers.retry} onDismiss={answers.dismiss} />
     </div>
   );
+}
+
+/**
+ * Inbox keys on desktop (task VM-930, design VM-928 artboard 13), only while no text field has focus: `j` / `k` move
+ * between cards, `1`–`9` pick an option of the focused card, `r` the recommended one, `a` approves / Done / OK, `u`
+ * undoes the newest held answer. Gated approvals and owner checks need their key twice within 2 s.
+ */
+function useInboxKeys(answers: HeldAnswers) {
+  const [focused, setFocused] = useState<string | null>(null);
+  const [armed, setArmed] = useState<{ id: string; key: string; at: number } | null>(null);
+  const armedRef = useRef(armed);
+  armedRef.current = armed;
+  const undoRef = useRef(answers);
+  undoRef.current = answers;
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      const card = (e.target as HTMLElement | null)?.closest?.('[data-inbox-card]');
+      setFocused(card?.getAttribute('data-inbox-card') ?? null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || ignoresKey(e)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'u') {
+        const latest = undoRef.current.latest;
+        if (latest) {
+          e.preventDefault();
+          undoRef.current.undo(latest.id);
+        }
+        return;
+      }
+      const cards = [...document.querySelectorAll<HTMLElement>('[data-inbox-card]')];
+      const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('[data-inbox-card]') ?? null;
+      if (key === 'j' || key === 'k') {
+        if (!cards.length) return;
+        e.preventDefault();
+        const at = card ? cards.indexOf(card) : -1;
+        const next = cards[Math.min(cards.length - 1, Math.max(0, at < 0 ? 0 : at + (key === 'j' ? 1 : -1)))];
+        const target = next?.querySelector<HTMLElement>('[data-row-link]') ?? next;
+        target?.focus();
+        target?.scrollIntoView?.({ block: 'nearest' });
+        return;
+      }
+      if (!card) return;
+      let button: HTMLElement | null = null;
+      if (/^[1-9]$/.test(key)) button = card.querySelector(`[data-answer-index="${key}"]`);
+      else if (key === 'r') button = card.querySelector('[data-recommended]');
+      else if (key === 'a') button = card.querySelector('[data-positive]');
+      if (!button || (button as HTMLButtonElement).disabled) return;
+      e.preventDefault();
+      const id = card.getAttribute('data-inbox-card') ?? '';
+      // No confirm dialog guards gated approvals and owner checks: the key twice (a click needs no second one).
+      // Negative options open their reason form, which asks anyway.
+      if (card.hasAttribute('data-double-key') && !button.hasAttribute('data-negative')) {
+        const prev = armedRef.current;
+        if (!prev || prev.id !== id || prev.key !== key || Date.now() - prev.at > DOUBLE_KEY_MS) {
+          setArmed({ id, key, at: Date.now() });
+          return;
+        }
+      }
+      setArmed(null);
+      button.click();
+    };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+  // The "press again" hint ends with its window.
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(null), DOUBLE_KEY_MS);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return { focused, armed };
 }
 
 /** A removable filter tag of the filter line. */
@@ -1268,6 +1351,11 @@ function InboxCard({
   item,
   selected,
   onSelect,
+  held = null,
+  focused = false,
+  armed = null,
+  onAnswer,
+  answers,
   mutations,
   similar = [],
   fresh = false,
@@ -1275,23 +1363,49 @@ function InboxCard({
   item: InboxItem;
   selected: boolean;
   onSelect: () => void;
+  /** The answer held for its undo window (VM-930): the card shows it in place. */
+  held?: HeldAnswer | null;
+  focused?: boolean;
+  armed?: string | null;
+  onAnswer?: (option: string, text: string | undefined, label: string) => void;
+  answers?: HeldAnswers;
   mutations: Mutations;
   /** Open health items of the same check family (task VM-447). */
   similar?: InboxItem[];
   /** Arrived live: fades in (VM-691). */
   fresh?: boolean;
 }) {
-  const quick = showsQuickOptions(item);
-  const pending = mutations.answer.isPending && mutations.answer.variables?.id === item.id;
   // Open node/info items carry their options as buttons in the row (task VM-488).
-  const infoActions = item.type === 'node' && item.status === 'open' && !quick;
+  const infoActions = item.type === 'node' && item.status === 'open';
+  // One-click answer controls on the card (task VM-930); the option line stays for items answered expanded.
+  const answerable = !!onAnswer && cardControls(item).layout !== 'none';
+  if (held && answers) {
+    return (
+      <article
+        id={`inbox-item-${item.id}`}
+        data-testid="inbox-card-answered"
+        className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1 max-md:rounded-xl"
+        style={
+          held.state === 'failed'
+            ? { borderColor: 'color-mix(in srgb, var(--red) 60%, transparent)' }
+            : { background: 'color-mix(in srgb, var(--green) 6%, var(--s1))' }
+        }
+      >
+        <AnsweredRow held={held} onUndo={() => answers.undo(item.id)} onRetry={() => answers.retry(item.id)} />
+      </article>
+    );
+  }
   return (
     <article
       {...rowProps()}
       id={`inbox-item-${item.id}`}
+      data-inbox-card={item.id}
+      {...(needsDoubleKey(item) ? { 'data-double-key': '' } : {})}
       className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
         selected ? 'border-tx3 bg-s2' : 'border-bd'
-      }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}`}
+      }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}${
+        focused ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''
+      }`}
       style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
     >
       <RowButton
@@ -1307,11 +1421,8 @@ function InboxCard({
           </span>
         ) : null}
         {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
-        {item.options.length > 0 && !infoActions ? (
-          <span
-            data-testid="option-line"
-            className={`flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2 ${quick ? 'max-md:hidden' : ''}`}
-          >
+        {item.options.length > 0 && !infoActions && !answerable ? (
+          <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
             {item.options.map((o, i) => (
               <span key={o.key} className="min-w-0 break-words">
                 {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
@@ -1341,30 +1452,8 @@ function InboxCard({
           <InfoActions item={item} mutations={mutations} />
         </div>
       ) : null}
-      {quick ? (
-        <div className="hidden px-3 pb-3 max-md:block">
-          <OptionButtons
-            item={item}
-            // An option that needs a text (Request changes on a design, VM-218) opens the detail to write it.
-            onPick={(key) =>
-              needsText(item, key) ? onSelect() : mutations.answer.mutate({ id: item.id, option: key })
-            }
-            disabled={pending}
-          />
-          {item.type !== 'approval' ? (
-            // Phone (task 384): answering in words or discussing happens in the detail view.
-            <button
-              type="button"
-              onClick={onSelect}
-              className="mt-2 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-md border border-bd bg-s1 text-[13px] text-tx2"
-            >
-              <MessageSquare size={14} aria-hidden /> Reply in text or discuss…
-            </button>
-          ) : null}
-          {mutations.answer.isError && mutations.answer.variables?.id === item.id ? (
-            <p className="mt-2 text-[13px] text-red">{errorMessage(mutations.answer.error)}</p>
-          ) : null}
-        </div>
+      {answerable && onAnswer ? (
+        <CardAnswers item={item} focused={focused} armed={armed} onAnswer={onAnswer} onWords={onSelect} />
       ) : null}
     </article>
   );

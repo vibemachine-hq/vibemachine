@@ -225,6 +225,18 @@ body {
 .vm-fade-in {
   animation: vm-fade-in 0.4s ease-out;
 }
+/* The undo window of a held inbox answer (VM-930): the bar runs out with it. */
+@keyframes vm-undo-bar {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0;
+  }
+}
+.vm-undo-bar {
+  animation: vm-undo-bar linear forwards;
+}
 @media (prefers-reduced-motion: reduce) {
   .vm-fade-in {
     animation: none;
