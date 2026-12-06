@@ -19,7 +19,8 @@ let ctl: string;
 let project: Project;
 
 beforeEach(async () => {
-  mdb = memoryDb();
+  // The fake clock starts now: "is this dependency merged" looks at runs of the last days by the real clock (VM-923).
+  mdb = memoryDb(Date.now());
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   project = mdb.repos.projects.create({ slug: 'demo', name: 'Demo' });
@@ -322,6 +323,21 @@ describe('subtasks, lane task lists and idle reasons (VM-505)', () => {
     const reason = `no actionable dev task in this lane: ${work.key} waits for ${blocker.key} (waiting)`;
     expect(lane.idle_reason).toBe(reason);
     expect(await next(runIn(lane.id))).toMatchObject({ task: null, reason });
+    // A dependency in review whose run is still working: its branch is not merged yet (VM-923).
+    mdb.repos.tasks.update(blocker.id, { status: 'review' });
+    const worker = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      task_ids: [blocker.id],
+    } as never);
+    expect((await call('GET', `${L}/A`)).body.idle_reason).toBe(
+      `no actionable dev task in this lane: ${work.key} waits for ${blocker.key} (review, waiting for its merge: ` +
+        `its run ${worker.id} is still running; its work is merged when the run ends)`,
+    );
     // A paused lane says paused, not idle.
     mdb.repos.lanes.update(lane.id, {
       paused: { reason: 'merge conflict', task_id: null, at: new Date().toISOString() },

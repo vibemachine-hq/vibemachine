@@ -3006,6 +3006,7 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
               },
               { name: 'gitlab', url: 'https://gitlab.com/example/shop.git', credential: null, auto: false },
               { name: 'codeberg', url: 'https://codeberg.org/example/shop.git', credential: null, auto: false },
+              { name: 'forgejo', url: 'https://forgejo.example.com/example/shop.git', credential: null, auto: false },
             ],
             provider_access: false,
           },
@@ -3064,6 +3065,8 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
             90,
           ),
           job('01JOBGITLAB0000000000000001', 'gitlab', 'succeeded', { repo: 'workspace', sha: 'c'.repeat(40) }, 3000),
+          // Its only push failed (VM-915): one status, no 'never pushed' beside it.
+          { ...job('01JOBFORGEJO000000000000001', 'forgejo', 'failed', null, 2), error: 'source fetch failed' },
         ],
         next_cursor: null,
       },
@@ -3085,6 +3088,10 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
   const codeberg = row('codeberg.org');
   await expect(codeberg).toContainText('not scanned yet');
   await expect(codeberg).toContainText('never pushed');
+  const forgejo = row('forgejo.example.com');
+  await expect(forgejo).toContainText('last push: failed · ');
+  await expect(forgejo).toContainText('source fetch failed');
+  await expect(forgejo).not.toContainText('never pushed');
   await check(page, w, info, 'vm869-repos-mirror-scan');
 });
 
@@ -3093,7 +3100,8 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
 }, info) => {
   const w = watch(page);
   const p = info.project.name;
-  const mirror = `pub-${p}`;
+  // A long name: the auto-named secret chip must wrap inside the card at 390 px (VM-914).
+  const mirror = `pub-${p}-mirror-with-a-long-name`;
   const secret = `MIRROR_PICK_${p.toUpperCase()}`;
   type R = {
     name: string;
@@ -3130,6 +3138,12 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
     await expect(dialog).toHaveCount(0);
     const row = card.locator(`[data-mirror="${mirror}"]`);
     await expect(row).toContainText(/MIRROR_SHOP_/);
+    const chip = row.getByTitle("Vault secret with the mirror's credential");
+    const [chipBox, rowBox] = [await chip.boundingBox(), await row.boundingBox()];
+    expect(chipBox!.x + chipBox!.width, 'the secret chip stays inside the mirror card').toBeLessThanOrEqual(
+      rowBox!.x + rowBox!.width + 1,
+    );
+    await check(page, w, info, 'vm914-mirror-long-secret');
     await expect(row).toContainText('manual pushes only');
     await expect(row).toContainText('never pushed');
     // The push_public gate is on by default: the note links to the gates setting.

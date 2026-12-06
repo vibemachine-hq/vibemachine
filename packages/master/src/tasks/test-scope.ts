@@ -155,6 +155,39 @@ export function unmergedReview(
 }
 
 /**
+ * Why a dependency in `review` is not on the merge branch yet (VM-923), else null. A dependency in review unblocks dev
+ * and test work (task 532) only once its work is merged: not while its run is still active or lost before a salvage
+ * ({@link unmergedReview}, computed once per call site and passed in as `unmerged`), and not while its branch waits
+ * for the conflict merge task it depends on (`runs/merge.ts` adds it, VM-529): a merge task in `review` itself counts
+ * once its merge run ended (the same rule, recursively), `verified`/`done` counts, a cancelled one only when another
+ * merge of the same branch replaced it (VM-661).
+ */
+export function unmergedDependency(
+  repos: Pick<Repositories, 'runs' | 'tasks'>,
+  dep: Task,
+  unmerged: ReadonlyMap<string, string>,
+  seen: Set<string> = new Set(),
+): string | null {
+  if (dep.status !== 'review' || seen.has(dep.id)) return null;
+  seen.add(dep.id);
+  const why = unmerged.get(dep.id);
+  if (why) return why;
+  for (const id of dep.depends_on) {
+    const merge = repos.tasks.get(id);
+    if (!merge || merge.type !== 'merge') continue;
+    if (merge.status === 'verified' || merge.status === 'done') continue;
+    if (merge.status === 'review') {
+      const inner = unmergedDependency(repos, merge, unmerged, seen);
+      if (inner) return `merge task ${merge.key} merges its branch first: ${inner}`;
+      continue;
+    }
+    if (MERGE_DROPPED.has(merge.status) && supersededMerge(repos, merge)) continue;
+    return `its branch did not merge cleanly: merge task ${merge.key} (${merge.status}) merges it first`;
+  }
+  return null;
+}
+
+/**
  * Tasks held by the project's other active test sessions (task VM-333): a task a test run took through `vibem next`
  * or acted on is in its `task_ids`; no other test session is offered it while that run is active. When the run ends,
  * the tasks it left in `review` are free again.

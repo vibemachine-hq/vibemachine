@@ -27,7 +27,12 @@ ARG VIBEM_BUILD_COMMIT=""
 ARG VIBEM_BUILD_DIRTY=""
 ARG VIBEM_BUILD_TIME=""
 ARG VIBEM_BUILD_RELEASE=""
-RUN pnpm build
+# Packages built at once and Node options of the build (task VM-920): 2 and none by default. Inside runs the run's
+# Docker proxy caps a build at docker_in_run.mem_limit_mb (2 GB by default), master's tsc -b alone peaks ~1.7 GB and
+# Node sizes its default heap from that cgroup limit, so scripts/image-build.sh passes 1 and a larger heap there.
+ARG VIBEM_BUILD_CONCURRENCY=2
+ARG VIBEM_BUILD_NODE_OPTIONS=""
+RUN NODE_OPTIONS="${VIBEM_BUILD_NODE_OPTIONS}" pnpm -r --workspace-concurrency=${VIBEM_BUILD_CONCURRENCY} build
 # Self-contained production bundle of the master (workspace deps injected, dev deps dropped). The bundle keeps the
 # package `files`: dist/ and drizzle/ (SQL migrations, applied at startup from ../../drizzle relative to dist/db/).
 COPY images/vibemachine/prune-deploy.sh /usr/local/bin/vibem-prune-deploy

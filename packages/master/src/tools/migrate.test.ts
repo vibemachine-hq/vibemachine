@@ -186,6 +186,29 @@ describe('package-list migration (task VM-873)', () => {
     expect((await service().migrate(true, 'owner')).layers).toEqual([]);
   });
 
+  it("drops a project layer's packages.shared (never read there), leaving its tool lists alone (VM-916)", async () => {
+    mdb.repos.config.put({ tools: { preinstall: ['jq'] } });
+    const p = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    mdb.repos.projects.update(p.id, {
+      config_overrides: { packages: { shared: ['ripgrep', 'jq', 'htop'], pins: { htop: 'a'.repeat(40) } } },
+    });
+    const dry = await service().migrate(true, 'owner');
+    expect(dry.layers).toEqual([
+      {
+        layer: 'project',
+        project_id: p.id,
+        project: 'shop',
+        before: { 'packages.shared': ['ripgrep', 'jq', 'htop'] },
+        after: {},
+      },
+    ]);
+    expect(dry.profiles.every((r) => r.lost.length === 0)).toBe(true);
+    expect((await service().migrate(false, 'owner')).applied).toBe(true);
+    // Pins stay; no tools.project appears (it would freeze what the project inherits).
+    expect(mdb.repos.projects.get(p.id)?.config_overrides).toEqual({ packages: { pins: { htop: 'a'.repeat(40) } } });
+    expect((await service().migrate(true, 'owner')).layers).toEqual([]);
+  });
+
   it('nothing to migrate: no layers, nothing applied', async () => {
     mdb.repos.config.put({ tools: { preinstall: ['jq'] } });
     expect(await service().migrate(false, 'owner')).toMatchObject({ applied: false, layers: [] });

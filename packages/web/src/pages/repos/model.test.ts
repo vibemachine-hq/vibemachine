@@ -7,10 +7,12 @@ import {
   mirrorFormError,
   mirrorsBody,
   mirrorStatus,
+  pushLine,
   repoBody,
   repoForm,
   repoHosting,
   syncReportText,
+  type MirrorPushResult,
 } from './model.js';
 
 const repo = {
@@ -196,6 +198,18 @@ describe('mirrorStatus (VM-869)', () => {
       job_id: '6',
       error: 'push of main to mirror gh failed: 403',
     });
+  });
+});
+
+describe('pushLine (VM-915)', () => {
+  const last = (result: MirrorPushResult) => ({ result, at: 't', job_id: 'j', error: null });
+  it("says 'never pushed' only when no push was tried", () => {
+    expect(pushLine({ push: null, last: null })).toBe('never');
+    for (const r of ['failed', 'blocked', 'cancelled', 'awaiting approval'] as const) {
+      expect(pushLine({ push: null, last: last(r) })).toBeNull(); // the "last push: …" line says it
+    }
+    const push = { sha: 'a'.repeat(40), at: 't0' };
+    expect(pushLine({ push, last: last('failed') })).toBe(push);
   });
 });
 

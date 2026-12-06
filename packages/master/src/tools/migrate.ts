@@ -9,6 +9,7 @@
  * - every project layer that sets `packages.project`, `tools.project` or `tools.require`: its `tools.project` becomes
  *   the project's effective tool list plus its effective legacy list (catalog names or `nix:<attr>`, no new catalog
  *   entries) and its effective `tools.require`, so a list the project inherited is not hidden by its own;
+ * - a project layer's `packages.shared` (accepted there, but only the global layer's is read) is dropped (VM-916);
  * - the legacy keys are dropped from those layers. `packages.catalog` (the agent allowlist), pins and the revision
  *   stay.
  * The derived Nix profiles are computed before and after for every node and the cluster view; apply refuses when any
@@ -163,15 +164,23 @@ export class ToolMigrationService {
       const before = (clone(project.config_overrides) ?? {}) as Layer;
       const setsLegacy = before.packages?.project !== undefined;
       const setsTools = before.tools?.project !== undefined || before.tools?.require !== undefined;
-      if (!setsLegacy && !setsTools) continue;
+      // `packages.shared` counts on the global layer only (the shared profile); a project layer's copy was accepted
+      // but never read, so it is dropped without moving anywhere (VM-916).
+      const straySharedList = before.packages?.shared !== undefined;
+      if (!setsLegacy && !setsTools && !straySharedList) continue;
       const eff = resolve(globalBefore, before);
       if (!eff) continue; // an invalid project config wants nothing today; the config API reports it
       const after = clone(before);
-      const tools = (after.tools ??= {}) as Record<string, unknown>;
-      tools.project = [...new Set([...eff.tools.project, ...eff.packages.project.map(asEntry), ...eff.tools.require])];
-      delete tools.require;
+      if (setsLegacy || setsTools) {
+        const tools = (after.tools ??= {}) as Record<string, unknown>;
+        tools.project = [
+          ...new Set([...eff.tools.project, ...eff.packages.project.map(asEntry), ...eff.tools.require]),
+        ];
+        delete tools.require;
+      }
       if (after.packages) {
         delete after.packages.project;
+        delete after.packages.shared;
         if (Object.keys(after.packages).length === 0) delete after.packages;
       }
       if (JSON.stringify(after) !== JSON.stringify(before)) projectChanges.push({ project, before, after });

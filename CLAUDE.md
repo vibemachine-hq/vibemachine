@@ -43,6 +43,14 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   file or update a flaky-test task, never ignore it; failing again = a real failure.
 - Single steps: `pnpm build` · `pnpm test` (vitest via `scripts/test-rerun.mjs`, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
+- Image build (task VM-920): `scripts/image-build.sh [-t <tag>]` builds `vibemachine:dev` from this tree with its build
+  stamp (check it with `scripts/image-smoke.sh vibemachine <tag> --commit <sha> --version <ident>`). Inside runs
+  (~4 min) the run's Docker proxy allows no BuildKit session and no privileged buildx builder and caps a build at
+  `docker_in_run.mem_limit_mb`, so the script builds there with the classic builder from a classic copy of the
+  Dockerfile, one package at a time and a Node heap of `VIBEM_IMAGE_BUILD_HEAP_MB` (1792). It also tags
+  `vibem-test-vibemachine:<run id>` instead of the node's shared `vibemachine:dev`; give that tag to the ITs
+  (`VIBEM_IT_CLUSTER_IMAGE`, `VIBEM_IT_BACKUP_IMAGE`, `VIBEM_IT_PROXY_IMAGE`, `VIBEM_IT_BUNDLE_IMAGE`,
+  `native-bundle.sh --image`).
 - Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master
   profile as `vibem-test-compose` on port 3119, checks `/api/v1/health` and tears it down.
 - Published images (task VM-61): `.github/workflows/images.yml` builds both images natively on GitHub amd64/arm64

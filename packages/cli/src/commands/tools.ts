@@ -24,6 +24,9 @@ function migrationLines(r: ToolMigration): string[] {
         v === undefined ? '(unset)' : Array.isArray(v) ? v.join(' ') || '[]' : JSON.stringify(v);
       out.push(`  ${key}: ${show(l.before[key])} → ${show(l.after[key])}`);
     }
+    if (l.layer === 'project' && l.before['packages.shared'] !== undefined) {
+      out.push('  (packages.shared counts on the global layer only: this copy had no effect and is dropped)');
+    }
   }
   if (r.custom_added.length) out.push(`new custom catalog entries: ${r.custom_added.join(', ')}`);
   const lost = r.profiles.filter((p) => p.lost.length);

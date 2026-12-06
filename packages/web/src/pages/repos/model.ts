@@ -272,6 +272,15 @@ export function mirrorStatus(jobs: readonly MirrorJobLike[], repoId: string, mir
   return out;
 }
 
+/**
+ * The mirror's push line (VM-915): the last successful push, else `never pushed` only when no push was tried; after a
+ * failed, blocked, cancelled or waiting attempt the "last push: …" line alone says it (null = no line).
+ */
+export function pushLine(st: Pick<MirrorStatus, 'push' | 'last'>): { sha: string; at: string } | 'never' | null {
+  if (st.push) return st.push;
+  return st.last ? null : 'never';
+}
+
 /** The mirror dialog's state (task VM-870); `credential` is the referenced secret's name ('' = anonymous). */
 export interface MirrorForm {
   name: string;

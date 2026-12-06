@@ -2,7 +2,7 @@
 // newly allows a dangerous capability needs the owner's confirmation and is audited (who, when, what); a grant can
 // expire (it stops counting at once, the sweep removes it); a run's permissions are those fixed at its start, shown by
 // GET /permissions?run=.
-import type { Project, StoredEvent } from '@vibem/shared';
+import type { Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,7 +63,7 @@ function newRun(mode = 'dev'): { id: string; token: string } {
   return { id: run.id, token: tokens.create({ scope: `run:${run.id}` }).secret };
 }
 
-const events = (type: string) => mdb.repos.events.list({ type } as never) as unknown as StoredEvent[];
+const events = (type: string) => mdb.repos.events.list({ type });
 
 describe('dangerous grants', () => {
   it('need the owner’s confirmation with a warning; then they are audited with who and what', async () => {
