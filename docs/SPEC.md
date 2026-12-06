@@ -1241,7 +1241,7 @@ network:                         # §17.26 run network policy: full | allowlist 
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }; planned (§17.32.1): shared/project derived from tools.*, agent_policy → tools.agent_policy
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: null, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
-vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller|chat|global_controller: [create_task, update_task, bulk_tasks, add_task_attachments, create_memory, update_memory, create_inbox_item, answer_inbox_item, add_inbox_message] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350; controllers: the CLI is primary, task VM-854)
+vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller|global_controller: [create_task, update_task, bulk_tasks, add_task_attachments, create_memory, update_memory, create_inbox_item, answer_inbox_item, add_inbox_message], chat: [create_task, update_task, add_task_attachments, create_memory, create_inbox_item, add_inbox_message] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350; controllers: the CLI is primary, task VM-854; chats hold a run token: only what it may call, VM-813)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy / tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
@@ -2131,6 +2131,9 @@ event's `data.placement`.
   writable repo inside its container as `WIP from chat <id> <n>` (hooks off, like terminals); post-run git pushes them
   with the session's own commits. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
   `GET /runs?project_id=…&mode=chat`. UI: Project › Chats (list + New chat dialog + the chat); CLI `vibem chat new`.
+  Harness (VM-813): the `chat` prompt (project, else global; the built-in `# Chat with the owner` is seeded and used
+  when none is stored): do what the owner asks on the chat branch, commit, file tasks for work that outgrows the chat,
+  record decisions as memory, wait with `vibem … wait` — never the task loop of work runs.
 - Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.
 - **Context compaction and Fresh context are visible** (task VM-77). Normalised events `{kind: 'compacting'}` (the CLI
   started summarising the context) and `{kind: 'compaction', trigger: 'auto'|'manual', preTokens?}` (done). Claude:
@@ -2428,9 +2431,11 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   `preinstalled`, env `VIBEM_API`/`VIBEM_TOKEN` = the session's references). Whether a mode gets it is `mcp.<mode>`
   like any server — `mcp` has keys for every session mode (`dev`, `test`, `merge`, `controller`, `chat`); defaults
   `controller: [vibem]`, `chat: [vibem]`, off for work runs. `vibem_mcp.tools.<mode>` is the allowlist the dispatcher
-  passes as `VIBEM_MCP_TOOLS` (default for chat, project controllers and the global controller
+  passes as `VIBEM_MCP_TOOLS` (default for project controllers and the global controller
   (`vibem_mcp.tools.global_controller`) the structured-write set above, ≈ 3.7k tokens (task VM-854; before: decision
-  61's groups, ≈ 12–16k); dev/test/merge `tasks, memory, inbox` when enabled; `[]` = every tool of the token's scope). The project MCP
+  61's groups, ≈ 12–16k); chats hold a run token, so theirs is the part of that set a run token may call — create/update
+  task, task attachments, create memory, create inbox item, inbox message — and their context cost is computed as a
+  run token's (VM-813); dev/test/merge `tasks, memory, inbox` when enabled; `[]` = every tool of the token's scope). The project MCP
   matrix shows the five modes; the context cost of `vibem` per mode is computed on the master from the allowlist and
   the session's caller kind (run token vs controller), and `POST /mcp/vibem/check` is answered by the master (the
   server is generated from its own routes) instead of starting it on a node. Nodes copy `vibem-mcp.mjs` with the

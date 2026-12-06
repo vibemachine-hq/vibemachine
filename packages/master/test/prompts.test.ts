@@ -71,9 +71,9 @@ async function call<T = Prompt>(
 }
 
 describe('harness prompts', () => {
-  it('seeds dev/test/merge/research/design/controller once, as global prompts by system; restarts keep edits', async () => {
+  it('seeds dev/test/merge/research/design/controller/chat once, as global prompts by system; restarts keep edits', async () => {
     const list = (await call<{ items: Prompt[] }>('GET', '/prompts')).body.items;
-    expect(list.map((p) => p.name)).toEqual(['controller', 'design', 'dev', 'merge', 'research', 'test']);
+    expect(list.map((p) => p.name)).toEqual(['chat', 'controller', 'design', 'dev', 'merge', 'research', 'test']);
     expect(list.every((p) => p.scope === 'global' && p.version === 1 && !p.agent_editable)).toBe(true);
     const dev = (await call('GET', '/prompts/dev?history=1')).body;
     expect(dev.body).toContain('vibem');
@@ -120,6 +120,7 @@ describe('project prompts', () => {
     const names = (await call<{ items: Prompt[] }>('GET', '/projects/sync-music/prompts')).body.items;
     // Effective prompts: the project's own plus the inherited global ones (task 303).
     expect(names.map((p) => `${p.name}:${p.scope}`)).toEqual([
+      'chat:global',
       'controller:global',
       'design:global',
       'dev:global',

@@ -1469,6 +1469,9 @@ describe('interactive sessions (task 360)', () => {
     const payload = sent.at(-1)!.run;
     expect(payload.interactive).toEqual({ idle_minutes: 30 });
     expect(payload.prompt.trimEnd().endsWith('Hello agent')).toBe(true);
+    // No stored chat prompt here: the built-in chat harness, never the task loop's fallback (VM-813).
+    expect(payload.prompt).toContain('# Chat with the owner');
+    expect(payload.prompt).not.toContain('Pick the next task with');
     expect(payload.autocommit).toBeUndefined();
     // Controller and chat sessions never time out (task VM-87); work runs keep the mode's limit.
     expect(payload.max_run_minutes).toBeNull();

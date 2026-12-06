@@ -124,6 +124,19 @@ export const CONTROLLER_MCP_TOOLS = [
   'add_inbox_message',
 ] as const;
 
+/**
+ * Chats hold a run token (VM-813): the structured-write tools a run token may call (no bulk_tasks, update_memory or
+ * answer_inbox_item, which are owner/controller only).
+ */
+export const CHAT_MCP_TOOLS = [
+  'create_task',
+  'update_task',
+  'add_task_attachments',
+  'create_memory',
+  'create_inbox_item',
+  'add_inbox_message',
+] as const;
+
 const VIBEM_MCP_TOOL_LIST = z
   .array(z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected a tool group or tool name'))
   .max(200);
@@ -1274,7 +1287,7 @@ export const DEFAULT_CONFIG: Config = {
       research: ['tasks', 'memory', 'inbox', 'push_run', 'raise_run_guard'],
       design: ['tasks', 'memory', 'inbox', 'push_run'],
       controller: [...CONTROLLER_MCP_TOOLS],
-      chat: [...CONTROLLER_MCP_TOOLS],
+      chat: [...CHAT_MCP_TOOLS],
       global_controller: [...CONTROLLER_MCP_TOOLS],
     },
   },

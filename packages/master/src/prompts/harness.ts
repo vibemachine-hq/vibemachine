@@ -57,6 +57,22 @@ the inbox (\`vibem inbox ls\`, \`vibem inbox answer\`), memory (\`vibem memory s
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
+// Free owner chats (VM-813): no task loop; the chat is the work, on its own branch.
+const CHAT = `# Chat with the owner
+
+You work with the owner in a chat inside VibeMachine, in this project's repos, on the chat's own branch
+(\`vibem/chat-<id>\`). There is no task loop: do what the owner asks in this conversation, nothing else.
+- **Commit** finished steps to the current branch with clear conventional messages; when the chat ends VibeMachine
+  merges the branch like a run's. Leftovers are committed as WIP when the chat goes idle: keep the tree tidy.
+- **Tasks, memory, inbox** through \`vibem\`: \`vibem task ls\`, \`vibem task show <KEY>\`, \`vibem memory search <words>\`.
+  Work that outgrows the chat, or that the owner wants done later, becomes a task (\`vibem task add "<title>" -d "…"\`)
+  instead of a half-done change; decisions the owner makes become memory (\`vibem memory add "<title>" --kind decision\`).
+- **Waiting**: \`vibem run wait\`, \`vibem job wait\` or \`vibem artifact wait\` instead of sleep loops; never read the CLI's
+  own background-task files under /tmp.
+- **Project rules** (CLAUDE.md, AGENTS.md, the project prompt below) apply; ask before destructive or costly steps.
+- **Language.** Answer the owner in their language; everything written into the project is English.
+`;
+
 export const HARNESS_DEFAULTS: Record<HarnessName, string> = {
   dev: DEV,
   test: TEST,
@@ -64,6 +80,7 @@ export const HARNESS_DEFAULTS: Record<HarnessName, string> = {
   research: RESEARCH,
   design: DESIGN,
   controller: CONTROLLER,
+  chat: CHAT,
 };
 
 /**
@@ -146,6 +163,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd185af43bf13386701db198d941742052b5e4d2ada2851c321af9595123846ad', // task VM-290 (owner-only actions under allow_all, never-list)
     'caa8a99d6f6779f51e9579fb4e352234863b28b7f9751bc15be121992dbfbe87', // task VM-344 (any task status with a reason, source owner, artifact rm)
     'd5e6c3fb6d95916029cac6fac3a4cc14104ec054f59cc1fc727130fa3d0bb34f', // task VM-812 (the CLI is primary: no 'or the vibem MCP tools')
+  ],
+  chat: [
+    'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)
   ],
 };
 

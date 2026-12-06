@@ -248,8 +248,9 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   name — global prompts are not deleted) so the project runs with the global prompt of that name again; its version
   history is not kept on the row but archived in the event (`deleted: true`, `prompt.versions`); re-creating it starts
   at v1 (task VM-151; UI: Project › Settings › Prompts "Reset to global"). Every change is a `prompt.changed` event
-  `{prompt, version, author, reverted_from?, deleted?}` and counts against the run guard `prompt_edits`. The harness prompts `dev`, `test`, `merge`, `research` (VM-262), `design` (VM-521), `controller` are
-  seeded as global prompts (author `system`) when missing.
+  `{prompt, version, author, reverted_from?, deleted?}` and counts against the run guard `prompt_edits`. The harness prompts `dev`, `test`, `merge`, `research` (VM-262), `design` (VM-521), `controller`, `chat` (VM-813: free
+  owner chats on their branch, no task loop; also used when no `chat` prompt is stored) are seeded as global prompts
+  (author `system`) when missing.
 - `POST /projects`: 201 with the project; 400 for an unknown `template` or invalid `repos` (names, paths — no `.git`
   segment, not under `.vibemachine/`, no path equal to/inside another repo path, case-insensitive —, two
   workspace repos, reference repo without remote); 409 when `key_prefix` is taken or a remote repo with the derived

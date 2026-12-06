@@ -217,7 +217,7 @@ describe('controllers get a small default MCP set (task VM-854)', () => {
     const { mcpTools, parseToolFilter } = await import('./tools.js');
     const { DEFAULT_CONFIG, CONTROLLER_MCP_TOOLS } = await import('../config/index.js');
     const tools = DEFAULT_CONFIG.vibem_mcp.tools;
-    for (const mode of ['controller', 'chat', 'global_controller'] as const) {
+    for (const mode of ['controller', 'global_controller'] as const) {
       const names = mcpTools(parseToolFilter(tools[mode].join(','))).map((t) => t.name);
       expect(names.sort(), mode).toEqual([...CONTROLLER_MCP_TOOLS].sort());
       for (const caller of ['controller', 'global_controller'] as const) {
@@ -225,6 +225,15 @@ describe('controllers get a small default MCP set (task VM-854)', () => {
         expect(allowed.sort(), `${mode} as ${caller}`).toEqual([...CONTROLLER_MCP_TOOLS].sort());
       }
     }
+    // Chats hold a run token (VM-813): their default names only tools a run token may call, and all of them stay.
+    const { CHAT_MCP_TOOLS } = await import('../config/index.js');
+    const chat = mcpTools(parseToolFilter(tools.chat.join(','))).map((t) => t.name);
+    expect(chat.sort()).toEqual([...CHAT_MCP_TOOLS].sort());
+    expect(
+      mcpTools({ ...parseToolFilter(tools.chat.join(',')), caller: 'run' })
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual([...CHAT_MCP_TOOLS].sort());
     // Pause points and the rest are CLI commands now (`vibem pause-point add|ls|rm`); work runs keep their groups.
     expect(mcpTools(parseToolFilter(tools.controller.join(','))).map((t) => t.name)).not.toContain('list_pause_points');
     expect(mcpTools(parseToolFilter(tools.dev.join(','))).length).toBeGreaterThan(CONTROLLER_MCP_TOOLS.length);
