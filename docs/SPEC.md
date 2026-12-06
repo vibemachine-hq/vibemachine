@@ -1471,8 +1471,9 @@ of all settings plus the settings sections, and jump to the platform or project 
    This holds for every run type (dev, test, merge, research, design, parallel test, chat, both controllers). On the
    docker runtime the clone step is a **first container of the run** (`<run id>-clone`: the run image, `argv true`,
    the session mounts, user, `VIBEM_CLONE_PLAN`, the session secrets over stdin, the run's network policy and DNS/hosts
-   entries, memory ≤ 1 GiB); host runs run the script as a node child process (from the source tree; without it the
-   node prepares the repos). Then the node finishes the session on the fresh clone, before the agent's container:
+   entries, memory ≤ 1 GiB); host runs run the script as a node child process (the copy the node's build ships in
+   `@vibem/node/dist/vibem-clone.mjs`, so image and native installs have it — VM-972; else the source tree's; without
+   either the node prepares the repos). Then the node finishes the session on the fresh clone, before the agent's container:
    `afterClone` records the start commits and missing reference repos the step reported, refuses a start branch/tag
    no repo has, generates the rule files (§6.3) and excludes them when untracked, reports what the other repos brought
    (`fetched`, VM-772: the tracked head against the one this node saw at the project's last session start, kept as
