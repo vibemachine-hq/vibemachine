@@ -27,7 +27,7 @@ import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
-import { pauseFocus } from '../projects/pause-points.js';
+import { drainingProject, pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
 import {
@@ -489,8 +489,9 @@ export class TaskService {
     // Lanes split dev work (task 475): a lane run picks from its lane, a main-stream dev run skips the lanes' tasks.
     const lane = context.lane !== undefined ? context.lane : run && run.mode === 'dev' ? run.lane_id : undefined;
     const scope = mode === 'dev' && lane !== undefined ? this.opts.laneScope?.(projectId, lane) : undefined;
-    // A focused pause point (task VM-95) gives out only its tasks (and its allowlist) while it is pending.
-    const focus = pauseFocus(repos, projectId);
+    // A focused pause point (task VM-95) gives out only its tasks (and its allowlist) while it is pending; a draining
+    // project (pause after cycle, VM-945) gives dev and side-mode runs nothing new.
+    const focus = pauseFocus(repos, projectId, mode);
     const inScope = (id: string) =>
       (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
     // A test session beside dev (VM-183) verifies only what was merged when it started.
@@ -634,6 +635,16 @@ export class TaskService {
         .map((t) => (t ? blockedBy(t) : null))
         .filter((b): b is string => b !== null);
       const where = scope?.only ? ' in this lane' : scope?.except ? ' in the main stream' : '';
+      // A draining project (VM-945) holds every new task of this mode: that is the whole answer.
+      if (focus && mode !== 'test' && mode !== 'merge' && drainingProject(repos, projectId) && blockers.length === 0) {
+        return {
+          task: null,
+          answers: [],
+          reason:
+            `no new ${mode} task: the project drains for a pause after cycle — active runs finish, their work is ` +
+            'merged and tested, then the project pauses (cancel: vibem project resume)',
+        };
+      }
       const focused = focus ? ' (a focused pause point gives out only its tasks)' : '';
       let reason: string;
       if (blockers.length > 0) {
@@ -705,7 +716,7 @@ export class TaskService {
     const held = new Set(
       ACTIVE_RUN.flatMap((status) => repos.runs.list({ project_id: projectId, status })).flatMap((r) => r.task_ids),
     );
-    const focus = pauseFocus(repos, projectId);
+    const focus = pauseFocus(repos, projectId, 'design');
     return repos.tasks
       .nextCandidateIds(projectId, 'design', { types: config.modes.design.task_types })
       .map((id) => repos.tasks.get(id))

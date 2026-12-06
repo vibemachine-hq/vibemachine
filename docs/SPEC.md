@@ -1621,6 +1621,19 @@ dev run still works); test runs and the owner are not gated. A task the run file
 true) turns the gate off: the threshold still makes the next work run a test run, but dev runs already running (main
 stream and lanes) keep taking tasks and their prompt has no "end the run" line (the preview names the key).
 
+**Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project
+pause --after-cycle [--fixups include]` or `vibem pause-point add --after-cycle` add a pause point of kind `cycle` over
+the work in flight (tasks in progress or in review, and the active runs' tasks). While it is pending the project
+**drains**: `tasks/next` gives dev and side-mode runs no new task (so no new run or lane starts; the reason says the
+project drains), active runs keep their own tasks and finish, their branches are merged (merge runs for conflicts) and
+test runs verify the cycle's tasks as usual. Fix-ups a test run sends back stay in ready (`fixups: leave`, default) or
+are the cycle's work (`include`: dev runs take only them). When no run of the project is active (chats and controllers
+aside), no merge of an ended run is in flight and none of the cycle's tasks waits for its merge or test (or, with
+`include`, a dev run), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
+with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and a line with what
+still runs and Cancel; resuming a draining project (`vibem project resume`, Cancel) removes the point. `pause.draining
+{id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
+
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
 change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the

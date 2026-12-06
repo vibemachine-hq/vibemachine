@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
-import { EmptyState, FullAccessPill, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
@@ -35,7 +35,7 @@ import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSumma
 import { Button, Dialog } from './controls.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
-import { PendingPausePoints } from './pause-points/PausePoints.js';
+import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
 
@@ -401,7 +401,12 @@ function ProjectHeader({
   const blocker = useProjectBlocker(stats.openTasks, !workshop && project.status === 'active');
   // Run now › Choose task, node… (VM-956): the start dialog with the mode of the menu.
   const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
-  const error = pause.error ?? run.error;
+  // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
+  const draining = useDraining(project.id) !== null;
+  const afterCycle = usePauseAfterCycle(project.id, () => {
+    void client.invalidateQueries({ queryKey: projectKey(project.slug) });
+  });
+  const error = pause.error ?? run.error ?? afterCycle.error;
   // A run refused only for taken resources (task VM-177): Start anyway.
   const forceRun = forceableOf(run.error);
   const title = editing ? (
@@ -423,6 +428,10 @@ function ProjectHeader({
   const state =
     project.dormant_since && project.status === 'active' ? (
       <DormantPill project={project} />
+    ) : draining && project.status === 'active' ? (
+      <span title="Pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested">
+        <Pill tone="yellow">draining</Pill>
+      </span>
     ) : (
       <StatusPill status={project.status} />
     );
@@ -449,21 +458,25 @@ function ProjectHeader({
         <PromoteButton project={project} onDone={refresh} />
       ) : (
         <>
-          {(project.status === 'active' || project.status === 'paused') && (
+          {project.status === 'paused' && (
             <button
               type="button"
               onClick={() => pause.mutate()}
               disabled={pause.isPending}
-              title={project.status === 'paused' ? 'Resume the project' : 'Pause the project'}
+              title="Resume the project"
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:w-11 max-md:justify-center max-md:px-0"
             >
-              {project.status === 'paused' ? (
-                <Play size={14} aria-hidden="true" />
-              ) : (
-                <Pause size={14} aria-hidden="true" />
-              )}
-              <span className="max-md:sr-only">{project.status === 'paused' ? 'Resume' : 'Pause'}</span>
+              <Play size={14} aria-hidden="true" />
+              <span className="max-md:sr-only">Resume</span>
             </button>
+          )}
+          {project.status === 'active' && (
+            <PauseButton
+              disabled={pause.isPending || afterCycle.isPending}
+              draining={draining}
+              onPause={() => pause.mutate()}
+              onAfterCycle={() => afterCycle.mutate()}
+            />
           )}
           <RunNowButton
             // Paused stops only automatic starts (VM-939): Run now works.
@@ -494,6 +507,7 @@ function ProjectHeader({
       ) : (
         <ProjectSchedulerLine projectId={project.id} />
       )}
+      <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>
   );
@@ -752,6 +766,81 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
  * "Run now ▾" split menu (DESIGN §4 SplitButton): one click per mode (auto, dev, test, merge, research, design; VM-956)
  * and "Choose task, node…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
  */
+/**
+ * Pause with its dropdown (VM-945, the Run now split-button pattern): Pause now (no automatic run starts, VM-939) or
+ * Pause after cycle (no new tasks; the work in flight is merged and tested, then the project pauses).
+ */
+function PauseButton({
+  disabled,
+  draining,
+  onPause,
+  onAfterCycle,
+}: {
+  disabled: boolean;
+  draining: boolean;
+  onPause: () => void;
+  onAfterCycle: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const item = (label: string, hint: string, act: () => void, off = false) => (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={off}
+      onClick={() => {
+        setOpen(false);
+        act();
+      }}
+      className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2 disabled:opacity-50 disabled:hover:bg-transparent"
+    >
+      <span className="text-[13px] font-semibold">{label}</span>
+      <span className="text-[12px] text-tx3">{hint}</span>
+    </button>
+  );
+  return (
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        title="Pause the project"
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:gap-0.5 max-md:px-2.5"
+      >
+        <Pause size={14} aria-hidden="true" />
+        <span className="max-md:sr-only">Pause</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+          {item('Pause now', 'no automatic run starts; active runs go on', onPause)}
+          {item(
+            'Pause after cycle',
+            draining
+              ? 'already draining: see the line under the header'
+              : 'no new tasks; let running work merge and get tested, then pause',
+            onAfterCycle,
+            draining,
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RunNowButton({
   disabled,
   reason,

@@ -426,7 +426,16 @@ export class ProjectService {
     });
   }
 
+  /**
+   * Resuming an active project (VM-945): cancels its pause after cycle (the drain); whether there was one. Set by the
+   * app once pause points exist.
+   */
+  onResume: ((project: Project, actor: string) => boolean) | undefined;
+
   act(project: Project, action: ProjectAction, actor: string): Project {
+    if (action === 'resume' && project.status === 'active' && this.onResume?.(project, actor)) {
+      return (this.opts.db.repos.projects.get(project.id) as Project | undefined) ?? project;
+    }
     return this.atomic(() => this.doAct(project, action, actor));
   }
 

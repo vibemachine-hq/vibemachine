@@ -1283,6 +1283,15 @@ export function pauseLines(pause: PauseState | undefined, pendingOnly = false): 
   if (pause.pending.length > 0) {
     out.push(`pause points: ${pause.pending.map((p) => `${p.label}${p.focus ? ' [focus]' : ''}`).join(' · ')}`);
   }
+  // Pause after cycle (VM-945): draining, with what the drain waits for.
+  if (pause.draining) {
+    const w = pause.draining.waiting;
+    out.push(
+      `draining since ${pause.draining.since}: no new tasks, pauses when the cycle ends` +
+        (w.length ? `; waits for: ${w.join('; ')}` : '') +
+        ' (cancel: vibem project resume)',
+    );
+  }
   return out;
 }
 

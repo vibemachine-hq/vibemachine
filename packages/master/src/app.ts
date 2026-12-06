@@ -2185,7 +2185,7 @@ export async function buildApp({
           }
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
-      pauseState: (project: Project) => pauseState(db.repos, project),
+      pauseState: (project: Project) => pauseState(db.repos, project, (id) => runMerges?.busy(id) ?? false, now()),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
       // Runs that cannot start for a reason the owner must fix (task VM-117): one `health` item per episode (VM-125).
       stuck: {
@@ -3088,9 +3088,23 @@ export async function buildApp({
             repos: db.repos,
             ...(bus ? { events: bus } : {}),
             act: (p, action, actor) => projectService.act(p, action, actor),
+            // Pause after cycle (VM-945): a drain waits for in-flight merges of ended runs.
+            merging: (projectId) => runMerges?.busy(projectId) ?? false,
             now,
           });
           registerPausePointRoutes(api, { repos: db.repos }, pausePoints);
+          // Resuming an active, draining project cancels the drain (VM-945).
+          projectService.onResume = (p, actor) => pausePoints.cancelDrain(p, actor);
+          // A merge may end without a task event: draining projects are checked every 30 s too.
+          const drainTimer = setInterval(() => {
+            try {
+              pausePoints.checkDraining();
+            } catch (err) {
+              app.log.error({ err }, 'pause after cycle check failed');
+            }
+          }, 30_000);
+          drainTimer.unref();
+          app.addHook('onClose', async () => clearInterval(drainTimer));
           if (bus) {
             const off = bus.subscribe((event) => {
               try {

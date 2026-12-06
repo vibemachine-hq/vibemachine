@@ -5,7 +5,15 @@ import type { PausePoint } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { isPending, PauseAfter, pausePointsKey, PendingPausePoints, pointFor } from './PausePoints.js';
+import {
+  DrainingLine,
+  isDraining,
+  isPending,
+  PauseAfter,
+  pausePointsKey,
+  PendingPausePoints,
+  pointFor,
+} from './PausePoints.js';
 
 const P = '01M8PROJ000000000000000001';
 const T1 = '01M8TASK000000000000000001';
@@ -88,5 +96,25 @@ describe('pause points UI', () => {
     expect(html).toContain('after milestone M5 — Этап «пять»');
     expect(html).toContain('every time');
     expect(html).toContain('aria-label="Remove pause point after milestone M5 — Этап «пять»"');
+  });
+
+  it('pause after cycle (VM-945): "Draining" with what still runs and Cancel; not in the pending list', () => {
+    const cycle = point({
+      id: '01M8PAUS000000000000000003',
+      trigger: { kind: 'cycle', task_ids: [T1], fixups: 'leave' },
+      label: 'after this cycle (1 task in flight)',
+      waiting: ['dev run ABC123 running (VM-12)', 'VM-13 in review, waits for a test run — Проверка'],
+    });
+    expect(isDraining(cycle)).toBe(true);
+    expect(isDraining(point({}))).toBe(false);
+    expect(isDraining({ ...cycle, fired_at: '2026-12-01T13:00:00Z' })).toBe(false);
+    const html = render([cycle], <DrainingLine projectId={P} />);
+    expect(html).toContain('Draining');
+    expect(html).toContain('no new tasks');
+    expect(html).toContain('dev run ABC123 running (VM-12) · VM-13 in review, waits for a test run — Проверка');
+    expect(html).toContain('>Cancel</button>');
+    expect(render([cycle], <PendingPausePoints projectId={P} />)).toBe('');
+    expect(render([{ ...cycle, waiting: [] }], <DrainingLine projectId={P} />)).toContain('Nothing left in flight');
+    expect(render([point({})], <DrainingLine projectId={P} />)).toBe('');
   });
 });

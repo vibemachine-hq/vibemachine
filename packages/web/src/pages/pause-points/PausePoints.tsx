@@ -3,10 +3,13 @@
  * the pending points with Remove under the project header. A point pauses the project once its tasks reach review or
  * done (or every task of its milestone is done); with focus, runs get only those tasks until then. Queries are keyed
  * under `pause_point`, the event domain of `pause_point.created|deleted|fired`, so other tabs refresh live.
+ *
+ * Pause after cycle (task VM-945): a pending `cycle` point means the project drains — {@link DrainingLine} under the
+ * header says so with what it still waits for and a Cancel (resume) action; the pending-points list skips it.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PausePoint, PausePointCreate, Task } from '@vibem/shared';
-import { PauseCircle, X } from 'lucide-react';
+import { Hourglass, PauseCircle, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
@@ -20,11 +23,35 @@ export function usePausePoints(projectId: string) {
     queryFn: async () =>
       (await api.ops.listPausePoints({ params: { id: projectId }, query: { limit: 500 } as never }))
         .items as PausePoint[],
+    // What a drain waits for (VM-945) changes with runs, merges and tests, not with pause point events.
+    refetchInterval: (q) => (q.state.data?.some(isDraining) ? 15_000 : false),
   });
 }
 
 /** Still waiting to fire: one-shot points until they fired, recurring ones always (as the master's `pending`). */
 export const isPending = (p: Pick<PausePoint, 'fired_at' | 'recurring'>) => p.recurring || p.fired_at === null;
+
+/** A pending pause after cycle (VM-945): the project drains. */
+export const isDraining = (p: PausePoint) => p.trigger.kind === 'cycle' && isPending(p);
+
+/** The project's pending pause after cycle (VM-945), if it drains. */
+export function useDraining(projectId: string): PausePoint | null {
+  return usePausePoints(projectId).data?.find(isDraining) ?? null;
+}
+
+/** Pause after cycle (VM-945): starts the drain (the master pauses at once when nothing is in flight). */
+export function usePauseAfterCycle(projectId: string, onDone?: () => void) {
+  const invalidate = useInvalidate(projectId);
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.ops.createPausePoint({ params: { id: projectId }, body: { after_cycle: true } }),
+    onSuccess: () => {
+      invalidate();
+      void client.invalidateQueries({ queryKey: ['projects'] });
+      onDone?.();
+    },
+  });
+}
 
 export type PauseTarget =
   | { kind: 'task'; id: string; key: string; status: Task['status'] }
@@ -181,7 +208,7 @@ export function PauseAfterDialog({
 export function PendingPausePoints({ projectId }: { projectId: string }) {
   const q = usePausePoints(projectId);
   const remove = useRemovePoint(projectId);
-  const pending = (q.data ?? []).filter(isPending);
+  const pending = (q.data ?? []).filter((p) => isPending(p) && !isDraining(p));
   if (pending.length === 0) return null;
   return (
     <div
@@ -213,6 +240,57 @@ export function PendingPausePoints({ projectId }: { projectId: string }) {
         ))}
       </ul>
       {remove.error ? <span className="w-full text-red">{errorMessage(remove.error)}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * "Draining" under the project header (VM-945): no new tasks; the project pauses when what it lists has ended. Cancel
+ * resumes normal operation (`POST /projects/:id/resume` on a draining project removes the point).
+ */
+export function DrainingLine({ projectId }: { projectId: string }) {
+  const point = useDraining(projectId);
+  const invalidate = useInvalidate(projectId);
+  const client = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: () => api.ops.resumeProject({ params: { id: projectId } }),
+    onSuccess: () => {
+      invalidate();
+      void client.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+  if (!point) return null;
+  const waiting = point.waiting ?? [];
+  return (
+    <div
+      data-testid="draining"
+      role="status"
+      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-yellow/40 bg-yellow/10 px-2.5 py-1.5 text-[12px] text-tx2"
+    >
+      <Hourglass size={13} className="shrink-0 text-yellow" aria-hidden="true" />
+      <span className="font-semibold text-yellow">Draining:</span>
+      <span className="min-w-0 flex-1 break-words">
+        pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested.
+      </span>
+      <button
+        type="button"
+        className="ml-auto inline-flex h-7 shrink-0 items-center rounded-md border border-bd bg-bg px-2.5 text-[12px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-9"
+        disabled={cancel.isPending}
+        onClick={() => cancel.mutate()}
+        title="Cancel the pause after cycle and work on normally"
+      >
+        Cancel
+      </button>
+      {waiting.length > 0 ? (
+        <span className="w-full min-w-0 break-words text-tx3">
+          <span className="font-semibold text-tx2">Still running: </span>
+          {waiting.slice(0, 8).join(' · ')}
+          {waiting.length > 8 ? ` · ${waiting.length - 8} more` : ''}
+        </span>
+      ) : (
+        <span className="w-full text-tx3">Nothing left in flight: pausing.</span>
+      )}
+      {cancel.error ? <span className="w-full text-red">{errorMessage(cancel.error)}</span> : null}
     </div>
   );
 }
