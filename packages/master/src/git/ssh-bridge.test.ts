@@ -262,6 +262,11 @@ describe('projectReadProxyUpstream with SSH repos (VM-960)', () => {
     });
     expect(await up.resolve(target('shop'))).toMatchObject({ ssh: { remote: rows[0]!.remote } });
     expect(await up.resolve(target('lib'))).toMatchObject({ ssh: { remote: rows[1]!.remote } });
+    // A terminal or script session (VM-971) is no run: its grant names the project.
+    expect(await up.resolve({ ...target('workspace'), runId: 'TERM' })).toBeUndefined();
+    expect(await up.resolve({ ...target('workspace'), runId: 'TERM', projectId: 'p1' })).toMatchObject({
+      project: 'shop',
+    });
     key = null;
     expect(await up.resolve(target('workspace'))).toBeUndefined();
     expect(await projectReadProxyUpstream(repos, () => ({})).resolve(target('workspace'))).toBeUndefined();

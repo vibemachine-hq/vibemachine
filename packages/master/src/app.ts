@@ -2328,6 +2328,7 @@ export async function buildApp({
           runDispatcher ? runDispatcher.scriptGitEnv(projectId, slug, repos, tokenName) : Promise.resolve(null),
         revoke: (slug, tokenName) => runDispatcher?.revokeScriptGit(slug, tokenName) ?? Promise.resolve(),
       },
+      ...(gitReadProxy ? { readProxy: gitReadProxy } : {}),
       pending: (params) => automationsRef?.scriptPending(params) ?? false,
       onEnded: (params, jobId, outcome) => automationsRef?.scriptEnded(params, jobId, outcome),
       log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -4008,6 +4009,7 @@ export async function buildApp({
               revoke: (slug, tokenName) => runDispatcher?.revokeTerminalGit(slug, tokenName) ?? Promise.resolve(),
             },
             merge: (t) => runDispatcher?.mergeTerminal(t),
+            ...(gitReadProxy ? { readProxy: gitReadProxy } : {}),
             // Node env vars backed by vault secrets (task VM-222): only secrets scoped to the terminal's project.
             ...(secretVault
               ? {

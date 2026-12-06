@@ -20,6 +20,7 @@ import {
   type TerminalOpenRequest,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { sessionReadProxyEnv, type GitReadProxy } from '../git/read-proxy.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { ALLOW_UNMANAGED_LABEL } from '../nodes/docker-actions.js';
@@ -54,6 +55,8 @@ export interface TerminalServiceDeps {
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
   events?: Pick<EventBus, 'publish'>;
   git?: TerminalGit;
+  /** The master's git proxy (task VM-971): workspace terminals clone their repos in their container through it. */
+  readProxy?: Pick<GitReadProxy, 'issue' | 'revoke'>;
   /** Merges what a workspace terminal pushed (task 495; `terminal.merge: auto`). */
   merge?: (t: TerminalPush) => void;
   newId: () => string;
@@ -172,8 +175,10 @@ export class TerminalService {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    if (this.deps.readProxy) env = { ...env, ...sessionReadProxyEnv(this.deps.readProxy, id, session.project_id) };
     // Still the same session and still open (no end reported meanwhile).
     if (this.workspaces.get(id) === session) session.env = env;
+    else this.deps.readProxy?.revoke(id);
   }
 
   /** Whether input is accepted now (a run's terminal only while the run is taken over). */
@@ -353,6 +358,7 @@ export class TerminalService {
     if (account && !account.node_login) {
       env = { ...env, ...this.deps.accountEnv?.(account.id, project.id) };
     }
+    if (this.deps.readProxy) env = { ...env, ...sessionReadProxyEnv(this.deps.readProxy, id, project.id) };
     // The node's mounts and env of scope mode `terminal` (task VM-222). Secret-backed env goes with the session env as
     // its lowest layer (only secrets scoped to the project); plain env and mounts go on the open message.
     const nodeMounts = runNodeMounts(node, terminalScope(project));
@@ -456,6 +462,7 @@ export class TerminalService {
     const s = this.workspaces.get(id);
     if (!s) return;
     this.workspaces.delete(id);
+    this.deps.readProxy?.revoke(id);
     void this.deps.git?.revoke(s.slug, s.tokenName).catch((err: unknown) =>
       this.deps.log?.('terminal git tokens could not be revoked', {
         terminal_id: id,

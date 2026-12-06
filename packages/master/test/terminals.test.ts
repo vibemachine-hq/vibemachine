@@ -3,6 +3,7 @@
 import type { NodeTerminal } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
+import { GitReadProxy } from '../src/git/read-proxy.js';
 import { TerminalService } from '../src/terminals/service.js';
 import { memoryDb } from './db.js';
 
@@ -21,6 +22,7 @@ function setup(
     ended?: { id: string; pushed: { repo: string; branch: string; commits: number }[] }[];
     merged?: unknown[];
     nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
+    readProxy?: GitReadProxy;
   } = {},
 ) {
   const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
@@ -97,6 +99,7 @@ function setup(
     newId: () => ID,
     ...(opts.merged ? { merge: (t: unknown) => void opts.merged!.push(t) } : {}),
     ...(opts.nodeSecretEnv ? { nodeSecretEnv: opts.nodeSecretEnv } : {}),
+    ...(opts.readProxy ? { readProxy: opts.readProxy } : {}),
   });
   ref.service = service;
   return {
@@ -118,6 +121,22 @@ function setup(
 }
 
 describe('workspace terminals on the master (task 481)', () => {
+  it("a workspace terminal gets a read-only proxy token for its project's repos (VM-971), revoked when it closes", async () => {
+    const readProxy = new GitReadProxy();
+    const t = setup({ readProxy });
+    await t.service.open({ kind: 'workspace', project: 'shop', memory_mb: 512 }, 'owner');
+    expect(t.seenEnv).toMatchObject({
+      VIBEM_GIT_TOKEN: 'read',
+      VIBEM_GIT_READ_PROXY: '/git-proxy',
+      VIBEM_GIT_READ_PROXY_SSH: '1',
+    });
+    const token = (t.seenEnv as Record<string, string>).VIBEM_GIT_READ_TOKEN!;
+    // The grant names the terminal's project (a terminal is no run) and cannot push.
+    expect(readProxy.access(token)).toEqual({ runId: ID, scope: 'project', projectId: t.project.id });
+    await t.service.close(ID, 'owner');
+    expect(readProxy.access(token)).toBeUndefined();
+  });
+
   it('issues tokens, serves them to the node only while it prepares, revokes them when the terminal closes', async () => {
     const t = setup();
     const term = await t.service.open({ kind: 'workspace', project: 'shop', memory_mb: 512 }, 'owner');

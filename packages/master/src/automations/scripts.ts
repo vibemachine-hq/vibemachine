@@ -25,6 +25,7 @@ import {
   type ScriptRunResult,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { sessionReadProxyEnv, type GitReadProxy } from '../git/read-proxy.js';
 import type { JobContext, JobRunner } from '../jobs/index.js';
 import type { NodeService } from '../nodes/service.js';
 import { runStartRepo } from '../runs/dispatch.js';
@@ -66,6 +67,8 @@ export interface AutomationScriptsDeps {
   nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'> &
     Partial<Pick<NodeService, 'deployTargetsOf' | 'deployTargetsInfo'>>;
   git?: ScriptGit;
+  /** The master's git proxy (task VM-971): scripts clone their repos in their container through it. */
+  readProxy?: Pick<GitReadProxy, 'issue' | 'revoke'>;
   /** Whether the execution still waits for its script (a requeued attempt after it ended must not run again). */
   pending?: (params: ScriptJobParams) => boolean;
   /** Reports the script's end to the automation (wired to `AutomationService.scriptEnded`). */
@@ -260,11 +263,13 @@ export class AutomationScripts {
       });
     }
     if (opts.registry) Object.assign(env, this.registryEnv(ctx, project, node));
+    // A read-only proxy token (VM-971), revoked below; kept apart from `env`, whose keys decide the git token revoke.
+    const proxyEnv = this.deps.readProxy ? sessionReadProxyEnv(this.deps.readProxy, id, project.id) : {};
     this.active.set(id, {
       id,
       project_id: project.id,
       node_id: node.id,
-      env,
+      env: { ...env, ...proxyEnv },
       ...(params.environment ? { environment: { id: params.environment.id, gated: params.environment.gated } } : {}),
     });
     let res: ScriptRunResult;
@@ -290,6 +295,7 @@ export class AutomationScripts {
       );
     } finally {
       this.active.delete(id);
+      this.deps.readProxy?.revoke(id);
       if (Object.keys(env).length && this.deps.git) {
         void this.deps.git.revoke(project.slug, tokenName).catch((err: unknown) =>
           this.deps.log?.('script git token could not be revoked', {

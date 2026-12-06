@@ -36,6 +36,11 @@ export type ReadScope = 'project' | 'all';
 export interface ReadTarget {
   runId: string;
   scope: ReadScope;
+  /**
+   * The grant's own project (task VM-971: terminal and script sessions, which are no runs); absent = the project of run
+   * `runId`.
+   */
+  projectId?: string;
   /** Project slug from `/git-proxy/<slug>/<repo>.git`; absent = the run's own project. */
   project?: string;
   /** Repo name in the project, or the proxy name of its remote (last path segment without `.git`). */
@@ -64,6 +69,8 @@ export type ResolvedUpstream =
 interface Grant {
   runId: string;
   scope: ReadScope;
+  /** The project of a session that is no run (terminal, script; VM-971). */
+  projectId?: string;
   /** The one branch the token may push (task VM-806: the session branch); absent = read-only. */
   push?: { branch: string };
 }
@@ -82,12 +89,23 @@ export class GitReadProxy {
 
   /**
    * A fresh token for a run (an earlier one of the run is revoked): reads in `scope`, and pushes to `push.branch` of
-   * the run's own project when given (task VM-806).
+   * the run's own project when given (task VM-806). `projectId` names the project of a session that is no run (a
+   * workspace terminal or a script, task VM-971: read-only, its own project).
    */
-  issue(runId: string, scope: ReadScope = 'project', push?: { branch: string }): { username: string; token: string } {
+  issue(
+    runId: string,
+    scope: ReadScope = 'project',
+    push?: { branch: string },
+    projectId?: string,
+  ): { username: string; token: string } {
     this.revoke(runId);
     const token = `vgr_${randomBytes(24).toString('base64url')}`;
-    this.grants.set(hash(token), { runId, scope, ...(push ? { push: { branch: push.branch } } : {}) });
+    this.grants.set(hash(token), {
+      runId,
+      scope,
+      ...(push ? { push: { branch: push.branch } } : {}),
+      ...(projectId ? { projectId } : {}),
+    });
     return { username: READ_PROXY_USER, token };
   }
 
@@ -100,6 +118,20 @@ export class GitReadProxy {
   access(token: string): Grant | undefined {
     return this.grants.get(hash(token));
   }
+}
+
+/**
+ * The proxy env of a session that is no run (a workspace terminal or a script, task VM-971): a read-only token for its
+ * project's repos, so its repos clone in its container like a run's (VM-952). Revoke it with `proxy.revoke(id)` when the
+ * session ends.
+ */
+export function sessionReadProxyEnv(
+  proxy: Pick<GitReadProxy, 'issue'>,
+  id: string,
+  projectId: string,
+): Record<string, string> {
+  const { token } = proxy.issue(id, 'project', undefined, projectId);
+  return { VIBEM_GIT_READ_TOKEN: token, VIBEM_GIT_READ_PROXY: READ_PROXY_PREFIX, VIBEM_GIT_READ_PROXY_SSH: '1' };
 }
 
 /** One proxied fetch, for the audit log (task VM-804): no secrets. */
@@ -216,6 +248,7 @@ async function serve(
     .resolve({
       runId: grant.runId,
       scope: grant.scope,
+      ...(grant.projectId ? { projectId: grant.projectId } : {}),
       repo,
       ...(project ? { project } : {}),
       ...(isPush ? { write: true } : {}),
@@ -497,8 +530,8 @@ export function projectReadProxyUpstream(
   const basic = (c: { username: string; password: string }) =>
     `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`;
   return {
-    resolve: async ({ runId, scope, project: slug, repo: name, write }) => {
-      const own = repos.runs.get(runId)?.project_id;
+    resolve: async ({ runId, scope, projectId, project: slug, repo: name, write }) => {
+      const own = projectId ?? repos.runs.get(runId)?.project_id;
       if (!own) return undefined;
       const project = slug ? repos.projects.getBySlug(slug) : repos.projects.get(own);
       if (!project || (project.id !== own && (scope !== 'all' || write))) return undefined;
