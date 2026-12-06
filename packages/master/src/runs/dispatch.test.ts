@@ -1046,7 +1046,9 @@ describe('NodeRunDispatcher git (task 269)', () => {
     const run2 = mkRun();
     await d.start(run2);
     const env2 = d.sessionEnv({ id: run2.id, project_id: project.id, node_id: nodeId });
-    expect(env2.VIBEM_GIT_PROXY).toBe('/git-proxy');
+    // VIBEM_GIT_PROXY stays with a proxy VIBEM_GIT_TOKEN only (an older node would pair it with the provider token).
+    expect(env2.VIBEM_GIT_PROXY).toBeUndefined();
+    expect(env2.VIBEM_GIT_READ_PROXY).toBe('/git-proxy');
     expect(readProxy.access(env2.VIBEM_GIT_TOKEN!)).toBeUndefined();
     expect(readProxy.access(env2.VIBEM_GIT_READ_TOKEN!)).toEqual({ runId: run2.id, scope: 'project' });
     expect(env2.VIBEM_GIT_ORIGIN).toBeDefined();
@@ -1074,7 +1076,7 @@ describe('NodeRunDispatcher git (task 269)', () => {
       const run = mkRun({ mode } as never);
       await d.start(run);
       const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
-      expect(env, mode).toMatchObject({ VIBEM_GIT_PROXY: '/git-proxy' });
+      expect(env, mode).toMatchObject({ VIBEM_GIT_READ_PROXY: '/git-proxy', VIBEM_GIT_PROXY: '/git-proxy' });
       expect(readProxy.access(env.VIBEM_GIT_READ_TOKEN!), mode).toEqual({ runId: run.id, scope: 'project' });
       // No provider: the proxy token is also the session's git token (older nodes read it there), without an origin.
       expect(env.VIBEM_GIT_TOKEN, mode).toBe(env.VIBEM_GIT_READ_TOKEN);

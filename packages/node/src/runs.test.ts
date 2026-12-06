@@ -24,6 +24,7 @@ import {
   outcomeOf,
   stderrForReason,
   plainMasterUrl,
+  readProxyPath,
   readProxyUrl,
   RUN_MASTER_CA_PATH,
   RunExecutor,
@@ -4276,5 +4277,14 @@ describe('readProxyUrl (VM-237)', () => {
     expect(readProxyUrl('http://master:3200', { VIBEM_GIT_TOKEN: 'vgr_x' })).toBeUndefined();
     expect(readProxyUrl('http://master:3200', { ...env, VIBEM_GIT_PROXY: '//evil.test/x' })).toBeUndefined();
     expect(readProxyUrl('not a url', env)).toBeUndefined();
+  });
+
+  it('every run type (VM-804): VIBEM_GIT_READ_PROXY + VIBEM_GIT_READ_TOKEN, next to a provider VIBEM_GIT_TOKEN', () => {
+    const env = { VIBEM_GIT_READ_PROXY: '/git-proxy', VIBEM_GIT_READ_TOKEN: 'vgr_x', VIBEM_GIT_TOKEN: 'provider' };
+    expect(readProxyUrl('https://master:3200', env)).toBe('https://master:3200/git-proxy');
+    expect(readProxyPath({ VIBEM_GIT_READ_PROXY: '/git-proxy' })).toBeUndefined();
+    // A provider token alone never pairs with the new path.
+    expect(readProxyPath({ VIBEM_GIT_READ_PROXY: '/git-proxy', VIBEM_GIT_TOKEN: 'provider' })).toBeUndefined();
+    expect(readProxyPath({ ...env, VIBEM_GIT_READ_PROXY: '//evil.test/x' })).toBeUndefined();
   });
 });

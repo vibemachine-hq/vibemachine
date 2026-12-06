@@ -960,20 +960,25 @@ export class NodeRunDispatcher implements RunDispatcher {
   /**
    * Fetch access through the master's read proxy for every run type (tasks VM-237, VM-804): a proxy read token for all
    * repos of the run's project — for the global controller every project's — resolved per fetch, so repos, branches
-   * and commits that appear after the session started are readable too. `VIBEM_GIT_READ_TOKEN` and `VIBEM_GIT_PROXY`
-   * (the path prefix on the master) reach the container: the node points the repos it holds node-only credentials for
+   * and commits that appear after the session started are readable too. `VIBEM_GIT_READ_TOKEN` and
+   * `VIBEM_GIT_READ_PROXY` (the path prefix on the master) reach the container: the node points the repos it holds node-only credentials for
    * at the proxy, and `vibem repo clone/fetch` uses it for the rest. Without per-run provider tokens (Gitea regular
-   * mode, generic remotes only, no provider) the proxy token is also `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` as before
-   * (older nodes read it there); there is no `VIBEM_GIT_ORIGIN` for it, so the node never uses it for its own git.
+   * mode, generic remotes only, no provider) the proxy token is also `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` with
+   * `VIBEM_GIT_PROXY` as before (older nodes read them); there is no `VIBEM_GIT_ORIGIN` for it, so the node never uses
+   * it for its own git.
    */
   private readProxyEnv(run: Run, issued: Readonly<Record<string, string>>): Record<string, string> {
     if (!this.opts.readProxy) return {};
     const read = this.opts.readProxy.issue(run.id, this.isGlobalController(run) ? 'all' : 'project');
     this.addOwnSecret(run.id, read.token);
+    // `VIBEM_GIT_PROXY` only next to a proxy `VIBEM_GIT_TOKEN`: an older node pairs the two, and would answer the proxy
+    // with a provider token. Newer nodes read `VIBEM_GIT_READ_PROXY` + `VIBEM_GIT_READ_TOKEN`.
     return {
-      ...(issued.VIBEM_GIT_TOKEN ? {} : { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token }),
+      ...(issued.VIBEM_GIT_TOKEN
+        ? {}
+        : { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token, VIBEM_GIT_PROXY: READ_PROXY_PREFIX }),
       VIBEM_GIT_READ_TOKEN: read.token,
-      VIBEM_GIT_PROXY: READ_PROXY_PREFIX,
+      VIBEM_GIT_READ_PROXY: READ_PROXY_PREFIX,
     };
   }
 

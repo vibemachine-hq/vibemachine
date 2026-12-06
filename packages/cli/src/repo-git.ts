@@ -22,7 +22,7 @@ export interface ProxyAccess {
 
 /** Where this session reaches the read proxy, or an error message saying why it cannot. */
 export function proxyAccess(env: Readonly<Record<string, string | undefined>>): ProxyAccess | string {
-  if (!env.VIBEM_GIT_READ_TOKEN && !(env.VIBEM_GIT_PROXY && env.VIBEM_GIT_TOKEN) && !env.VIBEM_GIT_PROXY_URL) {
+  if (!env.VIBEM_GIT_READ_TOKEN && !(env.VIBEM_GIT_PROXY && env.VIBEM_GIT_TOKEN)) {
     return 'this session has no git read token (VIBEM_GIT_READ_TOKEN): vibem repo clone/fetch work inside runs, chats and controllers started by a master with the read proxy (VM-804)';
   }
   const own = env.VIBEM_GIT_PROXY_URL?.trim();
@@ -35,7 +35,8 @@ export function proxyAccess(env: Readonly<Record<string, string | undefined>>): 
   } catch {
     return `VIBEM_API is not a URL: ${api}`;
   }
-  const base = `${url.origin}${env.VIBEM_GIT_PROXY?.startsWith('/') ? env.VIBEM_GIT_PROXY : '/git-proxy'}`;
+  const path = env.VIBEM_GIT_READ_PROXY ?? env.VIBEM_GIT_PROXY;
+  const base = `${url.origin}${path && /^\/[A-Za-z0-9/_-]*$/.test(path) ? path.replace(/\/+$/, '') : '/git-proxy'}`;
   return { base, ...(url.protocol === 'https:' && env.VIBEM_CA_FILE ? { caFile: env.VIBEM_CA_FILE } : {}) };
 }
 

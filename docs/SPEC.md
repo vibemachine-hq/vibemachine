@@ -519,8 +519,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   stay impossible (dead push URL; the proxy refuses receive-pack).
   **Every run type reads through the proxy (task VM-804).** Dev, test (also concurrent test sessions), merge, research,
   design, chat and both controllers get a proxy read token at dispatch, whatever the provider (also with per-run
-  provider tokens, with generic remotes only, or with no provider): `VIBEM_GIT_READ_TOKEN` + `VIBEM_GIT_PROXY` in the
-  session env (also `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` when the provider issued none, as before). Its scope is resolved
+  provider tokens, with generic remotes only, or with no provider): `VIBEM_GIT_READ_TOKEN` + `VIBEM_GIT_READ_PROXY`
+  in the session env (when the provider issued no token, also `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` + `VIBEM_GIT_PROXY`
+  as before, for older nodes; never `VIBEM_GIT_PROXY` next to a provider token, which an older node would pair). Its scope is resolved
   per fetch, not fixed at session start: every http(s) repo of the run's project (workspace and code repos, all
   branches, also branches, commits and repos that appear after the session started) — **every project's repos for the
   global controller** (the internal project's controller) — and never another project's for any other run. The proxy
