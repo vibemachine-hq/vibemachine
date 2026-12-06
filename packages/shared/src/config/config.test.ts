@@ -106,6 +106,8 @@ describe('defaults', () => {
       pins: {},
       require: [],
       preinstall: [],
+      project: [],
+      agent_policy: null,
       custom: {},
       conformance: 'on',
       exclude: {},

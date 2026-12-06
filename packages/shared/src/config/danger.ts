@@ -14,6 +14,8 @@ export const SECURITY_CONFIG_PATHS = [
   'gates',
   'gate_hooks',
   'packages.agent_policy',
+  /** Its new name (SPEC §17.32.1, task VM-872). */
+  'tools.agent_policy',
   'network',
   'run_as',
   /** `host` runs have weaker isolation than containers (task 467). */

@@ -1306,6 +1306,24 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
       effect: 'immediate',
     },
+    'tools.project': {
+      label: 'Project tools',
+      description:
+        'Tools this project’s runs have besides the global list: catalog names or nix:<attribute> for any nixpkgs ' +
+        'package; Nix packages go into the project’s profile on every node.',
+      control: chips(),
+      example: 'ffmpeg',
+    },
+    'tools.agent_policy': {
+      label: 'Agents adding tools',
+      description:
+        'Which tools agents may add during runs without asking: catalog = only catalog tools; ask = every addition ' +
+        'needs your approval; allow = any package. Empty = the older “Agents adding packages” setting.',
+      control: sel(PACKAGE_AGENT_POLICIES),
+      risk: 'dangerous',
+      effect: 'immediate',
+      related: ['packages.agent_policy', 'packages.catalog'],
+    },
     'tools.conformance': {
       label: 'Format check after updates',
       description:

@@ -54,7 +54,7 @@ it may be killed at any moment.
   parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
 - Docker in the run (\`DOCKER_HOST\` set): ports you publish bind to the host, out of your reach — create a network
   (\`docker network create\`), start test services on it and reach them by container name. Integration suites that
-  need Docker run here, not "on the host only". No \`docker\` CLI yet? \`vibem pkg install docker-client\`.
+  need Docker run here, not "on the host only". No \`docker\` CLI yet? \`vibem tool add docker-client\`.
 - Package caches (npm, pnpm, yarn, pip, uv, cargo, Go, Gradle, …) persist per project in \`/vibem/cache\`, and pnpm
   and yarn are on PATH: installing dependencies again is cheap, no \`corepack enable\` needed.
 - Before you finish, stop everything you started (servers, watchers, containers, background jobs).`;
@@ -69,7 +69,7 @@ screenshots with \`vibem artifact add\`; every problem becomes a bug task with t
 
 /** What a forbidden action means in the prompt. */
 const FORBID_TEXT: Record<Forbiddable, string> = {
-  system_packages: 'install system packages (apt, apk, a Nix profile); ask for packages with `vibem pkg install`',
+  system_packages: 'install system packages (apt, apk, a Nix profile); ask for packages with `vibem tool add`',
   sudo: 'use sudo or run anything as root',
   add_dependencies: 'add new dependencies (package manifests, lock files); file a task instead',
   ci_config: 'change CI or build configuration',

@@ -91,14 +91,23 @@ async function vibem(argv: string[]) {
 
 describe('vibem pkg', () => {
   it('install, ls, rm, pin/unpin, sync and gc', async () => {
+    // `pkg install|rm` are deprecated aliases of `tool add|rm` (task VM-874): they edit the global tool list.
     const installed = await vibem(['pkg', 'install', 'ripgrep', 'jq']);
-    expect(installed).toMatchObject({ code: 0, out: ['shared: ripgrep jq', expect.stringContaining('package_sync')] });
+    expect(installed.code).toBe(0);
+    expect(installed.out[0]).toBe('global tool list (every node):');
+    expect(installed.out).toContainEqual(expect.stringMatching(/^ {2}ripgrep {2}nix {2}/));
+    expect(installed.out).toContainEqual(expect.stringMatching(/^ {2}jq {2}nix {2}/));
+    expect(installed.out.at(-1)).toContain('package_sync');
+    expect(installed.err.join('\n')).toMatch(/`vibem pkg install` is deprecated; use `vibem tool add`/);
     const ls = await vibem(['pkg', 'ls']);
     expect(ls.code).toBe(0);
     expect(ls.out[0]).toBe('shared list: ripgrep jq');
     expect(ls.out[1]).toBe(`nixpkgs ${REV.slice(0, 12)} (nixos-26.05), agent policy catalog`);
     expect(ls.out).toContainEqual(expect.stringMatching(/^pi {2}pending {2}ripgrep 15\.1\.0 {2}jq$/));
-    expect((await vibem(['pkg', 'rm', 'jq'])).out).toEqual(['shared: ripgrep']);
+    expect((await vibem(['pkg', 'rm', 'jq'])).out).toEqual([
+      'global tool list (every node):',
+      expect.stringMatching(/^ {2}ripgrep {2}nix {2}/),
+    ]);
     expect((await vibem(['pkg', 'pin', 'ripgrep', 'a'.repeat(40)])).out).toEqual([
       `pinned: ripgrep @ ${'a'.repeat(12)}`,
     ]);
@@ -218,18 +227,19 @@ describe('vibem pkg', () => {
     expect(list.code).toBe(0);
     expect(list.out).toContain('search:');
     expect(list.out).toContainEqual(
-      expect.stringMatching(/^ {2}ripgrep ★ {2}on demand {2}nix:ripgrep {2}~6 MB {2}Very fast/),
+      // The first test's `pkg install ripgrep` put it on the global tool list (tools.preinstall, task VM-874).
+      expect.stringMatching(/^ {2}ripgrep ★ {2}preinstall {2}nix:ripgrep {2}~6 MB {2}Very fast/),
     );
-    expect(list.out.at(-1)).toBe('preinstall: (none)');
+    expect(list.out.at(-1)).toBe('preinstall: ripgrep');
     const found = await vibem(['tool', 'catalog', '--search', 'dockerfile']);
-    expect(found.out).toEqual(['quality:', expect.stringMatching(/^ {2}hadolint /), 'preinstall: (none)']);
+    expect(found.out).toEqual(['quality:', expect.stringMatching(/^ {2}hadolint /), 'preinstall: ripgrep']);
     expect(
       (await vibem(['tool', 'catalog', 'add', 'cowsay', '--nix', 'cowsay', '--description', 'Talking cow'])).out[0],
     ).toMatch(/^added cowsay \(nixpkgs cowsay\)/);
     expect((await vibem(['tool', 'catalog', '--search', 'cow'])).out).toEqual([
       'custom:',
       expect.stringMatching(/^ {2}cowsay {2}on demand {2}nix:cowsay {2}- {2}Talking cow \(custom\)$/),
-      'preinstall: (none)',
+      'preinstall: ripgrep',
     ]);
     expect((await vibem(['tool', 'catalog', 'add', 'x'])).code).toBe(2);
     // With the index built, unknown attributes are refused like pkg install (task 307).
@@ -237,5 +247,50 @@ describe('vibem pkg', () => {
     expect(bad.code).toBe(1);
     expect(bad.err.join('\n')).toMatch(/nixpkgs has no package nosuchpkgxyz/);
     expect((await vibem(['tool', 'catalog', 'rm', 'cowsay'])).out).toEqual(['removed cowsay']);
+  });
+  it('tool add|rm|ls|search|migrate: one tool list (task VM-874)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'tl', name: 'Tool list' });
+    // A catalog name stays, a known attribute outside the catalog becomes a custom entry (owner).
+    const added = await vibem(['tool', 'add', 'jq', 'sl']);
+    expect(added.code).toBe(0);
+    expect(added.out).toContainEqual(expect.stringMatching(/^ {2}sl {2}nix {2}the sl tool$/));
+    expect(added.out).toContain('new custom catalog entries: sl');
+    expect(added.err).toEqual([]);
+    // The owner's add of a non-catalog package to a project list also creates a custom entry; ls -p shows it.
+    expect((await vibem(['tool', 'add', 'figlet', '-p', 'tl'])).out).toContain('new custom catalog entries: figlet');
+    expect((await vibem(['tool', 'ls', '-p', 'tl'])).out).toEqual([
+      'project tool list:',
+      expect.stringMatching(/^ {2}figlet {2}nix {2}the figlet tool$/),
+    ]);
+    expect(m.db.repos.projects.get(project.id)?.config_overrides).toEqual({ tools: { project: ['figlet'] } });
+    // npm tools are refused for project lists for now (tools.require covers them).
+    const npm = await vibem(['tool', 'add', 'playwright', '-p', 'tl']);
+    expect(npm.code).toBe(1);
+    expect(npm.err.join('\n')).toMatch(/tools\.require/);
+    // tool ls without --node = the global list; with --node = the node's installed tools (unchanged).
+    const ls = await vibem(['tool', 'ls']);
+    expect(ls.out[0]).toBe('global tool list (every node):');
+    expect(ls.out).toContainEqual(expect.stringMatching(/^ {2}sl {2}nix/));
+    expect((await vibem(['tool', 'rm', 'sl', 'jq'])).out).not.toContainEqual(expect.stringMatching(/^ {2}(sl|jq) /));
+    // search: catalog entries and nixpkgs packages in one answer.
+    const found = await vibem(['tool', 'search', 'cow']);
+    expect(found.code).toBe(0);
+    expect(found.out).toEqual([
+      'catalog:',
+      '  (no match)',
+      'nixpkgs:',
+      expect.stringMatching(/^ {2}cowsay {2}3\.8\.4 {2}the cowsay tool$/),
+      'add one with vibem tool add <name|attr> [-p <project>]',
+    ]);
+    // migrate: a dry run by default, --apply changes; the shared legacy list moves into the global tool list.
+    m.db.repos.config.put({ ...(m.db.repos.config.get()?.data ?? {}), packages: { shared: ['cowsay'] } } as never);
+    const dry = await vibem(['tool', 'migrate']);
+    expect(dry.out).toContainEqual('  packages.shared: cowsay → (unset)');
+    expect(dry.out.slice(-2)).toEqual(['every node keeps every package', 'dry run: --apply to change']);
+    const applied = await vibem(['tool', 'migrate', '--apply']);
+    expect(applied.out.at(-1)).toBe('applied (vibem config history shows it; undo per layer)');
+    expect((await vibem(['tool', 'migrate'])).out).toEqual([
+      'nothing to migrate: no packages.shared / packages.project left',
+    ]);
   });
 });

@@ -4,6 +4,8 @@ import type { Principal } from '../auth/routes.js';
 import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
 import { addCustomEntry, removeCustomEntry } from '../tools/preinstall.js';
+import { ToolListService, type ToolListEditor } from '../tools/list.js';
+import { ToolMigrationService } from '../tools/migrate.js';
 import { HttpError } from '../errors.js';
 import type { PackageRequester, PackageService } from '../packages/service.js';
 import { actorOf } from './actor.js';
@@ -18,13 +20,53 @@ function requester(principal: Principal | null): PackageRequester {
   throw new HttpError(403, 'forbidden', 'not allowed to request packages');
 }
 
+/**
+ * The list a package edit targets (task VM-895): a project controller always edits its own project's list — without
+ * `project` it used to fall through to the cluster-wide shared list, which only the owner and the global controller
+ * may change. Naming another project is refused by the route guard.
+ */
+function listProject(principal: Principal | null, project: string | undefined): string | undefined {
+  const grant = principal?.grant;
+  if (grant?.kind === 'controller' && grant.project !== null) return project ?? grant.project;
+  return project;
+}
+
+function editor(principal: Principal | null): ToolListEditor {
+  const actor = actorOf(principal);
+  const grant = principal?.grant;
+  if (grant?.kind === 'controller') return { kind: 'controller', project: grant.project, actor };
+  if (grant?.kind === 'owner') return { kind: 'owner', actor };
+  throw new HttpError(403, 'forbidden', 'not allowed to edit tool lists');
+}
+
 /** `/packages` (SPEC §17.32, task 298): package lists (config edits), per-node state, sync and GC jobs. */
 export function registerPackageRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'projects'> & Partial<Pick<Repositories, 'nodes'>> },
   packages: PackageService,
-  config: Pick<ConfigService, 'patchGlobal'>,
+  config: Pick<ConfigService, 'patchGlobal' | 'patchProject'>,
 ): void {
+  // The tool lists (SPEC §17.32.1, task VM-872): the only lists owners and agents edit.
+  const toolLists = new ToolListService({
+    repos: deps.repos,
+    config,
+    assertKnown: (attrs, path) => packages.assertKnown(attrs, path),
+    describe: (attrs) => packages.describe(attrs),
+    onRemoved: (attrs, actor) => packages.dropStalePins(attrs, actor),
+  });
+  registerRoute(api, routes.getToolList, deps, ({ query }) => toolLists.get(query.project));
+  registerRoute(api, routes.editToolList, deps, ({ body, principal }) => toolLists.edit(editor(principal), body));
+  const migration = new ToolMigrationService({
+    repos: deps.repos,
+    config,
+    describe: (attrs) => packages.describe(attrs),
+  });
+  registerRoute(api, routes.migrateTools, deps, ({ body, principal }) =>
+    migration.migrate(body.dry_run, actorOf(principal)),
+  );
+  registerRoute(api, routes.requestTools, deps, ({ body, principal }) =>
+    packages.request(requester(principal), body.attrs, body.project, body.reason),
+  );
   // Custom tool catalog entries (task 296) live in config like the package lists.
   registerRoute(api, routes.addCatalogEntry, deps, async ({ body, principal }) => {
     await packages.assertKnown([body.attr]);
@@ -48,10 +90,10 @@ export function registerPackageRoutes(
     packages.setRevision(body.revision, actorOf(principal)),
   );
   registerRoute(api, routes.addPackages, deps, ({ body, principal }) =>
-    packages.add(body.attrs, body.project, actorOf(principal)),
+    packages.add(body.attrs, listProject(principal, body.project), actorOf(principal)),
   );
   registerRoute(api, routes.removePackages, deps, ({ body, principal }) =>
-    packages.remove(body.attrs, body.project, actorOf(principal)),
+    packages.remove(body.attrs, listProject(principal, body.project), actorOf(principal)),
   );
   registerRoute(api, routes.pinPackage, deps, ({ body, principal }) =>
     packages.pin(body.attr, body.revision, actorOf(principal)),

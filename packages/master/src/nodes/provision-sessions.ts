@@ -709,7 +709,7 @@ export class ProvisionSessionService {
             ? `step ${s.id} needs the owner's approval (${s.danger.join(', ')})`
             : s.status === 'done'
               ? `step ${s.id} is done; if it does not work after all, report it failed with a note ` +
-                `(\`vibem provision step ${r.id} ${s.id} failed -m "<why>"\`) — the owner retries or reopens it`
+                `(\`vibem provision step ${r.id} ${s.id} failed --note "<why>"\`) — the owner retries or reopens it`
               : `step ${s.id} is ${s.status}`,
           { reason: s.status },
         );

@@ -1238,12 +1238,12 @@ full_access: false                                  # owner-only full machine ac
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
-packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
+packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }; planned (§17.32.1): shared/project derived from tools.*, agent_policy → tools.agent_policy
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: null, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
 vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller: [tasks, milestones, inbox, memory, search, config, runs, prompts, lanes, list_pause_points, create_pause_point, delete_pause_point, list_task_attachments, delete_artifact], chat: [tasks, milestones, inbox, memory, search, config, runs, prompts], global_controller: [chat's + projects, nodes, doctor, automations, accounts, list_task_attachments, delete_artifact] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350, decision 61)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
-gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
+gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy / tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
 controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
@@ -3451,7 +3451,8 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   missing one (latest, made current) before the session starts, failing like a provider install. A project's own
   Playwright tests should pin `tools.pins.playwright` to their Playwright version, so the browser revision matches.
   MCP servers are node tools too (`tools/mcp-<name>/<version>/`, §13 Install, task 257).
-- **Preinstall list** (decision 45, task 266): global config `tools.preinstall` is chosen at owner setup
+- **Preinstall list** (decision 45, task 266; planned: the single global tool list of §17.32.1, with `tools.project`
+  per project): global config `tools.preinstall` is chosen at owner setup
   (`POST /auth/setup {tools}`: `recommended` = the catalog's pre-selected Claude Code, Codex and Playwright + Chromium;
   `none`; or catalog names; default `VIBEM_SETUP_TOOLS` for non-interactive compose/install starts, else
   `recommended`) and edited later like any global config (Settings → Tools in the UI, M4). Nodes are never asked: when
@@ -3595,6 +3596,8 @@ All tests of VibeMachine itself run **without provider subscriptions or API keys
   rule 5).
 
 ### 17.32 Packages via Nix in the node data dir (owner 2026-11-26)
+Planned (§17.32.1, task VM-865): Tools and Packages merge into one tool list per scope; Nix stays the install
+machinery and `packages.shared`/`packages.project` are derived instead of edited.
 System-level packages (what one would `apt install`) are installed **without root into the node data dir via Nix**.
 - **Store**: single-user Nix owned by the node service; the store lives in `<node-data>/nix` and is mounted at `/nix`
   (compose: volume mount into the node and into sessions; native install: a bind mount set up once by `install.sh`,
@@ -3657,6 +3660,81 @@ System-level packages (what one would `apt install`) are installed **without roo
   channel's current commit via `channels.nixos.org/<channel>/git-revision`, an older commit's release via the
   release bucket listing) listing version changes of every listed, unpinned package; applying sets
   `packages.nixpkgs`.
+
+#### 17.32.1 One tool list: Tools and Packages merged (owner 2026-12-06, decision 71; planned, task VM-865)
+Today a utility can be added twice: as a `nix` catalog entry in `tools.preinstall` (§17.30) and as an attribute in
+`packages.shared` / `packages.project` (above). The owner sees both under two pages. The target has **one list per
+scope and one way to add a tool**. Nix stays as the install machinery underneath.
+- **The lists.** Owners, controllers and agents edit only these:
+  - `tools.preinstall` (global layer): what every node has. `tool` entries install as today (`tool_preinstall`);
+    `mcp` entries through `mcp.install`; `nix` entries go into every node's shared profile. `tools.exclude.<node>`
+    still drops entries per node.
+  - `tools.project` (effective per project, any layer from global down, like `packages.project` today): what the
+    project's runs have besides the global list. `nix` entries go into the project's profile on every node; `tool` and
+    `mcp` entries will be installed on a node before the project's run starts there (today's `tools.require`, which
+    then becomes an alias of `tools.project`; until runs read the list, `tools.project` takes `nix` entries only). A project-layer value replaces a global-layer one (config arrays are leaves, §5);
+    the global-layer value is a default for projects that set none, not a second node-wide list.
+  - Entries are catalog names (seed or `tools.custom`) or `nix:<attr>` for a nixpkgs attribute outside the catalog.
+    `tools.preinstall` takes up to 500 entries (today 50, the size of `packages.shared`).
+- **Adding a package that is not in the catalog.** The owner adding attribute `a` that no catalog entry has (UI, `vibem
+  tool add a`) creates a `tools.custom` entry `{attr: a, category, description from the nixpkgs index}` under a name
+  derived from the attribute (lower case, `.` → `-`, `-2`, `-3`, … on a collision) and lists that name; so does the
+  global controller, which may already add custom entries. A project controller, or an approved agent request, lists
+  `nix:a` in the project list instead and leaves the catalog alone: the catalog is global and owner-curated.
+- **Derived Nix profiles.** The node's shared profile = the `nix` entries (catalog `attr` or `nix:` value) of
+  `tools.preinstall` minus `tools.exclude.<node>`; a project's profile = the `nix` entries of its effective
+  `tools.project`. `package_sync` runs on every change of these keys (and of `tools.custom`). `packages.shared` and
+  `packages.project` are no longer edited. Until the migration below is applied they are still read and unioned into
+  the derived profiles, so an upgrade never removes a package.
+- **Agent requests.** `vibem tool add <name|attr…>` inside a run (and `vibem pkg install`, its alias) calls
+  `POST /tools/requests` (alias `POST /packages/requests`) and waits as today. The policy key is
+  `tools.agent_policy` (null = `packages.agent_policy`, owner-only like before): `catalog` adds the packages on the
+  agent allowlist `packages.catalog` at once and asks for the rest; `ask`; `allow`. The allowlist stays a list of its
+  own and is not the tool catalog: the seed catalog has tools (scanners, SDKs) that agents should not add unasked, so
+  the auto-allowed set does not change. An added or approved request lists the packages in the project's
+  `tools.project` (as catalog names where a `nix` entry has the attribute, else `nix:<attr>`).
+- **What stays Nix machinery** (shown under Tools → Advanced (Nix), keys unchanged): `packages.nixpkgs`,
+  `packages.channel`, `packages.pins` (per-attribute commit), the agent allowlist `packages.catalog`, update nixpkgs
+  with the version diff, `package_sync`,
+  `package_gc`, store usage. A tool's pin in the UI writes `tools.pins` for `tool` entries and `packages.pins` for
+  `nix` entries.
+- **Rights do not change.** Who may patch `packages.shared`/`packages.project` today may edit `tools.preinstall` /
+  `tools.project`. Custom catalog entries stay owner-only (`POST /tools/catalog/custom`). `tools.agent_policy` joins
+  the owner-only security keys (§5, task 306) in place of `packages.agent_policy`.
+- **API and CLI.** `POST /tools/list {add[], remove[], project?}` resolves names and attributes (custom entry or
+  `nix:` as above) and patches the right layer in one audited change; `GET /tools/list[?project=]` returns the
+  entries with source, catalog data and per-node state (tool version or Nix package version, `ok | pending | missing
+  | failed`). CLI: `vibem tool add|rm <name|attr…> [-p <project>]`, `vibem tool ls [-p]`, `vibem tool search <text>`
+  (catalog plus nixpkgs index). `vibem pkg install|rm|ls` print a deprecation warning and call the tool commands
+  (deprecation window per VM-862); `vibem pkg search|pin|sync|gc|update-nixpkgs` stay for the machinery. The MCP
+  tools follow the API (VM-801 decision: generated, CLI first).
+- **UI.** One Tools section (global settings, project settings, the node page's tools tab): the catalog by category on
+  top, search and add any nixpkgs package below, per tool its source, version per node, preinstall or on demand
+  (project), update policy and pin; Tools → Advanced (Nix) holds the machinery. The Packages pages redirect to it.
+  Layout per the design task VM-877.
+- **Migration** (`POST /tools/migrate {dry_run}`, `vibem tool migrate [--apply]`; owner only; not automatic). Per
+  layer: `packages.shared` attributes not covered by a `nix` entry of `tools.preinstall` join it as the catalog name
+  that has the attribute, else as a new custom entry (owner-set list); `packages.project` attributes join that
+  layer's `tools.project` as a catalog name or `nix:<attr>` (no new catalog entries from project lists);
+  `tools.require` moves into `tools.project` once runs install a project list's `tool`/`mcp` entries before they start
+  (until then `tools.project` carries `nix` entries only and `tools.require` stays as it is).
+  The dry run returns the config diff per layer and the derived profiles per node and project before and after. Apply
+  refuses unless every profile is the same set or a superset, writes one config change per layer (history, undo) and
+  then drops the legacy keys from those layers. Reading the legacy keys keeps working for the deprecation window.
+- **Prompts and docs.** Run and controller prompts, skills and docs name one command for "I need tool X": `vibem
+  tool add`.
+- Split: contract VM-871 → config model VM-872 → migration VM-873, CLI VM-874, UI VM-875 (design VM-877) → prompts
+  and docs VM-876.
+- Implemented so far (task VM-872): config `tools.project`, `tools.agent_policy` (nullable; resolved per layer before
+  `packages.agent_policy`, so a project's stricter legacy value is not overridden by a global new one), `nix:<attr>`
+  entries and 500 entries in `tools.preinstall`; derived shared/project profiles (unioned with the legacy lists) and
+  `package_sync` on `tools.project` changes; the `tool_preinstall` job reports `nix:` entries as `packages`;
+  `GET`/`POST /tools/list` (`packages/master/src/tools/list.ts`) and `POST /tools/requests`; agent requests and their
+  approvals list packages in `tools.project`. The migration is `POST /tools/migrate` (task VM-873,
+  `packages/master/src/tools/migrate.ts`; a catalog name a node excludes moves as `nix:<attr>`, since the legacy list
+  ignored exclusions). CLI (task VM-874): `vibem tool add|rm|ls|search|migrate` (`tool ls` without `--node` = the
+  list; with `--node` the node's installed tools as before); `vibem pkg install|rm` warn on stderr and call the tool
+  list (inside a run: `POST /tools/requests`). The UI and prompts follow in VM-875/876.
 
 ### 17.33 Any git, no mandatory Gitea (owner 2026-11-26)
 Planned (§17.44): git providers become integrations of kind `git`; projects pick one through the `repo_host` role.

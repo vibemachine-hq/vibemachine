@@ -1,8 +1,40 @@
 // Tool commands (task 211, SPEC §17.30): provider CLIs in a node's data dir — list, update (install + smoke test +
 // switch), rollback. Sessions keep the version they started with.
-import type { NodeToolChange } from '@vibem/shared';
+import type { NodeToolChange, ToolMigration } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { line } from '../output.js';
+import { requestPackages, searchNixpkgs, toolListLines } from './packages.js';
+
+const projectOption = {
+  project: {
+    type: 'string',
+    short: 'p',
+    value: '<slug>',
+    description: "a project's tool list (default: the global list every node has)",
+  },
+} as const;
+
+function migrationLines(r: ToolMigration): string[] {
+  if (r.layers.length === 0) return ['nothing to migrate: no packages.shared / packages.project left'];
+  const out: string[] = [];
+  for (const l of r.layers) {
+    out.push(`${l.layer === 'global' ? 'global layer' : `project ${l.project}`}:`);
+    for (const key of [...new Set([...Object.keys(l.before), ...Object.keys(l.after)])]) {
+      const show = (v: unknown) =>
+        v === undefined ? '(unset)' : Array.isArray(v) ? v.join(' ') || '[]' : JSON.stringify(v);
+      out.push(`  ${key}: ${show(l.before[key])} → ${show(l.after[key])}`);
+    }
+  }
+  if (r.custom_added.length) out.push(`new custom catalog entries: ${r.custom_added.join(', ')}`);
+  const lost = r.profiles.filter((p) => p.lost.length);
+  out.push(
+    lost.length
+      ? `WOULD LOSE: ${lost.map((p) => `${p.lost.join(', ')} (${p.project_id ?? 'shared'}${p.node_name ? ` on ${p.node_name}` : ''})`).join('; ')}`
+      : 'every node keeps every package',
+  );
+  out.push(r.applied ? 'applied (vibem config history shows it; undo per layer)' : 'dry run: --apply to change');
+  return out;
+}
 
 const changeLine = (c: NodeToolChange) =>
   c.action === 'unchanged'
@@ -105,11 +137,103 @@ export const toolCommands: Command[] = [
     },
   },
   {
-    path: ['tool', 'ls'],
-    summary: 'tools in a node data dir (claude, codex): current version and installed ones',
-    options: { node: { type: 'string', value: '<node>', description: 'node name or ULID' } },
+    path: ['tool', 'add'],
+    summary:
+      'add tools to the global list (every node) or -p a project list: catalog names, nixpkgs attributes or ' +
+      'nix:<attr> (outside the catalog: a custom entry for the owner, nix:<attr> otherwise); inside a run: ' +
+      'request them for the project (tools.agent_policy may ask the owner) and wait until they are on PATH',
+    args: [{ name: 'tools', required: true, rest: true }],
+    options: {
+      ...projectOption,
+      request: { type: 'boolean', description: 'request as an agent (default inside runs: VIBEM_RUN_ID is set)' },
+      reason: { type: 'string', value: '<text>', description: 'why (shown to the owner when approval is needed)' },
+      'no-wait': { type: 'boolean', description: 'do not wait for approval and installation' },
+      timeout: { type: 'string', value: '<s>', description: 'give up waiting after s seconds (default 1800)' },
+    },
     async run(ctx) {
-      const res = await ctx.call('getNodeTools', { params: { id: nodeOf(ctx.str('node')) } });
+      const tools = ctx.args.tools as string[];
+      const project = ctx.str('project');
+      if (ctx.flag('request') || ctx.io.env.VIBEM_RUN_ID) {
+        return requestPackages(
+          ctx,
+          project,
+          tools.map((t) => t.replace(/^nix:/, '')),
+        );
+      }
+      const res = await ctx.call('editToolList', { body: { add: tools, ...(project ? { project } : {}) } });
+      ctx.print(res, () => [...toolListLines(res), 'nodes install them (vibem pkg ls / vibem tool ls --node: state)']);
+    },
+  },
+  {
+    path: ['tool', 'rm'],
+    summary: 'remove tools from the global list or -p a project list (by name, nixpkgs attribute or nix:<attr>)',
+    args: [{ name: 'tools', required: true, rest: true }],
+    options: projectOption,
+    async run(ctx) {
+      const project = ctx.str('project');
+      const res = await ctx.call('editToolList', {
+        body: { remove: ctx.args.tools as string[], ...(project ? { project } : {}) },
+      });
+      ctx.print(res, () => toolListLines(res));
+    },
+  },
+  {
+    path: ['tool', 'search'],
+    summary: 'find a tool: catalog entries and nixpkgs packages (the cluster revision) matching the text',
+    args: [{ name: 'query', required: true, rest: true }],
+    options: { limit: { type: 'string', short: 'n', value: '<n>', description: 'nixpkgs results (default 20)' } },
+    async run(ctx) {
+      const q = (ctx.args.query as string[]).join(' ');
+      const lower = q.toLowerCase();
+      const catalog = (await ctx.call('getToolCatalog', {})).tools.filter(
+        (t) =>
+          t.name.includes(lower) ||
+          t.package.toLowerCase().includes(lower) ||
+          t.description.toLowerCase().includes(lower),
+      );
+      const nix = await searchNixpkgs(ctx, q, ctx.int('limit', { min: 1, max: 200 }) ?? 20);
+      ctx.print({ catalog, nixpkgs: nix?.items ?? [] }, () => [
+        'catalog:',
+        ...(catalog.length
+          ? catalog.map((t) => `  ${line(t.name, `${t.source}:${t.package}`, t.description)}`)
+          : ['  (no match)']),
+        'nixpkgs:',
+        ...(nix?.items.length
+          ? nix.items.map((p) => `  ${line(p.attr, p.version || '-', p.description)}`)
+          : ['  (no match)']),
+        'add one with vibem tool add <name|attr> [-p <project>]',
+      ]);
+      return nix ? 0 : 1;
+    },
+  },
+  {
+    path: ['tool', 'migrate'],
+    summary:
+      'move the old package lists (packages.shared, packages.project) into the tool lists: a dry run shows the ' +
+      'diff per layer and whether any node would lose a package; --apply changes it (owner)',
+    options: {
+      apply: { type: 'boolean', description: 'apply the migration (refused when a node would lose a package)' },
+    },
+    async run(ctx) {
+      const res = await ctx.call('migrateTools', { body: { dry_run: !ctx.flag('apply') } });
+      ctx.print(res, () => migrationLines(res));
+    },
+  },
+  {
+    path: ['tool', 'ls'],
+    summary:
+      'the global tool list (or -p a project list) with --node absent; with --node: tools in that node data dir ' +
+      '(claude, codex): current version and installed ones',
+    options: { node: { type: 'string', value: '<node>', description: 'node name or ULID' }, ...projectOption },
+    async run(ctx) {
+      const node = ctx.str('node');
+      if (!node) {
+        const project = ctx.str('project');
+        const list = await ctx.call('getToolList', { query: project ? { project } : {} });
+        ctx.print(list, () => toolListLines(list));
+        return;
+      }
+      const res = await ctx.call('getNodeTools', { params: { id: nodeOf(node) } });
       // A header names the columns; no other versions is said in words, not an unlabeled '-' (task 275).
       ctx.print(res, () => [
         line('TOOL', 'CURRENT', 'OTHER VERSIONS'),

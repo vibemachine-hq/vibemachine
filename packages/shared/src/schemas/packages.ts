@@ -197,3 +197,100 @@ export const PackageRequestState = named(
   "Requested packages on the requesting run's node (else every connected node)",
 );
 export type PackageRequestState = z.infer<typeof PackageRequestState>;
+
+// Tool lists (SPEC §17.32.1, task VM-872): the only lists owners and agents edit; Nix profiles are derived from them.
+
+/** A catalog name, a nixpkgs attribute or `nix:<attr>` (what a caller types into a tool list). */
+const ToolListItem = z
+  .string()
+  .min(1)
+  .max(132)
+  .regex(/^(?:nix:)?[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/, 'expected a catalog tool, a nixpkgs attribute or nix:<attr>');
+
+export const ToolListQuery = z.object({ project: z.string().min(1).max(200).optional() });
+
+export const ToolListEntry = named(
+  'ToolListEntry',
+  z.object({
+    /** As stored: a catalog name or `nix:<attr>`. */
+    entry: z.string(),
+    source: z.enum(['tool', 'nix', 'mcp', 'image', 'unknown']),
+    /** The nixpkgs attribute of a `nix` entry, else null. */
+    attr: z.string().nullable(),
+    /** In the catalog (seed or custom); false for `nix:<attr>` and unknown names. */
+    catalog: z.boolean(),
+    custom: z.boolean(),
+    category: z.string().nullable(),
+    description: z.string().nullable(),
+  }),
+  'One entry of a tool list',
+);
+export type ToolListEntry = z.infer<typeof ToolListEntry>;
+
+export const ToolList = named(
+  'ToolList',
+  z.object({
+    /** global = `tools.preinstall` (every node); project = the project's effective `tools.project`. */
+    scope: z.enum(['global', 'project']),
+    project_id: Ulid.nullable(),
+    entries: z.array(ToolListEntry),
+    /** Custom catalog entries this change created (owner and global controller adds of non-catalog packages). */
+    custom_added: z.array(z.string()),
+  }),
+  'A tool list (SPEC §17.32.1); per-node state: GET /packages (Nix) and GET /nodes/:id/tools',
+);
+export type ToolList = z.infer<typeof ToolList>;
+
+export const ToolListChange = named(
+  'ToolListChange',
+  z.object({
+    add: z.array(ToolListItem).max(100).optional(),
+    remove: z.array(ToolListItem).max(100).optional(),
+    /** Project id or slug; absent = the global list (project controllers: their own project). */
+    project: z.string().min(1).max(200).optional(),
+  }),
+  'Entries to add to or remove from a tool list',
+);
+export type ToolListChange = z.infer<typeof ToolListChange>;
+
+/** `POST /tools/migrate` (SPEC §17.32.1, task VM-873). */
+export const ToolMigrationRequest = named(
+  'ToolMigrationRequest',
+  z.object({ dry_run: z.boolean().default(true) }),
+  'Move packages.shared/project into the tool lists; dry_run (default) only reports',
+);
+export type ToolMigrationRequest = z.infer<typeof ToolMigrationRequest>;
+
+export const ToolMigration = named(
+  'ToolMigration',
+  z.object({
+    dry_run: z.boolean(),
+    applied: z.boolean(),
+    /** Per changed layer: the touched keys before and after (`tools.preinstall`, `packages.shared`, …). */
+    layers: z.array(
+      z.object({
+        layer: z.enum(['global', 'project']),
+        project_id: Ulid.nullable(),
+        project: z.string().nullable(),
+        before: z.record(z.string(), z.unknown()),
+        after: z.record(z.string(), z.unknown()),
+      }),
+    ),
+    /** Derived Nix profiles per node (node_id null = the cluster view): apply refuses when any `lost` is not empty. */
+    profiles: z.array(
+      z.object({
+        node_id: Ulid.nullable(),
+        node_name: z.string().nullable(),
+        scope: z.enum(['shared', 'project']),
+        project_id: Ulid.nullable(),
+        before: z.array(z.string()),
+        after: z.array(z.string()),
+        lost: z.array(z.string()),
+      }),
+    ),
+    /** Custom catalog entries created for packages.shared attributes outside the catalog. */
+    custom_added: z.array(z.string()),
+  }),
+  'The package-list migration: config diff per layer and derived profiles before/after',
+);
+export type ToolMigration = z.infer<typeof ToolMigration>;

@@ -8,9 +8,11 @@
  * Failures open one `node` inbox item per node and package.
  */
 import {
+  DEFAULT_CONFIG,
   isTestNode,
   NIX_ATTR,
   NIXPKGS_REVISION,
+  PACKAGE_AGENT_POLICIES,
   resolveConfig,
   type Config,
   type ConfigOverrides,
@@ -30,7 +32,7 @@ import { HealthItems } from '../inbox/health.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { PACKAGES_PROTOCOL } from '../nodes/service.js';
-import { preinstallNixAttrs } from '../tools/preinstall.js';
+import { catalogEntries, entryNixAttrs, preinstallNixAttrs } from '../tools/preinstall.js';
 import { diffRevisions, type NixpkgsEntry, type NixpkgsIndex } from './nixpkgs.js';
 
 export const PACKAGE_SYNC_JOB = 'package_sync';
@@ -63,6 +65,65 @@ export function projectPackages(repos: Pick<Repositories, 'config'>, project: Pr
   }
 }
 
+/** Effective `tools` of a project (its tool list, policy); an invalid project config has none. */
+export function projectTools(repos: Pick<Repositories, 'config'>, project: Project): Config['tools'] | null {
+  const global = globalLayer(repos);
+  try {
+    return resolveConfig({ ...(global ? { global } : {}), project: project.config_overrides as ConfigOverrides }).config
+      .tools;
+  } catch {
+    return null;
+  }
+}
+
+/** The catalog's custom entries (global layer: the catalog is cluster-wide). */
+function globalCustom(repos: Pick<Repositories, 'config'>): Config['tools']['custom'] {
+  const global = globalLayer(repos);
+  return resolveConfig(global ? { global } : {}).config.tools.custom;
+}
+
+/**
+ * A project profile's packages (SPEC §17.32.1, task VM-872): the `nix` entries of the project's effective
+ * `tools.project` plus the legacy `packages.project` (read until the migration, VM-873, so no package is lost).
+ */
+export function projectWanted(repos: Pick<Repositories, 'config'>, project: Project): string[] {
+  const legacy = projectPackages(repos, project)?.project ?? [];
+  const tools = projectTools(repos, project)?.project ?? [];
+  return [...new Set([...legacy, ...entryNixAttrs(tools, globalCustom(repos))])];
+}
+
+/**
+ * The agent policy of a project (or the global one): per layer `tools.agent_policy`, else the legacy
+ * `packages.agent_policy` of the same layer; the later layer wins (task VM-872). Resolving the alias per layer keeps
+ * a project's stricter `packages.agent_policy` above a global `tools.agent_policy`.
+ */
+export function agentPolicy(
+  repos: Pick<Repositories, 'config'>,
+  project: Pick<Project, 'config_overrides'> | null,
+): Config['packages']['agent_policy'] {
+  type Layer = { tools?: { agent_policy?: unknown }; packages?: { agent_policy?: unknown } } | undefined;
+  const layers = [globalLayer(repos), project?.config_overrides] as Layer[];
+  let policy: Config['packages']['agent_policy'] = DEFAULT_CONFIG.packages.agent_policy;
+  for (const layer of layers) {
+    const value = layer?.tools?.agent_policy ?? layer?.packages?.agent_policy;
+    if (typeof value === 'string' && (PACKAGE_AGENT_POLICIES as readonly string[]).includes(value)) {
+      policy = value as Config['packages']['agent_policy'];
+    }
+  }
+  return policy;
+}
+
+/**
+ * Tool-list entries for nixpkgs attributes (task VM-872): the catalog name where a `nix` entry has the attribute,
+ * else `nix:<attr>`.
+ */
+export function entriesFor(attrs: readonly string[], custom: Config['tools']['custom']): string[] {
+  const byAttr = new Map<string, string>();
+  for (const e of catalogEntries(custom))
+    if (e.source === 'nix' && e.attr && !byAttr.has(e.attr)) byAttr.set(e.attr, e.name);
+  return [...new Set(attrs.map((a) => byAttr.get(a) ?? `nix:${a}`))];
+}
+
 /** The shared profile's packages: `packages.shared` plus the `nix` entries of the tool preinstall list (task 296). */
 export function sharedWanted(repos: Pick<Repositories, 'config'>, node?: Pick<Node, 'name'>): string[] {
   return [...new Set([...globalPackages(repos).shared, ...preinstallNixAttrs(repos, node)])];
@@ -88,8 +149,9 @@ export function desiredPackages(
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
     const p = projectPackages(repos, project);
-    if (p?.project.length) {
-      profiles.push({ scope: 'project', project_id: project.id, attrs: withPins(p.project, p.pins, g.nixpkgs) });
+    const attrs = projectWanted(repos, project);
+    if (attrs.length) {
+      profiles.push({ scope: 'project', project_id: project.id, attrs: withPins(attrs, p?.pins ?? g.pins, g.nixpkgs) });
     }
   }
   return { revision: g.nixpkgs, profiles };
@@ -243,7 +305,9 @@ export class PackageSyncTrigger {
     const paths = (event.data as { paths?: unknown }).paths;
     const relevant =
       Array.isArray(paths) &&
-      paths.some((p) => typeof p === 'string' && /^(packages|tools\.(preinstall|exclude|custom))(\.|$)/.test(p));
+      paths.some(
+        (p) => typeof p === 'string' && /^(packages|tools\.(preinstall|project|exclude|custom))(\.|$)/.test(p),
+      );
     if (!relevant) return;
     // Forced: a list that became empty still has to empty the nodes' profiles.
     for (const node of this.opts.nodes.connectedNodes()) this.onConnected(node.id, true);
@@ -292,11 +356,11 @@ export function listedPackages(repos: Pick<Repositories, 'config' | 'projects'>)
     if (pins[attr]) return;
     out.set(attr, [...(out.get(attr) ?? []), scope]);
   };
-  for (const a of g.shared) add(a, 'shared', g.pins);
+  for (const a of sharedWanted(repos)) add(a, 'shared', g.pins);
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
     const p = projectPackages(repos, project);
-    for (const a of new Set(p?.project ?? [])) add(a, `project:${project.slug}`, p?.pins ?? {});
+    for (const a of projectWanted(repos, project)) add(a, `project:${project.slug}`, p?.pins ?? {});
   }
   return out;
 }
@@ -374,7 +438,7 @@ export class PackageService {
     const project = this.project(projectRef);
     const g = globalPackages(this.opts.repos);
     const scoped = project ? projectPackages(this.opts.repos, project) : g;
-    const wanted = project ? [...(scoped?.project ?? [])] : sharedWanted(this.opts.repos);
+    const wanted = project ? projectWanted(this.opts.repos, project) : sharedWanted(this.opts.repos);
     const connected = new Set(this.opts.nodes.connectedNodes().map((n) => n.id));
     const nodes: PackageNodeState[] = [];
     for (const node of this.opts.nodes.list()) {
@@ -427,7 +491,7 @@ export class PackageService {
       nixpkgs: g.nixpkgs,
       channel: g.channel,
       pins: { ...(scoped?.pins ?? g.pins) },
-      agent_policy: scoped?.agent_policy ?? g.agent_policy,
+      agent_policy: agentPolicy(this.opts.repos, project ?? null),
       wanted,
       nodes,
     };
@@ -540,17 +604,17 @@ export class PackageService {
     }
     const g = globalPackages(this.opts.repos);
     const p = projectPackages(this.opts.repos, project) ?? g;
-    const listed = new Set([...g.shared, ...p.project]);
+    const listed = new Set([...sharedWanted(this.opts.repos), ...projectWanted(this.opts.repos, project)]);
     const wanted = [...new Set(attrs)].filter((a) => !listed.has(a));
     const base = { project: project.slug, attrs: [...new Set(attrs)] };
     if (wanted.length === 0) return { ...base, status: 'listed', approval_id: null };
+    // The agent allowlist stays `packages.catalog`, not the tool catalog (SPEC §17.32.1).
     const catalog = new Set(p.catalog);
+    const policy = agentPolicy(this.opts.repos, project);
     const free =
-      who.kind === 'owner' ||
-      p.agent_policy === 'allow' ||
-      (p.agent_policy === 'catalog' && wanted.every((a) => catalog.has(a)));
+      who.kind === 'owner' || policy === 'allow' || (policy === 'catalog' && wanted.every((a) => catalog.has(a)));
     if (free) {
-      this.edit(wanted, project.id, who.actor, (list) => [...new Set([...list, ...wanted])]);
+      this.addToProjectTools(project, wanted, who.actor);
       return { ...base, status: 'installing', approval_id: null };
     }
     return { ...base, status: 'pending_approval', approval_id: (await this.approval(who, project, wanted, reason)).id };
@@ -625,7 +689,18 @@ export class PackageService {
     if (!attrs?.length) return;
     const project = this.opts.repos.projects.get(item.project_id);
     if (!project || project.status === 'archived') return;
-    this.edit(attrs, project.id, 'owner', (list) => [...new Set([...list, ...attrs])]);
+    this.addToProjectTools(project, attrs, 'owner');
+  }
+
+  /**
+   * Lists packages in the project's `tools.project` (SPEC §17.32.1, task VM-872): as catalog names where a `nix`
+   * entry has the attribute, else `nix:<attr>`; entries already listed stay once.
+   */
+  addToProjectTools(project: Project, attrs: readonly string[], actor: string): string[] {
+    const current = projectTools(this.opts.repos, project)?.project ?? [];
+    const next = [...new Set([...current, ...entriesFor(attrs, globalCustom(this.opts.repos))])];
+    this.opts.config.patchProject(project, { tools: { project: next } }, actor);
+    return next;
   }
 
   /**
@@ -640,6 +715,17 @@ export class PackageService {
         { path, message: `unknown nixpkgs attribute ${unknown[0]}` },
       ]);
     }
+  }
+
+  /** nixpkgs descriptions of attributes (the indexed cluster revision; none without an index). */
+  async describe(attrs: readonly string[]): Promise<Map<string, string>> {
+    const known = await this.knownAttrs();
+    const out = new Map<string, string>();
+    for (const a of attrs) {
+      const d = known?.get(a)?.description;
+      if (d) out.set(a, d);
+    }
+    return out;
   }
 
   private async knownAttrs(): Promise<Map<string, NixpkgsEntry> | null> {
@@ -668,9 +754,9 @@ export class PackageService {
       title,
       context:
         `${who.kind === 'run' ? `Run ${who.run}` : who.actor} asks to install Nix packages into the project's profile ` +
-        `(policy \`packages.agent_policy\`):\n\n${lines.join('\n')}\n\n` +
+        `(policy \`tools.agent_policy\`):\n\n${lines.join('\n')}\n\n` +
         (reason ? `Reason: ${reason.slice(0, 1000)}\n\n` : '') +
-        `Approve adds them to \`packages.project\` of ${project.slug}; every node installs them. ` +
+        `Approve adds them to the project tools (\`tools.project\`) of ${project.slug}; every node installs them. ` +
         `<!-- vibem:packages ${attrs.join(' ')} -->`,
       options: [
         { key: 'approve', label: 'Approve (install)' },
@@ -699,21 +785,25 @@ export class PackageService {
   remove(attrs: readonly string[], projectRef: string | undefined, actor: string): { scope: string; wanted: string[] } {
     const drop = new Set(attrs);
     const result = this.edit(attrs, projectRef, actor, (list) => list.filter((a) => !drop.has(a)));
-    // A global pin goes with the package's last list entry (task 307): no list → nothing installs it any more.
+    this.dropStalePins(attrs, actor);
+    return result;
+  }
+
+  /** A global pin goes with the package's last list entry (task 307): no list → nothing installs it any more. */
+  dropStalePins(attrs: readonly string[], actor: string): void {
     const g = globalPackages(this.opts.repos);
-    const stale = [...drop].filter((a) => g.pins[a] && !this.onAnyList(a));
+    const stale = [...new Set(attrs)].filter((a) => g.pins[a] && !this.onAnyList(a));
     if (stale.length) {
       this.opts.config.patchGlobal({ packages: { pins: Object.fromEntries(stale.map((a) => [a, null])) } }, actor);
     }
-    return result;
   }
 
   /** Whether a package is on the shared list or the list of any live project. */
   private onAnyList(attr: string): boolean {
-    if (globalPackages(this.opts.repos).shared.includes(attr)) return true;
+    if (sharedWanted(this.opts.repos).includes(attr)) return true;
     return this.opts.repos.projects
       .list()
-      .some((p) => p.status !== 'archived' && (projectPackages(this.opts.repos, p)?.project ?? []).includes(attr));
+      .some((p) => p.status !== 'archived' && projectWanted(this.opts.repos, p).includes(attr));
   }
 
   /** Pins a package to a nixpkgs commit (global), or unpins it (`revision` null). */

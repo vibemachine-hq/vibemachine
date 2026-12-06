@@ -1,6 +1,8 @@
 // Nix package commands (SPEC §17.32, task 298): the shared list (every project) or a project's list (-p), what each
 // node has of it, pins, sync and GC. Lists live in config (`packages.*`), so changes are audited and undoable.
-import type { PackagesOverview } from '@vibem/shared';
+// Since task VM-874 (SPEC §17.32.1) `pkg install|rm` are deprecated aliases of `vibem tool add|rm`, which edit the tool
+// lists (`tools.preinstall`, `tools.project`); search, pin, sync, gc and update-nixpkgs stay as the Nix machinery.
+import type { PackageSearchResult, PackagesOverview, ToolList } from '@vibem/shared';
 import { ApiError } from '@vibem/shared/light';
 import type { Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -58,10 +60,13 @@ const REQUEST_POLL_MS = 5000;
  * The agent's install (task 305): request, then poll until the packages are on this run's node (the session already
  * has the project and shared profiles on PATH), the owner rejected the request or the install failed.
  */
-async function requestPackages(ctx: Context, project: string | undefined): Promise<number> {
-  const attrs = attrsOf(ctx);
+export async function requestPackages(
+  ctx: Context,
+  project: string | undefined,
+  attrs: string[] = attrsOf(ctx),
+): Promise<number> {
   const reason = ctx.str('reason');
-  const res = await ctx.call('requestPackages', {
+  const res = await ctx.call('requestTools', {
     body: { attrs, ...(project ? { project } : {}), ...(reason ? { reason } : {}) },
   });
   const say = (l: string) => (ctx.json ? ctx.io.err(l) : ctx.out(l));
@@ -105,13 +110,48 @@ async function requestPackages(ctx: Context, project: string | undefined): Promi
     }
     if (now() >= deadline) {
       ctx.io.err(
-        `vibem: still ${state.state} after the timeout (vibem pkg install ${attrs.join(' ')} again to keep waiting)`,
+        `vibem: still ${state.state} after the timeout (vibem tool add ${attrs.join(' ')} again to keep waiting)`,
       );
       return 1;
     }
     await sleep(REQUEST_POLL_MS);
   }
 }
+
+/** nixpkgs search of the cluster revision; the first search waits for the index job (~1 min). */
+export async function searchNixpkgs(ctx: Context, q: string, limit: number): Promise<PackageSearchResult | null> {
+  const query = { q, limit };
+  try {
+    return await ctx.call('searchPackages', { query });
+  } catch (err) {
+    const jobId = (err as ApiError).details as { reason?: string; job_id?: string } | undefined;
+    if (!(err instanceof ApiError) || jobId?.reason !== 'index_building' || !jobId.job_id) throw err;
+    ctx.io.err(`indexing nixpkgs for search (job ${jobId.job_id}, about a minute)…`);
+    if ((await waitFor(ctx, jobId.job_id)) !== 0) return null;
+    return ctx.call('searchPackages', { query });
+  }
+}
+
+/** Lines of a tool list (`vibem tool ls`, `tool add|rm`, `pkg install|rm`). */
+export function toolListLines(res: ToolList): string[] {
+  const head = res.scope === 'global' ? 'global tool list (every node)' : 'project tool list';
+  const out = [`${head}: ${res.entries.length ? '' : '(empty)'}`.trimEnd()];
+  for (const e of res.entries) {
+    out.push(
+      `  ${line(
+        e.entry,
+        e.source + (e.attr && e.attr !== e.entry && !e.entry.startsWith('nix:') ? `:${e.attr}` : ''),
+        e.description ?? (e.catalog ? '' : 'not in the catalog'),
+      )}`,
+    );
+  }
+  if (res.custom_added.length) out.push(`new custom catalog entries: ${res.custom_added.join(', ')}`);
+  return out;
+}
+
+/** The deprecation note of `pkg install|rm` (stderr, so scripts reading stdout keep working). */
+const deprecated = (ctx: Context, old: string, now: string) =>
+  ctx.io.err(`vibem: \`vibem ${old}\` is deprecated; use \`vibem ${now}\` (one tool list, SPEC §17.32.1)`);
 
 export const packageCommands: Command[] = [
   {
@@ -121,17 +161,8 @@ export const packageCommands: Command[] = [
     options: { limit: { type: 'string', short: 'n', value: '<n>', description: 'results (default 20, max 200)' } },
     async run(ctx) {
       const q = (ctx.args.query as string[]).join(' ');
-      const query = { q, limit: ctx.int('limit', { min: 1, max: 200 }) ?? 20 };
-      let res;
-      try {
-        res = await ctx.call('searchPackages', { query });
-      } catch (err) {
-        const jobId = (err as ApiError).details as { reason?: string; job_id?: string } | undefined;
-        if (!(err instanceof ApiError) || jobId?.reason !== 'index_building' || !jobId.job_id) throw err;
-        ctx.io.err(`indexing nixpkgs for search (job ${jobId.job_id}, about a minute)…`);
-        if ((await waitFor(ctx, jobId.job_id)) !== 0) return 1;
-        res = await ctx.call('searchPackages', { query });
-      }
+      const res = await searchNixpkgs(ctx, q, ctx.int('limit', { min: 1, max: 200 }) ?? 20);
+      if (!res) return 1;
       ctx.print(res, () =>
         res.items.length
           ? res.items.map((p) => line(p.attr, p.version || '-', p.description))
@@ -186,8 +217,8 @@ export const packageCommands: Command[] = [
   {
     path: ['pkg', 'install'],
     summary:
-      'add nixpkgs packages (e.g. ripgrep) to the shared list or -p a project list; inside a run: request them for ' +
-      'the project (packages.agent_policy may ask the owner) and wait until they are on PATH',
+      'deprecated alias of `vibem tool add`: add nixpkgs packages to the global tool list or -p a project list; ' +
+      'inside a run: request them for the project (tools.agent_policy may ask the owner) and wait until on PATH',
     args: [{ name: 'attrs', required: true, rest: true }],
     options: {
       project: projectOpt,
@@ -201,24 +232,26 @@ export const packageCommands: Command[] = [
       },
     },
     async run(ctx) {
+      deprecated(ctx, 'pkg install', 'tool add');
       const project = ctx.str('project');
       if (ctx.flag('request') || ctx.io.env.VIBEM_RUN_ID) return requestPackages(ctx, project);
-      const res = await ctx.call('addPackages', { body: { attrs: attrsOf(ctx), ...(project ? { project } : {}) } });
+      const res = await ctx.call('editToolList', { body: { add: attrsOf(ctx), ...(project ? { project } : {}) } });
       ctx.print(res, () => [
-        `${res.scope}: ${res.wanted.join(' ')}`,
-        'nodes install them in package_sync jobs (vibem pkg ls shows the state)',
+        ...toolListLines(res),
+        'nodes install them in package_sync jobs (vibem pkg ls: the state)',
       ]);
     },
   },
   {
     path: ['pkg', 'rm'],
-    summary: 'remove packages from the shared list or -p a project list',
+    summary: 'deprecated alias of `vibem tool rm`: remove packages from the global tool list or -p a project list',
     args: [{ name: 'attrs', required: true, rest: true }],
     options: { project: projectOpt },
     async run(ctx) {
+      deprecated(ctx, 'pkg rm', 'tool rm');
       const project = ctx.str('project');
-      const res = await ctx.call('removePackages', { body: { attrs: attrsOf(ctx), ...(project ? { project } : {}) } });
-      ctx.print(res, () => [`${res.scope}: ${res.wanted.join(' ') || '(empty)'}`]);
+      const res = await ctx.call('editToolList', { body: { remove: attrsOf(ctx), ...(project ? { project } : {}) } });
+      ctx.print(res, () => toolListLines(res));
     },
   },
   {

@@ -41,6 +41,11 @@ export const TOOL_POLICIES = ['auto', 'notify', 'manual'] as const;
 export const PACKAGE_AGENT_POLICIES = ['catalog', 'ask', 'allow'] as const;
 /** nixpkgs attribute path (`ripgrep`, `python3Packages.requests`). */
 export const NIX_ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
+/** Prefix of a tool-list entry that names a nixpkgs attribute outside the catalog (SPEC §17.32.1, task VM-872). */
+export const NIX_ENTRY_PREFIX = 'nix:';
+/** A tool-list entry: a catalog name, or `nix:<attr>` for a nixpkgs package outside the catalog (task VM-872). */
+export const TOOL_ENTRY = /^(?:[a-z0-9][a-z0-9_-]{0,63}|nix:[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127})$/;
+const ToolEntry = z.string().regex(TOOL_ENTRY, 'expected a catalog tool name or nix:<nixpkgs attribute>');
 /** A nixpkgs git commit. */
 export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
 /** nixos-26.05 on 2026-11-26 (channels.nixos.org/nixos-26.05/git-revision); `vibem pkg update-nixpkgs` moves it. */
@@ -417,7 +422,18 @@ function build() {
        * Master-level preinstall list (global, task 266): every node installs these tools (latest) on join and when
        * the list changes, as `tool_preinstall` jobs; chosen at owner setup (`recommended` | `none` | a list).
        */
-      preinstall: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name')).max(50),
+      preinstall: z.array(ToolEntry).max(500),
+      /**
+       * The project's own tool list (SPEC §17.32.1, task VM-872; effective per project): its `nix` entries (catalog
+       * names with a nixpkgs source or `nix:<attr>`) go into the project's Nix profile on every node, besides the
+       * legacy `packages.project` until the migration (VM-873).
+       */
+      project: z.array(ToolEntry).max(500),
+      /**
+       * Which packages agents may add during runs without asking (SPEC §17.32.1); null = `packages.agent_policy`
+       * (the legacy name, still honoured). Owner-only like it.
+       */
+      agent_policy: z.enum(PACKAGE_AGENT_POLICIES).nullable(),
       /**
        * Format-drift conformance (task 217, SPEC §17.31): after an update of claude/codex the node makes one cheap real
        * call with a node login of the provider (none → skipped) and compares its output with the mock's schema;
@@ -1149,6 +1165,8 @@ export const DEFAULT_CONFIG: Config = {
     pins: {},
     require: [],
     preinstall: [],
+    project: [],
+    agent_policy: null,
     conformance: 'on',
     custom: {},
     exclude: {},

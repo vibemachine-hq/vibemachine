@@ -90,6 +90,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '815390b2000cb29c9c9f906121ed371b05e9388d5af93d44e63e5000bb169ba3', // task VM-276 (commit before wait-owner; the item carries the pushed build)
     '46ab68c3bda60f167e1f3b1e884a4410569e98a37e66a9d81879bb9d106aa045', // task VM-225 (research tasks for a question: --for)
     '4c14b08abcdeb8c8580f9438e20e77dc8b29ad6ac659d2ed34a54835b2b8286d', // task VM-523 (file design tasks with --type design --for)
+    '057006646fd6e83b41554b02d22ac2ec1bfb0e9bc1d2aa5e174afb03b3e44591', // task VM-876 (vibem tool add instead of pkg install)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -106,6 +107,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'df69337a98fcb91b62a3cfc980df63a8ce91fb38990d24f26a95626a5198b9ba', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
     'a243de459dfb0ece4174a721d631ff25081cc32b56bf8ce159d95d65d9ff4171', // task VM-276 (commit before wait-owner; the item carries the pushed build)
     '02e8dfb1444c81003096515b0007bb5984a102880109485326d851a042784791', // task VM-511 (test runs loop vibem next until the queue is empty)
+    '8dfe3f14b8eed05a139fa0e3bb73bb7efa1bd457ae92a0f3897ad762c4dddf54', // task VM-876 (vibem tool add instead of pkg install)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -120,16 +122,19 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '37fb4b36c076627db291a49cdf20845bd5b8266704dea03f319eb21452fc7887', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
     'e8b9fc31a3b5b7c28753ed23b0fef1301ae0a1117f79714d6ebb4aa0d89063f7', // task VM-327 (one merge run plans and merges every pending branch)
     '100f182a5867f99cafb1f9f75114192e78be07e33c9dd29c79091b72d94f4367', // task VM-787 (merge tasks filed during the run wait for the next merge run)
+    '6187c372c534b1f924bedaa2a7c969619bed127b0e8b8baa085a91ca82a3b431', // task VM-876 (vibem tool add instead of pkg install)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
     'c6304b3da5cf8c80edd61ab44c70eee77b6a145adc4819aed6946abdf47c0d75', // task VM-445 (raise the task limit once, then file)
+    '66c4bb1d16364b8daf1da85290effb5fc1bad039f856aa1b1205a0fdebba39d7', // task VM-876 (vibem tool add instead of pkg install)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
     '365c0e4e5862657904bbdeb6b2a18ce1a5c2d18e164f16c04e12fb84389e2c86', // task VM-536 (no Artifact/DesignSync tools; repo mockups)
     '52cc6fce4832ec41c29c3af2907cd1d51294494e8a72db68a7112bf5c024e3fb', // task VM-218 (requested changes start from the previous proposal)
     'e6d4b41ae63abd11dcaa5f1a5616d70d9719c6ddf6b322a187258546a451b710', // task VM-504 (design variants write to their variant folder)
+    '3d796bf03d02e607b4423e24a763e199ace36ab940705bd2833bb3b8eab213a2', // task VM-876 (vibem tool add instead of pkg install)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
