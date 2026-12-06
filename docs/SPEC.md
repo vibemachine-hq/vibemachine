@@ -516,7 +516,25 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `VIBEM_GIT_ORIGIN`, so the node keeps using the provider credential for its own git) limited to the project's
   provider repos and revoked at run end; the node points the run's provider remotes at `<master URL>/git-proxy/<name>.git`
   (session `url.….insteadOf`) and the session credential helper answers only for those proxy URLs. Pushes from the run
-  stay impossible (dead push URL; the proxy refuses receive-pack). The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
+  stay impossible (dead push URL; the proxy refuses receive-pack).
+  **Every run type reads through the proxy (task VM-804).** Dev, test (also concurrent test sessions), merge, research,
+  design, chat and both controllers get a proxy read token at dispatch, whatever the provider (also with per-run
+  provider tokens, with generic remotes only, or with no provider): `VIBEM_GIT_READ_TOKEN` + `VIBEM_GIT_PROXY` in the
+  session env (also `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` when the provider issued none, as before). Its scope is resolved
+  per fetch, not fixed at session start: every http(s) repo of the run's project (workspace and code repos, all
+  branches, also branches, commits and repos that appear after the session started) — **every project's repos for the
+  global controller** (the internal project's controller) — and never another project's for any other run. The proxy
+  path is `/git-proxy/<repo>.git` (the run's project; `<repo>` = the repo name or the last segment of its remote) or
+  `/git-proxy/<slug>/<repo>.git`. Upstream the master uses the repo's own vault credential (a generic remote), else the
+  project's provider credential where the project has provider access, else none; no credential reaches the run.
+  The node rewrites the repos it holds node-only credentials for (provider fallback and generic remotes) to the proxy,
+  sets `VIBEM_GIT_PROXY_URL` (the proxy as the container reaches it, with the master's CA in the session git config)
+  and the session credential helper answers for any URL under the proxy with the read token, read from the env at
+  call time. `vibem repo clone -p <slug> <repo> [dir]` and `vibem repo fetch` use it: a read-only clone (dead
+  push URL, the env helper in its config, no secret on disk). Each fetch is audited in the master log (run, project,
+  repo, scope); the token is revoked at run end (a resumed session gets a new one). `permissions.<role>` `git.clone` /
+  `git.fetch` deny it (403). Commits: every run type gets the project's repos writable on its own run branch; the node
+  pushes the branch after the run (or on `vibem run push`) and the post-run merge merges it, as for dev runs. The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
   the run, which only an admin token can mint; the dispatcher leaves it out of such runs (not installed, not given to
   the provider CLI; the run log's dispatch step says why) — use an admin token for it. `check()` is ok
   in both modes and reports `mode` and the degraded features; Settings › Git shows them.

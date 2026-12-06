@@ -2,7 +2,7 @@
 import { PromptService } from '../prompts/service.js';
 import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
-import { Redactor } from '@vibem/shared';
+import { Redactor, RUN_MODES } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { TokenService } from '../auth/tokens.js';
@@ -1025,8 +1025,8 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(env.VIBEM_GIT_ORIGIN).toBeUndefined();
     expect(JSON.parse(env.VIBEM_GIT_REMOTE_CREDS!)).toHaveLength(1);
     const grant = readProxy.access(env.VIBEM_GIT_TOKEN!);
-    expect(grant).toMatchObject({ runId: run.id });
-    expect([...grant!.repos]).toEqual(['alpha-workspace']);
+    expect(grant).toEqual({ runId: run.id, scope: 'project' });
+    expect(env.VIBEM_GIT_READ_TOKEN).toBe(env.VIBEM_GIT_TOKEN);
     expect(redactor.redactString(env.VIBEM_GIT_TOKEN!)).not.toContain(env.VIBEM_GIT_TOKEN!);
     // The run ends: the token is dead.
     d.onExit(nodeId, {
@@ -1040,13 +1040,83 @@ describe('NodeRunDispatcher git (task 269)', () => {
       at: '2026-11-25T18:05:00.000Z',
     });
     expect(readProxy.access(env.VIBEM_GIT_TOKEN!)).toBeUndefined();
-    // With per-run provider tokens nothing goes through the proxy.
+    // With per-run provider tokens the container keeps the provider's read token, and gets a proxy token of its own
+    // for the rest (VM-804: generic remotes, other repos of the project, vibem repo clone).
     git.capabilities.scopedTokens = true;
     const run2 = mkRun();
     await d.start(run2);
     const env2 = d.sessionEnv({ id: run2.id, project_id: project.id, node_id: nodeId });
-    expect(env2.VIBEM_GIT_PROXY).toBeUndefined();
+    expect(env2.VIBEM_GIT_PROXY).toBe('/git-proxy');
     expect(readProxy.access(env2.VIBEM_GIT_TOKEN!)).toBeUndefined();
+    expect(readProxy.access(env2.VIBEM_GIT_READ_TOKEN!)).toEqual({ runId: run2.id, scope: 'project' });
+    expect(env2.VIBEM_GIT_ORIGIN).toBeDefined();
+  });
+
+  it('every run type gets a proxy read token for its project and writable session repos; the global controller reads every project (VM-804)', async () => {
+    const readProxy = new GitReadProxy();
+    const started: NodeRunStartMessage['run'][] = [];
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (_node, r) => {
+          started.push(r);
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      redactor,
+      readProxy,
+    });
+    for (const mode of RUN_MODES) {
+      const run = mkRun({ mode } as never);
+      await d.start(run);
+      const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+      expect(env, mode).toMatchObject({ VIBEM_GIT_PROXY: '/git-proxy' });
+      expect(readProxy.access(env.VIBEM_GIT_READ_TOKEN!), mode).toEqual({ runId: run.id, scope: 'project' });
+      // No provider: the proxy token is also the session's git token (older nodes read it there), without an origin.
+      expect(env.VIBEM_GIT_TOKEN, mode).toBe(env.VIBEM_GIT_READ_TOKEN);
+      expect(env.VIBEM_GIT_ORIGIN, mode).toBeUndefined();
+      expect(redactor.redactString(env.VIBEM_GIT_READ_TOKEN!)).not.toContain(env.VIBEM_GIT_READ_TOKEN!);
+      // Commit: every type gets the project's repos writable on its own run branch (the node pushes, the master merges).
+      const payload = started.at(-1)!;
+      expect(payload.branch, mode).toContain(run.id);
+      expect(
+        payload.repos.map((r) => r.readonly),
+        mode,
+      ).toEqual([false]);
+      d.onExit(nodeId, {
+        type: 'run.exit',
+        run_id: run.id,
+        outcome: 'succeeded',
+        reason: 'done',
+        exit_code: 0,
+        oom: false,
+        killed: false,
+        at: '2026-12-06T12:00:00.000Z',
+      });
+      expect(readProxy.access(env.VIBEM_GIT_READ_TOKEN!), `${mode} revoked at run end`).toBeUndefined();
+    }
+    // The global controller is the internal project's controller: its token reads every project.
+    const internal = mdb.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
+    const gc = mdb.repos.runs.create({
+      project_id: internal.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+      node_id: nodeId,
+    } as never) as Run;
+    await d.start(gc);
+    const genv = d.sessionEnv({ id: gc.id, project_id: internal.id, node_id: nodeId });
+    expect(readProxy.access(genv.VIBEM_GIT_READ_TOKEN!)).toEqual({ runId: gc.id, scope: 'all' });
+    // A project's own controller stays within its project.
+    const pc = mkRun({ mode: 'controller' } as never);
+    await d.start(pc);
+    const penv = d.sessionEnv({ id: pc.id, project_id: project.id, node_id: nodeId });
+    expect(readProxy.access(penv.VIBEM_GIT_READ_TOKEN!)).toEqual({ runId: pc.id, scope: 'project' });
   });
 
   it('regular mode: the gitea MCP server is left out (not installed, not configured) and the run log says why (VM-238)', async () => {

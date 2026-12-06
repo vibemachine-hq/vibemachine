@@ -19,6 +19,8 @@ it may be killed at any moment.
   afterwards and VibeMachine merges it into each code repo's merge branch, so never ask for push access, push_allow
   changes or hand-applied bundles. Reference and read-only repos are not merged (see Run context). To save committed
   work early, \`vibem run push\` asks the node to push this run's branch now (at most once a minute).
+- \`git fetch\` sees every branch, also ones pushed after this run started; other repos of the project:
+  \`vibem repo clone <repo>\` (read-only), then \`vibem repo fetch\`.
 - Before you leave a task, write its handoff: what is done, what is left, how to verify, traps. Before you finish,
   write the run summary: \`vibem summary "<what moved, what is open, what comes next>"\`.
 - The run ends at its time limit (see Run context). Keep the handoff current: after every commit and before every long

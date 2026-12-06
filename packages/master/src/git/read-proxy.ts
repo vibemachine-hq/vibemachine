@@ -1,32 +1,49 @@
 /**
- * Read-only git proxy for runs of a provider without per-run tokens (task VM-146 part 1, VM-236): Gitea in regular
- * mode (a non-admin token) cannot mint scoped tokens, and its token must never enter a run container. Runs never push
- * from their container anyway (task 238: their node pushes), so the container only needs fetch: the master serves
- * `GET /git-proxy/<repo>.git/info/refs?service=git-upload-pack` and `POST /git-proxy/<repo>.git/git-upload-pack`,
- * authorised by a **per-run read token** (random, kept as a SHA-256 hash in memory, limited to the run's repos,
- * revoked at run end), and streams them to the provider's clone URL with the provider's own credential. Pushes
- * (`git-receive-pack`) are refused; a repo outside the token's list answers 404 like an unknown one. Secrets are never
- * logged.
+ * Read-only git proxy for runs (tasks VM-146 part 1, VM-236, VM-804). Provider tokens that cannot be scoped (Gitea in
+ * regular mode) and the vault credentials of generic remotes must never enter a run container, and runs never push from
+ * their container anyway (task 238: their node pushes), so the container only needs fetch: the master serves
+ * `GET /git-proxy/[<slug>/]<repo>.git/info/refs?service=git-upload-pack` and `POST …/git-upload-pack`, authorised by a
+ * **per-run read token** (random, kept as a SHA-256 hash in memory, revoked at run end), and streams them to the repo's
+ * remote with the master's credential for it. Every run type gets one (VM-804): its scope is the run's own project
+ * (all repos, all branches, also ones pushed after the session started), or every project for the global controller.
+ * Pushes (`git-receive-pack`) are refused; a repo outside the token's scope answers 404 like an unknown one. Secrets
+ * are never logged; each fetch is audited (run, project, repo).
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { parseCredential } from './remote-creds.js';
+
+/**
+ * What a token may read (task VM-804): `project` = every repo of the run's own project (all branches, also ones pushed
+ * after the token was issued: the repo is resolved per request), `all` = every repo of every project (the global
+ * controller).
+ */
+export type ReadScope = 'project' | 'all';
+
+/** A repo a fetch asks for: by name in the run's project (`/git-proxy/<repo>.git`) or in a named project. */
+export interface ReadTarget {
+  runId: string;
+  scope: ReadScope;
+  /** Project slug from `/git-proxy/<slug>/<repo>.git`; absent = the run's own project. */
+  project?: string;
+  /** Repo name in the project, or the proxy name of its remote (last path segment without `.git`). */
+  repo: string;
+}
 
 /** Where a repo lives upstream and how the master authenticates there. */
 export interface ReadProxyUpstream {
   /**
-   * The repo's clone URL (`https://gitea.example.com/org/shop-code.git`), or undefined when the provider has none;
-   * `runId` is the run the token was issued to (its project decides where the repo lives, VM-237).
+   * The repo's clone URL and the `authorization` header for it, or undefined when the target is unknown, not http(s)
+   * or outside the grant's scope (a repo of another project for a `project` grant): those all answer 404.
    */
-  cloneUrl(repo: string, runId: string): Promise<string | undefined>;
-  /** The `authorization` header value for the provider (e.g. Basic with the regular token) for the run's project. */
-  authorization(runId: string): Promise<string | undefined>;
+  resolve(target: ReadTarget): Promise<{ url: string; authorization?: string; project: string } | undefined>;
 }
 
 interface Grant {
   runId: string;
-  repos: ReadonlySet<string>;
+  scope: ReadScope;
 }
 
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
@@ -34,17 +51,18 @@ const hash = (secret: string) => createHash('sha256').update(secret).digest('hex
 export const READ_PROXY_USER = 'vibem-run';
 export const READ_PROXY_PREFIX = '/git-proxy';
 
-const PATH = /^\/git-proxy\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\.git(\/info\/refs|\/git-upload-pack|\/git-receive-pack)$/;
+const NAME = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}';
+const PATH = new RegExp(`^/git-proxy/(?:(${NAME})/)?(${NAME})\\.git(/info/refs|/git-upload-pack|/git-receive-pack)$`);
 
 /** Per-run read tokens of the proxy. */
 export class GitReadProxy {
   private readonly grants = new Map<string, Grant>();
 
-  /** A fresh read token for a run's repos (an earlier one of the run is revoked). */
-  issue(runId: string, repos: readonly string[]): { username: string; token: string } {
+  /** A fresh read token for a run (an earlier one of the run is revoked). */
+  issue(runId: string, scope: ReadScope = 'project'): { username: string; token: string } {
     this.revoke(runId);
     const token = `vgr_${randomBytes(24).toString('base64url')}`;
-    this.grants.set(hash(token), { runId, repos: new Set(repos) });
+    this.grants.set(hash(token), { runId, scope });
     return { username: READ_PROXY_USER, token };
   }
 
@@ -57,6 +75,14 @@ export class GitReadProxy {
   access(token: string): Grant | undefined {
     return this.grants.get(hash(token));
   }
+}
+
+/** One proxied fetch, for the audit log (task VM-804): no secrets. */
+export interface ReadProxyAccess {
+  run_id: string;
+  project: string;
+  repo: string;
+  scope: ReadScope;
 }
 
 function tokenOf(request: FastifyRequest): string | undefined {
@@ -80,6 +106,8 @@ export function registerGitReadProxy(
    * (both are an upload-pack); absent = always allowed.
    */
   mayFetch?: (runId: string) => boolean,
+  /** Called once per fetch (the ref advertisement) that reached the upstream: the audit trail (VM-804). */
+  onAccess?: (access: ReadProxyAccess) => void,
 ): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -87,7 +115,7 @@ export function registerGitReadProxy(
     scope.route({
       method: ['GET', 'POST'],
       url: `${READ_PROXY_PREFIX}/*`,
-      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch),
+      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch, onAccess),
     });
   });
 }
@@ -98,11 +126,12 @@ async function serve(
   proxy: GitReadProxy,
   upstream: ReadProxyUpstream,
   mayFetch?: (runId: string) => boolean,
+  onAccess?: (access: ReadProxyAccess) => void,
 ): Promise<void> {
   const url = new URL(request.url, 'http://x');
   const m = PATH.exec(url.pathname);
   if (!m) return fail(reply, 404, 'not_found', 'not a git repository path');
-  const [, repo, rest] = m as unknown as [string, string, string];
+  const [, project, repo, rest] = m as unknown as [string, string | undefined, string, string];
   const service = rest === '/info/refs' ? url.searchParams.get('service') : rest.slice(1);
   if (service === 'git-receive-pack') {
     return fail(reply, 403, 'forbidden', 'read-only: runs push through their node');
@@ -122,10 +151,13 @@ async function serve(
     return fail(reply, 403, 'forbidden', 'permissions: git.clone or git.fetch is denied for this run type');
   }
   // Unknown and foreign repos look the same (no probing for names).
-  const base = grant.repos.has(repo) ? await upstream.cloneUrl(repo, grant.runId) : undefined;
-  if (!base) return fail(reply, 404, 'not_found', 'repository not found');
-  const auth = await upstream.authorization(grant.runId);
-  const target = new URL(`${base.replace(/\/+$/, '')}${rest}${url.search}`);
+  const found = await upstream
+    .resolve({ runId: grant.runId, scope: grant.scope, repo, ...(project ? { project } : {}) })
+    .catch(() => undefined);
+  if (!found) return fail(reply, 404, 'not_found', 'repository not found');
+  const auth = found.authorization;
+  const target = new URL(`${found.url.replace(/\/+$/, '')}${rest}${url.search}`);
+  if (rest === '/info/refs') onAccess?.({ run_id: grant.runId, project: found.project, repo, scope: grant.scope });
   const headers: Record<string, string> = {
     'user-agent': String(request.headers['user-agent'] ?? 'git/vibem-proxy'),
     ...(auth ? { authorization: auth } : {}),
@@ -159,34 +191,53 @@ async function serve(
 }
 
 /**
- * The master's upstream (task VM-237): the grant's run decides the project; a name resolves to that project's provider
- * repo (no own credential, provider access) of the same proxy name, and the master authenticates with the project's
- * git provider credential.
+ * The master's upstream (tasks VM-237, VM-804): the grant's run decides the project unless the path names one (a
+ * `project` grant reads only its run's own project, an `all` grant every project). A name resolves to the project's
+ * http(s) repo of that name, or of that proxy name (last segment of its remote). The master authenticates with the
+ * repo's own vault credential (a generic remote), else with the project's git provider credential where the project
+ * has provider access to the repo, else anonymously. The credential never leaves the master.
  */
 export function projectReadProxyUpstream(
   repos: {
     runs: { get(id: string): { project_id: string } | undefined };
+    projects: {
+      get(id: string): { id: string; slug: string } | undefined;
+      getBySlug(slug: string): { id: string; slug: string } | undefined;
+    };
     repos: {
-      list(projectId: string): readonly { remote: string; credential: string | null; provider_access: boolean }[];
+      list(projectId: string): readonly {
+        name: string;
+        remote: string;
+        credential: string | null;
+        provider_access: boolean;
+      }[];
     };
   },
   gitFor: (projectId: string) => {
     gitCredential?(): Promise<{ username: string; password: string } | null | undefined>;
   },
+  vault?: { reveal(name: string): string },
 ): ReadProxyUpstream {
-  const projectOfRun = (runId: string) => repos.runs.get(runId)?.project_id;
+  const basic = (c: { username: string; password: string }) =>
+    `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`;
   return {
-    cloneUrl: async (name, runId) => {
-      const projectId = projectOfRun(runId);
-      if (!projectId) return undefined;
-      return repos.repos
-        .list(projectId)
-        .find((r) => !r.credential && r.provider_access && readProxyName(r.remote) === name)?.remote;
-    },
-    authorization: async (runId) => {
-      const projectId = projectOfRun(runId);
-      const cred = projectId ? await gitFor(projectId).gitCredential?.() : undefined;
-      return cred ? `Basic ${Buffer.from(`${cred.username}:${cred.password}`).toString('base64')}` : undefined;
+    resolve: async ({ runId, scope, project: slug, repo: name }) => {
+      const own = repos.runs.get(runId)?.project_id;
+      if (!own) return undefined;
+      const project = slug ? repos.projects.getBySlug(slug) : repos.projects.get(own);
+      if (!project || (project.id !== own && scope !== 'all')) return undefined;
+      const list = repos.repos.list(project.id).filter((r) => /^https?:\/\//i.test(r.remote));
+      const repo = list.find((r) => r.name === name) ?? list.find((r) => readProxyName(r.remote) === name);
+      if (!repo) return undefined;
+      let authorization: string | undefined;
+      if (repo.credential) {
+        if (!vault) return undefined;
+        authorization = basic(parseCredential(vault.reveal(repo.credential)));
+      } else if (repo.provider_access) {
+        const cred = await gitFor(project.id).gitCredential?.();
+        if (cred) authorization = basic(cred);
+      }
+      return { url: repo.remote, project: project.slug, ...(authorization ? { authorization } : {}) };
     },
   };
 }

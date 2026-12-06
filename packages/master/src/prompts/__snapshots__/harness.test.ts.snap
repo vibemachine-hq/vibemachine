@@ -37,7 +37,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   a wrong key orders the work wrong.
 - **Repos** on the project's git provider are added by the owner (give them the steps); afterwards
   check \`vibem repo show <name>\`: default branch and merge-to are the real branch. Repos added later are not in
-  your workspace.
+  your workspace: \`vibem repo clone <name>\` (read-only). \`git fetch\` sees branches runs pushed after you started:
+  read a run's work there (\`origin/vibem/run-<id>\`), not from artifacts.
 - **No pushes** from your session: code and doc changes go through tasks.
 - **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
@@ -136,6 +137,9 @@ second; one root change per approval, saying what and why. Every command is audi
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials and remotes stay with the owner.
+- Code of any project: \`vibem repo clone -p <slug> <repo> [dir]\` (read-only, every project's repos, all branches,
+  also ones pushed after you started; no URLs or credentials to build), later \`vibem repo fetch --dir <dir>\`. Your
+  own workspace commits are merged when your session ends; you never push.
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
   the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).

@@ -2179,7 +2179,7 @@ export class RunExecutor {
       // git checks the host name against the master's certificate: it reaches the read proxy as `vibem-master` over
       // TLS with the pinned CA where it can, else on the plain port of the same master (task VM-580).
       const proxyBase =
-        secrets.VIBEM_GIT_PROXY && secrets.VIBEM_GIT_TOKEN
+        secrets.VIBEM_GIT_PROXY && (secrets.VIBEM_GIT_READ_TOKEN || secrets.VIBEM_GIT_TOKEN)
           ? await readProxyBase({
               masterUrl: this.opts.masterUrl,
               ca: this.sessionCa(),
@@ -3391,7 +3391,8 @@ export function sshCredentials(env: Readonly<Record<string, string>>): SshCreden
  */
 export function readProxyUrl(masterUrl: string, env: Readonly<Record<string, string>>): string | undefined {
   const path = env.VIBEM_GIT_PROXY;
-  if (!path || !/^\/[A-Za-z0-9/_-]*$/.test(path) || !env.VIBEM_GIT_TOKEN) return undefined;
+  if (!path || !/^\/[A-Za-z0-9/_-]*$/.test(path) || !(env.VIBEM_GIT_READ_TOKEN || env.VIBEM_GIT_TOKEN))
+    return undefined;
   try {
     const base = new URL(masterUrl);
     if (base.protocol !== 'http:' && base.protocol !== 'https:') return undefined;

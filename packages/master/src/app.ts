@@ -829,18 +829,19 @@ export async function buildApp({
     () =>
       `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'push'], ttlMs: 300_000 })}`,
   );
-  // Read-only git proxy (tasks VM-236/VM-237): runs of a provider without per-run tokens (Gitea regular mode) fetch
-  // their project's provider repos through the master with a per-run read token; the provider credential stays here.
+  // Read-only git proxy (tasks VM-236/VM-237/VM-804): every run fetches its project's repos (the global controller:
+  // every project's) through the master with a per-run read token; provider and repo credentials stay here.
   const gitReadProxy = db ? new GitReadProxy() : undefined;
   if (db && gitReadProxy) {
     registerGitReadProxy(
       app,
       gitReadProxy,
-      projectReadProxyUpstream(db.repos, (id) => projectGit.forProject(id)),
+      projectReadProxyUpstream(db.repos, (id) => projectGit.forProject(id), secretVault),
       (runId) => {
         const subject = permissionService?.subjectOfActor(`run:${runId}`) ?? null;
         return ['git.clone', 'git.fetch'].every((cap) => permissionService?.override(subject, cap)?.allowed !== false);
       },
+      (access) => app.log.info({ git_read: access }, 'git read proxy fetch'),
     );
   }
   const outbox =

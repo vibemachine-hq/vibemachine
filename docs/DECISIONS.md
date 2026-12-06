@@ -3037,3 +3037,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   merge task the post-run merge adds to the dependency (`verified`/`done`, or `review` with its merge run ended). The
   asking run's own tasks are exempt (its branch has their work). Not done: tracking the post-run merge itself (a few
   seconds after the run ends, before the node has pushed), which the VM-529 rule also leaves out.
+
+- **2026-12-06 — Every run type reads its project's repos through the master's proxy (task VM-804).** The read proxy
+  (VM-237) served only Gitea regular mode, with a repo list fixed at session start. On a project whose repos are
+  generic remotes with a vault credential (the dogfooding install) no run could `git fetch` at all: the credential is
+  node-only and the container got nothing, which is why merge runs and controllers could not see branches other runs
+  pushed later (artifact detours, VM-787). Now every run type gets a proxy read token whatever the provider, and the
+  proxy resolves the repo per fetch: own project for every run, every project for the global controller (owner
+  decision 2026-12-06), 404 for anything else. Kept from VM-237: the session env names (`VIBEM_GIT_TOKEN` still
+  carries the proxy token when the provider issued none, so older nodes keep working), the flat `/git-proxy/<name>.git`
+  path, no credential in the container. The proxy token lives as long as the run (revoked at run end, re-issued on
+  resume) rather than being short-lived and refreshed: a fetch needs no API round trip and the token never outlives
+  the session. Repos with per-run provider tokens keep fetching directly from the provider; only node-only remotes are
+  rewritten to the proxy. `vibem repo clone/fetch` build the proxy URL from `VIBEM_GIT_PROXY_URL` (set by the node) or
+  `VIBEM_API` + `/git-proxy` (older nodes) and store an env-reading credential helper, never the token. Each proxied
+  fetch is a master log line (run, project, repo, scope), not an event: fetches are frequent and carry no decision.

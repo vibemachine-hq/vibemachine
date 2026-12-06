@@ -548,6 +548,41 @@ describe('credential helper script', () => {
     const noOrigin = credentialHelperScript(['http://gitea:3000/org/proj-code.git'], undefined);
     expect(await ask(noOrigin, 'protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n')).toBe('');
   });
+
+  it('answers for any repo under the read proxy with the proxy read token, the provider remotes with theirs (VM-804)', async () => {
+    const script = credentialHelperScript(
+      ['http://gitea:3000/org/proj-code.git'],
+      'http://gitea:3000',
+      'https://vibem-master:3100/git-proxy',
+    );
+    const askEnv = (input: string, env: Record<string, string>) =>
+      new Promise<string>((resolve) => {
+        const child = execFile(
+          'sh',
+          ['-c', script, 'git-credential-vibem', 'get'],
+          { env: { PATH: process.env.PATH, ...env } },
+          (_e, stdout) => resolve(stdout),
+        );
+        child.stdin!.end(input);
+      });
+    const both = { VIBEM_GIT_TOKEN: 'prov', VIBEM_GIT_USER: 'vibem-proj', VIBEM_GIT_READ_TOKEN: 'vgr_x' };
+    const proxied = (path: string) => `protocol=https\nhost=vibem-master:3100\npath=${path}\n\n`;
+    expect(await askEnv(proxied('git-proxy/other/workspace.git'), both)).toBe('username=vibem-run\npassword=vgr_x\n');
+    expect(await askEnv(proxied('git-proxy/proj-code.git'), both)).toContain('password=vgr_x');
+    // Outside the proxy path, another scheme or host: nothing.
+    expect(await askEnv(proxied('api/v1/x'), both)).toBe('');
+    expect(await askEnv('protocol=http\nhost=vibem-master:3100\npath=git-proxy/x.git\n\n', both)).toBe('');
+    // The provider remote keeps the provider token.
+    expect(await askEnv('protocol=http\nhost=gitea:3000\npath=org/proj-code.git\n\n', both)).toBe(
+      'username=vibem-proj\npassword=prov\n',
+    );
+    // An older master sends the proxy token as VIBEM_GIT_TOKEN only.
+    expect(await askEnv(proxied('git-proxy/proj-code.git'), { VIBEM_GIT_TOKEN: 'vgr_old' })).toContain(
+      'password=vgr_old',
+    );
+    expect(await askEnv(proxied('git-proxy/proj-code.git'), {})).toBe('');
+    expect(script).not.toContain('vgr_');
+  });
 });
 
 describe('remote transports and node credentials (task 235)', () => {
@@ -700,6 +735,14 @@ describe('fetch through the master read proxy (VM-237)', () => {
       expect(git(code.dir, 'log', '-1', '--format=%s', 'FETCH_HEAD')).toBe('upstream');
       expect(proxy!.seen).toContain('vibem-run:vgr_run1');
       expect(provider!.seen.length).toBe(providerCalls);
+      // VM-804: the proxy token in VIBEM_GIT_READ_TOKEN works as well, and a branch another run pushed after the
+      // session started is fetched with plain `git fetch origin` (all branches, no artifact detour).
+      expect(p.env.VIBEM_GIT_PROXY_URL).toBe(proxy!.url);
+      git(work, 'push', '--quiet', join(remotes, 'code.git'), 'main:refs/heads/vibem/run-later');
+      const readEnv = { ...p.env, VIBEM_GIT_READ_TOKEN: 'vgr_run1' };
+      const later = await runGit(code.dir, readEnv, 'fetch', 'origin');
+      expect(later.code, later.out).toBe(0);
+      expect(git(code.dir, 'log', '-1', '--format=%s', 'origin/vibem/run-later')).toBe('upstream');
       // Another token fails; a push from the run still goes nowhere.
       expect(
         (await runGit(code.dir, { ...runEnv, VIBEM_GIT_TOKEN: 'vgr_other' }, 'fetch', 'origin', 'main')).code,
@@ -752,8 +795,9 @@ describe('the read proxy over TLS (VM-580)', () => {
     );
     expect(get(`${proxy}/code.git`, 'http.curloptResolve')).toBe('vibem-master:3100:10.0.1.5');
     expect(get('https://git.example/o/code.git', 'http.curloptResolve')).toBeNull();
-    // No proxied repo, or no CA: nothing about TLS.
-    expect(sessionGitConfig('/h', [], [], [], { url: `${proxy}/`, caFile: '/x' })).not.toContain('sslCAInfo');
+    // No proxied session repo still trusts the CA for the proxy (VM-804: vibem repo clone reads through it); no CA:
+    // nothing about TLS.
+    expect(sessionGitConfig('/h', [], [], [], { url: `${proxy}/`, caFile: '/x' })).toContain('sslCAInfo');
     expect(sessionGitConfig('/h', [], [], [{ remote: 'https://g/x.git', proxy: `${proxy}/x.git` }])).not.toContain(
       'sslCAInfo',
     );

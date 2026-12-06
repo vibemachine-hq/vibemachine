@@ -155,10 +155,10 @@ describe('harness prompts (task 44)', () => {
 
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
-    expect(tokens.dev).toBeLessThanOrEqual(1650);
-    expect(tokens.test).toBeLessThanOrEqual(1600);
-    expect(tokens.merge).toBeLessThanOrEqual(1300);
-    expect(tokens.controller).toBeLessThanOrEqual(900);
+    expect(tokens.dev).toBeLessThanOrEqual(1700); // VM-804: git reads line
+    expect(tokens.test).toBeLessThanOrEqual(1650);
+    expect(tokens.merge).toBeLessThanOrEqual(1350);
+    expect(tokens.controller).toBeLessThanOrEqual(925); // VM-804: repo clone and later branches
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {
