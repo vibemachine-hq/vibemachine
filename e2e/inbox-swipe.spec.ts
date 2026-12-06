@@ -98,7 +98,7 @@ test('inbox on the phone: swipe right answers, swipe left asks for a reason, lon
       { key: 'a', label: 'Vault secret per environment' },
       { key: 'b', label: 'One shared secret' },
     ],
-    default_option: 'a',
+    default: 'a',
   });
   const request = await item({
     type: 'question',
@@ -124,7 +124,7 @@ test('inbox on the phone: swipe right answers, swipe left asks for a reason, lon
       { key: 'a', label: '10' },
       { key: 'b', label: '100' },
     ],
-    default_option: 'b',
+    default: 'b',
   });
 
   await page.goto(`${base()}/inbox?project=${project.id}`);
@@ -195,6 +195,9 @@ test('inbox: a notification tap opens the card in its group without a reload (VM
   });
   // The owner is elsewhere in the app, in another view, with the project group closed.
   await page.goto(`${base()}/inbox?view=fyi`);
+  // The shell registers its service-worker listener once it has rendered: a message before that goes unanswered.
+  await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
+  await quiet(page);
   await page.evaluate(() => ((window as unknown as { vmMarker: number }).vmMarker = 1));
   // What sw.js posts to an open window on a notification tap.
   const answered = await page.evaluate(
