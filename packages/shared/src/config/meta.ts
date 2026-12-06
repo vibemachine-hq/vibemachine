@@ -131,8 +131,16 @@ export type SettingControl =
   /** ISO date-time. */
   | { kind: 'datetime' }
   | { kind: 'cron' }
-  /** A list of strings or numbers; `options` = a fixed set to pick from. */
-  | { kind: 'chips'; options?: readonly string[]; labels?: Readonly<Record<string, string>> }
+  /**
+   * A list of strings or numbers; `options` = a fixed set to pick from. `descriptions` (VM-870: gates) renders the
+   * options as a checkbox list with a line per option, and keeps custom values addable.
+   */
+  | {
+      kind: 'chips';
+      options?: readonly string[];
+      labels?: Readonly<Record<string, string>>;
+      descriptions?: Readonly<Record<string, string>>;
+    }
   /** A vault secret name. */
   | { kind: 'secret' }
   /** A model id; `providerPath` = the config key holding the provider it belongs to, or a provider name itself. */
@@ -189,6 +197,32 @@ function group(g: SettingGroup, entries: Record<string, Entry>): Record<string, 
     ]),
   );
 }
+
+/** The shipped gates (config `gates`) and what each holds back (VM-870: the settings checkboxes). */
+export const GATE_INFO: Readonly<Record<string, { label: string; description: string }>> = {
+  deploy: {
+    label: 'Deploy',
+    description: 'Deploying to an environment (e.g. staging, production) waits for your approval.',
+  },
+  publish: {
+    label: 'Publish',
+    description: 'Publishing a release, package or image to a registry or store waits for your approval.',
+  },
+  push_public: {
+    label: 'Push to public remotes',
+    description:
+      'Pushes to public remotes, e.g. auto pushes to repo mirrors after merges, wait for your approval ' +
+      '(your own "Push now" does not).',
+  },
+  delete_data: {
+    label: 'Delete data',
+    description: 'Deleting data outside the run (databases, volumes, buckets, remote files) waits for your approval.',
+  },
+  hardware_write: {
+    label: 'Write to hardware',
+    description: 'Flashing firmware or changing settings on physical devices waits for your approval.',
+  },
+};
 
 const sw = { kind: 'switch' } as const;
 const sel = (options: readonly string[], labels?: Readonly<Record<string, string>>): SettingControl =>
@@ -828,7 +862,12 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Actions agents must get your approval for before doing them, e.g. deploy, publish, push_public, ' +
         'delete_data, hardware_write. Removing one lets agents do it without asking.',
-      control: chips(),
+      control: {
+        kind: 'chips',
+        options: Object.keys(GATE_INFO),
+        labels: Object.fromEntries(Object.entries(GATE_INFO).map(([k, g]) => [k, g.label])),
+        descriptions: Object.fromEntries(Object.entries(GATE_INFO).map(([k, g]) => [k, g.description])),
+      },
       risk: 'dangerous',
       effect: 'immediate',
     },

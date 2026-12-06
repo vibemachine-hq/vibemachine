@@ -601,10 +601,100 @@ function TimeRange({
   );
 }
 
+/**
+ * Checkboxes with a description per option (VM-870: the gates). Values the options lack (custom gates, a newer
+ * master's) are listed as custom and stay listed once unchecked; new custom values are added below.
+ */
+function CheckList({
+  value,
+  options,
+  labels,
+  descriptions,
+  initialCustom,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: readonly (string | number)[];
+  options: readonly string[];
+  labels?: Readonly<Record<string, string>> | undefined;
+  descriptions: Readonly<Record<string, string>>;
+  initialCustom: readonly (string | number)[];
+  onChange: (v: (string | number)[]) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const [custom, setCustom] = useState<(string | number)[]>(() => [...initialCustom]);
+  const [draft, setDraft] = useState('');
+  const add = () => {
+    const v = draft.trim();
+    if (!v) return;
+    if (!options.includes(v) && !custom.includes(v)) setCustom((c) => [...c, v]);
+    if (!value.includes(v)) onChange([...value, v]);
+    setDraft('');
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5" role="group" aria-label={label}>
+      <ul className="flex min-w-0 flex-col gap-1">
+        {[...options, ...custom].map((o) => {
+          const known = options.includes(String(o));
+          const on = value.includes(o);
+          return (
+            <li key={String(o)} className="min-w-0">
+              <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md px-1 py-1 hover:bg-s2 max-md:py-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 shrink-0"
+                  checked={on}
+                  disabled={disabled}
+                  onChange={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <span className="text-[13px] text-tx">{labels?.[String(o)] ?? String(o)}</span>
+                    <span className="font-mono text-[11px] text-tx3 [overflow-wrap:anywhere]">{String(o)}</span>
+                  </span>
+                  <span className="text-[12px] text-tx3">
+                    {known
+                      ? descriptions[String(o)]
+                      : 'Custom gate: agents name it in vibem approve-request and wait for your approval.'}
+                  </span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <span className="flex max-w-[420px] gap-1.5">
+        <input
+          type="text"
+          data-role="chip-input"
+          aria-label={`Add a custom value to ${label}`}
+          placeholder="Custom gate, e.g. send_email"
+          value={draft}
+          disabled={disabled}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+          className={`${FIELD} flex-1 font-mono text-[12px]`}
+        />
+        <Button onClick={add} disabled={disabled || !draft.trim()}>
+          Add
+        </Button>
+      </span>
+    </div>
+  );
+}
+
 function ChipsInput({
   value,
   options,
   labels,
+  descriptions,
   onChange,
   label,
   disabled,
@@ -613,6 +703,8 @@ function ChipsInput({
   options?: readonly string[] | undefined;
   /** Human names (VM-734): shown in the UI font; raw values stay mono. */
   labels?: Readonly<Record<string, string>> | undefined;
+  /** A line per option (VM-870): the options become a checkbox list. */
+  descriptions?: Readonly<Record<string, string>> | undefined;
   onChange: (v: (string | number)[]) => void;
   label: string;
   disabled?: boolean | undefined;
@@ -620,6 +712,20 @@ function ChipsInput({
   const [draft, setDraft] = useState('');
   // Values this page's option list does not know (a newer master) stay as chips, even once switched off (VM-342).
   const [unknownValues] = useState(() => (options ? value.filter((v) => !options.includes(String(v))) : []));
+  if (options && descriptions) {
+    return (
+      <CheckList
+        value={value}
+        options={options}
+        labels={labels}
+        descriptions={descriptions}
+        initialCustom={unknownValues}
+        onChange={onChange}
+        label={label}
+        disabled={disabled}
+      />
+    );
+  }
   if (options) {
     return (
       <span className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
@@ -1300,6 +1406,7 @@ export function SettingInput({
           value={Array.isArray(value) ? (value as (string | number)[]) : []}
           options={c.options}
           labels={c.labels}
+          descriptions={c.descriptions}
           onChange={onChange}
           label={label}
           disabled={disabled}

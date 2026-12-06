@@ -99,6 +99,29 @@ describe('chips with options (VM-342)', () => {
   });
 });
 
+describe('gates as checkboxes (VM-870)', () => {
+  it('a checkbox per shipped gate with its description; a custom gate stays listed', () => {
+    const value = ['deploy', 'push_public', 'send_email'];
+    const html = wrap(
+      <SettingInput
+        path="gates"
+        meta={resolveSetting('gates', value)}
+        value={value}
+        onChange={() => undefined}
+        ctx={{ valueOf: () => undefined }}
+      />,
+    );
+    const boxes = html.match(/<input type="checkbox"[^>]*>/g) ?? [];
+    expect(boxes).toHaveLength(6);
+    expect(boxes.filter((b) => b.includes('checked'))).toHaveLength(3);
+    expect(html).toContain('Push to public remotes');
+    expect(html).toContain('auto pushes to repo mirrors');
+    expect(html).toContain('Write to hardware');
+    expect(html).toMatch(/send_email[\s\S]*Custom gate/);
+    expect(html).toContain('aria-label="Add a custom value to Gated actions"');
+  });
+});
+
 describe('SettingField', () => {
   const row = (r: Partial<ConfigRow> & { path: string; value: unknown }): ConfigRow => ({
     source: 'default',
