@@ -2940,6 +2940,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   with one `*`. Presets are documents written into a layer (a version-checked merge patch that replaces the role's
   document), not a separate field, so the stored config always shows what is in force. The catalog lives in a zod-free
   module exported from `@vibem/shared/light` because the CLI must not load zod at startup.
+- **2026-12-06 — Permissions enforcement: explicit layer values decide, the default keeps the proven-equal check
+  (task VM-898, part of VM-864).** Every run/controller route maps to one capability, and the services resolve the
+  finer ones (task actions and fields, inbox, sibling runs, other projects, Docker images, git proxy, config security
+  keys). A layer's explicit allow opens past the route scope and the service rule; an explicit deny or `ask` refuses
+  with 403 `permission_denied`. With no layer value the existing check runs. The alternative, deciding only by the
+  resolved value, would make a wrong catalog default silently change rights on upgrade. Here the route map test
+  asserts default ⇔ scope for every mapped route and role, so the default *is* the setting, and the VM-803 probe matrix
+  is identical before and after. To make that equality hold, the catalog defaults were corrected to today's rights
+  (`tasks.start` denied to test runs, `nodes.read` denied to the project controller, `accounts.read` and
+  `integrations.edit` the global controller's). Capabilities were added for routes the foundation had not covered
+  (memory edit/state, milestones, repos, environments, node inspect/manage/test machines, global config read/write,
+  automations, schedules, skills, tools, project management, system). An explicit deny beats `controllers.allow_all`,
+  the standing rights and the security switch, because the owner's most specific statement wins. Confirmations of
+  destructive calls, the other run-locked task fields and `permissions.*` stay outside any grant.
 - **2026-12-06 — CLI list flags, paging and the controllers' MCP default (task VM-854; follows the VM-801 decision).**
   Repeated single-value options used to keep the last value silently (`task ls --status ready --status backlog` listed
   backlog only). The list shorthands (`--status`, `--mode`, `--type`, `--urgency`, `--kind`, `--tag`) of task, run,
