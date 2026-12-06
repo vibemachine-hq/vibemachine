@@ -1,6 +1,7 @@
 // The tool-list API (SPEC §17.32.1, task VM-872): GET/POST /tools/list and POST /tools/requests through the real
 // routes — owner and global controller curate the global list, a project controller edits only its own project's
-// list (also when it names no project), run tokens may only request.
+// list (also when it names no project), run tokens may only request. The legacy /packages lists confine project
+// controllers the same way (task VM-895).
 import type { Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -85,5 +86,30 @@ describe('tool-list routes (task VM-872)', () => {
       payload: { tools: { agent_policy: 'allow' } },
     });
     expect(r.statusCode).toBe(403);
+  });
+});
+
+describe('legacy /packages lists (task VM-895)', () => {
+  it('a project controller without project edits its own project list, never packages.shared', async () => {
+    const add = await call('POST', '/packages', ctl, { attrs: ['jq'] });
+    expect(add.statusCode).toBe(200);
+    expect(add.json()).toEqual({ scope: 'project:shop', wanted: ['jq'] });
+    expect(mdb.repos.config.get()?.data ?? {}).toEqual({});
+    mdb.repos.config.put({ packages: { shared: ['ripgrep'] } });
+    const rm = await call('POST', '/packages/remove', ctl, { attrs: ['ripgrep', 'jq'] });
+    expect(rm.json()).toEqual({ scope: 'project:shop', wanted: [] });
+    expect(mdb.repos.config.get()?.data).toEqual({ packages: { shared: ['ripgrep'] } });
+    expect((await call('POST', '/packages', ctl, { attrs: ['jq'], project: other.slug })).statusCode).toBe(403);
+  });
+
+  it('the owner and the global controller still edit the shared list', async () => {
+    expect((await call('POST', '/packages', owner, { attrs: ['jq'] })).json()).toEqual({
+      scope: 'shared',
+      wanted: ['jq'],
+    });
+    expect((await call('POST', '/packages', globalCtl, { attrs: ['hello'] })).json()).toEqual({
+      scope: 'shared',
+      wanted: ['jq', 'hello'],
+    });
   });
 });

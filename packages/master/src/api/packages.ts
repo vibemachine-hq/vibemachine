@@ -19,6 +19,17 @@ function requester(principal: Principal | null): PackageRequester {
   throw new HttpError(403, 'forbidden', 'not allowed to request packages');
 }
 
+/**
+ * The list a package edit targets (task VM-895): a project controller always edits its own project's list — without
+ * `project` it used to fall through to the cluster-wide shared list, which only the owner and the global controller
+ * may change. Naming another project is refused by the route guard.
+ */
+function listProject(principal: Principal | null, project: string | undefined): string | undefined {
+  const grant = principal?.grant;
+  if (grant?.kind === 'controller' && grant.project !== null) return project ?? grant.project;
+  return project;
+}
+
 function editor(principal: Principal | null): ToolListEditor {
   const actor = actorOf(principal);
   const grant = principal?.grant;
@@ -69,10 +80,10 @@ export function registerPackageRoutes(
     packages.setRevision(body.revision, actorOf(principal)),
   );
   registerRoute(api, routes.addPackages, deps, ({ body, principal }) =>
-    packages.add(body.attrs, body.project, actorOf(principal)),
+    packages.add(body.attrs, listProject(principal, body.project), actorOf(principal)),
   );
   registerRoute(api, routes.removePackages, deps, ({ body, principal }) =>
-    packages.remove(body.attrs, body.project, actorOf(principal)),
+    packages.remove(body.attrs, listProject(principal, body.project), actorOf(principal)),
   );
   registerRoute(api, routes.pinPackage, deps, ({ body, principal }) =>
     packages.pin(body.attr, body.revision, actorOf(principal)),
