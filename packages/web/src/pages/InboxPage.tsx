@@ -53,6 +53,8 @@ import { BulkBar, GroupSelectBox, SelectBox, useSelection } from './inbox/BulkBa
 import { DiscussPanel, SuggestionStrip } from './inbox/DiscussPanel.js';
 import { controllerName, type SuggestionView } from './inbox/discuss.js';
 import { AnsweredRow, CardAnswers, UndoToast } from './inbox/CardAnswers.js';
+import { swipeActions, type SwipeAction } from './inbox/swipe.js';
+import { SwipeRow } from './inbox/SwipeRow.js';
 import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
 import {
   COLLAPSED_STORAGE,
@@ -825,6 +827,8 @@ export function InboxPage() {
         controller={controllerOf(item)}
         onDiscuss={() => set('discuss', item.id)}
         onApplySuggestion={(sv) => applySuggestion(item, sv)}
+        selecting={selection.selecting}
+        {...(view === 'open' ? { onLongPress: () => selection.toggle(item.id) } : {})}
       />
     );
   // In selection mode each open card gets its checkbox (task VM-933).
@@ -1107,7 +1111,12 @@ export function InboxPage() {
               Questions, approvals, proposals, agent decisions and limits show up here as soon as an agent needs you.
             </EmptyState>
           ) : (
-            <section aria-label="Inbox items" className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
+            <section
+              aria-label="Inbox items"
+              // Phones: room under the last card for the action bar over the tab bar (VM-935).
+              className={`relative flex min-w-0 flex-col gap-3 ${selection.selecting ? 'max-md:pb-44' : ''}`}
+              {...live.hoverProps}
+            >
               {selection.selecting && view === 'open' ? (
                 <BulkBar
                   visible={selectable}
@@ -1518,10 +1527,16 @@ function InboxCard({
   controller = 'controller',
   onDiscuss,
   onApplySuggestion,
+  onLongPress,
+  selecting = false,
 }: {
   item: InboxItem;
   selected: boolean;
   onSelect: () => void;
+  /** Phone (VM-935): a long press selects the card for bulk actions. */
+  onLongPress?: () => void;
+  /** Selection mode: no swipes, a long press toggles the card. */
+  selecting?: boolean;
   /** The discuss panel shows this card (VM-932): it keeps the focus ring. */
   discussing?: boolean;
   /** "Shop controller": who a suggestion comes from. */
@@ -1544,6 +1559,15 @@ function InboxCard({
   const infoActions = item.type === 'node' && item.status === 'open';
   // One-click answer controls on the card (task VM-930); the option line stays for items answered expanded.
   const answerable = !!onAnswer && cardControls(item).layout !== 'none';
+  // Phone gestures (VM-935): swipe right = recommended / OK / Got it, left = the reason sheet of the negative option.
+  const swipe = onAnswer ? swipeActions(item) : { right: null, left: null };
+  const [reasonKey, setReasonKey] = useState<string | null>(null);
+  const onSwipe = (a: SwipeAction) => {
+    if (a.kind === 'answer') onAnswer?.(a.option, undefined, a.label);
+    else if (a.kind === 'acknowledge') mutations.ack.mutate([item.id]);
+    else if (a.kind === 'reason') setReasonKey(a.option);
+    else onSelect();
+  };
   if (held && answers) {
     return (
       <article
@@ -1561,87 +1585,102 @@ function InboxCard({
     );
   }
   return (
-    <article
-      {...rowProps()}
-      id={`inbox-item-${item.id}`}
-      data-inbox-card={item.id}
-      {...(needsDoubleKey(item) ? { 'data-double-key': '' } : {})}
-      className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
-        selected ? 'border-tx3 bg-s2' : 'border-bd'
-      }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}${
-        focused || discussing ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''
-      } relative`}
-      style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
+    <SwipeRow
+      actions={swipe}
+      onAction={onSwipe}
+      onLongPress={item.status === 'open' && onLongPress ? onLongPress : null}
+      disabled={selecting}
     >
-      {onDiscuss ? (
-        // Discuss with the controller beside the list (task VM-932, key `c`).
-        <button
-          type="button"
-          data-discuss=""
-          aria-label="Discuss this card"
-          title="Discuss with the controller (c)"
-          aria-pressed={discussing}
-          onClick={onDiscuss}
-          className={`absolute top-1.5 right-1.5 z-[1] grid size-8 place-items-center rounded-md hover:bg-s3 hover:text-tx max-md:size-11 ${
-            discussing ? 'text-ac' : 'text-tx3'
+      <article
+        {...rowProps()}
+        id={`inbox-item-${item.id}`}
+        data-inbox-card={item.id}
+        {...(needsDoubleKey(item) ? { 'data-double-key': '' } : {})}
+        className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
+          selected ? 'border-tx3 bg-s2' : 'border-bd'
+        }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}${
+          focused || discussing ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''
+        } relative`}
+        style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
+      >
+        {onDiscuss ? (
+          // Discuss with the controller beside the list (task VM-932, key `c`).
+          <button
+            type="button"
+            data-discuss=""
+            aria-label="Discuss this card"
+            title="Discuss with the controller (c)"
+            aria-pressed={discussing}
+            onClick={onDiscuss}
+            className={`absolute top-1.5 right-1.5 z-[1] grid size-8 place-items-center rounded-md hover:bg-s3 hover:text-tx max-md:size-11 ${
+              discussing ? 'text-ac' : 'text-tx3'
+            }`}
+          >
+            <MessageSquare size={15} aria-hidden />
+          </button>
+        ) : null}
+        <RowButton
+          onClick={onSelect}
+          aria-current={selected ? 'true' : undefined}
+          className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12 ${
+            onDiscuss ? 'pr-11 max-md:pr-14' : ''
           }`}
         >
-          <MessageSquare size={15} aria-hidden />
-        </button>
-      ) : null}
-      <RowButton
-        onClick={onSelect}
-        aria-current={selected ? 'true' : undefined}
-        className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12 ${
-          onDiscuss ? 'pr-11 max-md:pr-14' : ''
-        }`}
-      >
-        <Pills item={item} />
-        <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
-        {item.status === 'open' && item.stale_reason ? (
-          <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
-            {`Stale: ${item.stale_reason}`}
-          </span>
+          <Pills item={item} />
+          <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
+          {item.status === 'open' && item.stale_reason ? (
+            <span className="text-[12px] break-words text-tx3" data-testid="stale-reason">
+              {`Stale: ${item.stale_reason}`}
+            </span>
+          ) : null}
+          {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
+          {item.options.length > 0 && !infoActions && !answerable ? (
+            <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
+              {item.options.map((o, i) => (
+                <span key={o.key} className="min-w-0 break-words">
+                  {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
+                  {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
+                  {o.label}
+                  {o.key === item.default_option ? (
+                    <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
+                  ) : null}
+                  {o.key === item.recommended_option ? <RecommendedBadge /> : null}
+                </span>
+              ))}
+            </span>
+          ) : null}
+        </RowButton>
+        {isUpdateDigest(item) ? (
+          <div className="px-3 pb-2.5">
+            <UpdateAll />
+          </div>
         ) : null}
-        {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
-        {item.options.length > 0 && !infoActions && !answerable ? (
-          <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
-            {item.options.map((o, i) => (
-              <span key={o.key} className="min-w-0 break-words">
-                {/* A lone option needs no letter ("A OK" read like a typo, task 349). */}
-                {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
-                {o.label}
-                {o.key === item.default_option ? (
-                  <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
-                ) : null}
-                {o.key === item.recommended_option ? <RecommendedBadge /> : null}
-              </span>
-            ))}
-          </span>
+        {item.type === 'health' && item.status === 'open' ? (
+          <div className="px-3 pb-2.5" data-testid="got-it">
+            <GotIt item={item} similar={similar} mutations={mutations} />
+          </div>
         ) : null}
-      </RowButton>
-      {isUpdateDigest(item) ? (
-        <div className="px-3 pb-2.5">
-          <UpdateAll />
-        </div>
-      ) : null}
-      {item.type === 'health' && item.status === 'open' ? (
-        <div className="px-3 pb-2.5" data-testid="got-it">
-          <GotIt item={item} similar={similar} mutations={mutations} />
-        </div>
-      ) : null}
-      {infoActions ? (
-        <div className="px-3 pb-2.5" data-testid="info-actions">
-          <InfoActions item={item} mutations={mutations} />
-        </div>
-      ) : null}
-      {onApplySuggestion && onDiscuss ? (
-        <SuggestionStrip item={item} name={controller} onApply={onApplySuggestion} onOpen={onDiscuss} />
-      ) : null}
-      {answerable && onAnswer ? (
-        <CardAnswers item={item} focused={focused} armed={armed} onAnswer={onAnswer} onWords={onSelect} />
-      ) : null}
-    </article>
+        {infoActions ? (
+          <div className="px-3 pb-2.5" data-testid="info-actions">
+            <InfoActions item={item} mutations={mutations} />
+          </div>
+        ) : null}
+        {onApplySuggestion && onDiscuss ? (
+          <SuggestionStrip item={item} name={controller} onApply={onApplySuggestion} onOpen={onDiscuss} />
+        ) : null}
+        {answerable && onAnswer ? (
+          <CardAnswers
+            item={item}
+            focused={focused}
+            armed={armed}
+            onAnswer={onAnswer}
+            onWords={onSelect}
+            reasonRequest={reasonKey}
+            onReasonClosed={() => setReasonKey(null)}
+          />
+        ) : null}
+      </article>
+    </SwipeRow>
   );
 }
 

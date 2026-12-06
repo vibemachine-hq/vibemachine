@@ -740,6 +740,15 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   owner checks are never approved or accepted in bulk**, only resolved with a reason; proposals and blocked items are
   skipped by *Accept recommended*. Each item is applied and audited on its own, plus one `inbox.bulk` event; `vibem
   inbox bulk <ack|accept|resolve|discuss>` does the same from the CLI (and MCP `bulk_inbox_items`).
+- **Phone gestures** (task VM-935): on touch screens a card swipes. Right = the recommended option (else the default),
+  OK on agent decisions, Approve / Done on two-way cards, Got it on health, Mark read on digests — held for Undo like a
+  tap; left = the negative option (Decline…, Reject…, Failed…, Change…), which opens the reason sheet. A swipe arms at
+  40 % of the card's width; vertical moves scroll. **Gated approvals and owner checks are never answered by a swipe**:
+  a right swipe opens the card; cards without a one-tap answer (no recommendation or default, secrets, re-logins,
+  nodes) open too. A long press (0.5 s) starts selection mode with the card selected; on phones the bulk bar sits in
+  place of the tab bar. Notification taps: the service worker asks an open window to route to the item's link
+  (`/inbox?item=<id>`) in place, without a reload (the card opens expanded in its project and task group); a window
+  that does not answer within a second is navigated, and with no window a new one opens.
 - **One question per card** (owner request, task VM-927): a `question`/`decision` holds exactly one question with its
   own options (that answer that question), default and recommendation (`recommended_option`). `POST /inbox` refuses
   items that pack several (Q1/Q2 markers, numbered questions, options keyed per question) with a message to split
