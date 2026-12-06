@@ -52,7 +52,6 @@ import {
   RULES_SOURCE,
 } from '@vibem/shared/node';
 import { CLONE_PLAN_FILE, writeClonePlan, type ClonedRepo, type ClonePlan, type ClonePlanRepo } from './clone-plan.js';
-import { openSshPrivateKey } from './ssh-key.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
 export interface GitRunner {
@@ -143,11 +142,20 @@ export interface GitCredentials {
   origin: string;
 }
 
-/** The project's SSH deploy key (PEM) and pinned host keys (known_hosts lines) for one session (task 323). */
+/**
+ * How the node reaches this session's SSH repos (task VM-963): through the master's git proxy (`url` = its base as the
+ * node reaches it, `…/git-proxy`) with the node's own proxy token; `ca` = the master's CA (PEM) for https, `resolve` =
+ * git's `http.curloptResolve` entry for the certificate's host name. The deploy key never leaves the master.
+ */
 export interface SshCredentials {
-  key: string;
-  knownHosts: string;
+  url: string;
+  token: string;
+  ca?: string;
+  resolve?: string;
 }
+
+/** Env marker of {@link Workspace.sshEnv}: the proxy base SSH remotes are rewritten to. */
+const SSH_PROXY_ENV = 'VIBEM_NODE_SSH_PROXY';
 
 /** Remote transports the node may use (git `protocol.<name>.allow`); `file` only for tests. */
 export type GitProtocol = 'http' | 'https' | 'ssh' | 'file';
@@ -361,49 +369,64 @@ export class WorkspaceManager {
   private remoteArgs(repo: WorkspaceRepo, env: Readonly<Record<string, string>> = {}): string[] {
     if (!repo.remote.trim()) throw new GitError(`${repo.name}: the repo has no remote (no git provider configured)`);
     const protocol = remoteProtocol(repo.remote);
-    // SSH only with the project's deploy key and pinned host keys (task 323): never the node user's own keys.
-    const allowed: readonly GitProtocol[] =
-      env.GIT_SSH_COMMAND && !this.protocols.includes('ssh') ? [...this.protocols, 'ssh'] : this.protocols;
+    // SSH remotes only through the master's git proxy with the node's token (VM-963): the deploy key stays on the
+    // master, ssh is never allowed here (an unrewritten spelling fails instead of using the node user's own keys).
+    const proxy = env[SSH_PROXY_ENV];
+    if (protocol === 'ssh' && proxy) {
+      const viaProxy = sshRemoteSpellings(repo.remote);
+      if (!viaProxy) throw new GitError(`${repo.name}: this SSH remote cannot go through the master's git proxy`);
+      const transports = (['http', 'https', 'file'] as const).filter((p) => p !== 'file' || this.protocols.includes(p));
+      return [
+        '-c',
+        'protocol.allow=never',
+        ...transports.flatMap((p) => ['-c', `protocol.${p}.allow=always`]),
+        ...viaProxy.spellings.flatMap((sp) => ['-c', `url.${proxy}/${viaProxy.name}.git.insteadOf=${sp}`]),
+      ];
+    }
+    const allowed = this.protocols.filter((p) => p !== 'ssh');
     if (!protocol || !(allowed as readonly string[]).includes(protocol)) {
       throw new GitError(
         `${repo.name}: remote transport ${protocol ?? 'helper'} is not allowed on this node` +
-          (protocol === 'ssh' ? ' (no deploy key for this session)' : ''),
+          (protocol === 'ssh' ? " (SSH repos go through the master's git proxy: no proxy token for this session)" : ''),
       );
     }
     return ['-c', 'protocol.allow=never', ...allowed.flatMap((p) => ['-c', `protocol.${p}.allow=always`])];
   }
 
   /**
-   * Writes the project's deploy key and pinned host keys for one session (`<root>/.ssh/<slug>/<id>/`, 0700/0600,
-   * outside every mount) and returns the env that makes git use only them (task 323): no ssh config, no agent, no
-   * other identities, strict host key checking against the pinned keys only.
+   * The env that sends this session's SSH repos through the master's git proxy with the node's token (task VM-963):
+   * the deploy key never reaches the node. The token, the proxy's CA (`<root>/.ssh/<slug>/<id>/ca.pem`, 0600 in 0700,
+   * outside every mount) and git's resolve entry go into git config via `GIT_CONFIG_*` env (never argv), scoped to the
+   * proxy URL; {@link remoteArgs} rewrites each SSH remote's spellings to the proxy (`insteadOf`). ssh itself is never
+   * allowed on the node.
    */
   private async sshEnv(slug: string, id: string, ssh: SshCredentials | undefined): Promise<Record<string, string>> {
-    if (!ssh?.key) return {};
-    const dir = this.sshDir(slug, id);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await chmod(dir, 0o700);
-    const key = join(dir, 'id_deploy');
-    const known = join(dir, 'known_hosts');
-    // OpenSSH's own key format: older OpenSSH (9.2, Debian 12) cannot load the stored PKCS#8 PEM (task VM-129).
-    const material = openSshPrivateKey(ssh.key);
-    await writeFile(key, material.endsWith('\n') ? material : `${material}\n`, { mode: 0o600 });
-    await chmod(key, 0o600);
-    await writeFile(known, ssh.knownHosts, { mode: 0o600 });
+    if (!ssh?.token || !/^https?:\/\/[^\s]+$/.test(ssh.url)) return {};
+    const base = ssh.url.replace(/\/+$/, '');
+    const config: [string, string][] = [
+      [
+        `http.${base}/.extraHeader`,
+        `Authorization: Basic ${Buffer.from(`vibem-node:${ssh.token}`).toString('base64')}`,
+      ],
+    ];
+    if (ssh.ca) {
+      const dir = this.sshDir(slug, id);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await chmod(dir, 0o700);
+      const ca = join(dir, 'ca.pem');
+      await writeFile(ca, ssh.ca, { mode: 0o600 });
+      config.push([`http.${base}/.sslCAInfo`, ca]);
+    }
+    if (ssh.resolve) config.push([`http.${base}/.curloptResolve`, ssh.resolve]);
     return {
-      GIT_SSH_COMMAND: [
-        'ssh',
-        '-F /dev/null',
-        `-i ${shq(key)}`,
-        '-o IdentitiesOnly=yes',
-        '-o IdentityAgent=none',
-        '-o BatchMode=yes',
-        '-o StrictHostKeyChecking=yes',
-        `-o UserKnownHostsFile=${shq(known)}`,
-        '-o GlobalKnownHostsFile=/dev/null',
-        '-o ConnectTimeout=20',
-      ].join(' '),
-      SSH_AUTH_SOCK: '',
+      [SSH_PROXY_ENV]: base,
+      GIT_CONFIG_COUNT: String(config.length),
+      ...Object.fromEntries(
+        config.flatMap(([k, v], i) => [
+          [`GIT_CONFIG_KEY_${i}`, k],
+          [`GIT_CONFIG_VALUE_${i}`, v],
+        ]),
+      ),
     };
   }
 
@@ -1391,7 +1414,6 @@ export class WorkspaceManager {
       title: string;
       deleteHead?: boolean;
       credentials?: GitCredentials;
-      ssh?: SshCredentials;
     },
   ): Promise<MergeBranchResult> {
     const id = `merge-${process.pid}-${Date.now()}-${randomBytes(3).toString('hex')}`;
@@ -1401,11 +1423,10 @@ export class WorkspaceManager {
     // repo; removed afterwards.
     const dir = join(this.projectDir(slug), 'merges', `${id}.git`);
     try {
-      const ssh = await this.sshEnv(slug, id, input.ssh);
-      return await this.mergeIn(dir, repo, input, ssh);
+      // SSH remotes merge on the master (VM-963): here they fail in remoteArgs (no ssh, no proxy token).
+      return await this.mergeIn(dir, repo, input, {});
     } finally {
       await rm(dir, { recursive: true, force: true });
-      await rm(this.sshDir(slug, id), { recursive: true, force: true });
     }
   }
 

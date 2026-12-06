@@ -5,7 +5,12 @@ import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { BuiltinGitProvider } from '../src/git/builtin.js';
 import { registerGitHttp } from '../src/git/http.js';
-import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from '../src/git/read-proxy.js';
+import {
+  GitReadProxy,
+  projectReadProxyUpstream,
+  registerGitReadProxy,
+  type ProxyPushAudit,
+} from '../src/git/read-proxy.js';
 import { SshBridge } from '../src/git/ssh-bridge.js';
 import { generateDeployKey } from '../src/git/ssh.js';
 import { listenOnTestPort } from './ports.js';
@@ -16,6 +21,8 @@ export interface ReadProxyStand {
   proxy: GitReadProxy;
   /** Commits into the upstream repos (by their upstream name). */
   seeder: BuiltinGitProvider;
+  /** Pushes through the proxy (agent and node tokens; agents' `git.push_own` is denied here, VM-963). */
+  pushes: ProxyPushAudit[];
   close(): Promise<void>;
 }
 
@@ -86,13 +93,18 @@ export async function startReadProxyStand(
   const deployKey = generateDeployKey();
   const bridge = new SshBridge({
     dir: join(root, 'ssh-bridge'),
-    // The remote command is `git-upload-pack 'acme/<upstream>.git'`: the seeder's bare repo of that name.
+    // The remote command is `git-upload-pack 'acme/<upstream>.git'` (or `git-receive-pack`, VM-963): the seeder's bare
+    // repo of that name.
     spawnSsh: (argv, env) => {
-      const name = /acme\/([A-Za-z0-9._-]+)\.git'$/.exec(argv.at(-1) ?? '')?.[1] ?? 'missing';
-      return spawn('git', ['upload-pack', seeder.repoDir(name)], { env: { ...process.env, ...env }, stdio: 'pipe' });
+      const m = /^git-(upload-pack|receive-pack) 'acme\/([A-Za-z0-9._-]+)\.git'$/.exec(argv.at(-1) ?? '');
+      return spawn('git', [m?.[1] ?? 'upload-pack', seeder.repoDir(m?.[2] ?? 'missing')], {
+        env: { ...process.env, ...env },
+        stdio: 'pipe',
+      });
     },
   });
   const proxy = new GitReadProxy();
+  const pushes: ProxyPushAudit[] = [];
   const port = await listen(() => {
     const app = Fastify();
     registerGitReadProxy(
@@ -113,7 +125,12 @@ export async function startReadProxyStand(
       ),
       undefined,
       undefined,
-      undefined,
+      // Agents may not push here: only node tokens (VM-963) get through, with the push rules.
+      {
+        mayPush: () => false,
+        limits: () => ({ maxBlobBytes: 8 << 20, maxBytes: 64 << 20 }),
+        onPush: (p) => pushes.push(p),
+      },
       undefined,
       bridge,
     );
@@ -123,6 +140,7 @@ export async function startReadProxyStand(
     proxyUrl: `http://127.0.0.1:${port}/git-proxy`,
     proxy,
     seeder,
+    pushes,
     close: async () => {
       for (const app of apps) await app.close();
     },

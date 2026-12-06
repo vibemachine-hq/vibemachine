@@ -107,10 +107,26 @@ export class SshMerger {
     env: NodeJS.ProcessEnv,
   ): Promise<MergeBranchResult> {
     // Only SSH to the record remote: no other transport, no hooks or config from anywhere but this command line.
-    const transport = ['-c', 'protocol.allow=never', '-c', 'protocol.ssh.allow=always', '-c', 'core.hooksPath=/dev/null'];
+    const transport = [
+      '-c',
+      'protocol.allow=never',
+      '-c',
+      'protocol.ssh.allow=always',
+      '-c',
+      'core.hooksPath=/dev/null',
+    ];
     const git = (args: string[]) => run(['-c', 'core.hooksPath=/dev/null', ...args], env);
     await git(['init', '--quiet', '--bare', dir]);
-    await git([...transport, '-C', dir, 'fetch', '--quiet', '--no-tags', remote, '+refs/heads/*:refs/remotes/origin/*']);
+    await git([
+      ...transport,
+      '-C',
+      dir,
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      remote,
+      '+refs/heads/*:refs/remotes/origin/*',
+    ]);
     const resolve = (b: string) =>
       git(['-C', dir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${b}^{commit}`]).then(
         (out) => out.trim(),

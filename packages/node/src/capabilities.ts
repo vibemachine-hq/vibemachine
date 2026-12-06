@@ -668,7 +668,6 @@ async function gitMerge(workspace: WorkspaceManager, msg: NodeGitMergeMessage): 
     title: msg.title,
     deleteHead: msg.delete_head,
     ...(credentials ? { credentials } : {}),
-    ...(msg.ssh ? { ssh: { key: msg.ssh.key, knownHosts: msg.ssh.known_hosts } } : {}),
   });
 }
 

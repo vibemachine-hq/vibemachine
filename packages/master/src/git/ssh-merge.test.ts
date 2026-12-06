@@ -44,7 +44,11 @@ beforeEach(async () => {
     [
       '#!/bin/sh',
       `printf '%s\\n' "$*" >> '${log}'`,
-      'prev=""; for a in "$@"; do if [ "$prev" = "-i" ]; then stat -c %a "$a" >> ' + `'${log}'` + '; head -1 "$a" >> ' + `'${log}'` + '; fi; prev="$a"; done',
+      'prev=""; for a in "$@"; do if [ "$prev" = "-i" ]; then stat -c %a "$a" >> ' +
+        `'${log}'` +
+        '; head -1 "$a" >> ' +
+        `'${log}'` +
+        '; fi; prev="$a"; done',
       'for last; do :; done',
       'exec sh -c "$last"',
       '',
@@ -131,9 +135,9 @@ describe('SshMerger (VM-963)', () => {
   it('reports a host key mismatch to the rescan hook and fails the merge', async () => {
     writeFileSync(fakeSsh, '#!/bin/sh\necho "Host key verification failed." >&2\nexit 255\n');
     const failures: string[] = [];
-    await expect(
-      merger((r) => failures.push(r)).merge(up(), { head: 'main', base: 'x', title: 'x' }),
-    ).rejects.toThrow(/Host key verification failed/);
+    await expect(merger((r) => failures.push(r)).merge(up(), { head: 'main', base: 'x', title: 'x' })).rejects.toThrow(
+      /Host key verification failed/,
+    );
     expect(failures).toEqual([up().remote]);
     expect(existsSync(mergeDir) ? readdirSync(mergeDir) : []).toEqual([]);
   });

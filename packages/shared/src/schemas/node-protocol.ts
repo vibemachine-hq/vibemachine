@@ -1553,7 +1553,7 @@ export type NodeFilesMessage = z.infer<typeof NodeFilesMessage>;
 
 /**
  * Master → node (protocol 14, task 333): merge `head` into `base` of a repo without a merging provider (a generic
- * remote, SPEC §17.33) in a throwaway repo on the node and push `base`; answered by `command.result` with a `MergeBranchResult`.
+ * remote with a vault credential, SPEC §17.33; SSH remotes merge on the master since VM-963) in a throwaway repo on the node and push `base`; answered by `command.result` with a `MergeBranchResult`.
  * `credentials` = the remote's credential (only sent over a secure channel, like session secrets); error codes
  * `invalid`, `failed`.
  */
@@ -1567,11 +1567,8 @@ export const NodeGitMergeMessage = z.object({
   title: z.string().max(500),
   delete_head: z.boolean(),
   credentials: z.object({ username: z.string().max(255), password: z.string().max(65536) }).nullable(),
-  /** SSH remotes (task 323): the project's deploy key (PEM) and the pinned host keys (known_hosts lines). */
-  ssh: z
-    .object({ key: z.string().max(16384), known_hosts: z.string().max(65536) })
-    .nullable()
-    .optional(),
+  // No `ssh` any more (task VM-963): SSH remotes merge on the master, the deploy key never reaches a node. An older
+  // master's `ssh` field is stripped by the schema.
 });
 export type NodeGitMergeMessage = z.infer<typeof NodeGitMergeMessage>;
 
