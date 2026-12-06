@@ -5535,7 +5535,12 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    yet). Ollama was dropped from the plan (owner 2026-12-06).
 3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Bitbucket, Docker Hub, Jira Cloud, Slack,
    Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
-   spend caps for paid APIs (checklist VM-861). On demand or nightly; a missing token skips with one owner-check item.
+   spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,
+   secret names, spend cap and what runs). On demand or nightly; a missing token skips with one owner-check item.
+   Paid APIs (Gemini, OpenRouter) run only below `integrations.smoke_spend_cap_usd.<provider>` (default 1 USD): the
+   provider's own meter (OpenRouter: the key's usage) or, without one (Gemini), the master's ledger of the costs smoke
+   checks reported this calendar month (from the `integration.smoke` events); at the cap the result is `capped` and
+   nothing is called (`0` = never); an unknown spend does not stop today's free checks.
    Never part of the gate; never spends the owner's main accounts (rule 5).
    The master runs them (principle 1, tokens never enter a run): fixed vault secrets `SMOKE_<PROVIDER>_…`
    (`LIVE_SMOKE_PROVIDERS`), one read-only call each that spends nothing (GitHub `/user`, a GHCR and a Docker Hub

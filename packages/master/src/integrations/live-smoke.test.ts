@@ -37,7 +37,10 @@ const json =
   () =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-function service(checks?: Partial<Record<LiveSmokeProvider, SmokeCheck>>) {
+function service(
+  checks?: Partial<Record<LiveSmokeProvider, SmokeCheck>>,
+  extra: Partial<ConstructorParameters<typeof LiveSmokeService>[0]> = {},
+) {
   const redactor = new Redactor();
   return new LiveSmokeService({
     repos: db.repos,
@@ -48,6 +51,7 @@ function service(checks?: Partial<Record<LiveSmokeProvider, SmokeCheck>>) {
     redact: (t) => redactor.redactString(t),
     now: () => Date.parse('2026-12-06T03:00:00Z'),
     ...(checks ? { checks } : {}),
+    ...extra,
   });
 }
 const openItem = (type: 'owner_task' | 'health', key: string) =>
@@ -225,5 +229,80 @@ describe('live smoke (VM-822)', () => {
     expect(await schedules.tick()).toBe(1);
     expect(calls).toEqual([['github']]);
     expect(db.repos.schedules.get(s.id)).toMatchObject({ last_status: 'succeeded' });
+  });
+});
+
+describe('spend caps of paid APIs (VM-861)', () => {
+  const caps =
+    (gemini: number, openrouter = 1) =>
+    () => ({ gemini, openrouter });
+  let calls: string[];
+  const counted =
+    (p: LiveSmokeProvider, cost?: number): SmokeCheck =>
+    () => {
+      calls.push(p);
+      return Promise.resolve({ ok: true, identity: `${p}-key`, ...(cost !== undefined ? { cost_usd: cost } : {}) });
+    };
+  beforeEach(() => {
+    calls = [];
+    vault.put({ name: 'SMOKE_GEMINI_API_KEY', value: 'gemini-test-key-0001' });
+    vault.put({ name: 'SMOKE_OPENROUTER_API_KEY', value: 'sk-or-test-key-0001' });
+  });
+
+  it('a fake meter at the cap stops the check: capped, not called, no failure item', async () => {
+    const r = await service(
+      { gemini: counted('gemini') },
+      { spendCaps: caps(1), meters: { gemini: () => Promise.resolve(1.5) } },
+    ).run(['gemini'], 'owner');
+    expect(r.results[0]).toMatchObject({
+      status: 'capped',
+      spend: { spent_usd: 1.5, cap_usd: 1 },
+      error:
+        'spend cap reached: the test account has spent $1.50 of $1.00 (integrations.smoke_spend_cap_usd.gemini); not called',
+    });
+    expect(r.capped).toBe(1);
+    expect(calls).toEqual([]);
+    expect(openItem('health', LIVE_SMOKE_FAILING_KEY)).toHaveLength(0);
+  });
+
+  it('below the cap it runs and reports the spend; cap 0 never calls it', async () => {
+    const meters = { gemini: () => Promise.resolve(0.4) };
+    const ok = await service({ gemini: counted('gemini') }, { spendCaps: caps(1), meters }).run(['gemini'], 'owner');
+    expect(ok.results[0]).toMatchObject({ status: 'ok', spend: { spent_usd: 0.4, cap_usd: 1 } });
+    const off = await service({ gemini: counted('gemini') }, { spendCaps: caps(0), meters }).run(['gemini'], 'owner');
+    expect(off.results[0]!.status).toBe('capped');
+    expect(calls).toEqual(['gemini']);
+  });
+
+  it("without a provider meter the master's ledger of reported costs counts this month", async () => {
+    // The test database's clock runs in November 2026; earlier months would not count.
+    const opts = {
+      spendCaps: caps(1),
+      meters: { gemini: () => Promise.resolve(null) },
+      now: () => Date.parse('2026-11-30T12:00:00Z'),
+    };
+    const statuses: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await service({ gemini: counted('gemini', 0.6) }, opts).run(['gemini'], 'owner');
+      statuses.push(r.results[0]!.status);
+      if (i === 1) expect(r.results[0]!.spend).toEqual({ spent_usd: 0.6, cap_usd: 1 });
+    }
+    expect(statuses).toEqual(['ok', 'ok', 'capped']);
+    expect(calls).toEqual(['gemini', 'gemini']);
+  });
+
+  it("OpenRouter's own meter is the key's usage; an unknown spend does not block the free check", async () => {
+    answers['https://openrouter.ai/api/v1/key'] = json(200, { data: { label: 'smoke', usage: 2.5, limit: 5 } });
+    const r = await service({ openrouter: counted('openrouter') }, { spendCaps: caps(1, 2) }).run(
+      ['openrouter'],
+      'owner',
+    );
+    expect(r.results[0]).toMatchObject({ status: 'capped', spend: { spent_usd: 2.5, cap_usd: 2 } });
+    answers['https://openrouter.ai/api/v1/key'] = json(500, {});
+    const unknown = await service({ openrouter: counted('openrouter') }, { spendCaps: caps(1, 2) }).run(
+      ['openrouter'],
+      'owner',
+    );
+    expect(unknown.results[0]).toMatchObject({ status: 'ok', spend: { spent_usd: 0, cap_usd: 2 } });
   });
 });

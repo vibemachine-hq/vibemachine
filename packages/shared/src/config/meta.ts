@@ -2017,6 +2017,24 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
+    'integrations.smoke_spend_cap_usd.gemini': {
+      label: 'Gemini smoke spend cap',
+      description:
+        'USD the Gemini test account of the live smoke tests may have spent this month (counted by the master); at the ' +
+        'cap the smoke run skips Gemini as capped. 0 = never call it. Use a capped test key, never your main one.',
+      control: { kind: 'number', min: 0, max: 1000, step: 0.5 },
+      effect: 'immediate',
+      unit: 'USD',
+    },
+    'integrations.smoke_spend_cap_usd.openrouter': {
+      label: 'OpenRouter smoke spend cap',
+      description:
+        "USD the OpenRouter test key may have used (OpenRouter's own usage of the key); at the cap the smoke run skips " +
+        'OpenRouter as capped. 0 = never call it. Give the key a credit limit on OpenRouter too.',
+      control: { kind: 'number', min: 0, max: 1000, step: 0.5 },
+      effect: 'immediate',
+      unit: 'USD',
+    },
     'integrations.roles.repo_host': {
       label: 'Repo host',
       description:

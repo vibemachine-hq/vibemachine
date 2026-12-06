@@ -15,8 +15,11 @@
  *   schedule (`action: {kind: integration_smoke}`).
  */
 import {
+  DEFAULT_CONFIG,
+  LIVE_SMOKE_PAID,
   LIVE_SMOKE_PROVIDER_IDS,
   LIVE_SMOKE_PROVIDERS,
+  type LiveSmokePaidProvider,
   type InboxItem,
   type JsonObject,
   type LiveSmokeProvider,
@@ -41,6 +44,8 @@ export interface SmokeOutcome {
   identity?: string | null;
   detail?: string | null;
   error?: string | null;
+  /** What the call cost (USD) on a paid API (task VM-861); the master's ledger counts it toward the spend cap. */
+  cost_usd?: number;
 }
 
 export interface SmokeContext {
@@ -50,6 +55,12 @@ export interface SmokeContext {
 }
 
 export type SmokeCheck = (ctx: SmokeContext) => Promise<SmokeOutcome>;
+
+/**
+ * What a paid API's test account has spent so far (USD), read before its check (task VM-861); null = the provider has
+ * no meter (the master's ledger counts instead). Throwing = unknown.
+ */
+export type SpendMeter = (ctx: SmokeContext) => Promise<number | null>;
 
 interface Answer {
   status: number;
@@ -225,9 +236,32 @@ export const LIVE_SMOKE_CHECKS: Record<LiveSmokeProvider, SmokeCheck> = {
   },
 };
 
+/**
+ * The providers' own spend meters (task VM-861): OpenRouter reports the key's usage (USD credits, read-only, free).
+ * Gemini has no usage API: the master's ledger of smoke costs counts for it.
+ */
+export const LIVE_SMOKE_METERS: Partial<Record<LiveSmokePaidProvider, SpendMeter>> = {
+  async openrouter(ctx) {
+    const a = expectOk(
+      await call(ctx, 'https://openrouter.ai/api/v1/key', {
+        headers: { authorization: `Bearer ${need(ctx, 'SMOKE_OPENROUTER_API_KEY')}` },
+      }),
+    );
+    const usage = (a.json?.data as Record<string, unknown> | undefined)?.usage;
+    return typeof usage === 'number' && usage >= 0 ? usage : null;
+  },
+};
+
+/** USD to two decimals (`$0.42`). */
+const usd = (n: number) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
+
 export interface LiveSmokeDeps {
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
-  repos: Pick<Repositories, 'inbox'>;
+  repos: Pick<Repositories, 'inbox'> & Partial<Pick<Repositories, 'events'>>;
+  /** `integrations.smoke_spend_cap_usd` of the global config (task VM-861); absent = the defaults. */
+  spendCaps?: () => Record<LiveSmokePaidProvider, number>;
+  /** Replaces the providers' spend meters (tests: a fake meter). */
+  meters?: Partial<Record<LiveSmokePaidProvider, SpendMeter>>;
   events?: EventBus;
   fetch?: FetchLike;
   /** Every secret something uses, with who uses it (InlineSecrets.uses): the main-account guard. */
@@ -318,14 +352,29 @@ export class LiveSmokeService {
             };
           }
         }
+        const ctx: SmokeContext = { fetch: fetchFn, secret: (n) => values.get(n) ?? null };
+        // Paid APIs (VM-861): read the spend first; at the cap the provider is not called.
+        const spend = isPaid(provider) ? await this.spend(provider, ctx) : undefined;
+        if (spend && spend.spent_usd !== null && spend.spent_usd >= spend.cap_usd) {
+          return {
+            ...base,
+            status: 'capped',
+            missing_secrets: [],
+            spend,
+            error:
+              `spend cap reached: the test account has spent ${usd(spend.spent_usd)} of ${usd(spend.cap_usd)} ` +
+              `(integrations.smoke_spend_cap_usd.${provider}); not called`,
+          };
+        }
         const check = this.deps.checks?.[provider] ?? LIVE_SMOKE_CHECKS[provider];
         const t0 = this.now();
         let outcome: SmokeOutcome;
         try {
-          outcome = await check({ fetch: fetchFn, secret: (n) => values.get(n) ?? null });
+          outcome = await check(ctx);
         } catch (err) {
           outcome = { ok: false, error: err instanceof SmokeError ? err.message : 'check failed unexpectedly' };
         }
+        const cost = typeof outcome.cost_usd === 'number' && outcome.cost_usd > 0 ? outcome.cost_usd : 0;
         return {
           ...base,
           status: outcome.ok ? 'ok' : 'failed',
@@ -334,6 +383,8 @@ export class LiveSmokeService {
           detail: this.scrub(outcome.detail, secrets),
           error: outcome.ok ? null : (this.scrub(outcome.error, secrets) ?? 'failed'),
           ms: Math.max(0, this.now() - t0),
+          ...(spend ? { spend } : {}),
+          ...(cost ? { cost_usd: cost } : {}),
         };
       }),
     );
@@ -346,6 +397,7 @@ export class LiveSmokeService {
       failed: count('failed'),
       skipped: count('skipped'),
       refused: count('refused'),
+      capped: count('capped'),
       results,
     };
     const full = LIVE_SMOKE_PROVIDER_IDS.every((p) => providers.includes(p));
@@ -355,10 +407,48 @@ export class LiveSmokeService {
     this.deps.events?.publish({
       type: 'integration.smoke',
       actor,
-      summary: `live smoke: ${report.ok} ok, ${report.failed} failed, ${report.skipped} skipped, ${report.refused} refused`,
+      summary:
+        `live smoke: ${report.ok} ok, ${report.failed} failed, ${report.skipped} skipped, ${report.refused} refused` +
+        (report.capped ? `, ${report.capped} capped` : ''),
       data: report as unknown as JsonObject,
     });
     return report;
+  }
+
+  /**
+   * A paid API's spend against its cap (VM-861): the provider's meter when it has one, else the master's ledger (costs
+   * that smoke checks reported this calendar month, from the `integration.smoke` events). An unknown spend
+   * (`spent_usd: null`) does not stop the check: the calls are read-only and free today.
+   */
+  private async spend(
+    provider: LiveSmokePaidProvider,
+    ctx: SmokeContext,
+  ): Promise<{ spent_usd: number | null; cap_usd: number }> {
+    const cap = (this.deps.spendCaps?.() ?? DEFAULT_CONFIG.integrations.smoke_spend_cap_usd)[provider];
+    const meter = this.deps.meters?.[provider] ?? LIVE_SMOKE_METERS[provider];
+    let spent: number | null = null;
+    if (meter) {
+      try {
+        spent = await meter(ctx);
+      } catch {
+        spent = null;
+      }
+    }
+    return { spent_usd: spent ?? this.ledger(provider), cap_usd: cap };
+  }
+
+  /** Smoke costs of `provider` recorded this calendar month (UTC), or null without an event log. */
+  private ledger(provider: LiveSmokeProvider): number | null {
+    const events = this.deps.repos.events;
+    if (!events) return null;
+    const d = new Date(this.now());
+    const since = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+    let sum = 0;
+    for (const e of events.list({ type: 'integration.smoke', since, limit: 10_000 })) {
+      const results = (e.data as { results?: { provider?: string; cost_usd?: number }[] } | null)?.results ?? [];
+      for (const r of results) if (r.provider === provider && typeof r.cost_usd === 'number') sum += r.cost_usd;
+    }
+    return sum;
   }
 
   private openTokensItem(): InboxItem | undefined {
@@ -443,4 +533,8 @@ export class LiveSmokeService {
       urgency: 'low',
     });
   }
+}
+
+function isPaid(p: LiveSmokeProvider): p is LiveSmokePaidProvider {
+  return (LIVE_SMOKE_PAID as readonly string[]).includes(p);
 }

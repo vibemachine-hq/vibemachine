@@ -857,6 +857,15 @@ export async function buildApp({
           ...(inlineSecrets ? { usedSecrets: () => inlineSecrets.uses() } : {}),
           redact: (text) => redactor.redactString(text),
           now,
+          // Paid APIs stop at their test account's spend cap (VM-861).
+          spendCaps: () => {
+            try {
+              return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
+                .integrations.smoke_spend_cap_usd;
+            } catch {
+              return DEFAULT_CONFIG.integrations.smoke_spend_cap_usd; // invalid global config: the defaults
+            }
+          },
         })
       : undefined;
   if (integrationService) {
