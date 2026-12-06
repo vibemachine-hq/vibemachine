@@ -1320,6 +1320,45 @@ describe('RunExecutor', () => {
     expect(JSON.stringify(steps)).not.toContain('vbm_run_token');
   });
 
+  it('clone step (VM-951): the container clone is the workspace step with its duration; markers stay out of the transcript', async () => {
+    runtime.script({
+      output: [
+        'vibem: clone: started 1 repo(s)',
+        'vibem: clone: repo {"name":"code","base":"abc","ms":1800}',
+        'vibem: clone: ok 2000',
+        ...codexFixture('recorded-tool-call'),
+      ],
+      exitCode: 0,
+    });
+    await executor.start(run());
+    await until(() => exitReport() !== undefined);
+    const clone = steps.filter((s) => s.step === 'workspace').slice(-2);
+    expect(clone.map((s) => s.state)).toEqual(['started', 'ok']);
+    expect(clone[0]!.detail).toBe('cloning 1 repo(s) in the container');
+    expect(clone[1]).toMatchObject({ detail: 'cloned code (1.8 s)', duration_ms: 2000 });
+    expect(events.some((e) => e.line.includes('vibem: clone:'))).toBe(false);
+    expect(exitReport()?.outcome).toBe('succeeded');
+  });
+
+  it('clone step (VM-951): a failed clone fails the run at start with the reason and a fix hint', async () => {
+    runtime.script({
+      output: [
+        'vibem: clone: started 1 repo(s)',
+        'vibem: clone: failed 900 {"repo":"code","error":"fatal: unable to access: The requested URL returned error: 403","hint":"The run\'s git read token was refused."}',
+      ],
+      exitCode: 86,
+    });
+    await executor.start(run());
+    await until(() => exitReport() !== undefined);
+    const failed = steps.find((s) => s.step === 'workspace' && s.state === 'failed')!;
+    expect(failed).toMatchObject({ duration_ms: 900 });
+    expect(failed.output).toContain("The run's git read token was refused.");
+    expect(exitReport()).toMatchObject({
+      outcome: 'failed',
+      reason: 'clone failed (code): fatal: unable to access: The requested URL returned error: 403',
+    });
+  });
+
   it('workspace notes (VM-69): an empty remote is a warn step with the notes and reaches the prompt', async () => {
     wsWarnings = ['code: the remote has no main branch yet (empty repo); the merge creates main'];
     runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });

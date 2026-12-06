@@ -57,6 +57,13 @@ if [ "${VIBEM_ENTRYPOINT_EXEC:-}" = 1 ]; then
   unset VIBEM_ENTRYPOINT_EXEC
   exec "$@"
 fi
+# Clone step (task VM-951, VM-805): the run clones its repos itself before the command, from the plan the node wrote
+# into the read-only meta dir; credentials come from the session git config and the secrets above, never from disk. A
+# resumed session keeps the repos it has. A failed clone ends the container with the script's exit code and markers.
+if [ -n "${VIBEM_CLONE_PLAN:-}" ]; then
+  node /usr/local/lib/vibem/vibem-clone.mjs "$VIBEM_CLONE_PLAN" || exit $?
+  unset VIBEM_CLONE_PLAN
+fi
 oom_kills() {
   while read -r k v; do [ "$k" = oom_kill ] && { echo "$v"; return; }; done <"$events"
   echo 0

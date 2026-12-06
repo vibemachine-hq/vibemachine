@@ -1164,7 +1164,7 @@ function checkStart(start: SessionStart, repos: readonly WorkspaceRepo[]): void 
   if (!START_REF.test(ref) || ref.includes('..') || ref.endsWith('.lock')) throw new GitError(`invalid ref ${ref}`);
 }
 
-function deadPushUrl(repoName: string): string {
+export function deadPushUrl(repoName: string): string {
   return `${DEAD_PUSH_URL_PREFIX}${repoName}/not-in-push_allow`;
 }
 

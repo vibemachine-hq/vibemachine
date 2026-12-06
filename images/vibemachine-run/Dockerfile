@@ -75,6 +75,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --chmod=755 images/vibemachine-run/entrypoint.sh /usr/local/bin/vibem-run-entrypoint
 COPY --chmod=755 images/vibemachine-run/git-remote-vibem-push-denied /usr/local/bin/git-remote-vibem-push-denied
+# The clone step of every run (task VM-951): plain Node + git, run by the entrypoint before the command.
+COPY --chmod=644 images/vibemachine-run/vibem-clone.mjs /usr/local/lib/vibem/vibem-clone.mjs
 # vibem CLI (talks to the master with the run token).
 COPY --from=build /out/cli /opt/vibem/cli
 RUN ln -s /opt/vibem/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /opt/vibem/cli/dist/bundle/vibem.mjs \
