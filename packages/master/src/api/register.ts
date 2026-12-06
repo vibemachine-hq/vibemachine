@@ -134,6 +134,9 @@ export function registerRoute<R extends RouteDef>(
       const allowAll = request.server.allowAll;
       const permissions = request.server.permissions;
       const capability = routeCapability(route.operationId);
+      // The caller's role, resolved at most once per request.
+      let subject: ReturnType<NonNullable<typeof permissions>['subjectOf']> | undefined;
+      const subjectOf = () => (subject ??= permissions?.subjectOf(grant) ?? null);
       const targetProject = () => {
         const t = lazyTarget();
         return t.kind === 'project' ? t.id : null;
@@ -143,13 +146,13 @@ export function registerRoute<R extends RouteDef>(
         allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
         // permissions.<role> (task VM-898): a layer's explicit value of the route's capability decides.
         ...(permissions && capability
-          ? { permission: () => permissions.override(permissions.subjectOf(grant), capability, targetProject()) }
+          ? { permission: () => permissions.override(subjectOf(), capability, targetProject()) }
           : {}),
         ...(permissions
           ? {
               crossProject: () =>
                 permissions.override(
-                  permissions.subjectOf(grant),
+                  subjectOf(),
                   route.method === 'GET' ? 'projects.read_other' : 'projects.write_other',
                 )?.allowed === true,
             }
