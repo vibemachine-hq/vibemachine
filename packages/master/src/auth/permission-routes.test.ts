@@ -91,7 +91,7 @@ describe('route capabilities (VM-898)', () => {
       'retryProvisionStep',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
-      .filter(([op, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))
+      .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))
       .filter(([op]) => !ROUTE_CAPABILITIES[op as keyof typeof ROUTE_CAPABILITIES] && !scopeOnly.has(op))
       .map(([op]) => op);
     expect(unmapped).toEqual([]);
