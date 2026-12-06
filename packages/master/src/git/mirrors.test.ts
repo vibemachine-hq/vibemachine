@@ -522,8 +522,10 @@ describe('pre-push scan of mirror pushes (task VM-869)', () => {
     expect(items[0]).toMatchObject({ title: 'Mirror push blocked: code main to gh', gate: MIRROR_SCAN_GATE });
     expect(items[0]!.options.map((o) => o.key)).toEqual(['fix', 'allow_once', 'false_positive', 'dismiss']);
     expect(items[0]!.context).toContain(`(job ${job.id})`);
-    expect(items[0]!.context).toContain('| `cccccccccccc` | `leak.txt`:1 | aws-access-token | AKIA…(20 chars) |');
-    expect(items[0]!.context).toContain('| `cccccccccccc` | `core.4242` | denied-path | core.[0-9]* |');
+    expect(items[0]!.context).toContain(
+      '- **aws-access-token** in `leak.txt` line 1, commit `cccccccccccc`: AKIA…(20 chars)',
+    );
+    expect(items[0]!.context).toContain('- **denied-path** in `core.4242`, commit `cccccccccccc`: core.[0-9]*');
     expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
     // Controllers cannot answer it, even with approvals opened to them.
     mdb.repos.config.put({ controllers: { allow_approvals: { on: true, until: null } } } as never);

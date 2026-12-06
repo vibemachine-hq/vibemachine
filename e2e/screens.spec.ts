@@ -2970,6 +2970,186 @@ test('workbench files without a ready node: Add node on an empty master, the dow
   }
 });
 
+test('repos mirrors: last scan (clean / findings, linked to the job) and last push per mirror (VM-869)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const repoId = '01JZZZZZZZZZZZZZZZZZZZZZZZ';
+  await page.route('**/api/v1/projects/*/repos?*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    await r.fulfill({
+      json: {
+        items: [
+          {
+            id: repoId,
+            version: 1,
+            project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+            name: 'workspace',
+            role: 'workspace',
+            remote: 'https://gitea.example.com/team/shop.git',
+            path: '.',
+            default_branch: 'main',
+            readonly: false,
+            push_allow: [],
+            push_deny: [],
+            agent_branch_pattern: 'vibem/run-{run}',
+            merge_to: 'main',
+            credential: null,
+            mirrors: [
+              {
+                name: 'github',
+                url: 'https://github.com/example-org/shop-public-mirror-with-a-long-name.git',
+                credential: null,
+                auto: true,
+              },
+              { name: 'gitlab', url: 'https://gitlab.com/example/shop.git', credential: null, auto: false },
+              { name: 'codeberg', url: 'https://codeberg.org/example/shop.git', credential: null, auto: false },
+            ],
+            provider_access: false,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const job = (id: string, mirror: string, status: string, result: Record<string, unknown> | null, min: number) => ({
+    id,
+    version: 1,
+    kind: 'mirror_push',
+    scope: 'project',
+    project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+    node_id: null,
+    runs_on: 'master',
+    status,
+    params: { repo_id: repoId, mirror, branch: 'main' },
+    progress: { percent: 0, message: '' },
+    result,
+    error: null,
+    attempts: 1,
+    max_attempts: 2,
+    key: null,
+    created_by: 'system',
+    created_at: ago(min),
+    started_at: ago(min),
+    ended_at: status === 'running' ? null : ago(min),
+    next_attempt_at: null,
+  });
+  await page.route('**/api/v1/jobs?*', async (r) => {
+    await r.fulfill({
+      json: {
+        items: [
+          job(
+            '01JOBGITLAB0000000000000002',
+            'gitlab',
+            'failed',
+            {
+              status: 'blocked',
+              sha: 'b'.repeat(40),
+              scan: { status: 'findings', commits: 4, gitleaks: 'gitleaks v8.30.1', findings: [{}, {}, {}] },
+            },
+            5,
+          ),
+          job(
+            '01JOBGITHUB0000000000000001',
+            'github',
+            'succeeded',
+            {
+              status: 'pushed',
+              sha: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
+              scan: { status: 'clean', commits: 12, gitleaks: 'gitleaks v8.30.1', findings: [] },
+            },
+            90,
+          ),
+          job('01JOBGITLAB0000000000000001', 'gitlab', 'succeeded', { repo: 'workspace', sha: 'c'.repeat(40) }, 3000),
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.goto(`${base()}/projects/shop/repos`);
+  await settle(page);
+  const row = (host: string) => page.locator('li.flex-col', { hasText: host });
+  const mirrors = row('github.com');
+  await expect(mirrors).toContainText(/scan: clean · 12 commits · gitleaks v8\.30\.1 · /);
+  await expect(mirrors).toContainText('pushed a1b2c3d4e5f6');
+  await expect(page.getByRole('link', { name: /scan: clean/ })).toHaveAttribute(
+    'href',
+    '/jobs?job=01JOBGITHUB0000000000000001',
+  );
+  const gitlab = row('gitlab.com');
+  await expect(gitlab).toContainText(/scan: 3 findings · 4 commits/);
+  await expect(gitlab).toContainText('pushed cccccccccccc');
+  const codeberg = row('codeberg.org');
+  await expect(codeberg).toContainText('not scanned yet');
+  await expect(codeberg).toContainText('never pushed');
+  await check(page, w, info, 'vm869-repos-mirror-scan');
+});
+
+test('inbox: a mirror push blocked by the pre-push scan lists the findings and its four actions (VM-869)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const projects = await api<{ items: { id: string; slug: string }[] }>(page, '/projects?limit=100');
+  const shop = projects.items.find((p) => p.slug === 'shop')!;
+  const id = '01JMSCAN000000000000000001';
+  const c = 'c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0a1b2';
+  const item = {
+    id,
+    version: 1,
+    project_id: shop.id,
+    type: 'approval',
+    title: 'Mirror push blocked: workspace main to github',
+    context:
+      'The pre-push scan stopped the push of `workspace` `main` (`c3d4e5f6a7b8`) to the public mirror `github`: ' +
+      '**scan: 3 findings (4 commits, gitleaks v8.30.1, 0.4 s)** (job 01JOBGITHUB0000000000000001).\n\n' +
+      'Findings (matches redacted):\n\n' +
+      `- **aws-access-token** in \`packages/api/src/config/production-settings-with-a-long-name.ts\` line 12, commit \`${c.slice(0, 12)}\`: AKIA…(20 chars)\n` +
+      `- **denied-path** in \`dumps/core.38601\`, commit \`${c.slice(0, 12)}\`: core.[0-9]*\n` +
+      `- **max-blob-size** in \`assets/видео-демо.mp4\`, commit \`${c.slice(0, 12)}\`: 73.4 MiB (limit 50 MiB)\n\n` +
+      'A real secret must be revoked, and the commits that carry it must leave the history before any push ' +
+      '(a new commit that deletes it is not enough). **Fix and retry** files a task for a dev run; **Allow this ' +
+      'once** pushes now with exactly these findings accepted; **Mark false positive** adds them to ' +
+      '`mirrors.scan_allow` and pushes again.',
+    options: [
+      { key: 'fix', label: 'Fix and retry', description: 'File a task for a dev run to remove what was found.' },
+      { key: 'allow_once', label: 'Allow this once', description: 'Push now with exactly these findings accepted.' },
+      { key: 'false_positive', label: 'Mark false positive', description: 'Add these findings to mirrors.scan_allow.' },
+      { key: 'dismiss', label: 'Leave blocked', description: 'Do nothing; the mirror stays behind.' },
+    ],
+    default_option: null,
+    urgency: 'urgent',
+    blocking: false,
+    task_ids: [],
+    run_id: null,
+    gate: 'mirror_scan',
+    dedup_key: null,
+    status: 'open',
+    auto_resolve_after: null,
+    auto_resolve_at: null,
+    answer: null,
+    thread: [],
+    created_by: 'system',
+    created_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+  };
+  await page.route('**/api/v1/inbox?*', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    await r.fulfill({ response: res, json: { ...body, items: [item, ...body.items] } });
+  });
+  await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: item }));
+  await page.goto(`${base()}/inbox?item=${id}`);
+  await settle(page);
+  const main = page.locator('#main');
+  await expect(main.getByRole('heading', { name: 'Mirror push blocked: workspace main to github' })).toBeVisible();
+  for (const label of ['Fix and retry', 'Allow this once', 'Mark false positive', 'Leave blocked']) {
+    await expect(main.getByText(label, { exact: false }).filter({ visible: true }).first()).toBeVisible();
+  }
+  await expect(main).toContainText('AKIA…(20 chars)');
+  await check(page, w, info, 'vm869-inbox-mirror-scan');
+});
+
 test('expected states log no failed request: no run image, unknown chat, unknown project, global controller (VM-616)', async ({
   page,
 }, info) => {

@@ -481,7 +481,7 @@ function RepoCard({
                     ) : (
                       <span>not scanned yet</span>
                     )}
-                    <span className={mono}>
+                    <span className="font-mono">
                       {st.push ? `pushed ${st.push.sha.slice(0, 12)} · ${ago(st.push.at)}` : 'never pushed'}
                     </span>
                     {st.active ? <span className="text-blue">push running…</span> : null}

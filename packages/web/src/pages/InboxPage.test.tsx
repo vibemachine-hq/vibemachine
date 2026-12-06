@@ -265,6 +265,10 @@ describe('inbox helpers (task 67)', () => {
     // A design review (VM-218) runs no gate action: Approve lets the implementation start.
     expect(answerDestination({ ...approval, gate: 'design' })).toMatch(/^Approve marks the design done/);
     expect(answerDestination({ ...approval, gate: 'design' })).toContain('Request changes sends it back');
+    // A blocked mirror push (VM-869): owner only even with the danger switch, and the four actions explained.
+    expect(answerDestination({ ...approval, gate: 'mirror_scan' }, true)).toMatch(
+      /^Only you can answer this\. Fix and retry/,
+    );
   });
 
   it('design screenshots: only viewable screenshots, desktop before phone (VM-218)', async () => {

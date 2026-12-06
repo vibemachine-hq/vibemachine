@@ -269,6 +269,10 @@ export function answerDestination(
     if (item.gate === 'design') {
       return 'Approve marks the design done and lets its implementation start (its dev runs get this design to match). Request changes sends it back to a design run with your text, starting from this proposal.';
     }
+    if (item.gate === 'mirror_scan') {
+      // A public mirror push blocked by its pre-push scan (VM-869): owner only, whatever the danger switch.
+      return 'Only you can answer this. Fix and retry files a task for a dev run; Allow this once pushes with exactly these findings accepted (recorded in Activity); Mark false positive adds them to the project setting mirrors.scan_allow and pushes again; Leave blocked does nothing.';
+    }
     return item.gate
       ? `${who} Approving runs the "${item.gate}" gate action of this project.`
       : `${who} Approve marks the task done; Reject sends it back to ready with your text as the rejection note.`;

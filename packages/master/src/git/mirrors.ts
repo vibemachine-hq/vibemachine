@@ -491,12 +491,13 @@ export class MirrorTriggers {
     const title = scanTitle(repo.name, branch, mirror);
     if (this.openItem(repo.project_id, title)) return;
     const scan = result.scan;
+    // A list, not a table: long paths and matches stay readable on a phone.
     const rows = scan.findings
       .slice(0, 50)
       .map(
         (f) =>
-          `| \`${f.commit.slice(0, 12)}\` | ${f.file ? `\`${f.file.replace(/\|/g, '\\|')}\`${f.line ? `:${f.line}` : ''}` : '—'} | ` +
-          `${f.rule} | ${f.match.replace(/\|/g, '\\|')} |`,
+          `- **${f.rule}** in ${f.file ? `\`${f.file}\`${f.line ? ` line ${f.line}` : ''}` : 'the repo'}, commit ` +
+          `\`${f.commit.slice(0, 12)}\`: ${f.match}`,
       );
     this.opts.block({
       project_id: repo.project_id,
@@ -504,7 +505,7 @@ export class MirrorTriggers {
       context:
         `The pre-push scan stopped the push of \`${repo.name}\` \`${branch}\` (\`${(result.sha ?? '').slice(0, 12)}\`) ` +
         `to the public mirror \`${mirror}\`: **${scanSummary(scan)}** (job ${job.id}).\n\n` +
-        '| Commit | File | Rule | Match (redacted) |\n|---|---|---|---|\n' +
+        'Findings (matches redacted):\n\n' +
         rows.join('\n') +
         (scan.findings.length > rows.length ? `\n\n… ${scan.findings.length - rows.length} more in the job log.` : '') +
         '\n\nA real secret must be revoked, and the commits that carry it must leave the history before any push ' +
