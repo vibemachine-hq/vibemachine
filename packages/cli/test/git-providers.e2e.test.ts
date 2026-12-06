@@ -73,7 +73,10 @@ describe('vibem git provider', () => {
     const old = await vibem(['git', 'provider', 'set', 'home-gitea', '--owner', 'team']);
     expect(old.code, old.err).toBe(0);
     expect(old.out).toMatch(/^gitea-home: version/);
-    expect(old.err).toMatch(/^note: git provider home-gitea was renamed to gitea-home/);
+    // The deprecated command's one warning line (VM-819), then the rename note.
+    expect(old.err).toMatch(
+      /^warning: deprecated: vibem git provider set .*\nnote: git provider home-gitea was renamed to gitea-home/,
+    );
   });
 
   it('--token - reads the token from stdin into an auto-created secret; set rotates it; rm --delete-secret (VM-65)', async () => {
