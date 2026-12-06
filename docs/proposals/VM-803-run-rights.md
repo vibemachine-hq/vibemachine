@@ -296,32 +296,32 @@ Activity filters by actor, so "what did run X do to others' tasks" is a single q
 
 ## 5. Phased plan
 
-Each step ships alone. Tasks are filed as `backlog` (M5, lane R unless noted) with this proposal as their
-reference. Keys are in the handoff.
+Each step ships alone. The tasks are filed as `backlog` (M5, label `rights`) with this proposal as their reference:
+VM-878 to VM-889. Lane placement is the controller's call.
 
 **Phase 0 — the contract**
-- **T-spec** — Put the target matrix of §4.1 into SPEC §12 as "Rights of run types and controllers" (API.md footnote
+- **T-spec** (VM-878) — Put the target matrix of §4.1 into SPEC §12 as "Rights of run types and controllers" (API.md footnote
   1 updated, DECISIONS entry). Move `docs/research/vm-803/rights-probe.test.ts` into `packages/master/test/` as a
   permanent rights test that runs in the gate. Its owner-only block must stay green for all nine roles. Each later
   task flips its rows in that test.
 
 **Phase 1 — cheap, high yield (#1, #6, #8, #12, #15, #20, #22, #25, #27, #31, #34, #39, #42; plus #24's priority
 part)**
-- **T-notes** — Task notes:
+- **T-notes** (VM-879) — Task notes:
   - `POST /tasks/:id/notes {text}`, `vibem task note <KEY> "<text>"`, MCP `add_task_note`;
   - append-only, signed with the run and time, shown in `task show` and `next`, audited;
   - every run type, project-scoped.
   - Protocol line `builder.ts:42` becomes: "notes and evidence on any task: `vibem task note`; edits only on tasks you
     work on or filed; `vibem controller request` only for what you may not do (planning, config, owner decisions)".
     Harness fingerprints are updated.
-- **T-filing** — Research and design runs file implementation tasks without `allow_tasks`, always as `backlog`
+- **T-filing** (VM-880) — Research and design runs file implementation tasks without `allow_tasks`, always as `backlog`
   (VM-225 amended in DECISIONS). Run tokens may use `POST /tasks/bulk` for creates, each op counted by
   `tasks_created`. A run sets the priority of tasks it files. `allow_tasks` keeps only one meaning: a research task may
   file `ready` follow-ups (or is retired — owner question Q5).
-- **T-gate** (bug) — The review gate (`review-gate.ts:45`) treats a task the dev run filed as its own:
+- **T-gate** (VM-881) (bug) — The review gate (`review-gate.ts:45`) treats a task the dev run filed as its own:
   - `start` → `review` of a fix it already committed is not refused with `review_queue_full`;
   - a new unrelated task still is.
-- **T-notices** — Non-blocking notices: `vibem notice "<text>" [--lane L] [--task KEY]`.
+- **T-notices** (VM-882) — Non-blocking notices: `vibem notice "<text>" [--lane L] [--task KEY]`.
   - An inbox item of a new kind (or `proposal` with a single OK at low urgency, as VM-445's info item) that
     auto-resolves.
   - It is never sent into a controller session.
@@ -330,20 +330,20 @@ part)**
   - The protocol says heads-ups are notices.
 
 **Phase 2 — reads, cleanup, actions (#21, #36, #38, #41, #46, #47, #49)**
-- **T-reads** — Read access for run tokens:
+- **T-reads** (VM-883) — Read access for run tokens:
   - every run: its own run's system log;
   - work runs: related runs (show, transcript, log);
   - research, design and chat: every run of the project and the project inbox (no secret values);
   - every run: project search and activity.
   - Transcript reads by another run are audited. VM-855 and VM-801 Q3 are then answered.
-- **T-images** — Image and volume cleanup by the run itself:
+- **T-images** (VM-884) — Image and volume cleanup by the run itself:
   - the run's Docker proxy allows removing images labelled with the run and tags the run created (the proxy records
     them);
   - the run's end removes its images unless they carry `vibem.keep=true`;
   - the node removes kept images of ended runs after `runtime.run_image_ttl_hours` (default 72) when unused;
   - `DELETE /nodes/:id/images|volumes/:x` accepts run tokens for objects of their own run or of ended runs of their
     project (audited `docker.action`).
-- **T-actions** — Task actions:
+- **T-actions** (VM-885) — Task actions:
   - `release` (own `in_progress` → `ready`, note required);
   - `start` limited to the tasks the scheduler would give the run's mode (merge: merge tasks; research/design: their
     types; dev and chat unchanged);
@@ -351,21 +351,21 @@ part)**
     and one-click reopen.
 
 **Phase 3 — narrowing, follow-ups, measurement (#5, #14, #23, #30, #45, #48)**
-- **T-scope** — Narrow run edits to related tasks:
+- **T-scope** (VM-886) — Narrow run edits to related tasks:
   - `task.edit`, `task.depends_on` and `task.priority` per §4.1;
   - a handoff written by another run is appended to, not replaced;
   - `vibem task revert <KEY>` undoes the run's own last write on a task (history, limited to versions it wrote).
   - The probe's bold cells become refusals with a hint to use `vibem task note`.
-- **T-followups** — Deferred follow-ups: `vibem followup "<what>" --when merged:VM-303|deployed:VM-657[@env]|answered:<inbox id>
+- **T-followups** (VM-887) — Deferred follow-ups: `vibem followup "<what>" --when merged:VM-303|deployed:VM-657[@env]|answered:<inbox id>
   [--for controller|dev]`.
   - When the condition holds (the task is done and its merge commit is on `merge_to`; the environment's deployment,
     or the master's own build for the platform itself, contains it; the inbox item is answered), the follow-up
     becomes a `ready` task, or a queued controller message for `--for controller`.
   - Nothing reaches anyone before then.
-- **T-cause** — Run requests carry `cause: missing_right | platform | decision | config | other`. The CLI and MCP ask
+- **T-cause** (VM-888) — Run requests carry `cause: missing_right | platform | decision | config | other`. The CLI and MCP ask
   for it and the prompt explains it. The inbox shows and filters it. A weekly count per cause goes into the controller
   digest.
-- **T-review** (research, after T-cause has run 7 days) — Classify the new Run requests again by cause. File what is
+- **T-review** (VM-889) (research, after T-cause has run 7 days) — Classify the new Run requests again by cause. File what is
   still a missing right or a bug, and compare with the 47 here (target: no A and no B left, notices and follow-ups out
   of the request path).
 

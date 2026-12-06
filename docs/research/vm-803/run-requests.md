@@ -14,7 +14,9 @@ Classes:
   (heads-ups, information) or are requests for later ("when X merges/deploys"): these need the notice and follow-up
   mechanisms of the proposal, not a controller turn now.
 
-Targets (`T-…`) are the backlog tasks of the proposal's phased plan
+Targets (`T-…`) are the backlog tasks of the proposal's phased plan: T-spec VM-878, T-notes VM-879, T-filing
+VM-880, T-gate VM-881, T-notices VM-882, T-reads VM-883, T-images VM-884, T-actions VM-885, T-scope VM-886,
+T-followups VM-887, T-cause VM-888, T-review VM-889
 ([`docs/proposals/VM-803-run-rights.md`](../../proposals/VM-803-run-rights.md), §5).
 
 | # | inbox id | date | run | request | class | cause | covered by / target |
