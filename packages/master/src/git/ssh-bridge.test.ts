@@ -1,8 +1,9 @@
-// SSH remotes through the git proxy (task VM-960): real git clients against the proxy's smart HTTP side, the SSH
-// channel replaced by a local `git upload-pack` with the same stdio (SSH itself, the deploy key and host key pinning:
-// test/ssh-bridge.it.test.ts against scripts/ssh-it.sh).
+// SSH remotes through the git proxy (tasks VM-960, VM-962): real git clients against the proxy's smart HTTP side, the
+// SSH channel replaced by a local `git upload-pack` / `git receive-pack` with the same stdio (SSH itself, the deploy key
+// and host key pinning: test/ssh-bridge.it.test.ts against scripts/ssh-it.sh).
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,7 @@ import {
   projectReadProxyUpstream,
   readProxyName,
   registerGitReadProxy,
+  type ProxyPushAudit,
   type ResolvedUpstream,
 } from './read-proxy.js';
 import { remoteCommand, SshBridge, sshArgv, sshTarget } from './ssh-bridge.js';
@@ -23,6 +25,7 @@ import { generateDeployKey } from './ssh.js';
 
 const exec = promisify(execFile);
 const RUN = '01M8A0000000000000000SSHB1';
+const BRANCH = `vibem/run-${RUN}`;
 const REMOTE = 'ssh://git@ssh.example.invalid:2222/srv/r.git';
 const PINNED =
   '[ssh.example.invalid]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPinnedPinnedPinnedPinnedPinnedPinnedPin\n';
@@ -33,12 +36,16 @@ let seed: string;
 let app: FastifyInstance;
 let proxyUrl: string;
 let token: string;
+/** The run's token that may push its own branch (VM-806/VM-962). */
+let pushToken: string;
+let pushes: ProxyPushAudit[];
+let pushLimits: { maxBlobBytes: number; maxBytes: number };
 let limiter: GitProxyLimiter;
 /** What each ssh start got: argv, env and the key/known_hosts files as they were then. */
 let starts: { argv: readonly string[]; env: NodeJS.ProcessEnv; keyMode: number; known: string; key: string }[];
 let hostKeyFailures: string[];
 /** How the fake SSH channel behaves. */
-let mode: 'ok' | 'drop-protocol' | 'host-key' | 'denied';
+let mode: 'ok' | 'drop-protocol' | 'host-key' | 'denied' | 'receive-fails';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {
@@ -48,8 +55,8 @@ const git = (cwd: string, ...args: string[]) =>
   }).trim();
 
 /** The run's git: the proxy URL with the run's token, nothing else configured. */
-async function runGit(args: string[], protocol = 2): Promise<{ code: number; out: string }> {
-  const helper = `!f() { test "$1" = get && echo username=vibem-run && echo password=${token}; }; f`;
+async function runGit(args: string[], protocol = 2, secret = token): Promise<{ code: number; out: string }> {
+  const helper = `!f() { test "$1" = get && echo username=vibem-run && echo password=${secret}; }; f`;
   try {
     const { stdout, stderr } = await exec(
       'git',
@@ -81,6 +88,8 @@ beforeEach(async () => {
   execFileSync('git', ['init', '--quiet', '-b', 'main', seed]);
   commit('README.md', 'seed');
   starts = [];
+  pushes = [];
+  pushLimits = { maxBlobBytes: 1 << 20, maxBytes: 8 << 20 };
   hostKeyFailures = [];
   mode = 'ok';
   const key = generateDeployKey();
@@ -106,11 +115,23 @@ beforeEach(async () => {
         });
       const childEnv = { ...process.env, ...env };
       if (mode === 'drop-protocol') delete childEnv.GIT_PROTOCOL; // a stock sshd without AcceptEnv
-      return spawn('git', ['upload-pack', bare], { env: childEnv, stdio: 'pipe' });
+      const service = /^git-(upload-pack|receive-pack) /.exec(argv.at(-1)!)![1]!;
+      // A remote that dies after its advertisement (disk full, killed): the push is no `ok`.
+      if (mode === 'receive-fails' && service === 'receive-pack')
+        return spawn(
+          'sh',
+          ['-c', 'git receive-pack "$1" </dev/null; echo "fatal: out of space" >&2; exit 1', 'sh', bare],
+          {
+            env: childEnv,
+            stdio: 'pipe',
+          },
+        );
+      return spawn('git', [service, bare], { env: childEnv, stdio: 'pipe' });
     },
   });
   const proxy = new GitReadProxy();
   token = proxy.issue(RUN, 'project').token;
+  pushToken = proxy.issue(`${RUN}-push`, 'project', { branch: BRANCH }).token;
   limiter = new GitProxyLimiter();
   const upstream = {
     resolve: (t: { repo: string }): Promise<ResolvedUpstream | undefined> =>
@@ -120,7 +141,20 @@ beforeEach(async () => {
   };
   const port = await listenOnTestPort(async (p) => {
     app = Fastify();
-    registerGitReadProxy(app, proxy, upstream, undefined, undefined, undefined, limiter, bridge);
+    registerGitReadProxy(
+      app,
+      proxy,
+      upstream,
+      undefined,
+      undefined,
+      {
+        mayPush: () => true,
+        limits: () => pushLimits,
+        onPush: (a) => pushes.push(a),
+      },
+      limiter,
+      bridge,
+    );
     await app.listen({ port: p, host: '127.0.0.1' });
   });
   proxyUrl = `http://127.0.0.1:${port}/git-proxy`;
@@ -195,7 +229,7 @@ describe('SSH remotes through the git proxy (VM-960)', () => {
     expect(hostKeyFailures).toEqual([REMOTE]);
   });
 
-  it('VM-857 limits and stats cover SSH fetches; pushes to SSH remotes are refused until VM-962', async () => {
+  it('VM-857 limits and stats cover SSH fetches; a read-only token cannot push', async () => {
     const dir = join(tmp, 'clone-stats');
     expect((await runGit(['clone', '--quiet', `${proxyUrl}/r.git`, dir])).code).toBe(0);
     const stats = limiter.stats();
@@ -206,9 +240,134 @@ describe('SSH remotes through the git proxy (VM-960)', () => {
     git(dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '--allow-empty', '-m', 'x');
     const pushed = await runGit(['-C', dir, 'push', 'origin', 'HEAD:refs/heads/vibem/run-x']);
     expect(pushed.code).toBe(1);
+    expect(pushed.out).toMatch(/403|read-only/);
     expect(git(bare, 'branch', '--list', 'vibem/run-x')).toBe('');
+    expect(pushes).toEqual([]);
     // An unknown repo is a 404 like for https repos.
     expect((await runGit(['ls-remote', `${proxyUrl}/nope.git`])).code).toBe(1);
+  });
+
+  describe('agent pushes of the own run branch over SSH (VM-962)', () => {
+    const id = ['-c', 'user.name=a', '-c', 'user.email=a@a'];
+    async function session(): Promise<string> {
+      const dir = join(tmp, `push-${Math.random().toString(36).slice(2)}`);
+      const cloned = await runGit(['clone', '--quiet', `${proxyUrl}/r.git`, dir], 2, pushToken);
+      expect(cloned.code, cloned.out).toBe(0);
+      git(dir, 'checkout', '--quiet', '-b', BRANCH);
+      return dir;
+    }
+    const change = (dir: string, file: string, content: string | Buffer, message = file) => {
+      writeFileSync(join(dir, file), content);
+      git(dir, 'add', '-A');
+      git(dir, ...id, 'commit', '--quiet', '-m', message);
+    };
+    const push = (dir: string, ...args: string[]) => runGit(['-C', dir, 'push', ...args], 2, pushToken);
+    const receives = () => starts.filter((s) => s.argv.at(-1)!.startsWith('git-receive-pack')).length;
+
+    it('pushes the own branch (create, then fast-forward) over a receive-pack channel; audited', async () => {
+      const dir = await session();
+      change(dir, 'a.txt', 'a\n', 'first push');
+      const first = await push(dir, 'origin', 'HEAD');
+      expect(first.code, first.out).toBe(0);
+      expect(git(bare, 'log', '-1', '--format=%s', BRANCH)).toBe('first push');
+      change(dir, 'b.txt', 'b\n', 'second push');
+      const second = await push(dir, '--quiet', 'origin', 'HEAD');
+      expect(second.code, second.out).toBe(0);
+      expect(git(bare, 'rev-parse', BRANCH)).toBe(git(dir, 'rev-parse', 'HEAD'));
+      // A push = the advertisement + the pack: two receive-pack channels each, with the locked-down options.
+      expect(receives()).toBe(4);
+      for (const s of starts.filter((x) => x.argv.at(-1)!.startsWith('git-receive-pack'))) {
+        expect(s.argv.slice(-2)).toEqual(['ssh.example.invalid', "git-receive-pack '/srv/r.git'"]);
+        expect(s.argv).toEqual(expect.arrayContaining(['StrictHostKeyChecking=yes', 'BatchMode=yes']));
+        expect(s.known).toBe(PINNED);
+      }
+      expect(pushes.map((p) => [p.project, p.repo, p.result, p.updates[0]!.ref])).toEqual([
+        ['alpha', 'r', 'ok', `refs/heads/${BRANCH}`],
+        ['alpha', 'r', 'ok', `refs/heads/${BRANCH}`],
+      ]);
+      expect(pushes[0]!.updates[0]!.old).toBe('0'.repeat(40));
+      expect(pushes[1]!.bytes).toBeGreaterThan(0);
+      expect(limiter.stats().active).toBe(0);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(readdirSync(join(tmp, 'ssh-bridge'))).toEqual([]);
+    });
+
+    it("refuses main, other branches, tags, force pushes and deletions with VM-806's messages", async () => {
+      const dir = await session();
+      change(dir, 'a.txt', 'a\n');
+      const main = await push(dir, 'origin', 'HEAD:main');
+      expect(main.code).not.toBe(0);
+      expect(main.out).toMatch(/main changes only through the platform merge/);
+      const other = await push(dir, 'origin', 'HEAD:refs/heads/vibem/run-SOMEONEELSE');
+      expect(other.code).not.toBe(0);
+      expect(other.out).toMatch(/only refs\/heads\/vibem\/run-.* can be pushed/);
+      git(dir, 'tag', 'v1');
+      const tag = await push(dir, 'origin', 'v1');
+      expect(tag.code).not.toBe(0);
+      expect(tag.out).toMatch(/tags are not pushed by runs/);
+      expect((await push(dir, '--quiet', 'origin', 'HEAD')).code).toBe(0);
+      git(dir, ...id, 'commit', '--quiet', '--amend', '-m', 'rewritten');
+      const force = await push(dir, '--force', 'origin', 'HEAD');
+      expect(force.code).not.toBe(0);
+      expect(force.out).toMatch(/non-fast-forward: force pushes are not allowed/);
+      const del = await push(dir, 'origin', `:${BRANCH}`);
+      expect(del.code).not.toBe(0);
+      expect(del.out).toMatch(/deleting your run branch is not allowed/);
+      // The remote has the seed on main, the first push on the run branch, no tag and no other branch.
+      expect(git(bare, 'log', '-1', '--format=%s', 'main')).toBe('seed');
+      expect(git(bare, 'log', '-1', '--format=%s', BRANCH)).toBe('a.txt');
+      expect(git(bare, 'tag', '--list')).toBe('');
+      expect(git(bare, 'branch', '--list', 'vibem/run-SOMEONEELSE')).toBe('');
+      expect(pushes.map((p) => p.result)).toEqual(['refused', 'refused', 'refused', 'ok', 'refused', 'refused']);
+      expect(pushes[0]!.reason).toMatch(/platform merge/);
+    });
+
+    it('refuses a blob over the limit, a secret and a push over the size limit; nothing reaches the remote', async () => {
+      pushLimits.maxBlobBytes = 4096;
+      const dir = await session();
+      change(dir, 'core.1234', Buffer.alloc(10_000, 7), 'core dump');
+      const big = await push(dir, 'origin', 'HEAD');
+      expect(big.code).not.toBe(0);
+      expect(big.out).toMatch(/core\.1234: .* over the blob limit .*git\.push_max_blob_mb/);
+      git(dir, 'reset', '--quiet', '--hard', 'HEAD~1');
+      mkdirSync(join(dir, 'conf'), { recursive: true });
+      change(dir, 'conf/app.env', `GH=ghp_${'a1B2'.repeat(9)}\n`, 'token');
+      const secret = await push(dir, 'origin', 'HEAD');
+      expect(secret.code).not.toBe(0);
+      expect(secret.out).toMatch(/conf\/app\.env: looks like a secret \(rule github-token\)/);
+      git(dir, 'reset', '--quiet', '--hard', 'HEAD~1');
+      pushLimits.maxBytes = 2048;
+      change(dir, 'noise.bin', randomBytes(64 << 10), 'noise');
+      const over = await push(dir, 'origin', 'HEAD');
+      expect(over.code).not.toBe(0);
+      expect(over.out).toMatch(/over the limit of .*git\.push_max_mb|413/);
+      expect(git(bare, 'branch', '--list', BRANCH)).toBe('');
+      expect(receives()).toBe(3); // advertisements only: no checked-out push went down a channel
+      expect(pushes.map((p) => p.result)).toEqual(['refused', 'refused', 'refused']);
+      expect(pushes[1]!.reason).toMatch(/github-token/);
+    });
+
+    it('a remote that fails after the advertisement is audited as upstream_error; the client sees the failure', async () => {
+      const dir = await session();
+      change(dir, 'a.txt', 'a\n');
+      mode = 'receive-fails';
+      const failed = await push(dir, 'origin', 'HEAD');
+      expect(failed.code).not.toBe(0);
+      expect(git(bare, 'branch', '--list', BRANCH)).toBe('');
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0]).toMatchObject({ result: 'upstream_error' });
+      expect(pushes[0]!.reason).toMatch(/git-receive-pack over SSH exited 1/);
+    });
+
+    it('a changed host key fails the push with the hint and starts the rescan flow', async () => {
+      const dir = await session();
+      change(dir, 'a.txt', 'a\n');
+      mode = 'host-key';
+      const failed = await push(dir, 'origin', 'HEAD');
+      expect(failed.code).not.toBe(0);
+      expect(failed.out).toMatch(/Host key verification failed/);
+      expect(hostKeyFailures).toEqual([REMOTE]);
+    });
   });
 
   it('targets, commands and names of SSH remotes', () => {

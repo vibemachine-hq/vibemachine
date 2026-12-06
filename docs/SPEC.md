@@ -536,10 +536,14 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `/git-proxy/<slug>/<repo>.git`. Upstream the master uses the repo's own vault credential (a generic remote), else the
   project's provider credential where the project has provider access, else none; no credential reaches the run.
   **SSH remotes (task VM-960)** — `ssh://…` and scp-like `user@host:path`, named like the others — are served too,
-  fetch only for now (an agent push to one answers 403 until VM-962): the run still talks smart HTTP to the proxy, and
-  for each request the master opens one SSH channel to the remote with the project's deploy key and only the pinned
-  host keys (`StrictHostKeyChecking=yes`, no agent, config, proxy command or forwarding) and runs
-  `git-upload-pack '<path>'` there. `info/refs` answers with the remote's advertisement; each POST (v2 `ls-refs` /
+  for fetch and for the agent's push of its own run branch (task VM-962): the run still talks smart HTTP to the proxy,
+  and for each request the master opens one SSH channel to the remote with the project's deploy key and only the
+  pinned host keys (`StrictHostKeyChecking=yes`, no agent, config, proxy command or forwarding) and runs
+  `git-upload-pack '<path>'` there (`git-receive-pack '<path>'` for a push). A push is checked first exactly like an
+  https one (VM-806: held in memory, inflated, own branch only, no force/delete/tags, blob size and secret checks, a
+  refusal in report-status, audited as `run.agent_push`); only a push that passed goes down a receive-pack channel, whose
+  advertisement is skipped, and the remote's own report-status goes back to git. The push is audited `ok` when
+  receive-pack exited 0, else `upstream_error` with ssh's first message line. `info/refs` answers with the remote's advertisement; each POST (v2 `ls-refs` /
   `fetch`, a v0 negotiation round) is a fresh channel whose advertisement is skipped. The client's `Git-Protocol`
   (allow-listed) goes along with `SendEnv`; a server that drops it answers v0. Nothing is cached; the key is written
   for the channel only (0600 under `<data>/ssh-bridge`, removed when it ends) and never leaves the master. A failure

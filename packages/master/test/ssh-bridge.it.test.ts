@@ -1,10 +1,11 @@
 // SSH remotes through the master's git proxy end to end (task VM-960) against `scripts/ssh-it.sh` (vibem-test-ssh:
 // sshd + a bare repo). Skipped unless VIBEM_IT_SSH_PORT is set. Real ssh with the deploy key and the pinned host keys
 // on the master; the client is plain git over smart HTTP with the run's proxy token (it never sees the key). Covers:
-// clone over v0 and v2, a branch pushed later fetches, VM-857 stats, a changed host key fails with the rescan + inbox
-// flow and accepting it unblocks.
+// clone over v0 and v2, a branch pushed later fetches, VM-857 stats, the agent's push of its own run branch with VM-806's
+// refusals, size/secret checks and audit (VM-962), a changed host key fails with the rescan + inbox flow and accepting
+// it unblocks.
 import { execFile, execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GitProxyLimiter } from '../src/git/proxy-limiter.js';
-import { GitReadProxy, registerGitReadProxy } from '../src/git/read-proxy.js';
+import { GitReadProxy, registerGitReadProxy, type ProxyPushAudit } from '../src/git/read-proxy.js';
 import { SshBridge } from '../src/git/ssh-bridge.js';
 import { generateDeployKey, KnownHosts, publicKeyOf, sshKeyScan } from '../src/git/ssh.js';
 import { memoryDb } from './db.js';
@@ -38,14 +39,18 @@ describe.skipIf(!port)('SSH remotes through the git proxy (VM-960)', { timeout: 
   let app: FastifyInstance;
   let proxyUrl: string;
   let token: string;
+  let pushToken: string;
+  const RUN = '01M8A0000000000000000SSHIT1';
+  const BRANCH = `vibem/run-${RUN}`;
+  const pushes: ProxyPushAudit[] = [];
   const mdb = memoryDb();
   const key = generateDeployKey();
   const kh = new KnownHosts({ repos: mdb.repos });
   const limiter = new GitProxyLimiter();
   const rechecks: Promise<unknown>[] = [];
 
-  async function runGit(args: string[], protocol = 2): Promise<{ code: number; out: string }> {
-    const helper = `!f() { test "$1" = get && echo username=vibem-run && echo password=${token}; }; f`;
+  async function runGit(args: string[], protocol = 2, secret = token): Promise<{ code: number; out: string }> {
+    const helper = `!f() { test "$1" = get && echo username=vibem-run && echo password=${secret}; }; f`;
     try {
       const { stdout, stderr } = await exec(
         'git',
@@ -75,7 +80,8 @@ describe.skipIf(!port)('SSH remotes through the git proxy (VM-960)', { timeout: 
       onHostKeyFailure: (r) => rechecks.push(kh.recheck(r, null)),
     });
     const proxy = new GitReadProxy();
-    token = proxy.issue('01M8A0000000000000000SSHIT1', 'project').token;
+    token = proxy.issue(RUN, 'project').token;
+    pushToken = proxy.issue(`${RUN}-push`, 'project', { branch: BRANCH }).token;
     const upstream = {
       resolve: (t: { repo: string }) =>
         Promise.resolve(
@@ -84,7 +90,20 @@ describe.skipIf(!port)('SSH remotes through the git proxy (VM-960)', { timeout: 
     };
     const p = await listenOnTestPort(async (n) => {
       app = Fastify();
-      registerGitReadProxy(app, proxy, upstream, undefined, undefined, undefined, limiter, bridge);
+      registerGitReadProxy(
+        app,
+        proxy,
+        upstream,
+        undefined,
+        undefined,
+        {
+          mayPush: () => true,
+          limits: () => ({ maxBlobBytes: 4096, maxBytes: 8 << 20 }),
+          onPush: (a) => pushes.push(a),
+        },
+        limiter,
+        bridge,
+      );
       await app.listen({ port: n, host: '0.0.0.0' });
     });
     proxyUrl = `http://127.0.0.1:${p}/git-proxy`;
@@ -121,6 +140,72 @@ describe.skipIf(!port)('SSH remotes through the git proxy (VM-960)', { timeout: 
     expect(s.totals.served).toBeGreaterThanOrEqual(4);
     expect(s.bytes_down).toBeGreaterThan(0);
     expect(s.active).toBe(0);
+  });
+
+  it('pushes the own run branch over SSH; main, other branches, tags, force, delete, big blobs and secrets are refused', async () => {
+    const dir = join(tmp, 'push');
+    const id = ['-c', 'user.name=a', '-c', 'user.email=a@a'];
+    const push = (...args: string[]) => runGit(['-C', dir, 'push', ...args], 2, pushToken);
+    const remoteRef = (ref: string) => inContainer(`git -C /srv/r.git rev-parse --verify -q ${ref} || true`);
+    const mainBefore = remoteRef('main');
+    expect((await runGit(['clone', '--quiet', `${proxyUrl}/r.git`, dir], 2, pushToken)).code).toBe(0);
+    git(dir, 'checkout', '--quiet', '-b', BRANCH);
+    git(dir, ...id, 'commit', '--quiet', '--allow-empty', '-m', 'first');
+    const first = await push('origin', 'HEAD');
+    expect(first.code, first.out).toBe(0);
+    expect(remoteRef(BRANCH)).toBe(git(dir, 'rev-parse', 'HEAD'));
+    git(dir, ...id, 'commit', '--quiet', '--allow-empty', '-m', 'second');
+    expect((await push('--quiet', 'origin', 'HEAD')).code).toBe(0);
+    expect(remoteRef(BRANCH)).toBe(git(dir, 'rev-parse', 'HEAD'));
+    const refusals: [string[], RegExp][] = [
+      [['origin', 'HEAD:main'], /main changes only through the platform merge/],
+      [['origin', 'HEAD:refs/heads/vibem/run-SOMEONEELSE'], /only refs\/heads\/vibem\/run-.* can be pushed/],
+    ];
+    for (const [args, message] of refusals) {
+      const r = await push(...args);
+      expect(r.code, r.out).not.toBe(0);
+      expect(r.out).toMatch(message);
+    }
+    git(dir, 'tag', 'v1');
+    const tag = await push('origin', 'v1');
+    expect(tag.out).toMatch(/tags are not pushed by runs/);
+    const pushed = git(dir, 'rev-parse', 'HEAD');
+    git(dir, ...id, 'commit', '--quiet', '--amend', '--allow-empty', '-m', 'rewritten');
+    const force = await push('--force', 'origin', 'HEAD');
+    expect(force.out).toMatch(/non-fast-forward: force pushes are not allowed/);
+    const del = await push('origin', `:${BRANCH}`);
+    expect(del.out).toMatch(/deleting your run branch is not allowed/);
+    git(dir, 'reset', '--quiet', '--hard', pushed);
+    writeFileSync(join(dir, 'core.1234'), Buffer.alloc(10_000, 7));
+    git(dir, 'add', '-A');
+    git(dir, ...id, 'commit', '--quiet', '-m', 'core dump');
+    const big = await push('origin', 'HEAD');
+    expect(big.out).toMatch(/core\.1234: .* over the blob limit/);
+    git(dir, 'reset', '--quiet', '--hard', pushed);
+    writeFileSync(join(dir, 'app.env'), `GH=ghp_${'a1B2'.repeat(9)}\n`);
+    git(dir, 'add', '-A');
+    git(dir, ...id, 'commit', '--quiet', '-m', 'token');
+    const secret = await push('origin', 'HEAD');
+    expect(secret.out).toMatch(/app\.env: looks like a secret \(rule github-token\)/);
+    // The remote: main untouched, the run branch at the last good push, no tag, no other branch.
+    expect(remoteRef('main')).toBe(mainBefore);
+    expect(remoteRef(BRANCH)).toBe(pushed);
+    expect(inContainer('git -C /srv/r.git tag --list')).toBe('');
+    expect(remoteRef('vibem/run-SOMEONEELSE')).toBe('');
+    expect(pushes.map((p) => p.result)).toEqual([
+      'ok',
+      'ok',
+      'refused',
+      'refused',
+      'refused',
+      'refused',
+      'refused',
+      'refused',
+      'refused',
+    ]);
+    expect(pushes.every((p) => p.project === 'alpha' && p.repo === 'r' && p.run_id === `${RUN}-push`)).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(readdirSync(join(tmp, 'ssh-bridge'))).toEqual([]);
   });
 
   it('a changed host key fails with a hint and becomes pending; accepting it unblocks', async () => {

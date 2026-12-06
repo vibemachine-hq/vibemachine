@@ -6,8 +6,8 @@
  * **per-run read token** (random, kept as a SHA-256 hash in memory, revoked at run end), and streams them to the repo's
  * remote with the master's credential for it. Every run type gets one (VM-804): its scope is the run's own project
  * (all repos, all branches, also ones pushed after the session started), or every project for the global controller.
- * Pushes (`git-receive-pack`) are refused; a repo outside the token's scope answers 404 like an unknown one. Secrets
- * are never logged; each fetch is audited (run, project, repo).
+ * Pushes (`git-receive-pack`) need a push grant of the run's own branch (VM-806; SSH remotes too, VM-962); a repo
+ * outside the token's scope answers 404 like an unknown one. Secrets are never logged; each fetch and push is audited.
  *
  * Load (task VM-857): fetch requests and answers are piped both ways with backpressure, never buffered, so a clone of
  * any size costs the master a few socket buffers; pushes alone are held in memory (≤ `git.push_max_mb`) to be checked.
@@ -255,10 +255,6 @@ async function serve(
     })
     .catch(() => undefined);
   if (found?.ssh && !bridge) return fail(reply, 404, 'not_found', 'repository not found');
-  if (found?.ssh && isPush) {
-    // The agent's own-branch push to SSH remotes comes with VM-962; its node still pushes the run branch.
-    return fail(reply, 403, 'forbidden', 'pushes to SSH remotes through the proxy are not supported yet (VM-962)');
-  }
   if (!found) {
     return isPush
       ? fail(
@@ -275,7 +271,7 @@ async function serve(
     const busy = limiter?.saturated();
     if (busy) return busyReply(reply, busy.message);
     if (!isPush) onAccess?.({ run_id: grant.runId, project: found.project, repo, scope: grant.scope });
-    if (found.ssh) return bridge!.serve(request, reply, found.ssh, true);
+    if (found.ssh) return bridge!.serve(request, reply, found.ssh, true, undefined, { service });
     return forward(request, reply, target!, found.authorization);
   }
   let slot: GitProxySlot | undefined;
@@ -300,8 +296,26 @@ async function serve(
     if (reply.raw.destroyed) return slot.release('error');
     holdSlot(request, reply, slot);
   }
+  if (isPush) {
+    // The checked push goes upstream over https with the master's credential, or over an SSH receive-pack channel with
+    // the project's deploy key (VM-962): the same rules, limits and audit for both.
+    const send: PushSender = found.ssh
+      ? (body, done) =>
+          void bridge!.serve(request, reply, found.ssh, false, slot, { service: 'git-receive-pack', body, done })
+      : (body, done) =>
+          forward(
+            request,
+            reply,
+            target!,
+            found.authorization,
+            body,
+            (status, error) =>
+              done(status === 200, status === 200 ? undefined : (error ?? `upstream HTTP ${status ?? '?'}`)),
+            slot,
+          );
+    return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send);
+  }
   if (found.ssh) return bridge!.serve(request, reply, found.ssh, false, slot);
-  if (isPush) return servePush(request, reply, target!, found, repo, grant.runId, grant.push!.branch, push!, slot);
   forward(request, reply, target!, found.authorization, undefined, undefined, slot);
 }
 
@@ -414,20 +428,26 @@ async function readBody(request: FastifyRequest, max: number): Promise<{ body: B
 }
 
 /**
+ * Sends a checked push (the inflated receive-pack request) upstream and streams the upstream's report back; `done`
+ * tells whether the upstream took it (`ok`; per-ref results are in git's own report) or why not.
+ */
+type PushSender = (body: Buffer, done: (ok: boolean, reason?: string) => void) => void;
+
+/**
  * An agent's push (task VM-806): the request is held in memory (at most `git.push_max_mb`), its ref commands and pack
  * checked ({@link checkPush}: own branch only, no deletion or force, blob size, secret shapes) and only then sent
- * upstream with the master's credential. A refusal answers in git's report-status format; every push is audited.
+ * upstream with the master's credential (`send`: https, or the SSH bridge's receive-pack for SSH remotes, VM-962). A
+ * refusal answers in git's report-status format; every push is audited.
  */
 async function servePush(
   request: FastifyRequest,
   reply: FastifyReply,
-  target: URL,
-  found: { authorization?: string; project: string },
+  found: { project: string },
   repo: string,
   runId: string,
   branch: string,
   push: ProxyPushOptions,
-  slot?: GitProxySlot,
+  send: PushSender,
 ): Promise<void> {
   const limits = push.limits(runId);
   const audit = (a: Omit<ProxyPushAudit, 'run_id' | 'project' | 'repo'>) =>
@@ -478,20 +498,8 @@ async function servePush(
       .header('cache-control', 'no-cache')
       .send(refusalResponse(req, refused));
   }
-  forward(
-    request,
-    reply,
-    target,
-    found.authorization,
-    body,
-    (status, error) =>
-      audit({
-        updates,
-        bytes: body.length,
-        result: status === 200 ? 'ok' : 'upstream_error',
-        ...(status === 200 ? {} : { reason: error ?? `upstream HTTP ${status ?? '?'}` }),
-      }),
-    slot,
+  send(body, (ok, reason) =>
+    audit({ updates, bytes: body.length, result: ok ? 'ok' : 'upstream_error', ...(ok ? {} : { reason }) }),
   );
 }
 
