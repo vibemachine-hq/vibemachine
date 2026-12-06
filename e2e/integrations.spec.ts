@@ -154,11 +154,13 @@ test('project settings: integration roles with source, set and back to the defau
   // Pick web push for this project only, save: the source says so.
   await notify.getByRole('checkbox', { name: 'webpush' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(notify).toContainText('this project');
+  // The source badge: 'this project' instead of 'global default' (the group's label 'notify for this project' is always there).
+  await expect(notify).not.toContainText('global default');
+  await expect(notify).toContainText(/webpush\s*this project/);
   await shot(page, info, 'project-integration-roles-set');
   // Back to the default.
   await notify.getByRole('checkbox', { name: 'Use the default' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(notify).not.toContainText('this project');
+  await expect(notify).toContainText('global default');
   expect(problems).toEqual([]);
 });
