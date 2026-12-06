@@ -8,6 +8,15 @@ export interface SearchFilter {
   project_id?: string | null;
   /** Tasks updated / inbox items and memory created at or after this time. */
   since?: string;
+  /** Task statuses to keep (`in`) or leave out (`not_in`), task VM-891. */
+  task_status?: { in?: readonly string[]; not_in?: readonly string[] };
+  /** Inbox statuses to keep (task VM-891). */
+  inbox_status?: readonly string[];
+  /**
+   * Any-words mode (task VM-891): `match` is the OR of these terms; a hit must contain at least `min` of them and
+   * hits with more of them come first (`matched` on each hit).
+   */
+  any?: { terms: readonly string[]; min: number };
   limit: number;
 }
 
@@ -30,7 +39,38 @@ export function searchRepository({ db }: RepoContext) {
 
   const sinceCond = (column: SQL, since: string | undefined): SQL => (since ? sql`${column} >= ${since}` : sql`1`);
 
-  type Scope = Pick<SearchFilter, 'project_id' | 'since'>;
+  const listCond = (column: SQL, values: readonly string[] | undefined, negate = false): SQL => {
+    if (values === undefined) return sql`1`;
+    if (values.length === 0) return negate ? sql`1` : sql`0`;
+    const list = sql.join(
+      values.map((v) => sql`${v}`),
+      sql`, `,
+    );
+    return negate ? sql`${column} NOT IN (${list})` : sql`${column} IN (${list})`;
+  };
+
+  type Scope = Pick<SearchFilter, 'project_id' | 'since' | 'task_status' | 'inbox_status' | 'any'>;
+  /** The FTS table and the alias its rows go by in {@link from} (any-words coverage per row). */
+  const fts: Record<SearchType, { table: string; alias: string }> = {
+    task: { table: 'tasks_fts', alias: 'tasks_fts' },
+    inbox: { table: 'inbox_fts', alias: 'inbox_fts' },
+    run: { table: 'transcripts_fts', alias: 'f' },
+    memory: { table: 'memories_fts', alias: 'memories_fts' },
+  };
+  /** How many of the any-words terms a row contains (0 without any-words mode). */
+  const matched = (t: SearchType, any: Scope['any']): SQL => {
+    if (!any || any.terms.length === 0) return sql`0`;
+    const { table, alias } = fts[t];
+    return sql.join(
+      any.terms.map(
+        (term) =>
+          sql`(${sql.raw(alias)}.rowid IN (SELECT rowid FROM ${sql.raw(table)} WHERE ${sql.raw(table)} MATCH ${term}))`,
+      ),
+      sql` + `,
+    );
+  };
+  const coverCond = (t: SearchType, any: Scope['any']): SQL =>
+    any && any.terms.length > 0 ? sql`(${matched(t, any)}) >= ${any.min}` : sql`1`;
   const from: Record<SearchType, SQL> = {
     task: sql`tasks_fts JOIN tasks t ON t.id = tasks_fts.id`,
     inbox: sql`inbox_fts JOIN inbox_items i ON i.id = inbox_fts.id`,
@@ -39,43 +79,47 @@ export function searchRepository({ db }: RepoContext) {
   };
   const where: Record<SearchType, (match: string, f: Scope) => SQL> = {
     task: (match, f) => sql`tasks_fts MATCH ${match} AND ${projectCond(sql`t.project_id`, f.project_id)}
-      AND ${sinceCond(sql`t.updated_at`, f.since)}`,
+      AND ${sinceCond(sql`t.updated_at`, f.since)} AND ${listCond(sql`t.status`, f.task_status?.in)}
+      AND ${listCond(sql`t.status`, f.task_status?.not_in, true)} AND ${coverCond('task', f.any)}`,
     inbox: (match, f) => sql`inbox_fts MATCH ${match} AND ${projectCond(sql`i.project_id`, f.project_id)}
-      AND ${sinceCond(sql`i.created_at`, f.since)}`,
+      AND ${sinceCond(sql`i.created_at`, f.since)} AND ${listCond(sql`i.status`, f.inbox_status)}
+      AND ${coverCond('inbox', f.any)}`,
     run: (match, f) => sql`transcripts_fts MATCH ${match} AND ${projectCond(sql`r.project_id`, f.project_id)}
-      AND ${sinceCond(sql`r.created_at`, f.since)}`,
+      AND ${sinceCond(sql`r.created_at`, f.since)} AND ${coverCond('run', f.any)}`,
     memory: (match, f) => sql`memories_fts MATCH ${match} AND m.superseded_by IS NULL
-      AND ${projectCond(sql`m.project_id`, f.project_id)} AND ${sinceCond(sql`m.created_at`, f.since)}`,
+      AND ${projectCond(sql`m.project_id`, f.project_id)} AND ${sinceCond(sql`m.created_at`, f.since)}
+      AND ${coverCond('memory', f.any)}`,
   };
 
   return {
     search(match: string, filter: SearchFilter): SearchHit[] {
       const limit = filter.limit;
+      const any = filter.any;
       const hits: SearchHit[] = [];
-      type Row = Omit<SearchHit, 'type'>;
+      type Row = Omit<SearchHit, 'type' | 'matched' | 'words'> & { matched: number };
       if (filter.types.includes('task')) {
         const rows = db.all<Row>(sql`
           SELECT t.id, t.project_id, t.key, t.title, t.status, ${SNIPPET('tasks_fts')} AS snippet,
-                 bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0) AS rank
+                 bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0) AS rank, ${matched('task', any)} AS matched
           FROM ${from.task} WHERE ${where.task(match, filter)}
-          ORDER BY rank LIMIT ${limit}`);
+          ORDER BY matched DESC, rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'task' as const })));
       }
       if (filter.types.includes('inbox')) {
         const rows = db.all<Row>(sql`
           SELECT i.id, i.project_id, NULL AS key, i.title, i.status, ${SNIPPET('inbox_fts')} AS snippet,
-                 bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0) AS rank
+                 bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0) AS rank, ${matched('inbox', any)} AS matched
           FROM ${from.inbox} WHERE ${where.inbox(match, filter)}
-          ORDER BY rank LIMIT ${limit}`);
+          ORDER BY matched DESC, rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
       }
       if (filter.types.includes('run')) {
         // One hit per run (its best entry); the run's mode, status and first task title come along.
         const rows = db.all<Row & { seq: number }>(sql`
           SELECT r.id, r.project_id, NULL AS key, r.mode AS title, r.status, f.seq AS seq,
-                 ${SNIPPET('transcripts_fts')} AS snippet, bm25(transcripts_fts) AS rank
+                 ${SNIPPET('transcripts_fts')} AS snippet, bm25(transcripts_fts) AS rank, ${matched('run', any)} AS matched
           FROM ${from.run} WHERE ${where.run(match, filter)}
-          ORDER BY rank LIMIT ${limit * 5}`);
+          ORDER BY matched DESC, rank LIMIT ${limit * 5}`);
         const seen = new Set<string>();
         for (const r of rows) {
           if (seen.has(r.id)) continue;
@@ -87,12 +131,19 @@ export function searchRepository({ db }: RepoContext) {
       if (filter.types.includes('memory')) {
         const rows = db.all<Row>(sql`
           SELECT m.id, m.project_id, NULL AS key, m.title, m.kind AS status, ${SNIPPET('memories_fts')} AS snippet,
-                 bm25(memories_fts, 0.0, 10.0, 1.0, 5.0) AS rank
+                 bm25(memories_fts, 0.0, 10.0, 1.0, 5.0) AS rank, ${matched('memory', any)} AS matched
           FROM ${from.memory} WHERE ${where.memory(match, filter)}
-          ORDER BY rank LIMIT ${limit}`);
+          ORDER BY matched DESC, rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'memory' as const })));
       }
-      return hits.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id)).slice(0, limit);
+      // Any-words mode: more shared words first, then bm25; `matched`/`words` only then.
+      const out = hits.map((h): SearchHit => {
+        const { matched: n, ...rest } = h as SearchHit & { matched: number };
+        return any ? { ...rest, matched: Number(n), words: any.terms.length } : rest;
+      });
+      return out
+        .sort((a, b) => (b.matched ?? 0) - (a.matched ?? 0) || a.rank - b.rank || a.id.localeCompare(b.id))
+        .slice(0, limit);
     },
 
     /**

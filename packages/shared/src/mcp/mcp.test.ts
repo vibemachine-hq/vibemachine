@@ -46,6 +46,17 @@ describe('vibem-mcp tools (task 144)', () => {
     expect(toCallInput(get, { id: 'shop', extra: 1 })).toEqual({ params: { id: 'shop' } });
   });
 
+  it('search has the duplicate-search options of GET /search: status, open, match, min_match (VM-891)', () => {
+    const t = allMcpTools().find((x) => x.name === 'search')!;
+    const query = (t.inputSchema.properties as Record<string, { properties?: Record<string, unknown> }>).query!;
+    expect(Object.keys(query.properties ?? {})).toEqual(
+      expect.arrayContaining(['q', 'types', 'project', 'status', 'open', 'match', 'min_match']),
+    );
+    expect(toCallInput(t, { query: { q: 'sync drops tracks', match: 'any', open: true } })).toEqual({
+      query: { q: 'sync drops tracks', match: 'any', open: true },
+    });
+  });
+
   it('filters by group and tool name; reports the context cost', () => {
     const f = parseToolFilter('tasks, inbox,get_project');
     expect(f.groups).toEqual(['tasks', 'inbox']);

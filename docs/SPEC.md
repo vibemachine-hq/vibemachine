@@ -2578,6 +2578,10 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
    of every run go into an FTS5 index as they are ingested (tool calls stay out); runs from before are indexed by the
    `gc` job, and a transcript retention deletes leaves the index too. A hit is a run (its best entry, title `<mode>
    run · <first task>`) and opens the run page; the Search screen filters them with the Transcripts chip.
+   Duplicate search (task VM-891): `GET /search` also takes `open=true` / `status=<list>` (tasks and inbox items) and
+   `match=any` (a hit shares at least about half the distinct words, stop words out, more shared words first);
+   `vibem task similar "<draft title>" [-d @draft.md]` lists a project's open tasks most like a draft before a bug is
+   filed (skill `file-bug`).
 Desktop + phone (390 px) layouts; dark/light; English only.
 
 ### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)

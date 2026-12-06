@@ -160,8 +160,8 @@ describe('harness prompts (task 44)', () => {
     expect(section).toContain('`file-bug` skill');
     expect(section).toMatch(/Source: read-only/);
     expect(section).toContain('`vibem repo ls -p <slug>`');
-    expect(section).toContain('`vibem task ls -q <words> --open -p <slug>`');
-    expect(section).toContain('`vibem search "<words>" -p <slug>`');
+    expect(section).toContain('`vibem task similar "<draft title>" -p <slug>`');
+    expect(section).toContain('`vibem search "<words>" --open --any -p <slug>`');
     expect(section).toContain('`-d @<file>`');
     expect(section).toContain('`vibem task attach -p <slug> <KEY> <file>`');
     // VM-437: the global controller creates join and provision tokens; the value goes to the owner's inbox.

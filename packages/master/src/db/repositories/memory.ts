@@ -106,3 +106,28 @@ export function ftsQuery(text: string): string | null {
     .map((w) => `"${w}"*`)
     .join(' ');
 }
+
+/**
+ * Common English words a draft title carries without meaning (task VM-891): left out of an any-words search so that
+ * "the", "in" or "when" do not count as shared words.
+ */
+const STOP_WORDS = new Set(
+  (
+    'a an and are as at be but by can do does for from has have if in into is it its no not of on or so than that the ' +
+    'then there these this to was were when where which while with without'
+  ).split(' '),
+);
+
+/**
+ * The distinct words of free text as quoted FTS5 prefix terms (task VM-891: any-words search), stop words left out
+ * unless nothing else is left; at most 32. A trailing `s` of a word of four letters or more is dropped, so that a prefix term finds
+ * the singular too ("playlists" → `"playlist"*`).
+ */
+export function ftsTerms(text: string): string[] {
+  const words = [...new Set((text.match(/[\p{L}\p{N}_]+/gu) ?? []).map((w) => w.toLowerCase()))];
+  const meaningful = words.filter((w) => !STOP_WORDS.has(w));
+  const stems = (meaningful.length > 0 ? meaningful : words).map((w) =>
+    w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w,
+  );
+  return [...new Set(stems)].slice(0, 32).map((w) => `"${w}"*`);
+}

@@ -82,8 +82,8 @@ two lines to the owner).
 - Source: read-only. \`vibem repo ls -p <slug>\` lists a project's repos; clone them read-only where your session
   can (\`--help\` on the repo group shows the clone command). Never commit to another project's repos: the fix is a
   task for its runs.
-- Duplicates first: \`vibem task ls -q <words> --open -p <slug>\` with a few distinctive words, then
-  \`vibem search "<words>" -p <slug>\`; a match gets the new evidence instead of a second bug.
+- Duplicates first: \`vibem task similar "<draft title>" -p <slug>\` (open tasks most like it), then
+  \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second bug.
 - Long bodies with \`-d @<file>\`; logs and screenshots onto a task of any project with
   \`vibem task attach -p <slug> <KEY> <file>\`.
 

@@ -156,6 +156,52 @@ describe('GET /search', () => {
     expect(await search('q=merge&types=task')).toEqual([]);
   });
 
+  it('open=true and status filter tasks and inbox items; memory stays; open with status is refused (VM-891)', async () => {
+    const t = await seed();
+    mdb.repos.tasks.update(t.id, { status: 'done' });
+    const open = await search('q=conflict&open=true');
+    expect(open.find((i) => i.id === t.id)).toBeUndefined();
+    expect(open.map((i) => i.type)).toEqual(expect.arrayContaining(['task', 'inbox', 'memory']));
+    expect(open.filter((i) => i.type !== 'memory').every((i) => !['done', 'cancelled'].includes(i.status))).toBe(true);
+    // Its key does not pin a done task into open results either.
+    expect((await search(`q=${t.key}&open=true&types=task`)).map((i) => i.id)).not.toContain(t.id);
+    const done = await search('q=conflict&status=done,cancelled&types=task');
+    expect(done.map((i) => i.id)).toEqual([t.id]);
+    expect(await search('q=conflict&status=answered&types=inbox')).toEqual([]);
+    const counts = (await call('GET', '/search?q=conflict&open=true&types=task')).body.counts;
+    expect(counts.task).toBe(2);
+    expect((await call('GET', '/search?q=conflict&open=true&status=ready')).status).toBe(400);
+    expect((await call('GET', '/search?q=conflict&min_match=2')).status).toBe(400);
+  });
+
+  it('match=any finds tasks sharing most words of a draft title, more shared words first (VM-891)', async () => {
+    const add = async (title: string, description = '') =>
+      (await call<Task>('POST', '/projects/sync-music/tasks', { title, description })).body;
+    const close = await add('Playlist sync drops tracks after a conflict', 'Two phones edit the same playlist.');
+    const partial = await add('Playlist cover art is blurry');
+    const far = await add('Tracks list scrolls slowly');
+    await add('Login page typo');
+    const draft = 'When playlists conflict the sync silently drops tracks';
+    // Every word: nothing has them all.
+    expect(await search(`q=${encodeURIComponent(draft)}&types=task`)).toEqual([]);
+    const any = await search(`q=${encodeURIComponent(draft)}&types=task&match=any`);
+    // Six meaningful words (when/the dropped): at least three shared.
+    expect(any.map((i) => i.id)).toEqual([close.id]);
+    expect(any[0]).toMatchObject({ matched: 5, words: 6 }); // "playlists" finds "Playlist"
+    const loose = await search(`q=${encodeURIComponent(draft)}&types=task&match=any&min_match=1`);
+    expect(loose.map((i) => i.id)).toEqual(expect.arrayContaining([close.id, partial.id, far.id]));
+    expect(loose[0]!.id).toBe(close.id);
+    const matched = loose.map((i) => i.matched!);
+    expect([...matched].sort((a, b) => b - a)).toEqual(matched);
+    expect(loose.find((i) => i.title === 'Login page typo')).toBeUndefined();
+    // Combined with open: a done duplicate is left out.
+    mdb.repos.tasks.update(close.id, { status: 'done' });
+    const openAny = await search(`q=${encodeURIComponent(draft)}&types=task&match=any&open=true`);
+    expect(openAny).toEqual([]);
+    // Without match=any hits carry no matched/words.
+    expect((await search('q=playlist&types=task'))[0]).not.toHaveProperty('matched');
+  });
+
   it('counts hits per type over the whole match and pages past the limit (VM-699)', async () => {
     for (let i = 0; i < 7; i++) await call('POST', '/projects/sync-music/tasks', { title: `Bulk task ${i}` });
     for (let i = 0; i < 4; i++) await call('POST', '/projects/sync-music/memory', { kind: 'fact', title: `bulk ${i}` });

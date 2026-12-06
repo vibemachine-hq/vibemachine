@@ -48,8 +48,33 @@ const promptScope = {
 
 /** Snippet hits (between U+E000 and U+E001, task VM-359) shown as `**hit**` in the terminal. */
 const snippetText = (s: string) => s.replaceAll(SEARCH_MARK_START, '**').replaceAll(SEARCH_MARK_END, '**');
+/** `3/5 words` of an any-words hit (task VM-891). */
+const wordsShared = (h: SearchHit) => (h.matched !== undefined && h.words ? `${h.matched}/${h.words} words` : null);
+
 const searchLine = (h: SearchHit) =>
-  line(h.type, h.key ?? h.id, `${oneLine(h.title, 80)} (${clean(h.status)})`, oneLine(snippetText(h.snippet), 160));
+  line(
+    h.type,
+    h.key ?? h.id,
+    `${oneLine(h.title, 80)} (${clean(h.status)})`,
+    wordsShared(h),
+    oneLine(snippetText(h.snippet), 160),
+  );
+
+/** `--open`, `--status` and `--any` of `vibem search` (task VM-891) as `GET /search` query fields. */
+function searchFilters(ctx: Context): { open?: boolean; status?: string; match?: 'any'; min_match?: number } {
+  const status = ctx.str('status');
+  if (ctx.flag('open') && status !== undefined) {
+    throw new UsageError('--open and --status both given: use one of them', ctx.command);
+  }
+  const min = ctx.int('min-match', { min: 1, max: 32 });
+  if (min !== undefined && !ctx.flag('any')) throw new UsageError('--min-match needs --any', ctx.command);
+  return {
+    ...(ctx.flag('open') ? { open: true } : {}),
+    ...(status !== undefined ? { status } : {}),
+    ...(ctx.flag('any') ? { match: 'any' as const } : {}),
+    ...(min !== undefined ? { min_match: min } : {}),
+  };
+}
 
 export const knowledgeCommands: Command[] = [
   // ── Memory ──────────────────────────────────────────────────────────────
@@ -362,6 +387,20 @@ export const knowledgeCommands: Command[] = [
       type: { type: 'string', value: '<task,inbox,memory>', description: 'only these types' },
       project: { ...projectOpt, description: 'only this project (default all)' },
       limit: { type: 'string', short: 'n', value: '<n>', description: 'hits (1-100, default 20)' },
+      open: {
+        type: 'boolean',
+        description: 'only open work: tasks not done or cancelled, open inbox items (memory and runs unfiltered)',
+      },
+      status: {
+        type: 'string',
+        value: '<status,…>',
+        description: 'only tasks and inbox items with these statuses (memory and runs unfiltered)',
+      },
+      any: {
+        type: 'boolean',
+        description: 'any word may match: hits share at least about half the words, more shared words first',
+      },
+      'min-match': { type: 'string', value: '<n>', description: 'with --any: the fewest words a hit must share' },
     },
     async run(ctx) {
       const limit = ctx.int('limit', { min: 1, max: 100 });
@@ -371,9 +410,51 @@ export const knowledgeCommands: Command[] = [
           ...(ctx.str('type') ? { types: ctx.str('type') } : {}),
           ...(ctx.str('project') ? { project: ctx.str('project') } : {}),
           ...(limit !== undefined ? { limit } : {}),
+          ...searchFilters(ctx),
         },
       });
       ctx.print(res, () => (res.items.length > 0 ? res.items.map(searchLine) : ['(no hits)']));
+    },
+  },
+  {
+    path: ['task', 'similar'],
+    summary:
+      'the open tasks of a project most like a draft (title and description): duplicate check before filing a bug — key, status, title, shared words',
+    args: [{ name: 'title', required: true }],
+    options: {
+      project: projectOpt,
+      description: {
+        type: 'string',
+        short: 'd',
+        value: '<text|-|@file>',
+        description: 'the draft description: its words count too',
+      },
+      all: { type: 'boolean', description: 'also done and cancelled tasks' },
+      limit: { type: 'string', short: 'n', value: '<n>', description: 'tasks (1-100, default 10)' },
+    },
+    async run(ctx) {
+      const project = ctx.project();
+      const title = ctx.arg('title') as string;
+      const description = (await textArg(ctx, ctx.str('description'))) ?? '';
+      const limit = ctx.int('limit', { min: 1, max: 100 }) ?? 10;
+      // A description adds many words: a hit then needs about half of the title's words, not of all of them.
+      const titleWords = new Set(title.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).size;
+      const res = await ctx.call('search', {
+        query: {
+          q: `${title} ${description}`.trim().slice(0, 500),
+          types: 'task',
+          project,
+          limit,
+          match: 'any' as const,
+          ...(description ? { min_match: Math.max(1, Math.min(32, Math.ceil(titleWords / 2))) } : {}),
+          ...(ctx.flag('all') ? {} : { open: true }),
+        },
+      });
+      ctx.print(res, () =>
+        res.items.length > 0
+          ? res.items.map((h) => line(h.key ?? h.id, clean(h.status), oneLine(h.title, 90), wordsShared(h)))
+          : [ctx.flag('all') ? '(no similar tasks)' : '(no similar open tasks; --all includes done and cancelled)'],
+      );
     },
   },
 ];

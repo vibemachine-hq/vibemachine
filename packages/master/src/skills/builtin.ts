@@ -440,7 +440,8 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 
 /**
  * Task VM-890 (proposal VM-802 §4.1): one precise, deduplicated bug instead of the same investigation by hand. It
- * names only commands this CLI has; source reading and similar-task search point at `--help` until they exist.
+ * names only commands this CLI has; source reading points at `--help` until the clone command exists. VM-891: the
+ * duplicate step uses `task similar` and `search --open --any`.
  */
 const FILE_BUG = `---
 name: file-bug
@@ -469,8 +470,8 @@ description: Turn a VibeMachine problem into one precise, deduplicated bug - rep
 - Say what the code does, not only what the UI shows; give the likely cause as a hypothesis.
 
 ## 4. Duplicates
-- \`vibem task ls -q <key words> --open -p <project>\` with two or three distinctive words (not the whole title), then
-  \`vibem search "<other words>" -p <project>\`; check \`vibem task --help\` for a similar-task search.
+- \`vibem task similar "<draft title>" -p <project>\` (add \`-d @<file>\` with the draft body; \`--all\` also shows done
+  and cancelled tasks), then \`vibem search "<key words>" --open --any -p <project>\` for inbox items and memory.
 - A match: add the new evidence to it (\`vibem task show <KEY>\`, then \`vibem task set <KEY> -d @<file>\` with its text
   plus yours, or attach a file) instead of filing a second bug. A done task that broke again: a new bug naming it.
 
