@@ -195,6 +195,7 @@ describe('node settings catalog (task VM-134)', () => {
       'max_runs_per_mode.terminal': true,
       'max_runs_per_mode.research': true,
       'max_runs_per_mode.design': true,
+      max_load_per_core: true,
       thermal_policy: true,
       'disk.gc_threshold_pct': true,
       'disk.gc_target_pct': true,

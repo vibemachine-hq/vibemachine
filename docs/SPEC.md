@@ -887,6 +887,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runs.swap_mb` (0) | swap on top of the memory limit (Docker `MemorySwap`, systemd `MemorySwapMax`) |
 | `runs.cpu_shares` (256), `runs.memory_high_pct` (95, 100 = off), `runs.oom_score_adj` (800) | run pressure settings of §4.7.1 |
 | `max_runs_per_mode.<dev\|test\|merge\|controller\|chat\|terminal>` | active runs (open workspace terminals) of a mode; null = none of its own |
+| `max_load_per_core` (1.5) | no new runs while the 1-minute load average is above this many per core (VM-1042); 0 = off |
 | `thermal_policy` (throttle) | `throttle` = no new runs + half CPU (task VM-3); `refuse` = no new runs; `off` = ignore temperature and throttling |
 | `disk.gc_threshold_pct` (90), `disk.gc_target_pct` (80), `disk.host_floor_pct` (10), `disk.images_budget_gb`, `disk.caches_budget_gb` | disk pressure (`pressure_reasons`), GC target, host floor |
 | `runtime.allowed_runtimes`, `runtime.allowed_modes` | placement refuses other runs (and workspace terminals) naming the setting |
@@ -2040,7 +2041,10 @@ the run page's message box, `vibem run say`) resume the same provider session in
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
-present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**
+present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **not
+overloaded** (VM-1042: the 1-minute load ≤ cores × node setting `max_load_per_core`, default 1.5, 0 = off — `overloaded:
+load 70.4/12, 1100 MB free (max_load_per_core 1.5 × 8 cores)`; and a connected node's last heartbeat at most 90 s old —
+`no heartbeat for 95 s (overloaded?)`: a starved node agent stops sending them), **resource fit**
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1;
 memory counts live use, VM-973 below),
 run limits capped at the node's `limits_per_run_max` (never refused, task VM-130), host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already

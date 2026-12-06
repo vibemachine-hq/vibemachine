@@ -48,6 +48,37 @@ describe('placement engine (task 91)', () => {
     expect(placeRun(base([x86, pi])).chosen?.node.name).toBe('pi');
   });
 
+  it('overload (VM-1042): load over cores × max_load_per_core and a stale heartbeat refuse; 0 turns the load check off', () => {
+    const now = Date.parse('2026-12-06T18:33:00Z');
+    const at = (sAgo: number) => new Date(now - sAgo * 1000).toISOString();
+    const nodes = [
+      node('a-loaded', {}, { cpus: 8, load: [70.4, 60, 40], ram: { total_mb: 14834, free_mb: 1100 }, at: at(5) }),
+      node('b-busy-ok', {}, { cpus: 8, load: [11.9, 9, 8], at: at(5) }),
+      node('c-starved', {}, { at: at(95) }),
+      node('d-off', { settings: { max_load_per_core: 0 } } as Partial<Node>, {
+        cpus: 4,
+        load: [40, 40, 40],
+        at: at(1),
+      }),
+      node('e-strict', { settings: { max_load_per_core: 0.5 } } as Partial<Node>, {
+        cpus: 4,
+        load: [2.5, 1, 1],
+        at: at(1),
+      }),
+    ];
+    const r = placeRun(base(nodes, { now }));
+    const refused = Object.fromEntries(r.candidates.map((c) => [c.node.name, c.refused]));
+    expect(refused).toEqual({
+      'a-loaded': 'overloaded: load 70.4/12, 1100 MB free (max_load_per_core 1.5 × 8 cores)',
+      'b-busy-ok': null,
+      'c-starved': 'no heartbeat for 95 s (overloaded?)',
+      'd-off': null,
+      'e-strict': 'overloaded: load 2.5/2, 4000 MB free (max_load_per_core 0.5 × 4 cores)',
+    });
+    // Without `now` the heartbeat age is not checked (callers that do not pass it).
+    expect(placeRun(base([nodes[2]!])).chosen?.node.name).toBe('c-starved');
+  });
+
   it('filters: status, connection, runtime, disk, run limit, RAM, heat, throttling, resources, account', () => {
     const nodes = [
       node('a-cordoned', { status: 'cordoned' }),

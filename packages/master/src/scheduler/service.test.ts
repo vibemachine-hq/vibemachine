@@ -1410,6 +1410,32 @@ describe('side modes (VM-112)', () => {
   });
 });
 
+describe('admission by real load (VM-1042)', () => {
+  it('an overloaded node gets no new run and the status says why; the run starts once the load drops', async () => {
+    const pi = node('pi', 5);
+    const beat = (load: number, freeMb: number) =>
+      mdb.repos.nodes.update(pi.id, {
+        last_heartbeat: {
+          at: new Date().toISOString(),
+          cpus: 8,
+          load: [load, load, load],
+          ram: { total_mb: 14834, free_mb: freeMb },
+        },
+      } as never);
+    beat(70, 1500);
+    project('a');
+    const s = scheduler();
+    expect((await s.tick()).started).toEqual([]);
+    const entry = () => s.status().projects.find((x) => x.slug === 'a')!;
+    expect(entry().state).toBe('waiting');
+    expect(entry().reason).toContain(
+      'dev run cannot start: no node can take the run: pi: overloaded: load 70.0/12, 1500 MB free (max_load_per_core 1.5 × 8 cores)',
+    );
+    beat(3, 9000);
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['a']);
+  });
+});
+
 describe('side modes no node may run (VM-770)', () => {
   const sideWork: SchedulerOptions['sideWork'] = (p, mode) =>
     new TaskService({ db: mdb }).next(p.id, mode).task !== null;

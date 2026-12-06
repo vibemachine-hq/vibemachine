@@ -3338,3 +3338,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   command without quotes and spaces inside the `bash -c` line) — a heuristic, so a job is only marked finished when a
   process list exists and none runs its command; without one (host runtime) jobs stay as reported. The run prompt now
   points to completion notifications, `wait $pid` and `vibem run|node|job wait` instead of polling loops.
+- **2026-12-06 — Placement refuses overloaded nodes and nodes with a stale heartbeat (task VM-1042, part of VM-1030).**
+  Requests and free RAM did not stop the scheduler from placing a 5th dev run on an 8-core node at load ~70: the
+  node then lost its heartbeat. New node setting `max_load_per_core` (default 1.5, 0 = off): placement refuses a node
+  whose 1-minute load is above cores × the setting, naming load, threshold and free RAM. A connected node whose last
+  heartbeat is older than 90 s (the live-memory freshness of VM-973) is refused too: a starved node agent stops sending
+  heartbeats, so its last numbers would look fine. A forced start (VM-177) does not skip these filters; only the
+  requests sum stays forceable. Per-run CPU budgets (VM-1040) wait for the owner because they would supersede decision 69.
