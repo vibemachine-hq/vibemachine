@@ -31,9 +31,10 @@ prompt says, and for a deliberate choice of the primary controller interface (MC
   owner and controller only (`packages/shared/src/api/routes.ts:2014-2022`). The live scan therefore ran in the
   project controller's session (inbox `01M94T3DSV2EAASPV4VMVNAA70`) and covered all 26 vibe-machine controller and
   chat runs (artifacts `01M94TBNPMKRNGRQX03DV4WDAE` md and `01M94TBNVGDFD4NA47MDX48PC8` json).
-- **Global controller runs:** these can only be read by the global controller or the owner (inbox
-  `01M94TWDTPYCMFQ0X00ZZ7NPHM`). For them this proposal uses the first-pass evidence in the task description (13
-  runs).
+- **Global controller runs:** these can only be read by the global controller or the owner. On the owner's answer
+  to inbox `01M94TWDTPYCMFQ0X00ZZ7NPHM` the global controller ran the script (artifact `01M94T6E`, read-only, no
+  `--save`) over every controller and chat run of every project. The report is attached to VM-801 and VM-802
+  (artifacts `01M94WAVED09Y5J2KX3X3H5S4R` md, `01M94WAVEJ8SXSZ5DVAM601Z48` json); §2.2a and §3.4 have what it adds (VM-855).
 - **Classifier fixes:** the first live report counted `--help` output and `2>&1` as errors and file writes. The
   classifier was fixed (commit `a380e359`), and the numbers below are recomputed from the json report with the fixed
   classifier.
@@ -65,6 +66,26 @@ Most-used `vibem` commands: `task show` 410, `task ls` 240, `task set` 164, `con
 - a hand-dumped `/tmp/r2.jsonl` transcript analysis;
 - 16 "missing or unknown subcommand" errors;
 - long `vibem provision exec '<shell script>'` calls for Docker installation.
+
+### 2.2a All projects (scan by the global controller, 2026-12-06, VM-855)
+
+The all-project report covers 40 runs: 2159 tool calls, 2018 Bash (1523 with `vibem`), 95 MCP, 5 Skill, 302 `vibem`
+errors (78 guessed commands or options) and 149 retries. 26 runs are the vibe-machine set above (plus one controller
+run that started after it). The new ones:
+
+| measure | global controller (6 controller + 7 chat runs, 8 with tool calls) | other projects (1 chat run) |
+|---|---|---|
+| tool calls | 213 | 1 |
+| Bash (with `vibem`) | 204 (179) | 1 (0) |
+| MCP / ToolSearch / Skill | 3 / 3 / 2 (`get_node_history` ×2, `inspect_container`; `vibem:project-setup` ×2) | 0 |
+| most-used `vibem` commands | `provision exec` 55, `provision step` 38, `task ls` 22, `node ls` 15, `provision show` 15, `milestone add` 14, `task show` 13, `config get` 13, `run log` 11, `provision join-token` 8 | — |
+| shell classes | `exec-script` 56, `json-parse` 23, `python` 19, `transcript` 11, `tmp-files` 9, `sleep` 3, `http` 1 | — |
+| `vibem` errors | 45 (9 guessed, 6 `forbidden`/conflict refusals by design) | 0 |
+| retries | 19 | 0 |
+
+The 25 "not available to controller tokens" errors (`node ls/show/logs`, `account ls`, `image ls`, `config get`) are
+in project-controller runs and are P4 (VM-815). The other project's only chat ran one `git` command, so the other
+projects add no evidence.
 
 ### 2.3 Why MCP is almost unused (causes, with evidence)
 
@@ -150,6 +171,8 @@ leaked-token check that answers live/revoked without the value is listed in §7.
 
 ## 3. Gaps (every workaround grouped; evidence = run id prefix + command)
 
+§3.4 lists what the all-project scan (§2.2a) adds; it confirms the global first-pass rows below.
+
 ### 3.1 Missing CLI command, flag or alias
 
 | gap | evidence |
@@ -180,7 +203,24 @@ leaked-token check that answers live/revoked without the value is listed in §7.
 | **D1. No command reference in the controller prompt or skills.** Real names are not stated: `run scheduler`, `pause-point`, `history revert`, multi-status `--filter status=a,b`, `inbox answer <id> <option> -m`, `-q` for search. | G2/G3 rows |
 | **D2. No rule against `curl` to the API, parsing `--json` with python, or `sleep` loops** (once G4 and G5 exist) | 22 curl, 202 JSON parses, 17 sleeps |
 | **D3. Chat has no harness prompt and no skills** (P3) | `01M8QCB6NZ` (chat): `sleep 240; cat /tmp/claude-1001/*/*/tasks/….output` |
-| **D4. Provisioning via `vibem provision exec '<long script>'`** (Docker install, `daemon.json`, `vibem-node`, volume inspection; global first pass). The `node-provision` skill exists (`packages/master/src/skills/builtin.ts:452`), but the steps are free-form shell. | global first pass only. Waits on the global scan (§7) before steps become first-class |
+| **D4. Provisioning via `vibem provision exec '<long script>'`** (Docker install, `daemon.json`, `vibem-node`, volume inspection). The `node-provision` skill exists (`packages/master/src/skills/builtin.ts:452`), but the steps are free-form shell. | confirmed by the global scan, see G11 and G12 in §3.4 |
+
+### 3.4 Added by the all-project scan (VM-855)
+
+| gap | evidence | where |
+|---|---|---|
+| **G11. Three calls per provisioning step.** Every plan step is `provision step $S sN running && provision exec $S --step sN '<script>' && provision step $S sN done --note '…'`; a wrong order gives `conflict: step s7 is done` / `the plan is not approved yet`. 93 of 204 global Bash calls are `provision exec`/`step`. | chats `01M8PPT1R5`, `01M8SECQ3S`, `01M8SF7H23`, `01M8SF45X1` | VM-867 |
+| **G12. The join script passes through the agent's shell.** `provision join-token $S --json > j.json; python3 -I -c '…write(d["script"])' j.json s.sh; provision exec $S --step s7 "$(cat s.sh)" \| sed -E 's/[A-Za-z0-9_-]{32,}/***/g'` | `01M8SECQ3S`, `01M8SF7H23`, `01M8PPT1R5` | VM-808 (`--out`), VM-867 (master-run join step) |
+| **G13. The server's hint names an option the CLI lacks.** A done step answers "report it failed with a note (`vibem provision step <id> <s> failed -m "<why>"`)", but `provision step` has only `--note`. | code, `provision-sessions.ts:712` | fixed in VM-855 |
+| **G14. The global controller cannot link an artifact to another project's task.** `vibem artifact add --task VM-801 -p vibe-machine` → "task not found in the run's project": artifacts belong to the run's project, the internal `global-controller` one. `vibem task attach -p` works. | owner answer on inbox `01M94TWDTPYCMFQ0X00ZZ7NPHM` | VM-866 |
+| **G15. Process and memory diagnosis through `/proc` loops over `node exec`.** RSS of node processes, cgroup `memory.current`, `NODE_OPTIONS` from `/proc/<pid>/environ`, sampled four times in a shell loop. | `01M8Z2E33C` `for n in master steamdeck; do vibem node exec $n -- sh -c 'for p in /proc/[0-9]*; do … VmRSS …'` | VM-802 ("master logs and process stats"), VM-684 (metrics history) |
+| **G16. Guessed commands of the global controller.** `vibem node history` (the API and MCP have `getNodeHistory`, the CLI has no command), `node show`/`node get` without an argument, `vibem repo`, `vibem project`, `vibem node list`, `vibem registry --help`, `vibem run transcript --help`. | `01M94SP0BY`, `01M8Z2E33C`, `01M8YS7EJ0`, `01M8SECQ3S` | VM-807 (group help, aliases); `node history` is an API op without a CLI command, for VM-807/VM-812 |
+| **G17. Cross-project loops and scripted planning.** `for p in <6 projects>; do vibem inbox ls -p $p --all --json > /tmp/inbox-$p.json; done; python3 …` although `inbox ls` without `-p` already lists every project; a planning pass generated tasks from a python file calling `subprocess.run(['vibem', …])` per task although `vibem task bulk` takes a JSON op list. | `01M94SP0BY` | VM-814 (command reference: all-project defaults, `task bulk`) |
+| **G18. Transcripts dumped to `/tmp` and parsed with python** (the same gap as G8, also for this task's scan). | `01M94SP0BY` `for r in $(vibem run ls -p global-controller --all \| awk '{print $1}'); do vibem run log $r --raw > $r.log; done; python3 -I -`; `01M8Z2E33C` `/tmp/r134.jsonl`, `/tmp/r2.jsonl` | VM-811 |
+
+Not gaps: `project new --git-provider` refused for controllers ("only the owner picks the git provider", by design);
+`node image` refused to a chat's run token (P3/VM-813); the node-volume ownership fixes the chats did by hand
+(`chown -R vibem:vibem` on `vibem-node-data`, runs from before 2026-12-01) are done by the join script since VM-293.
 
 ## 4. Options for the primary controller interface
 
@@ -245,15 +285,16 @@ Each phase ships on its own. Tasks are filed as backlog (M5, labels `cli`/`contr
    - "no `curl` to the API, no JSON parsing in python/node: `--field`, no sleep loops: `wait`" once phases 2–3
      have shipped;
    - fix the `parallel.*` wording (P5).
-9. **Later, after the global scan (not filed yet):** first-class provision steps for the recurring `provision exec` scripts (D4).
+9. **Provisioning ergonomics (D4, G11, G12), VM-867 (backlog):** `provision exec --step` that marks the step running and
+   done/failed by exit code, and a master-run join step that keeps the token out of the agent's shell.
 10. **Project controller read access to nodes (P4), VM-815 (owner review):** read-only `nodes` reads (`node ls/show/logs`, `image ls`) for
     project controllers, if the owner agrees (§7).
 
 ## 7. Open questions (owner)
 
 1. **Primary interface.** Option C (default), A or B. This amends or refines decision 28 (inbox `01M94V2S5JG9W01Y82JMZ6ZK8R`, auto-resolves to C at 2026-12-06T06:51Z).
-2. **Global scan.** Should the global controller run the scan over its own and other projects' runs? Inbox
-   `01M94TWDTPYCMFQ0X00ZZ7NPHM`; default: skip, use the first-pass evidence.
+2. **Global scan.** Answered (inbox `01M94TWDTPYCMFQ0X00ZZ7NPHM`): the global controller ran it; results in §2.2a
+   and §3.4 (VM-855).
 3. **Research-run transcript read access.** Should research runs get read-only transcript access to their project
    (`getRunTranscript` with `R` for research mode only), so a scan like this one runs without a controller?
 4. **P4.** Should project controllers get read-only node, image and account reads? Decision 61 kept `nodes` for the
