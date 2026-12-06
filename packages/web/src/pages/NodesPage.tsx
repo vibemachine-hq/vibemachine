@@ -59,6 +59,7 @@ import { NodeHistoryCard } from './NodeHistoryCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
+import { NodeToolsTab } from './tools/NodeToolsTab.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 import { shortRun } from './runs/model.js';
@@ -643,6 +644,8 @@ export const NODE_TABS = [
   { path: 'resources', label: 'Resources' },
   { path: 'runs', label: 'Runs' },
   { path: 'devices', label: 'Devices & GPUs' },
+  // Tools (VM-875, design VM-877): the node's tools and Nix profiles; the Packages card moved here from Overview.
+  { path: 'tools', label: 'Tools' },
   { path: 'settings', label: 'Settings' },
   { path: 'system', label: 'System' },
   { path: 'logs', label: 'Logs' },
@@ -715,6 +718,13 @@ function NodeDetail() {
         <RunsCard node={n} />
       ) : tab === 'devices' ? (
         <DevicesCard node={n} />
+      ) : tab === 'tools' ? (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <NodeToolsTab node={n} />
+          <div className="flex min-w-0 flex-col gap-4">
+            <NodePackagesCard node={n} />
+          </div>
+        </div>
       ) : tab === 'settings' ? (
         <NodeSettingsCard node={n} actions={{ cordon: NODE_ACTIONS_OFFERED, drain: NODE_DRAIN_OFFERED }} />
       ) : tab === 'logs' ? (
@@ -920,6 +930,25 @@ function ProblemsCard({ node: n }: { node: Node }) {
   );
 }
 
+/** Overview's one line about the node's tools (VM-875: the Packages card moved to the Tools tab). */
+function ToolsSummaryCard({ node: n }: { node: Node }) {
+  return (
+    <Card>
+      <CardHeader
+        title="Tools"
+        right={
+          <Link className="text-blue hover:underline" to={`/nodes/${encodeURIComponent(n.id)}/tools`}>
+            Tools →
+          </Link>
+        }
+      />
+      <p className="px-4 py-2.5 text-[12px] text-tx2">
+        Tool versions, Nix profiles, updates and rollbacks of this node are on its Tools tab.
+      </p>
+    </Card>
+  );
+}
+
 function OverviewTab({ node: n }: { node: Node }) {
   return (
     <div className="flex flex-col gap-4">
@@ -933,7 +962,7 @@ function OverviewTab({ node: n }: { node: Node }) {
           <PendingUpdatesCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <NodePackagesCard node={n} />
+          <ToolsSummaryCard node={n} />
           <NodeChecksCard nodeId={n.id} />
           <PlacementSummary node={n} />
         </div>
