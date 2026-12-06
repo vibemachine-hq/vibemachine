@@ -290,33 +290,35 @@ Each phase ships on its own. Tasks are filed as backlog (M5, labels `cli`/`contr
 10. **Project controller read access to nodes (P4), VM-815 (owner review):** read-only `nodes` reads (`node ls/show/logs`, `image ls`) for
     project controllers, if the owner agrees (§7).
 
-## 6a. Acceptance status (2026-12-06 08:10Z, research run `01M9561BCW2TWZVD62SAS2Z6KW`)
+## 6a. Acceptance status (2026-12-06 09:55Z, research run `01M95C7QBJ9KYSTV8TBC97BJEE`, main at `2b01296e`)
 
 Attempt 1 was rejected because two of the minimum fixes are product code that a research run may not write. They
-belong to other tasks, so on the reviewer's advice VM-801 now depends on them and is not run again until they land.
-`vibem next` answers "VM-801 waits for VM-809 (ready), VM-814 (ready)".
+belong to other tasks, so VM-801 was made to depend on VM-809 (waits) and VM-814 (prompts and skills). VM-809 is done
+and merged. VM-814 is in review (its commit `d1fadd5a` is not on main yet). Every item below was checked again on main
+`2b01296e` in this run.
 
-| Acceptance item | Delivered by | State on 2026-12-06 08:10Z |
+| Acceptance item | Delivered by | State, how it was checked |
 | --- | --- | --- |
-| Repeatable scan with tool-call stats, non-vibem commands, CLI errors | `docs/research/vm-801/controller-scan.mjs` (7/7 tests); `vibem run scan` as a command is VM-811 | done (script) |
+| Repeatable scan with tool-call stats, non-vibem commands, CLI errors | `docs/research/vm-801/controller-scan.mjs`; `vibem run scan` (VM-811, `99d8c4a1`) | done: `node --test docs/research/vm-801/controller-scan.test.mjs` 7/7, `packages/cli/test/run-scan.e2e.test.ts` green |
 | Gap report with run id and command per workaround | §3 of this proposal, plus §2.2a/§3.4 from the all-project scan | done |
-| Did-you-mean, aliases, group help | VM-807, VM-854 | review |
-| Field selection on show commands | VM-808 | review |
-| Wait option for node join, job and provision step | VM-809 | ready (VM-801 depends on it) |
-| Larger gaps filed | VM-807..VM-815, VM-854, VM-867 | filed |
-| Permissions table, owner-only calls refused | §2.4 and `docs/research/vm-801/permissions-probe.test.ts` (9/9) | done |
+| Did-you-mean, aliases, group help | VM-807 (`72f8b6a1`), VM-854 | done on main: `packages/cli/src/resolve.test.ts` covers `run transcript`→`run log`, `node list`→`node ls`, `scheduler status`→`run scheduler`, `task ls --search`→`-q`, typo suggestions, `vibem <group> --help`; `repo`, `node show` and `registry` now exist (`packages/cli/src/commands/admin.ts:597`, `nodes.ts`, `nodes.ts:1031`) |
+| Field selection on show commands | VM-808 (merge `f4448653`) | done on main: `packages/cli/test/show-fields.e2e.test.ts` green. Not deployed yet: the run's `vibem task show --field` still answers "Unknown option" |
+| Wait option for node join, job and provision step | VM-809 (merge `fceb8b05`) | done on main: `run|node|provision|job|artifact wait` (`packages/cli/src/commands/waits.ts:41-105`), `packages/cli/test/waits.e2e.test.ts` green |
+| Larger gaps filed | VM-807..VM-815, VM-854, VM-867 | filed; all done except VM-814 (review) and VM-815 (ready, project-controller node/image/account reads, open question 4) |
+| Permissions table, owner-only calls refused | §2.4 and `docs/research/vm-801/permissions-probe.test.ts` | done: `pnpm vitest run --config docs/research/vm-801/vitest.config.mts` 9/9 on main |
 | Primary-interface decision in memory | memory `01M94VZGDTPK26JHMSCXHJ95B4` (option C, CLI primary) | done |
-| Controller prompt and skills match the decision | VM-814 | ready (VM-801 depends on it) |
+| Controller prompt and skills match the decision | VM-812 (`9066e9dc`), VM-854, VM-813 (`2231eefc`) on main; VM-814 (`d1fadd5a`, review) | mostly on main: the global harness says the CLI does everything, MCP is "the small set for long structured writes", and `run wait`/`node wait` replace sleep loops (`packages/master/src/runs/global-controller.ts:23-29`); the chat harness teaches `run|job|artifact wait` (`packages/master/src/prompts/harness.ts:70`). VM-814 adds the command reference of guessed names, "no curl, no JSON parsing (`--field`)", and the `parallel.*` fix |
 
-How the reviewer verifies VM-801 once VM-809 and VM-814 are done:
-`vibem node --help`, `vibem job --help` and `vibem provision --help` list a wait command. The controller harness
-(`packages/master/src/runs/global-controller.ts`, the project controller prompt) presents the CLI as the primary
-interface and says "no sleep loops: `wait`, no JSON parsing: `--field`". Re-running the scan tests and the
-permissions probe needs no change to this research.
+How the reviewer verifies VM-801: after VM-814 is merged, `grep -n "Commands\|curl\|--field" packages/master/src/runs/global-controller.ts packages/master/src/prompts/harness.ts`
+shows the command reference and the rule. Run `pnpm vitest run packages/master/src/prompts` too. Nothing in this research needs to change.
+
+Seen in this run, already covered: this research run could not `git fetch`. The session credential helper had an empty
+repo list and `VIBEM_GIT_TOKEN` was unset. VM-804 (git fetch for every run type) covers that.
 
 ## 7. Open questions (owner)
 
-1. **Primary interface.** Option C (default), A or B. This amends or refines decision 28 (inbox `01M94V2S5JG9W01Y82JMZ6ZK8R`, auto-resolves to C at 2026-12-06T06:51Z).
+1. **Primary interface.** Answered: option C, CLI primary (inbox `01M94V2S5JG9W01Y82JMZ6ZK8R`, memory
+   `01M94VZGDTPK26JHMSCXHJ95B4`).
 2. **Global scan.** Answered (inbox `01M94TWDTPYCMFQ0X00ZZ7NPHM`): the global controller ran it; results in §2.2a
    and §3.4 (VM-855).
 3. **Research-run transcript read access.** Should research runs get read-only transcript access to their project
