@@ -160,3 +160,42 @@ describe('rankAccounts: pace', () => {
     expect(names(r2.ordered)).toEqual(['hot', 'h2']);
   });
 });
+
+describe('rankAccounts: plans without a measured capacity (VM-970)', () => {
+  const planned = (name: string, plan: string | null, u: number, cost = 0) => ({
+    ...acct(name, u, u, { cost5: cost, cost7: cost }),
+    provider: 'claude' as const,
+    plan,
+  });
+
+  it('nothing measured yet: the nominal capacity times the plan ratio — a run is a 5x smaller step on Max 5x', () => {
+    // Both at 5 % (too little to measure). A $2 run: Pro $10 per 5 h → +20 %, Max 5x $50 → +4 %.
+    const r = rankAccounts([planned('pro', 'pro', 0.05), planned('max', 'max_5x', 0.05)], 'balanced', NOW, 2);
+    expect(names(r.ordered)).toEqual(['max', 'pro']);
+    expect(r.scores.find((x) => x.name === 'pro')?.five_hour.share).toBe(0.2);
+    expect(r.scores.find((x) => x.name === 'max')?.five_hour.share).toBe(0.04);
+  });
+
+  it('one plan measured: the other borrows its capacity per plan unit', () => {
+    // Pro measured: $3 at 30 % → $10 per 5 h = $10 per unit; the unmeasured Max 20x → $200, a $2 run +1 %.
+    const r = rankAccounts([planned('pro', 'pro', 0.3, 3), planned('max', 'max_20x', 0.05)], 'balanced', NOW, 2);
+    expect(r.scores.find((x) => x.name === 'max')?.five_hour.share).toBe(0.01);
+  });
+
+  it('a Pro and a Max 5x account starting cold: the Max one takes several times more runs', () => {
+    const caps: Record<string, number> = { pro: 10, max: 50 };
+    const state: Record<string, { u: number; cost: number }> = { pro: { u: 0, cost: 0 }, max: { u: 0, cost: 0 } };
+    const runs: Record<string, number> = { pro: 0, max: 0 };
+    for (let i = 0; i < 30; i++) {
+      const pool = [
+        planned('pro', 'pro', state.pro!.u, state.pro!.cost),
+        planned('max', 'max_5x', state.max!.u, state.max!.cost),
+      ];
+      const pick = rankAccounts(pool, 'balanced', NOW, 1).ordered[0]!.name;
+      runs[pick]! += 1;
+      state[pick]!.cost += 1;
+      state[pick]!.u += 1 / caps[pick]!;
+    }
+    expect(runs.max! / runs.pro!).toBeGreaterThanOrEqual(4);
+  });
+});

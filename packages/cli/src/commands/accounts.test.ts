@@ -1,7 +1,7 @@
 // `vibem account ls` roles (VM-503): the modes whose limits.accounts list names an account, reserved marked.
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@vibem/shared';
-import { capacityText, rolesByAccount } from './accounts.js';
+import { capacityText, planText, rolesByAccount } from './accounts.js';
 
 describe('account roles (VM-503)', () => {
   it('lists the modes per account and marks reserved ones', () => {
@@ -43,5 +43,18 @@ describe('account show: capacity (VM-969)', () => {
     } as unknown as Account;
     expect(capacityText(a, now)).toBe('about $4.00 per 5 h, $60 per week');
     expect(capacityText({ ...a, provider_limits: null }, now)).toBeUndefined();
+  });
+});
+
+describe('account show: plan (VM-970)', () => {
+  it('names the plan, where it comes from and its ratio', () => {
+    expect(planText({ provider: 'claude', plan: 'max_20x', plan_source: 'provider' })).toBe(
+      'Max 20x (from the login; 20× the base plan)',
+    );
+    expect(planText({ provider: 'codex', plan: 'pro', plan_source: 'owner' })).toBe(
+      'Pro (set by the owner; 6× the base plan)',
+    );
+    expect(planText({ provider: 'claude', plan: 'pro', plan_source: 'provider' })).toBe('Pro (from the login)');
+    expect(planText({ provider: 'claude', plan: null })).toBeUndefined();
   });
 });

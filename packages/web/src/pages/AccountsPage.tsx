@@ -10,6 +10,7 @@
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  planLabel,
   windowCapacity,
   type Account,
   type AccountRefreshResult,
@@ -97,6 +98,18 @@ export function windowUsage(w: UsageWindow, spanMs: number, now = Date.now()) {
 }
 
 /** A window's estimated capacity (VM-969): `$12`, `$1.50`, `$1.2k`. */
+/** Plans the edit dialog offers per provider (VM-970); a login may report another one, which is kept. */
+export const PLAN_CHOICES: Record<Account['provider'], string[]> = {
+  claude: ['pro', 'max_5x', 'max_20x', 'team', 'enterprise'],
+  codex: ['plus', 'pro', 'team', 'business', 'enterprise', 'edu'],
+};
+
+/** `claude · Max 20x` once the plan is known, else `claude · subscription` / `claude · API key` (VM-970). */
+export function accountKindLabel(a: Pick<Account, 'provider' | 'kind' | 'plan'>): string {
+  if (a.kind === 'api_key') return `${a.provider} · API key`;
+  return `${a.provider} · ${a.plan ? planLabel(a.plan) : 'subscription'}`;
+}
+
 export function capacityLabel(usd: number): string {
   if (usd >= 1000) return `$${(usd / 1000).toFixed(1)}k`;
   return usd >= 10 ? `$${Math.round(usd)}` : `$${usd.toFixed(2)}`;
@@ -626,8 +639,15 @@ function AccountName({ a, ctx }: { a: Account; ctx: RowCtx }) {
           <Pencil size={13} aria-hidden="true" />
         </button>
       </div>
-      <div className="truncate font-mono text-[11px] text-tx3">
-        {a.provider} · {a.kind === 'api_key' ? 'API key' : 'subscription'}
+      <div
+        className="truncate font-mono text-[11px] text-tx3"
+        title={
+          a.plan
+            ? `Subscription plan ${planLabel(a.plan)}, ${a.plan_source === 'owner' ? 'set by you' : 'read from its login'}`
+            : undefined
+        }
+      >
+        {accountKindLabel(a)}
       </div>
       <AccountRoles a={a} ctx={ctx} />
     </div>
@@ -994,6 +1014,9 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   const qc = useQueryClient();
   const [name, setName] = useState(account.name);
   const [color, setColor] = useState(account.color);
+  // '' = from the login (the provider's plan); otherwise the owner's choice (VM-970).
+  const ownerPlan = account.plan_source === 'owner' ? (account.plan ?? '') : '';
+  const [plan, setPlan] = useState(ownerPlan);
   const next = name.trim();
   const save = useMutation({
     mutationFn: () =>
@@ -1003,6 +1026,7 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
           body: {
             ...(next !== account.name ? { name: next } : {}),
             ...(color !== account.color ? { color } : {}),
+            ...(plan !== ownerPlan ? { plan: plan || null } : {}),
           },
         },
         { ifVersion: account.version },
@@ -1015,7 +1039,9 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   });
   const taken = next !== account.name && others.some((o) => o.name === next);
   const valid = next.length > 0; // like Add account: any non-empty name, unique
-  const ok = valid && !taken && (next !== account.name || color !== account.color);
+  const ok = valid && !taken && (next !== account.name || color !== account.color || plan !== ownerPlan);
+  const loginPlan = account.plan_source === 'provider' && account.plan ? planLabel(account.plan) : null;
+  const choices = [...new Set([...PLAN_CHOICES[account.provider], ...(ownerPlan ? [ownerPlan] : [])])];
   const usedBy = new Map<number, string[]>();
   for (const o of others) usedBy.set(o.color, [...(usedBy.get(o.color) ?? []), o.name]);
   const submit = (e?: FormEvent) => {
@@ -1066,6 +1092,23 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             Shown beside the name on runs, limits and usage. A dot marks colours other accounts use.
           </span>
         </div>
+        {account.kind === 'subscription' ? (
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Plan
+            <select className={nameField} value={plan} onChange={(e) => setPlan(e.target.value)}>
+              <option value="">{loginPlan ? `From its login (${loginPlan})` : 'From its login (not read yet)'}</option>
+              {choices.map((p) => (
+                <option key={p} value={p}>
+                  {planLabel(p)}
+                </option>
+              ))}
+            </select>
+            <span className="text-tx3">
+              Until usage has been measured, the account choice assumes a plan's nominal size (Max 5x holds 5 times
+              Pro).
+            </span>
+          </label>
+        ) : null}
         {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
         <button type="submit" hidden />
       </form>

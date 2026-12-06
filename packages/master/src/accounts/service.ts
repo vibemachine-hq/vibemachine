@@ -1,4 +1,6 @@
 import {
+  AccountPlan,
+  planLabel,
   accountLimitedUntil,
   providerLimitUntil,
   providerWindowStart,
@@ -329,12 +331,16 @@ export class AccountService {
       ...(patch.allowed_projects !== undefined ? { allowed_projects: this.projectIds(patch.allowed_projects) } : {}),
       ...(patch.secret !== undefined ? { secret: patch.secret } : {}),
       ...(patch.enabled !== undefined && patch.enabled !== account.enabled ? { enabled: patch.enabled } : {}),
+      // The owner's plan wins over the provider's (VM-970); null forgets it until a node reports the provider's again.
+      ...(patch.plan !== undefined
+        ? { plan: patch.plan, plan_source: patch.plan === null ? null : ('owner' as const) }
+        : {}),
       ...(patch.state === 'ok'
         ? { state: 'ok' as const, limited_until: null, state_reason: null, node_states: {} }
         : {}),
     };
     const fields = Object.keys(values).filter(
-      (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states',
+      (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states' && k !== 'plan_source',
     );
     if (fields.length === 0) return account;
     return this.atomic(() => {
@@ -716,11 +722,28 @@ export class AccountService {
    * holding the provider's credential file; `<dir>` = account ULID or name): keeps `nodes[]` of node-login accounts in
    * sync. Vault-backed accounts are not affected. Returns the accounts that changed.
    */
-  syncNodeLogins(nodeId: string, reported: readonly string[]): Account[] {
+  syncNodeLogins(
+    nodeId: string,
+    reported: readonly string[],
+    /** Plans the node read from its logins (VM-970), by the same `<provider>/<dir>` keys. */
+    plans: Readonly<Record<string, string>> = {},
+  ): Account[] {
     const seen = new Set(reported);
     const changed: Account[] = [];
     for (const account of this.opts.repos.accounts.list()) {
       if (account.secret) continue;
+      const plan = plans[`${account.provider}/${account.id}`] ?? plans[`${account.provider}/${account.name}`];
+      if (plan && account.plan_source !== 'owner' && account.plan !== plan && AccountPlan.safeParse(plan).success) {
+        const updated = this.opts.repos.accounts.update(account.id, { plan, plan_source: 'provider' })!;
+        this.opts.events?.publish({
+          type: 'account.updated',
+          actor: `node:${nodeId}`,
+          node_id: nodeId,
+          summary: `account ${account.name}: plan ${planLabel(plan)} (from its login on node ${nodeId})`,
+          data: { account: updated, fields: ['plan'] } as unknown as JsonObject,
+        });
+        changed.push(updated);
+      }
       const present = seen.has(`${account.provider}/${account.id}`) || seen.has(`${account.provider}/${account.name}`);
       const listed = account.nodes.includes(nodeId);
       if (present === listed) continue;

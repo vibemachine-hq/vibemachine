@@ -380,6 +380,10 @@ export const accounts = sqliteTable(
     node_states: json<Record<string, AccountNodeState>>('node_states')
       .notNull()
       .default(sql`'{}'`),
+    /** Subscription plan (VM-970); null = unknown. */
+    plan: text('plan'),
+    /** `provider` (read from a node login) or `owner` (set by hand, wins). */
+    plan_source: text('plan_source').$type<'provider' | 'owner'>(),
   },
   (t) => [uniqueIndex('accounts_name_uq').on(t.name)],
 );

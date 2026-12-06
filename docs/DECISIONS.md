@@ -3165,3 +3165,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   keeps such a session awake instead of killing the job, bounded (2 h past the auto-sleep time) because a job whose end
   is never reported would otherwise pin a node forever; a manual Sleep is refused with the job named rather than
   silently killing a build. The wake message tells the agent its jobs from before the sleep are gone.
+
+- **2026-12-06 — Account plans from the login, owner override, nominal ratio before measurement (task VM-970).** The
+  balanced strategy (VM-968) only learns a plan's size once a window reaches 10 % utilization, so a fresh Max 20x
+  account and a fresh Pro account looked equal and got the same share of work until then. The plan is already in the
+  credential files the node checks for a login, so the node reads just those fields (never a token) and reports them;
+  the owner can override a wrong or missing one. The strategy uses the plan only to fill in a missing capacity
+  (measured capacity per plan unit of the other accounts, else a nominal base) — measured capacity always wins,
+  because nominal ratios are the providers' marketing figures and the real weekly limits differ.

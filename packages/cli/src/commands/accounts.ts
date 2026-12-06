@@ -1,5 +1,5 @@
 // Account commands (task 41, API.md "Nodes, devices, accounts"): the provider account pool.
-import { windowCapacity, type Account } from '@vibem/shared';
+import { AccountPlan, planLabel, planRatio, windowCapacity, type Account } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -7,6 +7,14 @@ import { loadProjectSlugs } from './slugs.js';
 
 const PROVIDERS = ['claude', 'codex'];
 const KINDS = ['subscription', 'api_key'];
+
+/** `Max 20x (from the login; 20× the base plan)` (VM-970); undefined while the plan is unknown. */
+export function planText(a: Pick<Account, 'provider' | 'plan' | 'plan_source'>): string | undefined {
+  if (!a.plan) return undefined;
+  const ratio = planRatio(a);
+  const source = a.plan_source === 'owner' ? 'set by the owner' : 'from the login';
+  return `${planLabel(a.plan)} (${source}${ratio && ratio !== 1 ? `; ${ratio}× the base plan` : ''})`;
+}
 
 /** `about $10 per 5 h, $60 per week` (VM-969); undefined while neither window has an estimate. */
 export function capacityText(a: Account, now: number): string | undefined {
@@ -157,6 +165,7 @@ export const accountCommands: Command[] = [
           ['usage week', `${a.usage_windows.weekly.runs} runs, $${a.usage_windows.weekly.cost_usd.toFixed(2)}`],
           // What a provider window holds (VM-969): our cost in it / the provider's share, once that is known.
           ['capacity', capacityText(a, Date.now())],
+          ['plan', planText(a)],
           ['version', a.version],
         ]),
       );
@@ -317,7 +326,7 @@ export const accountCommands: Command[] = [
   {
     path: ['account', 'set'],
     summary:
-      'change an account: --name, --priority, --color, --projects (all = no restriction), --secret / --no-secret, --state ok, --disable / --enable',
+      'change an account: --name, --priority, --color, --projects (all = no restriction), --secret / --no-secret, --state ok, --disable / --enable, --plan',
     args: [{ name: 'account', required: true }],
     write: true,
     options: {
@@ -331,6 +340,11 @@ export const accountCommands: Command[] = [
       node: { type: 'string', value: '<node>', description: 'with --state ok: only the login on this node' },
       disable: { type: 'boolean', description: 'switch the account off: no new run uses it, running ones finish' },
       enable: { type: 'boolean', description: 'switch the account on again' },
+      plan: {
+        type: 'string',
+        value: '<plan|auto>',
+        description: 'subscription plan (pro, max_5x, max_20x, plus, …); auto = the one read from the login',
+      },
     },
     async run(ctx) {
       const state = ctx.str('state');
@@ -341,6 +355,10 @@ export const accountCommands: Command[] = [
       }
       if (ctx.str('secret') && ctx.flag('no-secret')) {
         throw new UsageError('--secret and --no-secret exclude each other', ctx.command);
+      }
+      const planArg = ctx.str('plan');
+      if (planArg !== undefined && planArg !== 'auto' && !AccountPlan.safeParse(planArg).success) {
+        throw new UsageError('--plan takes a lower-case plan name like max_5x, or auto', ctx.command);
       }
       const priority = ctx.int('priority');
       const color = ctx.int('color', { min: 0, max: 63 });
@@ -355,6 +373,7 @@ export const accountCommands: Command[] = [
         ...(state ? { state: 'ok' as const } : {}),
         ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
         ...(ctx.flag('disable') ? { enabled: false } : ctx.flag('enable') ? { enabled: true } : {}),
+        ...(planArg !== undefined ? { plan: planArg === 'auto' ? null : planArg } : {}),
       };
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const ref = ctx.arg('account') as string;

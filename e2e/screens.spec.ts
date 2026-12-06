@@ -658,6 +658,34 @@ test('account choice: the run details explain the account, the Accounts page nam
   await check(page, w, info, 'vm968-setting');
 });
 
+test('account plan: shown in place of "subscription", set in the Edit dialog (VM-970)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  // The seeded claude-max reported Max 20x from its login; codex-pi has no plan yet.
+  await expect(page.getByText('claude · Max 20x').locator('visible=true').first()).toBeVisible();
+  await expect(page.getByText('codex · subscription').locator('visible=true').first()).toBeVisible();
+  await check(page, w, info, 'vm970-accounts-plan');
+  await page.getByRole('button', { name: 'Edit claude-max' }).locator('visible=true').first().click();
+  const dialog = page.getByRole('dialog');
+  const plan = dialog.getByLabel('Plan');
+  await expect(plan).toHaveValue('');
+  await expect(plan.locator('option').first()).toHaveText('From its login (Max 20x)');
+  await check(page, w, info, 'vm970-edit-plan');
+  await plan.selectOption('max_5x');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await settle(page);
+  await expect(page.getByText('claude · Max 5x').locator('visible=true').first()).toBeVisible();
+  const a = await api<{ plan: string; plan_source: string }>(page, '/accounts/claude-max');
+  expect(a).toMatchObject({ plan: 'max_5x', plan_source: 'owner' });
+  // Back to the login's plan (the seeded master has no node to report it again, so it stays unknown).
+  await page.getByRole('button', { name: 'Edit claude-max' }).locator('visible=true').first().click();
+  await page.getByRole('dialog').getByLabel('Plan').selectOption('');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await settle(page);
+  await expect(page.getByText('claude · subscription').locator('visible=true').first()).toBeVisible();
+});
+
 test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer (VM-937)', async ({
   page,
 }, info) => {

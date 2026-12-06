@@ -19,6 +19,7 @@ import {
   refreshOutcome,
   strategyLabel,
   windowUsage,
+  accountKindLabel,
 } from './AccountsPage.js';
 import { NODES_KEYS } from './NodesPage.js';
 
@@ -474,5 +475,13 @@ describe('Add account wizard (task 527)', () => {
       name: 'claude-main',
       kind: 'subscription',
     });
+  });
+});
+
+describe('accountKindLabel (VM-970)', () => {
+  it('names the plan once known', () => {
+    expect(accountKindLabel({ provider: 'claude', kind: 'subscription', plan: 'max_20x' })).toBe('claude · Max 20x');
+    expect(accountKindLabel({ provider: 'codex', kind: 'subscription', plan: null })).toBe('codex · subscription');
+    expect(accountKindLabel({ provider: 'claude', kind: 'api_key', plan: 'pro' })).toBe('claude · API key');
   });
 });

@@ -467,7 +467,7 @@ const win = (start, input, runs) => ({
   runs,
 });
 // Logins per node (task 380): Claude through a vault setup-token, Codex logged in on the node but refused there.
-r.accounts.update(claude.id, { secret: 'CLAUDE_SETUP_TOKEN' });
+r.accounts.update(claude.id, { secret: 'CLAUDE_SETUP_TOKEN', plan: 'max_20x', plan_source: 'provider' });
 r.accounts.update(codex.id, {
   nodes: [node.id],
   node_states: {

@@ -175,6 +175,46 @@ export const AccountNodeState = named(
 );
 export type AccountNodeState = z.infer<typeof AccountNodeState>;
 
+/**
+ * Subscription plans (VM-970): Claude `pro`, `max_5x`, `max_20x` (Claude Code's `subscriptionType` + `rateLimitTier`),
+ * Codex/ChatGPT `plus`, `pro`, `team`, `business`, `enterprise`, `edu` (the login's `chatgpt_plan_type`); free text
+ * beyond these (an owner's own label). Lower-case, `[a-z0-9_]`.
+ */
+export const AccountPlan = z.string().regex(/^[a-z0-9_]{1,32}$/, 'lower-case letters, digits and _');
+
+/**
+ * Nominal usage capacity of a plan relative to the provider's base plan (VM-970): what the account strategy assumes
+ * before VibeMachine has measured a window's capacity (Claude Max 5x/20x: 5 and 20 times Pro; ChatGPT Pro about 6 times
+ * Plus). Unknown plans have none.
+ */
+export const PLAN_CAPACITY_RATIO: Record<string, number> = {
+  pro: 1,
+  max_5x: 5,
+  max_20x: 20,
+  plus: 1,
+  team: 1,
+  business: 1,
+  edu: 1,
+  enterprise: 1,
+};
+/** ChatGPT Pro (Codex) differs from Claude Pro: its ratio against Plus. */
+export const CODEX_PLAN_CAPACITY_RATIO: Record<string, number> = { ...PLAN_CAPACITY_RATIO, pro: 6 };
+
+/** The nominal capacity ratio of an account's plan (VM-970), null when the plan is unknown. */
+export function planRatio(a: { provider: string; plan?: string | null }): number | null {
+  if (!a.plan) return null;
+  const table = a.provider === 'codex' ? CODEX_PLAN_CAPACITY_RATIO : PLAN_CAPACITY_RATIO;
+  return table[a.plan] ?? null;
+}
+
+/** `max_20x` → `Max 20x`, `pro` → `Pro` (VM-970). */
+export function planLabel(plan: string): string {
+  return plan
+    .split('_')
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join(' ');
+}
+
 /** Number of account colours (task VM-348). */
 export const ACCOUNT_COLORS = 64;
 export const AccountColor = z
@@ -220,6 +260,10 @@ export const Account = named(
     state_reason: z.string().nullable(),
     /** Node-login state per node ULID (task 215); nodes without an entry are fine. */
     node_states: z.record(z.string(), AccountNodeState),
+    /** Subscription plan (VM-970, {@link AccountPlan}); null = unknown. Absent from older masters. */
+    plan: AccountPlan.nullable().optional(),
+    /** Where the plan comes from: read from the provider's login on a node, or set by the owner (wins). */
+    plan_source: z.enum(['provider', 'owner']).nullable().optional(),
   }),
   'A Claude or Codex login (SPEC §4.9)',
 );
@@ -270,6 +314,8 @@ export const AccountPatch = named(
       enabled: z.boolean(),
       /** Node name or ULID: `state: ok` applies to this node's login only. */
       node: NonEmptyString,
+      /** The plan, set by the owner (VM-970; wins over the provider's); null = forget it (the provider's comes back). */
+      plan: AccountPlan.nullable(),
     })
     .partial(),
 );

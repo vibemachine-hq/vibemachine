@@ -403,6 +403,30 @@ describe('AccountService.syncNodeLogins (heartbeat accounts)', () => {
   });
 });
 
+describe('AccountService plans (VM-970)', () => {
+  it("a node's login reports the plan; the owner's wins and null hands it back to the provider", () => {
+    const pi = node('pi');
+    const a = svc.create({ provider: 'claude', name: 'claude-max', kind: 'subscription' }, 'owner');
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' });
+    expect(svc.load(a.id)).toMatchObject({ plan: 'max_20x', plan_source: 'provider' });
+    const ev = mdb.repos.events.list({ type: 'account.updated' }).map((e) => e.summary);
+    expect(ev).toContain(`account claude-max: plan Max 20x (from its login on node ${pi.id})`);
+    // Same plan again → no write; the owner's choice is kept against the login's.
+    expect(svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' })).toEqual([]);
+    svc.update(svc.load(a.id), { plan: 'max_5x' }, 'owner');
+    expect(svc.load(a.id)).toMatchObject({ plan: 'max_5x', plan_source: 'owner' });
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' });
+    expect(svc.load(a.id).plan).toBe('max_5x');
+    svc.update(svc.load(a.id), { plan: null }, 'owner');
+    expect(svc.load(a.id)).toMatchObject({ plan: null, plan_source: null });
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' });
+    expect(svc.load(a.id)).toMatchObject({ plan: 'max_20x', plan_source: 'provider' });
+    // A malformed plan from a node is ignored.
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'Max 20x!' });
+    expect(svc.load(a.id).plan).toBe('max_20x');
+  });
+});
+
 describe('AccountService node-login state (task 215)', () => {
   it("the recorded Codex '401 Unauthorized' stream refuses the node login with one inbox item (task 293)", () => {
     const pi = node('pi');

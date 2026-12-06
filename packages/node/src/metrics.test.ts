@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { MetricsCollector, fileCacheBytes, unreclaimableBytes, type CpuTimes, type MetricsProbe } from './metrics.js';
+import {
+  MetricsCollector,
+  planOfLogin,
+  fileCacheBytes,
+  unreclaimableBytes,
+  type CpuTimes,
+  type MetricsProbe,
+} from './metrics.js';
 
 const MiB = 1024 * 1024;
 
@@ -336,5 +343,30 @@ describe('MetricsCollector (task 31)', () => {
     t += 61_000;
     await c.collect();
     expect(calls).toBe(2);
+  });
+});
+
+describe('planOfLogin (VM-970)', () => {
+  it('Claude: subscriptionType, Max told apart by rateLimitTier', () => {
+    const claude = (o: object) => JSON.stringify({ claudeAiOauth: { accessToken: 'x', ...o } });
+    expect(planOfLogin('claude', claude({ subscriptionType: 'pro' }))).toBe('pro');
+    expect(planOfLogin('claude', claude({ subscriptionType: 'max', rateLimitTier: 'default_claude_max_20x' }))).toBe(
+      'max_20x',
+    );
+    expect(planOfLogin('claude', claude({ subscriptionType: 'max', rateLimitTier: 'default_claude_max_5x' }))).toBe(
+      'max_5x',
+    );
+    expect(planOfLogin('claude', claude({ subscriptionType: 'max' }))).toBe('max');
+    expect(planOfLogin('claude', claude({}))).toBeNull();
+    expect(planOfLogin('claude', 'not json')).toBeNull();
+  });
+
+  it("Codex: the id token's chatgpt_plan_type claim", () => {
+    const claims = Buffer.from(
+      JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'pro' } }),
+    ).toString('base64url');
+    expect(planOfLogin('codex', JSON.stringify({ tokens: { id_token: `h.${claims}.s` } }))).toBe('pro');
+    expect(planOfLogin('codex', JSON.stringify({ OPENAI_API_KEY: 'sk-x' }))).toBeNull();
+    expect(planOfLogin('codex', JSON.stringify({ tokens: { id_token: 'garbage' } }))).toBeNull();
   });
 });

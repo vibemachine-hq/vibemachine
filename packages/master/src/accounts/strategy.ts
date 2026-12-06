@@ -1,4 +1,11 @@
-import { providerWindowOf, windowCapacity, type Account, type Config, type UsageWindowKey } from '@vibem/shared';
+import {
+  planRatio,
+  providerWindowOf,
+  windowCapacity,
+  type Account,
+  type Config,
+  type UsageWindowKey,
+} from '@vibem/shared';
 
 /**
  * Account strategy (VM-968, part of VM-946; SPEC §9 "Account strategy"): how a run picks among the usable accounts of
@@ -45,7 +52,15 @@ export interface RankResult<A> {
   scores: AccountScore[];
 }
 
-type Scorable = Pick<Account, 'name' | 'kind' | 'provider_limits' | 'usage_windows'>;
+type Scorable = Pick<Account, 'name' | 'kind' | 'provider_limits' | 'usage_windows'> &
+  Partial<Pick<Account, 'provider' | 'plan'>>;
+
+/**
+ * What a base plan (ratio 1: Claude Pro, ChatGPT Plus) is assumed to hold per window before anything is measured
+ * (VM-970): a rough figure that only matters relative to other plans (Max 5x holds 5 times as much), replaced by the
+ * measured capacity ({@link windowCapacity}) once the provider's share reaches 10 %.
+ */
+export const NOMINAL_BASE_CAPACITY_USD: Record<'five' | 'week', number> = { five: 10, week: 100 };
 
 /**
  * The strategy's view of one window: the provider's utilization (a reset in the past means the window restarted since
@@ -95,11 +110,23 @@ export function rankAccounts<A extends Scorable>(
     five: windowView(a, 'five_hour', now, expectedCostUsd),
     week: windowView(a, 'weekly', now, expectedCostUsd),
   }));
-  // Accounts without an estimate borrow the median capacity of the others (a fresh account of the same plan).
+  // Accounts without an estimate (VM-970): with plans known, the measured capacity per plan unit of the others times
+  // their own plan ratio, or the nominal base capacity times it when nothing is measured yet — so one run counts as a
+  // 5 times smaller step on a Max 5x account than on a Pro one; without a plan, the median capacity of the others.
   for (const key of ['five', 'week'] as const) {
-    const common = median(views.map((v) => v[key].capacity_usd).filter((c): c is number => c !== null));
+    const measured = views.filter((v) => v[key].capacity_usd !== null);
+    const common = median(measured.map((v) => v[key].capacity_usd!));
+    const perUnit = median(
+      measured.flatMap((v) => {
+        const r = planRatio({ provider: v.a.provider ?? 'claude', plan: v.a.plan ?? null });
+        return r ? [v[key].capacity_usd! / r] : [];
+      }),
+    );
     for (const v of views) {
-      if (v[key].capacity_usd === null && common && expectedCostUsd) v[key].share = expectedCostUsd / common;
+      if (v[key].capacity_usd !== null || !expectedCostUsd) continue;
+      const ratio = planRatio({ provider: v.a.provider ?? 'claude', plan: v.a.plan ?? null });
+      const capacity = ratio ? (perUnit ?? NOMINAL_BASE_CAPACITY_USD[key]) * ratio : common;
+      if (capacity) v[key].share = expectedCostUsd / capacity;
     }
   }
   const scored = views.map((v, i) => {

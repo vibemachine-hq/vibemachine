@@ -336,6 +336,8 @@ export const NodeHeartbeat = named(
     runtimes: z.array(z.enum(['docker', 'host'])).optional(),
     clis: z.record(z.string(), z.string()).optional(),
     accounts: z.array(z.string()).optional(),
+    /** Plans read from those logins (VM-970), by the same `<provider>/<dir>` keys; absent from older nodes. */
+    account_plans: z.record(z.string(), z.string().max(32)).optional(),
     /** What VibeMachine uses on the node's disk (task 132, SPEC §4.7.1), measured at most every minute. */
     disk_usage: z
       .object({
