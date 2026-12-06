@@ -324,7 +324,7 @@ Provider CLI updates, Nix packages, MCP servers and skills available in each ses
 | `skills.dev` | Skills (dev) | `["vibem-protocol","ui-testing"]` | next run | Built-in or custom skills dev sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |
 | `skills.test` | Skills (test) | `["vibem-protocol","ui-testing","test-session"]` | next run | Built-in or custom skills test sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |
 | `skills.merge` | Skills (merge) | `["vibem-protocol","merge-resolution"]` | next run | Built-in or custom skills merge sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |
-| `skills.controller` | Skills (controller) | 4 entries | next run | Built-in or custom skills controller sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |
+| `skills.controller` | Skills (controller) | 5 entries | next run | Built-in or custom skills controller sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |
 | `skills.chat` | Skills (chat) | `[]` | next run | Built-in or custom skills chat sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |
 | `skills.research` | Skills (research) | `["vibem-protocol"]` | next run | Built-in or custom skills research sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |
 | `skills.design` | Skills (design) | `["vibem-protocol","ui-testing"]` | next run | Built-in or custom skills design sessions get; a custom skill with a built-in’s name replaces it. Unknown names are skipped. |

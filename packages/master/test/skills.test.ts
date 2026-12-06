@@ -85,6 +85,32 @@ describe('SkillService (task 145)', () => {
     expect(names(own, 'controller')).toEqual(['project-setup']);
   });
 
+  it('the shipped file-bug skill reaches project controllers and the global controller, once (VM-890)', () => {
+    const shipped = new SkillService({ repos: db.repos, builtins: BUILTIN_SKILLS });
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const internal = { ...db.repos.projects.create({ slug: 'global-controller', name: 'Global controller' }) };
+    const project = shipped.forRun(shop, 'controller');
+    const global = shipped.forRun({ ...internal, internal: true }, 'controller');
+    expect(project.missing).toEqual([]);
+    expect(global.missing).toEqual([]);
+    expect(project.skills.map((s) => s.name)).toContain('file-bug');
+    expect(global.skills.filter((s) => s.name === 'file-bug')).toHaveLength(1);
+    const body = global.skills.find((s) => s.name === 'file-bug')!.content;
+    for (const step of ['Reproduce', 'Evidence', 'Read the code', 'Duplicates', 'File', 'Tell the owner']) {
+      expect(body).toMatch(new RegExp(`^## \\d\\. ${step}`, 'm'));
+    }
+    expect(body).toContain('-d @<file>');
+    expect(body).toContain('vibem task attach <KEY> <file> -p <project>');
+    // Dev runs do not carry it.
+    expect(shipped.forRun(shop, 'dev').skills.map((s) => s.name)).not.toContain('file-bug');
+    // The global controller keeps it when the owner's global skills.controller list leaves it out.
+    db.repos.config.put({ skills: { controller: ['roadmap-planning'] } });
+    expect(shipped.forRun(shop, 'controller').skills.map((s) => s.name)).toEqual(['roadmap-planning']);
+    expect(shipped.forRun({ ...internal, internal: true }, 'controller').skills.map((s) => s.name)).toContain(
+      'file-bug',
+    );
+  });
+
   it('validates the SKILL.md frontmatter, names per scope and the rename rule', () => {
     db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     expect(() => svc.create({ content: 'no frontmatter' }, null, 'owner')).toThrow(/frontmatter/);
