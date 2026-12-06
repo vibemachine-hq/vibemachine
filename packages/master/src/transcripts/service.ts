@@ -75,6 +75,8 @@ interface Tracked {
   wake: RunActivity['wake'];
   /** The session's last turn ended (a `result`) and no later turn started yet. */
   turnEnded: boolean;
+  /** The finished session waits for leftover background commands, or was stopped for them (VM-966). */
+  leftover: NonNullable<RunActivity['leftover']> | null;
 }
 
 /** Runs whose activity is kept between calls (VM-688). */
@@ -105,6 +107,7 @@ export class TranscriptService {
         tasks: new Map(),
         wake: null,
         turnEnded: false,
+        leftover: null,
       };
     }
     // The most recently asked-for runs only (VM-688: every run ever viewed stayed); a dropped one is rebuilt from the store.
@@ -129,6 +132,7 @@ export class TranscriptService {
       wake: a.wake,
       waiting: a.turnEnded && (a.wake !== null || open.length > 0),
       turn_ended: a.turnEnded,
+      leftover: a.leftover,
     };
   }
 
@@ -144,7 +148,17 @@ export class TranscriptService {
         a.wake = null;
       }
       if (ev.kind === 'result') a.turnEnded = true;
-      else if (ev.kind === 'tool') {
+      else if (ev.kind === 'leftover') {
+        // The node waits for (or stopped) what a finished session left running (VM-966).
+        const commands = Array.isArray(ev.commands)
+          ? ev.commands.filter((c): c is string => typeof c === 'string').slice(0, 20)
+          : [];
+        const until = str('until') ?? e.at;
+        a.leftover =
+          ev.state === 'killed'
+            ? { until: a.leftover?.until ?? until, commands, killed_at: until }
+            : { until, commands, killed_at: null };
+      } else if (ev.kind === 'tool') {
         const name = str('name') ?? '?';
         a.last_tool = { name, at: e.at };
         if (SUBAGENT_TOOLS.has(name)) a.subagent_calls++;

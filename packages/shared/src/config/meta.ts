@@ -638,6 +638,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'review as soon as every subtask waits in review, so one test run verifies them together.',
       control: sel(['done', 'review']),
     },
+    'runs.leftover_grace_minutes': {
+      label: 'Stop leftover background commands after',
+      description:
+        'A work run whose agent finished (its final result, nothing left to wait for) but whose session does not exit ' +
+        'because background commands it started still run (a polling loop, a server) is stopped this long after its ' +
+        'final result: the leftovers are killed, the kill is noted in the run log and the run ends normally (push, ' +
+        'merge).',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
+    },
     'runs.background_hold_minutes': {
       label: 'Wait for background jobs',
       description:

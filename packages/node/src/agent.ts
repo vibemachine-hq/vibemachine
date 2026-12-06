@@ -172,6 +172,14 @@ export interface NodeAgentOptions {
   hello: () => NodeHelloInfo;
   heartbeat: () => Promise<NodeHeartbeat> | NodeHeartbeat;
   /**
+   * The cheap part of a heartbeat (VM-1043: load, CPU, RAM from `/proc`, no Docker or CLI calls). When the full
+   * collection misses {@link heartbeatDeadlineMs} (an overloaded host), the node sends the last full heartbeat with
+   * these fresh values instead of nothing, so the master does not take it for gone.
+   */
+  quickHeartbeat?: () => Partial<NodeHeartbeat>;
+  /** How long a heartbeat waits for the full collection before it goes out with the quick values (default 5 s). */
+  heartbeatDeadlineMs?: number;
+  /**
    * Why a configured mount source cannot be mounted now, null = present (task VM-226: the heartbeat's
    * `mount_sources` for the sources of `mounts.watch`). Default: the run-start rules without the data dir.
    */
@@ -409,12 +417,18 @@ export function secureMasterUrl(master: string): boolean {
 const OPEN = 1;
 /** Transcript bytes of a run sent but not yet acknowledged (task VM-592); the rest waits in the spool. */
 export const RUN_EVENT_WINDOW_BYTES = 4 * 1024 * 1024;
+/** A heartbeat waits this long for the full collection, then goes out with the quick values (VM-1043). */
+export const HEARTBEAT_DEADLINE_MS = 5_000;
 /** Largest `run.event` message (at least one entry). */
 export const RUN_EVENT_BATCH_BYTES = 1024 * 1024;
 
 export class NodeAgent {
   private ws: WebSocketLike | undefined;
   private heartbeatTimer: NodeJS.Timeout | undefined;
+  /** The last full heartbeat (VM-1043): resent with fresh quick values while a collection is slow. */
+  private lastBeat: NodeHeartbeat | undefined;
+  /** The collection in progress (VM-1043: one at a time — slow ones must not pile up on an overloaded host). */
+  private collecting: { promise: Promise<NodeHeartbeat>; since: number } | undefined;
   /** Mount sources the master asked about (`mounts.watch`, task VM-226). */
   private mountSources: string[] = [];
   private inventoryTimer: NodeJS.Timeout | undefined;
@@ -1394,8 +1408,8 @@ export class NodeAgent {
 
   private async beat(ws: WebSocketLike): Promise<void> {
     try {
-      const heartbeat = await this.opts.heartbeat();
-      if (this.mountSources.length) heartbeat.mount_sources = await this.mountPresence();
+      const heartbeat = await this.collectBeat();
+      if (!heartbeat) return;
       // The node's clock: the master derives the clock skew from it (self-test, task VM-121).
       if (this.ws === ws && ws.readyState === OPEN) {
         this.send({ type: 'heartbeat', heartbeat: { ...heartbeat, at: new Date().toISOString() }, ...this.logSince() });
@@ -1403,6 +1417,52 @@ export class NodeAgent {
     } catch (err) {
       this.opts.log?.(`heartbeat failed: ${(err as Error).message}`);
     }
+  }
+
+  /**
+   * The heartbeat to send now (VM-1043). One full collection at a time; when it takes longer than the deadline (an
+   * overloaded host: Docker, `df` or CLI probes stall), the last full heartbeat goes out with fresh load/CPU/RAM and
+   * `slow_collect_s` (how long the collection runs) — a starved collection must not make the node look offline.
+   * Undefined = nothing to send yet (no full heartbeat so far and the first one is still running).
+   */
+  private async collectBeat(): Promise<NodeHeartbeat | undefined> {
+    if (!this.collecting) {
+      const promise = (async () => {
+        const hb = await this.opts.heartbeat();
+        if (this.mountSources.length) hb.mount_sources = await this.mountPresence();
+        return hb;
+      })();
+      const entry = { promise, since: this.now() };
+      this.collecting = entry;
+      promise.then(
+        (hb) => {
+          this.lastBeat = hb;
+          if (this.collecting === entry) this.collecting = undefined;
+        },
+        (err: Error) => {
+          if (this.collecting === entry) this.collecting = undefined;
+          this.opts.log?.(`heartbeat failed: ${err.message}`);
+        },
+      );
+    }
+    const { promise, since } = this.collecting;
+    const deadline = this.opts.heartbeatDeadlineMs ?? HEARTBEAT_DEADLINE_MS;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), Math.max(0, since + deadline - this.now()));
+      timer.unref?.();
+    });
+    const full = await Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
+    if (full) return full;
+    if (!this.lastBeat) return undefined;
+    const quick = (() => {
+      try {
+        return this.opts.quickHeartbeat?.() ?? {};
+      } catch {
+        return {};
+      }
+    })();
+    return { ...this.lastBeat, ...quick, slow_collect_s: Math.round((this.now() - since) / 1000) };
   }
 
   /** Collects and sends the inventory now (also used after container changes); no-op while disconnected. */

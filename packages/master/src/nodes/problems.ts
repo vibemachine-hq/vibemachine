@@ -3,10 +3,41 @@
  * cordon reason (VM-450), last heartbeat, effective resources and the auto-update state — most serious first, so the
  * Nodes list shows the first one and the node page and `vibem node show` all of them.
  */
-import { PROTOCOL_VERSION, type Node, type NodeHeartbeat, type NodeProblem } from '@vibem/shared';
+import {
+  NODE_UNREACHABLE_AFTER_MS,
+  nodeSetting,
+  PROTOCOL_VERSION,
+  type Node,
+  type NodeHeartbeat,
+  type NodeProblem,
+} from '@vibem/shared';
 
 /** A heartbeat older than this counts as unreachable (as the web's `HEARTBEAT_STALE_MS`). */
 export const PROBLEM_STALE_MS = 120_000;
+
+/**
+ * How long the master waits for heartbeats from a node whose last one showed overload before it counts the node
+ * offline (VM-1043): a starved agent sends them late, and taking the node for gone closed its channel, so its runs
+ * could not even be stopped. Five times the normal limit.
+ */
+export const OVERLOAD_SILENCE_MS = 5 * NODE_UNREACHABLE_AFTER_MS;
+
+/**
+ * Whether the node's last heartbeat showed overload (VM-1043): its 1-minute load above cores × `max_load_per_core`
+ * (the placement threshold of VM-1042), or a heartbeat whose full collection stalled (`slow_collect_s`). Null = no.
+ */
+export function overloadedBeat(
+  n: Pick<Node, 'last_heartbeat' | 'settings'> & { effective_resources?: { totals?: { cpus?: number | null } } },
+): { load: number | null; cores: number | null; loaded: boolean; slow: number | null } | null {
+  const hb = n.last_heartbeat;
+  if (!hb) return null;
+  const cores = hb.cpus ?? n.effective_resources?.totals?.cpus ?? null;
+  const load = hb.load?.[0] ?? null;
+  const perCore = nodeSetting(n.settings, 'max_load_per_core');
+  const loaded = perCore > 0 && load !== null && cores !== null && cores > 0 && load > cores * perCore;
+  const slow = typeof hb.slow_collect_s === 'number' ? hb.slow_collect_s : null;
+  return loaded || slow !== null ? { load, cores, loaded, slow } : null;
+}
 
 export interface NodeProblemsContext {
   now: number;
@@ -240,7 +271,29 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
     });
   }
 
-  if (n.status === 'unreachable' || !Number.isFinite(beat) || ctx.now - beat > PROBLEM_STALE_MS) {
+  // Overloaded (VM-1043): the master waits longer for its heartbeats; until then it is not "offline".
+  const overload = n.status !== 'unreachable' ? overloadedBeat(n) : null;
+  const waiting = overload !== null && Number.isFinite(beat) && ctx.now - beat <= OVERLOAD_SILENCE_MS;
+  if (overload) {
+    const age = Number.isFinite(beat) ? Math.round((ctx.now - beat) / 1000) : null;
+    const loadText =
+      overload.loaded && overload.load !== null && overload.cores !== null
+        ? `load ${overload.load.toFixed(1)} on ${overload.cores} cores`
+        : null;
+    add({
+      code: 'overloaded',
+      severity: 'warning',
+      title: `Overloaded${loadText ? ` — load ${Math.round(overload.load!)}/${overload.cores}` : ' — slow heartbeats'}`,
+      message:
+        `${[loadText, overload.slow !== null ? `heartbeat collection stalled ${overload.slow} s` : null]
+          .filter(Boolean)
+          .join('; ')}${age !== null && age > 20 ? `; last heartbeat ${age} s ago` : ''}. It takes no new runs until ` +
+        `the load drops; its runs go on. The master waits up to ${OVERLOAD_SILENCE_MS / 60_000} min for heartbeats ` +
+        'before it counts the node offline.',
+      since: hb?.at ?? null,
+    });
+  }
+  if (n.status === 'unreachable' || !Number.isFinite(beat) || (ctx.now - beat > PROBLEM_STALE_MS && !waiting)) {
     add({
       code: 'unreachable',
       severity: 'error',

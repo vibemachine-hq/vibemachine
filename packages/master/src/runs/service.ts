@@ -2525,6 +2525,8 @@ export class RunService {
         recentNodes,
         provider,
         ...(windowsTimeZone ? { workWindows: { now: this.now(), timeZone: windowsTimeZone } } : {}),
+        // A node whose heartbeat stopped (a starved agent) gets no new run (VM-1042).
+        now: this.now(),
         ...(runMode ? { mode: runMode } : {}),
         projectSlug: project.slug,
         ...(fullAccess ? { fullAccess } : {}),

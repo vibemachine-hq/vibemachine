@@ -8,6 +8,7 @@
 import { CLONE_FAILED_EXIT, CloneStepTracker } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
+import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import type {
@@ -305,6 +306,18 @@ export interface RunExecutorOptions {
    * scheduled wake-up holds until its time plus {@link WAKE_SLACK_MS}.
    */
   backgroundHoldMs?: number;
+  /**
+   * A work session that has not exited this long after its final result closed stdin (nothing held) is stopped with
+   * the background commands it left, when the run start names no `leftover_grace_minutes` (default 5 min, VM-966).
+   */
+  leftoverGraceMs?: number;
+  /** Such a session is reported as waiting for its leftovers once it outlived its closed stdin this long (30 s). */
+  leftoverNoticeMs?: number;
+  /**
+   * The processes of a run's session now (VM-966: which background jobs still have a process, which leftovers a stop
+   * kills); null = cannot tell (no container, the host runtime). Without it jobs are taken as they were reported.
+   */
+  processes?: (runId: string) => Promise<readonly { cmd: string; background: boolean }[] | null>;
   /** A graceful stop of a waiting session waits this long for its wrap-up turn before the interrupt (default 3 min). */
   wrapUpMs?: number;
   /** Idle time of interactive sessions in ms instead of `run.interactive.idle_minutes` (tests). */
@@ -325,6 +338,11 @@ interface ActiveRun {
    * run still ends `succeeded` when the agent's last result was ok.
    */
   jobsAbandoned?: boolean;
+  /**
+   * The session did not exit after its final result (VM-966): the notice timer, the stop at `until` and the commands it
+   * left; `killed` once the node stopped it for them.
+   */
+  leftover?: { until: number; notice: NodeJS.Timeout; stop: NodeJS.Timeout; commands: string[]; killed?: boolean };
   /** Takeover (task 81): the stop keeps the session — the exit is `idle`, the session dir stays. */
   keepSession?: boolean;
   abort: AbortController;
@@ -336,11 +354,18 @@ interface ActiveRun {
   warn?: { minutes: number; timer?: NodeJS.Timeout; sent: boolean };
   /** Manual control state (task 184). */
   control: RunControlState;
+  /** The CPU limit the run started with and the node's `max_load_per_core` (load shedding, VM-1048). */
+  cpus?: number;
+  maxLoadPerCore?: number;
+  /** The load shedder lowered the CPU limit (VM-1048): the limit before and now. */
+  shed?: { from: number; to: number };
   /**
    * Live input of a session started with `stdinOpen` (task 316): messages written (the prompt counts) and results
    * seen; stdin is closed once every message got its result.
    */
   input?: {
+    /** The run (VM-966: leftover events go to its transcript). */
+    runId: string;
     written: number;
     results: number;
     open: boolean;
@@ -354,6 +379,8 @@ interface ActiveRun {
     jobs: Map<string, { taskId?: string; command?: string }>;
     /** Longest hold after a result while a job runs (VM-338; `background_hold_minutes`). */
     holdMs: number;
+    /** How long a finished session may outlive its closed stdin before it is stopped (VM-966). */
+    leftoverMs: number;
     /** The agent wrote its run summary (`vibem summary`): its final result ends the run, no hold (VM-338). */
     summarized?: boolean;
     /** Records why the session waits in the run's system log (VM-338). */
@@ -1952,6 +1979,8 @@ export class RunExecutor {
       ...(run.runtime === 'host' ? { host: true } : {}),
       abort: new AbortController(),
       control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
+      cpus: run.resources.cpus,
+      ...(run.resources.max_load_per_core !== undefined ? { maxLoadPerCore: run.resources.max_load_per_core } : {}),
     };
     this.active.set(run.id, entry);
     const done: Promise<void> = this.execute(run, entry, this.channel)
@@ -2077,7 +2106,11 @@ export class RunExecutor {
           ...(action.cpus !== undefined ? { cpus: action.cpus } : {}),
           ...(action.memory_mb !== undefined ? { memoryMb: action.memory_mb } : {}),
         });
-        if (action.cpus !== undefined) state.cpus = action.cpus;
+        if (action.cpus !== undefined) {
+          state.cpus = action.cpus;
+          // The owner's limit wins over load shedding (VM-1048): the shedder leaves the run alone from now on.
+          entry.shed = undefined;
+        }
         if (action.memory_mb !== undefined) state.memory_mb = action.memory_mb;
         break;
       case 'time_limit':
@@ -2173,6 +2206,54 @@ export class RunExecutor {
   }
 
   /** An owner event in the run's transcript (task 316): steer messages and manual control actions. */
+  /** Runs the load shedder may throttle (VM-1048): running Docker runs that are not stopping. */
+  sheddable(): SheddableRun[] {
+    if (!this.opts.control) return [];
+    const out: SheddableRun[] = [];
+    for (const [runId, e] of this.active) {
+      if (!e.handle || e.startedAt === undefined || e.host || e.stopReason || e.cpus === undefined) continue;
+      out.push({
+        runId,
+        startedAt: e.startedAt,
+        cpus: e.shed?.to ?? e.control.cpus ?? e.cpus,
+        shed: e.shed !== undefined,
+        pinned: e.shed === undefined && e.control.cpus !== null,
+        ...(e.maxLoadPerCore !== undefined ? { maxLoadPerCore: e.maxLoadPerCore } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Lowers a run's CPU limit for load shedding (VM-1048); logged and noted in its transcript as the node's action. */
+  async shed(runId: string, cpus: number, text: string): Promise<void> {
+    const entry = this.sheddableEntry(runId);
+    await entry.frozen;
+    const from = entry.shed?.from ?? entry.control.cpus ?? entry.cpus!;
+    await this.opts.control!.update(runId, { cpus });
+    entry.shed = { from, to: cpus };
+    this.opts.log?.(`run ${runId}: ${text}`);
+    await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
+  }
+
+  /** Gives a shed run its CPU limit back (VM-1048). */
+  async unshed(runId: string, text: string): Promise<void> {
+    const entry = this.sheddableEntry(runId);
+    const shed = entry.shed;
+    if (!shed) return;
+    await entry.frozen;
+    await this.opts.control!.update(runId, { cpus: shed.from });
+    entry.shed = undefined;
+    this.opts.log?.(`run ${runId}: ${text}`);
+    await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
+  }
+
+  private sheddableEntry(runId: string): ActiveRun {
+    const entry = this.active.get(runId);
+    if (!entry?.handle || entry.startedAt === undefined || entry.stopReason) throw new Error('the run is not running');
+    if (!this.opts.control || entry.host || entry.cpus === undefined) throw new Error('the run has no live limits');
+    return entry;
+  }
+
   private async ownerEvent(
     runId: string,
     ev: { action: string; text: string; by?: string; attachments?: object[] },
@@ -2317,6 +2398,7 @@ export class RunExecutor {
       }
       input.open = false;
       entry.handle?.endInput?.();
+      this.armLeftover(entry);
       return;
     }
     // A message the CLI folded into the running turn gets no result of its own: do not wait for it forever.
@@ -2352,7 +2434,128 @@ export class RunExecutor {
     if (close && input.open) {
       input.open = false;
       entry?.handle?.endInput?.();
+      if (entry) this.armLeftover(entry);
     }
+  }
+
+  /**
+   * A work session's stdin closed after its final result (VM-966): it should exit now. Background commands it left (a
+   * polling loop, a server, a job that never notified) keep the CLI alive, so after the notice time it is reported as
+   * waiting for them — jobs without a process any more are marked finished — and after `leftoverMs` it is stopped with
+   * them; the run then ends like a finished one (push, merge). Not for interactive sessions (they go idle) or a run
+   * already stopping.
+   */
+  private armLeftover(entry: ActiveRun): void {
+    const input = entry.input;
+    if (!input || entry.interactive || entry.leftover || entry.exited || entry.stopReason || !entry.handle) return;
+    if (input.results === 0) return;
+    const until = this.now() + input.leftoverMs;
+    const noticeMs = Math.min(this.opts.leftoverNoticeMs ?? LEFTOVER_NOTICE_MS, input.leftoverMs);
+    const notice = setTimeout(() => void this.noticeLeftover(entry).catch(() => undefined), noticeMs);
+    const stop = setTimeout(() => void this.stopLeftover(entry).catch(() => undefined), input.leftoverMs);
+    notice.unref?.();
+    stop.unref?.();
+    entry.leftover = { until, notice, stop, commands: [] };
+  }
+
+  /** The session outlived its closed stdin (VM-966): finish the jobs without a process, report what it waits for. */
+  private async noticeLeftover(entry: ActiveRun): Promise<void> {
+    const input = entry.input;
+    const left = entry.leftover;
+    if (!input || !left || entry.exited || left.killed) return;
+    const commands = await this.leftoverCommands(entry, input);
+    if (entry.exited || entry.leftover !== left || left.killed) return;
+    left.commands = commands;
+    const at = new Date(left.until).toISOString();
+    input.logHold?.(
+      `finished, waiting for ${leftoverText(commands)} (kills at ${at.slice(11, 16)} UTC, ` +
+        `${holdText(input.leftoverMs)} after the final result)`,
+    );
+    await this.leftoverEvent(input.runId, { state: 'waiting', until: at, commands });
+  }
+
+  /** The grace after the final result is over (VM-966): stop the session and what it left; the run ends normally. */
+  private async stopLeftover(entry: ActiveRun): Promise<void> {
+    const input = entry.input;
+    const left = entry.leftover;
+    if (!input || !left || entry.exited || entry.stopReason || !entry.handle || left.killed) return;
+    left.killed = true;
+    clearTimeout(left.notice);
+    const commands = await this.leftoverCommands(entry, input).catch(() => left.commands);
+    if (entry.exited || entry.stopReason) return;
+    left.commands = commands;
+    entry.jobsAbandoned = true;
+    input.logHold?.(
+      commands.length
+        ? `killed leftover background: ${commands.join('; ').slice(0, 1000)}`
+        : `killed the session: it did not exit ${holdText(input.leftoverMs)} after its final result`,
+    );
+    // The jobs end with the session: the transcript shows them finished, not running.
+    const ended: AgentEvent[] = [...input.jobs].map(([id, job]) => ({
+      kind: 'background_task',
+      id,
+      status: 'killed',
+      ...(job.taskId ? { taskId: job.taskId } : {}),
+      summary: 'killed with the session: still running after the final result',
+    }));
+    input.jobs.clear();
+    if (ended.length) {
+      await this.channel
+        ?.runEvent(input.runId, JSON.stringify({ type: 'vibem.leftover_jobs' }), ended)
+        .catch(() => undefined);
+    }
+    await this.leftoverEvent(input.runId, { state: 'killed', until: new Date(this.now()).toISOString(), commands });
+    await entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+  }
+
+  /**
+   * What keeps a finished session alive (VM-966): its background jobs that still have a process (the others are marked
+   * completed in the transcript) and processes left running in the background with no job. Without a process list the
+   * jobs as reported.
+   */
+  private async leftoverCommands(entry: ActiveRun, input: NonNullable<ActiveRun['input']>): Promise<string[]> {
+    const procs = await (this.opts.processes?.(input.runId) ?? Promise.resolve(null)).catch(() => null);
+    const name = (id: string, job: { taskId?: string; command?: string }) =>
+      oneLine(job.command ?? `background job ${job.taskId ?? id}`).slice(0, 200);
+    if (!procs) return [...input.jobs].map(([id, job]) => name(id, job));
+    const gone: AgentEvent[] = [];
+    const out: string[] = [];
+    const matched = new Set<number>();
+    for (const [id, job] of [...input.jobs]) {
+      const i = job.command ? procs.findIndex((p) => commandRuns(p.cmd, job.command!)) : -1;
+      if (job.command && i < 0) {
+        input.jobs.delete(id);
+        gone.push({
+          kind: 'background_task',
+          id,
+          status: 'completed',
+          ...(job.taskId ? { taskId: job.taskId } : {}),
+          summary: 'no process left: it ended without a completion notification',
+        });
+        continue;
+      }
+      if (i >= 0) matched.add(i);
+      out.push(name(id, job));
+    }
+    procs.forEach((p, i) => {
+      if (p.background && !matched.has(i)) out.push(oneLine(p.cmd).slice(0, 200));
+    });
+    if (gone.length && !entry.exited) {
+      await this.channel
+        ?.runEvent(input.runId, JSON.stringify({ type: 'vibem.leftover_jobs' }), gone)
+        .catch(() => undefined);
+    }
+    return out;
+  }
+
+  /** Writes the leftover state into the run's transcript (VM-966). */
+  private async leftoverEvent(
+    runId: string,
+    ev: { state: 'waiting' | 'killed'; until: string; commands: string[] },
+  ): Promise<void> {
+    await this.channel
+      ?.runEvent(runId, JSON.stringify({ type: 'vibem.leftover', ...ev }), [{ kind: 'leftover', ...ev }])
+      .catch(() => undefined);
   }
 
   /**
@@ -2879,11 +3082,19 @@ export class RunExecutor {
         runId: run.id,
         image,
         argv: command.argv,
-        // Later layers win: node env (task VM-135) < workspace git env < node data dir < master env (secrets) < MCP
-        // server env < network < the CLI's own. Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer. The MCP
-        // servers' resolved env may hold secrets (a git token, vault secrets), so it travels with them.
+        // Later layers win: worker counts from the CPU limit (VM-1041) < node env (task VM-135) < workspace git env <
+        // node data dir < master env (secrets) < MCP server env < network < the CLI's own. Secrets travel apart from
+        // Env (task 252); a key a later layer sets is left to that layer. The MCP servers' resolved env may hold
+        // secrets (a git token, vault secrets), so it travels with them.
         ...splitSecretEnv(
-          { ...run.node_env, ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl, ...this.sessionCaEnv() },
+          {
+            ...workerEnv(run.resources.cpus),
+            ...run.node_env,
+            ...ws.env,
+            ...session.env,
+            VIBEM_API: this.opts.masterUrl,
+            ...this.sessionCaEnv(),
+          },
           { ...visibleSecrets, ...withMcp?.env },
           { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
         ),
@@ -2996,6 +3207,7 @@ export class RunExecutor {
       entry.startedAt = this.now();
       entry.adapter = adapter;
       const liveInput = (written: number): NonNullable<ActiveRun['input']> => ({
+        runId: run.id,
         written,
         results: 0,
         open: true,
@@ -3004,6 +3216,10 @@ export class RunExecutor {
           run.background_hold_minutes !== undefined
             ? run.background_hold_minutes * 60_000
             : (this.opts.backgroundHoldMs ?? DEFAULT_BACKGROUND_HOLD_MS),
+        leftoverMs:
+          run.leftover_grace_minutes !== undefined
+            ? run.leftover_grace_minutes * 60_000
+            : (this.opts.leftoverGraceMs ?? DEFAULT_LEFTOVER_GRACE_MS),
         logHold: (detail) => report('session', 'info', { detail }),
       });
       if (command.stdinOpen && handle.write) entry.input = liveInput(1);
@@ -3067,6 +3283,13 @@ export class RunExecutor {
             : p;
         }
         entry.exited = true;
+        // The session exited by itself or was stopped for its leftovers (VM-966): no leftover timer outlives it.
+        if (entry.leftover) {
+          clearTimeout(entry.leftover.notice);
+          clearTimeout(entry.leftover.stop);
+          // A steer continuation (VM-527) is a new session with a timer of its own.
+          if (!entry.leftover.killed) entry.leftover = undefined;
+        }
         // A push on demand still importing holds the staging repo's lock; post-run git queues behind it.
         await entry.frozen;
         // VM-527: steer messages that came while the session took no live input resume it as its next input — the
@@ -3149,7 +3372,9 @@ export class RunExecutor {
         exit = {
           ...exit,
           outcome: 'succeeded',
-          reason: 'agent finished; background job(s) still running were stopped',
+          reason: entry.leftover?.killed
+            ? `agent finished; leftover background commands were stopped ${holdText(entry.input?.leftoverMs ?? 0)} after its final result`
+            : 'agent finished; background job(s) still running were stopped',
         };
       }
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
@@ -4045,8 +4270,52 @@ function jobsText(input: NonNullable<ActiveRun['input']>): string {
   return `${n} background job${n === 1 ? '' : 's'} running${what ? ` (${what}${more})` : ''}`;
 }
 
+/**
+ * Worker counts for the tools in a run from its CPU limit (VM-1030/VM-1041): test runners and builds otherwise size
+ * their pools to the host's cores, so a few runs on one node start dozens of workers. Whole CPUs, at least 1. The
+ * lowest env layer: node, project and session env override every key. `VIBEM_RUN_CPUS` is the limit itself (this
+ * repo's scripts/test-workers.mjs caps at it).
+ */
+export function workerEnv(cpus: number): Record<string, string> {
+  if (!Number.isFinite(cpus) || cpus <= 0) return {};
+  const n = String(Math.max(1, Math.floor(cpus)));
+  return {
+    VIBEM_RUN_CPUS: n,
+    VITEST_MAX_WORKERS: n,
+    VITEST_MAX_THREADS: n,
+    VITEST_MIN_THREADS: '1',
+    PLAYWRIGHT_WORKERS: n,
+    MAKEFLAGS: `-j${n}`,
+    CARGO_BUILD_JOBS: n,
+  };
+}
+
 /** Default longest hold for a still-running background job after a work run's result (VM-338). */
 export const DEFAULT_BACKGROUND_HOLD_MS = 10 * 60_000;
+/** Default time a finished work session may outlive its closed stdin before it is stopped (VM-966). */
+export const DEFAULT_LEFTOVER_GRACE_MS = 5 * 60_000;
+/** A finished session still alive this long after its stdin closed is reported as waiting for leftovers (VM-966). */
+export const LEFTOVER_NOTICE_MS = 30_000;
+
+/** `2 leftover background commands` / `the session to exit` (VM-966). */
+function leftoverText(commands: readonly string[]): string {
+  if (commands.length === 0) return 'the session to exit';
+  const n = commands.length;
+  return `${n} leftover background command${n === 1 ? '' : 's'} (${commands[0]!.slice(0, 120)}${n > 1 ? ` and ${n - 1} more` : ''})`;
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** Quotes, escapes and spacing differ between a command and the shell that runs it (`bash -c … eval '…'`). */
+const squash = (s: string) => s.replace(/['"\\\s]+/g, '');
+
+/**
+ * Whether process command line `cmd` runs shell command `command` (VM-966): Claude runs a Bash call as `bash -c` with
+ * the command inside (quoted again), so the start of the command, without quotes, escapes and spaces, must appear.
+ */
+export function commandRuns(cmd: string, command: string): boolean {
+  const want = squash(command).slice(0, 60);
+  return want.length > 0 && squash(cmd).includes(want);
+}
 
 /** `vibem summary` in a shell command: the agent wrote its run summary (VM-338). */
 function holdText(ms: number): string {

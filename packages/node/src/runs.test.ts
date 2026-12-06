@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
 import {
   autoCommitArgv,
+  commandRuns,
   imageCliVersion,
   OutputTail,
   outcomeOf,
@@ -34,6 +35,7 @@ import {
   type RunImageSource,
   resolveRunImage,
   type RunStart,
+  workerEnv,
 } from './runs.js';
 import { ImageBuildError, type EnsuredImage, type EnsureImageInput } from './images.js';
 import type { RunControl } from './docker/run-control.js';
@@ -661,6 +663,28 @@ describe('RunExecutor', () => {
     await executor.start(run({ resources: { mem_limit_mb: 1024, cpus: 1, pids: 256, disk_gb: 20 } }));
     await until(() => exitReport() !== undefined);
     expect(runtime.started[0]!.limits).toMatchObject({ memoryMb: 1024, cpus: 1, pids: 256, diskGb: 20 });
+  });
+
+  it('tools in the run get worker counts from its CPU limit; node env values win (VM-1041)', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        resources: { mem_limit_mb: 2048, cpus: 2.5, pids: 512 },
+        node_env: { MAKEFLAGS: '-j1' },
+      } as Partial<RunStart>),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(runtime.started[0]!.env).toMatchObject({
+      VIBEM_RUN_CPUS: '2',
+      VITEST_MAX_WORKERS: '2',
+      VITEST_MAX_THREADS: '2',
+      VITEST_MIN_THREADS: '1',
+      PLAYWRIGHT_WORKERS: '2',
+      CARGO_BUILD_JOBS: '2',
+      MAKEFLAGS: '-j1',
+    });
+    expect(workerEnv(0.5)).toMatchObject({ VIBEM_RUN_CPUS: '1', MAKEFLAGS: '-j1' });
+    expect(workerEnv(Number.NaN)).toEqual({});
   });
 
   it('run containers die first and yield CPU under host pressure (task VM-130)', async () => {
@@ -1515,6 +1539,44 @@ describe('RunExecutor manual control (task 184)', () => {
     await until(() => exitReport() !== undefined);
   });
 
+  it('load shedding lowers and restores the CPU limit, noted as the node; an owner limit pins the run (VM-1048)', async () => {
+    runtime.script({ hang: true });
+    await ex.start(
+      run({
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        resources: { mem_limit_mb: 1024, cpus: 4, pids: 256, max_load_per_core: 2 },
+      }),
+    );
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(ex.sheddable()).toEqual([
+      { runId: RUN, startedAt: clock, cpus: 4, shed: false, pinned: false, maxLoadPerCore: 2 },
+    ]);
+    await ex.shed(RUN, 2, 'CPU limit 4 → 2: the node is overloaded');
+    expect(ex.sheddable()[0]).toMatchObject({ cpus: 2, shed: true, pinned: false });
+    await ex.unshed(RUN, 'CPU limit restored: the load dropped');
+    expect(ex.sheddable()[0]).toMatchObject({ cpus: 4, shed: false });
+    await ex.shed(RUN, 2, 'shed again');
+    // The owner's limit wins: the shed state is dropped and the run is pinned.
+    await ex.control(RUN, { action: 'limits', cpus: 3 });
+    expect(ex.sheddable()[0]).toMatchObject({ cpus: 3, shed: false, pinned: true });
+    expect(calls).toEqual([
+      `update ${RUN} {"cpus":2}`,
+      `update ${RUN} {"cpus":4}`,
+      `update ${RUN} {"cpus":2}`,
+      `update ${RUN} {"cpus":3}`,
+    ]);
+    const owner = events.flatMap((e) => e.events).filter((e) => e.kind === 'owner');
+    expect(owner.slice(0, 2)).toEqual([
+      { kind: 'owner', action: 'limits', text: 'CPU limit 4 → 2: the node is overloaded', by: 'node' },
+      { kind: 'owner', action: 'limits', text: 'CPU limit restored: the load dropped', by: 'node' },
+    ]);
+    await ex.stop(RUN, 'done');
+    await until(() => exitReport() !== undefined);
+    expect(ex.sheddable()).toEqual([]);
+    await expect(ex.shed(RUN, 1, 'x')).rejects.toThrow(/not running/);
+  });
+
   it('a shorter time limit already past stops the run at once with the timeout reason', async () => {
     await running();
     clock += 3 * 60_000;
@@ -1897,6 +1959,104 @@ describe('RunExecutor steer (task 316)', () => {
         outcome: 'succeeded',
         reason: 'agent finished; background job(s) still running were stopped',
       });
+    });
+
+    // VM-966: a finished session whose CLI does not exit (a self-matching `pgrep -f` loop kept it alive 30+ min).
+    const leftoverEvents = () =>
+      events
+        .flatMap((e) => e.events)
+        .filter((x): x is Extract<AgentEvent, { kind: 'leftover' }> => x.kind === 'leftover');
+    const jobEvents = () =>
+      events
+        .flatMap((e) => e.events)
+        .filter((x): x is Extract<AgentEvent, { kind: 'background_task' }> => x.kind === 'background_task');
+    const loop = 'until ! pgrep -f "tsc -b tsconfig.json" >/dev/null; do sleep 3; done; tail /tmp/tc.log';
+
+    it('a finished session kept alive by a leftover process is stopped after the grace; the run ends succeeded (VM-966)', async () => {
+      const asked: string[] = [];
+      executor = new RunExecutor(
+        executorOptions({
+          leftoverGraceMs: 300,
+          leftoverNoticeMs: 20,
+          processes: async (id) => {
+            asked.push(id);
+            return [
+              { cmd: 'claude -p --input-format stream-json', background: false },
+              { cmd: `/bin/bash -c -l source /tmp/snap && eval '${loop}' < /dev/null`, background: true },
+            ];
+          },
+        }),
+      );
+      executor.attach(channel);
+      runtime.script({ hang: true, liveAfterEof: true, output: [text('all done'), result('done')], echo: () => [] });
+      await executor.start(claude());
+      await until(() => leftoverEvents().length > 0);
+      expect(inputOf().closed).toBe(true);
+      expect(exitReport()).toBeUndefined();
+      const [waiting] = leftoverEvents();
+      expect(waiting).toMatchObject({ state: 'waiting', commands: [expect.stringContaining('pgrep -f')] });
+      expect(Date.parse(waiting!.until)).toBeGreaterThan(Date.now());
+      expect(holdSteps()).toContainEqual(
+        expect.stringMatching(
+          /^finished, waiting for 1 leftover background command \(.*pgrep -f.*\) \(kills at \d\d:\d\d UTC/,
+        ),
+      );
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(asked).toContain(RUN);
+      expect(holdSteps()).toContainEqual(expect.stringMatching(/^killed leftover background: .*until ! pgrep -f/));
+      expect(leftoverEvents().at(-1)).toMatchObject({ state: 'killed' });
+      expect(exitReport()).toMatchObject({
+        outcome: 'succeeded',
+        reason: expect.stringMatching(/^agent finished; leftover background commands were stopped/),
+      });
+    });
+
+    it('jobs without a process are marked finished; a job whose process runs is killed with the session (VM-966)', async () => {
+      executor = new RunExecutor(
+        executorOptions({
+          leftoverGraceMs: 300,
+          leftoverNoticeMs: 20,
+          // Only the e2e job still has a process; the gate job ended without a notification.
+          processes: async () => [{ cmd: `bash -c "eval 'pnpm e2e --workers 2' < /dev/null"`, background: false }],
+        }),
+      );
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [
+          bgCall('bg1', 'scripts/gate.sh --fast'),
+          bgRunning('bg1', 'gate1'),
+          bgCall('bg2', 'pnpm e2e --workers 2'),
+          bgRunning('bg2', 'e2e1'),
+          // The summary ends the run at its result: no hold, stdin closes at once.
+          tool('Bash', { command: 'vibem summary "done"' }),
+          result('done'),
+        ],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => leftoverEvents().length > 0);
+      expect(jobEvents()).toContainEqual(
+        expect.objectContaining({ id: 'bg1', status: 'completed', summary: expect.stringMatching(/^no process left/) }),
+      );
+      expect(leftoverEvents()[0]).toMatchObject({ state: 'waiting', commands: ['pnpm e2e --workers 2'] });
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(jobEvents()).toContainEqual(expect.objectContaining({ id: 'bg2', status: 'killed', taskId: 'e2e1' }));
+      expect(jobEvents().some((e) => e.id === 'bg1' && e.status === 'killed')).toBe(false);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('a session that exits by itself after its result never reports leftovers (VM-966)', async () => {
+      executor = new RunExecutor(executorOptions({ leftoverGraceMs: 300, leftoverNoticeMs: 20 }));
+      executor.attach(channel);
+      runtime.script({ hang: true, output: [text('all done'), result('done')], echo: () => [] });
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined);
+      await new Promise((r) => setTimeout(r, 350));
+      expect(leftoverEvents()).toEqual([]);
+      expect(holdSteps().filter((s) => /leftover/.test(s ?? ''))).toEqual([]);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
     });
 
     it('a run that wrote its summary ends at its result even with a job running (VM-338)', async () => {
@@ -4424,5 +4584,20 @@ describe('readProxyUrl (VM-237)', () => {
     // A provider token alone never pairs with the new path.
     expect(readProxyPath({ VIBEM_GIT_READ_PROXY: '/git-proxy', VIBEM_GIT_TOKEN: 'provider' })).toBeUndefined();
     expect(readProxyPath({ ...env, VIBEM_GIT_READ_PROXY: '//evil.test/x' })).toBeUndefined();
+  });
+});
+
+describe('commandRuns (VM-966)', () => {
+  it('finds a command inside the shell line that runs it, quoted again; not a different command', () => {
+    const loop = 'until ! pgrep -f "tsc -b" >/dev/null; do sleep 3; done';
+    expect(
+      commandRuns(
+        `/bin/bash -c -l source /tmp/s && eval 'until ! pgrep -f "tsc -b" >/dev/null; do sleep 3; done'`,
+        loop,
+      ),
+    ).toBe(true);
+    expect(commandRuns(`bash -c "eval 'pnpm   e2e' < /dev/null"`, 'pnpm e2e')).toBe(true);
+    expect(commandRuns('node /usr/bin/claude -p', 'pnpm e2e')).toBe(false);
+    expect(commandRuns('anything', '   ')).toBe(false);
   });
 });

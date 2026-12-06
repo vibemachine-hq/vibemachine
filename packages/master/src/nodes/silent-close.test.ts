@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { memoryDb } from '../../test/db.js';
+import { nodeProblems, OVERLOAD_SILENCE_MS } from './problems.js';
 import { NodeService, type NodeSocket } from './service.js';
 
 class FakeSocket implements NodeSocket {
@@ -115,6 +116,51 @@ describe('silent node connections (VM-642)', () => {
     sock.emit({ type: 'hello', proto: PROTOCOL_VERSION, vibem_version: '0.4.0', arch: 'amd64' });
     await flush();
     expect(svc.connected(deck.node.id)).toBe(true);
+  });
+
+  it('an overloaded node is kept (channel, status, runs) for 5 min without heartbeats and shows overloaded (VM-1043)', async () => {
+    const deck = await connect('deck');
+    const pi = await connect('pi');
+    // Its last heartbeat showed load 98 on 8 cores; then the starved agent goes quiet.
+    deck.sock.emit({
+      type: 'heartbeat',
+      heartbeat: {
+        at: new Date(nowMs).toISOString(),
+        cpus: 8,
+        load: [98, 80, 43],
+        ram: { total_mb: 14834, free_mb: 867 },
+      },
+    });
+    // pi had a slow collection but normal load: that counts as overloaded too.
+    pi.sock.emit({
+      type: 'heartbeat',
+      heartbeat: { at: new Date(nowMs).toISOString(), cpus: 4, load: [1, 1, 1], slow_collect_s: 40 },
+    });
+    nowMs += 3 * 60_000;
+    expect(svc.sweep()).toEqual([]);
+    expect(svc.connected(deck.node.id)).toBe(true);
+    expect(deck.sock.closed).toEqual([]);
+    const node = mdb.repos.nodes.get(deck.node.id)!;
+    expect(node.status).toBe('ready');
+    const problems = nodeProblems(node, { now: nowMs });
+    expect(problems.map((p) => p.code)).toEqual(['overloaded']);
+    expect(problems[0]).toMatchObject({ severity: 'warning', title: 'Overloaded — load 98/8' });
+    expect(problems[0]!.message).toMatch(/^load 98\.0 on 8 cores; last heartbeat 180 s ago\. It takes no new runs/);
+    expect(nodeProblems(mdb.repos.nodes.get(pi.node.id)!, { now: nowMs })[0]!.message).toMatch(
+      /^heartbeat collection stalled 40 s; last heartbeat 180 s ago/,
+    );
+    // Past the overload allowance: offline after all, the channel closes.
+    nowMs += OVERLOAD_SILENCE_MS - 3 * 60_000 + 1000;
+    expect(
+      svc
+        .sweep()
+        .map((n) => n.name)
+        .sort(),
+    ).toEqual(['deck', 'pi']);
+    expect(deck.sock.closed).toEqual([4410]);
+    expect(nodeProblems(mdb.repos.nodes.get(deck.node.id)!, { now: nowMs }).map((p) => p.code)).toEqual([
+      'unreachable',
+    ]);
   });
 
   it("the master's in-process node is never closed by the sweep", async () => {

@@ -36,6 +36,7 @@ import { nodeHello } from './hello.js';
 import { installCrashRecorder, installFatalReports, markCleanExit, notePreviousExit } from './restart-cause.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
+import { LoadShedder, SHED_INTERVAL_MS } from './shedding.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 import { checkNodeHealth, NodeHealthWriter, nodeHealthPath } from './health.js';
 import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
@@ -412,6 +413,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           caps.deployTargets.refused(),
         ),
       heartbeat: () => metrics.collect(),
+      // A stalled collection on an overloaded host still sends fresh load/RAM (VM-1043).
+      quickHeartbeat: () => metrics.quick(),
       // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
       mountCheck: (source) => mountSourceProblem(source, { dataDir: dataDir.root }),
       onAccountsChanged: () => metrics.invalidateAccounts(),
@@ -482,6 +485,17 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     reapTestMachines();
     const tmReaper = setInterval(reapTestMachines, 60_000);
     tmReaper.unref();
+    // Load shedding (VM-1048): sustained overload halves the newest run's CPU limit until the load drops.
+    const shedder = new LoadShedder({
+      target: caps.runs,
+      sample: () => {
+        const q = metrics.quick();
+        return q.load?.[0] !== undefined && q.cpus ? { load: q.load[0], cores: q.cpus } : null;
+      },
+      log,
+    });
+    const shedTimer = setInterval(() => void shedder.tick(), SHED_INTERVAL_MS);
+    shedTimer.unref();
     agent.start();
     io.onAgent?.(agent);
     // This timer is deliberately *not* unref'd: it keeps the daemon alive while the master is unreachable. Node's
@@ -498,6 +512,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     } finally {
       clearInterval(check);
       clearInterval(tmReaper);
+      clearInterval(shedTimer);
     }
     if (removal) {
       const { plan, wipe } = removal as { plan: SelfRemovePlan; wipe: boolean };

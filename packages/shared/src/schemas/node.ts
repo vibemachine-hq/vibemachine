@@ -95,6 +95,7 @@ export const NODE_PROBLEM_CODES = [
   'docker_unavailable',
   'disk_low',
   'too_hot',
+  'overloaded',
   'agent_memory_high',
   'agent_heap_mismatch',
   'node_image_outdated',
@@ -294,6 +295,11 @@ export const NodeHeartbeat = named(
     docker_down_since: Timestamp.optional(),
     cpu: z.number().optional(),
     load: z.array(z.number()).optional(),
+    /**
+     * The full collection has been running this long past its deadline (VM-1043: an overloaded host stalls Docker, `df`
+     * and CLI probes): load, CPU and RAM are fresh, the rest repeats the last full heartbeat.
+     */
+    slow_collect_s: z.number().optional(),
     /** CPU cores of the node (task 131). */
     cpus: z.number().optional(),
     ram: z.object({ total_mb: z.number(), free_mb: z.number() }).optional(),

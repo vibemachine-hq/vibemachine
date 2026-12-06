@@ -3377,3 +3377,33 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the run's model, as the per-model split is kept in memory only); the account windows get one net change at the
   result and never go below zero. Streamed output counts are partial (the CLI writes a call's lines before its output
   is complete), so live output runs low until the result. Codex has no per-call usage in `exec --json`: unchanged.
+
+- **2026-12-06 — A finished work session that does not exit is stopped with its leftovers (task VM-966).** After the
+  final result closed stdin, the node gives the CLI `runs.leftover_grace_minutes` (new key, default 5, at least 1) to
+  exit, then stops the session and every process in it and ends the run like a finished one (`succeeded` with an ok
+  last result, push and merge). A dev run once stayed "running" for 30+ min because a `pgrep -f` wait loop matched
+  itself and kept the Claude CLI alive; nothing stopped it because no job was tracked (a foreground command the CLI had
+  moved to the background) and no hold was running. Jobs are matched to processes by command text (the start of the
+  command without quotes and spaces inside the `bash -c` line) — a heuristic, so a job is only marked finished when a
+  process list exists and none runs its command; without one (host runtime) jobs stay as reported. The run prompt now
+  points to completion notifications, `wait $pid` and `vibem run|node|job wait` instead of polling loops.
+- **2026-12-06 — Placement refuses overloaded nodes and nodes with a stale heartbeat (task VM-1042, part of VM-1030).**
+  Requests and free RAM did not stop the scheduler from placing a 5th dev run on an 8-core node at load ~70: the
+  node then lost its heartbeat. New node setting `max_load_per_core` (default 1.5, 0 = off): placement refuses a node
+  whose 1-minute load is above cores × the setting, naming load, threshold and free RAM. A connected node whose last
+  heartbeat is older than 90 s (the live-memory freshness of VM-973) is refused too: a starved node agent stops sending
+  heartbeats, so its last numbers would look fine. A forced start (VM-177) does not skip these filters; only the
+  requests sum stays forceable. Per-run CPU budgets (VM-1040) wait for the owner because they would supersede decision 69.
+- **2026-12-06 — Heartbeats survive overload; the master waits longer for an overloaded node (task VM-1043, part of
+  VM-1030).** On a host with load 98 on 8 cores the heartbeat's slow probes stalled, the master closed the channel
+  after 60 s and runs looked lost. The node now sends a degraded heartbeat (last full one + fresh cheap metrics +
+  `slow_collect_s`) when collecting takes over 5 s, and a node whose last heartbeat showed overload gets an
+  `overloaded` problem and up to 5 min (5 × the unreachable limit) before the channel is closed. Self-shedding
+  (lowering a run's CPU quota on sustained overload) is left to a follow-up task.
+- **2026-12-06 — Node load shedding lowers CPU limits instead of freezing or renicing (task VM-1048, part of
+  VM-1030).** VM-1043's description proposed freezing or renicing the newest run. Freezing stalls the session's own
+  network and timers (the provider connection drops), and renicing inside a container is undone by the cgroup weight
+  the runs already share. The node instead halves the newest run's CPU limit (Docker `NanoCpus`, the same live update
+  as the owner's limits control) after 2 min over cores × `max_load_per_core`, one more run per further 2 min, and
+  restores them after 3 min below. The threshold reuses the placement setting, sent with `run.start` (additive), so
+  there is one knob; 0 turns both off.

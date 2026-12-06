@@ -261,6 +261,21 @@ describe('waiting state and background tasks (task VM-241)', () => {
     ]);
   });
 
+  it('a finished session waiting for its leftovers says so with the kill time, then that they were killed (VM-966)', async () => {
+    const { waitingText } = await import('./runs.js');
+    const until = new Date(now + 4 * 60_000).toISOString();
+    const left = { until, commands: ['until ! pgrep -f "tsc -b" >/dev/null; do sleep 3; done'], killed_at: null };
+    expect(waitingText({ ...activity, waiting: false, leftover: left }, now)).toBe(
+      `finished, waiting for 1 leftover background command (kills at ${local(until)}, in 4 min): until ! pgrep -f "tsc -b" >/dev/null; do sleep 3; done`,
+    );
+    expect(waitingText({ ...activity, leftover: { until, commands: [], killed_at: null } }, now)).toBe(
+      `finished, waiting for the session to exit (kills at ${local(until)}, in 4 min)`,
+    );
+    expect(waitingText({ ...activity, leftover: { ...left, killed_at: until } }, now)).toMatch(
+      /^finished; leftover background commands killed at \d\d:\d\d: until ! pgrep/,
+    );
+  });
+
   it('vibem run show / run ls / run top show the waiting state and background tasks', async () => {
     const { main } = await import('../index.js');
     const { fakeIO } = await import('../../test/io.js');

@@ -179,6 +179,21 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     applies: 'placement',
   },
   {
+    key: 'max_load_per_core',
+    group: 'resources',
+    label: 'Max load per core',
+    description:
+      'No new runs while the 1-minute load average is above this many per CPU core (1.5 on 8 cores = 12); when it ' +
+      'stays above for 2 min the node halves the CPU limit of its newest run, restored once the load drops (runs ' +
+      'started after a change use the new value). 0 = off.',
+    type: 'number',
+    min: 0,
+    max: 100,
+    default: 1.5,
+    storage: 'settings',
+    applies: 'placement',
+  },
+  {
     key: 'max_temp_c',
     group: 'resources',
     label: 'Max temperature',

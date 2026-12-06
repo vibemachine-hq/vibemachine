@@ -154,7 +154,13 @@ export type AgentEvent =
    * The session scheduled its own wake-up (task VM-240; Claude `ScheduleWakeup`): it ends the turn and the CLI starts
    * the next one after `delaySeconds`. `delaySeconds: null` = the wake-up was cancelled.
    */
-  | { kind: 'wakeup_scheduled'; delaySeconds: number | null; reason?: string };
+  | { kind: 'wakeup_scheduled'; delaySeconds: number | null; reason?: string }
+  /**
+   * The session did not exit after its final result (task VM-966): leftover background commands keep the CLI alive.
+   * `waiting` = the node stops it at `until` (ISO) unless it exits first; `killed` = the node stopped it and the
+   * `commands` left. Written by the node into the run's transcript, not parsed from provider output.
+   */
+  | { kind: 'leftover'; state: 'waiting' | 'killed'; until: string; commands: string[] };
 
 /** States of a session's background task (task VM-240). */
 export const BACKGROUND_TASK_STATUSES = ['started', 'running', 'completed', 'failed', 'killed'] as const;

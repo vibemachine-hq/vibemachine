@@ -324,6 +324,20 @@ one project.
   connection that sent nothing for longer than the unreachable limit (60 s), so a half-open node is no longer
   "connected" and is ended as lost after the grace like any other; the master's in-process node and build-only
   connections are exempt. A live node simply reconnects.
+  Overload (VM-1043): the node collects a heartbeat at most once at a time and waits for it 5 s
+  (`HEARTBEAT_DEADLINE_MS`); a late collection (slow `df`/Docker/GPU probes on a saturated host) sends the last full
+  heartbeat with fresh cheap numbers (CPU, load, RAM, running runs) and `slow_collect_s` instead of nothing. A node
+  whose last heartbeat shows a load above cores × `max_load_per_core` (or `slow_collect_s`) gets the `overloaded`
+  warning problem ("Overloaded — load 98/8"; it takes no new runs, its runs go on) instead of `unreachable`, and the
+  master keeps its channel and state for up to 5 × the unreachable limit (5 min, `OVERLOAD_SILENCE_MS`) before closing
+  it and marking it `unreachable` like any silent node.
+  Load shedding (VM-1048): the node itself looks at its 1-minute load every 10 s; above cores × `max_load_per_core` (the
+  value the master sends with each `run.start`, absent = 1.5, 0 = off) for 2 min it halves the CPU limit of its newest
+  running Docker run (at least 0.5 CPU) through the live `limits` update of manual control, logs it and notes it in the
+  run's transcript (an `owner` event `limits` with `by: node`); each further sustained 2 min sheds the next newest run.
+  After 3 min below the threshold it restores them one per window, the most recently shed first. Runs are never killed
+  or frozen; a run whose CPU limit the owner or a controller changed is not touched (an owner change also ends its
+  shedding); host runs have no live limits and are skipped.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
@@ -906,6 +920,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runs.swap_mb` (0) | swap on top of the memory limit (Docker `MemorySwap`, systemd `MemorySwapMax`) |
 | `runs.cpu_shares` (256), `runs.memory_high_pct` (95, 100 = off), `runs.oom_score_adj` (800) | run pressure settings of §4.7.1 |
 | `max_runs_per_mode.<dev\|test\|merge\|controller\|chat\|terminal>` | active runs (open workspace terminals) of a mode; null = none of its own |
+| `max_load_per_core` (1.5) | no new runs while the 1-minute load average is above this many per core (VM-1042); held for 2 min, the node halves its newest run's CPU limit until the load drops (VM-1048); 0 = off |
 | `thermal_policy` (throttle) | `throttle` = no new runs + half CPU (task VM-3); `refuse` = no new runs; `off` = ignore temperature and throttling |
 | `disk.gc_threshold_pct` (90), `disk.gc_target_pct` (80), `disk.host_floor_pct` (10), `disk.images_budget_gb`, `disk.caches_budget_gb` | disk pressure (`pressure_reasons`), GC target, host floor |
 | `runtime.allowed_runtimes`, `runtime.allowed_modes` | placement refuses other runs (and workspace terminals) naming the setting |
@@ -1141,8 +1156,11 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   match), required (default false), description?}`.
 - **Env var** `{name, value | secret (vault secret name), scope}`. A secret ref is resolved by the master when the node
   asks for the session secrets, **only** when the secret is scoped to the run's project (else left out, logged).
-  Plain values are visible to owners and controllers. The node env is the **lowest** env layer: the workspace, the
-  master's session env, MCP, network and the CLI's own variables win. Reserved names are refused (`VIBEM_*`, `PATH`,
+  Plain values are visible to owners and controllers. The node env is the **lowest** env layer but one: the workspace,
+  the master's session env, MCP, network and the CLI's own variables win. Below it the node sets worker counts from
+  the run's CPU limit (VM-1041, whole CPUs, at least 1) so tools do not size their pools to the host's cores:
+  `VIBEM_RUN_CPUS`, `VITEST_MAX_WORKERS`, `VITEST_MAX_THREADS`, `VITEST_MIN_THREADS=1`, `PLAYWRIGHT_WORKERS`,
+  `MAKEFLAGS=-jN`, `CARGO_BUILD_JOBS` (every other layer overrides them). Reserved names are refused (`VIBEM_*`, `PATH`,
   `HOME`, `USER`, `SHELL`, `LD_*`, `DOCKER_*`, `ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `CODEX_*`, `GIT_*`, `SSH_*`,
   proxy variables).
 - **Never mounted** (400 at the API, again on the node on the resolved real path before every run): `/` and whole system
@@ -1333,7 +1351,8 @@ alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 
 require_test_verification: true
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
-runs: { background_hold_minutes: 10 }   # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
+runs: { background_hold_minutes: 10,     # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
+        leftover_grace_minutes: 5 }      # work runs: a finished session that does not exit is stopped with its leftovers (VM-966)
 sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
   on_limit: wait                 # wait | fallback | ask
@@ -2057,7 +2076,10 @@ the run page's message box, `vibem run say`) resume the same provider session in
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
-present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**
+present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **not
+overloaded** (VM-1042: the 1-minute load ≤ cores × node setting `max_load_per_core`, default 1.5, 0 = off — `overloaded:
+load 70.4/12, 1100 MB free (max_load_per_core 1.5 × 8 cores)`; and a connected node's last heartbeat at most 90 s old —
+`no heartbeat for 95 s (overloaded?)`: a starved node agent stops sending them), **resource fit**
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1;
 memory counts live use, VM-973 below),
 run limits capped at the node's `limits_per_run_max` (never refused, task VM-130), host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
@@ -3709,7 +3731,19 @@ The owner can see **everything a run has started right now** and control it by h
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
   ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
-  interrupt. **VM-527:** a work run whose stdin is closed is not over yet — the CLI may still work (the background-job
+  interrupt. **Leftovers (VM-966):** a work run's stdin closed after its final result (nothing held, or the run
+  summarized) should end the CLI, but background commands it left (a `pgrep -f` polling loop that matches itself, a
+  server, a job that never notified) keep it alive. 30 s after the close the node reads the session's processes
+  (the run monitor's `/proc` snapshot): jobs whose command no process runs any more are marked completed in the
+  transcript ("no process left…"), and the run log gets the `session` info step "finished, waiting for N leftover
+  background command(s) (…) (kills at HH:MM UTC…)"; a `leftover` transcript event (`state: waiting`, `until`,
+  `commands`) puts the same on the run page and in `vibem run top`/`show` (activity `leftover {until, commands,
+  killed_at}`). `runs.leftover_grace_minutes` (default 5) after the close the node stops the session and everything
+  in it — run-log step "killed leftover background: <commands>", the open jobs `killed` in the transcript, `leftover`
+  `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …")
+  when its last result was ok, with the usual push and merge. Foreground Bash calls the CLI moved to the background
+  after their timeout ("moved to the background (ID: …)") are tracked as jobs with their command too. **VM-527:** a
+  work run whose stdin is closed is not over yet — the CLI may still work (the background-job
   hold ran out while the job ran on and its notification started a new turn) or its process exited and post-run has
   not begun: a steer then is **queued** on the node (node result `{delivered: false, queued: true}`; the transcript's
   owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,

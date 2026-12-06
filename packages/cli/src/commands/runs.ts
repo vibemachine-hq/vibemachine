@@ -93,12 +93,28 @@ const bgName = (b: RunAgentActivity['background'][number]) =>
  * undefined while it works.
  */
 export function waitingText(a: RunAgentActivity, now = Date.now()): string | undefined {
+  const left = leftoverText(a, now);
+  if (left) return left;
   if (!a.waiting) return undefined;
   const open = a.background.filter((b) => OPEN_BG.has(b.status));
   const parts = ['waiting'];
   if (open.length) parts.push(`background: ${open.map(bgName).join(', ')}`);
   if (a.wake) parts.push(`wakes at ${hhmm(a.wake.at)} (${inText(a.wake.at, now)})`);
   return `${parts.join(' · ')}${a.wake?.reason ? ` — ${oneLine(a.wake.reason)}` : ''}`;
+}
+
+/**
+ * A finished session kept alive by what it left running (task VM-966): `finished, waiting for 2 leftover background
+ * commands (kills at 18:05, in 4 min)`, then `finished; leftover background commands killed at 18:05`.
+ */
+export function leftoverText(a: RunAgentActivity, now = Date.now()): string | undefined {
+  const l = a.leftover;
+  if (!l) return undefined;
+  const n = l.commands.length;
+  const what = n ? `${n} leftover background command${n === 1 ? '' : 's'}` : 'the session to exit';
+  const list = n ? `: ${l.commands.map((c) => cut(oneLine(c), 60)).join(', ')}` : '';
+  if (l.killed_at) return `finished; leftover background commands killed at ${hhmm(l.killed_at)}${list}`;
+  return `finished, waiting for ${what} (kills at ${hhmm(l.until)}, ${inText(l.until, now)})${list}`;
 }
 
 /** One line per background task (task VM-241): `[running 3m05s] Run the gate — scripts/gate.sh`, `[failed, exit 1] …`. */

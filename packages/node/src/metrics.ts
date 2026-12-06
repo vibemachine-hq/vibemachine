@@ -222,6 +222,22 @@ export class MetricsCollector {
     this.slowGeneration++;
   }
 
+  /**
+   * The cheap part of a heartbeat (VM-1043): load, CPU, RAM and the running runs — `/proc` reads only, no Docker, disk
+   * or CLI calls, so it answers on an overloaded host while {@link collect} stalls.
+   */
+  quick(): Pick<NodeHeartbeat, 'cpu' | 'cpus' | 'load' | 'ram' | 'running_runs'> {
+    const mem = this.probe.memory();
+    const load = this.probe.loadavg().map((l) => Math.round(l * 100) / 100);
+    return {
+      cpu: this.cpuPercent(load),
+      cpus: this.probe.cpuTimes().length,
+      load,
+      ram: { total_mb: Math.round(mem.total / MB), free_mb: Math.round(mem.free / MB) },
+      running_runs: this.opts.runningRuns?.() ?? [],
+    };
+  }
+
   async collect(): Promise<NodeHeartbeat> {
     const now = (this.opts.now ?? Date.now)();
     const mem = this.probe.memory();

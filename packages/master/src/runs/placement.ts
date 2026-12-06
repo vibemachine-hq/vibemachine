@@ -7,8 +7,10 @@
  * `require` labels (config `placement.<mode>.require` + the task's `requirements.labels`; `arch` and `name` match the
  * node's own fields when the owner set no such label), taints (`key=value:NoSchedule` / `NoExecute` refuse unless the
  * run requires exactly `key=value`; `PreferNoSchedule` only lowers the score), disk accepting runs, the run limit
- * (`capacity.max_runs`), free RAM ≥ `capacity.min_free_ram_mb`, temperature < `capacity.max_temp_c`, not throttled
- * now, resource fit (§4.7.1), a usable account. Unknown telemetry (no heartbeat yet) does not refuse. A run whose task
+ * (`capacity.max_runs`), free RAM ≥ `capacity.min_free_ram_mb`, 1-minute load ≤ cores × node setting
+ * `max_load_per_core` (VM-1042), a heartbeat at most {@link HEARTBEAT_STALE_MS} old (a starved node agent, VM-1042),
+ * temperature < `capacity.max_temp_c`, not throttled now, resource fit (§4.7.1), a usable account. Unknown telemetry
+ * (no heartbeat yet) does not refuse. A run whose task
  * requires devices (`requirements.devices`, VM-2) goes only to a node that has each of them usable and free, checked
  * right after the taints; then the node's own required mounts of the run's scope that it reported missing (VM-226).
  *
@@ -26,6 +28,14 @@
  * node with `runtime.allow_full_access`.
  */
 import { inWorkWindows, isTestNode, nodeSetting, type Node, type NodeRunMode, type Run } from '@vibem/shared';
+import { LIVE_STATS_MAX_AGE_MS } from './resources.js';
+
+/**
+ * A connected node whose last heartbeat is older than this is not given new runs (VM-1042): heartbeats come every 10 s,
+ * so missing them means the node agent is starved (an overloaded node) and its telemetry is stale. The same age as the
+ * live memory's freshness (VM-973).
+ */
+export const HEARTBEAT_STALE_MS = LIVE_STATS_MAX_AGE_MS;
 
 export interface PlacementCandidate {
   node: Node;
@@ -84,6 +94,8 @@ export interface PlacementInput<A> {
   fitShare?: (node: Node, active: readonly Run[]) => number | null;
   /** The run asks for no GPU: how many schedulable GPUs the node has (they should stay free for GPU runs). */
   spareGpus?: (node: Node) => number;
+  /** Now (ms): a stale heartbeat refuses the node (VM-1042). Absent = heartbeat age is not checked. */
+  now?: number;
 }
 
 export interface PlacementResult<A> {
@@ -212,8 +224,25 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
         continue;
       }
     }
+    // An overloaded node (VM-1042): a starved agent sends no heartbeat, so its last numbers are stale.
+    const seen = hb?.at ? Date.parse(hb.at) : Number.NaN;
+    if (input.now !== undefined && Number.isFinite(seen) && input.now - seen > HEARTBEAT_STALE_MS) {
+      refuse(`no heartbeat for ${Math.round((input.now - seen) / 1000)} s (overloaded?)`);
+      continue;
+    }
     if (hb?.ram && hb.ram.free_mb < node.capacity.min_free_ram_mb) {
       refuse(`free RAM ${Math.round(hb.ram.free_mb)} MB < ${node.capacity.min_free_ram_mb} MB`);
+      continue;
+    }
+    const perCore = nodeSetting(node.settings, 'max_load_per_core');
+    const cpuCores = hb?.cpus ?? node.effective_resources.totals.cpus ?? 0;
+    const load1 = hb?.load?.[0];
+    if (perCore > 0 && typeof load1 === 'number' && cpuCores > 0 && load1 > cpuCores * perCore) {
+      const free = hb?.ram ? `, ${Math.round(hb.ram.free_mb)} MB free` : '';
+      refuse(
+        `overloaded: load ${load1.toFixed(1)}/${Math.round(cpuCores * perCore * 10) / 10}${free} ` +
+          `(max_load_per_core ${perCore} × ${cpuCores} cores)`,
+      );
       continue;
     }
     const thermal = nodeSetting(node.settings, 'thermal_policy') !== 'off';

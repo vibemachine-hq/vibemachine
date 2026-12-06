@@ -877,7 +877,7 @@ describe('per-mode memory from measured peaks (task VM-974)', () => {
     const pi = node('pi');
     mdb.repos.nodes.update(pi.id, {
       last_heartbeat: {
-        at: '2026-12-01T00:00:00.000Z',
+        at: new Date().toISOString(), // a live node (a stale heartbeat refuses it, VM-1042)
         cpus: 8,
         load: [0, 0, 0],
         ram: { total_mb: 32_000, free_mb: 30_000 },
@@ -962,7 +962,7 @@ describe('automatic retry after an OOM kill (task VM-322)', () => {
     const pi = node('pi');
     mdb.repos.nodes.update(pi.id, {
       last_heartbeat: {
-        at: '2026-12-01T00:00:00.000Z',
+        at: new Date().toISOString(), // a live node (a stale heartbeat refuses it, VM-1042)
         cpus: 4,
         load: [0, 0, 0],
         ram: { total_mb: 16_000, free_mb: 12_000 },

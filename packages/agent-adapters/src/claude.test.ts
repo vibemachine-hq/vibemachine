@@ -427,6 +427,47 @@ describe('ClaudeCodeAdapter.parse (background tasks and wake-ups, task VM-240)',
     );
   });
 
+  it('a foreground Bash call moved to the background after its timeout starts a job with its command (VM-966)', () => {
+    const command = 'until ! pgrep -f "tsc -b tsconfig.json" >/dev/null; do sleep 3; done';
+    const events = parseAll([
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [
+            { type: 'tool_use', id: 'toolu_M', name: 'Bash', input: { command, description: 'wait', timeout: 400000 } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'toolu_M',
+              content:
+                'Command did not complete within its 400s timeout and was moved to the background (ID: b9x2). Output is ' +
+                'being written to: /tmp/claude-1/tasks/b9x2.output. You will be notified when it completes.',
+            },
+          ],
+        },
+      }),
+    ]);
+    expect(ofKind(events, 'background_task')).toEqual([
+      {
+        kind: 'background_task',
+        id: 'toolu_M',
+        status: 'running',
+        taskId: 'b9x2',
+        tool: 'Bash',
+        description: 'wait',
+        command,
+        outputPath: '/tmp/claude-1/tasks/b9x2.output',
+      },
+    ]);
+  });
+
   it('completed with exit 0, killed, a notification in any message type; never from the agent text; cancel and Monitor', () => {
     const note = (status: string, summary: string) =>
       `<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>toolu_X</tool-use-id>\n<status>${status}</status>\n<summary>${summary}</summary>\n</task-notification>`;

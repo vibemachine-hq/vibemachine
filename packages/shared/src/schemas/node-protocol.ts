@@ -1314,6 +1314,12 @@ export const NodeRunStartMessage = z.object({
      * (`runs.background_hold_minutes`; 0 = no hold for jobs). Absent = the node's default (10). Older nodes ignore it.
      */
     background_hold_minutes: z.int().min(0).max(240).optional(),
+    /**
+     * Work runs (task VM-966): a session that does not exit this long after its final result (stdin closed, nothing
+     * held) is stopped with its leftover background commands (`runs.leftover_grace_minutes`). Absent = the node's
+     * default (5). Older nodes ignore it.
+     */
+    leftover_grace_minutes: z.int().min(1).max(240).optional(),
     resources: z.object({
       mem_limit_mb: z.int().min(64),
       cpus: z.number().positive(),
@@ -1328,6 +1334,11 @@ export const NodeRunStartMessage = z.object({
       memory_high_pct: z.int().min(50).max(100).optional(),
       oom_score_adj: z.int().min(0).max(1000).optional(),
       cpu_shares: z.int().min(2).max(1024).optional(),
+      /**
+       * The node setting `max_load_per_core` (VM-1048): the node's load shedding throttles its newest runs while the
+       * 1-minute load stays above cores × this (0 = off). Absent = the default 1.5; older nodes ignore it.
+       */
+      max_load_per_core: z.number().min(0).max(100).optional(),
     }),
     /** Run image of this node's settings (`runtime.run_image`, task VM-134) instead of the node's own; absent = own. */
     image: z.string().min(1).max(255).optional(),
