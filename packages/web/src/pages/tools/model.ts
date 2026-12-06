@@ -99,7 +99,8 @@ export function nodeCells(
       if (!p || p.state === 'offline' || p.state === 'outdated') return { ...base, state: 'unknown' };
       const hit = p.installed.find((i) => i.attr === tool.package);
       if (hit) return { ...base, state: 'installed', version: hit.version };
-      if (p.missing.includes(tool.package) || (wanted && p.state !== 'ok'))
+      // The node's error belongs to the packages it misses, not to everything it has not installed yet.
+      if (p.missing.includes(tool.package))
         return p.error ? { ...base, state: 'failed', error: p.error } : { ...base, state: 'installing' };
       return { ...base, state: wanted ? 'installing' : 'missing' };
     }

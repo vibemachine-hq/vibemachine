@@ -293,7 +293,7 @@ function CatalogCard({
           aria-label="Source"
           value={source}
           onChange={(e) => setSource(e.target.value)}
-          className={`${INPUT} w-[130px] max-md:flex-1`}
+          className={`${INPUT} max-md:min-w-[120px] max-md:flex-1 md:w-[130px]!`}
         >
           <option value="any">Any source</option>
           {SOURCES.map((s) => (
@@ -452,7 +452,7 @@ export function ToolRow({
       }`}
     >
       {staged ? <span className="absolute inset-y-0 left-0 w-[3px] bg-ac" aria-hidden="true" /> : null}
-      <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-col max-md:col-start-1 max-md:row-start-1">
         <span className="flex min-w-0 items-center gap-1.5">
           {onOpen ? (
             <button
@@ -496,9 +496,9 @@ export function ToolRow({
         <NodeVersions cells={cells} wanted={wanted} source={t.source} />
       </span>
       <span className="text-right font-mono text-[12px] text-tx2 max-md:hidden">{sizeLabel(t.size_mb)}</span>
-      <span className="flex justify-end max-md:row-start-1 max-md:self-start">{control}</span>
+      <span className="flex justify-end max-md:col-start-2 max-md:row-start-1 max-md:self-start">{control}</span>
       {/* Phones: one meta line under the text (source, versions, size). */}
-      <span className="col-span-2 flex min-w-0 items-center gap-2 md:hidden">
+      <span className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center gap-2 md:hidden">
         <Tag>{t.source}</Tag>
         <NodeVersions cells={cells} wanted={wanted} source={t.source} />
         <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{sizeLabel(t.size_mb)}</span>
@@ -584,7 +584,7 @@ function VersionMatrix({
                     onChange={(e) =>
                       stageValue(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: e.target.value })
                     }
-                    className={`${INPUT} h-8 w-[110px]`}
+                    className={`${INPUT} h-8 w-[110px]!`}
                   >
                     {POLICIES.map((p) => (
                       <option key={p} value={p}>

@@ -304,7 +304,7 @@ export function ToolDrawer({
                     value={pinText}
                     onChange={(e) => setPinText(e.target.value.trim())}
                     placeholder={`e.g. ${newest ?? '2.1.325'}`}
-                    className={`${INPUT} w-36 font-mono`}
+                    className={`${INPUT} font-mono md:w-36!`}
                   />
                   <Button
                     disabled={!VERSION.test(pinText || newest || '')}

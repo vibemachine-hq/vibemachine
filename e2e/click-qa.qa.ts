@@ -103,7 +103,6 @@ const SCREENS: [string, string | Lookup][] = [
     'account',
     'git',
     'tools',
-    'packages',
     'mcp',
     'skills',
     'prompts',

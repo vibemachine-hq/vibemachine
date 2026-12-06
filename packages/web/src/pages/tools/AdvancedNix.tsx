@@ -481,7 +481,7 @@ function Allowlist({ rows, editing }: { rows: readonly ConfigRow[]; editing: Con
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="nixpkgs attr"
-            className={`${INPUT} h-8 w-36 font-mono`}
+            className={`${INPUT} h-8 font-mono md:w-36!`}
           />
           <Button type="submit" disabled={!ATTR.test(text.trim())}>
             Add

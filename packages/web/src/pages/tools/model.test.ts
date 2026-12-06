@@ -80,6 +80,9 @@ describe('tools model (VM-875)', () => {
     expect(cells.map((c) => c.state)).toEqual(['installed', 'failed', 'unknown']);
     expect(cells[1]!.error).toBe('build failed');
     expect(versionSummary(cells, true, 'nix')).toEqual({ text: 'failed on pi4', tone: 'red' });
+    // Another wanted package the node lacks is installing there, not failed by fd's error.
+    const other = nodeCells(tool({ name: 'jq', source: 'nix', package: 'jq' }), nodes, new Map(), o, {}, true);
+    expect(other.map((c) => c.state)).toEqual(['installing', 'installing', 'unknown']);
   });
 
   it('summary: one version, mixed versions, installing, on demand, run image', () => {

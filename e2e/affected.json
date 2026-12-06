@@ -82,7 +82,7 @@
     { "paths": ["packages/web/src/pages/automations/"], "grep": "automation|runbook|schedule" },
     { "paths": ["packages/web/src/pages/memory/"], "grep": "memory" },
     { "paths": ["packages/web/src/pages/skills/"], "grep": "skill" },
-    { "paths": ["packages/web/src/pages/packages/"], "grep": "package|tools" },
+    { "paths": ["packages/web/src/pages/tools/"], "grep": "package|tools|node update" },
     { "paths": ["packages/web/src/pages/containers/"], "grep": "docker" }
   ]
 }
