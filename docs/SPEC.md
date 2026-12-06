@@ -3140,6 +3140,14 @@ ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on
 nodes; retries with backoff; idempotent by key. Details (endpoints, backoff, restart behaviour, events): API.md
 "Jobs". The first job kind on the master is `gc` (`POST /system/gc`); job runners are registered per kind.
 
+*Waits (task VM-809):* nothing waits in a shell loop. `vibem run wait <id> [--until ended|running|<status>]`, `vibem
+node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
+and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,
+default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
+(a run waited for `running` that ended, a failed provisioning step). The same waits are `POST /wait` (MCP `wait_for`)
+for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
+credentials (shared logic: `packages/shared/src/wait.ts`).
+
 ### 17.21 List conventions
 All list endpoints: cursor pagination (`?limit=&cursor=` → `{items, next_cursor}`), stable sort keys, uniform
 filters (`?filter[field]=` with documented operators), `?fields=` projection for compact agent output; CLI/MCP

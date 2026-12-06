@@ -53,8 +53,9 @@ describe('bundled vibem CLI (task 227)', () => {
     // ~400 KB at task VM-95 (inbox mute, pause-point commands), ~451 KB at VM-206 (registry test, verify
     // --no-browser) and VM-274 (node rm, provision notes), ~501 KB at merge task VM-476 (node exec/cordon/problems,
     // run memory), ~550 KB at VM-460 (inbox take), ~558 KB at VM-590 (self-update from the master's bundles), ~601 KB
-    // at VM-774 (project pins, export --repos); zod would add far more.
-    expect(main.length).toBeLessThan(650_000);
+    // at VM-774 (project pins, export --repos), ~655 KB on main before VM-809 and ~666 KB with its waits (run, node,
+    // provision, job, artifact wait); zod would add far more.
+    expect(main.length).toBeLessThan(700_000);
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {
