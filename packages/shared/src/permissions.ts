@@ -44,11 +44,48 @@ export const PermissionEntryView = z.object({
   source: z.enum(['default', 'global', 'project']),
   key: z.string().nullable(),
   default: PermissionValue,
+  /** When the deciding key expires (`permissions_until`, VM-900). */
+  until: z.string().optional(),
 });
+
+/**
+ * `permissions_until.<role>` (task VM-900): when keys of the same layer's `permissions.<role>` expire, by key (`*`,
+ * `group.*`, `group.action`) → ISO time.
+ */
+export const PermissionUntilDoc = z.record(z.string(), z.iso.datetime({ offset: true })).superRefine((doc, ctx) => {
+  for (const key of Object.keys(doc)) {
+    const [group, action] = key.split('.', 2);
+    if (key === '*') continue;
+    const issues = action ? permissionDocIssues({ [group!]: { [action]: 'allow' } }) : [{ path: [key], message: '' }];
+    if (issues.length) {
+      ctx.addIssue({ code: 'custom', path: [key], message: `expected *, <group>.* or <group>.<action>: ${key}` });
+    }
+  }
+});
+
+/** A run's permissions as fixed at its start (`Run.stamps.permissions`, task VM-900). */
+export const RunPermissionsStamp = z.object({
+  role: PermissionRole,
+  /** When they were fixed (dispatch). */
+  at: z.string(),
+  /** The role's documents of the global and project layers then (null = none). */
+  global: PermissionRoleDoc.nullable(),
+  project: PermissionRoleDoc.nullable(),
+  /** Their expiries then. */
+  until: z.object({
+    global: z.record(z.string(), z.string()).nullable(),
+    project: z.record(z.string(), z.string()).nullable(),
+  }),
+});
+export type RunPermissionsStamp = z.infer<typeof RunPermissionsStamp>;
 
 /** `GET /permissions`: effective permissions per role, with the layer that decided each value. */
 export const PermissionsView = z.object({
   project_id: z.string().nullable(),
+  /** `?run=`: the run whose permissions these are (fixed at its start, VM-900). */
+  run_id: z.string().optional(),
+  /** When the run's permissions were fixed; absent = live (a run from before VM-900 or not started yet). */
+  fixed_at: z.string().optional(),
   roles: z.array(
     z.object({
       role: PermissionRole,
@@ -67,4 +104,6 @@ export const PermissionsQuery = z.object({
   project: z.string().min(1).optional(),
   /** Only capabilities whose value differs from the shipped default. */
   changed: z.enum(['1', 'true', '0', 'false']).optional(),
+  /** A run's permissions as fixed at its start (VM-900); its role and project. */
+  run: z.string().min(1).optional(),
 });

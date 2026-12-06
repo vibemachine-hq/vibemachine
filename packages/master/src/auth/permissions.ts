@@ -1,0 +1,237 @@
+/**
+ * Enforcement of `permissions.<role>` (task VM-898, part of VM-864; SPEC §12 "Permissions"). Every run type and both
+ * controllers get a role; the API resolves a capability for the caller (shipped default → global → project layer) and
+ * the value decides:
+ *
+ * - a layer's explicit `allow` opens the capability even where the route's scope or a service rule would refuse it
+ *   (the owner may grant anyone anything, up to everything);
+ * - a layer's explicit `deny` (or `ask`, until VM-899 adds approval cards) refuses it even where the scope allows it;
+ * - the shipped default keeps the existing check. The defaults equal today's rights — the route map test
+ *   (`permission-routes.test.ts`) proves default ⇔ route scope for every mapped route, and the service tests prove it
+ *   for the finer rules — so an upgrade changes nothing until the owner edits.
+ *
+ * The owner, nodes and join tokens are not governed. `permissions.*` itself stays a strict owner key (config service):
+ * no grant here lets a run or controller widen any role's rights.
+ */
+import {
+  capability as capabilityOf,
+  permissionRoleOf,
+  resolvePermission,
+  type PermissionEntry,
+  type PermissionLayers,
+  type PermissionRole,
+  type PermissionsDoc,
+  type PermissionsUntilDoc,
+  type RunPermissionsStamp,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { askApproved } from './ask-context.js';
+import { HttpError } from '../errors.js';
+import { projectConfigOf } from '../runs/side-modes.js';
+import type { Grant } from './tokens.js';
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+
+/** Who is asking, as a role and the project whose layer applies (null = the global layer only). */
+export interface PermissionSubject {
+  role: PermissionRole;
+  /** The caller's own project (runs, project controllers); null for the global controller. */
+  project: string | null;
+  /** A run's permissions as fixed at its start (VM-900): resolved from these instead of the live config. */
+  snapshot?: RunPermissionsStamp;
+}
+
+export type PermissionRepos = Pick<Repositories, 'config' | 'projects' | 'runs'>;
+
+export class PermissionService {
+  constructor(private readonly repos: PermissionRepos) {}
+
+  /** The role of a grant; null for the owner, nodes, join tokens and runs of an unknown mode. */
+  subjectOf(grant: Grant | null | undefined): PermissionSubject | null {
+    if (!grant) return null;
+    if (grant.kind === 'controller') {
+      return {
+        role: permissionRoleOf({ kind: 'controller', global: grant.project === null })!,
+        project: grant.project,
+      };
+    }
+    if (grant.kind === 'run') return this.runSubject(grant.run, grant.project);
+    return null;
+  }
+
+  /** The role behind an audit actor (`run:<id>`, `controller:global`, `controller:<project>`); null otherwise. */
+  subjectOfActor(actor: string): PermissionSubject | null {
+    const [kind, id] = actor.split(':', 2) as [string, string | undefined];
+    if (kind === 'controller' && id === 'global') return { role: 'global_controller', project: null };
+    if (kind === 'controller' && id && ULID.test(id)) return { role: 'project_controller', project: id };
+    if (kind === 'run' && id && ULID.test(id)) {
+      const run = this.repos.runs.get(id.toUpperCase());
+      return run ? this.runSubject(run.id, run.project_id) : null;
+    }
+    return null;
+  }
+
+  private runSubject(runId: string, projectId: string): PermissionSubject | null {
+    const run = this.repos.runs.get(runId);
+    if (!run) return null;
+    // Fixed at dispatch (VM-900): the role and the layers of then.
+    const snapshot = run.stamps.permissions;
+    if (snapshot) return { role: snapshot.role, project: projectId, snapshot };
+    let parallelTest = false;
+    if (run.mode === 'test') {
+      try {
+        parallelTest = projectConfigOf(this.repos, projectId).parallel.max_test_sessions > 1;
+      } catch {
+        parallelTest = false;
+      }
+    }
+    const workshop = this.repos.projects.get(projectId)?.kind === 'workshop';
+    const role = permissionRoleOf({ kind: 'run', mode: run.mode, parallelTest, workshop });
+    return role ? { role, project: projectId } : null;
+  }
+
+  /**
+   * The effective entry of `capability` for a subject. `targetProject` supplies the project layer when the subject has
+   * no project of its own (the global controller acting on a project).
+   */
+  resolve(subject: PermissionSubject, capability: string, targetProject?: string | null): PermissionEntry {
+    return resolvePermission(this.layers(subject, targetProject), subject.role, capability);
+  }
+
+  /** The permission layers a subject resolves against: its run's snapshot, else the live global and project layers. */
+  layers(subject: PermissionSubject, targetProject?: string | null): PermissionLayers {
+    const s = subject.snapshot;
+    if (s) {
+      return {
+        global: s.global ? { [s.role]: s.global } : undefined,
+        project: s.project ? { [s.role]: s.project } : undefined,
+        until: {
+          global: s.until.global ? { [s.role]: s.until.global } : undefined,
+          project: s.until.project ? { [s.role]: s.until.project } : undefined,
+        },
+      };
+    }
+    return liveLayers(this.repos, subject.project ?? targetProject ?? null);
+  }
+
+  /**
+   * What a run's permissions are fixed to at dispatch (VM-900; `Run.stamps.permissions`): its role and that role's
+   * documents and expiries of the global and project layers now. Null for modes without a role (controllers act
+   * with their controller token and stay live).
+   */
+  snapshotFor(runId: string, nowIso: string): RunPermissionsStamp | null {
+    const run = this.repos.runs.get(runId);
+    if (!run) return null;
+    const subject = this.runSubject(run.id, run.project_id);
+    if (!subject) return null;
+    const live = liveLayers(this.repos, run.project_id);
+    const role = subject.role;
+    return {
+      role,
+      at: nowIso,
+      global: live.global?.[role] ?? null,
+      project: live.project?.[role] ?? null,
+      until: { global: live.until?.global?.[role] ?? null, project: live.until?.project?.[role] ?? null },
+    };
+  }
+
+  /**
+   * An explicit decision of a config layer: true = allowed, false = denied (or `ask`), undefined = the shipped default
+   * (the caller keeps its existing check, which equals the default). Null subjects (owner, nodes) are undefined.
+   */
+  override(
+    subject: PermissionSubject | null,
+    capability: string,
+    targetProject?: string | null,
+  ): { allowed: boolean; entry: PermissionEntry } | undefined {
+    if (!subject) return undefined;
+    const entry = this.resolve(subject, capability, targetProject);
+    if (entry.source === 'default') return undefined;
+    return { allowed: entry.value === 'allow', entry };
+  }
+
+  /**
+   * A layer's explicit decision with `ask` resolved (VM-899): true = allowed (or asked and approved for this call),
+   * false = denied, undefined = the shipped default; an unapproved `ask` throws {@link AskRequired}.
+   */
+  decide(subject: PermissionSubject | null, capability: string, targetProject?: string | null): boolean | undefined {
+    const hit = this.override(subject, capability, targetProject);
+    if (!hit) return undefined;
+    if (hit.entry.value === 'ask') {
+      if (askApproved()) return true;
+      throw new AskRequired(hit.entry);
+    }
+    return hit.allowed;
+  }
+
+  /**
+   * `override` for an audit actor; undefined when nothing explicit applies. `ask` (VM-899) passes when the owner
+   * approved exactly this call (see `ask-context.ts`), else throws {@link AskRequired}; `deny` throws a 403.
+   */
+  overrideForActor(actor: string, capability: string, targetProject?: string | null): boolean | undefined {
+    const hit = this.override(this.subjectOfActor(actor), capability, targetProject);
+    if (hit && !hit.allowed) {
+      if (hit.entry.value === 'ask') {
+        if (askApproved()) return true;
+        throw new AskRequired(hit.entry);
+      }
+      throw permissionDenied(hit.entry);
+    }
+    return hit?.allowed;
+  }
+
+  /**
+   * The finer service rules in one call: an explicit allow → true, an explicit deny → 403, else `legacy` (the existing
+   * rule, equal to the shipped default).
+   */
+  check(actor: string, capability: string, targetProject: string | null, legacy: () => boolean): boolean {
+    return this.overrideForActor(actor, capability, targetProject) ?? legacy();
+  }
+}
+
+type LayerDocs = { permissions?: PermissionsDoc; permissions_until?: PermissionsUntilDoc } | undefined;
+
+/** The live permission layers of the global config and a project's overrides (with expiries, VM-900). */
+export function liveLayers(
+  repos: Pick<PermissionRepos, 'config' | 'projects'>,
+  project: string | null,
+): PermissionLayers {
+  const g = repos.config.get()?.data as LayerDocs;
+  const p = project ? (repos.projects.get(project)?.config_overrides as LayerDocs) : undefined;
+  return {
+    global: g?.permissions,
+    project: p?.permissions,
+    until: { global: g?.permissions_until, project: p?.permissions_until },
+  };
+}
+
+/**
+ * A capability set to `ask` (task VM-899) that the current call has no approval for. The route guard turns it into
+ * `409 confirmation_required` with an owner approval card; outside a route (no guard) it stays a 403.
+ */
+export class AskRequired extends HttpError {
+  constructor(readonly entry: PermissionEntry) {
+    const e = permissionDenied(entry);
+    super(e.statusCode, e.code, e.message, e.details);
+  }
+}
+
+/** The 403 of a capability a config layer denies (or sets to `ask` where no approval card can be raised). */
+export function permissionDenied(entry: PermissionEntry): HttpError {
+  const cap = capabilityOf(entry.capability);
+  const how = entry.value === 'ask' ? 'needs the owner’s approval (ask)' : 'is denied';
+  return new HttpError(
+    403,
+    'forbidden',
+    `${cap?.label ?? entry.capability}: permissions.${entry.role} ${entry.key ?? entry.capability} ${how} ` +
+      `(${entry.source} layer)`,
+    {
+      reason: 'permission_denied',
+      capability: entry.capability,
+      role: entry.role,
+      value: entry.value,
+      source: entry.source,
+      key: entry.key,
+    },
+  );
+}

@@ -98,12 +98,14 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     priority: all('Set the priority of tasks'),
     depends_on: all('Change task dependencies'),
     handoff: all('Write task handoffs'),
-    start: all('Start a ready task'),
+    start: all('Start a ready task', { roles: { test: D, parallel_test: D } }),
     release: ctl('Put an in-progress task back to ready'),
     review: all('Send own tasks to review or block them', { roles: { test: D, parallel_test: D } }),
     verify: ctl('Verify, complete or reject tasks in review', { roles: TEST_ROLES }),
     cancel_duplicate: all('Cancel a task filed by runs as a duplicate'),
     cancel: ctl('Cancel any task'),
+    delete: ctl('Delete tasks'),
+    wait_owner: all('Send a task to an owner check (wait-owner)'),
     set_status: ctl('Set any task status (reopen, unready, status)'),
     allow_tasks: ctl('Let a task file tasks (allow_tasks)'),
     history_revert: ctl('Revert task history'),
@@ -111,12 +113,15 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   memory: {
     read: all('Search and read project memory', { read: true }),
     write: all('Add memory entries'),
+    edit: ctl('Change or delete memory entries'),
+    state: ctl('Replace the project state'),
   },
   inbox: {
     read_own: all('Read own inbox items and those of its tasks', { read: true }),
     read_project: ctl('Read every inbox item of the project', { read: true }),
     create: all('Ask the owner (questions, notes)'),
-    answer: ctl('Answer inbox items'),
+    answer: ctl('Answer, discuss and resolve inbox items'),
+    acknowledge: gc('Acknowledge inbox items'),
     approve: owner('Answer approval items of gated actions'),
     secret_answer: owner('Read secret answers of inbox items'),
   },
@@ -138,6 +143,10 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     read: all('Read lanes', { read: true }),
     edit: ctl('Open, change and close lanes'),
   },
+  milestones: {
+    read: all('Read and check milestones', { read: true }),
+    edit: ctl('Create, change and delete milestones'),
+  },
   artifacts: {
     read: all('Read artifacts', { read: true }),
     create: all('Attach artifacts'),
@@ -151,31 +160,63 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     push_other: owner('Push main, other branches or tags'),
     force: owner('Force-push or delete refs'),
   },
+  repos: {
+    read: ctl('Read the project repos, files, deploy key and git account through the API', { read: true }),
+    edit: ctl('Add, change, sync and remove project repos'),
+  },
+  environments: {
+    read: all('Read environments and deployments', { read: true }),
+    deploy: all('Deploy an environment (gates still apply)'),
+    rollback: ctl('Roll an environment back'),
+  },
   nodes: {
-    read: all('Read nodes and their state', { read: true }),
+    read: all('Read nodes and their state', { read: true, roles: { project_controller: D } }),
+    inspect: gc('Read node logs, history, inventory, devices and tools', { read: true }),
     containers_own: all('Manage containers it started (Docker in runs)'),
+    test_machines: all('Create and use throwaway test machines of its run', { controllers: D }),
     images_rm: ctl('Remove images and build caches on nodes'),
     volumes_rm: ctl('Remove volumes on nodes'),
     exec: gc('Run commands in node containers', { danger: true }),
+    manage: gc('Cordon, drain, update and clean nodes; images, registry, join tokens', { danger: true }),
     host_exec: owner('Run commands on a node host'),
     update: owner('Change node runtime switches and update nodes'),
   },
   config: {
-    read: all('Read the effective config', { read: true }),
-    write: ctl('Change project config (non-security keys)'),
+    read: all('Read the effective project config and prompts', { read: true }),
+    read_global: gc('Read the global config', { read: true }),
+    write: ctl('Change project config (non-security keys) and project settings'),
+    write_global: gc('Change the global config and global prompts (owner keys stay the owner’s)', { danger: true }),
     write_security: gc('Change security config keys (gates and approval channels stay the owner’s)', {
       danger: true,
     }),
     prompts: ctl('Change prompts that agents may not edit'),
   },
   accounts: {
-    read: ctl('Read provider accounts and their usage', { read: true }),
+    read: gc('Read provider accounts', { read: true }),
     use: all('Use provider accounts for its session'),
     edit: owner('Add, change or remove provider accounts'),
   },
   integrations: {
     read: ctl('Read git providers and integrations', { read: true }),
-    edit: owner('Change git providers and integrations'),
+    edit: gc('Change git providers and MCP servers (credentials stay the owner’s)', { danger: true }),
+  },
+  automations: {
+    read: gc('Read automations', { read: true }),
+    edit: gc('Create, change and delete automations'),
+  },
+  schedules: {
+    read: ctl('Read schedules and runbooks', { read: true }),
+    edit: ctl('Create, change, run and delete schedules and runbooks'),
+  },
+  skills: {
+    read: ctl('Read the skill library', { read: true }),
+    edit: ctl('Create, change and delete skills'),
+  },
+  tools: {
+    request: all('Ask for tools and packages'),
+    read: ctl('Read the project tool list and search packages', { read: true }),
+    edit: ctl('Change the project tool list'),
+    catalog: gc('Read and change the tool catalog and nixpkgs pins'),
   },
   secrets: {
     use: all('Use secrets by name (env, MCP, config)'),
@@ -194,6 +235,11 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     read_other: gc('Read other projects', { read: true }),
     write_other: gc('Change other projects'),
     create: gc('Create projects'),
+    manage: ctl('Pause, resume, complete, archive or prune the project; pause points'),
+  },
+  system: {
+    read: gc('Read the doctor, master history and preview settings', { read: true }),
+    manage: gc('Run the doctor and its fixes, GC, updates and machine inspections', { danger: true }),
   },
 };
 
@@ -272,11 +318,66 @@ export interface PermissionEntry {
   key: string | null;
   /** The shipped default (for diffs). */
   default: PermissionValue;
+  /** When the deciding key expires (`permissions_until`, VM-900); absent = no expiry. */
+  until?: string;
 }
+
+/**
+ * `permissions_until` in a config layer (task VM-900): per role, when a key of that layer's `permissions.<role>`
+ * expires (`{"dev": {"nodes.host_exec": "2026-12-07T10:00:00Z", "*": "…"}}`). An expired key no longer counts; the
+ * master's sweep then removes it and the expiry, audited.
+ */
+export type PermissionsUntilDoc = Partial<Record<PermissionRole, Record<string, string>>>;
 
 export interface PermissionLayers {
   global?: PermissionsDoc | null | undefined;
   project?: PermissionsDoc | null | undefined;
+  /** Expiries per layer (VM-900). */
+  until?: { global?: PermissionsUntilDoc | null | undefined; project?: PermissionsUntilDoc | null | undefined };
+  /** Now in ms for expiries (default `Date.now()`). */
+  now?: number;
+}
+
+/** Whether `key` of a role document (`*`, `group.*`, `group.action`) exists in it. */
+export function roleDocHas(doc: PermissionRoleDoc | null | undefined, key: string): boolean {
+  if (!doc) return false;
+  if (key === '*') return typeof doc['*'] === 'string';
+  const [group, action] = key.split('.', 2) as [string, string | undefined];
+  const g = doc[group];
+  return !!action && typeof g === 'object' && g !== null && typeof g[action] === 'string';
+}
+
+/** The keys of `until` that have expired at `nowMs`. */
+export function expiredKeys(until: Record<string, string> | null | undefined, nowMs: number): string[] {
+  return Object.entries(until ?? {})
+    .filter(([, at]) => Number.isFinite(Date.parse(at)) && Date.parse(at) <= nowMs)
+    .map(([key]) => key);
+}
+
+/** A role document without its expired keys (VM-900); the same object when nothing expired. */
+export function activeRoleDoc(
+  doc: PermissionRoleDoc | null | undefined,
+  until: Record<string, string> | null | undefined,
+  nowMs: number,
+): PermissionRoleDoc | undefined {
+  if (!doc) return undefined;
+  const gone = expiredKeys(until, nowMs);
+  if (gone.length === 0) return doc;
+  const out: PermissionRoleDoc = {};
+  for (const [k, v] of Object.entries(doc)) out[k] = typeof v === 'object' ? { ...v } : v;
+  for (const key of gone) {
+    if (key === '*') {
+      delete out['*'];
+      continue;
+    }
+    const [group, action] = key.split('.', 2) as [string, string];
+    const g = out[group];
+    if (typeof g === 'object') {
+      delete g[action];
+      if (Object.keys(g).length === 0) delete out[group];
+    }
+  }
+  return out;
 }
 
 /** What one layer's document says about a capability: exact key, then group wildcard, then `*`. */
@@ -298,9 +399,22 @@ function inLayer(doc: PermissionRoleDoc | undefined, cap: Capability): { value: 
 export function resolvePermission(layers: PermissionLayers, role: PermissionRole, id: string): PermissionEntry {
   const cap = BY_ID.get(id);
   if (!cap) throw new Error(`unknown capability ${id}`);
+  const now = layers.now ?? Date.now();
   for (const source of ['project', 'global'] as const) {
-    const hit = inLayer(layers[source]?.[role], cap);
-    if (hit) return { role, capability: id, value: hit.value, source, key: hit.key, default: cap.defaults[role] };
+    const until = layers.until?.[source]?.[role];
+    const hit = inLayer(activeRoleDoc(layers[source]?.[role], until, now), cap);
+    if (hit) {
+      const at = until?.[hit.key];
+      return {
+        role,
+        capability: id,
+        value: hit.value,
+        source,
+        key: hit.key,
+        default: cap.defaults[role],
+        ...(at ? { until: at } : {}),
+      };
+    }
   }
   const d = cap.defaults[role];
   return { role, capability: id, value: d, source: 'default', key: null, default: d };
@@ -309,6 +423,30 @@ export function resolvePermission(layers: PermissionLayers, role: PermissionRole
 /** Every capability of a role (catalog order). */
 export function effectivePermissions(layers: PermissionLayers, role: PermissionRole): PermissionEntry[] {
   return CAPABILITIES.map((c) => resolvePermission(layers, role, c.id));
+}
+
+/** A capability a change newly allows to a role although it is dangerous (VM-900: warning, audit). */
+export interface DangerousGrant {
+  role: PermissionRole;
+  capability: string;
+  label: string;
+  /** The value before the change. */
+  from: PermissionValue;
+}
+
+/** Dangerous capabilities that are `allow` after a change and were not before, per role (catalog order). */
+export function dangerousGrants(before: PermissionLayers, after: PermissionLayers): DangerousGrant[] {
+  const out: DangerousGrant[] = [];
+  for (const role of PERMISSION_ROLES) {
+    for (const cap of CAPABILITIES) {
+      if (!cap.danger) continue;
+      const was = resolvePermission(before, role, cap.id).value;
+      if (was !== 'allow' && resolvePermission(after, role, cap.id).value === 'allow') {
+        out.push({ role, capability: cap.id, label: cap.label, from: was });
+      }
+    }
+  }
+  return out;
 }
 
 export const PERMISSION_PRESETS = ['default', 'full', 'read-only', 'no-git-push'] as const;

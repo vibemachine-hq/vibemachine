@@ -252,6 +252,7 @@ import { GuardService } from './guards/index.js';
 import { PROJECT_PURGE_JOB, ProjectTrash } from './projects/trash.js';
 import { ConfirmationService } from './confirmations/service.js';
 import { AllowAll } from './auth/allow-all.js';
+import { PermissionService } from './auth/permissions.js';
 import { HistoryService } from './history/index.js';
 import { GitAccountService, ProjectService, RepoService } from './projects/index.js';
 import {
@@ -467,6 +468,8 @@ declare module 'fastify' {
     confirmations?: ConfirmationService | undefined;
     /** `controllers.allow_all` for owner-only routes and actions (task VM-290); undefined without a database. */
     allowAll: AllowAll | undefined;
+    /** `permissions.<role>` enforcement (task VM-898); undefined without a database. */
+    permissions: PermissionService | undefined;
     /** Node registry and node channel (SPEC §3.3); undefined without a database. */
     nodes: NodeService | undefined;
     /** Orphaned-container tracker (task 234). */
@@ -669,6 +672,8 @@ export async function buildApp({
   }
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
+  const permissionService = db ? new PermissionService(db.repos) : undefined;
+  app.decorate('permissions', permissionService);
   let registryServiceRef: RegistryService | undefined;
   // Manual node updates (task VM-448) check and build images through these.
   let nodeImagesRef: NodeImageStatus | undefined;
@@ -832,6 +837,10 @@ export async function buildApp({
       app,
       gitReadProxy,
       projectReadProxyUpstream(db.repos, (id) => projectGit.forProject(id)),
+      (runId) => {
+        const subject = permissionService?.subjectOfActor(`run:${runId}`) ?? null;
+        return ['git.clone', 'git.fetch'].every((cap) => permissionService?.override(subject, cap)?.allowed !== false);
+      },
     );
   }
   const outbox =
@@ -1186,6 +1195,12 @@ export async function buildApp({
           configService.revertExpiredDanger();
         } catch (err) {
           app.log.warn({ err }, 'danger switch auto-revert failed');
+        }
+        try {
+          // Expired permission grants (task VM-900): removed and audited.
+          configService.revertExpiredPermissions();
+        } catch (err) {
+          app.log.warn({ err }, 'permission expiry failed');
         }
       }, 30_000);
       dangerTimer.unref();

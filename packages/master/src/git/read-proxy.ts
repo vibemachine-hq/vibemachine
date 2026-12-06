@@ -71,14 +71,23 @@ const fail = (reply: FastifyReply, status: number, code: string, message: string
   void reply.code(status).send({ error: { code, message } });
 
 /** Registers the proxy routes (`/git-proxy/*`) with streamed bodies. */
-export function registerGitReadProxy(app: FastifyInstance, proxy: GitReadProxy, upstream: ReadProxyUpstream): void {
+export function registerGitReadProxy(
+  app: FastifyInstance,
+  proxy: GitReadProxy,
+  upstream: ReadProxyUpstream,
+  /**
+   * `permissions.<role>` (task VM-898): false when a config layer denies the run's role `git.clone` or `git.fetch`
+   * (both are an upload-pack); absent = always allowed.
+   */
+  mayFetch?: (runId: string) => boolean,
+): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
     scope.route({
       method: ['GET', 'POST'],
       url: `${READ_PROXY_PREFIX}/*`,
-      handler: (request, reply) => serve(request, reply, proxy, upstream),
+      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch),
     });
   });
 }
@@ -88,6 +97,7 @@ async function serve(
   reply: FastifyReply,
   proxy: GitReadProxy,
   upstream: ReadProxyUpstream,
+  mayFetch?: (runId: string) => boolean,
 ): Promise<void> {
   const url = new URL(request.url, 'http://x');
   const m = PATH.exec(url.pathname);
@@ -107,6 +117,9 @@ async function serve(
       .code(401)
       .header('www-authenticate', 'Basic realm="VibeMachine git proxy"')
       .send({ error: { code: 'unauthorized', message: 'git credentials required' } });
+  }
+  if (mayFetch && !mayFetch(grant.runId)) {
+    return fail(reply, 403, 'forbidden', 'permissions: git.clone or git.fetch is denied for this run type');
   }
   // Unknown and foreign repos look the same (no probing for names).
   const base = grant.repos.has(repo) ? await upstream.cloneUrl(repo, grant.runId) : undefined;

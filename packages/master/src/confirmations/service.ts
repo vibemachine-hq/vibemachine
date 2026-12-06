@@ -7,9 +7,19 @@
  * it only when the item was approved by the owner within {@link CONFIRM_TTL_MS}, belongs to the same controller, names
  * the same operation with the same params/query/body (fingerprint) and was not used before (one use). Owners and runs
  * are not affected (runs cannot call these routes at all).
+ *
+ * `ask` permissions (task VM-899) use the same card and the same repeat: a capability set to `ask` for the caller's role
+ * (a run or a controller) makes the call answer `409 confirmation_required` with an approval item that names the role,
+ * the capability and the deciding layer; the approved repeat runs once.
  */
 import { createHash } from 'node:crypto';
-import { isDestructive, type RouteDef } from '@vibem/shared';
+import {
+  capability as capabilityOf,
+  isDestructive,
+  ROLE_LABELS,
+  type PermissionEntry,
+  type RouteDef,
+} from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -87,13 +97,59 @@ export class ConfirmationService {
     raw: { params: unknown; query: unknown; body: unknown },
     header: string | string[] | undefined,
     targetProject: string | null,
+    opts: {
+      /** A capability set to `ask` for the caller (VM-899): confirm even when the call is not destructive. */
+      ask?: PermissionEntry | undefined;
+      /** Skip the destructive-call rule (`controllers.allow_approvals`); an `ask` still confirms. */
+      skipDestructive?: boolean;
+    } = {},
   ): ConfirmationCheck | undefined {
-    if (grant?.kind !== 'controller' || !isDestructive(route, raw)) return undefined;
-    const actor = `controller:${grant.project ?? 'global'}`;
+    const subject = subjectOf(grant);
+    if (!subject) return undefined;
+    const destructive = grant?.kind === 'controller' && !opts.skipDestructive && isDestructive(route, raw);
+    if (!destructive && !opts.ask) return undefined;
     const fingerprint = confirmFingerprint(route.operationId, raw);
     const id = (Array.isArray(header) ? header[0] : header)?.trim();
-    if (!id) throw this.required(route, raw, actor, fingerprint, grant.project ?? targetProject);
+    if (!id) throw this.required(route, raw, subject.actor, fingerprint, subject.project ?? targetProject, opts.ask);
+    return this.validate(id, subject.actor, route, fingerprint);
+  }
 
+  /**
+   * A valid approval of exactly this call (`X-Vibem-Confirm`) by the owner, or undefined — never throws and never
+   * raises an item. For calls whose need for a confirmation only a service finds out (an `ask` capability resolved
+   * inside a service, VM-899): the handler runs approved, and the check is committed after success.
+   */
+  approved(
+    grant: Grant | null | undefined,
+    route: RouteDef,
+    raw: { params: unknown; query: unknown; body: unknown },
+    header: string | string[] | undefined,
+  ): ConfirmationCheck | undefined {
+    const subject = subjectOf(grant);
+    const id = (Array.isArray(header) ? header[0] : header)?.trim();
+    if (!subject || !id) return undefined;
+    try {
+      return this.validate(id, subject.actor, route, confirmFingerprint(route.operationId, raw));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The 409 with an approval item for a call a service found to need an `ask` capability (VM-899). */
+  askRequired(
+    grant: Grant | null | undefined,
+    route: RouteDef,
+    raw: { params: unknown; query: unknown; body: unknown },
+    entry: PermissionEntry,
+    targetProject: string | null,
+  ): HttpError | undefined {
+    const subject = subjectOf(grant);
+    if (!subject) return undefined;
+    const fingerprint = confirmFingerprint(route.operationId, raw);
+    return this.required(route, raw, subject.actor, fingerprint, subject.project ?? targetProject, entry);
+  }
+
+  private validate(id: string, actor: string, route: RouteDef, fingerprint: string): ConfirmationCheck {
     const repos = this.opts.repos;
     const row = repos.confirmations.get(id);
     const item = row ? repos.inbox.get(id) : undefined;
@@ -151,6 +207,7 @@ export class ConfirmationService {
     actor: string,
     fingerprint: string,
     projectId: string | null,
+    ask?: PermissionEntry,
   ): HttpError {
     const repos = this.opts.repos;
     // The same call asked again while its item is open (or approved and unused): the same item, no duplicate.
@@ -163,8 +220,8 @@ export class ConfirmationService {
       this.opts.inbox.raiseConfirmation(
         {
           projectId: projectId && repos.projects.get(projectId) ? projectId : null,
-          title: `Confirm: ${route.summary.split(/[.;(]/)[0]!.trim()}${this.subject(raw)}`,
-          context: this.context(route, raw, actor, projectId ? repos.projects.get(projectId)?.name : undefined),
+          title: `${ask ? 'Allow once' : 'Confirm'}: ${route.summary.split(/[.;(]/)[0]!.trim()}${this.subject(raw)}`,
+          context: this.context(route, raw, actor, projectId ? repos.projects.get(projectId)?.name : undefined, ask),
           actor,
         },
         (created) =>
@@ -182,7 +239,12 @@ export class ConfirmationService {
       approved
         ? `the owner already approved this call: repeat it with confirm ${item.id}`
         : `this call needs the owner's confirmation: inbox item ${item.id} asks for it — tell the owner, wait for the approval, then repeat exactly this call with confirm ${item.id} (MCP argument \`confirm\`, CLI --confirm, header X-Vibem-Confirm)`,
-      { inbox_item_id: item.id, operation: route.operationId, status: item.status },
+      {
+        inbox_item_id: item.id,
+        operation: route.operationId,
+        status: item.status,
+        ...(ask ? { reason: 'permission_ask', capability: ask.capability, role: ask.role } : {}),
+      },
     );
   }
 
@@ -199,14 +261,25 @@ export class ConfirmationService {
     raw: { params: unknown; query: unknown; body: unknown },
     actor: string,
     projectName: string | undefined,
+    ask?: PermissionEntry,
   ): string {
-    const who =
-      actor === 'controller:global' ? 'The global controller' : `The controller of ${projectName ?? 'the project'}`;
+    const who = actor.startsWith('run:')
+      ? `${ask ? `A run (${ROLE_LABELS[ask.role]})` : 'A run'} of ${projectName ?? 'the project'}`
+      : actor === 'controller:global'
+        ? 'The global controller'
+        : `The controller of ${projectName ?? 'the project'}`;
     const lines = [
       `${who} (\`${actor}\`) wants to: **${route.summary}**.`,
       '',
       `- Call: \`${route.method} ${route.path}\` (\`${route.operationId}\`)`,
     ];
+    if (ask) {
+      const label = capabilityOf(ask.capability)?.label ?? ask.capability;
+      lines.push(
+        `- Permission: ${label} (\`${ask.capability}\`) is set to **ask** for ${ROLE_LABELS[ask.role]} ` +
+          `(\`permissions.${ask.role}\` ${ask.key ?? ask.capability}, ${ask.source} layer)`,
+      );
+    }
     if (!isEmpty(raw.params)) lines.push(`- Target: \`${stableJson(raw.params).slice(0, 300)}\``);
     if (!isEmpty(raw.query)) lines.push(`- Query: \`${stableJson(raw.query).slice(0, 300)}\``);
     if (!isEmpty(raw.body)) lines.push('', '```json', shown(raw.body), '```');
@@ -214,8 +287,15 @@ export class ConfirmationService {
     if (preview) lines.push('', preview);
     lines.push(
       '',
-      `**Approve** lets the controller make exactly this call once (within ${CONFIRM_TTL_MS / 3_600_000} h). **Reject** refuses it.`,
+      `**Approve** lets ${actor.startsWith('run:') ? 'the run' : 'the controller'} make exactly this call once (within ${CONFIRM_TTL_MS / 3_600_000} h). **Reject** refuses it.`,
     );
     return lines.join('\n');
   }
+}
+
+/** The audit actor and own project of a confirmable caller: controllers and runs (VM-899); null otherwise. */
+function subjectOf(grant: Grant | null | undefined): { actor: string; project: string | null } | null {
+  if (grant?.kind === 'controller') return { actor: `controller:${grant.project ?? 'global'}`, project: grant.project };
+  if (grant?.kind === 'run') return { actor: `run:${grant.run}`, project: grant.project };
+  return null;
 }

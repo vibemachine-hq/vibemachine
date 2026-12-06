@@ -6,6 +6,7 @@ import { named } from './registry.js';
 import { PauseState } from './pause-point.js';
 import { MessageAttachments } from './attachment.js';
 import { GPU_VENDORS, GpuRequest } from './device.js';
+import { RunPermissionsStamp } from '../permissions.js';
 
 /** SPEC §4.6 */
 export const RunMode = named('RunMode', z.enum(RUN_MODES));
@@ -148,6 +149,8 @@ export const RunStamps = named(
      * The GPUs dispatch gave the run (task VM-273, after the node's `runtime.gpus` ceiling): device label, vendor, the
      * vendor tool's index and the render node. Absent when the run got none.
      */
+    /** The run's permissions as fixed at dispatch (task VM-900); absent on runs from before and on controllers. */
+    permissions: RunPermissionsStamp.optional(),
     gpus: z
       .array(
         z.object({

@@ -1318,6 +1318,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
       example: '{"tasks": {"note": "allow"}, "git": {"push_own": "deny"}}',
     },
+    'permissions_until.*': {
+      label: 'Permission expiry of {1}',
+      description:
+        'When keys of this role’s permissions in the same layer expire: the key stops counting at that time and is ' +
+        'removed, audited. Set it with vibem permissions set … --for 2h or --until <time>. Only you can change it.',
+      control: json,
+      effect: 'immediate',
+      risk: 'dangerous',
+      example: '{"nodes.host_exec": "2026-12-07T10:00:00Z"}',
+    },
   }),
 
   ...group('tools', {

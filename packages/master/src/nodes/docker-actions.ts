@@ -20,6 +20,7 @@ import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from './service.js';
+import type { PermissionService } from '../auth/permissions.js';
 
 /** Node label with which the owner allows actions on unmanaged objects of that node. */
 export const ALLOW_UNMANAGED_LABEL = 'vibem.allow-unmanaged-control';
@@ -89,6 +90,8 @@ export class DockerActionService {
   constructor(
     private readonly nodes: NodeService,
     private readonly events?: EventBus,
+    /** `permissions.<role>` (task VM-898): a layer may give runs image/volume removal in their project. */
+    private readonly permissions?: PermissionService,
   ) {}
 
   /**
@@ -213,6 +216,13 @@ export class DockerActionService {
       return false;
     }
     if (grant.kind === 'run') {
+      const cap = kind === 'image' ? 'nodes.images_rm' : kind === 'volume' ? 'nodes.volumes_rm' : null;
+      const p = this.permissions;
+      if (cap && p?.decide(p.subjectOf(grant), cap)) {
+        // Granted like a project controller's: managed objects of its own project.
+        if (!found?.managed || found.project_id !== grant.project) throw unknown();
+        return false;
+      }
       if (kind !== 'container') {
         throw new HttpError(403, 'forbidden', 'run tokens may only act on containers of their own run');
       }

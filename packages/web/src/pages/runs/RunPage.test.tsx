@@ -56,6 +56,13 @@ const ended = {
     skills: [],
     mcp: [{ name: 'playwright', revision: 1, version: '0.0.40', tools: [] }],
     config_hash: null,
+    permissions: {
+      role: 'test',
+      at: '2026-12-06T09:00:00.000Z',
+      global: null,
+      project: { nodes: { host_exec: 'allow' } },
+      until: { global: null, project: { 'nodes.host_exec': '2026-12-06T11:00:00.000Z' } },
+    },
   },
 } as unknown as Run;
 
@@ -66,6 +73,32 @@ function render(path: string) {
   c.setQueryData(runKey(ended.id), ended);
   // No system log steps: the failed run opens on its transcript, not on an empty log (VM-390).
   c.setQueryData(runLogKey(ended.id), { run_id: ended.id, items: [] });
+  // Its permissions as fixed at its start (VM-900).
+  c.setQueryData(['permissions', 'run', ended.id], {
+    project_id: P,
+    run_id: ended.id,
+    fixed_at: '2026-12-06T09:00:00.000Z',
+    roles: [
+      {
+        role: 'test',
+        label: 'Test runs',
+        changed: 1,
+        entries: [
+          {
+            capability: 'nodes.host_exec',
+            group: 'nodes',
+            label: 'Run commands on a node host',
+            danger: true,
+            value: 'allow',
+            source: 'project',
+            key: 'nodes.host_exec',
+            default: 'deny',
+            until: '2026-12-06T11:00:00.000Z',
+          },
+        ],
+      },
+    ],
+  });
   c.setQueryData(runsListKey(P, { group: 'all', mode: null }), {
     pages: [{ items: [run, ended], next_cursor: 'c2' }],
     pageParams: [undefined],
@@ -117,6 +150,13 @@ describe('run view (tasks 65, 66)', () => {
     expect(html).toContain('deadbeefcafe · 2 blocks');
     expect(html).toContain('No task verified yet');
     expect(html).not.toContain('Loading the transcript');
+    // Permissions fixed at its start (VM-900): role, the changed capability, its layer, expiry and danger.
+    expect(html).toContain('Permissions');
+    expect(html).toContain('Fixed at start');
+    expect(html).toContain('Test runs');
+    expect(html).toContain('nodes.host_exec');
+    expect(html).toContain('dangerous');
+    expect(html).toMatch(/ · project until /);
   });
 
   it('the Runs tab lists runs with links, filters and Load more', () => {

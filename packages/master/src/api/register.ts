@@ -1,8 +1,18 @@
-import { API_PREFIX, CONFIRM_HEADER, deprecationHeaders, sentToInbox, type RouteDef } from '@vibem/shared';
+import {
+  API_PREFIX,
+  CONFIRM_HEADER,
+  deprecationHeaders,
+  sentToInbox,
+  type PermissionEntry,
+  type RouteDef,
+} from '@vibem/shared';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
+import { withAskApproval } from '../auth/ask-context.js';
+import { routeCapability } from '../auth/permission-routes.js';
+import { AskRequired, permissionDenied } from '../auth/permissions.js';
 import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
 import { isSecretMarker, SECRET_NOT_STORED } from '../db/repositories/idempotency.js';
@@ -131,10 +141,45 @@ export function registerRoute<R extends RouteDef>(
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
       const grant = request.principal?.grant ?? null;
       const allowAll = request.server.allowAll;
+      const permissions = request.server.permissions;
+      const capability = routeCapability(route.operationId);
+      // The caller's role, resolved at most once per request.
+      let subject: ReturnType<NonNullable<typeof permissions>['subjectOf']> | undefined;
+      const subjectOf = () => (subject ??= permissions?.subjectOf(grant) ?? null);
+      const targetProject = () => {
+        const t = lazyTarget();
+        return t.kind === 'project' ? t.id : null;
+      };
+      // A capability set to `ask` on the way (VM-899): the call needs the owner's confirmation below.
+      let askEntry: PermissionEntry | undefined;
       const viaAllowAll = authorize(grant, route, lazyTarget, {
         invalidToken: request.invalidToken,
         allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
+        // permissions.<role> (task VM-898): a layer's explicit value of the route's capability decides.
+        ...(permissions && capability
+          ? {
+              permission: () => {
+                const hit = permissions.override(subjectOf(), capability, targetProject());
+                if (hit?.entry.value === 'ask') askEntry = hit.entry;
+                return hit;
+              },
+            }
+          : {}),
+        ...(permissions
+          ? {
+              crossProject: () => {
+                const hit = permissions.override(
+                  subjectOf(),
+                  route.method === 'GET' ? 'projects.read_other' : 'projects.write_other',
+                );
+                if (hit?.entry.value === 'ask') askEntry ??= hit.entry;
+                return hit?.allowed === true || hit?.entry.value === 'ask';
+              },
+            }
+          : {}),
       });
+      // Without an inbox no one can approve an `ask`: it stays a refusal.
+      if (askEntry && !request.server.confirmations) throw permissionDenied(askEntry);
       annotateRequest(request.principal, lazyTarget());
       // Idempotency lookup first, so a replay (or a key reused for another request) is not counted against the run's
       // content guards (tasks_created, …); it still counts as an API call and against the rate (bug 188).
@@ -187,17 +232,17 @@ export function registerRoute<R extends RouteDef>(
         // A request the handler would refuse anyway must not ask the owner first (task VM-30).
         options.validate?.(call);
         // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
-        // Under allow_all they still do, unless allow_approvals is on too (task VM-290).
+        // Under allow_all they still do, unless allow_approvals is on too (task VM-290). A capability set to `ask`
+        // (VM-899) always does.
+        const confirmations = request.server.confirmations;
+        const confirmHeader = request.headers[CONFIRM_HEADER];
         const confirmation =
-          allowAll?.active(grant) && allowAll.active(grant, 'allow_approvals')
-            ? undefined
-            : request.server.confirmations?.check(
-                grant,
-                route,
-                raw,
-                request.headers[CONFIRM_HEADER],
-                t.kind === 'project' ? t.id : null,
-              );
+          confirmations?.check(grant, route, raw, confirmHeader, t.kind === 'project' ? t.id : null, {
+            ask: askEntry,
+            skipDestructive: !!(allowAll?.active(grant) && allowAll.active(grant, 'allow_approvals')),
+          }) ??
+          // An approval a service-level `ask` asked for (the guard cannot know before the handler runs).
+          confirmations?.approved(grant, route, raw, confirmHeader);
         // Danger mode (task VM-472): every write of the global controller and every owner-only call it makes is
         // audited with `danger: true`, failed ones too.
         const danger = grant && allowAll?.dangerMode(grant) && (route.method !== 'GET' || viaAllowAll) ? grant : null;
@@ -209,8 +254,14 @@ export function registerRoute<R extends RouteDef>(
           ...(t.kind === 'project' ? { target_project: t.id } : {}),
         };
         try {
-          result = await handler(call);
-        } catch (err) {
+          result = await withAskApproval(confirmation !== undefined, () => handler(call));
+        } catch (caught) {
+          // A service found a capability set to `ask` (VM-899): the owner is asked to approve exactly this call.
+          const err =
+            caught instanceof AskRequired
+              ? (confirmations?.askRequired(grant, route, raw, caught.entry, t.kind === 'project' ? t.id : null) ??
+                caught)
+              : caught;
           if (danger) {
             const status = err instanceof HttpError ? err.statusCode : 500;
             allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path}) failed`, {

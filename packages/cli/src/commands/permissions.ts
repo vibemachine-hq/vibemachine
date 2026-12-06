@@ -17,6 +17,7 @@ import type { PermissionsView } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { line } from '../output.js';
+import { parseDuration } from './admin.js';
 
 const projectOpt: OptionSpec = {
   type: 'string',
@@ -33,6 +34,33 @@ const roleOpt: OptionSpec = {
   value: '<role>',
   description: `one role (${PERMISSION_ROLES.join(', ')})`,
 };
+
+/** `--for`, `--until`, `--yes` of writes that grant (task VM-900). */
+const grantOpts = {
+  for: { type: 'string', value: '<duration>', description: 'expire the grant after this long (2h, 90m, 1h30m)' },
+  until: { type: 'string', value: '<time>', description: 'expire the grant at this time (ISO 8601)' },
+  yes: { type: 'boolean', description: 'confirm a dangerous grant (the master refuses it otherwise)' },
+} as const satisfies Record<string, OptionSpec>;
+
+/** The expiry of `--for`/`--until` as an ISO time; undefined = none. */
+function expiry(ctx: Context): string | undefined {
+  const forRaw = ctx.str('for');
+  const untilRaw = ctx.str('until');
+  if (forRaw !== undefined && untilRaw !== undefined) throw new UsageError('--for or --until, not both', ctx.command);
+  if (forRaw !== undefined) {
+    const minutes = parseDuration(forRaw);
+    if (!minutes || minutes <= 0) throw new UsageError(`--for ${forRaw}: e.g. 2h, 90m, 1h30m`, ctx.command);
+    return new Date(Date.now() + minutes * 60_000).toISOString();
+  }
+  if (untilRaw !== undefined) {
+    const t = Date.parse(untilRaw);
+    if (!Number.isFinite(t) || t <= Date.now()) {
+      throw new UsageError(`--until ${untilRaw}: a future ISO 8601 time`, ctx.command);
+    }
+    return new Date(t).toISOString();
+  }
+  return undefined;
+}
 
 const DANGER_WARNING =
   'warning: this grants dangerous capabilities (secret values, host exec, push to main, danger switches, gates): ' +
@@ -81,6 +109,7 @@ function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
           e.capability,
           onlyChanged ? `${e.default} -> ${e.value}` : e.value,
           from,
+          e.until ? `until ${e.until}` : '',
           e.danger && e.value !== 'deny' ? 'DANGER' : '',
         )}`,
       );
@@ -92,23 +121,30 @@ function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
 
 async function show(ctx: Context, onlyChanged: boolean): Promise<void> {
   const r = role(ctx, ctx.str('role'));
-  const project = shownProject(ctx);
+  const run = ctx.str('run');
+  const project = run ? undefined : shownProject(ctx);
   const view = await ctx.call('getPermissions', {
     query: {
-      ...(r ? { role: r } : {}),
+      ...(r && !run ? { role: r } : {}),
       ...(project ? { project } : {}),
+      ...(run ? { run } : {}),
       ...(onlyChanged ? { changed: '1' } : {}),
     },
   } as never);
-  const where = view.project_id ? `project ${project}` : 'global';
-  ctx.print(view, () => [`permissions (${where} layer over the shipped defaults)`, ...viewLines(view, onlyChanged)]);
+  const where = view.project_id ? `project ${project ?? view.project_id}` : 'global';
+  const head = run
+    ? `permissions of run ${run} (${view.fixed_at ? `fixed at its start, ${view.fixed_at}` : 'live: no snapshot'})`
+    : `permissions (${where} layer over the shipped defaults)`;
+  ctx.print(view, () => [head, ...viewLines(view, onlyChanged)]);
 }
 
 async function patchLayer(ctx: Context, patch: Record<string, unknown>, ifVersion?: number) {
   const options = ifVersion !== undefined ? { ifVersion } : {};
+  // A dangerous grant needs the owner's explicit confirmation (task VM-900).
+  const query = ctx.flag('yes') ? { query: { confirm_danger: true } } : {};
   return ctx.flag('global')
-    ? await ctx.call('patchConfig', { body: patch } as never, options)
-    : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch } as never, options);
+    ? await ctx.call('patchConfig', { body: patch, ...query } as never, options)
+    : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch, ...query } as never, options);
 }
 
 export const permissionCommands: Command[] = [
@@ -118,6 +154,7 @@ export const permissionCommands: Command[] = [
     options: {
       ...scope,
       role: roleOpt,
+      run: { type: 'string', value: '<id>', description: 'a run’s permissions, as fixed at its start' },
       changed: { type: 'boolean', description: 'only what differs from the defaults' },
     },
     async run(ctx) {
@@ -141,7 +178,7 @@ export const permissionCommands: Command[] = [
       { name: 'value', required: true },
     ],
     write: true,
-    options: scope,
+    options: { ...scope, ...grantOpts },
     async run(ctx) {
       const r = role(ctx, ctx.arg('role') as string)!;
       const path = capabilityPath(ctx, ctx.arg('capability') as string);
@@ -157,8 +194,18 @@ export const permissionCommands: Command[] = [
           (c) => c.danger && (path[0] === '*' || (c.group === path[0] && (path[1] === '*' || c.action === path[1]))),
         );
       if (dangerous) ctx.io.err(DANGER_WARNING);
-      const doc = await patchLayer(ctx, { permissions: { [r]: leaf } });
-      ctx.print(doc, () => [`${r} ${path.join('.')} = ${value ?? 'default'} (${doc.layer} config v${doc.version})`]);
+      if (dangerous && !ctx.flag('yes')) {
+        throw new UsageError('a dangerous grant: add --yes to confirm (and --for 2h to let it expire)', ctx.command);
+      }
+      const until = expiry(ctx);
+      if (until && value === null) throw new UsageError('--for/--until go with allow, deny or ask', ctx.command);
+      const key = path.join('.');
+      // Setting a value without an expiry drops an old one; default drops both.
+      const patch = { permissions: { [r]: leaf }, permissions_until: { [r]: { [key]: until ?? null } } };
+      const doc = await patchLayer(ctx, patch);
+      ctx.print(doc, () => [
+        `${r} ${key} = ${value ?? 'default'}${until ? ` until ${until}` : ''} (${doc.layer} config v${doc.version})`,
+      ]);
     },
   },
   {
@@ -169,7 +216,7 @@ export const permissionCommands: Command[] = [
       { name: 'preset', required: true },
     ],
     write: true,
-    options: scope,
+    options: { ...scope, ...grantOpts },
     async run(ctx) {
       const r = role(ctx, ctx.arg('role') as string)!;
       const preset = PERMISSION_PRESETS.find((p) => p === ctx.arg('preset')) as PermissionPreset | undefined;
@@ -180,9 +227,20 @@ export const permissionCommands: Command[] = [
       const current = (layer.data as { permissions?: Partial<Record<PermissionRole, PermissionRoleDoc>> })
         .permissions?.[r];
       if (preset === 'full') ctx.io.err(DANGER_WARNING);
-      const patch = replaceRoleDocPatch(current, r, presetDoc(preset, r));
+      if (preset === 'full' && !ctx.flag('yes')) {
+        throw new UsageError('the full preset is dangerous: add --yes to confirm (and --for 2h)', ctx.command);
+      }
+      const until = expiry(ctx);
+      if (until && preset !== 'full') throw new UsageError('--for/--until go with the full preset', ctx.command);
+      // A preset replaces the role's document: its expiries go with it (the full preset's `*` may get one).
+      const patch = {
+        ...replaceRoleDocPatch(current, r, presetDoc(preset, r)),
+        permissions_until: { [r]: until ? { '*': until } : null },
+      };
       const doc = await patchLayer(ctx, patch, layer.version > 0 ? layer.version : undefined);
-      ctx.print(doc, () => [`${r}: preset ${preset} (${doc.layer} config v${doc.version})`]);
+      ctx.print(doc, () => [
+        `${r}: preset ${preset}${until ? ` until ${until}` : ''} (${doc.layer} config v${doc.version})`,
+      ]);
     },
   },
 ];

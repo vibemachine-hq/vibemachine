@@ -1,0 +1,134 @@
+import { CAPABILITIES, PERMISSION_ROLES, capability, routes, type PermissionRole } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { scopeAllows } from './authorize.js';
+import { ROUTE_CAPABILITIES } from './permission-routes.js';
+import type { Grant } from './tokens.js';
+
+const P = '01JZ0000000000000000000000';
+
+function grantOf(role: PermissionRole): Grant {
+  if (role === 'global_controller') return { kind: 'controller', project: null };
+  if (role === 'project_controller') return { kind: 'controller', project: P };
+  return { kind: 'run', run: '01JZ0000000000000000000001', project: P };
+}
+
+describe('route capabilities (VM-898)', () => {
+  it('maps only known routes to known capabilities', () => {
+    for (const [op, cap] of Object.entries(ROUTE_CAPABILITIES)) {
+      expect(routes, op).toHaveProperty(op);
+      expect(capability(cap!), `${op} → ${cap}`).toBeDefined();
+    }
+  });
+
+  // The upgrade test: with no permissions configured, every role reaches exactly the routes its token's scope reached
+  // before VM-898 — the shipped default of each route's capability equals the scope, route by route and role by role.
+  it('shipped defaults equal the route scopes for every role', () => {
+    const mismatches: string[] = [];
+    for (const [op, id] of Object.entries(ROUTE_CAPABILITIES)) {
+      const route = (routes as Record<string, { scopes: Parameters<typeof scopeAllows>[1] }>)[op]!;
+      const cap = capability(id!)!;
+      for (const role of PERMISSION_ROLES) {
+        const scope = scopeAllows(grantOf(role), route.scopes);
+        const allowed = cap.defaults[role] === 'allow';
+        if (scope !== allowed) mismatches.push(`${op} (${id}) ${role}: scope ${scope}, default ${cap.defaults[role]}`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('every governed route of a run or controller scope is mapped', () => {
+    // Routes a run or controller reaches today and that are deliberately left to their scope (a run's own protocol
+    // calls, routes whose finer rule a service resolves, reads every token needs).
+    const scopeOnly = new Set([
+      'getNextTask',
+      'requestController',
+      'raiseRunGuard',
+      'writeRunSummary',
+      'addAssumption',
+      'startTask',
+      'reviewTask',
+      'blockTask',
+      'verifyTask',
+      'completeTask',
+      'rejectTask',
+      'cancelTask',
+      'putPrompt',
+      'getPermissions',
+      'getProject',
+      'listProjects',
+      'getProjectHarness',
+      'getHarness',
+      'previewHarness',
+      'previewProjectHarness',
+      'listGitLinks',
+      'listProjectSkills',
+      'listGlobalPrompts',
+      'getGlobalPrompt',
+      'getDangerSwitches',
+      'listTemplates',
+      'getTemplate',
+      'listMcp',
+      'getMcp',
+      'exportMemory',
+      'updateAccount',
+      'deleteNode',
+      'listNativeBundles',
+      'getNativeBundle',
+      'startChat',
+      'promoteProject',
+      'undoHistory',
+      'compactGlobalController',
+      'compactProjectController',
+      'getProvision',
+      'createProvision',
+      'approveProvision',
+      'cancelProvision',
+      'execProvision',
+      'finishProvision',
+      'createProvisionJoinToken',
+      'proposeProvisionPlan',
+      'updateProvisionStep',
+      'retryProvisionStep',
+    ]);
+    const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
+      .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))
+      .filter(([op]) => !ROUTE_CAPABILITIES[op as keyof typeof ROUTE_CAPABILITIES] && !scopeOnly.has(op))
+      .map(([op]) => op);
+    expect(unmapped).toEqual([]);
+  });
+
+  it('every catalog capability is enforced somewhere or documented as service-level', () => {
+    const mapped = new Set(Object.values(ROUTE_CAPABILITIES));
+    // Resolved by services (tasks, inbox, docker actions, git proxy, prompts) rather than by a route.
+    const service = new Set([
+      'tasks.note',
+      'tasks.priority',
+      'tasks.depends_on',
+      'tasks.start',
+      'tasks.release',
+      'tasks.review',
+      'tasks.verify',
+      'tasks.cancel_duplicate',
+      'tasks.cancel',
+      'tasks.allow_tasks',
+      'inbox.read_project',
+      'inbox.approve',
+      'git.clone',
+      'git.fetch',
+      'git.commit',
+      'git.force',
+      'nodes.host_exec',
+      'nodes.update',
+      'config.write_security',
+      'accounts.use',
+      'secrets.use',
+      'secrets.read_value',
+      'safety.gates_edit',
+      'safety.gate_approve',
+      'projects.read_other',
+      'projects.write_other',
+    ]);
+    const missing = CAPABILITIES.map((c) => c.id).filter((id) => !mapped.has(id) && !service.has(id));
+    expect(missing).toEqual([]);
+  });
+});

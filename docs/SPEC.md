@@ -2314,7 +2314,8 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
 - **Permissions** (owner 2026-12-06, task VM-864; foundation VM-897): what each run type and controller may do is a
   setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `research`, `design`, `chat`, `workshop_chat`,
   `project_controller`, `global_controller`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
-  activity, lanes, artifacts, git, nodes, config, accounts, integrations, secrets, tokens, safety, projects) are listed
+  activity, lanes, milestones, artifacts, git, repos, environments, nodes, config, accounts, integrations,
+  automations, schedules, skills, tools, secrets, tokens, safety, projects, system) are listed
   with a label, a danger flag and a shipped value per role in `packages/shared/src/permissions-catalog.ts`; the
   shipped values are today's rights (VM-803 §2.2), and each right that VM-878..888 change lands there as a new default.
   `permissions.<role>` (global and project layers) is a document of allow / deny / ask per capability, per group
@@ -2324,9 +2325,45 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   (`{"*": "allow"}`), `read-only` (`*` denied, the reads the role has by default kept), `no-git-push`. **Only the
   owner** changes `permissions.*`: it is a strict owner key (like `controllers.*`), so no controller or run can widen
   or narrow any role, whatever config-write right or danger switch it holds. `GET /permissions` and `vibem permissions
-  show` explain each value and the layer and key that decided it. Still to come: API enforcement per role (VM-898),
-  `ask` approval cards (VM-899), danger warnings, audit, expiry and the per-run snapshot (VM-900), the Settings matrix
-  (VM-901) and the generated rights summary in prompts (VM-902).
+  show` explain each value and the layer and key that decided it.
+  **Enforcement** (task VM-898): the API decides by the setting, not by the prompt. Every route a run or controller
+  can reach is mapped to one capability (`packages/master/src/auth/permission-routes.ts`; the master's internals and
+  the owner's own session — sign-in, devices, backups, database admin, terminals, provisioning — and a run's own
+  protocol calls stay scope-only). The caller's role comes from its token (a run's mode; a test run in a project with
+  `parallel.max_test_sessions` > 1 is `parallel_test`, a chat in a workshop `workshop_chat`); the project layer is the
+  caller's own project (the global controller: the target project). A layer's explicit `allow` opens the route even
+  where its scope did not list the caller (the owner may grant anyone anything, up to `{"*": "allow"}`), an explicit
+  `deny` refuses it with 403 `details.reason: permission_denied` (capability, role, value, source layer, key), and
+  `ask` asks the owner (VM-899). The call answers 409 `confirmation_required` and raises an owner-only approval card
+  (gate `confirm`, title `Allow once: …`) naming the caller, role, capability, layer and the exact call. After
+  approval the caller repeats exactly that call with `X-Vibem-Confirm` (CLI `--confirm`, MCP `confirm`) and it runs
+  once, within 24 h. A reject answers 403 `confirmation_rejected`. A capability that a service resolves asks the same
+  way: the guard runs the approved repeat in a request context that the service checks. The shipped default keeps the existing check, and
+  a unit test proves that default ⇔ route scope for every mapped route and role; the VM-803 rights probe measures the
+  same matrix before and after. The finer rules resolve their capability in the services: task actions
+  (`tasks.start`, `tasks.review` for review/block, `tasks.verify` for verify/done/reject, `tasks.set_status` for
+  reopen/unready and a status patch, `tasks.cancel` vs `tasks.cancel_duplicate`), task fields (`tasks.allow_tasks`,
+  `tasks.priority`, `tasks.depends_on`; the other run-locked fields stay owner/controller-only), the inbox
+  (`inbox.read_project` widens a run's view to every item of its project, `inbox.approve` lets a role answer gated
+  approvals — confirmations of destructive calls and blocked mirror pushes stay the owner's), sibling runs
+  (`runs.read`), other projects (`projects.read_other` for reads, `projects.write_other` for writes), Docker images and
+  volumes of the run's project (`nodes.images_rm`, `nodes.volumes_rm`), the git read proxy (`git.clone`/`git.fetch`
+  denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
+  `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
+  standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted.
+  **Dangerous grants, audit, expiry, run snapshot** (task VM-900). A patch that makes a dangerous capability (catalog
+  `danger`: host exec, secret values, push to main or force, danger switches, gates, node exec/manage, global config
+  writes; `*: allow` covers them) newly `allow` for any role is refused with 409 `details.reason: dangerous_grant`
+  (the warning and the grants) unless the owner confirms it (`?confirm_danger=1`, CLI `--yes`). Every change of
+  `permissions*` is audited as `permissions.changed` (who, when, layer, each role key from → to with its expiry,
+  `danger`). `permissions_until.<role>` (strict owner key, same layer) gives keys an expiry (CLI `--for 2h` /
+  `--until`). An expired key stops counting at once, and a 30 s sweep removes it with its expiry, audited as
+  `permissions.expired`. A run's permissions are fixed at dispatch (`Run.stamps.permissions`: its role, and that
+  role's documents and expiries of both layers then). Enforcement for its token resolves against that stamp, so a
+  change applies from the next run, and a re-dispatch keeps the first stamp. Controllers stay live, and runs from
+  before VM-900 resolve live. `GET /permissions?run=<id>` (CLI `vibem permissions show --run <id>`, `vibem run
+  show`) and the run page's Permissions card show them with `fixed_at`. Still to come: the Settings matrix (VM-901)
+  and the generated rights summary in prompts (VM-902).
 
 ## 13. MCP and skills
 Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers

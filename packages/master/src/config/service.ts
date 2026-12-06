@@ -20,6 +20,16 @@ import {
   type DangerState,
   type DangerSwitch,
   type DangerSwitchRequest,
+  type PermissionEntry,
+  type PermissionLayers,
+  type PermissionRoleDoc,
+  type PermissionsDoc,
+  type PermissionsUntilDoc,
+  type DangerousGrant,
+  dangerousGrants,
+  expiredKeys,
+  PERMISSION_ROLES,
+  roleDocHas,
   resolveConfig,
   RUNTIME_MAPPED_FORBID,
   SECRET_VALUE_MAX,
@@ -34,6 +44,8 @@ import {
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { askApproved } from '../auth/ask-context.js';
+import { AskRequired } from '../auth/permissions.js';
 import { secretNameFrom, secretSettingPaths, type InlineSecrets } from '../secrets/inline.js';
 import { checkRefs, danglingRefs, type ConfigRef, type DanglingRef } from './refs.js';
 
@@ -79,6 +91,54 @@ export interface ConfigServiceOptions {
 /** `?force=1` on a config patch (task VM-117): save run limits no node fits, with a warning. */
 export interface ConfigPatchOptions {
   force?: boolean;
+  /** The owner confirmed dangerous permission grants (task VM-900, `?confirm_danger=1`). */
+  confirmDanger?: boolean;
+}
+
+/** The warning of a patch that grants dangerous permissions (VM-900). */
+export const DANGEROUS_GRANT_WARNING =
+  'This lets an agent act as you would: run commands on hosts, read secret values, push to main, change gates or ' +
+  'danger switches. A prompt injection in that role could use it. Grant it only for as long as needed (an expiry).';
+
+type PermissionLayerDocs = { permissions?: PermissionsDoc; permissions_until?: PermissionsUntilDoc };
+
+/** The permission layers of config layers, for `dangerousGrants` and the audit (VM-900). */
+function permissionLayersOf(layers: Layers, nowMs: number): PermissionLayers {
+  const g = layers.global as PermissionLayerDocs;
+  const p = layers.project as PermissionLayerDocs | undefined;
+  return {
+    global: g.permissions,
+    project: p?.permissions,
+    until: { global: g.permissions_until, project: p?.permissions_until },
+    now: nowMs,
+  };
+}
+
+/** Per role, the keys of `permissions.<role>` and their expiries that a change set or removed (for the audit). */
+function permissionChanges(before: JsonObject, next: JsonObject): JsonObject[] {
+  const out: JsonObject[] = [];
+  const b = (before as PermissionLayerDocs).permissions ?? {};
+  const n = (next as PermissionLayerDocs).permissions ?? {};
+  const bu = (before as PermissionLayerDocs).permissions_until ?? {};
+  const nu = (next as PermissionLayerDocs).permissions_until ?? {};
+  const flat = (doc: PermissionRoleDoc | undefined): Record<string, string> => {
+    const o: Record<string, string> = {};
+    for (const [k, v] of Object.entries(doc ?? {})) {
+      if (typeof v === 'string') o[k] = v;
+      else for (const [a, x] of Object.entries(v)) o[`${k}.${a}`] = x;
+    }
+    return o;
+  };
+  for (const role of PERMISSION_ROLES) {
+    const was = flat(b[role]);
+    const now = flat(n[role]);
+    for (const key of new Set([...Object.keys(was), ...Object.keys(now), ...Object.keys(nu[role] ?? {})])) {
+      const until = nu[role]?.[key] ?? null;
+      if (was[key] === now[key] && (bu[role]?.[key] ?? null) === until) continue;
+      out.push({ role, key, from: was[key] ?? null, to: now[key] ?? null, until });
+    }
+  }
+  return out;
 }
 
 export { SECRET_SETTING_PATHS, secretSettingPaths } from '../secrets/inline.js';
@@ -139,6 +199,8 @@ const STRICT_OWNER_PATHS = [
   // What every run type and controller may do (task VM-864/VM-897): no agent widens its own or another role's rights,
   // whatever config-write capability or danger switch it has — one prompt injection must not be enough.
   'permissions',
+  // When those grants expire (task VM-900): extending one is widening it.
+  'permissions_until',
   // Public mirror pre-push scan (task VM-869): limits and accepted findings decide what becomes public.
   'mirrors',
 ] as const;
@@ -157,7 +219,27 @@ export interface ConfigWriter {
    * without a switch, except those {@link GLOBAL_CONTROLLER_KEPT} keeps for the owner; the strict keys stay closed.
    */
   globalController?: boolean;
+  /**
+   * A config layer's explicit `config.write_security` for the writer's role (task VM-898): true opens the security
+   * keys (not gates or approval channels), false closes them even under standing rights or a danger switch.
+   */
+  security?: boolean | PermissionEntry;
+  /** Explicit `safety.gates_edit` (VM-898): true opens `gates`/`gate_hooks`, false closes them. */
+  gates?: boolean | PermissionEntry;
 }
+
+/**
+ * A writer's explicit value with `ask` (an entry, VM-899) resolved: approved for this call → true, else the owner is
+ * asked (AskRequired → confirmation card).
+ */
+function decided(v: boolean | PermissionEntry | undefined): boolean | undefined {
+  if (v === undefined || typeof v === 'boolean') return v;
+  if (askApproved()) return true;
+  throw new AskRequired(v);
+}
+
+/** Config paths behind `safety.gates_edit` (task VM-898). */
+const GATE_PATHS = ['gates', 'gate_hooks'] as const;
 
 /**
  * Security keys the global controller's standing rights leave to the owner (task VM-346): which actions need the
@@ -236,12 +318,27 @@ function checkOwnerOnly(
   const opened = paths.filter((p) => underAny(p, ALLOW_ALL_PATHS));
   const guarded = [...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS))];
   if (paths.some((p) => underAny(p, ['prompt_builder']))) guarded.push(...liftedRuntimeForbids(before, after));
+  // permissions.<role> (VM-898): an explicit false closes its keys whatever standing right or switch would open them.
+  const decide = (p: string) =>
+    underAny(p, GATE_PATHS)
+      ? decided(writer.gates)
+      : underAny(p, GLOBAL_CONTROLLER_KEPT)
+        ? undefined
+        : decided(writer.security);
+  const closed = guarded.filter((p) => decide(p) === false);
   if (writer.globalController) {
     // Standing rights (task VM-346): only the approval keys stay guarded; switches still widen them as before.
     const kept = guarded.filter((p) => underAny(p, GLOBAL_CONTROLLER_KEPT));
     guarded.splice(0, guarded.length, ...kept);
   }
-  const denied = [...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))), ...(security || all ? [] : guarded)];
+  // An explicit true opens its keys like the owner's write.
+  const grantedPaths = guarded.filter((p) => decide(p) === true);
+  guarded.splice(0, guarded.length, ...guarded.filter((p) => !grantedPaths.includes(p)));
+  const denied = [
+    ...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))),
+    ...(security || all ? [] : guarded),
+    ...closed.filter((p) => !guarded.includes(p) || security || all),
+  ];
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
       paths: denied,
@@ -457,6 +554,11 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
+      const permissionAudit = this.permissionsCheck(
+        paths,
+        [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
+        opts,
+      );
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
       this.modeAccountsCheck(paths, { global: next as ConfigOverrides });
       const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
@@ -480,10 +582,125 @@ export class ConfigService {
           actor,
           'global config (every project without its own value)',
         );
+        if (permissionAudit) this.auditPermissions(before as JsonObject, next, permissionAudit, actor, null);
       }
       const doc = this.global(view);
       return warnings.length ? { ...doc, warnings } : doc;
     });
+  }
+
+  /**
+   * A patch of `permissions*` (task VM-900): the dangerous capabilities it newly allows to any role need the owner's
+   * confirmation (409 `dangerous_grant` with the warning, unless `confirmDanger`); returns them for the audit, or null
+   * when the patch does not touch permissions.
+   */
+  private permissionsCheck(
+    paths: string[],
+    [before, after]: [Layers, Layers],
+    opts: ConfigPatchOptions,
+  ): DangerousGrant[] | null {
+    if (!paths.some((p) => p === 'permissions' || p.startsWith('permissions'))) return null;
+    const nowMs = this.now();
+    const grants = dangerousGrants(permissionLayersOf(before, nowMs), permissionLayersOf(after, nowMs));
+    if (grants.length > 0 && !opts.confirmDanger) {
+      const list = grants.slice(0, 12).map((g) => `${g.role}: ${g.capability}`);
+      throw new HttpError(
+        409,
+        'conflict',
+        `this grants dangerous permissions (${list.join(', ')}${grants.length > 12 ? ', …' : ''}). ` +
+          `${DANGEROUS_GRANT_WARNING} Confirm with confirm_danger (CLI --yes).`,
+        { reason: 'dangerous_grant', warning: DANGEROUS_GRANT_WARNING, grants },
+      );
+    }
+    return grants;
+  }
+
+  /** `permissions.changed`: who changed which role's keys, with expiries and the dangerous grants (VM-900). */
+  private auditPermissions(
+    before: JsonObject,
+    next: JsonObject,
+    grants: DangerousGrant[],
+    actor: string,
+    project: { id: string; name: string } | null,
+  ): void {
+    const changes = permissionChanges(before, next);
+    if (changes.length === 0) return;
+    const where = project ? `project ${project.name}` : 'global';
+    const keys = changes.map((c) => `${String(c.role)}.${String(c.key)}=${String(c.to ?? 'default')}`);
+    this.opts.events?.publish({
+      type: 'permissions.changed',
+      ...(project ? { project_id: project.id } : {}),
+      actor,
+      summary:
+        `permissions changed (${where})${grants.length ? ' — DANGEROUS' : ''}: ` +
+        `${keys.slice(0, 8).join(', ')}${keys.length > 8 ? ', …' : ''}`,
+      data: {
+        layer: project ? 'project' : 'global',
+        changes,
+        dangerous: grants as unknown as JsonObject[],
+        danger: grants.length > 0,
+      },
+    });
+  }
+
+  /**
+   * Removes `permissions.<role>` keys whose `permissions_until` has passed, with their expiry (periodic sweep, VM-900);
+   * the resolver already ignores them from that moment. Audited as `permissions.expired`. Returns how many keys.
+   */
+  revertExpiredPermissions(): number {
+    const nowMs = this.now();
+    const revert = (data: JsonObject): JsonObject | null => {
+      const until = (data as PermissionLayerDocs).permissions_until ?? {};
+      const docs = (data as PermissionLayerDocs).permissions ?? {};
+      const perms: Record<string, unknown> = {};
+      const untils: Record<string, unknown> = {};
+      for (const role of PERMISSION_ROLES) {
+        const gone = expiredKeys(until[role], nowMs);
+        if (gone.length === 0) continue;
+        const rolePatch: Record<string, unknown> = {};
+        for (const key of gone) {
+          if (!roleDocHas(docs[role], key)) continue;
+          if (key === '*') rolePatch['*'] = null;
+          else {
+            const [group, action] = key.split('.', 2) as [string, string];
+            rolePatch[group] = { ...((rolePatch[group] as object | undefined) ?? {}), [action]: null };
+          }
+        }
+        if (Object.keys(rolePatch).length) perms[role] = rolePatch;
+        untils[role] = Object.fromEntries(gone.map((k) => [k, null]));
+      }
+      if (Object.keys(untils).length === 0) return null;
+      return {
+        ...(Object.keys(perms).length ? { permissions: perms } : {}),
+        permissions_until: untils,
+      } as JsonObject;
+    };
+    let count = 0;
+    const announce = (patch: JsonObject, project: { id: string; name: string } | null) => {
+      const keys = Object.entries((patch.permissions_until ?? {}) as Record<string, Record<string, unknown>>).flatMap(
+        ([role, ks]) => Object.keys(ks).map((k) => `${role}.${k}`),
+      );
+      count += keys.length;
+      this.opts.events?.publish({
+        type: 'permissions.expired',
+        ...(project ? { project_id: project.id } : {}),
+        actor: 'system',
+        summary: `permissions expired (${project ? `project ${project.name}` : 'global'}): ${keys.join(', ')}`,
+        data: { layer: project ? 'project' : 'global', keys },
+      });
+    };
+    const g = revert(this.globalData());
+    if (g) {
+      this.patchGlobal(g, 'system');
+      announce(g, null);
+    }
+    for (const p of this.repos.projects.list()) {
+      const patch = revert(p.config_overrides);
+      if (!patch) continue;
+      this.patchProject(p, patch, 'system');
+      announce(patch, { id: p.id, name: p.name });
+    }
+    return count;
   }
 
   /**
@@ -547,6 +764,14 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
+      const permissionAudit = this.permissionsCheck(
+        paths,
+        [
+          { global: global as ConfigOverrides, project: before as ConfigOverrides },
+          { global: global as ConfigOverrides, project: next as ConfigOverrides },
+        ],
+        opts,
+      );
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? [], current.id);
       this.modeAccountsCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides });
       const warnings = [
@@ -579,6 +804,12 @@ export class ConfigService {
           project.name,
           project.id,
         );
+        if (permissionAudit) {
+          this.auditPermissions(before as JsonObject, next, permissionAudit, actor, {
+            id: project.id,
+            name: project.name,
+          });
+        }
       }
       const doc = this.project(updated, view);
       return warnings.length ? { ...doc, warnings } : doc;

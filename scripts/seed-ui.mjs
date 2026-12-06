@@ -581,6 +581,14 @@ r.runs.update(auditRun.id, {
       reason: '36 findings in the UI audit',
       at: iso(290),
     },
+    // Its permissions as fixed at its start (VM-900): one dangerous grant with an expiry, one narrowing.
+    permissions: {
+      role: 'research',
+      at: iso(300),
+      global: { runs: { read: 'allow' } },
+      project: { nodes: { host_exec: 'allow' }, memory: { write: 'deny' } },
+      until: { global: null, project: { 'nodes.host_exec': iso(-60) } },
+    },
   },
 });
 

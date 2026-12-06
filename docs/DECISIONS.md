@@ -2940,6 +2940,40 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   with one `*`. Presets are documents written into a layer (a version-checked merge patch that replaces the role's
   document), not a separate field, so the stored config always shows what is in force. The catalog lives in a zod-free
   module exported from `@vibem/shared/light` because the CLI must not load zod at startup.
+- **2026-12-06 — Permissions enforcement: explicit layer values decide, the default keeps the proven-equal check
+  (task VM-898, part of VM-864).** Every run/controller route maps to one capability, and the services resolve the
+  finer ones (task actions and fields, inbox, sibling runs, other projects, Docker images, git proxy, config security
+  keys). A layer's explicit allow opens past the route scope and the service rule; an explicit deny or `ask` refuses
+  with 403 `permission_denied`. With no layer value the existing check runs. The alternative, deciding only by the
+  resolved value, would make a wrong catalog default silently change rights on upgrade. Here the route map test
+  asserts default ⇔ scope for every mapped route and role, so the default *is* the setting, and the VM-803 probe matrix
+  is identical before and after. To make that equality hold, the catalog defaults were corrected to today's rights
+  (`tasks.start` denied to test runs, `nodes.read` denied to the project controller, `accounts.read` and
+  `integrations.edit` the global controller's). Capabilities were added for routes the foundation had not covered
+  (memory edit/state, milestones, repos, environments, node inspect/manage/test machines, global config read/write,
+  automations, schedules, skills, tools, project management, system). An explicit deny beats `controllers.allow_all`,
+  the standing rights and the security switch, because the owner's most specific statement wins. Confirmations of
+  destructive calls, the other run-locked task fields and `permissions.*` stay outside any grant.
+- **2026-12-06 — Permissions 'ask' is the confirmation flow, not a deferred replay (task VM-899, part of
+  VM-864).** The task text suggested answering 202 and having the master carry the call out once the owner approves.
+  A replay by the master would act with a run token that may have expired by then, and the caller would never see the
+  result or the error. Instead `ask` reuses the destructive-call confirmation (task 147): 409 `confirmation_required`,
+  an owner-only `confirm` approval card, then the exact repeat with `X-Vibem-Confirm` runs once. Runs and controllers
+  already handle this flow (CLI `--confirm`, MCP `confirm`), and its fingerprint, one-use and 24 h expiry rules carry
+  over. Capabilities resolved inside services cannot be seen by the guard before the handler runs. So the guard lets
+  a header with a valid approval of exactly this call mark the request as approved (AsyncLocalStorage), and a
+  service's unapproved `ask` throws an error the guard turns into the card. `controllers.allow_approvals` does not
+  skip an `ask`: it opens destructive confirmations, and `ask` is the owner's explicit per-capability choice.
+- **2026-12-06 — Permission expiries are a sibling key; a run's permissions are a dispatch stamp (task VM-900, part
+  of VM-864).** Expiries live in `permissions_until.<role>` (key → ISO time) beside `permissions.<role>` in the same
+  layer, not inside the role document. The document stays a plain allow/deny/ask map that presets and the merge patch
+  replace as a whole. The resolver drops expired keys at once, so there is no window until the sweep runs, and the
+  sweep keeps the stored config honest and audited. The run snapshot goes into `Run.stamps` (the run's
+  facts-at-start, no migration). It holds the role and the two layer documents, not the resolved values, so the
+  display explains layer and key like the live view. "Fixed at its start" is applied literally: a deny the owner adds
+  mid-run does not reach a running run. Stopping the run is the immediate lever, which keeps a run's rights
+  predictable for the agent. The dangerous-grant check compares the effective values before and after the patch
+  rather than the keys. A wildcard (`*: allow`, `nodes.*`) counts, and narrowing never asks.
 - **2026-12-06 — CLI list flags, paging and the controllers' MCP default (task VM-854; follows the VM-801 decision).**
   Repeated single-value options used to keep the last value silently (`task ls --status ready --status backlog` listed
   backlog only). The list shorthands (`--status`, `--mode`, `--type`, `--urgency`, `--kind`, `--tag`) of task, run,
