@@ -262,6 +262,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getProjectMcp: { operationId: 'getProjectMcp', method: 'GET', path: '/projects/:id/mcp', body: false },
   getConfig: { operationId: 'getConfig', method: 'GET', path: '/config', body: false },
   patchConfig: { operationId: 'patchConfig', method: 'PATCH', path: '/config', body: true },
+  getPermissions: { operationId: 'getPermissions', method: 'GET', path: '/permissions', body: false },
   checkConfig: { operationId: 'checkConfig', method: 'GET', path: '/config/check', body: false },
   getDangerSwitches: { operationId: 'getDangerSwitches', method: 'GET', path: '/config/danger', body: false },
   setDangerSwitch: { operationId: 'setDangerSwitch', method: 'POST', path: '/config/danger', body: true },

@@ -6,6 +6,7 @@ import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
 import { EFFORTS, REGISTRY_KINDS } from './enums.js';
+import { PERMISSION_ROLES, PermissionRoleDoc } from '../permissions.js';
 
 export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums.js';
 
@@ -894,6 +895,17 @@ function build() {
       network: z.enum(['full', 'project']),
     }),
     /** Parallel lanes within a project (SPEC §17.35): 1 = one stream; owner-only (decision 57). */
+    /**
+     * What each run type and controller may do (task VM-864/VM-897): per role an override document of allow / deny / ask
+     * per capability (`{"tasks": {"note": "allow"}}`, `{"git": {"*": "deny"}}`, `{"*": "allow"}`) over the shipped
+     * defaults (`packages/shared/src/permissions.ts`). Strict owner-only key: no controller or run changes it.
+     */
+    permissions: obj(
+      Object.fromEntries(PERMISSION_ROLES.map((r) => [r, PermissionRoleDoc])) as Record<
+        (typeof PERMISSION_ROLES)[number],
+        typeof PermissionRoleDoc
+      >,
+    ),
     parallel: obj({
       max_lanes: z.number().int().min(1).max(8),
       /**
@@ -1366,6 +1378,18 @@ export const DEFAULT_CONFIG: Config = {
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
+  permissions: {
+    dev: {},
+    test: {},
+    parallel_test: {},
+    merge: {},
+    research: {},
+    design: {},
+    chat: {},
+    workshop_chat: {},
+    project_controller: {},
+    global_controller: {},
+  },
   parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {

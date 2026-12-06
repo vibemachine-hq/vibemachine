@@ -1267,6 +1267,20 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
   }),
 
+  ...group('safety', {
+    'permissions.*': {
+      label: 'Permissions of {1}',
+      description:
+        'What this run type or controller may do, over the shipped defaults: allow, deny or ask (your approval) per ' +
+        'capability, a whole group ({"git": {"*": "deny"}}) or everything ({"*": "allow"}). Only you can change it; ' +
+        'Settings → Permissions and vibem permissions show the effective rights.',
+      control: json,
+      effect: 'next_run',
+      risk: 'dangerous',
+      example: '{"tasks": {"note": "allow"}, "git": {"push_own": "deny"}}',
+    },
+  }),
+
   ...group('tools', {
     'tools.policy': {
       label: 'Tool update policy',

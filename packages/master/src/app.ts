@@ -167,6 +167,7 @@ import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
 import { registerSearchRoutes } from './api/search.js';
 import { registerConfigRoutes } from './api/config.js';
+import { registerPermissionRoutes } from './api/permissions.js';
 import { registerPreferencesRoutes } from './api/preferences.js';
 import { PreferencesService } from './preferences/service.js';
 import { ConfigService, secretSettingPaths } from './config/index.js';
@@ -2665,6 +2666,7 @@ export async function buildApp({
           },
         );
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
+        registerPermissionRoutes(api, { repos: db.repos });
         registerPreferencesRoutes(
           api,
           { repos: db.repos },
