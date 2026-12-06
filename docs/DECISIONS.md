@@ -3345,3 +3345,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   heartbeat is older than 90 s (the live-memory freshness of VM-973) is refused too: a starved node agent stops sending
   heartbeats, so its last numbers would look fine. A forced start (VM-177) does not skip these filters; only the
   requests sum stays forceable. Per-run CPU budgets (VM-1040) wait for the owner because they would supersede decision 69.
+- **2026-12-06 — Heartbeats survive overload; the master waits longer for an overloaded node (task VM-1043, part of
+  VM-1030).** On a host with load 98 on 8 cores the heartbeat's slow probes stalled, the master closed the channel
+  after 60 s and runs looked lost. The node now sends a degraded heartbeat (last full one + fresh cheap metrics +
+  `slow_collect_s`) when collecting takes over 5 s, and a node whose last heartbeat showed overload gets an
+  `overloaded` problem and up to 5 min (5 × the unreachable limit) before the channel is closed. Self-shedding
+  (lowering a run's CPU quota on sustained overload) is left to a follow-up task.
