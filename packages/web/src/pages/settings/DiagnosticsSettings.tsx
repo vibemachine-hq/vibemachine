@@ -13,6 +13,7 @@ import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
 import { CodeText } from '../../ui/CodeText.js';
+import { GitProxyCard } from './GitProxyCard.js';
 
 export const DOCTOR_KEY = ['doctor'] as const;
 
@@ -156,6 +157,7 @@ export function DiagnosticsSettings() {
           <code className="font-mono">vibem-master doctor</code> inside its container.
         </p>
       </Card>
+      <GitProxyCard />
       {report
         ? groupChecks(report.checks).map((g) => (
             <Card key={g.key}>
