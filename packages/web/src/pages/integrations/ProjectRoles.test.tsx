@@ -1,6 +1,42 @@
-// Project roles helpers (task VM-1039).
+// Project roles helpers (task VM-1039) and the role row while saving (VM-1089).
+import type { ProjectIntegrationRole } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { candidates, namesOf, SOURCE_LABEL, stagesOverride, tabPathOf } from './ProjectRoles.js';
+import type { ConfigEditing } from '../../ui/ConfigEditor.js';
+import { candidates, namesOf, RoleRow, SOURCE_LABEL, stagesOverride, tabPathOf } from './ProjectRoles.js';
+
+const notify: ProjectIntegrationRole = {
+  role: 'notify',
+  kind: 'notify',
+  multiple: true,
+  value: ['webpush'],
+  source: 'global',
+  effective: [],
+  warnings: [],
+};
+const repoHost: ProjectIntegrationRole = { ...notify, role: 'repo_host', kind: 'git', multiple: false, value: null };
+const editing = (saving: boolean): ConfigEditing => ({
+  pending: new Map(),
+  selected: null,
+  select: () => undefined,
+  edit: () => undefined,
+  undo: () => undefined,
+  discard: () => undefined,
+  submit: () => undefined,
+  saving,
+  error: null,
+  invalid: false,
+  fieldErrors: new Map(),
+});
+const row = (role: ProjectIntegrationRole, options: string[], saving: boolean) =>
+  renderToString(
+    <StaticRouter location="/">
+      <ul>
+        <RoleRow role={role} options={options} rows={[]} editing={editing(saving)} />
+      </ul>
+    </StaticRouter>,
+  );
 
 describe('project roles (VM-1039)', () => {
   it('picking the inherited value still stages a project override; re-picking the stored one does not', () => {
@@ -32,5 +68,15 @@ describe('project roles (VM-1039)', () => {
     expect(tabPathOf('notify')).toBe('notifications');
     expect(tabPathOf('tracker')).toBe('trackers');
     expect(SOURCE_LABEL.default).toBe('platform default');
+  });
+
+  it('the pickers are disabled while the page saves, so a click cannot undo the edit being sent (VM-1089)', () => {
+    const idle = row(notify, ['webpush', 'ntfy'], false);
+    expect(idle).not.toContain('disabled');
+    expect(idle).toContain('Use the default');
+    const saving = row(notify, ['webpush', 'ntfy'], true);
+    expect(saving.match(/<input[^>]*disabled/g)).toHaveLength(3);
+    expect(row(repoHost, ['gitea-lab'], true)).toMatch(/<select[^>]*disabled/);
+    expect(row(repoHost, ['gitea-lab'], false)).not.toMatch(/<select[^>]*disabled/);
   });
 });
