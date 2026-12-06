@@ -5,6 +5,9 @@ import type { FastifyInstance } from 'fastify';
 import { cliBundleSource, NodeDataDir } from '@vibem/node';
 import { buildApp } from './app.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
+import { applyDataMigrations, DATA_MIGRATIONS } from './db/data-migrations.js';
+import { BackupService } from './backups/service.js';
+import { VERSION, type ConfigOverrides } from '@vibem/shared';
 import { localNodeName, loopbackUrl, startLocalNode, type LocalNode } from './nodes/index.js';
 import type { MasterEnv } from './env.js';
 import { ensurePrivateDir } from './fs-private.js';
@@ -61,6 +64,23 @@ export async function startMaster(
         // Stamped before an already applied migration: drizzle's own migrator would have skipped these (VM-455).
         if (outOfOrder.length > 0) logger.warn({ outOfOrder }, 'out-of-order migrations applied');
       },
+    });
+    // Data migrations (task VM-858): an infrastructure migration gets a full backup first or does not run.
+    const database = db;
+    await applyDataMigrations(database, DATA_MIGRATIONS, {
+      ephemeral: env.dbPath === ':memory:',
+      backup: () =>
+        new BackupService({
+          dataDir: env.dataDir,
+          sqlite: database.sqlite,
+          globalConfig: () => database.repos.config.get()?.data as ConfigOverrides | undefined,
+          vaultKey: env.masterKey || env.masterKeyFile ? 'external' : 'data_dir',
+          version: VERSION,
+        }).backupNow('data-migration', (line) => logger.info(line)),
+      log: (line) => logger.info(line),
+    }).catch((err: unknown) => {
+      database.close();
+      throw err;
     });
   } catch (err) {
     for (const lock of locks) lock.release();

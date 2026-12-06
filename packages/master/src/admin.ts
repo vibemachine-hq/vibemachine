@@ -12,11 +12,22 @@ import { HttpError } from './errors.js';
 import { BackupService } from './backups/service.js';
 import { restoreBackup } from './backups/snapshot.js';
 import { MasterLock } from './lock.js';
+import Database from 'better-sqlite3';
+import {
+  DATA_MIGRATIONS,
+  dataMigrationRecords,
+  dryRunDataMigrations,
+  formatDryRun,
+  pendingDataMigrations,
+  retryDataMigration,
+  rollbackDataMigration,
+  type DataMigration,
+} from './db/data-migrations.js';
 
 /** Actor recorded in the activity log for local admin commands (`docker exec … vibem-master …`). */
 export const ADMIN_ACTOR = 'admin:local';
 
-export const ADMIN_COMMANDS = ['reset-password', 'token', 'doctor', 'backup', 'restore'] as const;
+export const ADMIN_COMMANDS = ['reset-password', 'token', 'doctor', 'backup', 'restore', 'migrate'] as const;
 
 export interface AdminIo {
   /** Whole stdin (the new password is its first line). */
@@ -30,6 +41,8 @@ export interface AdminDeps {
   /** Opens the master database without migrating (tests pass an in-memory one). */
   openDb?: (env: NodeJS.ProcessEnv) => MasterDatabase;
   hasher?: PasswordHasher;
+  /** The data migrations of this build (tests pass their own). */
+  dataMigrations?: readonly DataMigration[];
 }
 
 const USAGE = `usage (local admin, run inside the master container: docker exec -i <container> vibem-master …):
@@ -49,7 +62,18 @@ const USAGE = `usage (local admin, run inside the master container: docker exec 
   vibem-master restore <backup dir> [--force]
       Restores a backup into the data dir (VIBEM_DATA_DIR / VIBEM_DB_PATH). The master must be stopped. Refuses a
       data dir that already holds state unless --force, which moves that state to <data dir>/pre-restore-<time>/.
-      Start the master afterwards: pending migrations apply as usual.`;
+      Start the master afterwards: pending migrations apply as usual.
+  vibem-master migrate [status]
+      Data migrations (task VM-858): which ran (with the backup taken before infrastructure ones), which are pending
+      and which were rolled back.
+  vibem-master migrate --dry-run [--db FILE]
+      Runs the pending data migrations on a copy of the database (default the configured one; --db a copy of the
+      production database) and prints the records they would add, remove and change. Nothing is written.
+  vibem-master migrate rollback <id>
+      The master must be stopped. Restores the backup taken before migration <id> (the current state moves to
+      <data dir>/pre-restore-<time>/) and holds the migration so the next start does not apply it again.
+  vibem-master migrate retry <id>
+      Releases a rolled-back migration: the next start applies it again, with a new backup first.`;
 
 export function isAdminCommand(arg: string | undefined): boolean {
   return arg === '--help' || arg === 'help' || (ADMIN_COMMANDS as readonly string[]).includes(arg ?? '');
@@ -133,22 +157,7 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
       }
       const env = loadEnv(io.env);
       if (env.dbPath === ':memory:') throw new Error('VIBEM_DB_PATH is :memory:; there is nothing to restore into');
-      // The master must be stopped: take its locks for the whole restore. A lock left by a master that died in
-      // another container goes stale after 30 s, so this waits like a starting master (VIBEM_MASTER_LOCK_WAIT_MS).
-      const wait = Number(io.env.VIBEM_MASTER_LOCK_WAIT_MS);
-      const waitMs = io.env.VIBEM_MASTER_LOCK_WAIT_MS && Number.isFinite(wait) && wait >= 0 ? wait : undefined;
-      mkdirSync(env.dataDir, { recursive: true, mode: 0o700 });
-      mkdirSync(dirname(env.dbPath), { recursive: true, mode: 0o700 });
-      const locks: MasterLock[] = [];
-      try {
-        for (const file of [
-          join(env.dataDir, 'master.lock'),
-          join(realpathSync(dirname(env.dbPath)), `${basename(env.dbPath)}.lock`),
-        ]) {
-          const lock = new MasterLock({ file, ...(waitMs !== undefined ? { waitMs } : {}) });
-          await lock.acquire();
-          locks.push(lock);
-        }
+      return await whileStopped(env, io.env, async () => {
         const result = await restoreBackup({
           from: positionals[0] as string,
           dataDir: env.dataDir,
@@ -162,9 +171,71 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
           `restored ${result.manifest.name} (${result.restored.join(', ')}) into ${env.dataDir}; start the master now`,
         );
         return 0;
-      } finally {
-        for (const lock of locks) lock.release();
+      });
+    }
+    if (command === 'migrate') {
+      const migrations = deps.dataMigrations ?? DATA_MIGRATIONS;
+      const { values, positionals } = parseArgs({
+        args: rest,
+        options: { 'dry-run': { type: 'boolean' }, db: { type: 'string' } },
+        allowPositionals: true,
+        strict: true,
+      });
+      const [sub = 'status', id, ...extra] = positionals;
+      if (extra.length > 0 || (values.db && !values['dry-run'])) {
+        io.err(USAGE);
+        return 64;
       }
+      if (values['dry-run']) {
+        if (positionals.length > 0) {
+          io.err(USAGE);
+          return 64;
+        }
+        const env = loadEnv(io.env);
+        const file = values.db ?? env.dbPath;
+        if (file === ':memory:' || !existsSync(file)) throw new Error(`no database at ${file}`);
+        const source = new Database(file, { readonly: true, fileMustExist: true });
+        try {
+          for (const line of formatDryRun(await dryRunDataMigrations(source, migrations))) io.out(line);
+        } finally {
+          source.close();
+        }
+        return 0;
+      }
+      if (sub === 'status' && id === undefined) {
+        db = (deps.openDb ?? openAdminDb)(io.env);
+        for (const r of dataMigrationRecords(db.sqlite)) {
+          io.out(
+            `${r.id}  ${r.status}${r.infrastructure ? '  infrastructure' : ''}  ${r.applied_at}` +
+              `${r.backup ? `  backup ${r.backup}` : ''}${r.rolled_back_at ? `  rolled back ${r.rolled_back_at}` : ''}`,
+          );
+        }
+        for (const m of pendingDataMigrations(db.sqlite, migrations)) {
+          io.out(`${m.id}  pending${m.infrastructure ? '  infrastructure' : ''}  ${m.title}`);
+        }
+        return 0;
+      }
+      if (sub === 'retry' && id) {
+        db = (deps.openDb ?? openAdminDb)(io.env);
+        if (!retryDataMigration(db.sqlite, id)) throw new Error(`data migration ${id} is not rolled back`);
+        io.out(`${id} released: the next start applies it again (with a backup first)`);
+        return 0;
+      }
+      if (sub === 'rollback' && id) {
+        const env = loadEnv(io.env);
+        if (env.dbPath === ':memory:') throw new Error('VIBEM_DB_PATH is :memory:; there is nothing to roll back');
+        return await whileStopped(env, io.env, async () => {
+          const from = await rollbackDataMigration(id, {
+            dataDir: env.dataDir,
+            dbPath: env.dbPath,
+            log: (line) => io.err(line),
+          });
+          io.out(`rolled back ${id}: restored ${from}; it stays held until vibem-master migrate retry ${id}`);
+          return 0;
+        });
+      }
+      io.err(USAGE);
+      return 64;
     }
     if (command === 'reset-password') {
       const { values } = parseArgs({ args: rest, options: { 'keep-sessions': { type: 'boolean' } }, strict: true });
@@ -262,4 +333,33 @@ export function openAdminDb(processEnv: NodeJS.ProcessEnv): MasterDatabase {
 
 function firstLine(text: string): string {
   return text.split(/\r?\n/, 1)[0] ?? '';
+}
+
+/**
+ * Runs `fn` with the master's locks held (restore, rollback): the master must be stopped. A lock left by a master that
+ * died in another container goes stale after 30 s, so this waits like a starting master (VIBEM_MASTER_LOCK_WAIT_MS).
+ */
+async function whileStopped<T>(
+  env: ReturnType<typeof loadEnv>,
+  processEnv: NodeJS.ProcessEnv,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const wait = Number(processEnv.VIBEM_MASTER_LOCK_WAIT_MS);
+  const waitMs = processEnv.VIBEM_MASTER_LOCK_WAIT_MS && Number.isFinite(wait) && wait >= 0 ? wait : undefined;
+  mkdirSync(env.dataDir, { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(env.dbPath), { recursive: true, mode: 0o700 });
+  const locks: MasterLock[] = [];
+  try {
+    for (const file of [
+      join(env.dataDir, 'master.lock'),
+      join(realpathSync(dirname(env.dbPath)), `${basename(env.dbPath)}.lock`),
+    ]) {
+      const lock = new MasterLock({ file, ...(waitMs !== undefined ? { waitMs } : {}) });
+      await lock.acquire();
+      locks.push(lock);
+    }
+    return await fn();
+  } finally {
+    for (const lock of locks) lock.release();
+  }
 }

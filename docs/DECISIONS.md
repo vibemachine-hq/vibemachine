@@ -3133,3 +3133,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `builtin`/`webpush` rows of §17.44.1 are created by the migration (VM-819), not by this task. The new config section
   `integrations` is owner-only as a whole (roles route credentials and approvals). A failing integration's health item
   has urgency `normal`.
+- 2026-12-06 (task VM-858, migration safety): infrastructure changes are **data migrations in code**
+  (`packages/master/src/db/data-migrations.ts`, table `data_migrations`) run at master start after the SQL migrations,
+  each in one transaction with its record. One marked `infrastructure` needs a full backup first (written by the master
+  into `backups.path`, path recorded); no backup = refused and the master does not start (in-memory test masters are
+  exempt). The dry run copies a database (`--db` = a copy of production), applies schema and pending data migrations to
+  the copy and diffs the migrations' declared tables by primary key, masking `*_enc`/`*hash` columns. Rollback =
+  restore of that backup with the master stopped (`vibem-master migrate rollback <id>`) plus a `rolled_back` record so
+  the same binary does not re-apply it; `migrate retry <id>` releases it. "Dev before prod" stays a runbook step: the
+  deploy scripts are installation-specific (private companion repo).
+

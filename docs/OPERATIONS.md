@@ -63,6 +63,48 @@ the new data volume (for example `docker cp vibem-backup-<time> vibem-master-1:/
 commands above. Projects, tasks, memory, secrets, tokens, nodes and the built-in git repos come back; nodes reconnect
 with their own tokens (the CA is part of the backup). Sign in to the provider accounts again on the master's node.
 
+## Infrastructure migrations
+
+Some upgrades rewrite records the platform itself depends on — git providers, the registry, notification channels and
+accounts becoming integrations (SPEC §17.44.8). These run as **data migrations** marked `infrastructure` when the new
+master starts, after the schema migrations, once each. A broken one could break the platform that has to ship the
+fix, so they follow this procedure (task VM-858):
+
+1. **Dry run on a copy of production.** Copy the production database and run the new version's pending data
+   migrations on the copy; the command prints every record they would add (`+`), remove (`-`) and change (`~`), with
+   encrypted secret values and hashes masked. Nothing is written to either file.
+
+   ```sh
+   docker exec vibem-master-1 vibem backup --wait                     # a consistent copy of production
+   docker run --rm -v vibem_vibem-data:/data --memory 512m vibemachine:<new version> \
+     vibem-master migrate --dry-run --db /data/backups/vibem-backup-<time>/vibemachine.db
+   ```
+
+   Read the diff: every source record must appear once, nothing unexpected may be removed.
+2. **Dev before prod.** Deploy the version to the dev instance first (its own data, e.g. a restored copy of a
+   production backup) and check it: `vibem-master migrate status`, `vibem doctor`, then the affected pages and a run
+   that merges, pushes an image and notifies.
+3. **Backup first, automatically.** On start, before the first infrastructure migration, the master writes a full
+   backup (like `vibem-master backup`, into `backups.path`) and records its path with the migration. When it cannot
+   write one (disk full, path missing) the migration does not run and the master does not start: free space or fix
+   `backups.path`, then start again. `vibem-master migrate status` lists what ran, with each backup.
+4. **Rollback.** If production misbehaves after the migration, stop the master and roll back to the backup taken
+   before it; the current state moves to `/data/pre-restore-<time>/` (work done since the migration is in there, not
+   lost):
+
+   ```sh
+   docker compose -p vibem --profile master stop master
+   docker compose -p vibem --profile master run --rm --no-deps master vibem-master migrate rollback <id>
+   docker compose -p vibem --profile master start master        # or start the previous version
+   ```
+
+   The rolled-back migration is **held**: the same version starts without applying it again, so you can keep running
+   it while the fix is made. Once a fixed version is deployed, release it with `vibem-master migrate retry <id>` (or
+   the new version ships it under a new id); the next start takes a new backup and applies it.
+
+Old tables and settings are not dropped in the release that migrates them, so the previous version also works on the
+restored backup.
+
 ## Troubleshooting
 
 Start with the self-test: `docker exec vibem-master-1 vibem doctor` (Settings › Diagnostics in the UI). Each failing

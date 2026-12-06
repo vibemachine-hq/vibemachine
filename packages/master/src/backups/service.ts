@@ -54,6 +54,19 @@ export class BackupService {
     return this.now() - Date.parse(newest.created_at) >= config.interval_hours * 3600_000 - 60_000;
   }
 
+  /** Writes a backup now outside the job queue (admin, before infrastructure migrations); returns its path. */
+  async backupNow(trigger: string, log: (line: string) => void = () => undefined): Promise<string> {
+    const result = await this.runner()({
+      job: undefined as never,
+      params: { trigger },
+      attempt: 1,
+      signal: new AbortController().signal,
+      progress: () => undefined,
+      log,
+    });
+    return String((result as { path: string }).path);
+  }
+
   /** The `backup` job: params `{trigger}`; the result is the manifest summary. */
   runner(override: { dir?: string } = {}): JobRunner {
     return async ({ params, progress, log, signal }) => {

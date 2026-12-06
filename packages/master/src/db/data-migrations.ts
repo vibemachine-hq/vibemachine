@@ -1,0 +1,321 @@
+/**
+ * Data migrations in code and the safety procedure for live infrastructure changes (task VM-858, SPEC §17.44.8).
+ *
+ * Schema changes stay drizzle SQL migrations (`drizzle/`, a database copy is written before they run). A data migration
+ * rewrites records — git providers, registry, notification channels, accounts into integrations (VM-819) — and runs at
+ * master start after the SQL migrations, once (recorded in `data_migrations`). One marked `infrastructure` touches what
+ * the platform itself needs to ship a fix, so:
+ * 1. **Backup first**: a full backup (`vibem-master backup`, the configured `backups.path`) is written before it runs;
+ *    without one (no backup function, or the backup fails) it is refused and the master does not start on a half-done
+ *    change. The backup's path is recorded with the migration.
+ * 2. **Dry run**: {@link dryRunDataMigrations} runs pending migrations on a copy of a database (e.g. a copy of the
+ *    production database) and returns a per-table diff of the affected records; `vibem-master migrate --dry-run`.
+ * 3. **Rollback**: {@link rollbackDataMigration} restores the backup taken before a migration (master stopped) and
+ *    marks it `rolled_back`, so the same binary does not apply it again on the next start (`migrate --retry <id>`
+ *    releases it). Runbook: docs/OPERATIONS.md "Infrastructure migrations".
+ * Each migration runs in one transaction with its record: it is applied completely or not at all.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type Database from 'better-sqlite3';
+import { restoreBackup } from '../backups/snapshot.js';
+import { createMasterDatabase, type MasterDatabase } from './index.js';
+
+export interface DataMigration {
+  /** Stable id, e.g. `VM-819-integrations`. */
+  id: string;
+  title: string;
+  /** Touches live infrastructure: backup first, dry run before deploying, rollback by restore. */
+  infrastructure: boolean;
+  /** Tables whose records the dry-run diff compares. */
+  tables: readonly string[];
+  /** Applies the change; synchronous, inside the migration's transaction; idempotent (a rerun is a no-op). */
+  up(db: MasterDatabase): void;
+}
+
+export interface DataMigrationRecord {
+  id: string;
+  title: string;
+  infrastructure: boolean;
+  status: 'applied' | 'rolled_back';
+  backup: string | null;
+  applied_at: string;
+  rolled_back_at: string | null;
+}
+
+export class DataMigrationError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'backup_required' | 'backup_failed' | 'unknown_migration' | 'no_backup_recorded',
+  ) {
+    super(message);
+    this.name = 'DataMigrationError';
+  }
+}
+
+/** The data migrations of this build, in order. VM-819 adds the integrations migration here. */
+export const DATA_MIGRATIONS: readonly DataMigration[] = [];
+
+export function dataMigrationRecords(sqlite: Database.Database): DataMigrationRecord[] {
+  return (
+    sqlite.prepare('SELECT * FROM data_migrations ORDER BY applied_at, id').all() as Record<string, unknown>[]
+  ).map((r) => ({
+    id: String(r.id),
+    title: String(r.title),
+    infrastructure: Boolean(r.infrastructure),
+    status: r.status === 'rolled_back' ? 'rolled_back' : 'applied',
+    backup: r.backup == null ? null : String(r.backup),
+    applied_at: String(r.applied_at),
+    rolled_back_at: r.rolled_back_at == null ? null : String(r.rolled_back_at),
+  }));
+}
+
+/** Migrations not recorded yet (applied and rolled-back ones are both skipped). */
+export function pendingDataMigrations(
+  sqlite: Database.Database,
+  migrations: readonly DataMigration[] = DATA_MIGRATIONS,
+): DataMigration[] {
+  const done = new Set(dataMigrationRecords(sqlite).map((r) => r.id));
+  return migrations.filter((m) => !done.has(m.id));
+}
+
+export interface ApplyOptions {
+  /** Writes a full backup and returns its path; required before an infrastructure migration. */
+  backup?: (migration: DataMigration) => Promise<string>;
+  /** An in-memory database (tests): nothing outlives the process, so no backup is needed. */
+  ephemeral?: boolean;
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+/**
+ * Applies pending migrations in order. An infrastructure migration first gets a backup (refused without one); one
+ * backup covers consecutive infrastructure migrations of the same start. Returns the applied records.
+ */
+export async function applyDataMigrations(
+  db: MasterDatabase,
+  migrations: readonly DataMigration[] = DATA_MIGRATIONS,
+  opts: ApplyOptions = {},
+): Promise<DataMigrationRecord[]> {
+  const now = opts.now ?? Date.now;
+  const log = opts.log ?? (() => undefined);
+  const applied: DataMigrationRecord[] = [];
+  let backup: string | null = null;
+  for (const m of pendingDataMigrations(db.sqlite, migrations)) {
+    if (m.infrastructure && backup === null && !opts.ephemeral) {
+      if (!opts.backup) {
+        throw new DataMigrationError(
+          `data migration ${m.id} changes live infrastructure and needs a backup first; none can be written here`,
+          'backup_required',
+        );
+      }
+      try {
+        backup = await opts.backup(m);
+      } catch (err) {
+        throw new DataMigrationError(
+          `data migration ${m.id} not applied: the backup before it failed (${err instanceof Error ? err.message : String(err)})`,
+          'backup_failed',
+        );
+      }
+      log(`backup before data migration ${m.id}: ${backup}`);
+    }
+    const record: DataMigrationRecord = {
+      id: m.id,
+      title: m.title,
+      infrastructure: m.infrastructure,
+      status: 'applied',
+      backup: m.infrastructure ? backup : null,
+      applied_at: new Date(now()).toISOString(),
+      rolled_back_at: null,
+    };
+    db.transaction(() => {
+      m.up(db);
+      db.sqlite
+        .prepare(
+          'INSERT INTO data_migrations (id, title, infrastructure, status, backup, applied_at) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(record.id, record.title, record.infrastructure ? 1 : 0, record.status, record.backup, record.applied_at);
+    });
+    log(`data migration ${m.id} applied`);
+    applied.push(record);
+  }
+  return applied;
+}
+
+// ── dry run ──────────────────────────────────────────────────────────────────
+
+type Row = Record<string, unknown>;
+
+export interface TableDiff {
+  added: Row[];
+  removed: Row[];
+  changed: { key: string; before: Row; after: Row }[];
+}
+
+export interface DryRunResult {
+  /** Pending migrations that ran on the copy. */
+  migrations: string[];
+  /** Per affected table; tables without differences are left out. */
+  diff: Record<string, TableDiff>;
+}
+
+/** Columns whose values a diff never prints (encrypted secret values, password and token hashes). */
+const MASKED_COLUMN = /^(value_enc|password_hash|hash|.*_hash|.*_enc)$/i;
+const MASK = '[masked]';
+
+function tableNames(sqlite: Database.Database): Set<string> {
+  return new Set(
+    (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
+      (r) => r.name,
+    ),
+  );
+}
+
+/** Rows of a table by primary key (rowid without one), masked. */
+function snapshot(sqlite: Database.Database, table: string): Map<string, Row> {
+  const out = new Map<string, Row>();
+  if (!tableNames(sqlite).has(table)) return out;
+  const pk = (
+    sqlite.prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`).all() as { name: string; pk: number }[]
+  )
+    .filter((c) => c.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((c) => c.name);
+  const rows = sqlite.prepare(`SELECT rowid AS __rowid, * FROM "${table.replace(/"/g, '""')}"`).all() as Row[];
+  for (const row of rows) {
+    const { __rowid, ...rest } = row;
+    const masked = Object.fromEntries(
+      Object.entries(rest).map(([k, v]) => [k, MASKED_COLUMN.test(k) && v != null ? MASK : v]),
+    );
+    const key = pk.length ? pk.map((c) => String(rest[c])).join('|') : String(__rowid);
+    out.set(key, masked);
+  }
+  return out;
+}
+
+function diffTable(before: Map<string, Row>, after: Map<string, Row>): TableDiff {
+  const diff: TableDiff = { added: [], removed: [], changed: [] };
+  for (const [key, row] of after) {
+    const old = before.get(key);
+    if (!old) diff.added.push(row);
+    else if (JSON.stringify(old) !== JSON.stringify(row)) diff.changed.push({ key, before: old, after: row });
+  }
+  for (const [key, row] of before) if (!after.has(key)) diff.removed.push(row);
+  return diff;
+}
+
+/**
+ * Runs the pending migrations on a copy of `source` (an open database or a file) — schema migrations first, as a
+ * start would — and returns the affected records' diff. The copy is removed afterwards; `source` is never written.
+ */
+export async function dryRunDataMigrations(
+  source: Database.Database,
+  migrations: readonly DataMigration[] = DATA_MIGRATIONS,
+): Promise<DryRunResult> {
+  const dir = mkdtempSync(join(tmpdir(), 'vibem-dry-run-'));
+  const file = join(dir, 'copy.db');
+  try {
+    await source.backup(file);
+    const copy = createMasterDatabase({ path: file });
+    try {
+      const pending = pendingDataMigrations(copy.sqlite, migrations);
+      const tables = [...new Set(pending.flatMap((m) => m.tables))];
+      const before = new Map(tables.map((t) => [t, snapshot(copy.sqlite, t)]));
+      for (const m of pending) copy.transaction(() => m.up(copy));
+      const diff: Record<string, TableDiff> = {};
+      for (const t of tables) {
+        const d = diffTable(before.get(t)!, snapshot(copy.sqlite, t));
+        if (d.added.length || d.removed.length || d.changed.length) diff[t] = d;
+      }
+      return { migrations: pending.map((m) => m.id), diff };
+    } finally {
+      copy.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The dry run as text lines: per table the added (+), removed (-) and changed (~) records. */
+export function formatDryRun(result: DryRunResult): string[] {
+  if (result.migrations.length === 0) return ['no pending data migrations'];
+  const lines = [`pending data migrations: ${result.migrations.join(', ')}`];
+  const tables = Object.keys(result.diff);
+  if (tables.length === 0) lines.push('no records change');
+  for (const t of tables) {
+    const d = result.diff[t]!;
+    lines.push(`${t}: ${d.added.length} added, ${d.removed.length} removed, ${d.changed.length} changed`);
+    for (const r of d.added) lines.push(`  + ${JSON.stringify(r)}`);
+    for (const r of d.removed) lines.push(`  - ${JSON.stringify(r)}`);
+    for (const c of d.changed) {
+      const fields = Object.keys(c.after).filter((k) => JSON.stringify(c.before[k]) !== JSON.stringify(c.after[k]));
+      lines.push(
+        `  ~ ${c.key}: ${fields.map((f) => `${f} ${JSON.stringify(c.before[f])} → ${JSON.stringify(c.after[f])}`).join(', ')}`,
+      );
+    }
+  }
+  return lines;
+}
+
+// ── rollback ─────────────────────────────────────────────────────────────────
+
+export interface RollbackOptions {
+  dataDir: string;
+  dbPath: string;
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+/**
+ * Rolls a migration back (master stopped): restores the backup recorded with it — the whole data dir as it was
+ * before — and records the migration as `rolled_back` in the restored database, so a start of the same binary does
+ * not apply it again. The replaced state moves to `<data>/pre-restore-<time>/`. Returns the restored backup's path.
+ */
+export async function rollbackDataMigration(id: string, opts: RollbackOptions): Promise<string> {
+  const now = opts.now ?? Date.now;
+  let record: DataMigrationRecord | undefined;
+  {
+    const db = createMasterDatabase({ path: opts.dbPath, migrate: false });
+    try {
+      record = dataMigrationRecords(db.sqlite).find((r) => r.id === id);
+    } finally {
+      db.close();
+    }
+  }
+  if (!record) throw new DataMigrationError(`data migration ${id} has not run on this database`, 'unknown_migration');
+  if (!record.backup) {
+    throw new DataMigrationError(
+      `data migration ${id} has no backup recorded; restore one by hand`,
+      'no_backup_recorded',
+    );
+  }
+  await restoreBackup({
+    from: record.backup,
+    dataDir: opts.dataDir,
+    dbPath: opts.dbPath,
+    force: true,
+    now,
+    ...(opts.log ? { log: opts.log } : {}),
+  });
+  // The restored database applies pending schema migrations here (the next start would anyway) and holds this one.
+  const db = createMasterDatabase({ path: opts.dbPath });
+  try {
+    const at = new Date(now()).toISOString();
+    db.sqlite
+      .prepare(
+        `INSERT INTO data_migrations (id, title, infrastructure, status, backup, applied_at, rolled_back_at)
+         VALUES (?, ?, ?, 'rolled_back', ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET status = 'rolled_back', rolled_back_at = excluded.rolled_back_at`,
+      )
+      .run(record.id, record.title, record.infrastructure ? 1 : 0, record.backup, record.applied_at, at);
+  } finally {
+    db.close();
+  }
+  return record.backup;
+}
+
+/** Releases a rolled-back migration: the next start applies it again (with a new backup first). */
+export function retryDataMigration(sqlite: Database.Database, id: string): boolean {
+  return sqlite.prepare("DELETE FROM data_migrations WHERE id = ? AND status = 'rolled_back'").run(id).changes > 0;
+}

@@ -5159,6 +5159,9 @@ like `notifications.*`: a controller that could re-point a role could route code
   channel sections → `/integrations/notifications`).
 
 #### 17.44.8 Migration and compatibility
+The safety procedure is implemented in VM-858: data migrations in code (`data_migrations`, `vibem-master migrate
+status | --dry-run [--db FILE] | rollback <id> | retry <id>`), runbook in `docs/OPERATIONS.md` "Infrastructure
+migrations".
 Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the

@@ -1459,6 +1459,20 @@ export const integrations = sqliteTable(
 );
 
 /**
+ * Data migrations in code (task VM-858): one row per migration that ran (`applied`, with the backup taken before an
+ * infrastructure migration) or was rolled back (`rolled_back`: held, not re-applied until the owner retries it).
+ */
+export const dataMigrations = sqliteTable('data_migrations', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  infrastructure: bool('infrastructure').notNull().default(false),
+  status: text('status').$type<'applied' | 'rolled_back'>().notNull(),
+  backup: text('backup'),
+  applied_at: text('applied_at').notNull(),
+  rolled_back_at: text('rolled_back_at'),
+});
+
+/**
  * The run's system log (task VM-54): lifecycle steps of the master and the node, kept with the run (deleted with it).
  * `output` is redacted before it is stored.
  */
