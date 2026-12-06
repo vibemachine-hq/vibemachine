@@ -273,6 +273,8 @@ export function CardAnswers({
   onAnswer,
   onWords,
   footStart,
+  reasonRequest = null,
+  onReasonClosed,
 }: {
   item: InboxItem;
   focused: boolean;
@@ -282,12 +284,22 @@ export function CardAnswers({
   /** "Answer in words…": the expanded card. */
   onWords: () => void;
   footStart?: React.ReactNode;
+  /** A swipe left on the phone (VM-935): open the ReasonDialog of this negative option. */
+  reasonRequest?: string | null;
+  /** The swipe's ReasonDialog closed (sent or cancelled). */
+  onReasonClosed?: () => void;
 }) {
   const controls: CardControls = cardControls(item);
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
   // A negative option (Reject…, Failed…, Declined…, Change…) asks for its reason in the ReasonDialog (VM-931).
-  const [reason, setReason] = useState<AnswerControl | null>(null);
+  const [picked, setReason] = useState<AnswerControl | null>(null);
+  const requested = reasonRequest ? (controls.controls.find((c) => c.key === reasonRequest) ?? null) : null;
+  const reason = picked ?? requested;
+  const closeReason = () => {
+    setReason(null);
+    if (requested) onReasonClosed?.();
+  };
   const noteRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (noteOpen) noteRef.current?.focus();
@@ -380,9 +392,9 @@ export function CardAnswers({
           item={item}
           option={reason.key}
           initialText={note}
-          onCancel={() => setReason(null)}
+          onCancel={closeReason}
           onSend={({ text, attachments }) => {
-            setReason(null);
+            closeReason();
             onAnswer(reason.key, text, answerLabel(controls, reason.key), attachments);
           }}
         />

@@ -196,7 +196,8 @@ export function BulkBar({
       role="region"
       aria-label="Bulk actions"
       data-testid="bulk-bar"
-      className="sticky top-0 z-30 flex min-w-0 flex-col gap-2 rounded-lg border bg-s1 px-3 py-2 shadow-md"
+      // Phones (VM-935): the action bar sits in place of the bottom tab bar.
+      className="sticky top-0 z-30 flex min-w-0 flex-col gap-2 rounded-lg border bg-s1 px-3 py-2 shadow-md max-md:fixed max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:rounded-none max-md:border-x-0 max-md:border-b-0 max-md:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
       style={{ borderColor: toneVar('ac') }}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -216,7 +217,7 @@ export function BulkBar({
             <div
               role="menu"
               aria-label="Select"
-              className="absolute top-full right-0 z-40 mt-1 flex w-64 max-w-[calc(100vw-2rem)] flex-col rounded-md border border-bd bg-s1 py-1 shadow-lg"
+              className="absolute top-full right-0 z-40 mt-1 flex w-64 max-md:top-auto max-md:bottom-full max-md:mt-0 max-md:mb-1 max-w-[calc(100vw-2rem)] flex-col rounded-md border border-bd bg-s1 py-1 shadow-lg"
             >
               {choices.map((c) => (
                 <button
