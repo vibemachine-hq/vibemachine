@@ -3196,6 +3196,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   both. The deploy key still reaches the node (never a container) for post-run pushes, merges and salvage; moving those
   to the master is the proposal's phase 4, pushes from runs are VM-962.
 
+- **2026-12-06 — Agent pushes to SSH remotes go through the same checks, then a receive-pack channel (task VM-962).**
+  VM-806's push rules lived in the proxy's https path only, so an agent push to an SSH repo answered 403. `servePush`
+  now takes a sender: after `checkPush` the buffered, inflated push goes either to the https upstream or down one SSH
+  `git-receive-pack '<path>'` channel of the bridge (the advertisement skipped, the body written, stdin closed), and
+  the remote's report-status is streamed back unchanged. Rules, limits, the VM-857 slot and the audit are shared, so
+  there is one code path to keep right. A push takes two channels (advertisement + pack), as git takes two requests.
+  The audit's `ok` for SSH is receive-pack's exit 0 (the HTTP status is always 200 once streaming started); the bridge
+  no longer kills the channel when the response finished but the process has not exited yet (it gets 30 s), so a
+  successful push is not recorded as an error.
+
 - **2026-12-06 — One question per inbox card, question groups (owner request, task VM-927).** Runs packed several
   questions into one item (VM-823: Q1–Q5 behind options that fitted only Q3; VM-803: five choices behind one a/b/c),
   so the owner could not answer them one by one and the default answered all at once. `POST /inbox` now refuses a
