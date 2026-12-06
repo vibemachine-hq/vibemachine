@@ -1,0 +1,2 @@
+{"method":"POST","url":"/v1/chat/completions","model":"fake-coder","stream":true,"tools":["edit","glob","grep","question","read","shell","skill","subagent","webfetch","websearch","write","execute"],"n_messages":6}
+{"method":"POST","url":"/v1/chat/completions","model":"fake-coder","stream":true,"tools":["edit","glob","grep","question","read","shell","skill","subagent","webfetch","websearch","write","execute"],"n_messages":8}
