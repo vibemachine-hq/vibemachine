@@ -47,7 +47,7 @@ describe('shell (task 60)', () => {
       'Projects',
       'Global controller',
       'Nodes',
-      'Accounts',
+      'Integrations',
       'Jobs',
       'Settings',
     ]) {

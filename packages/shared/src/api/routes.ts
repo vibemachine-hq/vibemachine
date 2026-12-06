@@ -7,6 +7,7 @@ import {
   IntegrationCreate,
   IntegrationParams,
   IntegrationPatch,
+  IntegrationProviderInfo,
   IntegrationTestResult,
   LiveSmokeReport,
   LiveSmokeRequest,
@@ -1209,6 +1210,17 @@ export const routes = defineRoutes({
     scopes: [O],
     body: IntegrationCreate,
     response: IntegrationTestResult,
+  },
+
+  getIntegrationProviders: {
+    method: 'GET',
+    path: '/integration-providers',
+    summary:
+      'Providers an integration can be added for (task VM-1037): the spec table plus registered adapters, with kinds, ' +
+      'whether this master has an adapter, its auth methods and presets',
+    tags: ['integrations'],
+    scopes: [O, C],
+    response: z.object({ items: z.array(IntegrationProviderInfo) }),
   },
 
   runIntegrationSmoke: {

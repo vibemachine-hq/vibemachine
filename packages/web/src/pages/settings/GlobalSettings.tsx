@@ -1,10 +1,13 @@
 /**
  * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
- * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Permissions (roles × capabilities, VM-901), Git (provider, remote test, SSH
- * host keys), Tools (one tools section: catalog, projects, Advanced (Nix); VM-875 — the former Packages section redirects there), MCP, Skills (task 148), Prompt builder, Templates (VM-776), Notifications, Preview
+ * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Permissions (roles × capabilities, VM-901), Tools (one tools section: catalog, projects, Advanced (Nix); VM-875 — the former Packages section redirects there), MCP, Skills (task 148), Prompt builder, Templates (VM-776), Notifications, Preview
  * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (backups, Back up now, restore; task VM-579), About — plus
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
  * one sticky Save bar (one versioned patch).
+ *
+ * Git (providers, remote test, SSH host keys), Registry and MCP moved to Integrations (task VM-1038, SPEC §17.44.7):
+ * their old URLs (`/settings/git`, `?section=registry`, …) redirect to the tab; Notifications keeps routing, quiet hours
+ * and digest, its channels moved to Integrations › Notifications.
  */
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useQuery } from '@tanstack/react-query';
@@ -30,17 +33,12 @@ import { BackupsSettings } from './BackupsSettings.js';
 import { DiagnosticsSettings } from './DiagnosticsSettings.js';
 import { configValue, GeneralSettings } from './GeneralSettings.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
-import { GitSettings } from './GitSettings.js';
-import { RegistrySettings } from './RegistrySettings.js';
-import { NodeImagesCard } from './NodeImagesCard.js';
-import { RegistryUsageCard } from './RegistryUsageCard.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { ToolsSection } from '../tools/ToolsSection.js';
 import { LEGACY_PACKAGES_VIEW, TOOLS_VIEW_LABEL, toolsView } from '../tools/model.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
-import { McpSettings } from '../mcp/McpSettings.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
@@ -54,10 +52,7 @@ type SectionKey =
   | 'general'
   | 'security'
   | 'permissions'
-  | 'git'
-  | 'registry'
   | 'tools'
-  | 'mcp'
   | 'automations'
   | 'skills'
   | 'prompts'
@@ -75,10 +70,7 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   { key: 'security', label: 'Security' },
   { key: 'permissions', label: 'Permissions' },
-  { key: 'git', label: 'Git' },
-  { key: 'registry', label: 'Registry' },
   { key: 'tools', label: 'Tools' },
-  { key: 'mcp', label: 'MCP' },
   { key: 'automations', label: 'Automations' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompt builder' },
@@ -105,6 +97,13 @@ const ALIASES: Record<string, SectionKey> = {
   other: 'general',
 };
 
+/** Sections that moved to an Integrations tab (task VM-1038): their URLs redirect there, keeping the query. */
+export const MOVED_TO_INTEGRATIONS: Readonly<Record<string, string>> = {
+  git: '/integrations/git',
+  registry: '/integrations/registry',
+  mcp: '/integrations/mcp',
+};
+
 /** Sections that are not built yet: a 'Coming soon' placeholder (no roadmap jargon in the UI, task 430). */
 const LATER: Partial<Record<SectionKey, { what: string }>> = {};
 
@@ -115,16 +114,23 @@ export function useGlobalConfigExplain() {
   });
 }
 
+/**
+ * The global config document, its rows and the shared edit state (one versioned patch, saved with `ConfigSaveBar`):
+ * Settings and the Integrations tabs that host config cards (git, registry, notification channels) use it.
+ */
+export function useGlobalSettingsEditing() {
+  const doc = useGlobalConfigExplain();
+  const editing = useConfigEditing(doc.data, (body, version, force) =>
+    api.ops.patchConfig(
+      { body: body as never, ...(force ? { query: { force: true } as never } : {}) },
+      { ifVersion: version },
+    ),
+  );
+  return { doc, rows: rowsOf(doc.data), editing };
+}
+
 /** Sections whose content is built from the config document (they wait for it). */
-const NEEDS_CONFIG: readonly SectionKey[] = [
-  'general',
-  'tools',
-  'notifications',
-  'preview',
-  'git',
-  'registry',
-  'updates',
-];
+const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'updates'];
 
 export function GlobalSettings() {
   const [params] = useSearchParams();
@@ -132,12 +138,20 @@ export function GlobalSettings() {
   // `/settings/<section>` (task 430); `?section=` links work too (task 416).
   const splat = useParams()['*']?.split('/')[0] || null;
   const raw = params.get('section') ?? splat;
+  const moved = raw ? (MOVED_TO_INTEGRATIONS[raw] ?? null) : null;
+  useEffect(() => {
+    if (!moved) return;
+    const next = new URLSearchParams(params);
+    next.delete('section');
+    const search = next.toString();
+    void navigate({ pathname: moved, search: search ? `?${search}` : '' }, { replace: true });
+  }, [moved, navigate, params]);
   const known = !!raw && (!!ALIASES[raw] || SETTINGS_NAV.some((n) => n.key === raw));
   const section: SectionKey = raw && ALIASES[raw] ? ALIASES[raw] : known ? (raw as SectionKey) : 'general';
   // An unknown section (a stale link) becomes `/settings` with a note, so the URL shows what is rendered (VM-413).
   const fixed = new URLSearchParams(params);
   fixed.delete('section');
-  useFixUnknownSection(raw && !known ? raw : null, {
+  useFixUnknownSection(raw && !known && !moved ? raw : null, {
     pathname: '/settings',
     search: fixed.size ? `?${fixed.toString()}` : '',
   });
@@ -151,14 +165,7 @@ export function GlobalSettings() {
     next.set('view', LEGACY_PACKAGES_VIEW);
     void navigate({ pathname: '/settings/tools', search: `?${next.toString()}` }, { replace: true });
   }, [legacyPackages, navigate, params]);
-  const doc = useGlobalConfigExplain();
-  const editing = useConfigEditing(doc.data, (body, version, force) =>
-    api.ops.patchConfig(
-      { body: body as never, ...(force ? { query: { force: true } as never } : {}) },
-      { ifVersion: version },
-    ),
-  );
-  const rows = rowsOf(doc.data);
+  const { doc, rows, editing } = useGlobalSettingsEditing();
   const overrides = rows.filter((r) => r.source === 'global').length;
   const go = (k: SectionKey) => {
     // The section lives in the path (`/settings/git`) and is pushed, so Back returns to the previous section
@@ -237,18 +244,6 @@ export function GlobalSettings() {
             <ToolsSection rows={rows} editing={editing} view={view} />
           ) : section === 'preview' ? (
             <PreviewDnsSettings rows={rows} editing={editing} />
-          ) : section === 'git' ? (
-            <>
-              <GitSettings />
-              <ConfigGroup rows={rows} editing={editing} keyName="git" />
-            </>
-          ) : section === 'registry' ? (
-            <>
-              <RegistrySettings rows={rows} editing={editing} layer="global" />
-              <RegistryUsageCard />
-              <NodeImagesCard />
-              <NodeImagesCard target="run" />
-            </>
           ) : section === 'notifications' ? (
             <>
               <NotificationsSettings rows={rows} editing={editing} />
@@ -260,8 +255,6 @@ export function GlobalSettings() {
                 exclude={NOTIFICATION_CARD_KEYS}
               />
             </>
-          ) : section === 'mcp' ? (
-            <McpSettings />
           ) : section === 'automations' ? (
             <div className="flex min-w-0 flex-col gap-6">
               <AutomationsPanel project={null} />
@@ -301,7 +294,7 @@ export function GlobalSettings() {
 }
 
 /** The key table of one config group beside the explain panel. */
-function ConfigGroup({
+export function ConfigGroup({
   rows,
   editing,
   keyName,

@@ -27,6 +27,7 @@ import {
   type IntegrationHealthOutcome,
   type IntegrationKind,
   type IntegrationPatch,
+  type IntegrationProviderInfo,
   type IntegrationTestOutcome,
   type IntegrationTestResult,
   type SecretInput,
@@ -115,6 +116,27 @@ export class IntegrationService {
   /** Kinds a provider can serve: its adapter's, else the spec table; undefined = unknown provider. */
   private providerKinds(provider: string): readonly IntegrationKind[] | undefined {
     return this.adapter(provider)?.kinds ?? INTEGRATION_PROVIDER_KINDS[provider];
+  }
+
+  /** Providers the add flow offers (task VM-1037): the spec table plus registered adapters, sorted by name. */
+  providers(): IntegrationProviderInfo[] {
+    const names = [...new Set([...Object.keys(INTEGRATION_PROVIDER_KINDS), ...this.deps.registry.names('adapter')])];
+    return names.sort().map((provider) => {
+      const adapter = this.adapter(provider);
+      return {
+        provider,
+        kinds: [...(this.providerKinds(provider) ?? [])],
+        adapter: adapter !== undefined,
+        auth_methods: [...(adapter?.authMethods ?? [])],
+        needs_url: adapter ? (adapter.needsUrl ?? false) : null,
+        presets: (adapter?.presets ?? []).map((p) => ({
+          id: p.id,
+          label: p.label,
+          url: p.url ?? null,
+          settings: { ...(p.settings ?? {}) },
+        })),
+      };
+    });
   }
 
   // ── reads ──────────────────────────────────────────────────────────────────

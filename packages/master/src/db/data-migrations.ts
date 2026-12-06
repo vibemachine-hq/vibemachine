@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { restoreBackup } from '../backups/snapshot.js';
-import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from '../integrations/legacy.js';
+import { hasLegacyRecords, INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from '../integrations/legacy.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -31,6 +31,11 @@ export interface DataMigration {
   infrastructure: boolean;
   /** Tables whose records the dry-run diff compares. */
   tables: readonly string[];
+  /**
+   * Whether the database holds anything this migration converts. False (a fresh install) records it as applied
+   * without a backup first — there is nothing to restore — and still runs `up`. Default: true.
+   */
+  needed?(db: MasterDatabase): boolean;
   /** Applies the change; synchronous, inside the migration's transaction; idempotent (a rerun is a no-op). */
   up(db: MasterDatabase): void;
 }
@@ -64,6 +69,7 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     title: 'Git providers, registry, notification channels, accounts and the gitea MCP entry become integrations',
     infrastructure: true,
     tables: ['integrations', 'integration_legacy_state', 'config', 'projects'],
+    needed: hasLegacyRecords,
     up: (db) => {
       syncLegacyIntegrations(db);
     },
@@ -116,7 +122,8 @@ export async function applyDataMigrations(
   const applied: DataMigrationRecord[] = [];
   let backup: string | null = null;
   for (const m of pendingDataMigrations(db.sqlite, migrations)) {
-    if (m.infrastructure && backup === null && !opts.ephemeral) {
+    const needsBackup = m.infrastructure && (m.needed?.(db) ?? true);
+    if (needsBackup && backup === null && !opts.ephemeral) {
       if (!opts.backup) {
         throw new DataMigrationError(
           `data migration ${m.id} changes live infrastructure and needs a backup first; none can be written here`,
@@ -138,7 +145,7 @@ export async function applyDataMigrations(
       title: m.title,
       infrastructure: m.infrastructure,
       status: 'applied',
-      backup: m.infrastructure ? backup : null,
+      backup: needsBackup ? backup : null,
       applied_at: new Date(now()).toISOString(),
       rolled_back_at: null,
     };

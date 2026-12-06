@@ -86,6 +86,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   deleteIntegration: { operationId: 'deleteIntegration', method: 'DELETE', path: '/integrations/:ref', body: false },
   testIntegration: { operationId: 'testIntegration', method: 'POST', path: '/integrations/:ref/test', body: false },
   testIntegrationDraft: { operationId: 'testIntegrationDraft', method: 'POST', path: '/integrations/test', body: true },
+  getIntegrationProviders: { operationId: 'getIntegrationProviders', method: 'GET', path: '/integration-providers', body: false },
   runIntegrationSmoke: { operationId: 'runIntegrationSmoke', method: 'POST', path: '/integrations/smoke', body: true },
   getIntegrationSmoke: { operationId: 'getIntegrationSmoke', method: 'GET', path: '/integrations/smoke/last', body: false },
   getProjectIntegrations: { operationId: 'getProjectIntegrations', method: 'GET', path: '/projects/:id/integrations', body: false },

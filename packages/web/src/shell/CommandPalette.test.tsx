@@ -69,7 +69,7 @@ describe('palette helpers (task 72)', () => {
       'Dashboard',
       'Projects',
       'Nodes',
-      'Accounts',
+      'Integrations',
       'Usage',
     ]);
     expect(rankJumps(targets, 'contr').map((t) => t.label)).toEqual(['Global controller']);

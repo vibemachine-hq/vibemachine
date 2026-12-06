@@ -14,6 +14,7 @@ import {
 } from '@vibem/shared';
 import { BellRing, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -621,15 +622,36 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
   );
 }
 
+/**
+ * Settings › Notifications (task VM-1038): global behaviour only — routing, approvals from notifications and the link
+ * target. The channels themselves (web push devices, Telegram, ntfy) are under Integrations › Notifications.
+ */
 export function NotificationsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <WebPushCard />
-      <LinksCard rows={rows} editing={editing} />
-      <TelegramCard rows={rows} editing={editing} />
-      <NtfyCard rows={rows} editing={editing} />
+      <Card>
+        <p className="px-4 py-3 text-[13px] text-tx2">
+          Channels (web push devices, Telegram, ntfy) are set up under{' '}
+          <Link to="/integrations/notifications" className="text-blue hover:underline">
+            Integrations › Notifications
+          </Link>
+          . Here: which events go to which channel, approvals from notifications and the link they open.
+        </p>
+      </Card>
       <RoutingCard rows={rows} editing={editing} />
       <ApprovalsCard rows={rows} editing={editing} />
+      <LinksCard rows={rows} editing={editing} />
+    </div>
+  );
+}
+
+/** Integrations › Notifications (task VM-1038): the delivery channels — web push devices, Telegram and ntfy. */
+export function NotificationChannels({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <WebPushCard />
+      <TelegramCard rows={rows} editing={editing} />
+      <NtfyCard rows={rows} editing={editing} />
     </div>
   );
 }

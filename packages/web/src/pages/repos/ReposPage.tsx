@@ -77,7 +77,7 @@ function ProviderLine({ project }: { project: Project }) {
           {g.ok ? 'reachable' : 'unreachable'}
         </Pill>
       ) : null}
-      <Link to="/settings?section=git" className="text-blue hover:underline">
+      <Link to="/integrations/git" className="text-blue hover:underline">
         Settings › Git
       </Link>
     </p>

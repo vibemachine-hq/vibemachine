@@ -3,15 +3,15 @@
  * router so tests render it inside a `MemoryRouter` / `StaticRouter`.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { AuthGate } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
 import { ControllerPage, JobsPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pages.js';
 import { ActivityPage } from './pages/ActivityPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
-import { AccountsPage } from './pages/AccountsPage.js';
 import { InboxPage } from './pages/InboxPage.js';
+import { IntegrationsPage } from './pages/integrations/IntegrationsPage.js';
 import { NodesPage } from './pages/NodesPage.js';
 import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
@@ -43,7 +43,9 @@ export function AppRoutes() {
         <Route path="/projects/:slug/*" element={<ProjectPage />} />
         <Route path="/controller" element={<ControllerPage />} />
         <Route path="/nodes/*" element={<NodesPage />} />
-        <Route path="/accounts" element={<AccountsPage />} />
+        <Route path="/integrations" element={<Navigate to="/integrations/git" replace />} />
+        <Route path="/integrations/:tab" element={<IntegrationsPage />} />
+        <Route path="/accounts" element={<AccountsRedirect />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/usage" element={<UsagePage />} />
         <Route path="/settings/*" element={<SettingsPage />} />
@@ -56,6 +58,12 @@ export function AppRoutes() {
       </Routes>
     </Shell>
   );
+}
+
+/** `/accounts` moved to Integrations › AI (task VM-1038); the query (`?view=logins`, …) is kept. */
+function AccountsRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: '/integrations/ai', search, hash }} replace />;
 }
 
 export function App({ client = makeQueryClient() }: { client?: QueryClient }) {

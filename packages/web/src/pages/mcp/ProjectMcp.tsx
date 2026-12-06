@@ -51,7 +51,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
       <CardHeader
         title="MCP servers per mode"
         right={
-          <Link to="/settings?section=mcp" className="text-blue hover:underline">
+          <Link to="/integrations/mcp" className="text-blue hover:underline">
             Catalog
           </Link>
         }

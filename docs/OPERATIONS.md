@@ -90,7 +90,9 @@ fix, so they follow this procedure (task VM-858):
 3. **Backup first, automatically.** On start, before the first infrastructure migration, the master writes a full
    backup (like `vibem-master backup`, into `backups.path`) and records its path with the migration. When it cannot
    write one (disk full, path missing) the migration does not run and the master does not start: free space or fix
-   `backups.path`, then start again. `vibem-master migrate status` lists what ran, with each backup.
+   `backups.path`, then start again. `vibem-master migrate status` lists what ran, with each backup. A fresh install
+   (no project, account, added git provider or saved setting yet) has nothing to convert: the migration is recorded
+   without a backup (`backup` empty in the status).
 4. **Rollback.** If production misbehaves after the migration, stop the master and roll back to the backup taken
    before it; the current state moves to `/data/pre-restore-<time>/` (work done since the migration is in there, not
    lost):

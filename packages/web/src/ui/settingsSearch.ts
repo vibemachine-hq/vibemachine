@@ -129,10 +129,14 @@ export function searchSettings(q: string, valueOf?: (path: string) => unknown, m
 
 /** Link to a hit on the platform Settings page. */
 export function platformHref(hit: Pick<SettingHit, 'kind' | 'id'>): string {
-  if (hit.kind === 'section') return `/settings/${hit.id}`;
+  if (hit.kind === 'section') return MOVED_SECTIONS[hit.id] ?? `/settings/${hit.id}`;
   const section = sectionOf(hit.id);
-  return section ? `/settings/${section}` : `/settings?setting=${encodeURIComponent(hit.id)}`;
+  if (section) return MOVED_SECTIONS[section] ?? `/settings/${section}`;
+  return `/settings?setting=${encodeURIComponent(hit.id)}`;
 }
+
+/** Sections that moved to an Integrations tab (task VM-1038). */
+const MOVED_SECTIONS: Readonly<Record<string, string>> = { git: '/integrations/git', mcp: '/integrations/mcp' };
 
 /** Link to a hit on a project's Settings page; null for platform-only sections. */
 export function projectHref(hit: Pick<SettingHit, 'kind' | 'id'>, slug: string): string | null {

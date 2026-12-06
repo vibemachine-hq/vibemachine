@@ -52,6 +52,7 @@ export function registerIntegrationRoutes(
   registerRoute(api, routes.testIntegration, deps, ({ params, principal }) =>
     integrations.test(params.ref, actorOf(principal)),
   );
+  registerRoute(api, routes.getIntegrationProviders, deps, () => ({ items: integrations.providers() }));
   registerRoute(api, routes.testIntegrationDraft, deps, ({ body }) => integrations.testDraft(body));
   // Live smoke (§17.44.9, VM-822): the master calls the providers with the SMOKE_* test-account secrets.
   registerRoute(api, routes.runIntegrationSmoke, deps, ({ body, principal }) => {

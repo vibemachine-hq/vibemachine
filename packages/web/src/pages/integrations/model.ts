@@ -1,0 +1,297 @@
+/**
+ * Integrations page model (task VM-1037, SPEC §17.44.7): the tabs, the providers each tab can add with their presets,
+ * and the small texts of a card (health, where a row is managed, who uses it). Pure functions, tested without a DOM.
+ */
+import {
+  INTEGRATION_PROVIDER_KINDS,
+  type Integration,
+  type IntegrationKind,
+  type IntegrationProviderInfo,
+  type ProjectIntegrations,
+} from '@vibem/shared';
+import type { Tone } from '../../ui/kit.js';
+
+export interface IntegrationTab {
+  /** URL segment: `/integrations/<path>`. */
+  path: string;
+  label: string;
+  kind: IntegrationKind;
+  /** One line under the tabs: what this kind is for. */
+  blurb: string;
+}
+
+export const INTEGRATION_TABS: readonly IntegrationTab[] = [
+  { path: 'git', label: 'Git', kind: 'git', blurb: 'Where project repos live: clone, push, merge, webhooks.' },
+  { path: 'registry', label: 'Registry', kind: 'registry', blurb: 'Container registries that builds push images to.' },
+  {
+    path: 'notifications',
+    label: 'Notifications',
+    kind: 'notify',
+    blurb: 'Channels that deliver notifications. Which events go where is set in Settings › Notifications.',
+  },
+  { path: 'ai', label: 'AI', kind: 'ai', blurb: 'Model providers and accounts that runs use.' },
+  { path: 'trackers', label: 'Trackers', kind: 'tracker', blurb: 'Issue trackers whose issues become tasks.' },
+  { path: 'deploy', label: 'Deploy', kind: 'deploy', blurb: 'Targets that pipelines deploy to.' },
+  { path: 'secrets', label: 'Secrets', kind: 'secrets', blurb: 'External secret stores next to the built-in vault.' },
+  { path: 'mcp', label: 'MCP', kind: 'mcp', blurb: 'MCP servers that agents can use.' },
+];
+
+/**
+ * Tabs that host the page editing their legacy records (VM-1038): Git, Registry, Notifications, AI, MCP. Their cards
+ * leave out the rows mirrored from those records (shown by the panel), so nothing is listed twice.
+ */
+export const PANEL_TABS: ReadonlySet<string> = new Set(['git', 'registry', 'notifications', 'ai', 'mcp']);
+
+/** The cards a tab lists: the integrations of its kind, without the panel's mirrored rows; sorted by name. */
+export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrated_from'>>(
+  tab: Pick<IntegrationTab, 'path' | 'kind'>,
+  rows: readonly I[],
+): I[] {
+  return rows
+    .filter((i) => i.kinds.includes(tab.kind) && !(PANEL_TABS.has(tab.path) && i.migrated_from !== null))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Query key of a project's roles (`GET /projects/:id/integrations`). */
+export const projectRolesKey = (id: string) => ['integrations', 'project-roles', id] as const;
+
+/** The tab of a URL segment; null = unknown (the page redirects to Git). */
+export function tabOf(segment: string | undefined): IntegrationTab | null {
+  return INTEGRATION_TABS.find((t) => t.path === segment) ?? null;
+}
+
+/** Display names of providers; unknown ones show as written. */
+export const PROVIDER_LABEL: Readonly<Record<string, string>> = {
+  vibemachine: 'VibeMachine (built-in)',
+  gitea: 'Gitea',
+  forgejo: 'Forgejo',
+  github: 'GitHub',
+  gitlab: 'GitLab',
+  bitbucket: 'Bitbucket',
+  oci: 'OCI registry',
+  harbor: 'Harbor',
+  ghcr: 'GitHub Container Registry',
+  dockerhub: 'Docker Hub',
+  webpush: 'Web push',
+  ntfy: 'ntfy',
+  telegram: 'Telegram',
+  discord: 'Discord',
+  slack: 'Slack',
+  matrix: 'Matrix',
+  smtp: 'Email (SMTP)',
+  webhook: 'Webhook',
+  claude: 'Claude',
+  codex: 'Codex',
+  gemini: 'Gemini',
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama',
+  jira: 'Jira',
+  plane: 'Plane',
+  ssh: 'SSH host',
+  docker: 'Docker host',
+  portainer: 'Portainer',
+  kubernetes: 'Kubernetes',
+  vault: 'HashiCorp Vault',
+  mcp: 'MCP server',
+  fake: 'Fake (test)',
+};
+
+export const providerLabel = (p: string): string => PROVIDER_LABEL[p] ?? p;
+
+/**
+ * One choice in the add dialog: a provider, or a preset of one (a fixed URL, e.g. Codeberg = Forgejo at
+ * codeberg.org). `id` is unique within a tab.
+ */
+export interface ProviderChoice {
+  id: string;
+  label: string;
+  provider: string;
+  /** Prefilled URL (presets) or the provider's usual one. */
+  url: string;
+  /** The provider needs a URL (self-hosted or a fixed public one). */
+  needsUrl: boolean;
+  /** Auth methods offered, first = default. */
+  auth: readonly AuthChoice[];
+}
+
+export type AuthChoice = 'token' | 'basic' | 'none';
+
+/** Presets (§17.44.2): public services that are a provider at a fixed URL. */
+const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth'> & { auth?: readonly AuthChoice[] })[] = [
+  { id: 'codeberg', label: 'Codeberg', provider: 'forgejo', url: 'https://codeberg.org' },
+  { id: 'github.com', label: 'GitHub', provider: 'github', url: 'https://github.com' },
+  { id: 'gitlab.com', label: 'GitLab.com', provider: 'gitlab', url: 'https://gitlab.com' },
+  { id: 'ntfy.sh', label: 'ntfy.sh', provider: 'ntfy', url: 'https://ntfy.sh', auth: ['none', 'token'] },
+];
+
+/** Providers that need no URL (a hosted API with one address, or nothing to reach). */
+const NO_URL = new Set(['webpush', 'claude', 'codex', 'gemini', 'openrouter', 'telegram', 'dockerhub', 'ghcr']);
+/** Providers whose usual address is fixed. */
+const DEFAULT_URL: Readonly<Record<string, string>> = {
+  github: 'https://github.com',
+  gitlab: 'https://gitlab.com',
+  bitbucket: 'https://bitbucket.org',
+};
+const AUTH: Readonly<Record<string, readonly AuthChoice[]>> = {
+  webpush: ['none'],
+  oci: ['basic', 'token', 'none'],
+  harbor: ['basic', 'token'],
+  dockerhub: ['basic', 'token'],
+  ghcr: ['basic', 'token'],
+  ntfy: ['none', 'token', 'basic'],
+  smtp: ['basic'],
+  webhook: ['none', 'token'],
+  mcp: ['none', 'token'],
+  fake: ['token', 'basic', 'none'],
+};
+/** Not added here: the built-in host, and AI accounts (they need a login flow: Integrations › AI accounts). */
+const NOT_ADDABLE = new Set(['vibemachine', 'webpush', 'claude', 'codex']);
+
+/**
+ * What the add dialog offers on a tab: the presets of the tab's kind first (ours, then adapters'), then every provider
+ * serving the kind — the master's list (`GET /integration-providers`: spec table plus registered adapters, e.g. a test
+ * adapter), else the spec table — alphabetically by label. An adapter's auth methods and URL need win over the
+ * defaults here.
+ */
+export function providerChoices(
+  kind: IntegrationKind,
+  infos?: readonly IntegrationProviderInfo[] | undefined,
+): ProviderChoice[] {
+  const list: IntegrationProviderInfo[] = infos
+    ? [...infos]
+    : Object.entries(INTEGRATION_PROVIDER_KINDS).map(([provider, kinds]) => ({
+        provider,
+        kinds: [...kinds],
+        adapter: false,
+        auth_methods: [],
+        needs_url: null,
+        presets: [],
+      }));
+  const serving = list.filter((i) => i.kinds.includes(kind) && !NOT_ADDABLE.has(i.provider));
+  const authOf = (i: IntegrationProviderInfo): readonly AuthChoice[] => {
+    const known = i.auth_methods.filter((m): m is AuthChoice => m === 'token' || m === 'basic' || m === 'none');
+    return known.length ? known : (AUTH[i.provider] ?? ['token']);
+  };
+  const needsUrlOf = (i: IntegrationProviderInfo) => i.needs_url ?? !NO_URL.has(i.provider);
+  const plain: ProviderChoice[] = serving
+    .map((i) => ({
+      id: i.provider,
+      label: providerLabel(i.provider),
+      provider: i.provider,
+      url: DEFAULT_URL[i.provider] ?? '',
+      needsUrl: needsUrlOf(i),
+      auth: authOf(i),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const byProvider = new Map(serving.map((i) => [i.provider, i]));
+  const presets: ProviderChoice[] = [
+    ...PRESETS.filter((x) => byProvider.has(x.provider)).map((x) => ({
+      ...x,
+      auth: x.auth ?? authOf(byProvider.get(x.provider)!),
+    })),
+    ...serving.flatMap((i) =>
+      i.presets
+        .filter((p) => !PRESETS.some((x) => x.id === p.id))
+        .map((p) => ({ id: p.id, label: p.label, provider: i.provider, url: p.url ?? '', auth: authOf(i) })),
+    ),
+  ].map((x) => ({ ...x, label: `${x.label} (${providerLabel(x.provider)})`, needsUrl: true }));
+  return [...presets, ...plain];
+}
+
+/** A suggested name: the preset or provider id, made unique against the taken names (`gitea`, `gitea-2`). */
+export function suggestName(choice: Pick<ProviderChoice, 'id' | 'provider'>, taken: readonly string[]): string {
+  const base = (choice.id.includes('.') ? choice.provider : choice.id).toLowerCase();
+  const lower = new Set(taken.map((t) => t.toLowerCase()));
+  if (!lower.has(base)) return base;
+  for (let i = 2; ; i++) if (!lower.has(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+/** Name check of the add/edit form (the server checks again): null = fine. */
+export function nameProblem(name: string, taken: readonly string[], current?: string): string | null {
+  if (!name) return 'Give it a name.';
+  if (name.length > 64) return `At most 64 characters (${name.length} now).`;
+  if (name.trim() !== name) return 'No spaces at the start or end.';
+  if (name.includes('/')) return 'No "/" in names.';
+  if (/^[0-9A-HJKMNP-TV-Z]{26}$/.test(name)) return 'This looks like an id; choose another name.';
+  const lower = name.toLowerCase();
+  if (lower !== current?.toLowerCase() && taken.some((t) => t.toLowerCase() === lower)) return 'This name is taken.';
+  return null;
+}
+
+/** URL check: null = fine (empty is fine when the provider needs none). */
+export function urlProblem(url: string, needsUrl: boolean): string | null {
+  if (!url) return needsUrl ? 'This provider needs a URL.' : null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'Not a valid URL.';
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return 'Expected an http(s) URL.';
+  if (parsed.username || parsed.password) return 'Put credentials in the secret, not in the URL.';
+  return null;
+}
+
+export const HEALTH_TONE: Readonly<Record<Integration['health']['state'], Tone>> = {
+  ok: 'green',
+  degraded: 'yellow',
+  failing: 'red',
+  unknown: 'tx3',
+};
+
+/** Health pill text: `ok`, `failing`, `not checked`, `no adapter yet`. */
+export function healthText(i: Pick<Integration, 'health' | 'adapter' | 'enabled'>): string {
+  if (!i.enabled) return 'disabled';
+  if (!i.adapter && i.health.state === 'unknown') return 'no adapter yet';
+  return i.health.state === 'unknown' ? 'not checked' : i.health.state;
+}
+
+/**
+ * Where a row is changed when not here (§17.44.8, VM-819): built-in and env rows are fixed; rows mirrored from
+ * settings (an external registry, ntfy, Telegram) change in their Settings section until their adapter milestone.
+ * null = editable here.
+ */
+export function managedElsewhere(i: Pick<Integration, 'source' | 'migrated_from'>): string | null {
+  if (i.source === 'builtin') return 'Built in: cannot be changed or removed.';
+  if (i.source === 'env') return "Configured by the master's environment (VIBEM_* variables).";
+  const from = i.migrated_from;
+  if (from?.table === 'config') {
+    return from.key.startsWith('notifications.')
+      ? 'Mirrors Settings › Notifications: change it there for now.'
+      : 'Mirrors Settings › Registry: change it there for now.';
+  }
+  return null;
+}
+
+/** `repo host`, `issue sources`. */
+export const roleLabel = (role: string): string => role.replace(/_/g, ' ');
+
+/** Who uses an integration through project roles: `shop: repo host`, grouped per project, in project order. */
+export function usedBy(id: string, projects: readonly { slug: string; roles?: ProjectIntegrations | undefined }[]) {
+  const out: { slug: string; roles: string[]; inherited: boolean }[] = [];
+  for (const p of projects) {
+    const hits = (p.roles?.roles ?? []).filter((r) => r.effective.some((e) => e.id === id));
+    if (hits.length === 0) continue;
+    out.push({
+      slug: p.slug,
+      roles: hits.map((r) => roleLabel(r.role)),
+      inherited: hits.every((r) => r.source !== 'project'),
+    });
+  }
+  return out;
+}
+
+/** Global roles (`integrations.roles.*` of the effective config) that name this integration. */
+export function globalRoles(name: string, roles: Readonly<Record<string, unknown>> | undefined): string[] {
+  if (!roles) return [];
+  return Object.entries(roles)
+    .filter(([, v]) => (Array.isArray(v) ? v.includes(name) : v === name))
+    .map(([k]) => roleLabel(k));
+}
+
+/** `all projects` / `shop, docs` / `3 projects`. */
+export function allowedText(ids: readonly string[], projects: readonly { id: string; slug: string }[]): string {
+  if (ids.length === 0) return 'all projects';
+  const slugs = ids.map((id) => projects.find((p) => p.id === id)?.slug ?? id.slice(-6));
+  return slugs.length <= 3 ? slugs.join(', ') : `${slugs.length} projects`;
+}

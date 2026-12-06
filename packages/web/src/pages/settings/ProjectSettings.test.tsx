@@ -10,6 +10,8 @@ import { MCP_KEY, projectMcpKey } from '../mcp/model.js';
 import { packagesKey } from '../tools/packages-model.js';
 import { TOOL_CATALOG_KEY } from '../tools/model.js';
 import { projectConfigKey } from './ProjectSettings.js';
+import { INTEGRATIONS_KEY } from '../integrations/IntegrationsPage.js';
+import { projectRolesKey } from '../integrations/model.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = {
@@ -46,6 +48,8 @@ const doc = {
     { path: 'tools.preinstall', value: ['claude'], source: 'global', overridden: [] },
     { path: 'tools.agent_policy', value: null, source: 'default', overridden: [] },
     { path: 'packages.agent_policy', value: 'catalog', source: 'default', overridden: [] },
+    { path: 'integrations.roles.repo_host', value: 'gitea-lab', source: 'project', overridden: [] },
+    { path: 'integrations.roles.notify', value: ['webpush'], source: 'global', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 
@@ -305,5 +309,61 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('>v2</span>');
     expect(html).not.toContain('Save new version'); // the save bar shows only with pending changes
     expect(html).not.toContain('coming soon');
+  });
+
+  it('Integrations: each role with its effective integrations, source, warnings and a picker (VM-1039)', () => {
+    const integ = (name: string, kinds: string[], o: object = {}) => ({
+      id: `01JINT${name.toUpperCase().padEnd(20, '0').slice(0, 20)}`,
+      name,
+      provider: name.split('-')[0],
+      kinds,
+      enabled: true,
+      allowed_projects: [],
+      ...o,
+    });
+    const html = render('/projects/shop/settings?section=integrations', (c) => {
+      c.setQueryData(INTEGRATIONS_KEY, [
+        integ('gitea-lab', ['git', 'registry', 'tracker']),
+        integ('builtin', ['git', 'registry']),
+        integ('webpush', ['notify']),
+        integ('ntfy', ['notify'], { enabled: false }),
+        integ('other-only', ['git'], { allowed_projects: ['01JOTHER00000000000000000X'] }),
+      ]);
+      c.setQueryData([...projectRolesKey(P), 3], {
+        project_id: P,
+        roles: [
+          {
+            role: 'repo_host',
+            kind: 'git',
+            multiple: false,
+            value: 'gitea-lab',
+            source: 'project',
+            effective: [{ id: '01JINTGITEALAB0000000000000', name: 'gitea-lab', provider: 'gitea' }],
+            warnings: [],
+          },
+          {
+            role: 'notify',
+            kind: 'notify',
+            multiple: true,
+            value: ['webpush', 'ntfy'],
+            source: 'global',
+            effective: [{ id: '01JINTWEBPUSH00000000000000', name: 'webpush', provider: 'webpush' }],
+            warnings: ['ntfy is disabled'],
+          },
+        ],
+      });
+    });
+    expect(html).toContain('aria-label="Integration roles"');
+    expect(html).toContain('repo host');
+    expect(html).toContain('this project');
+    expect(html).toContain('global default');
+    expect(html).toContain('ntfy is disabled');
+    expect(html).toContain('href="/integrations/git"');
+    expect(html).toContain('href="/integrations/notifications"');
+    // The single-role picker offers the project's git integrations (not other projects' or disabled ones).
+    expect(html).toMatch(/<option value="gitea-lab" selected="">gitea-lab<\/option>/);
+    expect(html).toContain('<option value="builtin">builtin</option>');
+    expect(html).not.toContain('other-only');
+    expect(html).toContain('Use the default');
   });
 });

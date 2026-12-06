@@ -160,6 +160,22 @@ const registryOf = (c: Effective): RegistryView => {
 };
 
 /**
+ * Whether the database holds records the migration converts: a project, an account, an added git provider or saved
+ * global settings. A fresh install has none (env-made providers are re-derived from the environment), so the
+ * migration needs no backup before it there.
+ */
+export function hasLegacyRecords(db: MasterDatabase): boolean {
+  const { repos } = db;
+  const data = repos.config.get()?.data ?? {};
+  return (
+    db.db.select({ id: projects.id }).from(projects).limit(1).all().length > 0 ||
+    repos.accounts.list().length > 0 ||
+    repos.gitProviders.list().some((p) => !p.env) ||
+    Object.keys(data).length > 0
+  );
+}
+
+/**
  * Mirrors the legacy records into integrations and pins the roles; idempotent. Runs synchronously; callers wrap it in
  * a transaction (the data migration does).
  */
