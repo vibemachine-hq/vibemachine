@@ -100,6 +100,11 @@ export const AuthMe = named(
     expires_at: Timestamp.nullable(),
     /** The caller's own address as the master sees it (login screen footer, task 387). */
     client_ip: z.string().nullable().optional(),
+    /**
+     * Controller tokens (VM-812): whether `controllers.allow_all` / danger mode open owner-only routes to this token
+     * right now — the stdio vibem-mcp lists the tools they open, as the HTTP endpoint does. Absent for other callers.
+     */
+    opens: z.object({ allow_all: z.boolean(), danger_mode: z.boolean() }).optional(),
   }),
   'Current caller (SPEC §12)',
 );

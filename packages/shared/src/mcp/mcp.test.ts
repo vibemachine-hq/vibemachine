@@ -1,7 +1,7 @@
 // vibem-mcp tools and JSON-RPC handler (task 144).
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC answers are inspected loosely in assertions */
 import { describe, expect, it, vi } from 'vitest';
-import { formatErrorDetails, McpHandler } from './server.js';
+import { formatErrorDetails, MCP_INSTRUCTIONS, McpHandler } from './server.js';
 import {
   allMcpTools,
   mcpCallerFromScope,
@@ -228,5 +228,31 @@ describe('controllers get a small default MCP set (task VM-854)', () => {
     // Pause points and the rest are CLI commands now (`vibem pause-point add|ls|rm`); work runs keep their groups.
     expect(mcpTools(parseToolFilter(tools.controller.join(','))).map((t) => t.name)).not.toContain('list_pause_points');
     expect(mcpTools(parseToolFilter(tools.dev.join(','))).length).toBeGreaterThan(CONTROLLER_MCP_TOOLS.length);
+  });
+});
+
+describe('vibem-mcp for controllers (VM-812)', () => {
+  it('server instructions fit the 4096-character limit and name only tools that exist', async () => {
+    expect(MCP_INSTRUCTIONS.length).toBeLessThanOrEqual(4096);
+    const all = new Set(allMcpTools().map((t) => t.name));
+    const named = [...MCP_INSTRUCTIONS.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)]
+      .map((m) => m[0])
+      .filter((w) => !['vibem_mcp', 'timeout_s', 'confirmation_required', 'snake_case'].includes(w));
+    expect(named.length).toBeGreaterThan(10);
+    expect(named.filter((n) => !all.has(n))).toEqual([]);
+    const h = new McpHandler({ execute: vi.fn() });
+    const init = (await h.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })) as any;
+    expect(init.result.instructions).toBe(MCP_INSTRUCTIONS);
+  });
+
+  it('a resolved caller with allow_all / danger mode lists the tools they open', async () => {
+    const names = async (resolved: any) => {
+      const h = new McpHandler({ execute: vi.fn(), resolveCaller: async () => resolved });
+      return new Set((await h.tools()).map((t) => t.name));
+    };
+    expect((await names('global_controller')).has('list_known_hosts')).toBe(false);
+    expect((await names({ caller: 'global_controller' })).has('list_known_hosts')).toBe(false);
+    expect((await names({ caller: 'global_controller', allowAll: true })).has('list_known_hosts')).toBe(true);
+    expect((await names({ caller: 'controller', allowAll: true })).has('list_tokens')).toBe(false);
   });
 });

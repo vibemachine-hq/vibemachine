@@ -2413,7 +2413,14 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   `tools/list` shows only the tools the caller's token may call (task 352): owner, project controller, global
   controller or run, by the route scopes (HTTP: the request's principal; stdio: `GET /auth/me` once, at the first
   list — a failed lookup lists everything and the API still refuses); hidden tools answer "unknown tool". Node and
-  join tokens get 403 on the HTTP endpoint.
+  join tokens get 403 on the HTTP endpoint. Under `controllers.allow_all` or danger mode a controller's list also has
+  the owner-only tools the switch opens, on both transports (task VM-812: stdio reads `opens {allow_all, danger_mode}`
+  from `GET /auth/me`; the list is fixed for the session, so a switch turned on later shows after a restart).
+  Server instructions (`MCP_INSTRUCTIONS`, ≤ 4096 characters, task VM-812) follow the primary interface: the `vibem`
+  CLI for reads, waits and operations, these tools for long structured writes and sessions without a shell; they name
+  the write, read and `wait_for` tools and the words to search for, since Claude Code defers MCP tools behind tool
+  search. The global controller's prompt says the same: its MCP allowlist stays the structured-write set, and repos,
+  jobs, artifacts, history, MCP catalog and skills go through the CLI.
   A failed call is a tool result with `isError`: `<status> <code>: <message> — <details>` (validation issues as
   `body.title: expected string; …`, task 351) plus `structuredContent.error` `{status, code, message, details}`; a
   message that is not valid JSON gets the JSON-RPC parse error (-32700) on stdio and HTTP alike.

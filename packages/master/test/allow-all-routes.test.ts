@@ -3,7 +3,8 @@
 // checks; the never-list stays 403; run tokens never; destructive calls keep the confirmation unless allow_approvals
 // is on too; every such call is audited as `controller.allow_all`.
 import type { Project } from '@vibem/shared';
-import { mcpTools } from '@vibem/shared';
+import { createClient, mcpTools } from '@vibem/shared';
+import { mcpHandlerFor } from '../../cli/src/mcp.js';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -203,5 +204,56 @@ describe('vibem MCP tool list under allow_all (VM-290)', () => {
     }
     // Runs never.
     expect(new Set(mcpTools({ caller: 'run', allowAll: true }).map((t) => t.name)).has('list_known_hosts')).toBe(false);
+  });
+});
+
+describe('stdio vibem-mcp under allow_all (VM-812)', () => {
+  /** The stdio handler of a session holding `token`, talking to this master. */
+  const stdioTools = async (token: string) => {
+    const client = createClient({
+      baseUrl: 'http://master.test',
+      token,
+      fetch: async (url, init) => {
+        const res = await app.inject({
+          method: init.method as 'GET',
+          url: new URL(url).pathname + new URL(url).search,
+          headers: init.headers,
+          ...(init.body !== undefined ? { payload: init.body } : {}),
+        });
+        return { status: res.statusCode, ok: res.statusCode < 400, statusText: '', text: async () => res.body };
+      },
+    });
+    const h = mcpHandlerFor(client as never, {});
+    return new Set((await h.tools()).map((t) => t.name));
+  };
+  const me = async (token: string) => (await call('GET', '/auth/me', undefined, token)).body;
+
+  it('GET /auth/me says what the switches open; the stdio list follows it like the HTTP endpoint', async () => {
+    expect((await me(globalCtl)).opens).toEqual({ allow_all: false, danger_mode: false });
+    expect((await me(owner)).opens).toBeUndefined();
+    expect((await me(runSecret)).opens).toBeUndefined();
+    const off = await stdioTools(globalCtl);
+    expect(off.has('list_known_hosts')).toBe(false);
+    expect(off.has('create_task')).toBe(true);
+
+    await turn('allow_all', true);
+    expect((await me(ctl)).opens).toEqual({ allow_all: true, danger_mode: false });
+    const on = await stdioTools(globalCtl);
+    expect(on.has('list_known_hosts')).toBe(true);
+    expect(on.has('create_environment')).toBe(true);
+    for (const never of ['list_tokens', 'list_secrets', 'set_danger_switch']) expect(on.has(never), never).toBe(false);
+    // The HTTP endpoint lists the same opened tools.
+    const http = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vibem-mcp',
+      headers: { authorization: `Bearer ${globalCtl}`, 'content-type': 'application/json' },
+      payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    });
+    const httpNames = new Set(
+      (http.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name),
+    );
+    expect([...on].filter((n) => !httpNames.has(n))).toEqual([]);
+    // Run tokens never get them.
+    expect((await stdioTools(runSecret)).has('list_known_hosts')).toBe(false);
   });
 });

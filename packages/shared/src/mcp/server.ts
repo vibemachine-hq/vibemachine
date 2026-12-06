@@ -63,6 +63,37 @@ export function formatErrorDetails(details: unknown): string {
   return text.length > MAX_DETAIL_CHARS ? `${text.slice(0, MAX_DETAIL_CHARS - 1)}…` : text;
 }
 
+/**
+ * Server instructions (VM-812, ≤ 4096 characters: clients cut longer ones). Claude Code defers MCP tools behind tool
+ * search, so they name the tools and the words to search for; they follow the primary-interface decision (VM-801:
+ * the vibem CLI for reads and operations, these tools for long structured writes and sessions without a shell).
+ */
+export const MCP_INSTRUCTIONS = [
+  'vibem-mcp: the VibeMachine API (projects, tasks, milestones, inbox, memory, runs, nodes, config) as tools.',
+  'With a shell, the `vibem` CLI is the primary interface: reads, lists, waits and operations (`vibem --help`, ' +
+    '`vibem <group> --help`). Use these tools for long structured writes, where quoting markdown in a shell ' +
+    'breaks, and when there is no shell.',
+  'Writes: create_task, update_task, bulk_tasks (many tasks in one call), add_task_attachments; create_memory, ' +
+    'update_memory; create_inbox_item (questions and approvals to the owner), answer_inbox_item, add_inbox_message. ' +
+    'Runs: push_run (save committed work), raise_run_guard.',
+  'Reads (when listed): get_task, list_tasks, get_next_task, list_memory, list_inbox, get_run, list_runs. ' +
+    'Waits: wait_for {kind: run|node|provision|job|artifact} answers when reached or after timeout_s (≤ 120 s; ' +
+    'call again to wait longer) instead of sleep loops.',
+  'Tool names are the API operation ids in snake_case (createTask → create_task); search by verb and noun ' +
+    '(e.g. "create task", "inbox answer", "memory", "wait"). The list holds only what this session may call ' +
+    '(its token and the mode allowlist vibem_mcp.tools.<mode>).',
+  'Arguments: path params at the top level, plus `query` and `body` objects as in the API. A destructive call by a ' +
+    'controller answers 409 confirmation_required with an inbox item; after the owner approves, repeat the same call ' +
+    'with `confirm: <item id>`.',
+].join('\n');
+
+/** A caller with what the danger switches open for it (VM-812: stdio learns them from `GET /auth/me`). */
+export interface McpCallerInfo {
+  caller: McpCaller;
+  allowAll?: boolean;
+  dangerMode?: boolean;
+}
+
 export interface McpHandlerOptions {
   execute: McpExecute;
   filter?: McpToolFilter;
@@ -71,7 +102,7 @@ export interface McpHandlerOptions {
    * token). Called once, on the first `tools/list` / `tools/call`; undefined or a failure = no scope filter (the API
    * still refuses what the token may not do). Ignored when `filter.caller` is set.
    */
-  resolveCaller?: () => Promise<McpCaller | undefined>;
+  resolveCaller?: () => Promise<McpCaller | McpCallerInfo | undefined>;
   version?: string;
   /**
    * Adjusts a listed tool for this transport (task 551: stdio `vibem-mcp` also takes local `{path}` attachments and
@@ -96,7 +127,17 @@ export class McpHandler {
   tools(): Promise<McpTool[]> {
     this.loaded ??= this.opts.resolveCaller!()
       .catch(() => undefined)
-      .then((caller) => this.adapt(mcpTools({ ...this.opts.filter, ...(caller ? { caller } : {}) })));
+      .then((resolved) => {
+        const info = typeof resolved === 'string' ? { caller: resolved } : resolved;
+        return this.adapt(
+          mcpTools({
+            ...this.opts.filter,
+            ...(info ? { caller: info.caller } : {}),
+            ...(info?.allowAll ? { allowAll: true } : {}),
+            ...(info?.dangerMode ? { dangerMode: true } : {}),
+          }),
+        );
+      });
     return this.loaded;
   }
 
@@ -126,9 +167,7 @@ export class McpHandler {
           protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSION,
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'vibem-mcp', version: this.opts.version ?? '0.0.0' },
-          instructions:
-            'VibeMachine API as tools (projects, tasks, milestones, inbox, memory, config, runs, nodes, …). ' +
-            'Arguments: path params at the top level, plus `query` and `body` objects as in the API.',
+          instructions: MCP_INSTRUCTIONS,
         });
       }
       case 'ping':
