@@ -3027,3 +3027,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   project layers without moving it (moving it into the project's tool list would install packages that were never
   installed). It leaves that layer's tool lists alone (a fresh `tools.project` would freeze what the project inherits),
   and the CLI names the reason. Refusing the key on project layers is left to the legacy keys' deprecation.
+- **2026-12-06 — A dependency in review unblocks only once it is merged (task VM-923).** Task 532 let `review`
+  dependencies unblock dev and test work on the grounds that "the dependency's run branch is already merged". That
+  holds only once the run has ended and its post-run merge went through. A run that puts a task into review and keeps
+  working holds its branch until it ends, and a conflicting branch waits for a merge task and the merge run after it.
+  Meanwhile `vibem next` handed out dependent tasks whose base was not on main (VM-817 while VM-816's run was still
+  working). The rule is now: `review` counts for dev/test once the dependency's work is merged, by the same test as the
+  test-run queue (VM-529 `unmergedReview`: newest non-test run not active, a lost run salvaged), plus the conflict
+  merge task the post-run merge adds to the dependency (`verified`/`done`, or `review` with its merge run ended). The
+  asking run's own tasks are exempt (its branch has their work). Not done: tracking the post-run merge itself (a few
+  seconds after the run ends, before the node has pushed), which the VM-529 rule also leaves out.

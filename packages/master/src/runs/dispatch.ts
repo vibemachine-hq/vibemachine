@@ -71,7 +71,13 @@ import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
 import { PermissionService } from '../auth/permissions.js';
 import { READ_PROXY_PREFIX, readProxyName, type GitReadProxy } from '../git/read-proxy.js';
-import { claimedByOtherTests, supersededMerge, testRunScope, unmergedReview } from '../tasks/test-scope.js';
+import {
+  claimedByOtherTests,
+  supersededMerge,
+  testRunScope,
+  unmergedDependency,
+  unmergedReview,
+} from '../tasks/test-scope.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -1525,7 +1531,11 @@ export class NodeRunDispatcher implements RunDispatcher {
                 !designReview?.has(t.id) &&
                 t.depends_on.every((id) => {
                   const dep = repos.tasks.get(id);
-                  return dependencySatisfied(dep, REVIEW_OR_DONE) || supersededMerge(repos, dep);
+                  if (supersededMerge(repos, dep)) return true;
+                  // A dependency in review counts once its work is merged (VM-923), as in `next`.
+                  return (
+                    dependencySatisfied(dep, REVIEW_OR_DONE) && !unmergedDependency(repos, dep!, unmerged ?? new Map())
+                  );
                 }),
             )
             .sort(

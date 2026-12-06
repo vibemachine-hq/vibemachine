@@ -63,6 +63,24 @@ const next = async (q = '', bearer = ctl) =>
   (await call<TaskNext>('GET', `/projects/sync-music/tasks/next${q}`, undefined, bearer)).body;
 const nextKey = async (q = '', bearer = ctl) => (await next(q, bearer)).task?.key ?? null;
 
+/** A fresh master whose database's fake clock starts now: run lookbacks compare stored times with the real clock. */
+async function restartAtRealTime() {
+  await app.close();
+  mdb.close();
+  mdb = memoryDb(Date.now());
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+}
+
 describe('ordering', () => {
   it('priority first, then milestone order (none last), owner source on ties, then age', async () => {
     const m1 = mdb.repos.milestones.create({ project_id: project.id, key: 'M1', title: 'one', order: 1 });
@@ -113,6 +131,72 @@ describe('ordering', () => {
     mdb.repos.tasks.update(dep2.id, { status: 'review' });
     await create({ title: 'merge it', type: 'merge', depends_on: [dep2.id] });
     expect(await nextKey('?mode=merge')).toBeNull();
+  });
+});
+
+describe('dependencies in review wait for their merge (VM-923)', () => {
+  beforeEach(restartAtRealTime);
+  const run = (mode: 'dev' | 'merge', status: string, taskIds: string[]) =>
+    mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status,
+      task_ids: taskIds,
+    } as never);
+  const explained = async (mode: 'dev' | 'test') =>
+    (await call<{ task: null; reason: string }>('GET', `/projects/sync-music/tasks/next?mode=${mode}`, undefined, ctl))
+      .body.reason;
+
+  it('not while the run that did it is still active; once it ended (its branch merged) it unblocks', async () => {
+    const dep = await create({ title: 'dep', priority: 3 });
+    const after = await create({ title: 'builds on dep', priority: 0, depends_on: [dep.id] });
+    mdb.repos.tasks.update(dep.id, { status: 'review' });
+    const worker = run('dev', 'running', [dep.id]);
+    expect(await nextKey('?mode=dev')).toBeNull();
+    expect(await explained('dev')).toContain(
+      `${after.key} waits for ${dep.key} (review, waiting for its merge: its run ${worker.id} is still running; ` +
+        `its work is merged when the run ends)`,
+    );
+    // The same run asks: its own branch has the dependency's work.
+    const own = tokens.create({ scope: `run:${worker.id}` }).secret;
+    expect(await nextKey('?mode=dev', own)).toBe(after.key);
+    // A test run does not verify the dependent task before the dependency is merged either.
+    mdb.repos.tasks.update(after.id, { status: 'review' });
+    expect(await nextKey('?mode=test')).toBeNull();
+    mdb.repos.tasks.update(after.id, { status: 'ready' });
+    mdb.repos.runs.update(worker.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+    expect(await nextKey('?mode=dev')).toBe(after.key);
+  });
+
+  it("not while its branch waits for the conflict's merge task, nor while the merge run of that task is active", async () => {
+    const dep = await create({ title: 'dep', priority: 3 });
+    const after = await create({ title: 'builds on dep', priority: 0, depends_on: [dep.id] });
+    mdb.repos.tasks.update(dep.id, { status: 'review' });
+    run('dev', 'succeeded', [dep.id]);
+    // The post-run merge conflicted (runs/merge.ts adds the merge task to the run's review tasks, VM-529).
+    const merge = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Merge vibem/run-x into main (workspace)',
+      type: 'merge',
+      priority: 0,
+      status: 'ready',
+    } as never);
+    mdb.repos.tasks.update(dep.id, { depends_on: [merge.id] } as never);
+    expect(await nextKey('?mode=dev')).toBeNull();
+    expect(await explained('dev')).toContain(
+      `${after.key} waits for ${dep.key} (review, waiting for its merge: its branch did not merge cleanly: ` +
+        `merge task ${merge.key} (ready) merges it first)`,
+    );
+    // The merge run resolved it and is still running: its branch (with dep's work) lands when it ends.
+    mdb.repos.tasks.update(merge.id, { status: 'review' });
+    const merger = run('merge', 'running', [merge.id]);
+    expect(await nextKey('?mode=dev')).toBeNull();
+    expect(await explained('dev')).toContain(`merge task ${merge.key} merges its branch first: its run ${merger.id}`);
+    mdb.repos.runs.update(merger.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+    expect(await nextKey('?mode=dev')).toBe(after.key);
   });
 });
 
@@ -276,22 +360,7 @@ describe('bundle', () => {
 
 describe('test runs get only merged review work (VM-529)', () => {
   // The lost-run grace compares stored times with the real clock: a database whose fake clock starts now.
-  beforeEach(async () => {
-    await app.close();
-    mdb.close();
-    mdb = memoryDb(Date.now());
-    tokens = new TokenService({ repos: mdb.repos });
-    owner = tokens.create({ scope: 'owner' }).secret;
-    project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
-    ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
-    app = await buildApp({
-      env: loadEnv({ VIBEM_ROLE: 'master' }),
-      logger: pino({ level: 'silent' }),
-      db: mdb,
-      tokens,
-      git: new FakeGitProvider(),
-    });
-  });
+  beforeEach(restartAtRealTime);
   const workRun = (status: string, taskIds: string[], endedMsAgo: number | null = null) => {
     const r = mdb.repos.runs.create({
       project_id: project.id,

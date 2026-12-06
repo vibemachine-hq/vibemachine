@@ -30,7 +30,14 @@ import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nod
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
-import { claimedByOtherTests, runsNamedByMerge, supersededMerge, testRunScope, unmergedReview } from './test-scope.js';
+import {
+  claimedByOtherTests,
+  runsNamedByMerge,
+  supersededMerge,
+  testRunScope,
+  unmergedDependency,
+  unmergedReview,
+} from './test-scope.js';
 import {
   awaitingDesignReview,
   changesHandoff,
@@ -332,8 +339,8 @@ export class TaskService {
   /**
    * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks of any mode (VM-495);
    * test: `review` tasks to verify only (any mode and type, merge tasks too; never `ready` work, VM-467); merge:
-   * `ready` merge tasks — with every dependency `done` (dev/test: `done` or `review`, task 532; missing dependencies
-   * block) and requirements satisfiable.
+   * `ready` merge tasks — with every dependency `done` (dev/test: `done` or `review` with its work merged, task 532 and
+   * VM-923; missing dependencies block) and requirements satisfiable.
    * Ready merge tasks only go to merge runs; a merge task in review is verified by a test run like any other. Order: priority, milestone order (tasks without a milestone last), `source=owner` first, age, key.
    * `answers` are the answered (not yet resolved) inbox items linked to the task.
    */
@@ -401,12 +408,24 @@ export class TaskService {
     context: { runId?: string; lane?: string | null; explain?: boolean; count?: boolean; hardware?: boolean },
   ): { task: Task | null; answers: InboxItem[]; reason?: string; count?: number } {
     const repos = this.repos;
-    // A dependency in `review` already unblocks dev and test work (task 532): its run branch is merged, so the next
+    // A dependency in `review` already unblocks dev and test work (task 532) once its work is on the merge branch
+    // (VM-923: not while its run is still active, nor while its conflicting branch waits for a merge task), so the next
     // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
     const satisfied = new Set(mode === 'merge' ? ['done'] : ['done', 'review']);
-    // A design dependency counts only once approved (VM-218).
-    // A cancelled merge task another merge of the same branch replaced counts as merged (VM-661).
-    const depOk = (dep: Task | undefined) => dependencySatisfied(dep, satisfied) || supersededMerge(repos, dep);
+    // Review tasks whose work is not merged yet (VM-529), computed once and only when needed. This run's own tasks are
+    // not among them: its branch already has their work.
+    let unmergedMap: Map<string, string> | null = null;
+    const unmergedNow = () => (unmergedMap ??= unmergedReview(repos, projectId, Date.now(), context.runId));
+    // Why a dependency is not met (null = met). A design dependency counts only once approved (VM-218); a cancelled
+    // merge task another merge of the same branch replaced counts as merged (VM-661).
+    const depBlocker = (dep: Task | undefined): string | null => {
+      if (supersededMerge(repos, dep)) return null;
+      if (!dependencySatisfied(dep, satisfied)) return dep ? dep.status : 'missing';
+      if (mode === 'merge' || !dep) return null;
+      const why = unmergedDependency(repos, dep, unmergedNow());
+      return why ? `review, waiting for its merge: ${why}` : null;
+    };
+    const depOk = (dep: Task | undefined) => depBlocker(dep) === null;
     const depsDone = (t: Task) => t.depends_on.every((id) => depOk(repos.tasks.get(id)));
     const placeable = this.opts.requirementsSatisfiable ?? (() => true);
     // Device tasks (VM-2) wait for their device: a run gets devices only for the tasks it was started for (dispatch
@@ -443,7 +462,7 @@ export class TaskService {
         : ((mode === 'merge') === (t.type === 'merge') && !exclude.includes(t.type)) ||
           (mode === 'test' && t.status === 'review');
     // Review tasks whose work is not on the merge branch yet (VM-529) are no test run's — not even its own ones.
-    const unmerged = mode === 'test' ? unmergedReview(repos, projectId, Date.now(), run?.id) : null;
+    const unmerged = mode === 'test' ? unmergedNow() : null;
     // A design waiting for its review item (VM-218) is the reviewer's, not a test run's.
     const designReview = mode === 'test' ? awaitingDesignReview(repos, projectId) : null;
     for (const id of run?.task_ids ?? []) {
@@ -530,9 +549,12 @@ export class TaskService {
       if (designReview?.has(t.id)) return `${t.key} is a design waiting for its review item`;
       const why = unmerged?.get(t.id);
       if (why) return `${t.key} is not merged yet: ${why}`;
-      const deps = t.depends_on.map((id) => ({ id, t: repos.tasks.get(id) })).filter((d) => !depOk(d.t));
+      const deps = t.depends_on
+        .map((id) => repos.tasks.get(id))
+        .map((d) => ({ d, why: depBlocker(d) }))
+        .filter((x) => x.why !== null);
       if (deps.length) {
-        return `${t.key} waits for ${deps.map((d) => (d.t ? `${d.t.key} (${d.t.status})` : 'a missing task')).join(', ')}`;
+        return `${t.key} waits for ${deps.map((x) => (x.d ? `${x.d.key} (${x.why})` : 'a missing task')).join(', ')}`;
       }
       const subs = this.openSubtasks(t);
       if (subs.length) {

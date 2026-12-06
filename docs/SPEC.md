@@ -563,8 +563,13 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
-  task 532 — the dependency's run branch is already merged, so work goes on and one test run verifies both; merge
-  tasks still wait for `done`), requirements satisfiable on the
+  task 532 — so work goes on and one test run verifies both — but a dependency in `review` counts only once its work
+  is on the merge branch (VM-923): not while the run that did it is still active (its branch is merged when it ends;
+  the same run asking is fine, its branch has the work), not while its run was lost and not salvaged yet (VM-529), and
+  not while its branch waits for the conflict merge task it depends on (a merge task in `review` counts once its
+  merge run ended). `next`'s explanation and a lane's idle reason name such a dependency as `review, waiting for its
+  merge: <why>`; the test run's review queue applies the same rule; merge tasks still wait for `done`), requirements
+  satisfiable on the
   current node, mode matches; order by priority, milestone order, `source=owner` first on ties, then age.
   Per mode (task 20): dev = `ready` tasks of any mode (VM-495: task `mode` no longer routes ready work; a run
   started for one ready `mode=test` task is a dev run); test = `review` tasks to verify only (VM-467: a test run may not
@@ -1416,7 +1421,7 @@ every mode that has work outside its windows the choice is none (`dev outside it
 scheduler waits. The scheduler also starts no explicit-mode run (parallel test sessions, lane dev runs) of a closed
 mode. An owner-forced mode (`--mode`) is not held; a manual start without a mode still runs dev.
 **Batching (task 532, owner M5.5 feedback):** fewer, fuller runs. A dev run keeps taking tasks (`vibem next`, a task
-whose dependencies are in review is ready) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
+whose dependencies are in review and merged is ready, VM-923) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
 done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
 `prompt_builder.test.max_tasks` (default 10), each with its latest handoff (≤ 800 chars) and the owner's answered
 inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. The test
