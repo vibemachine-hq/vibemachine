@@ -1,0 +1,24 @@
+# Known fake test values in this repo's history (task VM-869): fixtures of token/key parsers and redaction
+# tests, never real secrets. gitleaks and the mirror pre-push scan skip these fingerprints.
+0f28da329e288239c59fa754dfd13c769a39cd89:packages/node/src/node-log.test.ts:generic-api-key:32
+1244e55886badd295b20d6f82d60e77d2c3f04fe:packages/master/src/redact.test.ts:generic-api-key:44
+1244e55886badd295b20d6f82d60e77d2c3f04fe:packages/master/src/redact.test.ts:jwt:33
+19f0a53916d0659209c782dbaa361edcee50f48b:docs/SECURITY.md:generic-api-key:232
+2488d7eb9719e2c15bdca7c6a405288382c50fd1:packages/master/src/git/gitlab.test.ts:gitlab-pat:7
+2488d7eb9719e2c15bdca7c6a405288382c50fd1:packages/master/src/git/providers-hosted.test.ts:generic-api-key:24
+2488d7eb9719e2c15bdca7c6a405288382c50fd1:packages/master/src/git/providers-hosted.test.ts:gitlab-pat:97
+35d80cd0d903ecc7407ccfb0784a93422f89aa1d:packages/cli/test/mcp.e2e.test.ts:generic-api-key:76
+492787542b819088975ed1b34cc8c8999eaabc0b:packages/node/src/runs.test.ts:generic-api-key:958
+499f184ab08fc80b7d3933e0e1001edad9681d85:packages/master/src/git/github.test.ts:generic-api-key:8
+838a1862cc37f1cbf7097fd2448269315f538a88:packages/cli/test/core.e2e.test.ts:generic-api-key:40
+879f26210bf164ddf7a3cfa54b43a1b071282c1c:packages/node/src/ssh-key.test.ts:private-key:25
+879f26210bf164ddf7a3cfa54b43a1b071282c1c:packages/node/src/ssh-key.ts:private-key:22
+879f26210bf164ddf7a3cfa54b43a1b071282c1c:packages/node/src/ssh-key.ts:private-key:3
+887b216e388e60b5e5f71a6fab0f18a632444819:scripts/secret-scan.test.mjs:private-key:24
+8dd71989ed5dbb3ad6beddf964a77e28afb226b8:packages/master/src/redact.test.ts:curl-auth-header:14
+90977135768eca760f871bfe12b74faefab79f10:packages/master/test/inline-secrets.test.ts:generic-api-key:163
+b788059730b93495a749fa8bcf22c5b8a4968fdf:packages/master/src/accounts/service.test.ts:generic-api-key:80
+b788059730b93495a749fa8bcf22c5b8a4968fdf:packages/master/src/accounts/service.test.ts:generic-api-key:81
+cad8a959311841c7314c0d2e645b188af24ccd25:packages/master/src/push/webpush.test.ts:generic-api-key:57
+de6949231c936d5544d4369c0be0f355b3e16acb:packages/master/test/jobs.test.ts:generic-api-key:75
+de6949231c936d5544d4369c0be0f355b3e16acb:packages/master/test/jobs.test.ts:generic-api-key:77

@@ -2900,3 +2900,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   container (the provider CLI needs them) remain the documented exception. (8) "Integration" the entity is distinct
   from the repo's integration strategy (§17.13), which keeps its name. (9) Generic git remotes stay per-repo URLs
   with a credential (VM-833), not integrations: they have no API to detect or health-check.
+- **2026-12-06 — Mirror pre-push scan: where it runs and how it is answered (task VM-869).** (1) The scan runs in the
+  `mirror_push` master job on the master-side fetch cache, not on a node: the cache already holds the branch and the
+  mirror's heads, and a node job would add a round trip for a few seconds of work; the master image therefore ships a
+  pinned gitleaks (8.30.1, MIT, sha256 per arch) and a master without it fails closed (`gitleaks-unavailable`
+  finding, answerable with Allow this once). (2) The range is the tip `--not` every mirror head the cache has, not just
+  the mirror's copy of the branch, so a first push of a new branch does not rescan history the mirror already has.
+  (3) Findings use a new internal gate `mirror_scan` (like `confirm`: raised by the master only, answered by the owner
+  only, not opened by `allow_approvals`), because "allow once" and "false positive" decide what becomes public; a
+  `health` item would have no actions. (4) A blocked push is a job failure marked `permanent` (new: `err.permanent`
+  skips the retries) — rescanning the same commits cannot change the answer. (5) Under `push_public` the scan runs
+  before the approval (a scan-only job), so the owner approves a known-clean range; approving scans again because the
+  branch is pushed as it is then. (6) False positives go to the project config `mirrors.scan_allow` (owner-only key,
+  audited as `config.changed`) rather than a commit, since VibeMachine never commits to the repo on its own; a
+  `.gitleaksignore` in the repo is honoured too and this repo carries one for its 22 known fake fixtures. (7) Denied
+  path defaults avoid `core.*` (it would match `core.ts`): `core`, `core.[0-9]*`, `*.pem`, `*.p12`, `*.pfx`,
+  `id_rsa`, `id_ecdsa`, `id_ed25519`, `.env`.
