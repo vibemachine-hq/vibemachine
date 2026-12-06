@@ -1,14 +1,5 @@
 import { ApiError } from '@vibem/shared/light';
-import {
-  deprecationWarnings,
-  findCommand,
-  helpOf,
-  overview,
-  parseCommand,
-  UsageError,
-  usageOf,
-  type Command,
-} from './command.js';
+import { deprecationWarnings, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
 import { COMMANDS } from './commands/index.js';
 import { Context, describeError } from './context.js';
 import type { CliIO } from './io.js';
