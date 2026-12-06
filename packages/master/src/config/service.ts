@@ -136,6 +136,8 @@ const STRICT_OWNER_PATHS = [
   'test_machines',
   // Where backups go and how many stay (task VM-6): a controller must not redirect or thin out the owner's backups.
   'backups',
+  // Public mirror pre-push scan (task VM-869): limits and accepted findings decide what becomes public.
+  'mirrors',
 ] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */

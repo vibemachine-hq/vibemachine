@@ -35,11 +35,15 @@ export {
   enqueueMirrorPush,
   MIRROR_GATE,
   MIRROR_PUSH_JOB,
+  MIRROR_SCAN_GATE,
+  MIRROR_SCAN_OPTIONS,
   mirrorPushRunner,
+  mirrorScanConfig,
   MirrorTriggers,
   type GitExec,
   type MirrorPushOptions,
 } from './mirrors.js';
+export { hostGitleaks, scanRange, type GitleaksRunner, type MirrorScan, type ScanFinding } from './mirror-scan.js';
 export {
   deployKeySecret,
   DeployKeys,

@@ -1,6 +1,14 @@
 import type { Repo } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { integrationBlock, linkComments, repoBody, repoForm, repoHosting, syncReportText } from './model.js';
+import {
+  integrationBlock,
+  linkComments,
+  mirrorStatus,
+  repoBody,
+  repoForm,
+  repoHosting,
+  syncReportText,
+} from './model.js';
 
 const repo = {
   id: 'R1',
@@ -139,5 +147,40 @@ describe('integration and issue sync (VM-775)', () => {
     expect(syncReportText({ ...zero, pull_requests: 1, issues: 2, comments: 1, merged: 1, tasks_done: 2 })).toBe(
       'Synced: checked 1 pull request and 2 issues, 1 new comment, 1 merged, 2 tasks done.',
     );
+  });
+});
+
+describe('mirrorStatus (VM-869)', () => {
+  const job = (id: string, status: string, result: Record<string, unknown> | null, mirror = 'gh') => ({
+    id,
+    status,
+    params: { repo_id: 'R', mirror, branch: 'main' },
+    result,
+    ended_at: `2026-12-06T0${id}:00:00.000Z`,
+    created_at: '2026-12-06T00:00:00.000Z',
+  });
+  it('takes the newest scan and the newest push of the mirror', () => {
+    const jobs = [
+      job('5', 'running', null),
+      job('4', 'failed', {
+        status: 'blocked',
+        sha: 'b'.repeat(40),
+        scan: { status: 'findings', commits: 2, findings: [{}, {}], gitleaks: 'gitleaks v8.30.1' },
+      }),
+      job('3', 'succeeded', { status: 'pushed', sha: 'a'.repeat(40), scan: { status: 'clean', commits: 1 } }, 'other'),
+      job('2', 'succeeded', {
+        status: 'awaiting_approval',
+        sha: 'c'.repeat(40),
+        scan: { status: 'clean', commits: 1, findings: [] },
+      }),
+      job('1', 'succeeded', { repo: 'code', sha: 'd'.repeat(40) }), // before VM-869: no status
+    ];
+    expect(mirrorStatus(jobs, 'R', 'gh')).toEqual({
+      active: true,
+      scan: { status: 'findings', text: '2 findings · 2 commits', at: '2026-12-06T04:00:00.000Z', job_id: '4' },
+      push: { sha: 'd'.repeat(40), at: '2026-12-06T01:00:00.000Z' },
+    });
+    expect(mirrorStatus(jobs.slice(2), 'R', 'gh').scan?.text).toBe('clean · 1 commit');
+    expect(mirrorStatus([], 'R', 'gh')).toEqual({ scan: null, push: null, active: false });
   });
 });

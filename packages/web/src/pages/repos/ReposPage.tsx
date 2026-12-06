@@ -17,7 +17,15 @@ import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
-import { integrationBlock, repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
+import {
+  integrationBlock,
+  mirrorStatus,
+  repoBody,
+  repoForm,
+  repoHosting,
+  REPO_ROLE_HINT,
+  type RepoForm,
+} from './model.js';
 import { ReviewsCard } from './Reviews.js';
 
 export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
@@ -333,6 +341,21 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const mono = 'font-mono text-[12px]';
 
+/** The project's recent `mirror_push` jobs (task VM-869), followed while one runs. */
+function useMirrorJobs(projectId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['mirror-jobs', projectId],
+    enabled,
+    queryFn: async () =>
+      (
+        await api.ops.listJobs({
+          query: { filter: { kind: { eq: 'mirror_push' }, project_id: { eq: projectId } }, limit: 100 } as never,
+        })
+      ).items as unknown as Parameters<typeof mirrorStatus>[0],
+    refetchInterval: (q) => (q.state.data?.some((j) => j.status === 'queued' || j.status === 'running') ? 3000 : false),
+  });
+}
+
 function RepoCard({
   repo: r,
   project,
@@ -346,9 +369,12 @@ function RepoCard({
 }) {
   const provider = useProjectGitProvider(project);
   const hosting = repoHosting(r, provider);
+  const qc = useQueryClient();
+  const mirrorJobs = useMirrorJobs(project.id, r.mirrors.length > 0);
   const push = useMutation({
     mutationFn: (mirror: string) =>
       api.ops.pushRepoMirror({ params: { id: project.id, repo: r.id, mirror }, body: {} }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['mirror-jobs', project.id] }),
   });
   return (
     <Card className="flex h-full flex-col">
@@ -424,22 +450,45 @@ function RepoCard({
         <div className="mt-auto border-t border-bd px-4 py-2">
           <p className="mb-1 text-[12px] text-tx3">Mirrors (push-only)</p>
           <ul className="flex flex-col gap-1">
-            {r.mirrors.map((m) => (
-              <li key={m.name} className="flex min-w-0 items-center gap-2 text-[12px]">
-                <span className="shrink-0 font-semibold">{m.name}</span>
-                <span className={`min-w-0 flex-1 truncate text-tx3 ${mono}`} title={m.url}>
-                  {m.url}
-                </span>
-                {m.auto ? <Pill tone="teal">auto</Pill> : null}
-                <Button
-                  label={`Push ${r.merge_to} to ${m.name}`}
-                  disabled={push.isPending}
-                  onClick={() => push.mutate(m.name)}
-                >
-                  <Upload size={13} aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
+            {r.mirrors.map((m) => {
+              const st = mirrorStatus(mirrorJobs.data ?? [], r.id, m.name);
+              return (
+                <li key={m.name} className="flex min-w-0 flex-col gap-0.5 text-[12px]">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 font-semibold">{m.name}</span>
+                    <span className={`min-w-0 flex-1 truncate text-tx3 ${mono}`} title={m.url}>
+                      {m.url}
+                    </span>
+                    {m.auto ? <Pill tone="teal">auto</Pill> : null}
+                    <Button
+                      label={`Push ${r.merge_to} to ${m.name}`}
+                      disabled={push.isPending}
+                      onClick={() => push.mutate(m.name)}
+                    >
+                      <Upload size={13} aria-hidden="true" />
+                    </Button>
+                  </div>
+                  {/* Last pre-push scan and last push (task VM-869). */}
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-tx3">
+                    {st.scan ? (
+                      <Link
+                        to={`/jobs?job=${st.scan.job_id}`}
+                        className={`min-w-0 [overflow-wrap:anywhere] hover:underline ${st.scan.status === 'clean' ? 'text-green' : 'text-red'}`}
+                        title="Open the job log of this scan"
+                      >
+                        {`scan: ${st.scan.text} · ${ago(st.scan.at)}`}
+                      </Link>
+                    ) : (
+                      <span>not scanned yet</span>
+                    )}
+                    <span className={mono}>
+                      {st.push ? `pushed ${st.push.sha.slice(0, 12)} · ${ago(st.push.at)}` : 'never pushed'}
+                    </span>
+                    {st.active ? <span className="text-blue">push running…</span> : null}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
           {push.data ? <p className="mt-1 text-[12px] text-green">Push queued.</p> : null}
           {push.error ? <p className="mt-1 text-[12px] text-red">{errorMessage(push.error)}</p> : null}

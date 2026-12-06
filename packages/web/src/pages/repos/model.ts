@@ -189,3 +189,64 @@ export function syncReportText(r: {
   ].filter(Boolean);
   return `Synced: ${parts.join(', ')}.`;
 }
+
+/** What the Repos page shows per mirror (task VM-869): the last pre-push scan and the last push. */
+export interface MirrorStatus {
+  scan: {
+    status: 'clean' | 'findings';
+    /** `clean · 3 commits · gitleaks v8.30.1` / `2 findings · 3 commits`. */
+    text: string;
+    at: string;
+    job_id: string;
+  } | null;
+  push: { sha: string; at: string } | null;
+  /** A push job queued or running now. */
+  active: boolean;
+}
+
+interface MirrorJobLike {
+  id: string;
+  status: string;
+  params: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  ended_at?: string | null;
+  created_at: string;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The mirror's status from its `mirror_push` jobs (newest first, as the jobs list returns them). */
+export function mirrorStatus(jobs: readonly MirrorJobLike[], repoId: string, mirror: string): MirrorStatus {
+  const out: MirrorStatus = { scan: null, push: null, active: false };
+  for (const j of jobs) {
+    if (j.params.repo_id !== repoId || j.params.mirror !== mirror) continue;
+    if (j.status === 'queued' || j.status === 'running') {
+      out.active = true;
+      continue;
+    }
+    const r = (j.result ?? {}) as {
+      status?: string;
+      sha?: string;
+      scan?: { status?: string; commits?: number; gitleaks?: string; findings?: unknown[]; at?: string };
+    };
+    const at = j.ended_at ?? j.created_at;
+    if (!out.scan && r.scan && (r.scan.status === 'clean' || r.scan.status === 'findings')) {
+      const commits = plural(r.scan.commits ?? 0, 'commit');
+      out.scan = {
+        status: r.scan.status,
+        text:
+          r.scan.status === 'clean'
+            ? `clean · ${commits}${r.scan.gitleaks ? ` · ${r.scan.gitleaks}` : ''}`
+            : `${plural(r.scan.findings?.length ?? 0, 'finding')} · ${commits}`,
+        at: r.scan.at ?? at,
+        job_id: j.id,
+      };
+    }
+    // Pushes before the scan existed (VM-869) have no status: a succeeded job without one pushed.
+    if (!out.push && j.status === 'succeeded' && (r.status === 'pushed' || r.status === undefined) && r.sha) {
+      out.push = { sha: r.sha, at };
+    }
+    if (out.scan && out.push) break;
+  }
+  return out;
+}

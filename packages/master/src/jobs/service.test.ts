@@ -147,6 +147,16 @@ describe('a fake long job', () => {
     expect(() => jobs.retry(get(job.id), 'owner')).toThrow(/cannot retry a job that is succeeded/);
   });
 
+  it('an error marked permanent fails at once with its result, attempts left or not (VM-869)', async () => {
+    jobs.register('fake', () =>
+      Promise.reject(Object.assign(new Error('blocked by scan'), { permanent: true, result: { status: 'blocked' } })),
+    );
+    const job = enqueue('fake', { max_attempts: 3 });
+    jobs.tick();
+    await jobs.idle();
+    expect(get(job.id)).toMatchObject({ status: 'failed', attempts: 1, result: { status: 'blocked' } });
+  });
+
   it('a kind without a runner fails at once without retries', async () => {
     const job = enqueue('unknown_kind');
     await jobs.drain();
