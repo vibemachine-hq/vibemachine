@@ -17,7 +17,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -b && node ../../scripts/build-info.mjs dist/build-info.json"
+    "build": "tsc -b && node -e \"require('fs').copyFileSync('../../images/vibemachine-run/vibem-clone.mjs', 'dist/vibem-clone.mjs')\" && node ../../scripts/build-info.mjs dist/build-info.json"
   },
   "dependencies": {
     "@vibem/agent-adapters": "workspace:*",

@@ -73,12 +73,29 @@ interface Grant {
   projectId?: string;
   /** The one branch the token may push (task VM-806: the session branch); absent = read-only. */
   push?: { branch: string };
+  /**
+   * The node's own token for the session (task VM-963): post-run push, push on demand, salvage and terminal pushes of
+   * SSH repos go through the proxy instead of the node holding the deploy key. Never in the container; the agent's
+   * `permissions.<role>` do not apply (the node pushes the session branch for every run type), the push rules do.
+   */
+  node?: true;
+  /** Epoch ms after which the token is dead (node tokens). */
+  expiresAt?: number;
 }
+
+/** How long a node token lives (re-issued on every `secrets.request` of the session, VM-963). */
+export const NODE_PROXY_TTL_MS = 6 * 60 * 60_000;
 
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 /** The user name runs present (any is accepted; the token decides). */
 export const READ_PROXY_USER = 'vibem-run';
 export const READ_PROXY_PREFIX = '/git-proxy';
+/**
+ * Session env of the node's own proxy token (task VM-963): node-only, stripped from the container. The node fetches and
+ * pushes SSH repos through the proxy with it; `VIBEM_GIT_NODE_PROXY` is the path prefix on the master.
+ */
+export const NODE_PROXY_TOKEN_ENV = 'VIBEM_GIT_NODE_PROXY_TOKEN';
+export const NODE_PROXY_ENV = 'VIBEM_GIT_NODE_PROXY';
 
 const NAME = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}';
 const PATH = new RegExp(`^/git-proxy/(?:(${NAME})/)?(${NAME})\\.git(/info/refs|/git-upload-pack|/git-receive-pack)$`);
@@ -86,6 +103,8 @@ const PATH = new RegExp(`^/git-proxy/(?:(${NAME})/)?(${NAME})\\.git(/info/refs|/
 /** Per-run read tokens of the proxy. */
 export class GitReadProxy {
   private readonly grants = new Map<string, Grant>();
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   /**
    * A fresh token for a run (an earlier one of the run is revoked): reads in `scope`, and pushes to `push.branch` of
@@ -100,6 +119,7 @@ export class GitReadProxy {
   ): { username: string; token: string } {
     this.revoke(runId);
     const token = `vgr_${randomBytes(24).toString('base64url')}`;
+    this.prune();
     this.grants.set(hash(token), {
       runId,
       scope,
@@ -109,14 +129,49 @@ export class GitReadProxy {
     return { username: READ_PROXY_USER, token };
   }
 
-  /** Ends every token of a run (run end). */
+  /**
+   * The node's token for a session (task VM-963; an earlier node token of the session is revoked): reads the session's
+   * project and pushes `push.branch` there when given, for {@link NODE_PROXY_TTL_MS}. It outlives the run's own tokens
+   * ({@link revoke} leaves it): the node pushes after the run ended and salvages lost runs later.
+   */
+  issueNode(sessionId: string, projectId: string, push?: { branch: string }, ttlMs = NODE_PROXY_TTL_MS) {
+    this.revokeNode(sessionId);
+    this.prune();
+    const token = `vgn_${randomBytes(24).toString('base64url')}`;
+    this.grants.set(hash(token), {
+      runId: sessionId,
+      scope: 'project',
+      projectId,
+      node: true,
+      expiresAt: this.now() + ttlMs,
+      ...(push ? { push: { branch: push.branch } } : {}),
+    });
+    return { username: READ_PROXY_USER, token };
+  }
+
+  /** Ends every token of a run (run end) except its node token. */
   revoke(runId: string): void {
-    for (const [h, g] of this.grants) if (g.runId === runId) this.grants.delete(h);
+    for (const [h, g] of this.grants) if (g.runId === runId && !g.node) this.grants.delete(h);
+  }
+
+  /** Ends the node token of a session (salvaged, terminal pushed). */
+  revokeNode(sessionId: string): void {
+    for (const [h, g] of this.grants) if (g.runId === sessionId && g.node) this.grants.delete(h);
   }
 
   /** The grant of a token, if it is live. */
   access(token: string): Grant | undefined {
-    return this.grants.get(hash(token));
+    const grant = this.grants.get(hash(token));
+    if (grant?.expiresAt !== undefined && grant.expiresAt <= this.now()) {
+      this.grants.delete(hash(token));
+      return undefined;
+    }
+    return grant;
+  }
+
+  private prune(): void {
+    const now = this.now();
+    for (const [h, g] of this.grants) if (g.expiresAt !== undefined && g.expiresAt <= now) this.grants.delete(h);
   }
 }
 
@@ -153,6 +208,8 @@ export interface ProxyPushAudit {
   /** `ok` = the upstream took it (HTTP 200; per-ref results are in git's own report), else why not. */
   result: 'ok' | 'refused' | 'upstream_error';
   reason?: string;
+  /** Pushed by the session's node with its node token (post-run push, salvage: VM-963), not by the agent. */
+  node?: true;
 }
 
 /** Agent pushes of the own run branch (task VM-806). */
@@ -237,10 +294,11 @@ async function serve(
     if (!push || !grant.push) {
       return fail(reply, 403, 'forbidden', 'read-only: this session cannot push; its node pushes the run branch');
     }
-    if (!push.mayPush(grant.runId)) {
+    // The node's own token (VM-963) pushes the session branch for every run type: the agent's permissions do not apply.
+    if (!grant.node && !push.mayPush(grant.runId)) {
       return fail(reply, 403, 'forbidden', 'permissions: git.push_own is denied for this run type');
     }
-  } else if (mayFetch && !mayFetch(grant.runId)) {
+  } else if (!grant.node && mayFetch && !mayFetch(grant.runId)) {
     return fail(reply, 403, 'forbidden', 'permissions: git.clone or git.fetch is denied for this run type');
   }
   // Unknown and foreign repos look the same (no probing for names).
@@ -313,7 +371,7 @@ async function serve(
               done(status === 200, status === 200 ? undefined : (error ?? `upstream HTTP ${status ?? '?'}`)),
             slot,
           );
-    return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send);
+    return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send, grant.node);
   }
   if (found.ssh) return bridge!.serve(request, reply, found.ssh, false, slot);
   forward(request, reply, target!, found.authorization, undefined, undefined, slot);
@@ -448,10 +506,11 @@ async function servePush(
   branch: string,
   push: ProxyPushOptions,
   send: PushSender,
+  node?: true,
 ): Promise<void> {
   const limits = push.limits(runId);
   const audit = (a: Omit<ProxyPushAudit, 'run_id' | 'project' | 'repo'>) =>
-    push.onPush?.({ run_id: runId, project: found.project, repo, ...a });
+    push.onPush?.({ run_id: runId, project: found.project, repo, ...a, ...(node ? { node } : {}) });
   let raw: { body: Buffer; over: boolean };
   try {
     raw = await readBody(request, limits.maxBytes);

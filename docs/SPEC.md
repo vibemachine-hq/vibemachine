@@ -334,7 +334,7 @@ one project.
   `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
   hooks off (like workspace terminals, task 498) — and the node asks the master for git credentials with
   `secrets.request` on the lost run: the master answers only for a run `lost` on that node within 7 days, with fresh
-  read + push tokens of the project's machine account under a salvage name (plus SSH/generic-remote credentials; never
+  read + push tokens of the project's machine account under a salvage name (plus generic-remote credentials and, for SSH repos, the node token of the master's git proxy, VM-963; never
   the run token, vault secrets or account credentials). The node pushes the run branch of every writable repo with
   commits (never forced) and only then removes the session dir and reports `run.salvaged {run_id, pushed[{repo,
   branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried on the next
@@ -552,8 +552,18 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   VM-857 limits and stats cover these operations. The master tells the node with `VIBEM_GIT_READ_PROXY_SSH=1` in the
   session env; the node then rewrites SSH repos to the proxy like provider repos (task VM-961): `url.<proxy>/<name>.git`
   `insteadOf` the record remote and its other spellings (`ssh://` with and without `:22`, scp-like with and without a
-  leading `/`), so remote URLs agents or tools write in either form fetch through the proxy too. The deploy key and
-  pinned host keys stay node-only for the node's own git (post-run push, merges, salvage) and reach no container.
+  leading `/`), so remote URLs agents or tools write in either form fetch through the proxy too. **The deploy key and
+  pinned host keys never leave the master (task VM-963):** the node's own git for SSH repos (a node-prepared clone,
+  the post-run push, push on demand, salvage, terminal pushes, the file browser copy) goes through the proxy too, with
+  the session's **node token** (`VIBEM_GIT_NODE_PROXY_TOKEN` + `VIBEM_GIT_NODE_PROXY` = the proxy path, node-only in the
+  session env of runs, terminals, scripts and salvages of projects with SSH repos, never in a container): it reads the
+  session's project and pushes only the session branch (a run's branch, a terminal's `vibem/term-<id>`; scripts read
+  only), under VM-806's push rules but not the agent's `permissions.<role>` (the node pushes for every run type;
+  audited `run.agent_push` with `node: true`). It outlives the run's own tokens for post-run git and later salvage
+  (6 h, re-issued on each `secrets.request`, revoked on `run.salvaged`). The node reaches the proxy like a host run
+  (`vibem-master` + `http.curloptResolve` with the master's CA over TLS) and rewrites each SSH repo's spellings with
+  `insteadOf`; the token goes to git as `http.<proxy>/.extraHeader` through `GIT_CONFIG_*` env (never argv or a repo
+  config). ssh itself is never allowed on a node. Post-run merges of SSH repos run on the master (§17.33).
   The node rewrites the repos it holds node-only credentials for (provider fallback and generic remotes) to the proxy,
   sets `VIBEM_GIT_PROXY_URL` (the proxy as the container reaches it, with the master's CA in the session git config)
   and the session credential helper answers for any URL under the proxy with the read token, read from the env at
@@ -1470,8 +1480,9 @@ of all settings plus the settings sections, and jump to the platform or project 
    This holds for every run type (dev, test, merge, research, design, parallel test, chat, both controllers). On the
    docker runtime the clone step is a **first container of the run** (`<run id>-clone`: the run image, `argv true`,
    the session mounts, user, `VIBEM_CLONE_PLAN`, the session secrets over stdin, the run's network policy and DNS/hosts
-   entries, memory ≤ 1 GiB); host runs run the script as a node child process (from the source tree; without it the
-   node prepares the repos). Then the node finishes the session on the fresh clone, before the agent's container:
+   entries, memory ≤ 1 GiB); host runs run the script as a node child process (the copy the node's build ships in
+   `@vibem/node/dist/vibem-clone.mjs`, so image and native installs have it — VM-972; else the source tree's; without
+   either the node prepares the repos). Then the node finishes the session on the fresh clone, before the agent's container:
    `afterClone` records the start commits and missing reference repos the step reported, refuses a start branch/tag
    no repo has, generates the rule files (§6.3) and excludes them when untracked, reports what the other repos brought
    (`fetched`, VM-772: the tracked head against the one this node saw at the project's last session start, kept as
@@ -1485,7 +1496,7 @@ of all settings plus the settings sections, and jump to the platform or project 
    whose proxy does not serve SSH (no `VIBEM_GIT_READ_PROXY_SSH`) — the node clones each repo **fresh into the
    session** before the run starts: `git init` in the session dir, `origin` = the record URL, a fetch of every branch
    as `origin/*` with the node's credentials for that repo (command line and env only, never in the repo's config;
-   SSH with the session's deploy key dir), then the same start as the clone step (start ref, else the continued
+   SSH repos through the master's proxy with the node token, VM-963), then the same start as the clone step (start ref, else the continued
    session branch, else the tracked branch; reference repos detached, an empty directory when their branch is
    missing; an empty remote leaves the branch unborn), rule files and the `fetched` report from `tracked-heads.json`.
    No shared mirror, no `objects/info/alternates`, nothing of another session; the run mounts only its session `ws`
@@ -1503,8 +1514,9 @@ of all settings plus the settings sections, and jump to the platform or project 
    node-owned **staging repo per session** (`<root>/<slug>/sessions/<id>/push/<repo>.git`: never mounted, removed with
    the session). A push first fetches the remote's branches into it with the node's credentials (mostly known
    objects: the import brought the session's history), runs the size/core-dump check (VM-675) against them and pushes
-   to the record URL. Node-side merges (task 333, `git.merge`) fetch the remote into a throwaway bare repo
-   (`<root>/<slug>/merges/<id>.git`, full history for the merge base) and remove it afterwards. A later session
+   to the record URL (SSH repos: the proxy with the node token, VM-963). Node-side merges (task 333, `git.merge`, generic
+   remotes with a vault credential only; SSH remotes merge on the master since VM-963) fetch the remote into a throwaway
+   bare repo (`<root>/<slug>/merges/<id>.git`, full history for the merge base) and remove it afterwards. A later session
    continues its branch when the remote still has it.
    *What is left of node repo copies (task VM-955):* no run path reads, fetches or mounts a node-wide repo. The only
    node-owned repos outside a session are (a) the **file browser's copy** `<root>/<slug>/browse/<repo>.git` (§14.1:
@@ -4157,8 +4169,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   merges of them are node-side (task 333).
 - **Merges without an API**: the node merges in a throwaway repo (fast-forward, else merge commit) and pushes `merge_to`
   with the remote's credential; conflicts → merge task as before.
-  Implemented (task 333): node protocol 14 `git.merge` on the **run's node** (it has the credentials); the master sends the
-  credential only over TLS/loopback (like session secrets). A `merge_to` that moved between fetch and push is refused
+  Implemented (task 333): node protocol 14 `git.merge` on the **run's node** (it has the credentials) for generic remotes
+  with a vault credential; the master sends the credential only over TLS/loopback (like session secrets). SSH remotes
+  merge **on the master** (task VM-963): the same steps in a throwaway bare repo under `<data>/ssh-merge/` with the
+  deploy key (0600 in a 0700 dir, removed afterwards) and the bridge's locked-down ssh options; `git.merge` has no SSH
+  field any more. A `merge_to` that moved between fetch and push is refused
   by the remote (no force) and reported as `run.merge_failed`; an offline node too. Conflict-branch cleanup (task
   300) stays provider-only — on generic remotes the old conflicting branch is kept. PR mode (§17.13) requires a provider with
   `pullRequests`.
@@ -4169,10 +4184,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads.
 - **SSH deploy keys** (implemented, task 323): `GET /projects/:id/deploy-key` (generated on first use, ed25519, private
   part in the vault), `rotate`; host keys pinned on the first run of a project with that host (`ssh-keyscan` from the
-  master); nodes get key + pinned lines in the session env (never the container) and connect strictly. A run that
-  fails with "Host key verification failed" makes the master rescan: a different key is stored as pending
-  (`GET /known-hosts`), `known_host.changed` is published and an urgent inbox decision asks the owner; accepting
-  (item or `POST /known-hosts/:host/accept`) pins it. Node-side merges (333) work over SSH too.
+  master); only the master connects, strictly against the pinned keys: the git proxy's SSH bridge (fetch and pushes of
+  runs and nodes, §4.2 read proxy) and the master's merges (VM-963). Nodes never get the key or the host keys (task
+  VM-963; before it they got both in the session env). A connection that fails with "Host key verification failed"
+  makes the master rescan: a different key is stored as pending (`GET /known-hosts`), `known_host.changed` is
+  published and an urgent inbox decision asks the owner; accepting (item or `POST /known-hosts/:host/accept`) pins it.
 - **Project machine account** (implemented, task VM-795): `GET /projects/:id/git-account` shows the account whose
   per-run scoped tokens runs, terminals and scripts get (`mode: machine`, login `vibem-<slug>`; Gitea admin mode and
   the built-in server), whether it exists yet, its token count where the provider knows it without side effects (the

@@ -461,6 +461,35 @@ export class RunExecutor {
   }
 
   /** The internal CA for sessions when they reach the master over https (task VM-34), else undefined. */
+  /**
+   * How the node itself reaches this session's SSH repos (task VM-963): the master's git proxy with the node token
+   * from the session env, as the host runtime reaches it (`vibem-master` + `http.curloptResolve` over TLS with the
+   * master's CA, else the plain URL). Undefined without a token (no SSH repos, or an older master).
+   */
+  private async sshProxy(secrets: Readonly<Record<string, string>>): Promise<SshCredentials | undefined> {
+    const token = secrets[NODE_PROXY_TOKEN_ENV];
+    const path = secrets[NODE_PROXY_ENV];
+    if (!token || !path || !/^\/[A-Za-z0-9/_-]*$/.test(path)) return undefined;
+    const ca = this.sessionCa();
+    const base = await readProxyBase({
+      masterUrl: this.opts.masterUrl,
+      ca,
+      restricted: false,
+      host: true,
+      certNames: () => this.masterCertNames(),
+      resolve: this.opts.resolveHost ?? resolveHost,
+      gitVersion: this.opts.hostGitVersion ?? localGitVersion,
+    });
+    if (base.plainBecause) this.opts.log?.(`SSH repos through the master's git proxy: ${base.plainBecause}`);
+    const u = new URL(base.base);
+    return {
+      url: `${u.origin}${u.pathname.replace(/\/+$/, '')}${path}`,
+      token,
+      ...(base.tls && ca ? { ca } : {}),
+      ...(base.tls?.resolve ? { resolve: base.tls.resolve } : {}),
+    };
+  }
+
   private sessionCa(): string | undefined {
     return this.opts.masterCa && /^https:/i.test(this.opts.masterUrl) ? this.opts.masterCa : undefined;
   }
@@ -850,7 +879,7 @@ export class RunExecutor {
       }
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, log);
-      const ssh = sshCredentials(secrets);
+      const ssh = await this.sshProxy(secrets);
       const { commits: list, push } = this.opts.workspace;
       const pushed: NodeRunSalvagedMessage['pushed'] = [];
       const failed: string[] = [];
@@ -1017,7 +1046,7 @@ export class RunExecutor {
         }
         const credentials = gitCredentials(secrets);
         const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
-        const ssh = sshCredentials(secrets);
+        const ssh = await this.sshProxy(secrets);
         const end = await this.pushTerminal(spec, ws, credentials, remoteCreds, ssh);
         errors.push(...end.errors);
         await this.finishSalvage(spec, end.pushed, errors);
@@ -1249,7 +1278,7 @@ export class RunExecutor {
       const secrets = await channel.requestSecrets(spec.id);
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`script ${spec.id}: ${msg}`));
-      const ssh = sshCredentials(secrets);
+      const ssh = await this.sshProxy(secrets);
       const checkout = await this.sessionCheckout(
         `script ${spec.id}`,
         {
@@ -1512,7 +1541,7 @@ export class RunExecutor {
       const secrets = await channel.requestSecrets(spec.id);
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
-      const ssh = sshCredentials(secrets);
+      const ssh = await this.sshProxy(secrets);
       const checkout = await this.sessionCheckout(
         `terminal ${spec.id}`,
         {
@@ -2495,7 +2524,7 @@ export class RunExecutor {
       done('ok', { detail: Object.keys(secrets).length ? `names: ${Object.keys(secrets).sort().join(', ')}` : 'none' });
       credentials = gitCredentials(secrets);
       remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
-      ssh = sshCredentials(secrets);
+      ssh = await this.sshProxy(secrets);
       // git checks the host name against the master's certificate: it reaches the read proxy as `vibem-master` over
       // TLS with the pinned CA where it can, else on the plain port of the same master (task VM-580).
       const proxyBase = readProxyPath(secrets)
@@ -3515,13 +3544,21 @@ export interface CloneStepRequest {
 }
 
 /**
- * The clone step script on this node for host runs (task VM-952): the run image's copy is not on the host, the source
- * tree's is (`images/vibemachine-run/vibem-clone.mjs`, from `src/` and `dist/` alike); undefined when missing.
+ * The clone step script on this node for host runs (task VM-952): the run image's copy is not on the host. The node's
+ * build ships a copy beside its code (`dist/vibem-clone.mjs`, task VM-972), so installs without the source tree — the
+ * vibemachine image's `/app/master` deploy and the native bundle built from it — have it; a source checkout (vitest on
+ * `src/`) falls back to `images/vibemachine-run/vibem-clone.mjs`, the one source file. Undefined when neither exists.
  */
-export function hostCloneScript(): string | undefined {
-  const path = fileURLToPath(new URL('../../../images/vibemachine-run/vibem-clone.mjs', import.meta.url));
-  return existsSync(path) ? path : undefined;
+export function hostCloneScript(moduleUrl: string = import.meta.url): string | undefined {
+  for (const rel of [`./${CLONE_SCRIPT_NAME}`, `../../../images/vibemachine-run/${CLONE_SCRIPT_NAME}`]) {
+    const path = fileURLToPath(new URL(rel, moduleUrl));
+    if (existsSync(path)) return path;
+  }
+  return undefined;
 }
+
+/** File name of the clone step script (images/vibemachine-run, copied into the node's `dist/` by its build). */
+export const CLONE_SCRIPT_NAME = 'vibem-clone.mjs';
 
 /** A workspace terminal's checkout + container (task 481). */
 export interface WorkspaceShellSpec {
@@ -3777,12 +3814,12 @@ export function containerSecrets(env: Readonly<Record<string, string>>): Record<
   const {
     VIBEM_GIT_PUSH_TOKEN: _push,
     [REMOTE_CREDS_ENV]: _remotes,
-    [SSH_KEY_ENV]: _key,
-    [KNOWN_HOSTS_ENV]: _known,
+    [NODE_PROXY_TOKEN_ENV]: _nodeToken,
+    [NODE_PROXY_ENV]: _nodeProxy,
     [REGISTRY_AUTH_ENV]: _registry,
     ...rest
   } = env;
-  return rest;
+  return Object.fromEntries(Object.entries(rest).filter(([k]) => !LEGACY_SSH_ENV.includes(k)));
 }
 
 /**
@@ -3798,15 +3835,14 @@ export function registryContainerEnv(env: Readonly<Record<string, string>>): Rec
 /** Set (`1`) by a master whose git proxy serves SSH remotes (task VM-960); not a secret. */
 export const READ_PROXY_SSH_ENV = 'VIBEM_GIT_READ_PROXY_SSH';
 
-/** Session env variables with the SSH deploy key and pinned host keys (task 323): node-only. */
-export const SSH_KEY_ENV = 'VIBEM_GIT_SSH_KEY';
-export const KNOWN_HOSTS_ENV = 'VIBEM_GIT_KNOWN_HOSTS';
-
-/** The project's SSH deploy key and pinned host keys from the session env (task 323). */
-export function sshCredentials(env: Readonly<Record<string, string>>): SshCredentials | undefined {
-  const key = env[SSH_KEY_ENV];
-  return key ? { key, knownHosts: env[KNOWN_HOSTS_ENV] ?? '' } : undefined;
-}
+/**
+ * The node's own token for the master's git proxy and the proxy's path (task VM-963): node-only, never in the
+ * container. The node fetches and pushes SSH repos through the proxy with it (the deploy key stays on the master).
+ */
+export const NODE_PROXY_TOKEN_ENV = 'VIBEM_GIT_NODE_PROXY_TOKEN';
+export const NODE_PROXY_ENV = 'VIBEM_GIT_NODE_PROXY';
+/** What masters before VM-963 sent (the deploy key and host keys): still kept out of containers. */
+const LEGACY_SSH_ENV = ['VIBEM_GIT_SSH_KEY', 'VIBEM_GIT_KNOWN_HOSTS'];
 
 /**
  * The master's read-only git proxy for the run (tasks VM-237, VM-804): the master sends its path with a proxy read

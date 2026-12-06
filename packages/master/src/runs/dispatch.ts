@@ -1261,10 +1261,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (danger && (danger.specs.length > 0 || danger.notes.length > 0)) this.dangerPlans.set(run.id, danger);
     else this.dangerPlans.delete(run.id);
     // A manual chat works on its own branch (task 80), so it never mixes with a run's work.
-    const branch =
-      run.mode === 'chat'
-        ? `vibem/chat-${run.id}`
-        : (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
+    const branch = runBranch(run, workspace);
     const account = run.account_id ? repos.accounts.get(run.account_id) : undefined;
     // The prompt builder's "no network" also narrows the runtime (task 309): full egress becomes the allowlist
     // (package registries + the master and git provider the node adds).
@@ -1761,4 +1758,14 @@ export function taskFilesNote(key: string, { files, skipped }: TaskFiles): strin
 /** The time-left warning of a work run (task VM-169): the setting, at most a quarter of the limit; 0 = none. */
 export function warnBefore(mode: { max_run_minutes: number; warn_before_minutes: number }): number {
   return Math.min(mode.warn_before_minutes, Math.floor(mode.max_run_minutes / 4));
+}
+
+/** The session branch of a run (a manual chat works on its own branch, task 80; else the workspace repo's pattern). */
+export function runBranch(
+  run: Pick<Run, 'id' | 'mode'>,
+  workspace: { agent_branch_pattern?: string | null } | undefined,
+): string {
+  return run.mode === 'chat'
+    ? `vibem/chat-${run.id}`
+    : (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
 }

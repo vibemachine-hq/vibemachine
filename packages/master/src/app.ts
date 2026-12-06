@@ -146,6 +146,7 @@ import {
   NodeRunDispatcher,
   RunService,
   RunSummaries,
+  runBranch,
   runStartRepo,
   selectMode,
 } from './runs/index.js';
@@ -227,22 +228,28 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
-import type { Config, ExtensionRegistry } from '@vibem/shared';
+import type { Config, ExtensionRegistry, MergeBranchResult } from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
 import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from './integrations/legacy.js';
 import { legacyBridge, type LegacyBridge } from './integrations/legacy-bridge.js';
 import { registerGitHttp } from './git/http.js';
-import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from './git/read-proxy.js';
+import {
+  GitReadProxy,
+  NODE_PROXY_ENV,
+  NODE_PROXY_TOKEN_ENV,
+  projectReadProxyUpstream,
+  READ_PROXY_PREFIX,
+  registerGitReadProxy,
+} from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { SshBridge } from './git/ssh-bridge.js';
+import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
 import {
   DeployKeys,
   HOST_KEY_FAILURE,
-  KNOWN_HOSTS_ENV,
   KnownHosts,
-  SSH_KEY_ENV,
   sshRemote,
   MIRROR_GATE,
   MIRROR_SCAN_GATE,
@@ -1007,7 +1014,7 @@ export async function buildApp({
               ? { project_id: db.repos.runs.get(push.run_id)!.project_id }
               : {}),
             run_id: push.run_id,
-            summary: `agent push ${push.result}: ${push.repo} ${push.updates.map((u) => u.ref.replace(/^refs\/heads\//, '')).join(', ')}${push.reason ? ` (${push.reason.slice(0, 200)})` : ''}`,
+            summary: `${push.node ? 'node' : 'agent'} push ${push.result}: ${push.repo} ${push.updates.map((u) => u.ref.replace(/^refs\/heads\//, '')).join(', ')}${push.reason ? ` (${push.reason.slice(0, 200)})` : ''}`,
             data: { ...push },
           });
         },
@@ -1638,19 +1645,31 @@ export async function buildApp({
           ...(secretVault
             ? {
                 sessionSecrets: (() => {
-                  // Deploy key + pinned host keys of SSH remotes (node-only, task 323).
+                  // SSH remotes (VM-963): the deploy key and pinned host keys stay on the master. The node gets its own
+                  // proxy token (node-only, never in the container) and fetches/pushes the session's SSH repos through
+                  // the master's git proxy (post-run push, push on demand, salvage, terminal pushes); merges run on
+                  // the master (`masterSshMerge`).
                   const sshSource = (run: { id: string; project_id: string }): Record<string, string> => {
-                    const remotes = db.repos.repos
-                      .list(run.project_id)
-                      .map((r) => r.remote)
-                      .filter((r) => sshRemote(r));
                     const project = db.repos.projects.get(run.project_id);
-                    if (remotes.length === 0 || !project || !deployKeys || !knownHosts) return {};
+                    if (!project || !gitReadProxy || !deployKeys) return {};
+                    if (!db.repos.repos.list(project.id).some((r) => sshRemote(r.remote))) return {};
                     deployKeys.ensure(project);
-                    return {
-                      [SSH_KEY_ENV]: deployKeys.privateKey(project.id) ?? '',
-                      [KNOWN_HOSTS_ENV]: knownHosts.lines(remotes),
-                    };
+                    const own = db.repos.runs.get(run.id);
+                    // The branch the node may push: the run's own, a workspace terminal's (task 481); scripts read only.
+                    const branch = own
+                      ? runBranch(
+                          own,
+                          db.repos.repos.list(project.id).find((r) => r.role === 'workspace'),
+                        )
+                      : terminalService?.sessionTarget(run.id)
+                        ? `vibem/term-${run.id.toLowerCase()}`
+                        : undefined;
+                    const { token } = gitReadProxy.issueNode(
+                      run.id,
+                      project.id,
+                      branch && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) ? { branch } : undefined,
+                    );
+                    return { [NODE_PROXY_TOKEN_ENV]: token, [NODE_PROXY_ENV]: READ_PROXY_PREFIX };
                   };
                   // Credentials of generic remotes (node-only, task 332).
                   const remoteSource = (run: { id: string; project_id: string }): Record<string, string> =>
@@ -1988,16 +2007,34 @@ export async function buildApp({
     }
     return parseCredential(secretVault.reveal(repo.credential));
   };
-  // The deploy key + pinned host keys for a node-side merge of an SSH remote (task 323).
-  const mergeSsh = (repo: Repo, nodeId: string): { key: string; known_hosts: string } | null => {
-    if (!sshRemote(repo.remote) || !deployKeys || !knownHosts || !db) return null;
-    if (nodeService && !nodeService.channelSecure(nodeId) && env.nodeSecretsInsecure !== true) {
-      throw new HttpError(403, 'forbidden', 'deploy keys are only sent to nodes over TLS or loopback');
+  // Merges of SSH remotes run on the master (task VM-963): the deploy key and pinned host keys never leave it.
+  const sshMerger =
+    db && deployKeys && knownHosts
+      ? new SshMerger({
+          dir: join(env.dataDir, 'ssh-merge'),
+          onHostKeyFailure: (remote) => {
+            const repo = db.repos.projects
+              .list()
+              .flatMap((p) => db.repos.repos.list(p.id).map((r) => ({ project: p.id, remote: r.remote })))
+              .find((r) => r.remote === remote);
+            void knownHosts.recheck(remote, repo?.project ?? null);
+          },
+        })
+      : undefined;
+  const masterSshMerge = (repo: Repo, input: SshMergeInput): Promise<MergeBranchResult> => {
+    const project = db?.repos.projects.get(repo.project_id);
+    if (!sshMerger || !project || !deployKeys || !knownHosts) {
+      throw new HttpError(503, 'unavailable', 'SSH remotes need the secrets vault (the deploy key) on the master');
     }
-    const project = db.repos.projects.get(repo.project_id);
-    if (!project) return null;
     deployKeys.ensure(project);
-    return { key: deployKeys.privateKey(project.id) ?? '', known_hosts: knownHosts.lines([repo.remote]) };
+    return sshMerger.merge(
+      {
+        remote: repo.remote,
+        key: deployKeys.privateKey(project.id) ?? '',
+        knownHosts: knownHosts.lines([repo.remote]),
+      },
+      input,
+    );
   };
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   // The post-run merge queue (task 52); the scheduler asks it whether merges are in flight (VM-183).
@@ -2084,17 +2121,19 @@ export async function buildApp({
                 }
               : {}),
             ...(bus ? { events: bus } : {}),
+            // SSH remotes merge on the master (VM-963); generic remotes with a vault credential on the run's node.
             nodeMerge: (run, repo, input) =>
-              nodeService.gitMerge(run.node_id ?? '', {
-                project_slug: db.repos.projects.get(run.project_id)?.slug ?? '',
-                repo: runStartRepo(repo),
-                head: input.head,
-                base: input.base,
-                title: input.title,
-                delete_head: input.deleteHead === true,
-                credentials: mergeCredentials(repo, run.node_id ?? ''),
-                ssh: mergeSsh(repo, run.node_id ?? ''),
-              }),
+              sshRemote(repo.remote)
+                ? masterSshMerge(repo, input)
+                : nodeService.gitMerge(run.node_id ?? '', {
+                    project_slug: db.repos.projects.get(run.project_id)?.slug ?? '',
+                    repo: runStartRepo(repo),
+                    head: input.head,
+                    base: input.base,
+                    title: input.title,
+                    delete_head: input.deleteHead === true,
+                    credentials: mergeCredentials(repo, run.node_id ?? ''),
+                  }),
           })),
         })
       : undefined;
@@ -2120,7 +2159,11 @@ export async function buildApp({
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
       step: (nodeId, msg) => runDispatcher.onStep(nodeId, msg),
       lost: (nodeId, active, previousExit) => runDispatcher.onNodeSessions(nodeId, active, previousExit),
-      salvaged: (nodeId, msg) => runSalvage?.onSalvaged(nodeId, msg),
+      salvaged: (nodeId, msg) => {
+        // The salvage pushed through the proxy with the node token (VM-963): it ends with the salvage.
+        gitReadProxy?.revokeNode(msg.run_id);
+        runSalvage?.onSalvaged(nodeId, msg);
+      },
       unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
     };
   }

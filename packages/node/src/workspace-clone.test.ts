@@ -414,10 +414,9 @@ describe('sessions the run clones itself (VM-952)', () => {
         repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote, push_allow: ['origin'] }),
         repo({ name: 'gh', remote: remoteUrl, path: 'gh' }),
       ];
-      const ssh = {
-        key: '-----BEGIN PRIVATE KEY-----\nnode-only\n-----END PRIVATE KEY-----\n',
-        knownHosts: 'pinned\n',
-      };
+      // The node's own proxy token (VM-963) stays node-side.
+      const nodeToken = stand.proxy.issueNode(RUN, 'p-alpha', { branch: `vibem/run-${RUN}` }).token;
+      const ssh = { url: stand.proxyUrl, token: nodeToken };
       const inp = input(RUN, repos, { readProxy: stand.proxyUrl, readProxySsh: true, ssh });
       const prepared = await wm.prepare(inp);
       expect(prepared.clone?.plan.repos.map((r) => r.remote)).toEqual([wsRemote, remoteUrl]);
@@ -425,8 +424,10 @@ describe('sessions the run clones itself (VM-952)', () => {
       const gitconfig = await readFile(prepared.env.GIT_CONFIG_GLOBAL!, 'utf8');
       for (const spelling of sshRemoteSpellings(remoteUrl)!.spellings)
         expect(gitconfig).toContain(`insteadOf = "${spelling}"`);
-      expect(gitconfig).not.toMatch(/node-only|pinned|sshCommand/);
+      expect(gitconfig).not.toContain(nodeToken);
+      expect(gitconfig).not.toMatch(/sshCommand|extraHeader/);
       expect(Object.keys(prepared.env).join(' ')).not.toMatch(/SSH/);
+      expect(JSON.stringify(prepared.env)).not.toContain(nodeToken);
       const { code, tracker, steps } = await cloneStep(prepared, { VIBEM_GIT_READ_TOKEN: token });
       expect(code, steps.join('\n')).toBe(0);
       const ws = await wm.afterClone(inp, prepared, { repos: tracker.repos, warnings: tracker.warnings });
@@ -443,6 +444,49 @@ describe('sessions the run clones itself (VM-952)', () => {
         const { stdout } = await exec('git', ['ls-remote', spelling, 'refs/heads/main'], { env });
         expect(stdout.split('\t')[0]).toBe(head);
       }
+    } finally {
+      await stand.close();
+    }
+  });
+
+  it('VM-963: the node pushes SSH repos through the proxy with its own token, no deploy key on the node', async () => {
+    const RUN = '01RUNSSHPUSH00000000000001';
+    const stand = await startReadProxyStand(join(tmp, 'stand'), {}, { [RUN]: 'alpha' }, { alpha: { gh: 'gh-up' } });
+    try {
+      const branch = `vibem/run-${RUN}`;
+      const remoteUrl = standSshRemote('gh-up');
+      const wsRemote = remote('ws', { 'a.md': 'a\n' });
+      const repos = [
+        repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote, push_allow: [] }),
+        repo({ name: 'gh', remote: remoteUrl, path: 'gh' }),
+      ];
+      const nodeToken = stand.proxy.issueNode(RUN, 'p-alpha', { branch }).token;
+      const ssh = { url: stand.proxyUrl, token: nodeToken };
+      // The node clones the SSH repo itself through the proxy (a session without the clone step).
+      const ws = await wm.prepare(input(RUN, repos, { clone: false, ssh }));
+      const gh = ws.repos.find((r) => r.name === 'gh')!;
+      expect(await readFile(join(gh.dir, 'README.md'), 'utf8')).toBe('# gh-up\n');
+      await writeFile(join(gh.dir, 'new.md'), 'new\n');
+      git(gh.dir, 'add', 'new.md');
+      git(gh.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-m', 'feat: over the proxy');
+      // Post-run push (also push on demand and salvage: the same call) with the node token; the agent's push_own is
+      // denied on this proxy, the node token is not bound by it.
+      await wm.push('alpha', RUN, repos[1]!, branch, undefined, ssh);
+      expect(git(stand.seeder.repoDir('gh-up'), 'log', '--format=%s', '-1', branch)).toBe('feat: over the proxy');
+      expect(stand.pushes.map((p) => [p.result, p.node, p.updates.map((u) => u.ref)])).toEqual([
+        ['ok', true, [`refs/heads/${branch}`]],
+      ]);
+      // Nothing of the token or a key on disk outside git's env; no ssh dir without a CA.
+      expect(existsSync(join(tmp, 'nodes', '.ssh', 'alpha', RUN))).toBe(false);
+      // Another branch is refused by the proxy's push rules.
+      git(gh.dir, 'branch', 'other');
+      await expect(wm.push('alpha', RUN, repos[1]!, 'other', undefined, ssh)).rejects.toThrow();
+      expect(stand.pushes.at(-1)?.result).toBe('refused');
+      // Without the node token the SSH repo is refused before any transport (ssh is never allowed on the node).
+      await expect(wm.push('alpha', RUN, repos[1]!, branch)).rejects.toThrow(/remote transport ssh is not allowed/);
+      // A dead token: 401.
+      stand.proxy.revokeNode(RUN);
+      await expect(wm.push('alpha', RUN, repos[1]!, branch, undefined, ssh)).rejects.toThrow();
     } finally {
       await stand.close();
     }

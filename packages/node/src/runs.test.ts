@@ -2824,8 +2824,9 @@ describe('RunExecutor post-run git (task 269)', () => {
             { repo: 'gen', remote: 'https://github.com/o/gen.git', username: 'bot', password: 'gen-pw' },
             { repo: 'bad', remote: 'git@host:x.git', username: 'u', password: 'p' },
           ]),
-          VIBEM_GIT_SSH_KEY: '-----BEGIN PRIVATE KEY-----\nssh-secret\n-----END PRIVATE KEY-----\n',
-          VIBEM_GIT_KNOWN_HOSTS: 'git.example ssh-ed25519 AAAA\n',
+          // The node's own git proxy token for SSH repos (VM-963; the deploy key stays on the master).
+          VIBEM_GIT_NODE_PROXY_TOKEN: 'vgn_node-secret',
+          VIBEM_GIT_NODE_PROXY: '/git-proxy',
         }),
     });
     runtime.script({ output: [], exitCode: 0 });
@@ -2841,13 +2842,10 @@ describe('RunExecutor post-run git (task 269)', () => {
     // Generic remotes (task 332): their credential is the node's only, per repo, never in the container.
     expect(prepareRemote).toEqual({ gen: { username: 'bot', token: 'gen-pw', origin: 'https://github.com' } });
     expect(JSON.stringify({ env, secretEnv })).not.toContain('gen-pw');
-    // SSH deploy key + pinned host keys (task 323): node-only too.
-    expect(prepareSsh).toEqual({
-      key: '-----BEGIN PRIVATE KEY-----\nssh-secret\n-----END PRIVATE KEY-----\n',
-      knownHosts: 'git.example ssh-ed25519 AAAA\n',
-    });
-    expect(JSON.stringify({ env, secretEnv })).not.toContain('ssh-secret');
-    expect(secretEnv.VIBEM_GIT_KNOWN_HOSTS).toBeUndefined();
+    // SSH repos through the master's git proxy with the node token (VM-963): node-only too.
+    expect(prepareSsh).toEqual({ url: 'http://m/git-proxy', token: 'vgn_node-secret' });
+    expect(JSON.stringify({ env, secretEnv })).not.toContain('vgn_node-secret');
+    expect(secretEnv.VIBEM_GIT_NODE_PROXY).toBeUndefined();
     expect(calls).toEqual([
       'commits workspace',
       `push workspace vibem/run-${RUN} vibem-alpha:gt-1`,

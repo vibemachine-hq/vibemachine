@@ -91,6 +91,7 @@ export {
   type PreparedRepo,
   type PreparedWorkspace,
   type PrepareInput,
+  type SshCredentials,
   type WorkspaceRepo,
 } from './workspace.js';
 export { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type DockerEngineOptions } from './docker/engine.js';
