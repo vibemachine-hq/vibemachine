@@ -1371,7 +1371,16 @@ export const NodeRunStartMessage = z.object({
      * Docker-in-run (task 97, config `docker_in_run`): the run gets a filtered Docker socket for sibling containers
      * (test stacks) that may use `mem_limit_mb` together; absent = no Docker access.
      */
-    docker_in_run: z.object({ mem_limit_mb: z.int().min(256) }).optional(),
+    docker_in_run: z
+      .object({
+        mem_limit_mb: z.int().min(256),
+        /**
+         * The pids cap of each sibling container (task VM-860); absent = 1024. Raised for a run that reserved test
+         * services needing more (GitLab CE: 4096).
+         */
+        max_pids: z.int().min(64).optional(),
+      })
+      .optional(),
     /**
      * Host devices passed into the run's container (task 519): exposed, connected devices of this node the run's task
      * requires (by label). `readonly` → read-only device node; `no-format` → read-write, the agent is told not to

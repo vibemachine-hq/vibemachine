@@ -7,7 +7,9 @@
 //   node scripts/it-services.mjs up <svc...> [--env-file F]      start, wait, provision; prints `export VAR=…` lines
 //   node scripts/it-services.mjs down <svc...> | --all           remove them (and the run's network once empty)
 //   node scripts/it-services.mjs run <svc...> -- <command...>    up, run the command with the env, always down
-//   options: --heavy (allow services marked heavy: GitLab CE, Harbor — nightly on a node that fits them)
+//   options: --heavy (allow services marked heavy: GitLab CE, Harbor — nightly from a runbook that reserves them,
+//            requires.resources; in a run every service must fit its Docker-in-run budget, VIBEM_DOCKER_MEM_MB /
+//            VIBEM_DOCKER_MAX_PIDS, task VM-860)
 //
 // Inside a run with Docker-in-run (VIBEM_RUN_ID set, DOCKER_HOST = the run's socket proxy; scripts/it-docker.sh) a
 // published port would bind to the host, out of reach: the services join a network of their own
@@ -288,7 +290,7 @@ export const SERVICES = {
   },
   harbor: {
     unwired:
-      'multi-container (installer + compose); runs nightly on a node that fits it once VM-860 places heavy tests',
+      'multi-container (installer + compose); once wired it runs nightly from a runbook that reserves it (VM-860)',
     heavy: true,
     memory: '4g',
   },
@@ -405,8 +407,89 @@ export function refusal(svc, def, { heavy }) {
   if (def.privileged && IN_RUN)
     return `${svc} needs a privileged container, which runs may not start: use a test machine (vibem test-machine create, VM-534)`;
   if (def.heavy && !heavy)
-    return `${svc} is heavy (${def.memory}): it runs nightly on a node that fits it; pass --heavy to start it anyway`;
+    return (
+      `${svc} is heavy (${def.memory}, ${def.pids ?? '?'} pids): it runs nightly from a runbook that reserves it ` +
+      `(requires.resources, VM-860), not in the gate; pass --heavy to start it anyway`
+    );
   return null;
+}
+
+/** `4g` / `512m` → MB. */
+export function memoryMb(text) {
+  const m = /^(\d+)([mg])$/.exec(String(text ?? ''));
+  if (!m) return 0;
+  return Number(m[1]) * (m[2] === 'g' ? 1024 : 1);
+}
+
+/**
+ * What the run's Docker proxy lets its sibling containers use (task VM-860; the node sets both in runs with
+ * Docker-in-run): memory of all of them together and the pids cap of each. null outside runs or on older nodes.
+ */
+export function runBudget(env = process.env) {
+  const mem = Number(env.VIBEM_DOCKER_MEM_MB);
+  const pids = Number(env.VIBEM_DOCKER_MAX_PIDS);
+  if (!(mem > 0) || !(pids > 0)) return null;
+  return { memMb: mem, maxPids: pids };
+}
+
+/**
+ * Why these services do not fit the run's Docker-in-run budget, or null (task VM-860). Too little memory makes the
+ * proxy refuse the container; a pids cap below the service's would be lowered silently and the service then aborts
+ * (exit 134) when it cannot start a thread, so both are refused up front with what to do.
+ */
+export function budgetRefusal(svcs, budget) {
+  if (!budget) return null;
+  const how =
+    'heavy suites run from a runbook that reserves them (requires.resources: memory_mb, pids), e.g. nightly; ' +
+    'light ones fit docker_in_run.mem_limit_mb';
+  const need = svcs.reduce((n, s) => n + memoryMb(SERVICES[s]?.memory), 0);
+  if (need > budget.memMb) {
+    return `${svcs.join(' + ')} ${svcs.length === 1 ? 'needs' : 'need'} ${need} MB, more than this run's Docker-in-run budget of ${budget.memMb} MB: ${how}`;
+  }
+  for (const s of svcs) {
+    const pids = SERVICES[s]?.pids ?? 256;
+    if (pids > budget.maxPids) {
+      return (
+        `${s} needs ${pids} pids, above this run's per-container cap of ${budget.maxPids}: it would abort at the ` +
+        `pids limit (exit 134); ${how}`
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether a service ran into its pids limit (task VM-860): the cgroup's `pids.events` while it runs, its exit code
+ * after; a line to print, or null. A service that cannot start a thread usually aborts (exit 134, SIGABRT).
+ */
+export function pidsProblem(svc, { events, exitCode, limit }) {
+  const hits = /^max (\d+)$/m.exec(events ?? '');
+  if (hits && Number(hits[1]) > 0) {
+    return `${svc} hit its pids limit (${limit}) ${hits[1]} time(s): raise its pids in the catalog and the run's reservation`;
+  }
+  if (exitCode === 134) {
+    return `${svc} exited 134 (SIGABRT): most often a thread it could not start at its pids limit (${limit})`;
+  }
+  return null;
+}
+
+/** {@link pidsProblem} of a live or exited container; null when Docker cannot tell. */
+function pidsCheck(svc, name) {
+  const limit = SERVICES[svc]?.pids ?? 256;
+  let events = '';
+  let exitCode = null;
+  try {
+    events = docker(['exec', name, 'cat', '/sys/fs/cgroup/pids.events']);
+  } catch {
+    /* stopped, or no cat in the image */
+  }
+  try {
+    const state = JSON.parse(docker(['inspect', '--format', '{{json .State}}', name]));
+    if (!state.Running) exitCode = state.ExitCode;
+  } catch {
+    /* gone */
+  }
+  return pidsProblem(svc, { events, exitCode, limit });
 }
 
 const envKey = (svc, key) => `VIBEM_IT_${svc.toUpperCase()}_${key}`;
@@ -475,10 +558,12 @@ export async function up(svc, opts = {}) {
     } catch {
       /* none */
     }
+    const pids = pidsCheck(svc, name);
     removeContainer(name);
-    throw new Error(`${svc}: ${err instanceof Error ? err.message : String(err)}${logs ? `\n${logs}` : ''}`, {
-      cause: err,
-    });
+    throw new Error(
+      `${svc}: ${err instanceof Error ? err.message : String(err)}${pids ? `\n${pids}` : ''}${logs ? `\n${logs}` : ''}`,
+      { cause: err },
+    );
   }
 }
 
@@ -574,6 +659,11 @@ async function main(argv) {
       return 3;
     }
   }
+  const over = IN_RUN ? budgetRefusal(svcs, runBudget()) : null;
+  if (over) {
+    console.error(over);
+    return 3;
+  }
   if (cmd === 'run' && !command.length) {
     console.error('run <svc...> -- <command...>');
     return 2;
@@ -613,6 +703,13 @@ async function main(argv) {
   }
   try {
     const r = spawnSync(command[0], command.slice(1), { stdio: 'inherit', env: { ...process.env, ...env } });
+    // A failed suite: say whether a service ran into its pids limit before the services go (task VM-860).
+    if (r.status !== 0) {
+      for (const s of started) {
+        const p = pidsCheck(s, containerName(s));
+        if (p) console.error(p);
+      }
+    }
     return r.status ?? 1;
   } finally {
     cleanup();

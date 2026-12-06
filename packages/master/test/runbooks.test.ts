@@ -63,11 +63,13 @@ describe('RunbookService', () => {
     const events = new EventBus({ repos: db.repos });
     const project = db.repos.projects.create({ slug: 'tv', name: 'TV', kind: 'workshop' } as never);
     const started: string[] = [];
+    const reserved: unknown[] = [];
     const service = new RunbookService({
       repos: db.repos,
       events,
-      startChat: async (p, body, actor) => {
+      startChat: async (p, body, actor, opts) => {
         started.push(body.text);
+        reserved.push(opts?.services);
         return db.repos.runs.create({
           project_id: p.id,
           mode: 'chat',
@@ -80,7 +82,7 @@ describe('RunbookService', () => {
         } as never) as Run;
       },
     });
-    return { events, project, started, service };
+    return { events, project, started, reserved, service };
   };
 
   it('runs as a chat with the filled prompt, remembers the run and records its end', async () => {
@@ -105,6 +107,28 @@ describe('RunbookService', () => {
     // Another run's end is not this runbook's.
     service.onRunEnded({ id: '01KAAAAAAAAAAAAAAAAAAAAAAA', status: 'failed', reason: null });
     expect(db.repos.events.list({ types: ['runbook.finished'] })).toHaveLength(1);
+  });
+
+  it('test services it requires are reserved for its run; patch keeps, null drops them (VM-860)', async () => {
+    const { reserved, service } = setup();
+    const rb = service.create(
+      'tv',
+      {
+        name: 'Heavy suites',
+        prompt: 'Run the GitLab suite',
+        requires: { resources: { memory_mb: 6144, pids: 4096 } },
+      },
+      'owner',
+    );
+    expect(rb.requires).toEqual({ tools: [], devices: [], resources: { memory_mb: 6144, pids: 4096 } });
+    await service.run(rb.id, {}, 'owner');
+    expect(reserved[0]).toEqual({ reservation: { memory_mb: 6144, pids: 4096 }, source: 'runbook Heavy suites' });
+    const kept = service.patch(rb.id, { requires: { tools: ['docker'] } }, undefined, 'owner');
+    expect(kept.requires).toEqual({ tools: ['docker'], devices: [], resources: { memory_mb: 6144, pids: 4096 } });
+    const dropped = service.patch(rb.id, { requires: { resources: null } }, undefined, 'owner');
+    expect(dropped.requires).toEqual({ tools: ['docker'], devices: [] });
+    await service.run(rb.id, {}, 'owner');
+    expect(reserved[1]).toBeUndefined();
   });
 
   it('a rename is refused for a taken name and publishes runbook.renamed (task VM-103)', () => {

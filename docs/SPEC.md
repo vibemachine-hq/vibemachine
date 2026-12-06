@@ -4383,7 +4383,8 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
   read-only, fresh every chat, local changes not kept; repos the owner can push to are `code` repos whose changes go on
   the chat branch and merge like any work. Workshop prompts say so (tweaks belong in the auto-committed workspace).
 - *Runbooks (task 456):* `Runbook {name, prompt (the steps, with {{input}} placeholders), inputs [{name, default?,
-  description?}], requires {tools, devices}, expected_result, policy ask|auto, trigger}` per project, saved by the owner or the
+  description?}], requires {tools, devices, resources?}, expected_result, policy ask|auto, trigger}` per project (`resources`
+  = what its test services need beside the run, reserved by placement, VM-860, §17.44.9), saved by the owner or the
   project's controller (a chat agent saves one with `vibem runbook add`). **Run now** (UI, `vibem runbook run <id>
   --input k=v`, controller) opens a chat session whose first message is the prompt with the inputs filled in (defaults
   for missing ones; a required input without value or an unknown one is a 400; saving steps with a `{{placeholder}}`
@@ -5532,13 +5533,33 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    Portainer CE, sshd, docker-in-docker, Ollama with a tiny model, Plane. Light services run in test runs that touch
    the area; heavy ones (GitLab CE, Harbor: ~4 GB+) only nightly on a node that fits them, with memory and pids
    requests (VM-860). Fixtures for item 1 are recorded against these where possible.
+   **Light and heavy (VM-860).** Light = Gitea, Forgejo, `registry:2`, ntfy, Conduit, Mailpit, Vault, Portainer, sshd
+   (≤ 512 MB, ≤ 256 pids each): they fit the default `docker_in_run.mem_limit_mb` and may run in any test run or dev run
+   that needs them; the gate itself starts none. Heavy = GitLab CE (4 GB, 4096 pids), later Harbor and Plane: never in
+   the gate or an ordinary test run. They run from a **runbook that reserves them**: `requires.resources`
+   (`memory_mb`, `pids`, `cpus`; `vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`) is added to the
+   run's requests on top of its own (capped) requests and recorded as `resources.services`, so placement takes only a
+   node whose allocatable resources hold the run and its services (otherwise `no_placement` names what is short); an
+   idle session keeps the services' share. Dispatch raises the run's Docker-in-run memory budget to the reserved memory
+   and its per-container pids cap (default 1024) to the reserved pids (`docker_in_run.max_pids`; the node's
+   `runtime.docker_in_run_max_mb` still caps the memory). Nightly = a project schedule with action `runbook` and the
+   runbook's policy `auto`. In a run the node exports the budget as `VIBEM_DOCKER_MEM_MB` / `VIBEM_DOCKER_MAX_PIDS`;
+   `it-services.mjs` refuses services that would not fit it (the proxy would refuse the memory, and a pids cap below
+   the service's would be lowered silently and end in an unexplained exit 134) and, when a service or the suite fails,
+   names a pids limit hit (the cgroup's `pids.events`, or exit 134 = SIGABRT) instead of leaving a bare exit code. The
+   run itself reports its own pids limit hits as before (VM-758).
    `scripts/it-services.mjs up|run|down <svc…>` starts them (Gitea, Forgejo, `registry:2` with htpasswd, ntfy,
    Conduit, Mailpit, Vault dev, Portainer CE and sshd in runs; docker-in-docker and kind need a privileged container,
    so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Harbor and Plane are multi-container and not wired
    yet). Ollama was dropped from the plan (owner 2026-12-06).
 3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Bitbucket, Docker Hub, Jira Cloud, Slack,
    Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
-   spend caps for paid APIs (checklist VM-861). On demand or nightly; a missing token skips with one owner-check item.
+   spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,
+   secret names, spend cap and what runs). On demand or nightly; a missing token skips with one owner-check item.
+   Paid APIs (Gemini, OpenRouter) run only below `integrations.smoke_spend_cap_usd.<provider>` (default 1 USD): the
+   provider's own meter (OpenRouter: the key's usage) or, without one (Gemini), the master's ledger of the costs smoke
+   checks reported this calendar month (from the `integration.smoke` events); at the cap the result is `capped` and
+   nothing is called (`0` = never); an unknown spend does not stop today's free checks.
    Never part of the gate; never spends the owner's main accounts (rule 5).
    The master runs them (principle 1, tokens never enter a run): fixed vault secrets `SMOKE_<PROVIDER>_…`
    (`LIVE_SMOKE_PROVIDERS`), one read-only call each that spends nothing (GitHub `/user`, a GHCR and a Docker Hub

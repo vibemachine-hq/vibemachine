@@ -589,7 +589,7 @@ export const integrationCommands: Command[] = [
 
 /** One line per provider, then the totals and what to do about skipped ones. */
 export function smokeLines(r: LiveSmokeReport): string[] {
-  const mark = { ok: 'ok     ', failed: 'FAILED ', skipped: 'skipped', refused: 'REFUSED' } as const;
+  const mark = { ok: 'ok     ', failed: 'FAILED ', skipped: 'skipped', refused: 'REFUSED', capped: 'capped ' } as const;
   const lines = r.results.map((x) => {
     const what =
       x.status === 'skipped'
@@ -599,7 +599,11 @@ export function smokeLines(r: LiveSmokeReport): string[] {
           : (x.error ?? '');
     return `${mark[x.status]} ${x.provider.padEnd(11)} ${what}${x.status === 'ok' || x.status === 'failed' ? ` (${x.ms} ms)` : ''}`;
   });
-  lines.push('', `${r.ok} ok, ${r.failed} failed, ${r.skipped} skipped, ${r.refused} refused`);
+  lines.push(
+    '',
+    `${r.ok} ok, ${r.failed} failed, ${r.skipped} skipped, ${r.refused} refused` +
+      (r.capped ? `, ${r.capped} capped (spend cap reached)` : ''),
+  );
   if (r.skipped)
     lines.push('store test-account tokens with: vibem secret set <NAME> (see the owner check in the inbox)');
   return lines;

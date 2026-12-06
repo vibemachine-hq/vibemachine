@@ -115,7 +115,7 @@ test('old URLs land on the Integrations tabs; Settings keeps notification routin
   }
   // AI hosts the accounts page, MCP the catalog.
   await page.goto(`${base()}/integrations/ai`);
-  await expect(page.getByText('claude-max').first()).toBeVisible();
+  await expect(page.getByText('claude-max').locator('visible=true').first()).toBeVisible();
   await shot(page, info, 'integrations-ai');
   await page.goto(`${base()}/integrations/mcp`);
   await expect(

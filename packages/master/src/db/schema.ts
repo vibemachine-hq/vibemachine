@@ -59,6 +59,7 @@ import type {
   InboxStatus,
   InboxType,
   JsonObject,
+  Runbook,
   RunbookInput,
   RunbookTrigger,
   ScheduleAction,
@@ -1154,7 +1155,7 @@ export const runbooks = sqliteTable(
     name: text('name').notNull(),
     prompt: text('prompt').notNull(),
     inputs: json<RunbookInput[]>('inputs').notNull(),
-    requires: json<{ tools: string[]; devices: string[] }>('requires').notNull(),
+    requires: json<Runbook['requires']>('requires').notNull(),
     expected_result: text('expected_result').notNull().default(''),
     policy: text('policy').$type<'ask' | 'auto'>().notNull().default('ask'),
     /** Task VM-31: `{kind: 'device_online', device}` or null. */

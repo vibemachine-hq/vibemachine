@@ -121,7 +121,11 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   sshd; GitLab with `--heavy`; dind/kind only on test machines) memory-capped as `vibem-test-<svc>[-<run>]` and hands
   the test `VIBEM_IT_<SVC>_*` env (in runs: own network, container name, native port). Adapters pass
   `packages/master/test/integration-contract.ts` on fixtures recorded with `test/http-fixtures.ts`
-  (`VIBEM_FIXTURES_RECORD=1` re-records, scrubbed at record time). Live smoke of cloud providers runs on the master:
+  (`VIBEM_FIXTURES_RECORD=1` re-records, scrubbed at record time). Light services (≤ 512 MB) may run in any run that
+  needs them; the gate starts none. Heavy ones (GitLab CE; `--heavy`) never run in the gate or an ordinary test run:
+  only from a runbook that reserves them (`vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`, nightly via
+  a `runbook` schedule; task VM-860); in a run the script refuses what does not fit the node-set budget
+  (`VIBEM_DOCKER_MEM_MB`/`VIBEM_DOCKER_MAX_PIDS`). Live smoke of cloud providers runs on the master:
   `vibem integration smoke` (test-account tokens `SMOKE_*` in the vault; never in the gate).
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
   itself (`scripts/it-docker.sh`: the service gets a network of its own, listens on the test port and is reached by

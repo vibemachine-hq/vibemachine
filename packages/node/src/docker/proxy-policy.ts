@@ -18,6 +18,8 @@ export interface ProxyRun {
   restricted: boolean;
   /** `docker_in_run.mem_limit_mb`: the memory all of the run's sibling containers may use together. */
   memLimitMb: number;
+  /** Per-container pids cap (`docker_in_run.max_pids`, task VM-860: reserved test services); absent = 1024. */
+  maxPids?: number | undefined;
 }
 
 export class ProxyDenied extends Error {
@@ -276,7 +278,7 @@ export function rewriteContainerCreate(
   hc.Memory = memory;
   hc.MemorySwap = memory;
   const pids = Number(hc.PidsLimit ?? 0);
-  hc.PidsLimit = pids > 0 ? Math.min(pids, 1024) : 512;
+  hc.PidsLimit = pids > 0 ? Math.min(pids, Math.max(run.maxPids ?? 1024, 1024)) : 512;
   // Published ports stay on the node's loopback (never the LAN); "publish all" would bind every interface.
   hc.PublishAllPorts = false;
   const pb = hc.PortBindings as Record<string, { HostIp?: string; HostPort?: string }[] | null> | undefined;

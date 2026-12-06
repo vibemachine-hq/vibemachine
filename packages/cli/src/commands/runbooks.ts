@@ -1,5 +1,5 @@
 // Runbook commands (SPEC §17.34, API.md "Runbooks"; task 456): repeatable procedures of a project, run as a chat.
-import type { Runbook, RunbookInput, RunbookPatch } from '@vibem/shared';
+import type { Runbook, RunbookInput, RunbookPatch, ServiceReservation } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { idOrName } from './by-name.js';
@@ -22,6 +22,13 @@ const FIELD_OPTIONS: Record<string, OptionSpec> = {
   },
   tool: { type: 'string', multiple: true, value: '<name>', description: 'a tool it needs (repeatable)' },
   device: { type: 'string', multiple: true, value: '<name>', description: 'a device it needs (repeatable)' },
+  'reserve-memory': {
+    type: 'string',
+    value: '<MB>',
+    description: 'memory its test services need beside the run (heavy suites, VM-860): placement reserves it',
+  },
+  'reserve-pids': { type: 'string', value: '<n>', description: 'pids its test services need (per container cap too)' },
+  'reserve-cpus': { type: 'string', value: '<n>', description: 'CPUs its test services need' },
   expect: { type: 'string', value: '<text>', description: 'the expected result' },
   policy: {
     type: 'string',
@@ -34,6 +41,39 @@ const FIELD_OPTIONS: Record<string, OptionSpec> = {
     description: 'run (or ask to run) when this device comes online: its label, name or vendor:product[:serial]',
   },
 };
+
+/** `--reserve-memory/--reserve-pids/--reserve-cpus` (task VM-860), or undefined when none is given. */
+export function reservation(ctx: Pick<Context, 'str' | 'command'>): ServiceReservation | undefined {
+  const out: ServiceReservation = {};
+  for (const [flag, key] of [
+    ['reserve-memory', 'memory_mb'],
+    ['reserve-pids', 'pids'],
+    ['reserve-cpus', 'cpus'],
+  ] as const) {
+    const v = ctx.str(flag);
+    if (v === undefined) continue;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0 || (key !== 'cpus' && !Number.isInteger(n))) {
+      throw new UsageError(
+        `--${flag}: expected a ${key === 'cpus' ? 'number' : 'whole number'}, got ${v}`,
+        ctx.command,
+      );
+    }
+    out[key] = n;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** `6144 MB, 4096 pids` of a runbook's reservation, or null. */
+export function reservationText(r: ServiceReservation | undefined): string | null {
+  if (!r) return null;
+  const parts = [
+    r.memory_mb ? `${r.memory_mb} MB` : '',
+    r.pids ? `${r.pids} pids` : '',
+    r.cpus ? `${r.cpus} CPUs` : '',
+  ].filter(Boolean);
+  return parts.length ? parts.join(', ') : null;
+}
 
 async function text(ctx: Context, value: string | undefined): Promise<string | undefined> {
   if (value === undefined) return undefined;
@@ -119,6 +159,7 @@ export const runbookCommands: Command[] = [
           ['name', r.name],
           ['inputs', r.inputs.length ? String(r.inputs.length) : '—'],
           ['needs', [...r.requires.tools, ...r.requires.devices].join(', ') || '—'],
+          ['reserves', reservationText(r.requires.resources) ?? '—'],
           ['expected', r.expected_result || '—'],
           ['policy', r.policy],
           ['trigger', triggerText(r) ?? '—'],
@@ -134,7 +175,7 @@ export const runbookCommands: Command[] = [
   {
     path: ['runbook', 'add'],
     summary:
-      'save a runbook: --steps <text|-|@file> [--input name[=default]] [--tool t] [--device d] [--expect text] [--on-device d]',
+      'save a runbook: --steps <text|-|@file> [--input name[=default]] [--tool t] [--device d] [--reserve-memory MB] [--reserve-pids n] [--expect text] [--on-device d]',
     args: [{ name: 'name', required: true }],
     write: true,
     options: { project: projectOpt, ...FIELD_OPTIONS },
@@ -147,13 +188,16 @@ export const runbookCommands: Command[] = [
       const pol = policy(ctx);
       const expect = ctx.str('expect');
       const onDevice = ctx.str('on-device');
+      const reserve = reservation(ctx);
       const r = await ctx.call('createRunbook', {
         params: { id: ctx.project() },
         body: {
           name: ctx.arg('name') as string,
           prompt: steps,
           ...(ins ? { inputs: ins } : {}),
-          ...(tools.length || devices.length ? { requires: { tools, devices } } : {}),
+          ...(tools.length || devices.length || reserve
+            ? { requires: { tools, devices, ...(reserve ? { resources: reserve } : {}) } }
+            : {}),
           ...(expect !== undefined ? { expected_result: expect } : {}),
           ...(pol ? { policy: pol } : {}),
           ...(onDevice !== undefined ? { trigger: { kind: 'device_online' as const, device: onDevice } } : {}),
@@ -171,6 +215,7 @@ export const runbookCommands: Command[] = [
       name: { type: 'string', value: '<name>', description: 'new name' },
       ...FIELD_OPTIONS,
       'no-trigger': { type: 'boolean', description: 'remove the device trigger' },
+      'no-reserve': { type: 'boolean', description: 'drop the test-service reservation' },
     },
     async run(ctx) {
       const body: RunbookPatch = {};
@@ -183,6 +228,11 @@ export const runbookCommands: Command[] = [
       const tools = ctx.strs('tool');
       const devices = ctx.strs('device');
       if (tools.length || devices.length) body.requires = { tools, devices };
+      const reserve = reservation(ctx);
+      if (reserve && ctx.flag('no-reserve')) {
+        throw new UsageError('--reserve-* and --no-reserve exclude each other', ctx.command);
+      }
+      if (reserve || ctx.flag('no-reserve')) body.requires = { ...body.requires, resources: reserve ?? null };
       const expect = ctx.str('expect');
       if (expect !== undefined) body.expected_result = expect;
       const pol = policy(ctx);

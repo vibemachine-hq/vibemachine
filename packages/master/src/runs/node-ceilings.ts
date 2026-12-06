@@ -40,7 +40,7 @@ export function applyNodeCeilings(node: Pick<Node, 'name' | 'settings'>, payload
       notes.push(`docker_in_run off: ${node.name} does not allow Docker in runs`);
     } else if (cap !== null && payload.docker_in_run.mem_limit_mb > cap) {
       notes.push(`docker_in_run memory ${payload.docker_in_run.mem_limit_mb} MB capped at ${node.name}'s ${cap} MB`);
-      payload.docker_in_run = { mem_limit_mb: cap };
+      payload.docker_in_run = { ...payload.docker_in_run, mem_limit_mb: cap };
     }
   }
   const devices = filterDevices(node, payload.devices);

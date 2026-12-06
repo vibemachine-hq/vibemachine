@@ -8,7 +8,7 @@ export interface RunbookCreateInput {
   name: string;
   prompt: string;
   inputs?: RunbookInput[];
-  requires?: { tools: string[]; devices: string[] };
+  requires?: Runbook['requires'];
   expected_result?: string;
   policy?: 'ask' | 'auto';
   trigger?: RunbookTrigger | null;
