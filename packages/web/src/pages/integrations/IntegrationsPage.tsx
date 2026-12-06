@@ -42,6 +42,7 @@ import {
   managedElsewhere,
   nameProblem,
   PANEL_TABS,
+  projectRolesKey,
   providerChoices,
   providerLabel,
   suggestName,
@@ -55,7 +56,6 @@ import {
 
 export const INTEGRATIONS_KEY = ['integrations', 'list'] as const;
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
-const projectRolesKey = (id: string) => ['integrations', 'project-roles', id] as const;
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';

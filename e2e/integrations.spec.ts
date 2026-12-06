@@ -137,3 +137,28 @@ test('old URLs land on the Integrations tabs; Settings keeps notification routin
   await expect(page.getByRole('link', { name: 'Accounts', exact: true })).toHaveCount(0);
   expect(problems).toEqual([]);
 });
+
+test('project settings: integration roles with source, set and back to the default (VM-1039)', async ({
+  page,
+}, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  await page.goto(`${base()}/projects/shop/settings?section=integrations`);
+  const roles = page.getByRole('list', { name: 'Integration roles' });
+  await expect(roles).toBeVisible();
+  const notify = roles.getByRole('listitem').filter({ hasText: /^notify/i });
+  await shot(page, info, 'project-integration-roles');
+  // Pick web push for this project only, save: the source says so.
+  await notify.getByRole('checkbox', { name: 'webpush' }).check();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(notify).toContainText('this project');
+  await shot(page, info, 'project-integration-roles-set');
+  // Back to the default.
+  await notify.getByRole('checkbox', { name: 'Use the default' }).check();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(notify).not.toContainText('this project');
+  expect(problems).toEqual([]);
+});

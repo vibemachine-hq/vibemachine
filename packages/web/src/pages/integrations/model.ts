@@ -52,6 +52,9 @@ export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrate
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Query key of a project's roles (`GET /projects/:id/integrations`). */
+export const projectRolesKey = (id: string) => ['integrations', 'project-roles', id] as const;
+
 /** The tab of a URL segment; null = unknown (the page redirects to Git). */
 export function tabOf(segment: string | undefined): IntegrationTab | null {
   return INTEGRATION_TABS.find((t) => t.path === segment) ?? null;

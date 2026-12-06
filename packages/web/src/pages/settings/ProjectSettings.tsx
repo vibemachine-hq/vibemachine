@@ -37,6 +37,7 @@ import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { ProjectTools } from '../tools/ProjectTools.js';
 import { RegistrySettings } from './RegistrySettings.js';
+import { ProjectIntegrationRoles } from '../integrations/ProjectRoles.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 
@@ -46,10 +47,20 @@ const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
 type SectionKey =
-  'general' | 'mcp' | 'skills' | 'prompts' | 'tools' | 'registry' | 'secrets' | 'permissions' | 'danger';
+  | 'general'
+  | 'integrations'
+  | 'mcp'
+  | 'skills'
+  | 'prompts'
+  | 'tools'
+  | 'registry'
+  | 'secrets'
+  | 'permissions'
+  | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
+  { key: 'integrations', label: 'Integrations' },
   { key: 'mcp', label: 'MCP' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompts' },
@@ -151,6 +162,12 @@ export function ProjectSettings({ project }: { project: Project }) {
               <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />
               {doc.error ? <Note tone="red">{errorMessage(doc.error)}</Note> : !doc.data ? <Note>Loading…</Note> : null}
             </>
+          ) : section === 'integrations' ? (
+            doc.error ? (
+              <Note tone="red">{errorMessage(doc.error)}</Note>
+            ) : (
+              <ProjectIntegrationRoles project={project} doc={doc.data} rows={rows} editing={editing} />
+            )
           ) : section === 'mcp' ? (
             <ProjectMcp project={project} doc={doc.data} />
           ) : section === 'skills' ? (

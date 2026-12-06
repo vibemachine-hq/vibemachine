@@ -5326,8 +5326,11 @@ providers, remote test, SSH host keys and the `git.*` keys; Registry: the regist
 Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
 integrations not mirrored from those records ("Other integrations"). Settings lost Git, Registry and MCP (old URLs
 redirect, query kept); Settings › Notifications keeps routing, approvals and the link target and links to the tab;
-`/accounts` redirects to `/integrations/ai`; the sidebar's Accounts entry became Integrations. The project roles
-section: VM-1039.
+`/accounts` redirects to `/integrations/ai`; the sidebar's Accounts entry became Integrations. VM-1039: Project
+settings › Integrations lists every role with its effective integrations (linked to their tab), the source (this
+project / global default / platform default), the warnings, and a picker (single roles: a select, list roles:
+checkboxes) of the integrations of the role's kind that are enabled and allowed for the project; it stages
+`integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override.
 
 #### 17.44.8 Migration and compatibility
 The safety procedure is implemented in VM-858: data migrations in code (`data_migrations`, `vibem-master migrate
