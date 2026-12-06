@@ -3,3 +3,4 @@ export { RepoService, type RepoServiceOptions } from './repos.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './slug.js';
 export { PROJECT_TEMPLATES, rulesMarkdown, templateFiles, type ProjectTemplate } from './template.js';
 export { repoSecretNames, resolveRepoSecrets, type ResolvedRepoInput } from './repo-secrets.js';
+export { GitAccountService, type GitAccountServiceDeps } from './git-account.js';

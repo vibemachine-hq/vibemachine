@@ -113,6 +113,7 @@ import {
 import { detectMasterIp, PreviewHost, type DnsResolver } from './preview/host.js';
 import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
+import { registerGitAccountRoutes } from './api/git-account.js';
 import { registerGitRoutes } from './api/git.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
@@ -247,7 +248,7 @@ import { PROJECT_PURGE_JOB, ProjectTrash } from './projects/trash.js';
 import { ConfirmationService } from './confirmations/service.js';
 import { AllowAll } from './auth/allow-all.js';
 import { HistoryService } from './history/index.js';
-import { ProjectService, RepoService } from './projects/index.js';
+import { GitAccountService, ProjectService, RepoService } from './projects/index.js';
 import {
   correlationFromHeaders,
   createMasterMetrics,
@@ -2620,6 +2621,16 @@ export async function buildApp({
           jobs,
           { repos: db.repos, ...(deployKeys ? { deployKeys } : {}), ...(knownHosts ? { knownHosts } : {}) },
           inlineSecrets,
+        );
+        registerGitAccountRoutes(
+          api,
+          { repos: db.repos },
+          new GitAccountService({
+            repos: db.repos,
+            gitFor: projectGit,
+            ...(gitProviders ? { defaultProvider: () => gitProviders.defaultName() } : {}),
+            ...(runDispatcher ? { queue: (principal, fn) => runDispatcher.queueGitCall(principal, fn) } : {}),
+          }),
         );
         registerGitLinkRoutes(
           api,

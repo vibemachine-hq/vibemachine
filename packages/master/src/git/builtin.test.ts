@@ -125,7 +125,10 @@ describe('BuiltinGitProvider (task 322)', () => {
     // Persisted: a new provider instance (master restart) still knows the push token.
     const restarted = new BuiltinGitProvider({ root: join(tmp, 'git'), baseUrl: 'http://master:3100' });
     expect((await restarted.tokenAccess(push.token))?.who).toBe('vibem-shop');
+    // The machine account as the Repos page sees it (task VM-795): one token left.
+    expect(await restarted.machineAccount('shop')).toMatchObject({ username: 'vibem-shop', exists: true, tokens: 1 });
     expect(await restarted.revokePrincipal('shop')).toBe(true);
+    expect(await restarted.machineAccount('shop')).toMatchObject({ exists: false, tokens: 0, createdAt: null });
     expect(await restarted.tokenAccess(push.token)).toBeUndefined();
     expect(await p.deleteRepo('shop-workspace')).toBe(true);
     expect(await p.getRepo('shop-workspace')).toBeNull();

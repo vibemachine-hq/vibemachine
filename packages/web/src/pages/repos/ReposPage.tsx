@@ -5,7 +5,7 @@
  * Credentials, remotes and mirrors are owner-only on the master (tasks 335, 337); this page is the owner's.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { DeployKey, Project, Repo, Secret } from '@vibem/shared';
+import type { DeployKey, GitAccount, GitAccountReissue, Project, Repo, Secret } from '@vibem/shared';
 import { Copy, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -22,6 +22,7 @@ import { ReviewsCard } from './Reviews.js';
 
 export const reposKey = (projectId: string) => ['repos', 'list', projectId] as const;
 export const deployKeyKey = (projectId: string) => ['repos', 'deploy-key', projectId] as const;
+export const gitAccountKey = (projectId: string) => ['repos', 'git-account', projectId] as const;
 
 function useRepos(projectId: string) {
   return useQuery({
@@ -81,6 +82,96 @@ function ProviderLine({ project }: { project: Project }) {
   );
 }
 
+/**
+ * The project's machine account on its provider (task VM-795): runs get scoped tokens of it at start and lose them at
+ * the end (no long-lived project token, task 238). "Re-issue tokens" deletes the account with every token after a
+ * suspected leak; the master refuses it while runs are live. Hidden without a provider; one line in regular mode.
+ */
+function GitAccountLine({ project }: { project: Project }) {
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const q = useQuery({
+    queryKey: gitAccountKey(project.id),
+    queryFn: () => api.ops.getGitAccount({ params: { id: project.id } }) as Promise<GitAccount>,
+  });
+  const reissue = useMutation({
+    mutationFn: () => api.ops.reissueGitAccount({ params: { id: project.id } }) as Promise<GitAccountReissue>,
+    onSuccess: (r) => {
+      qc.setQueryData(gitAccountKey(project.id), r.account);
+      setConfirm(false);
+    },
+  });
+  const a = q.data;
+  if (!a || a.mode === 'none') return null;
+  if (a.mode === 'regular') {
+    return (
+      <p className="text-[12px] text-tx3" aria-label="Machine account">
+        No machine account: this provider gives runs no scoped tokens; the node clones and pushes with the provider
+        token, which never enters a run container.
+      </p>
+    );
+  }
+  const live = a.live_runs;
+  const state =
+    a.error !== null
+      ? { tone: 'red' as const, text: 'unknown', title: a.error }
+      : a.exists === false
+        ? { tone: 'gray' as const, text: 'not created yet', title: 'The first run creates it' }
+        : live > 0
+          ? { tone: 'green' as const, text: `tokens of ${live} live run${live === 1 ? '' : 's'}`, title: undefined }
+          : {
+              tone: 'green' as const,
+              text:
+                a.tokens === null || a.tokens === 0
+                  ? 'no live tokens'
+                  : `${a.tokens} token${a.tokens === 1 ? '' : 's'}`,
+              title: undefined,
+            };
+  return (
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2"
+      aria-label="Machine account"
+    >
+      <span className="text-tx3">machine account</span>
+      <span className="min-w-0 font-mono font-semibold text-tx [overflow-wrap:anywhere]">{a.user}</span>
+      <Pill tone={state.tone} title={state.title}>
+        {state.text}
+      </Pill>
+      <span className="text-tx3">per-run tokens, revoked when each run ends</span>
+      <span className="flex-1" />
+      {a.exists !== false ? (
+        <Button kind="danger" onClick={() => setConfirm(true)}>
+          Re-issue tokens…
+        </Button>
+      ) : null}
+      {confirm ? (
+        <Dialog
+          title="Re-issue the machine account's tokens?"
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button kind="danger" disabled={reissue.isPending || live > 0} onClick={() => reissue.mutate()}>
+                Re-issue
+              </Button>
+            </>
+          }
+        >
+          <p className="[overflow-wrap:anywhere]">
+            {`Deletes ${a.user ?? 'the machine account'} on the git server with every token it holds, for a token that may have leaked. The next run creates the account again with fresh tokens. Open terminals and running scripts of this project lose git access.`}
+          </p>
+          {live > 0 ? (
+            <p className="mt-2 text-red">
+              {`${live} run${live === 1 ? ' is' : 's are'} live and hold${live === 1 ? 's' : ''} tokens of this account: stop ${live === 1 ? 'it' : 'them'} or wait for the end first.`}
+            </p>
+          ) : null}
+          {reissue.error ? <p className="mt-2 text-red">{errorMessage(reissue.error)}</p> : null}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
 export function ReposPage({ project }: { project: Project }) {
   const q = useRepos(project.id);
   const [editing, setEditing] = useState<{ repo: Repo | null } | null>(null);
@@ -121,6 +212,7 @@ export function ReposPage({ project }: { project: Project }) {
         </Button>
       </div>
       <ProviderLine project={project} />
+      <GitAccountLine project={project} />
       {q.data ? <ReviewsCard project={project} repos={repos} /> : null}
       {warned ? (
         <div

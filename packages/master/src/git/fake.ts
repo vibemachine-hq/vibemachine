@@ -7,6 +7,7 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type MachineAccount,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
   type EnsureWebhookInput,
@@ -317,6 +318,14 @@ export class FakeGitProvider implements GitProvider {
   async revokePrincipal(principal: string): Promise<boolean> {
     this.guard(`revokePrincipal:${principal}`);
     return this.principals.delete(machineUsername(principal));
+  }
+
+  async machineAccount(principal: string): Promise<MachineAccount | null> {
+    this.guard(`machineAccount:${principal}`);
+    if (!this.capabilities.scopedTokens) return null;
+    const username = machineUsername(principal);
+    const p = this.principals.get(username);
+    return { username, exists: !!p, createdAt: null, tokens: p ? p.tokens.size : null };
   }
 
   private guard(call: string): void {

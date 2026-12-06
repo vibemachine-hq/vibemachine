@@ -242,6 +242,8 @@ import {
 } from '../schemas/project.js';
 import {
   DeployKey,
+  GitAccount,
+  GitAccountReissue,
   GitProviderInfo,
   GitProviderCreate,
   GitProviderEntry,
@@ -967,6 +969,26 @@ export const routes = defineRoutes({
     scopes: [O],
     params: ProjectParams,
     response: DeployKey,
+  },
+  getGitAccount: {
+    method: 'GET',
+    path: '/projects/:id/git-account',
+    summary:
+      "The project's machine account on its git provider and its per-run token state (task VM-795); read-only, never touches the account",
+    tags: ['repos'],
+    scopes: [O, C],
+    params: ProjectParams,
+    response: GitAccount,
+  },
+  reissueGitAccount: {
+    method: 'POST',
+    path: '/projects/:id/git-account/reissue',
+    summary:
+      "Revoke every token of the project's machine account after a suspected leak (deletes the account; the next run creates it again with fresh tokens). 409 while runs of the project are live or without a machine account (task VM-795)",
+    tags: ['repos'],
+    scopes: [O],
+    params: ProjectParams,
+    response: GitAccountReissue,
   },
   listKnownHosts: {
     method: 'GET',

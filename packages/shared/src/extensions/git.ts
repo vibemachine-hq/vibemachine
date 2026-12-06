@@ -177,6 +177,18 @@ export interface ScopedToken {
   token: string;
 }
 
+/** A principal's machine account as the provider sees it ({@link GitProvider.machineAccount}, task VM-795). */
+export interface MachineAccount {
+  /** Login of the machine account (`vibem-<slug>`). */
+  username: string;
+  /** The account exists on the server (it is created by the first token issued for the principal). */
+  exists: boolean;
+  /** When the account was created, when the provider knows it. */
+  createdAt?: string | null;
+  /** Tokens the account holds now, when the provider can tell without side effects (null: unknown). */
+  tokens?: number | null;
+}
+
 /** A file written by {@link GitProvider.seedFiles}. */
 export interface SeedFile {
   /** Repo-relative path with `/` separators. */
@@ -291,6 +303,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void>;
   /** Deletes the principal's machine account and with it every token it holds; false when it did not exist. */
   revokePrincipal(principal: string): Promise<boolean>;
+  /**
+   * The principal's machine account (task VM-795), read without side effects; null when this provider (or the
+   * token's mode, e.g. a Gitea regular-mode token) has no machine accounts. Absent = no machine accounts either.
+   */
+  machineAccount?(principal: string): Promise<MachineAccount | null>;
   /**
    * The provider's own identity for git over http(s) (task 335: the master fetches a hosted repo to push it to a
    * mirror); null when it has none. Never log the password.

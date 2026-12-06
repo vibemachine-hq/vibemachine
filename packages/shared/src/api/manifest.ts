@@ -63,6 +63,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   deleteRepoPushToken: { operationId: 'deleteRepoPushToken', method: 'DELETE', path: '/projects/:id/repos/:repo/push-token', body: false },
   getDeployKey: { operationId: 'getDeployKey', method: 'GET', path: '/projects/:id/deploy-key', body: false },
   rotateDeployKey: { operationId: 'rotateDeployKey', method: 'POST', path: '/projects/:id/deploy-key/rotate', body: false },
+  getGitAccount: { operationId: 'getGitAccount', method: 'GET', path: '/projects/:id/git-account', body: false },
+  reissueGitAccount: { operationId: 'reissueGitAccount', method: 'POST', path: '/projects/:id/git-account/reissue', body: false },
   listKnownHosts: { operationId: 'listKnownHosts', method: 'GET', path: '/known-hosts', body: false },
   acceptKnownHost: { operationId: 'acceptKnownHost', method: 'POST', path: '/known-hosts/:host/accept', body: false },
   deleteKnownHost: { operationId: 'deleteKnownHost', method: 'DELETE', path: '/known-hosts/:host', body: false },

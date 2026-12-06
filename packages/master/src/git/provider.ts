@@ -13,6 +13,7 @@ export {
   type GitProviderErrorCode,
   type GitProviderKind,
   type GitProviderStatus,
+  type MachineAccount,
   type MergeBranchInput,
   type MergeBranchResult,
   type OpenPullRequestInput,

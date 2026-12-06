@@ -3721,6 +3721,15 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   fails with "Host key verification failed" makes the master rescan: a different key is stored as pending
   (`GET /known-hosts`), `known_host.changed` is published and an urgent inbox decision asks the owner; accepting
   (item or `POST /known-hosts/:host/accept`) pins it. Node-side merges (333) work over SSH too.
+- **Project machine account** (implemented, task VM-795): `GET /projects/:id/git-account` shows the account whose
+  per-run scoped tokens runs, terminals and scripts get (`mode: machine`, login `vibem-<slug>`; Gitea admin mode and
+  the built-in server), whether it exists yet, its token count where the provider knows it without side effects (the
+  built-in server; Gitea would need a password reset to list them) and the project's live runs; `regular` (Gitea
+  regular mode, hosted providers: the node uses the provider token) and `none` have no account. There is no long-lived
+  project token to show (task 238), so "Re-issue" (`POST …/git-account/reissue`, owner) deletes the account with every
+  token it holds after a suspected leak, queued behind the token calls for that principal; the next run creates it
+  again. Refused (409) while runs of the project are live and without a machine account. Repos page: a line under the
+  provider line; CLI `vibem git account show|reissue`.
 - **Mixed projects**: each repo of a project may use a different provider/remote (e.g. workspace on `builtin`, code on
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
   Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are

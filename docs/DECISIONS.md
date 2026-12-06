@@ -2858,3 +2858,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   about 5 s after the delivery (answered 202 at once); and VibeMachine's own file commits through the provider API
   (`config.synced`, `memory.exported`) count as own commits too (also for the poller), so config-as-code and memory
   exports do not trigger push automations. Existing hooks get the push event on the next `vibem git webhooks install`.
+- **2026-12-06 — Repos "machine account · token ok · Re-issue token" fitted to per-run tokens (task VM-795).** The
+  mockup assumed one long-lived project token. Since task 238 runs get scoped tokens of the project's machine account
+  at start and lose them at the end, so there is no token whose state could be "ok". The Repos page shows the account
+  (exists or not yet, live runs holding tokens, a token count where the provider can tell without side effects) and
+  "Re-issue tokens" deletes the account with every token it holds (`revokePrincipal`); the next run recreates it.
+  Revoking only the tokens was the alternative, but on Gitea that resets the account password to list them, and
+  deleting the account also drops stale collaborator grants. Refused while runs are live, so a re-issue never breaks a
+  running session. Read-only status never resets a password (Gitea token counts stay unknown). The owner plans to
+  rework the integration foundations (2026-12-05), so the provider side is one optional `machineAccount()` method,
+  easy to replace.

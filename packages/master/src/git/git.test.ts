@@ -309,6 +309,23 @@ describe('GiteaProvider (task 14)', () => {
     expect(await provider(fetchFn).revokePrincipal('gone')).toBe(false);
   });
 
+  it('reads a machine account with the admin token only, never resetting its password (task VM-795)', async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'GET /users/vibem-proj': () => [200, { login: 'vibem-proj', created: '2026-12-01T10:00:00Z' }],
+      'GET /users/vibem-gone': () => [404, {}],
+    });
+    const p = provider(fetchFn);
+    expect(await p.machineAccount('proj')).toEqual({
+      username: 'vibem-proj',
+      exists: true,
+      createdAt: '2026-12-01T10:00:00Z',
+      tokens: null,
+    });
+    expect(await p.machineAccount('gone')).toMatchObject({ username: 'vibem-gone', exists: false });
+    expect(calls.some((c) => c.method !== 'GET')).toBe(false);
+  });
+
   it('rejects a non-http URL', () => {
     expect(() => new GiteaProvider({ url: 'ftp://x', token: () => 't' })).toThrow(GitProviderError);
     expect(() => new GiteaProvider({ url: 'not a url', token: () => 't' })).toThrow(GitProviderError);
@@ -377,6 +394,7 @@ describe('GiteaProvider regular mode: a non-admin token (VM-64)', () => {
     ).rejects.toMatchObject({ code: 'unauthorized', message: expect.stringMatching(/site-admin token.*regular mode/) });
     await p.revokeScopedTokens('shop', ['run-1']);
     expect(await p.revokePrincipal('shop')).toBe(false);
+    expect(await p.machineAccount('shop')).toBeNull();
     await expect(provider(fetchFn, 'someone').createRepo({ name: 'x' })).rejects.toMatchObject({
       code: 'unauthorized',
       message: expect.stringContaining('creating repos for the user someone'),

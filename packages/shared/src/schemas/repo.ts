@@ -322,6 +322,47 @@ export const DeployKey = named(
 );
 export type DeployKey = z.infer<typeof DeployKey>;
 
+/**
+ * A project's git account on its provider (task VM-795): the machine account whose per-run scoped tokens runs get
+ * (`machine`: Gitea admin mode, the built-in server), none in `regular` mode (the node uses the provider's own token,
+ * VM-64/VM-178) or without a provider (`none`).
+ */
+export const GitAccount = named(
+  'GitAccount',
+  z.object({
+    project_id: Ulid,
+    mode: z.enum(['machine', 'regular', 'none']),
+    /** Configured provider name (`Project.git_provider`, else the default provider's). */
+    provider: z.string().nullable(),
+    /** Provider kind (`gitea`, `builtin`, `github`, …). */
+    kind: z.string(),
+    /** Machine account login (`vibem-<slug>`); null outside `machine` mode. */
+    user: z.string().nullable(),
+    /** The machine account exists on the server (it is created by the first run); null when unknown. */
+    exists: z.boolean().nullable(),
+    created_at: z.string().nullable(),
+    /** Tokens the account holds now, when the provider can tell without side effects (the built-in server); else null. */
+    tokens: z.number().int().nonnegative().nullable(),
+    /** Live runs of the project: each holds scoped tokens until it ends. Re-issuing is refused while any is live. */
+    live_runs: z.number().int().nonnegative(),
+    /** The provider could not be asked (unreachable, bad token); the other fields are then best effort. */
+    error: z.string().nullable(),
+  }),
+);
+export type GitAccount = z.infer<typeof GitAccount>;
+
+/** `POST /projects/:id/git-account/reissue` (task VM-795): the machine account and every token it held are gone. */
+export const GitAccountReissue = named(
+  'GitAccountReissue',
+  z.object({
+    ok: z.literal(true),
+    /** False when there was no account to delete. */
+    revoked: z.boolean(),
+    account: GitAccount,
+  }),
+);
+export type GitAccountReissue = z.infer<typeof GitAccountReissue>;
+
 /** A pinned SSH host of git remotes (task 323). */
 export const KnownHost = named(
   'KnownHost',

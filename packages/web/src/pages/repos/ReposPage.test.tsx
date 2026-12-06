@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
-import { ADDABLE_ROLES, reposKey } from './ReposPage.js';
+import { ADDABLE_ROLES, gitAccountKey, reposKey } from './ReposPage.js';
 import { gitLinksKey } from './Reviews.js';
 import { boardKey } from '../board/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
@@ -175,5 +175,47 @@ describe('pull requests and issue sync (VM-775)', () => {
   it('no review card while no repo uses pull requests or issue sync and nothing was linked', () => {
     const html = render('/projects/shop/repos');
     expect(html).not.toContain('Pull requests and issues');
+  });
+});
+
+describe('machine account line (task VM-795)', () => {
+  const account = {
+    project_id: P,
+    mode: 'machine',
+    provider: 'gitea',
+    kind: 'gitea',
+    user: 'vibem-shop',
+    exists: true,
+    created_at: '2026-12-01T10:00:00Z',
+    tokens: null,
+    live_runs: 2,
+    error: null,
+  };
+  const withAccount = (a: Record<string, unknown>) => (c: QueryClient) =>
+    c.setQueryData(gitAccountKey(P), { ...account, ...a });
+
+  it('machine mode: account, live run tokens and Re-issue', () => {
+    const html = render('/projects/shop/repos', withAccount({}));
+    expect(html).toContain('aria-label="Machine account"');
+    expect(html).toContain('vibem-shop');
+    expect(html).toContain('tokens of 2 live runs');
+    expect(html).toContain('Re-issue tokens…');
+  });
+
+  it('an account not created yet offers no re-issue; idle and failing states', () => {
+    const fresh = render('/projects/shop/repos', withAccount({ exists: false, live_runs: 0 }));
+    expect(fresh).toContain('not created yet');
+    expect(fresh).not.toContain('Re-issue tokens');
+    expect(render('/projects/shop/repos', withAccount({ live_runs: 0, tokens: 0 }))).toContain('no live tokens');
+    expect(render('/projects/shop/repos', withAccount({ error: 'gitea is down', exists: null }))).toContain(
+      'title="gitea is down"',
+    );
+  });
+
+  it('regular mode explains there is no machine account; no provider shows nothing', () => {
+    const regular = render('/projects/shop/repos', withAccount({ mode: 'regular', user: null, exists: null }));
+    expect(regular).toContain('No machine account');
+    expect(regular).not.toContain('Re-issue');
+    expect(render('/projects/shop/repos', withAccount({ mode: 'none' }))).not.toContain('Machine account');
   });
 });

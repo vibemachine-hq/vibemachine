@@ -8,6 +8,7 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type MachineAccount,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
   type EnsureWebhookInput,
@@ -651,6 +652,18 @@ export class GiteaProvider implements GitProvider {
     const username = machineUsername(principal);
     const res = await this.request('DELETE', `/admin/users/${enc(username)}?purge=true`, { allow: [404] });
     return res.status !== 404;
+  }
+
+  /**
+   * The principal's machine account (task VM-795): looked up with the admin token only. Listing its tokens would need
+   * the account's password, which is reset for each token call, so `tokens` stays unknown here.
+   */
+  async machineAccount(principal: string): Promise<MachineAccount | null> {
+    if (!(await this.whoami()).isAdmin) return null;
+    const username = machineUsername(principal);
+    const res = await this.request<{ created?: string }>('GET', `/users/${enc(username)}`, { allow: [404] });
+    if (res.status === 404) return { username, exists: false, createdAt: null, tokens: null };
+    return { username, exists: true, createdAt: res.body?.created ?? null, tokens: null };
   }
 
   /** Every repo the machine account can reach (`GET /user/repos` as that account, paginated). */

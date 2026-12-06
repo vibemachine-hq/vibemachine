@@ -26,6 +26,7 @@ import {
   type DeleteMergedBranchResult,
   type GitProvider,
   type GitProviderStatus,
+  type MachineAccount,
   type MergeBranchInput,
   type MergeBranchResult,
   type ProtectBranchesInput,
@@ -292,6 +293,13 @@ export class BuiltinGitProvider implements GitProvider {
       return list.filter((t) => t.principal !== principal);
     });
     return found;
+  }
+
+  /** The principal's tokens on this server (task VM-795): the account exists while it holds any. */
+  async machineAccount(principal: string): Promise<MachineAccount | null> {
+    const held = (await this.tokens()).filter((t) => t.principal === principal);
+    const first = held.map((t) => t.created_at).sort()[0] ?? null;
+    return { username: `vibem-${principal}`, exists: held.length > 0, createdAt: first, tokens: held.length };
   }
 
   /** The grants of a scoped token secret, or undefined. */

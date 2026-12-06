@@ -794,6 +794,29 @@ export const adminCommands: Command[] = [
     },
   },
   {
+    path: ['git', 'account', 'show'],
+    summary: "the project's machine account on its git provider and its per-run token state (task VM-795)",
+    options: { project: projectOpt },
+    async run(ctx) {
+      const a = await ctx.call('getGitAccount', { params: { id: ctx.project() } });
+      ctx.print(a, () => gitAccountLines(a));
+    },
+  },
+  {
+    path: ['git', 'account', 'reissue'],
+    summary:
+      "revoke every token of the project's machine account after a suspected leak (refused while runs are live; the next run gets fresh tokens)",
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const r = await ctx.call('reissueGitAccount', { params: { id: ctx.project() } });
+      ctx.print(r, () => [
+        r.revoked ? 'machine account deleted with every token it held' : 'no machine account to revoke',
+        ...gitAccountLines(r.account),
+      ]);
+    },
+  },
+  {
     path: ['git', 'known-hosts', 'ls'],
     summary: 'pinned SSH host keys of git remotes, with pending changes',
     async run(ctx) {
@@ -1413,4 +1436,27 @@ function parseMirror(spec: string, command?: Command): Record<string, unknown> {
     else throw new UsageError(`--mirror ${spec}: unknown option ${f}`, command);
   }
   return mirror;
+}
+
+function gitAccountLines(a: {
+  mode: string;
+  provider: string | null;
+  kind: string;
+  user: string | null;
+  exists: boolean | null;
+  tokens: number | null;
+  live_runs: number;
+  error: string | null;
+}): string[] {
+  const provider = `${a.kind}${a.provider && a.provider !== a.kind ? ` (${a.provider})` : ''}`;
+  const lines =
+    a.mode === 'machine'
+      ? [
+          `machine account ${a.user ?? '?'} on ${provider}: ${a.exists === null ? 'state unknown' : a.exists ? 'exists' : 'not created yet (the next run creates it)'}`,
+          `${a.tokens === null ? '' : `${a.tokens} token(s) held · `}${a.live_runs} live run(s)`,
+        ]
+      : a.mode === 'regular'
+        ? [`${provider}: no machine account (regular mode: the node uses the provider token)`]
+        : ['no git provider'];
+  return a.error ? [...lines, `error: ${a.error}`] : lines;
 }

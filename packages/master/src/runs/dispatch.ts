@@ -1157,6 +1157,11 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** Runs `fn` after the principal's earlier git token calls (each call's failure stays its own). */
+  /** Runs `fn` in the principal's queue of token calls (task VM-795: re-issuing a project's machine account). */
+  queueGitCall<T>(principal: string, fn: () => Promise<T>): Promise<T> {
+    return this.gitCall(principal, fn);
+  }
+
   private gitCall<T>(principal: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.gitQueue.get(principal) ?? Promise.resolve();
     const next = prev.then(fn, fn);
