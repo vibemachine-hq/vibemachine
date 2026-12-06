@@ -302,10 +302,15 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     cleanups.push(() => node.stop());
     await until(() => node.agent.state === 'connected', 10_000, 'node connected');
     await until(() => db.repos.nodes.get(node.node.id)?.last_heartbeat !== null, 10_000, 'heartbeat');
-    if (opts.hostRuntime) {
-      const settings = { ...(db.repos.nodes.get(node.node.id)?.settings ?? {}), 'runtime.allow_full_access': true };
-      db.repos.nodes.update(node.node.id, { settings } as never);
-    }
+    // The node agent reports the real host's 1-minute load: under a parallel test suite it often exceeds
+    // cores × max_load_per_core and placement would refuse the node (VM-1042). Scenarios test the loop, not
+    // admission by load (placement.test.ts covers that), so the check is off here.
+    const settings = {
+      ...(db.repos.nodes.get(node.node.id)?.settings ?? {}),
+      max_load_per_core: 0,
+      ...(opts.hostRuntime ? { 'runtime.allow_full_access': true } : {}),
+    };
+    db.repos.nodes.update(node.node.id, { settings } as never);
 
     // Sample project: codex dev/test/merge (and design, VM-521) on the mock, small resources, no network restrictions.
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
