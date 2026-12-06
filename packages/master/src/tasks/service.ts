@@ -2123,6 +2123,24 @@ export class TaskService {
   }
 
   /**
+   * A negative answer's reason on an inbox item linked to the task (task VM-931: Reject, Declined, Failed, Change, …)
+   * that did not move the task: recorded as a note in the task's history, so it reads why next to its other events.
+   */
+  answerNoted(task: Task, item: Pick<InboxItem, 'id' | 'title'>, reason: string, who: TaskActor): void {
+    this.publish(
+      'task.updated',
+      task,
+      who,
+      `${task.key}: answered "${item.title.slice(0, 80)}" — ${reason.slice(0, 300)}`,
+      {
+        action: 'note',
+        note: reason,
+        inbox_item: item.id,
+      },
+    );
+  }
+
+  /**
    * The owner answered a task's `owner_task` item (task VM-113): Done → done (the owner checked it), Failed → back to
    * ready through `reject` with the owner's note (attempts + 1). Only a task still waiting on that item moves.
    */

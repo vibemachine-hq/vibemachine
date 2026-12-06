@@ -8,7 +8,7 @@
  * `['inbox', …]` and `['tasks', …]`; live events invalidate `['inbox']` too.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, InboxItem, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
+import type { Account, InboxItem, MessageAttachment, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
 import {
   BellOff,
   BellRing,
@@ -46,7 +46,10 @@ import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIAN
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
-import { cardControls, DOUBLE_KEY_MS, ignoresKey, needsDoubleKey } from './inbox/answers.js';
+import { cardControls, DOUBLE_KEY_MS, ignoresKey, isNegativeOption, needsDoubleKey } from './inbox/answers.js';
+import { ReasonDialog, type ReasonSend } from './inbox/ReasonDialog.js';
+import { DiscussPanel, SuggestionStrip } from './inbox/DiscussPanel.js';
+import { controllerName, type SuggestionView } from './inbox/discuss.js';
 import { AnsweredRow, CardAnswers, UndoToast } from './inbox/CardAnswers.js';
 import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
 import {
@@ -686,6 +689,18 @@ export function InboxPage() {
   // One-click answers (task VM-930): held for the undo window, then sent.
   const answers = useHeldAnswers();
   const { focused, armed } = useInboxKeys(answers);
+  // Discuss panel (task VM-932): the item under discussion lives in the URL (`?discuss=<id>`).
+  const discussId = params.get('discuss');
+  const controllerOf = (item: Pick<InboxItem, 'project_id' | 'project'>) =>
+    item.project_id ? controllerName(projectName(item.project_id, item.project)) : controllerName(null);
+  const applySuggestion = (item: InboxItem, s: SuggestionView) =>
+    answers.hold({
+      id: item.id,
+      option: s.option,
+      ...(s.text ? { text: s.text } : {}),
+      label: s.answerLabel,
+      where: item.tasks?.[0]?.key ?? null,
+    });
   const { collapsed, toggle } = useStoredCollapsed();
   // Urgent groups open even when closed before; closing one again holds for this visit.
   const [closedNow, setClosedNow] = useState<Set<string>>(() => new Set());
@@ -768,6 +783,7 @@ export function InboxPage() {
         onClose={() => set('item', null)}
         mutations={mutations}
         similar={(i) => similarOpen(loaded, i)}
+        onDiscuss={() => set('discuss', item.id)}
       />
     ) : (
       <InboxCard
@@ -778,13 +794,30 @@ export function InboxPage() {
         held={answers.held.get(item.id) ?? null}
         focused={focused === item.id}
         armed={armed?.id === item.id ? armed.key : null}
-        onAnswer={(option, text, label) =>
-          answers.hold({ id: item.id, option, ...(text ? { text } : {}), label, where: item.tasks?.[0]?.key ?? null })
-        }
+        onAnswer={(option, text, label, attachments) => {
+          const task = item.tasks?.[0];
+          const files = attachments?.length && task ? attachments : null;
+          // The reason names the screenshots that go to the linked task with it (VM-931).
+          const said = files
+            ? `${text ?? ''}\n\nScreenshots on ${task!.key}: ${files.map((f) => f.name).join(', ')}`
+            : text;
+          answers.hold({
+            id: item.id,
+            option,
+            ...(said ? { text: said.trim() } : {}),
+            label,
+            where: task?.key ?? null,
+            ...(files ? { attachments: files, taskId: task!.key } : {}),
+          });
+        }}
         answers={answers}
         mutations={mutations}
         similar={similarOpen(loaded, item)}
         fresh={live.fresh(item.id)}
+        discussing={discussId === item.id}
+        controller={controllerOf(item)}
+        onDiscuss={() => set('discuss', item.id)}
+        onApplySuggestion={(sv) => applySuggestion(item, sv)}
       />
     );
   const cards = (list: readonly InboxItem[]) =>
@@ -1015,105 +1048,134 @@ export function InboxPage() {
         </div>
       ) : null}
 
-      {list.isPending ? (
-        <Card>
-          <Note>Loading the inbox…</Note>
-        </Card>
-      ) : list.isError ? (
-        <Card>
-          <Note tone="red">
-            Could not load the inbox: {errorMessage(list.error)}{' '}
-            <button type="button" className="font-semibold text-ac hover:underline" onClick={() => void list.refetch()}>
-              Retry
-            </button>
-          </Note>
-        </Card>
-      ) : items.length === 0 && view === 'open' && !filtered ? (
-        <EmptyState title="Agents need nothing from you right now">
-          Questions, approvals, proposals, agent decisions and limits show up here as soon as an agent needs you.
-        </EmptyState>
-      ) : (
-        <section aria-label="Inbox items" className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
-          <HeldItems count={live.held} onShow={live.release} />
-          {items.length === 0 ? (
+      {/* With the discuss panel open (VM-932): the list and a 400 px column beside it; a sheet on phones. */}
+      <div
+        className={
+          discussId
+            ? 'flex min-w-0 flex-col gap-3 md:grid md:grid-cols-[minmax(0,1fr)_400px] md:items-start md:gap-4'
+            : 'contents'
+        }
+      >
+        <div className={discussId ? 'flex min-w-0 flex-col gap-3' : 'contents'}>
+          {list.isPending ? (
             <Card>
-              <Note>
-                {show === 'needs' && view === 'open' && !type && !project && !focus && !group
-                  ? 'Nothing needs you right now.'
-                  : `Nothing here${filtered ? ' with these filters' : ''}.`}
+              <Note>Loading the inbox…</Note>
+            </Card>
+          ) : list.isError ? (
+            <Card>
+              <Note tone="red">
+                Could not load the inbox: {errorMessage(list.error)}{' '}
+                <button
+                  type="button"
+                  className="font-semibold text-ac hover:underline"
+                  onClick={() => void list.refetch()}
+                >
+                  Retry
+                </button>
               </Note>
             </Card>
+          ) : items.length === 0 && view === 'open' && !filtered ? (
+            <EmptyState title="Agents need nothing from you right now">
+              Questions, approvals, proposals, agent decisions and limits show up here as soon as an agent needs you.
+            </EmptyState>
           ) : (
-            groups.map((pg) => {
-              const ids = pg.tasks.flatMap((t) => [...t.needs, ...t.fyi].map((i) => i.id));
-              const name = projectName(pg.projectId, pg.project);
-              const open = isOpen(pg.key, ids, pg.urgent > 0);
-              return (
-                <ProjectGroupView
-                  key={pg.key}
-                  group={pg}
-                  name={name}
-                  open={open}
-                  onToggle={() => flip(pg.key, open)}
-                  okAll={okAllButton(
-                    pg.tasks.flatMap((t) => t.fyi),
-                    (n) => `OK all ${n} FYI`,
-                  )}
-                >
-                  {pg.tasks.map((tg) => {
-                    const tIds = [...tg.needs, ...tg.fyi].map((i) => i.id);
-                    const tUrgent = tg.needs.some((i) => i.status === 'open' && i.urgency === 'urgent');
-                    const tOpen = isOpen(tg.key, tIds, tUrgent);
-                    const bundled = bundling ? tg.fyi.filter((i) => i.type === 'assumption') : [];
-                    const loose = tg.fyi.filter((i) => !bundled.includes(i));
-                    const shown = bundles.has(tg.key) || has(bundled.map((i) => i.id));
-                    return (
-                      <TaskGroupView
-                        key={tg.key}
-                        group={tg}
-                        platform={pg.projectId === null}
-                        open={tOpen}
-                        onToggle={() => flip(tg.key, tOpen)}
-                      >
-                        {cards(tg.needs)}
-                        {cards(loose)}
-                        {bundled.length > 1 ? (
-                          <>
-                            <FyiBundle
-                              items={bundled}
-                              task={tg.task?.key ?? null}
-                              shown={shown}
-                              onToggle={() =>
-                                setBundles((prev) => {
-                                  const next = new Set(prev);
-                                  if (shown) next.delete(tg.key);
-                                  else next.add(tg.key);
-                                  return next;
-                                })
-                              }
-                              okAll={okAllButton(bundled, (n) => `OK all ${n}`)}
-                            />
-                            {shown ? cards(bundled) : null}
-                          </>
-                        ) : (
-                          cards(bundled)
-                        )}
-                      </TaskGroupView>
-                    );
-                  })}
-                </ProjectGroupView>
-              );
-            })
+            <section aria-label="Inbox items" className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
+              <HeldItems count={live.held} onShow={live.release} />
+              {items.length === 0 ? (
+                <Card>
+                  <Note>
+                    {show === 'needs' && view === 'open' && !type && !project && !focus && !group
+                      ? 'Nothing needs you right now.'
+                      : `Nothing here${filtered ? ' with these filters' : ''}.`}
+                  </Note>
+                </Card>
+              ) : (
+                groups.map((pg) => {
+                  const ids = pg.tasks.flatMap((t) => [...t.needs, ...t.fyi].map((i) => i.id));
+                  const name = projectName(pg.projectId, pg.project);
+                  const open = isOpen(pg.key, ids, pg.urgent > 0);
+                  return (
+                    <ProjectGroupView
+                      key={pg.key}
+                      group={pg}
+                      name={name}
+                      open={open}
+                      onToggle={() => flip(pg.key, open)}
+                      okAll={okAllButton(
+                        pg.tasks.flatMap((t) => t.fyi),
+                        (n) => `OK all ${n} FYI`,
+                      )}
+                    >
+                      {pg.tasks.map((tg) => {
+                        const tIds = [...tg.needs, ...tg.fyi].map((i) => i.id);
+                        const tUrgent = tg.needs.some((i) => i.status === 'open' && i.urgency === 'urgent');
+                        const tOpen = isOpen(tg.key, tIds, tUrgent);
+                        const bundled = bundling ? tg.fyi.filter((i) => i.type === 'assumption') : [];
+                        const loose = tg.fyi.filter((i) => !bundled.includes(i));
+                        const shown = bundles.has(tg.key) || has(bundled.map((i) => i.id));
+                        return (
+                          <TaskGroupView
+                            key={tg.key}
+                            group={tg}
+                            platform={pg.projectId === null}
+                            open={tOpen}
+                            onToggle={() => flip(tg.key, tOpen)}
+                          >
+                            {cards(tg.needs)}
+                            {cards(loose)}
+                            {bundled.length > 1 ? (
+                              <>
+                                <FyiBundle
+                                  items={bundled}
+                                  task={tg.task?.key ?? null}
+                                  shown={shown}
+                                  onToggle={() =>
+                                    setBundles((prev) => {
+                                      const next = new Set(prev);
+                                      if (shown) next.delete(tg.key);
+                                      else next.add(tg.key);
+                                      return next;
+                                    })
+                                  }
+                                  okAll={okAllButton(bundled, (n) => `OK all ${n}`)}
+                                />
+                                {shown ? cards(bundled) : null}
+                              </>
+                            ) : (
+                              cards(bundled)
+                            )}
+                          </TaskGroupView>
+                        );
+                      })}
+                    </ProjectGroupView>
+                  );
+                })
+              )}
+              {hasMore ? (
+                <div className="flex justify-center py-1">
+                  <Button onClick={() => setMore({ at: listAt, pages: pages + 1 })} disabled={list.isPlaceholderData}>
+                    {list.isPlaceholderData ? 'Loading…' : 'Load more'}
+                  </Button>
+                </div>
+              ) : null}
+            </section>
           )}
-          {hasMore ? (
-            <div className="flex justify-center py-1">
-              <Button onClick={() => setMore({ at: listAt, pages: pages + 1 })} disabled={list.isPlaceholderData}>
-                {list.isPlaceholderData ? 'Loading…' : 'Load more'}
-              </Button>
-            </div>
-          ) : null}
-        </section>
-      )}
+        </div>
+        {discussId ? (
+          <DiscussPanel
+            key={discussId}
+            itemId={discussId}
+            fallback={loaded.find((i) => i.id === discussId)}
+            nameOf={controllerOf}
+            hrefOf={(it) => {
+              const slug = it.project_id ? (projectMap.get(it.project_id)?.slug ?? it.project?.slug) : undefined;
+              return it.project_id && slug ? `/projects/${slug}/controller` : '/controller';
+            }}
+            onClose={() => set('discuss', null)}
+            onApply={applySuggestion}
+          />
+        ) : null}
+      </div>
       <UndoToast held={answers.latest} onUndo={answers.undo} onRetry={answers.retry} onDismiss={answers.dismiss} />
     </div>
   );
@@ -1121,8 +1183,8 @@ export function InboxPage() {
 
 /**
  * Inbox keys on desktop (task VM-930, design VM-928 artboard 13), only while no text field has focus: `j` / `k` move
- * between cards, `1`–`9` pick an option of the focused card, `r` the recommended one, `a` approves / Done / OK, `u`
- * undoes the newest held answer. Gated approvals and owner checks need their key twice within 2 s.
+ * between cards, `1`–`9` pick an option of the focused card, `r` the recommended one, `a` approves / Done / OK, `c`
+ * discusses it (VM-932), `u` undoes the newest held answer. Gated approvals and owner checks need their key twice within 2 s.
  */
 function useInboxKeys(answers: HeldAnswers) {
   const [focused, setFocused] = useState<string | null>(null);
@@ -1164,12 +1226,17 @@ function useInboxKeys(answers: HeldAnswers) {
       if (/^[1-9]$/.test(key)) button = card.querySelector(`[data-answer-index="${key}"]`);
       else if (key === 'r') button = card.querySelector('[data-recommended]');
       else if (key === 'a') button = card.querySelector('[data-positive]');
+      else if (key === 'c') button = card.querySelector('[data-discuss]');
       if (!button || (button as HTMLButtonElement).disabled) return;
       e.preventDefault();
       const id = card.getAttribute('data-inbox-card') ?? '';
       // No confirm dialog guards gated approvals and owner checks: the key twice (a click needs no second one).
       // Negative options open their reason form, which asks anyway.
-      if (card.hasAttribute('data-double-key') && !button.hasAttribute('data-negative')) {
+      if (
+        card.hasAttribute('data-double-key') &&
+        button.hasAttribute('data-answer-key') &&
+        !button.hasAttribute('data-negative')
+      ) {
         const prev = armedRef.current;
         if (!prev || prev.id !== id || prev.key !== key || Date.now() - prev.at > DOUBLE_KEY_MS) {
           setArmed({ id, key, at: Date.now() });
@@ -1247,6 +1314,7 @@ function ExpandedCard({
   onClose,
   mutations,
   similar,
+  onDiscuss,
 }: {
   item: InboxItem;
   projectName: (id: string | null, ref?: InboxItem['project']) => string;
@@ -1254,6 +1322,8 @@ function ExpandedCard({
   onClose: () => void;
   mutations: Mutations;
   similar: (item: InboxItem) => InboxItem[];
+  /** Discuss in the panel beside the list (VM-932). */
+  onDiscuss?: () => void;
 }) {
   return (
     <div
@@ -1269,6 +1339,7 @@ function ExpandedCard({
         onBack={onClose}
         mutations={mutations}
         similar={similar}
+        {...(onDiscuss ? { onDiscuss } : {})}
       />
     </div>
   );
@@ -1359,15 +1430,25 @@ function InboxCard({
   mutations,
   similar = [],
   fresh = false,
+  discussing = false,
+  controller = 'controller',
+  onDiscuss,
+  onApplySuggestion,
 }: {
   item: InboxItem;
   selected: boolean;
   onSelect: () => void;
+  /** The discuss panel shows this card (VM-932): it keeps the focus ring. */
+  discussing?: boolean;
+  /** "Shop controller": who a suggestion comes from. */
+  controller?: string;
+  onDiscuss?: () => void;
+  onApplySuggestion?: (s: SuggestionView) => void;
   /** The answer held for its undo window (VM-930): the card shows it in place. */
   held?: HeldAnswer | null;
   focused?: boolean;
   armed?: string | null;
-  onAnswer?: (option: string, text: string | undefined, label: string) => void;
+  onAnswer?: (option: string, text: string | undefined, label: string, attachments?: MessageAttachment[]) => void;
   answers?: HeldAnswers;
   mutations: Mutations;
   /** Open health items of the same check family (task VM-447). */
@@ -1404,14 +1485,32 @@ function InboxCard({
       className={`${ROW} ${fresh ? 'vm-fade-in' : ''} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
         selected ? 'border-tx3 bg-s2' : 'border-bd'
       }${item.status === 'open' && item.stale_reason ? ' border-dashed' : ''}${
-        focused ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''
-      }`}
+        focused || discussing ? ' ring-2 ring-[var(--ac)] ring-offset-1 ring-offset-[var(--bg)]' : ''
+      } relative`}
       style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
     >
+      {onDiscuss ? (
+        // Discuss with the controller beside the list (task VM-932, key `c`).
+        <button
+          type="button"
+          data-discuss=""
+          aria-label="Discuss this card"
+          title="Discuss with the controller (c)"
+          aria-pressed={discussing}
+          onClick={onDiscuss}
+          className={`absolute top-1.5 right-1.5 z-[1] grid size-8 place-items-center rounded-md hover:bg-s3 hover:text-tx max-md:size-11 ${
+            discussing ? 'text-ac' : 'text-tx3'
+          }`}
+        >
+          <MessageSquare size={15} aria-hidden />
+        </button>
+      ) : null}
       <RowButton
         onClick={onSelect}
         aria-current={selected ? 'true' : undefined}
-        className="flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12"
+        className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12 ${
+          onDiscuss ? 'pr-11 max-md:pr-14' : ''
+        }`}
       >
         <Pills item={item} />
         <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
@@ -1451,6 +1550,9 @@ function InboxCard({
         <div className="px-3 pb-2.5" data-testid="info-actions">
           <InfoActions item={item} mutations={mutations} />
         </div>
+      ) : null}
+      {onApplySuggestion && onDiscuss ? (
+        <SuggestionStrip item={item} name={controller} onApply={onApplySuggestion} onOpen={onDiscuss} />
       ) : null}
       {answerable && onAnswer ? (
         <CardAnswers item={item} focused={focused} armed={armed} onAnswer={onAnswer} onWords={onSelect} />
@@ -1573,12 +1675,14 @@ function InboxDetail({
   onBack,
   mutations,
   similar,
+  onDiscuss,
 }: {
   id: string;
   fallback: InboxItem | undefined;
   projectName: (id: string | null) => string;
   projectSlug: (id: string | null) => string | undefined;
   onBack: () => void;
+  onDiscuss?: () => void;
   mutations: Mutations;
   similar: (item: InboxItem) => InboxItem[];
 }) {
@@ -1617,6 +1721,7 @@ function InboxDetail({
         slug={projectSlug(item.project_id)}
         mutations={mutations}
         similar={similar(item)}
+        {...(onDiscuss ? { onDiscuss } : {})}
       />
     </div>
   );
@@ -1729,6 +1834,7 @@ function DetailCard({
   slug,
   mutations,
   similar = [],
+  onDiscuss,
 }: {
   item: InboxItem;
   project: string;
@@ -1736,6 +1842,8 @@ function DetailCard({
   mutations: Mutations;
   /** Open health items of the same check family (task VM-447). */
   similar?: InboxItem[];
+  /** Discuss opens the panel beside the list (VM-932) instead of the controller tab. */
+  onDiscuss?: () => void;
 }) {
   const navigate = useNavigate();
   const danger = useQuery({
@@ -1771,9 +1879,32 @@ function DetailCard({
   }, setText);
   // One click (or tap) on an option answers, with the note typed so far (task VM-210; phones always did, DESIGN §5);
   // only an option that needs a text first (Change, Request changes) is picked and sent with Answer.
+  // A negative option (Reject, Declined, Discard…) asks for its reason first (VM-931); the text-first ones above keep
+  // their own flow.
+  const [reasonFor, setReasonFor] = useState<string | null>(null);
+  const [reasonError, setReasonError] = useState<string | null>(null);
   const pick = (key: string) => {
-    if (optionClick(item, key) === 'answer') submit(key);
+    if (isNegativeOption(key) && optionClick(item, key) === 'answer') setReasonFor(key);
+    else if (optionClick(item, key) === 'answer') submit(key);
     else setOption((cur) => (cur === key ? null : key));
+  };
+  const sendReason = async ({ text: why, attachments }: ReasonSend) => {
+    const task = item.tasks?.[0];
+    let said = why;
+    if (attachments.length && task) {
+      await api.ops.addTaskAttachments({ params: { id: task.key }, body: { attachments } });
+      said = `${why}\n\nScreenshots on ${task.key}: ${attachments.map((f) => f.name).join(', ')}`;
+    }
+    answer.mutate(
+      { id: item.id, option: reasonFor!, text: said },
+      {
+        onSuccess: () => {
+          setText('');
+          setReasonFor(null);
+        },
+        onError: (e) => setReasonError(errorMessage(e)),
+      },
+    );
   };
   // Approvals are answered by Approve / Reject only: no text-only answer, so Enter in the note is a new line (a design's
   // Request changes, picked, is sent with Answer or Enter like any text-first option).
@@ -1788,6 +1919,23 @@ function DetailCard({
 
   return (
     <Card className="max-md:rounded-xl">
+      {reasonFor ? (
+        <ReasonDialog
+          item={item}
+          option={reasonFor}
+          initialText={text}
+          busy={answer.isPending}
+          error={reasonError}
+          onCancel={() => {
+            setReasonFor(null);
+            setReasonError(null);
+          }}
+          onSend={(r) => {
+            setReasonError(null);
+            void sendReason(r).catch((e: unknown) => setReasonError(errorMessage(e)));
+          }}
+        />
+      ) : null}
       <div
         // Room on the right for the Collapse button of the expanded card (VM-929).
         className="flex flex-col gap-2 border-l-[3px] py-3 pr-12 pl-4 max-md:pr-14"
@@ -1942,7 +2090,9 @@ function DetailCard({
             <button
               type="button"
               disabled={discuss.isPending}
-              onClick={() => discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })}
+              onClick={() =>
+                onDiscuss ? onDiscuss() : discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })
+              }
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12 max-md:flex-1 max-md:justify-center"
             >
               <MessageSquare size={14} aria-hidden /> Discuss

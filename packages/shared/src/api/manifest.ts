@@ -137,6 +137,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   clearStaleInboxItems: { operationId: 'clearStaleInboxItems', method: 'POST', path: '/inbox/stale/clear', body: true },
   muteInboxItem: { operationId: 'muteInboxItem', method: 'POST', path: '/inbox/:id/mute', body: true },
   discussInboxItem: { operationId: 'discussInboxItem', method: 'POST', path: '/inbox/:id/discuss', body: false },
+  suggestInboxAnswer: { operationId: 'suggestInboxAnswer', method: 'POST', path: '/inbox/:id/suggestion', body: true },
+  dismissInboxSuggestion: { operationId: 'dismissInboxSuggestion', method: 'DELETE', path: '/inbox/:id/suggestion', body: false },
   takeInboxItem: { operationId: 'takeInboxItem', method: 'POST', path: '/inbox/:id/take', body: false },
   listActivity: { operationId: 'listActivity', method: 'GET', path: '/activity', body: false },
   listHistory: { operationId: 'listHistory', method: 'GET', path: '/history', body: false },

@@ -168,6 +168,7 @@ import {
   InboxListQuery,
   InboxMessageCreate,
   InboxMuteRequest,
+  InboxSuggestRequest,
   InboxAcknowledgeRequest,
   InboxClearStaleRequest,
   InboxAcknowledged,
@@ -1738,6 +1739,27 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     response: InboxDiscussResult,
+  },
+  suggestInboxAnswer: {
+    method: 'POST',
+    path: '/inbox/:id/suggestion',
+    summary:
+      'Suggest an answer (task VM-932): a controller proposes an option and/or a note for an open item after ' +
+      'discussing it; the inbox shows it with Apply (the owner answers with it) and Ignore. Replaces an earlier one',
+    tags: ['inbox'],
+    scopes: [O, C, CG],
+    params: IdParams,
+    body: InboxSuggestRequest,
+    response: InboxItem,
+  },
+  dismissInboxSuggestion: {
+    method: 'DELETE',
+    path: '/inbox/:id/suggestion',
+    summary: "Ignore the controller's suggested answer (task VM-932): clears it, noted in the thread",
+    tags: ['inbox'],
+    scopes: [O, C, CG],
+    params: IdParams,
+    response: InboxItem,
   },
   takeInboxItem: {
     method: 'POST',

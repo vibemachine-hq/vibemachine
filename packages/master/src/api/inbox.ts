@@ -54,8 +54,16 @@ export function registerInboxRoutes(
       return requests.request(project, run, body, grant, who(principal));
     });
   }
+  // The owner's messages on a discussed item also reach the controller (task VM-932, the discuss panel).
   registerRoute(api, routes.addInboxMessage, deps, ({ params, body, principal }) =>
-    inbox.message(inbox.load(params.id, grantOf(principal)), body.text, actorOf(principal)),
+    inbox.say(inbox.load(params.id, grantOf(principal)), body.text, actorOf(principal)),
+  );
+  // Task VM-932: a controller's proposed answer, applied or ignored by the owner in the inbox.
+  registerRoute(api, routes.suggestInboxAnswer, deps, ({ params, body, principal }) =>
+    inbox.suggest(inbox.load(params.id, grantOf(principal)), body, actorOf(principal)),
+  );
+  registerRoute(api, routes.dismissInboxSuggestion, deps, ({ params, principal }) =>
+    inbox.dismissSuggestion(inbox.load(params.id, grantOf(principal)), actorOf(principal)),
   );
   registerRoute(api, routes.answerInboxItem, deps, ({ params, body, principal, expectVersion }) =>
     inbox.answer(expectVersion(inbox.load(params.id, grantOf(principal))), body, who(principal)),

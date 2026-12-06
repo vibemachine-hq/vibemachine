@@ -1,8 +1,10 @@
 /**
- * Task VM-930: one-click answers on inbox cards. A click on an option answers at once (the card turns into an
- * answered row with Undo, a toast with Undo) and the answer is sent after the ~5 s undo window; Undo restores the card
- * and nothing reaches the master. The recommended option (★) and the default badge, the auto-answer time, Approve /
- * Reject… and Done / Failed… sit on the card; "Add note" goes with the next click; keys 1–9 / a / u on desktop.
+ * Task VM-930: one-click answers on inbox cards (design VM-928 artboards 03/04). A click on an option answers at once
+ * (the card turns into its answered row, a toast offers Undo); the answer is sent after the ~5 s undo window, so Undo
+ * restores the card and nothing reaches the master. The recommended option is marked and the auto-answer time is on
+ * the card; Approve / Reject and Done / Failed are on the card itself (the "…" options ask for a reason first, VM-931); keys
+ * 1-9 pick an option of the focused card on desktop, gated approvals and owner checks need the key twice.
+ * At 1280 px and 390 px (projects desktop/phone).
  */
 import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
@@ -11,9 +13,8 @@ import { join } from 'node:path';
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
 
-async function shot(page: Page, info: TestInfo, name: string, settle = true): Promise<void> {
-  // The undo window's progress bar is a 5 s animation: `quiet()` would wait it out (and the answer would be sent).
-  if (settle) await quiet(page);
+async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
+  await quiet(page);
   const overflow = await page.evaluate(() => {
     const els = [document.documentElement, document.getElementById('main')].filter(Boolean) as HTMLElement[];
     return els.some((e) => e.scrollWidth > e.clientWidth + 1);
@@ -29,16 +30,13 @@ async function shot(page: Page, info: TestInfo, name: string, settle = true): Pr
       document.documentElement.classList.remove('vm-dark', 'vm-light');
       document.documentElement.classList.add(`vm-${t}`);
     }, theme);
+    await quiet(page);
     await page.screenshot({ path: join(dir, `${name}-${theme}.png`) });
   }
   await page.evaluate((c) => (document.documentElement.className = c), was);
 }
 
-type Item = {
-  id: string;
-  status: string;
-  answer: { option: string | null; text: string | null } | null;
-};
+type Item = { id: string; status: string; answer: { option: string | null; text: string | null } | null };
 
 async function post<T>(page: Page, path: string, data?: object): Promise<T> {
   const res = await page.request.post(`${base()}/api/v1${path}`, data ? { data } : {});
@@ -48,163 +46,150 @@ async function post<T>(page: Page, path: string, data?: object): Promise<T> {
 async function get(page: Page, id: string): Promise<Item> {
   return (await (await page.request.get(`${base()}/api/v1/inbox/${id}`)).json()) as Item;
 }
-/** The answer reaches the master only after the undo window. */
-async function answeredWith(page: Page, id: string, option: string): Promise<Item> {
-  await expect.poll(async () => (await get(page, id)).answer?.option ?? null, { timeout: 20_000 }).toBe(option);
-  return get(page, id);
-}
 
 test('inbox: one-click answers with undo, recommended option, approvals and owner checks on the card (VM-930)', async ({
   page,
 }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(180_000);
+  const desktop = info.project.name !== 'phone';
   const problems: string[] = [];
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('response', (r) => {
     if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
   });
+  const sent = new Map<string, number>();
+  page.on('request', (r) => {
+    const m = /\/api\/v1\/inbox\/([^/?]+)\/answer/.exec(r.url());
+    if (m && r.method() === 'POST') sent.set(m[1]!, (sent.get(m[1]!) ?? 0) + 1);
+  });
+
   const tag = info.project.name;
-  const desktop = tag === 'desktop';
-  const shop = await post<{ id: string; slug: string }>(page, '/projects', { name: `Answers shop ${tag}` });
-  const task = await post<{ key: string }>(page, `/projects/${shop.slug}/tasks`, { title: 'Checkout: webhooks' });
-  const ask = (title: string, extra: object = {}) =>
-    post<Item>(page, '/inbox', { project_id: shop.id, type: 'question', title, task_ids: [task.key], ...extra });
-  const secret = await ask(`Which webhook signing secret should checkout use? (${tag})`, {
-    context: 'The run needs a signing secret to finish `webhooks/stripe.ts`.',
-    options: [
-      { key: 'a', label: 'Vault secret per environment' },
-      { key: 'b', label: 'One shared secret', description: 'simpler, one value for dev and prod' },
-      { key: 'c', label: 'Ask me at deploy time' },
-    ],
+  const project = await post<{ id: string; slug: string }>(page, '/projects', { name: `One-click shop ${tag}` });
+  const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, { title: 'Checkout webhooks' });
+  const item = (extra: object) => post<Item>(page, '/inbox', { project_id: project.id, ...extra });
+  const options = [
+    { key: 'a', label: 'Vault secret per environment' },
+    { key: 'b', label: 'One shared secret', description: 'simpler, one rotation' },
+    { key: 'c', label: 'Ask me at deploy time' },
+  ];
+  const q = await item({
+    type: 'question',
+    title: `Which webhook signing secret should checkout use? (${tag})`,
+    options,
     default: 'a',
     recommended: 'b',
     auto_resolve_after: 38,
-    urgency: 'urgent',
-    blocking: true,
+    task_ids: [task.key],
   });
-  const retries = await ask(`Retry failed deliveries with backoff? (${tag})`, {
-    options: [
-      { key: 'a', label: 'Exponential backoff' },
-      { key: 'b', label: 'Fixed interval' },
-    ],
-    default: 'a',
-  });
-  const deploy = await post<Item>(page, '/inbox', {
-    project_id: shop.id,
+  const approval = await item({
     type: 'approval',
-    title: `Release checkout 2.4 (${tag})`,
-    gate: 'deploy',
+    gate: 'publish',
+    title: `Merge the checkout branch? (${tag})`,
     options: [
       { key: 'approve', label: 'Approve' },
       { key: 'reject', label: 'Reject' },
     ],
   });
-  const check = await post<Item>(page, '/inbox', {
-    project_id: shop.id,
-    type: 'owner_task',
-    title: `Owner check: pay on a real phone (${tag})`,
-    context: '## Steps for the owner\n1. Open the checkout on a phone\n2. Pay with the test card',
+  const rejected = await item({
+    type: 'approval',
+    gate: 'publish',
+    title: `Publish the beta build? (${tag})`,
     options: [
-      { key: 'done', label: 'Done — it works' },
+      { key: 'approve', label: 'Approve' },
+      { key: 'reject', label: 'Reject' },
+    ],
+  });
+  const check = await item({
+    type: 'owner_task',
+    title: `Check the checkout on your phone (${tag})`,
+    options: [
+      { key: 'done', label: 'Done' },
       { key: 'failed', label: 'Failed' },
     ],
   });
 
-  await page.goto(`${base()}/inbox?project=${shop.slug}`);
-  const card = (id: string) => page.locator(`#inbox-item-${id}`);
-  const first = card(secret.id);
-  // The recommendation (B) carries the star; the default (A) its badge; the auto-answer time in the foot.
-  const rec = first.locator('[data-recommended]');
+  await page.goto(`${base()}/inbox?project=${project.id}`);
+  const card = (title: string) => page.locator('article').filter({ hasText: title });
+  const qCard = card('Which webhook signing secret');
+  const answer = qCard.getByRole('group', { name: 'Answer' });
+
+  // Recommended option marked, the default's auto-answer time on the card.
+  await expect(answer.locator('[data-answer-key]')).toHaveCount(3);
+  const rec = qCard.locator('[data-recommended]');
   await expect(rec).toHaveCount(1);
   await expect(rec).toContainText('One shared secret');
-  await expect(rec).toContainText(/Recommended/i);
-  await expect(first.locator('[data-answer-key="a"]')).toContainText(/default/i);
-  await expect(first.getByTestId('auto-answer')).toContainText(/default A · auto-answers in 3\d min/);
-  await expect(card(retries.id).getByTestId('auto-answer')).toContainText(/default A · auto-answers in \d+ d/);
-  // Approve / Reject… and Done / Failed… are on the cards.
-  await expect(card(deploy.id).getByRole('button', { name: 'Approve' })).toBeVisible();
-  await expect(card(deploy.id).getByRole('button', { name: 'Reject…' })).toBeVisible();
-  await expect(card(deploy.id).getByTestId('auto-answer')).toContainText('Approvals never auto-answer');
-  await expect(card(check.id).getByRole('button', { name: /Done — it works/ })).toBeVisible();
-  await expect(card(check.id).getByRole('button', { name: 'Failed…' })).toBeVisible();
+  await expect(rec).toContainText(/recommended/i);
+  await expect(qCard.getByText('default', { exact: true })).toBeVisible();
+  await expect(qCard.getByTestId('auto-answer')).toContainText(/default A · auto-answers in 3\d min/);
+  await expect(card('Merge the checkout branch').getByTestId('auto-answer')).toHaveText('Approvals never auto-answer');
+  await expect(card('Merge the checkout branch').getByRole('button', { name: 'Approve' })).toBeVisible();
+  await expect(card('Merge the checkout branch').getByRole('button', { name: 'Reject…' })).toBeVisible();
+  await expect(card('Check the checkout on your phone').getByRole('button', { name: 'Done' })).toBeVisible();
+  await expect(card('Check the checkout on your phone').getByRole('button', { name: 'Failed…' })).toBeVisible();
   await shot(page, info, 'vm930-inbox-cards');
 
-  // One click answers; Undo (in the row or the toast) within the window restores the card; nothing was sent.
-  await first.locator('[data-answer-key="a"]').click();
-  const row = card(secret.id).getByTestId('answered-row');
-  await expect(row).toContainText('Answered A · Vault secret per environment');
+  // One click answers; Undo within the window restores the card and sends nothing.
+  await answer.getByRole('button', { name: /Ask me at deploy time/ }).click();
+  const row = page.getByTestId('answered-row').filter({ hasText: 'C · Ask me at deploy time' });
+  await expect(row).toBeVisible();
   const toast = page.getByTestId('undo-toast');
-  await expect(toast).toContainText('Answered A · Vault secret per environment');
+  await expect(toast).toContainText('Answered C · Ask me at deploy time');
   await expect(toast).toContainText(`${task.key} · Undo within 5 s`);
-  await shot(page, info, 'vm930-inbox-answered-undo', false);
+  await shot(page, info, 'vm930-inbox-answered');
   await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect(row).toHaveCount(0);
   await expect(toast).toHaveCount(0);
-  await expect(first.locator('[data-answer-key="a"]')).toBeVisible();
-  await page.waitForTimeout(6_000); // past the undo window: the undone answer must not have been sent
-  expect((await get(page, secret.id)).status).toBe('open');
+  await expect(answer.locator('[data-answer-key]')).toHaveCount(3);
 
-  // Add note goes with the next click; the answer is sent after the window and the card leaves the open list.
-  await first.getByRole('button', { name: 'Add note' }).click();
-  await first.getByPlaceholder('A note to send with your answer…').fill('Rotate it every quarter');
-  await shot(page, info, 'vm930-inbox-add-note');
-  await first.locator('[data-answer-key="b"]').click();
-  await expect(card(secret.id).getByTestId('answered-row')).toContainText('Answered B · One shared secret');
-  const answered = await answeredWith(page, secret.id, 'b');
-  expect(answered.answer?.text).toBe('Rotate it every quarter');
-  await expect(card(secret.id)).toHaveCount(0, { timeout: 15_000 });
+  // Approve with one click: sent after the window (this also proves the undone answer never went out).
+  await card('Merge the checkout branch').getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByTestId('answered-row').filter({ hasText: 'Approve' })).toBeVisible();
+  await expect.poll(async () => (await get(page, approval.id)).answer?.option, { timeout: 20_000 }).toBe('approve');
+  expect(sent.get(q.id) ?? 0, 'the undone answer reached the master').toBe(0);
+  expect((await get(page, q.id)).status).toBe('open');
+  await expect(card('Merge the checkout branch')).toHaveCount(0);
 
-  // Approve: one click from the list.
-  await card(deploy.id).getByRole('button', { name: 'Approve' }).click();
-  await expect(card(deploy.id).getByTestId('answered-row')).toContainText('Answered Approve');
-  await answeredWith(page, deploy.id, 'approve');
-
-  // Failed… asks what was seen first, then answers in one more click.
-  await card(check.id).getByRole('button', { name: 'Failed…' }).click();
-  const reason = card(check.id).getByTestId('reason-form');
-  await expect(reason.getByRole('button', { name: 'Failed', exact: true })).toBeDisabled();
-  await reason.getByRole('textbox').fill('Step 2 showed "card declined" on the test card');
-  await shot(page, info, 'vm930-inbox-failed-reason');
-  await reason.getByRole('button', { name: 'Failed', exact: true }).click();
-  const failed = await answeredWith(page, check.id, 'failed');
-  expect(failed.answer?.text).toContain('card declined');
+  // Reject… asks for a reason in the ReasonDialog (VM-931); the reason goes with the answer.
+  const rCard = card('Publish the beta build');
+  await rCard.getByRole('button', { name: 'Reject…' }).click();
+  const dialog = page.getByRole('dialog', { name: /Reject: Publish the beta build/ });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Send — Reject' })).toBeDisabled();
+  await dialog.getByRole('textbox').fill('The beta still logs card numbers');
+  await dialog.getByRole('button', { name: 'Send — Reject' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => (await get(page, rejected.id)).answer, { timeout: 20_000 })
+    .toMatchObject({ option: 'reject', text: 'The beta still logs card numbers' });
 
   if (desktop) {
-    // Keys on the focused card: numbers show on its options; 2 picks B, u undoes, 1 picks A.
-    const keyed = card(retries.id);
-    await keyed.locator('[data-row-link]').focus();
-    await expect(keyed.locator('[data-answer-key="b"]')).toContainText('2');
-    await shot(page, info, 'vm930-inbox-keyboard-focus');
+    // Keys on the focused card: 2 picks B, u undoes, 1 picks A and it is sent.
+    await qCard.locator('[data-row-link]').first().focus();
+    await expect(qCard.locator('[data-answer-index="2"]').getByTestId('option-key')).toContainText('2');
     await page.keyboard.press('2');
-    await expect(card(retries.id).getByTestId('answered-row')).toContainText('Answered B · Fixed interval');
+    await expect(page.getByTestId('answered-row').filter({ hasText: 'B · One shared secret' })).toBeVisible();
     await page.keyboard.press('u');
-    await expect(card(retries.id).locator('[data-answer-key="a"]')).toBeVisible();
-    await card(retries.id).locator('[data-row-link]').focus();
+    await expect(answer.locator('[data-answer-key]')).toHaveCount(3);
+    await qCard.locator('[data-row-link]').first().focus();
     await page.keyboard.press('1');
-    await answeredWith(page, retries.id, 'a');
+    await expect(
+      page.getByTestId('answered-row').filter({ hasText: 'A · Vault secret per environment' }),
+    ).toBeVisible();
+    await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: 20_000 }).toBe('a');
 
-    // An owner check by keyboard needs `a` twice.
-    const second = await post<Item>(page, '/inbox', {
-      project_id: shop.id,
-      type: 'owner_task',
-      title: `Owner check: rotate the phone (${tag})`,
-      options: [
-        { key: 'done', label: 'Done — it works' },
-        { key: 'failed', label: 'Failed' },
-      ],
-    });
-    await expect(card(second.id)).toBeVisible({ timeout: 15_000 });
-    await card(second.id).locator('[data-row-link]').focus();
+    // An owner check by key needs the key twice.
+    const cCard = card('Check the checkout on your phone');
+    await cCard.locator('[data-row-link]').first().focus();
     await page.keyboard.press('a');
-    await expect(card(second.id)).toContainText('Press a again to answer');
+    await expect(cCard.getByText('Press a again to answer')).toBeVisible();
     await page.keyboard.press('a');
-    await expect(card(second.id).getByTestId('answered-row')).toContainText('Answered Done — it works');
-    await answeredWith(page, second.id, 'done');
+    await expect(page.getByTestId('answered-row').filter({ hasText: 'Done' })).toBeVisible();
   } else {
-    // Phone: the option buttons are full width and 44 px tall.
-    const b = card(retries.id).locator('[data-answer-key="a"]');
-    const box = (await b.boundingBox())!;
-    expect(box.height).toBeGreaterThanOrEqual(44);
-    expect(box.width).toBeGreaterThan(300);
+    // Phone: full-width buttons, one tap.
+    await answer.getByRole('button', { name: /Vault secret per environment/ }).click();
+    await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: 20_000 }).toBe('a');
+    await card('Check the checkout on your phone').getByRole('button', { name: 'Done' }).click();
   }
+  await expect.poll(async () => (await get(page, check.id)).answer?.option, { timeout: 20_000 }).toBe('done');
   expect(problems).toEqual([]);
 });

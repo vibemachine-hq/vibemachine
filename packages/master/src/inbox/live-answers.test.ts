@@ -71,6 +71,28 @@ describe('LiveAnswers (task VM-141)', () => {
     );
   });
 
+  it("a negative answer's reason reaches the run that asked (VM-931)", async () => {
+    const asker = run('dev', 'running');
+    const item = db.repos.inbox.create({
+      project_id: projectId,
+      type: 'question',
+      title: 'Cancel SH-180?',
+      options: [
+        { key: 'done', label: 'Done' },
+        { key: 'declined', label: 'Declined' },
+      ],
+      run_id: asker.id,
+      created_by: `run:${asker.id}`,
+    });
+    const why = 'Not a duplicate: SH-180 covers refunds';
+    const answeredItem = db.repos.inbox.update(item.id, {
+      status: 'answered',
+      answer: { option: 'declined', text: why, by: 'owner', at: '2026-12-06T09:00:00.000Z' },
+    })!;
+    expect((await live().onAnswered(answeredItem)).steered).toEqual([asker.id]);
+    expect(steered[0]![1]).toContain(`Declined: ${why}`);
+  });
+
   it('a running test run is steered when a linked task waits in its review queue', async () => {
     const t = db.repos.tasks.create({ project_id: projectId, title: 'gitea' } as never);
     const tester = run('test', 'running');
