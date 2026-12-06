@@ -238,6 +238,10 @@ class CloneRealRuntime extends FakeRuntime {
       head: git(spec.cwd, 'rev-parse', 'HEAD'),
       files: git(spec.cwd, 'ls-files').split('\n'),
     });
+    // The agent's work: one commit on the run branch, which post-run git pushes (VM-953).
+    execFileSync('sh', ['-c', 'echo work > "$1"', 'sh', join(spec.cwd, `work-${views.length}.md`)]);
+    git(spec.cwd, 'add', '-A');
+    git(spec.cwd, '-c', 'user.name=agent', '-c', 'user.email=a@a', 'commit', '-qm', `agent work ${views.length}`);
     this.script({ output: [], exitCode: 0 });
     return super.start(spec);
   }
@@ -327,6 +331,8 @@ beforeAll(async () => {
       prepare: (i) => wm.prepare(i),
       afterClone: (i, w, r) => wm.afterClone(i, w, r),
       commits: (...a) => wm.commits(...a),
+      changedPaths: (...a) => wm.changedPaths(...a),
+      push: (...a) => wm.push(...a),
       // Interactive sessions stay between turns; here nothing is released until the end.
       release: () => Promise.resolve(),
     },
@@ -390,7 +396,7 @@ describe.skipIf(!enabled)('runs clone their repos in a first container of the ru
     await until(() => !!exitOf(b));
     expect(exitOf(b)?.outcome, exitOf(b)?.reason ?? '').toBe('succeeded');
     expect(views[1]!.head).toBe(later);
-    expect(git(views[0]!.spec.cwd, 'rev-parse', 'HEAD')).toBe(before);
+    expect(git(views[0]!.spec.cwd, 'rev-parse', 'HEAD~1')).toBe(before);
     expect(existsSync(join(views[0]!.spec.cwd, 'pushed-by-another-run.md'))).toBe(false);
 
     // The first session resumed (a later turn): no clone container, the same clone.
@@ -399,6 +405,17 @@ describe.skipIf(!enabled)('runs clone their repos in a first container of the ru
     await until(() => !!exitOf(a));
     expect(cloneContainers.map((c) => c.runId)).toEqual([`${a}-clone`, `${b}-clone`]);
     expect(views[2]!.spec.cwd).toBe(views[0]!.spec.cwd);
-    expect(views[2]!.head).toBe(before);
+    expect(views[2]!.head).toBe(git(views[0]!.spec.cwd, 'rev-parse', 'HEAD~1'));
+
+    // Post-run git pushed each run branch from the run's clone through its session's staging repo (VM-953).
+    expect(exitOf(a)?.branches).toEqual({ workspace: `vibem/run-${a}` });
+    expect(onServer(`git -C ws.git log --format=%s vibem/run-${a}`).split('\n')).toEqual([
+      'agent work 3',
+      'agent work 1',
+      'just-before-a.md',
+      'seed.md',
+    ]);
+    expect(onServer(`git -C ws.git log --format=%s -1 vibem/run-${b}`)).toBe('agent work 2');
+    expect(existsSync(join(dir, 'workspaces', 'clone-it', 'sessions', a, 'push', 'workspace.git'))).toBe(true);
   }, 300_000);
 });

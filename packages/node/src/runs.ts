@@ -3317,7 +3317,6 @@ export class RunExecutor {
   }
 }
 
-/** A workspace terminal's checkout + container (task 481). */
 /** A run's clone step (task VM-952): what {@link RunExecutorOptions.cloneStep} gets. */
 export interface CloneStepRequest {
   run: RunStart;
@@ -3339,6 +3338,7 @@ export function hostCloneScript(): string | undefined {
   return existsSync(path) ? path : undefined;
 }
 
+/** A workspace terminal's checkout + container (task 481). */
 export interface WorkspaceShellSpec {
   id: string;
   project_id: string;
