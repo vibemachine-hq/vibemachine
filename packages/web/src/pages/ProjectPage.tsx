@@ -1,6 +1,6 @@
 /**
  * Project page frame (task 62, DESIGN §4 `ProjectTabs`): header with the name (rename in place), status, Pause /
- * Resume and Run now ▾ (auto, dev, test, merge), then the tabs of SPEC §14. Each tab's screen arrives with its own
+ * Resume and Run now ▾ (auto, dev, test, merge, research, design; Choose task, node… — VM-956), then the tabs of SPEC §14. Each tab's screen arrives with its own
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -37,6 +37,7 @@ import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { PendingPausePoints } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
+import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -110,12 +111,8 @@ export function currentTab(items: readonly ProjectTabItem[], rest: string): Proj
   return items.find((t) => t.tab.path === head && t.key !== 'terminal') ?? items[0]!;
 }
 
-export const RUN_MODES = [
-  { mode: null, label: 'Auto', hint: 'merge → due test → dev' },
-  { mode: 'dev', label: 'Dev', hint: 'work on the next task' },
-  { mode: 'test', label: 'Test', hint: 'verify tasks in review' },
-  { mode: 'merge', label: 'Merge', hint: 'resolve a merge task' },
-] as const;
+/** Run now ▾ items (VM-956: every mode, research and design too). */
+export const RUN_MODES = START_MODES;
 
 // Moved to ui/projects (VM-707: the shell reads the same query); re-exported for the pages and tests that import it.
 export { projectKey, projectRefQuery };
@@ -390,7 +387,7 @@ function ProjectHeader({
     onSuccess: refresh,
   });
   const run = useMutation({
-    mutationFn: ({ mode, force }: { mode: 'dev' | 'test' | 'merge' | null; force?: boolean }) =>
+    mutationFn: ({ mode, force }: { mode: StartMode; force?: boolean }) =>
       api.ops.startRun({
         params: { id: project.id },
         body: { ...(mode ? { mode } : {}), ...(force ? { force: true } : {}) },
@@ -402,6 +399,8 @@ function ProjectHeader({
   });
   // Nothing can start (VM-416): the first real blocker replaces the scheduler line and disables Run now.
   const blocker = useProjectBlocker(stats.openTasks, !workshop && project.status === 'active');
+  // Run now › Choose task, node… (VM-956): the start dialog with the mode of the menu.
+  const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
   const error = pause.error ?? run.error;
   // A run refused only for taken resources (task VM-177): Start anyway.
   const forceRun = forceableOf(run.error);
@@ -471,7 +470,19 @@ function ProjectHeader({
             disabled={(project.status !== 'active' && project.status !== 'paused') || run.isPending || blocker !== null}
             reason={blocker ? `Nothing can start: ${blocker.reason}` : undefined}
             onRun={(m) => run.mutate({ mode: m })}
+            onChoose={() => setChoose({ mode: '' })}
           />
+          {choose ? (
+            <StartRunDialog
+              project={project}
+              mode={choose.mode}
+              onClose={() => setChoose(null)}
+              onStarted={(r) => {
+                setChoose(null);
+                void navigate(`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`);
+              }}
+            />
+          ) : null}
         </>
       )}
     </div>
@@ -524,7 +535,7 @@ function ProjectHeader({
           <StartAnyway
             forceable={forceRun}
             pending={run.isPending}
-            onForce={() => run.mutate({ mode: run.variables?.mode ?? null, force: true })}
+            onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
           />
         ) : null}
         {nav}
@@ -737,16 +748,21 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
   );
 }
 
-/** "Run now ▾" split menu (DESIGN §4 SplitButton). */
+/**
+ * "Run now ▾" split menu (DESIGN §4 SplitButton): one click per mode (auto, dev, test, merge, research, design; VM-956)
+ * and "Choose task, node…" for the start dialog (task, node with its modes and memory, the owner's overcommit).
+ */
 function RunNowButton({
   disabled,
   reason,
   onRun,
+  onChoose,
 }: {
   disabled: boolean;
   /** Why it is disabled (VM-416), as its tooltip. */
   reason?: string | undefined;
-  onRun: (mode: 'dev' | 'test' | 'merge' | null) => void;
+  onRun: (mode: StartMode) => void;
+  onChoose: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -791,6 +807,19 @@ function RunNowButton({
               <span className="text-[12px] text-tx3">{m.hint}</span>
             </button>
           ))}
+          <div role="separator" className="my-1 border-t border-bd" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onChoose();
+            }}
+            className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+          >
+            <span className="text-[13px] font-semibold">Choose task, node…</span>
+            <span className="text-[12px] text-tx3">mode, task, node, overcommit</span>
+          </button>
         </div>
       )}
     </div>
