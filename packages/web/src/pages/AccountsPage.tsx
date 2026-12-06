@@ -9,7 +9,15 @@
  * for the global config document (so `account.*` / `config.*` live events refresh them).
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, AccountRefreshResult, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
+import {
+  windowCapacity,
+  type Account,
+  type AccountRefreshResult,
+  type ConfigDocument,
+  type Node,
+  type UsageReport,
+  type UsageWindow,
+} from '@vibem/shared';
 import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -86,6 +94,12 @@ export function windowUsage(w: UsageWindow, spanMs: number, now = Date.now()) {
     runs: w.runs,
     resetAt: new Date(start + spanMs).toISOString(),
   };
+}
+
+/** A window's estimated capacity (VM-969): `$12`, `$1.50`, `$1.2k`. */
+export function capacityLabel(usd: number): string {
+  if (usd >= 1000) return `$${(usd / 1000).toFixed(1)}k`;
+  return usd >= 10 ? `$${Math.round(usd)}` : `$${usd.toFixed(2)}`;
 }
 
 /** Pool order (SPEC §9): named in `account_order` first (in that order), then priority, then name. */
@@ -444,12 +458,15 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
 function WindowBar({
   w,
   p,
+  capacity,
   label,
   now,
   color,
 }: {
   w: Win;
   p: ReturnType<typeof providerWindow>;
+  /** Estimated cost the whole window holds (VM-969): our cost in it / the provider's share; null = not known yet. */
+  capacity: number | null;
   label: string;
   now: number;
   /** The account's palette index (task VM-348): the bar's colour; a high share colours the percentage instead. */
@@ -484,6 +501,14 @@ function WindowBar({
       <div className="text-[11px] text-tx3">
         <span className="font-mono">{tokens(w.tokens)}</span> tok via VibeMachine
       </div>
+      {capacity !== null ? (
+        <div
+          className="text-[11px] text-tx3"
+          title="Estimated from VibeMachine's cost in this window and the provider's share"
+        >
+          holds about <span className="font-mono">{capacityLabel(capacity)}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -740,6 +765,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
         <WindowBar
           w={five}
           p={providerWindow(a, 'five', ctx.now)}
+          capacity={windowCapacity(a, 'five_hour', ctx.now)}
           label={`${a.name} 5 h window`}
           now={ctx.now}
           color={a.color}
@@ -749,6 +775,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
         <WindowBar
           w={week}
           p={providerWindow(a, 'week', ctx.now)}
+          capacity={windowCapacity(a, 'weekly', ctx.now)}
           label={`${a.name} weekly window`}
           now={ctx.now}
           color={a.color}
@@ -797,6 +824,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             <WindowBar
               w={five}
               p={providerWindow(a, 'five', ctx.now)}
+              capacity={windowCapacity(a, 'five_hour', ctx.now)}
               label={`${a.name} 5 h window`}
               now={ctx.now}
               color={a.color}
@@ -807,6 +835,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             <WindowBar
               w={week}
               p={providerWindow(a, 'week', ctx.now)}
+              capacity={windowCapacity(a, 'weekly', ctx.now)}
               label={`${a.name} weekly window`}
               now={ctx.now}
               color={a.color}

@@ -643,6 +643,13 @@ test('account choice: the run details explain the account, the Accounts page nam
   await page.goto(`${base()}/accounts`);
   await settle(page);
   await expect(page.getByRole('link', { name: 'balanced by headroom · order breaks ties' })).toBeVisible();
+  // What a provider window holds (VM-969): the seeded claude-max has its usage aligned with the provider's windows.
+  await expect(
+    page
+      .getByText(/holds about \$\d+/)
+      .locator('visible=true')
+      .first(),
+  ).toBeVisible();
   await check(page, w, info, 'vm968-accounts-strategy');
   // The note links to the setting (Settings › Limits).
   await page.getByRole('link', { name: 'balanced by headroom · order breaks ties' }).click();

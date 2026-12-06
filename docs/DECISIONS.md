@@ -3147,3 +3147,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   outside VibeMachine, and the existing `capacity.min_free_ram_mb` as the safety margin, with the new run's request as
   its expected peak (requests follow measured p50 with VM-974). Stats older than 90 s fall back to requests, so a node
   that stopped reporting is judged as before.
+
+- **2026-12-06 — Our usage windows follow the provider's (task VM-969, part of VM-946).** Our 5 h / weekly counts
+  used to start at the first use after the previous one elapsed, so the owner's weekly began six days before the
+  provider's and a capacity estimate (our cost / the provider's share) would have mixed two provider weeks. Once the
+  provider reports a window, ours starts at its start (reset minus length) and restarts with it. A report that shows a
+  different start re-cuts ours from the usage buckets, which keep every minute per account, so the aligned window is
+  exact from the first report on instead of after one more window. The estimate needs 10 % utilization; below that
+  rounding of the provider's share makes it noise. Shown as "holds about $X" per window (the Accounts card, `vibem
+  account show`), not as a limit: it is VibeMachine's view of a plan whose real size the provider does not publish.

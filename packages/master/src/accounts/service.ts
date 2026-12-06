@@ -1,6 +1,10 @@
 import {
   accountLimitedUntil,
   providerLimitUntil,
+  providerWindowStart,
+  USAGE_WINDOWS,
+  WINDOW_ALIGN_TOLERANCE_MS,
+  type UsageWindowKey,
   resolveConfig,
   type Account,
   type Config,
@@ -50,7 +54,7 @@ const EMPTY_WINDOW: UsageWindow = {
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
-    Partial<Pick<Repositories, 'nodes' | 'events' | 'config'>>;
+    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
   events?: EventBus;
   now?: () => number;
@@ -841,9 +845,19 @@ export class AccountService {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account) return;
     const t = Date.parse(at);
-    const add = (w: UsageWindow, spanMs: number): UsageWindow => {
-      const fresh = !w.window_start || t - Date.parse(w.window_start) >= spanMs;
-      const base = fresh ? { ...EMPTY_WINDOW, window_start: at } : w;
+    const add = (w: UsageWindow, spanMs: number, key: UsageWindowKey): UsageWindow => {
+      // Aligned to the provider's window when it reported one (VM-969): ours starts where the provider's started and
+      // restarts with it; without a report (or after its reset) at the first usage after ours elapsed, as before.
+      const providerStart = providerWindowStart(account.provider_limits, key, t);
+      let fresh: boolean;
+      let start = at;
+      if (providerStart !== null && providerStart <= t) {
+        start = new Date(providerStart).toISOString();
+        fresh = !w.window_start || Date.parse(w.window_start) < providerStart - WINDOW_ALIGN_TOLERANCE_MS;
+      } else {
+        fresh = !w.window_start || t - Date.parse(w.window_start) >= spanMs;
+      }
+      const base = fresh ? { ...EMPTY_WINDOW, window_start: start } : w;
       return {
         window_start: base.window_start,
         input: base.input + delta.input,
@@ -856,8 +870,8 @@ export class AccountService {
     };
     this.opts.repos.accounts.update(accountId, {
       usage_windows: {
-        five_hour: add(account.usage_windows.five_hour, 5 * 3_600_000),
-        weekly: add(account.usage_windows.weekly, 7 * 24 * 3_600_000),
+        five_hour: add(account.usage_windows.five_hour, USAGE_WINDOWS.five_hour.spanMs, 'five_hour'),
+        weekly: add(account.usage_windows.weekly, USAGE_WINDOWS.weekly.spanMs, 'weekly'),
       },
     });
   }
@@ -966,14 +980,71 @@ export class AccountService {
         window_minutes: w.windowMinutes ?? null,
       });
     }
+    const providerLimits = { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() };
     const updated = this.opts.repos.accounts.update(accountId, {
-      provider_limits: { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() },
+      provider_limits: providerLimits,
+      ...this.realignedWindows(account, providerLimits),
     });
     // A used-up 5 h / weekly window is a limit even without a limit event (VM-738): limited until its reset.
     const until = updated ? providerLimitUntil(updated.provider_limits, this.now()) : null;
     if (until && (updated!.state === 'ok' || updated!.state === 'limited')) {
       this.setState({ account_id: accountId }, 'limited', until, 'the provider reports a used-up limit window');
     }
+  }
+
+  /**
+   * Our usage windows re-cut to the provider's (VM-969) when a report shows a window that starts elsewhere than ours
+   * (more than a minute apart): the counters are summed again from the usage buckets since the provider's start, and
+   * the runs counted from the account's runs that ended since. Without the usage repository a window that started
+   * before the provider's starts empty; one that started inside it keeps its counts. `{}` when nothing moves.
+   */
+  private realignedWindows(
+    account: Account,
+    limits: Account['provider_limits'],
+  ): { usage_windows?: Account['usage_windows'] } {
+    const now = this.now();
+    const next = { ...account.usage_windows };
+    let moved = false;
+    for (const key of Object.keys(USAGE_WINDOWS) as UsageWindowKey[]) {
+      const start = providerWindowStart(limits, key, now);
+      const ours = account.usage_windows[key];
+      if (start === null) continue;
+      const oursStart = ours.window_start ? Date.parse(ours.window_start) : null;
+      if (oursStart !== null && Math.abs(oursStart - start) <= WINDOW_ALIGN_TOLERANCE_MS) continue;
+      const since = new Date(start).toISOString();
+      const usage = this.opts.repos.usage;
+      let window: UsageWindow;
+      if (usage) {
+        const rows = usage.series({
+          since,
+          until: new Date(now + 60_000).toISOString(),
+          by: 'day',
+          account_id: account.id,
+        });
+        const sum = (k: 'input' | 'output' | 'cache_read' | 'cache_write' | 'cost_usd') =>
+          rows.reduce((n, r) => n + (r[k] ?? 0), 0);
+        const runs = this.opts.repos.runs
+          .list({ since: new Date(start - USAGE_WINDOWS.weekly.spanMs).toISOString(), limit: 2000 })
+          .filter((r) => r.account_id === account.id && r.ended_at && Date.parse(r.ended_at) >= start).length;
+        window = {
+          window_start: since,
+          input: sum('input'),
+          output: sum('output'),
+          cache_read: sum('cache_read'),
+          cache_write: sum('cache_write'),
+          cost_usd: Math.round(sum('cost_usd') * 1e6) / 1e6,
+          runs,
+        };
+      } else {
+        window =
+          oursStart !== null && oursStart > start
+            ? { ...ours, window_start: since }
+            : { ...EMPTY_WINDOW, window_start: since };
+      }
+      next[key] = window;
+      moved = true;
+    }
+    return moved ? { usage_windows: next } : {};
   }
 
   /** A session authenticated: remember it for the node login (`last_ok_at`). */

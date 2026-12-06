@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import { DEFAULT_CONFIG, type Project, type Run } from '@vibem/shared';
+import { DEFAULT_CONFIG, windowCapacity, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -952,5 +952,133 @@ describe('account strategy (VM-968)', () => {
     expect(svc.expectedRunCost(project.id, 'merge')).toBe(50);
     expect(svc.expectedRunCost(other.id, 'dev')).toBe(2);
     expect(svc.expectedRunCost(project.id, 'test')).toBeNull();
+  });
+});
+
+describe('usage windows aligned to the provider (VM-969)', () => {
+  const H = 3_600_000;
+  const iso = (t: number) => new Date(t).toISOString();
+  const usage = (accountId: string, at: number, cost: number) =>
+    mdb.repos.usage.add({
+      at: iso(at),
+      project_id: project.id,
+      account_id: accountId,
+      provider: 'claude',
+      model: 'm',
+      input: 100,
+      output: 10,
+      cache_read: 0,
+      cache_write: 0,
+      reasoning: 0,
+      requests: 1,
+      cost_usd: cost,
+      unpriced: 0,
+    });
+
+  it('our windows start where the provider window started and restart with it', () => {
+    const acc = vaultAccount('claude-a');
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.2, resetsAt: iso(NOW + 2 * H) },
+      { name: 'seven_day', utilization: 0.05, resetsAt: iso(NOW + 72 * H) },
+    ]);
+    svc.recordUsage(acc.id, iso(NOW), { input: 10, output: 1, cache_read: 0, cache_write: 0, cost_usd: 1 });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ window_start: iso(NOW - 3 * H), cost_usd: 1 });
+    expect(svc.load(acc.id).usage_windows.weekly).toMatchObject({ window_start: iso(NOW - 96 * H), cost_usd: 1 });
+    // The next usage in the same provider window adds up.
+    clock = NOW + H;
+    svc.recordUsage(acc.id, iso(clock), { input: 10, output: 1, cache_read: 0, cache_write: 0, cost_usd: 2 });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ window_start: iso(NOW - 3 * H), cost_usd: 3 });
+    // The provider's next 5 h window (a new report after the reset) restarts ours at its start.
+    clock = NOW + 3 * H;
+    svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.01, resetsAt: iso(NOW + 7 * H) }]);
+    svc.recordUsage(acc.id, iso(clock), { input: 10, output: 1, cache_read: 0, cache_write: 0, cost_usd: 4 });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ window_start: iso(NOW + 2 * H), cost_usd: 4 });
+    // Without a report the old rule applies: a fresh window at the first usage after ours elapsed.
+    const b = vaultAccount('claude-b');
+    svc.recordUsage(b.id, iso(clock), { input: 1, output: 1, cache_read: 0, cache_write: 0, cost_usd: 1 });
+    expect(svc.load(b.id).usage_windows.five_hour.window_start).toBe(iso(clock));
+  });
+
+  it("a report re-cuts a misaligned window from the usage buckets (the owner's weekly that began 6 days early)", () => {
+    const acc = vaultAccount('claude-trofa');
+    // Ours began at the first use on Monday; usage on Monday ($5), and after the provider's window began ($2 + $3).
+    const weekStart = NOW - 24 * H; // the provider's seven_day began yesterday (resets in 6 days)
+    usage(acc.id, NOW - 5 * 24 * H, 5);
+    usage(acc.id, weekStart + H, 2);
+    usage(acc.id, NOW - H, 3);
+    mdb.repos.accounts.update(acc.id, {
+      usage_windows: {
+        five_hour: {
+          window_start: iso(NOW - H),
+          input: 100,
+          output: 10,
+          cache_read: 0,
+          cache_write: 0,
+          cost_usd: 3,
+          runs: 0,
+        },
+        weekly: {
+          window_start: iso(NOW - 5 * 24 * H),
+          input: 300,
+          output: 30,
+          cache_read: 0,
+          cache_write: 0,
+          cost_usd: 10,
+          runs: 2,
+        },
+      },
+    });
+    const ended = runOf(acc.id);
+    mdb.repos.runs.update(ended.id, { status: 'succeeded', ended_at: iso(NOW - 2 * H) } as never);
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.3, resetsAt: iso(NOW + 4 * H) },
+      { name: 'seven_day', utilization: 0.25, resetsAt: iso(weekStart + 168 * H) },
+    ]);
+    const w = svc.load(acc.id).usage_windows;
+    expect(w.weekly).toEqual({
+      window_start: iso(weekStart),
+      input: 200,
+      output: 20,
+      cache_read: 0,
+      cache_write: 0,
+      cost_usd: 5,
+      runs: 1,
+    });
+    // Our 5 h window began 1 h ago, inside the provider's (began 1 h ago too): within a minute, kept as it is.
+    expect(w.five_hour).toMatchObject({ window_start: iso(NOW - H), cost_usd: 3 });
+    // Capacity: $5 at 25 % → $20 per week; $3 at 30 % → $10 per 5 h.
+    const a = svc.load(acc.id);
+    expect(windowCapacity(a, 'weekly', NOW)).toBe(20);
+    expect(windowCapacity(a, 'five_hour', NOW)).toBe(10);
+  });
+
+  it('no capacity below 10 % utilization, after the reported reset, or from a count older than the window', () => {
+    const acc = vaultAccount('claude-c');
+    const base = (u: number, reset: number, ours: number) => ({
+      provider_limits: {
+        windows: [
+          {
+            name: 'five_hour',
+            utilization: u,
+            resets_at: iso(reset),
+            status: null,
+            window_minutes: null as number | null,
+          },
+        ],
+        updated_at: iso(NOW),
+      },
+      usage_windows: {
+        ...acc.usage_windows,
+        five_hour: { ...acc.usage_windows.five_hour, window_start: iso(ours), cost_usd: 2 },
+      },
+    });
+    expect(windowCapacity(base(0.5, NOW + H, NOW - 4 * H), 'five_hour', NOW)).toBe(4);
+    expect(windowCapacity(base(0.05, NOW + H, NOW - 4 * H), 'five_hour', NOW)).toBeNull();
+    expect(windowCapacity(base(0.5, NOW - H, NOW - 4 * H), 'five_hour', NOW)).toBeNull();
+    expect(windowCapacity(base(0.5, NOW + H, NOW - 9 * H), 'five_hour', NOW)).toBeNull();
+    // Codex reports the window length: a 300-minute primary window.
+    const codex = base(0.5, NOW + H, NOW - 4 * H);
+    codex.provider_limits.windows[0] = { ...codex.provider_limits.windows[0]!, name: 'primary', window_minutes: 300 };
+    expect(windowCapacity(codex, 'five_hour', NOW)).toBe(4);
   });
 });

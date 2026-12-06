@@ -11,6 +11,7 @@ import {
   ACCOUNTS_KEYS,
   AccountsPage,
   accountRoles,
+  capacityLabel,
   WINDOW_MS,
   dailyStacks,
   moveName,
@@ -105,6 +106,48 @@ describe('accounts helpers', () => {
     const same = ['a', 'b'];
     expect(moveName(same, 'a', -1)).toBe(same);
     expect(moveName(same, 'x', 1)).toBe(same);
+  });
+});
+
+describe('window capacity on the card (VM-969)', () => {
+  it('labels', () => {
+    expect(capacityLabel(4)).toBe('$4.00');
+    expect(capacityLabel(12.4)).toBe('$12');
+    expect(capacityLabel(1234)).toBe('$1.2k');
+  });
+
+  it('shows how much a window holds once the provider share and our cost in its window are known', () => {
+    // The provider's 5 h window began 4 h ago (resets in 1 h), ours with it: $3 at 30 % → about $10. The weekly
+    // window is below 10 %: no estimate yet.
+    const html = render((c) => {
+      c.setQueryData(PROJECTS_KEY, []);
+      c.setQueryData(NODES_KEYS.list, []);
+      c.setQueryData(ACCOUNTS_KEYS.config, {
+        layer: 'global',
+        project_id: null,
+        data: {},
+        version: 1,
+        updated_at: null,
+        effective: { limits: { on_limit: 'wait', account_order: [] } },
+      });
+      c.setQueryData(ACCOUNTS_KEYS.list, [
+        account({
+          provider_limits: {
+            windows: [
+              { name: 'five_hour', utilization: 0.3, resets_at: iso(-3_600_000), status: null, window_minutes: null },
+              { name: 'seven_day', utilization: 0.05, resets_at: iso(-86_400_000), status: null, window_minutes: null },
+            ],
+            updated_at: iso(60_000),
+          },
+          usage_windows: {
+            five_hour: win(iso(4 * 3_600_000), { cost_usd: 3 }),
+            weekly: win(iso(6 * 86_400_000), { cost_usd: 3 }),
+          },
+        }),
+      ]);
+    });
+    expect(html).toContain('holds about <span class="font-mono">$10</span>');
+    expect(html.match(/holds about/g)).toHaveLength(2); // desktop table and phone card, 5 h window only
   });
 });
 

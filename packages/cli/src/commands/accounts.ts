@@ -1,5 +1,5 @@
 // Account commands (task 41, API.md "Nodes, devices, accounts"): the provider account pool.
-import type { Account } from '@vibem/shared';
+import { windowCapacity, type Account } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -7,6 +7,16 @@ import { loadProjectSlugs } from './slugs.js';
 
 const PROVIDERS = ['claude', 'codex'];
 const KINDS = ['subscription', 'api_key'];
+
+/** `about $10 per 5 h, $60 per week` (VM-969); undefined while neither window has an estimate. */
+export function capacityText(a: Account, now: number): string | undefined {
+  const usd = (n: number) => (n >= 10 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`);
+  const five = windowCapacity(a, 'five_hour', now);
+  const week = windowCapacity(a, 'weekly', now);
+  const parts = [five !== null ? `${usd(five)} per 5 h` : null, week !== null ? `${usd(week)} per week` : null];
+  const known = parts.filter((x): x is string => x !== null);
+  return known.length ? `about ${known.join(', ')}` : undefined;
+}
 
 function credential(a: Account): string {
   return a.secret ? `vault ${a.secret}` : 'node login';
@@ -145,6 +155,8 @@ export const accountCommands: Command[] = [
           ['projects', a.allowed_projects.length ? a.allowed_projects.map((id) => slugs.get(id) ?? id) : 'all'],
           ['usage 5 h', `${a.usage_windows.five_hour.runs} runs, $${a.usage_windows.five_hour.cost_usd.toFixed(2)}`],
           ['usage week', `${a.usage_windows.weekly.runs} runs, $${a.usage_windows.weekly.cost_usd.toFixed(2)}`],
+          // What a provider window holds (VM-969): our cost in it / the provider's share, once that is known.
+          ['capacity', capacityText(a, Date.now())],
           ['version', a.version],
         ]),
       );

@@ -1,4 +1,4 @@
-import type { Account, Config, ProviderLimitWindow, UsageWindow } from '@vibem/shared';
+import { providerWindowOf, windowCapacity, type Account, type Config, type UsageWindowKey } from '@vibem/shared';
 
 /**
  * Account strategy (VM-968, part of VM-946; SPEC §9 "Account strategy"): how a run picks among the usable accounts of
@@ -10,12 +10,9 @@ export type AccountStrategy = Config['limits']['account_strategy'];
 
 /** `pace`: an account whose 5-hour window is at or above this share goes after the others that have room. */
 export const PACE_FIVE_HOUR_MAX = 0.8;
-/** Below this provider utilization our usage is too small a sample to estimate the window's capacity. */
-export const CAPACITY_MIN_UTILIZATION = 0.1;
 /** Scores are compared at this precision: smaller differences are ties and keep the pool order (no ping-pong). */
 const SCORE_STEP = 0.01;
 
-const FIVE_HOUR_MS = 5 * 3_600_000;
 const WEEK_MS = 7 * 24 * 3_600_000;
 
 /** One provider window of an account as the strategy sees it. */
@@ -50,35 +47,17 @@ export interface RankResult<A> {
 
 type Scorable = Pick<Account, 'name' | 'kind' | 'provider_limits' | 'usage_windows'>;
 
-const FIVE_HOUR_NAMES = ['five_hour', 'primary'];
-const WEEKLY_NAMES = ['seven_day', 'secondary'];
-
-function providerWindow(a: Scorable, names: readonly string[]): ProviderLimitWindow | undefined {
-  return a.provider_limits?.windows.find((w) => names.includes(w.name));
-}
-
 /**
  * The strategy's view of one window: the provider's utilization (a reset in the past means the window restarted since
- * the report: 0), our usage in it and the capacity estimate from both.
+ * the report: 0) and the capacity estimate ({@link windowCapacity}, VM-969).
  */
-function windowView(
-  w: ProviderLimitWindow | undefined,
-  ours: UsageWindow | undefined,
-  spanMs: number,
-  now: number,
-  expectedCost: number | null,
-): WindowView {
+function windowView(a: Scorable, key: UsageWindowKey, now: number, expectedCost: number | null): WindowView {
+  const w = providerWindowOf(a.provider_limits, key);
   if (!w) return { utilization: null, capacity_usd: null, share: 0, resets_at: null };
   const reset = w.resets_at ? Date.parse(w.resets_at) : NaN;
   const restarted = Number.isFinite(reset) && reset <= now;
   const utilization = restarted ? 0 : Math.min(1, Math.max(0, w.utilization));
-  // Our count must lie in the provider's window: it started at most one span before the reset (VM-969 aligns them).
-  const inWindow =
-    !!ours?.window_start && (!Number.isFinite(reset) || Date.parse(ours.window_start) >= reset - spanMs - 60_000);
-  const capacity =
-    !restarted && inWindow && utilization >= CAPACITY_MIN_UTILIZATION && ours!.cost_usd > 0
-      ? ours!.cost_usd / utilization
-      : null;
+  const capacity = a.usage_windows ? windowCapacity(a, key, now) : null;
   return {
     utilization,
     capacity_usd: capacity,
@@ -113,14 +92,8 @@ export function rankAccounts<A extends Scorable>(
 ): RankResult<A> {
   const views = accounts.map((a) => ({
     a,
-    five: windowView(
-      providerWindow(a, FIVE_HOUR_NAMES),
-      a.usage_windows?.five_hour,
-      FIVE_HOUR_MS,
-      now,
-      expectedCostUsd,
-    ),
-    week: windowView(providerWindow(a, WEEKLY_NAMES), a.usage_windows?.weekly, WEEK_MS, now, expectedCostUsd),
+    five: windowView(a, 'five_hour', now, expectedCostUsd),
+    week: windowView(a, 'weekly', now, expectedCostUsd),
   }));
   // Accounts without an estimate borrow the median capacity of the others (a fresh account of the same plan).
   for (const key of ['five', 'week'] as const) {
