@@ -44,6 +44,8 @@ import {
   refreshThreshold,
   ownerTimeZone,
   dangerActive,
+  serviceAmounts,
+  type ServiceReservation,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -102,6 +104,13 @@ import {
 
 /** Statuses after which a run is over (no stop, no dispatch). */
 /** A CPU amount for log lines: `1 CPU`, `0.1 CPUs`, `2 CPUs` (task VM-623). */
+/** `4096 MB, 4096 pids, 2 CPUs` of a test-service reservation (task VM-860); zero amounts left out. */
+export function serviceText(s: { memory_mb: number; pids: number; cpus: number }): string {
+  return [s.memory_mb ? `${s.memory_mb} MB` : '', s.pids ? `${s.pids} pids` : '', s.cpus ? cpusText(s.cpus) : '']
+    .filter(Boolean)
+    .join(', ');
+}
+
 export function cpusText(n: number): string {
   return `${n} ${n === 1 ? 'CPU' : 'CPUs'}`;
 }
@@ -449,6 +458,12 @@ export class RunService {
        * reserves; capped at the limits, which stay as configured.
        */
       requests?: Partial<RunResources['requests']>;
+      /**
+       * Sibling containers the run starts (task VM-860: a runbook's heavy test services, `requires.resources`): added
+       * to its requests on top of the limits, so placement takes only a node that holds both; dispatch raises the
+       * Docker-in-run budget to it.
+       */
+      services?: { reservation: ServiceReservation; source: string };
       /** The automatic retry of a run killed for memory (task VM-322): its raised memory limit, stamped on the run. */
       oomRetry?: { of: string; memoryMb: number };
       /**
@@ -567,7 +582,7 @@ export class RunService {
     const configured: WantedResources = opts.oomRetry
       ? { ...fromConfig, limits: { ...fromConfig.limits, memory_mb: opts.oomRetry.memoryMb } }
       : fromConfig;
-    const wantedResources: WantedResources = opts.requests
+    const requested: WantedResources = opts.requests
       ? {
           ...configured,
           requests: {
@@ -581,6 +596,17 @@ export class RunService {
           },
         }
       : configured;
+    const services = serviceAmounts(opts.services?.reservation);
+    const wantedResources: WantedResources = services
+      ? {
+          ...requested,
+          services,
+          notes: [
+            ...(requested.notes ?? []),
+            `requests include ${opts.services!.source}'s test services: ${serviceText(services)}`,
+          ],
+        }
+      : requested;
     // Node work windows apply to work runs, not to the controller and chats the owner talks to (task VM-3).
     const windowsTz = interactive ? null : ownerTimeZone(config.schedule.timezone);
     // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
@@ -1910,7 +1936,11 @@ export class RunService {
     project: Project,
     body: ChatStart,
     actor: string,
-    opts: { requests?: Partial<RunResources['requests']> } = {},
+    opts: {
+      requests?: Partial<RunResources['requests']>;
+      /** A runbook's test services (task VM-860), see {@link start}. */
+      services?: { reservation: ServiceReservation; source: string };
+    } = {},
   ): Promise<Run> {
     const profile = body.provider
       ? { provider: body.provider, model: body.model, effort: body.effort }
@@ -1923,6 +1953,7 @@ export class RunService {
       actor,
       {
         ...(opts.requests ? { requests: opts.requests } : {}),
+        ...(opts.services ? { services: opts.services } : {}),
         interactive: {
           mode: 'chat',
           message: body.text,

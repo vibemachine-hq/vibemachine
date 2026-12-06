@@ -3507,8 +3507,7 @@ export async function buildApp({
           },
           ...(runService
             ? {
-                startChat: (project: Project, body: { text: string; node?: string }, actor: string) =>
-                  runService.startChat(project, body, actor),
+                startChat: (project, body, actor, opts) => runService.startChat(project, body, actor, opts),
               }
             : {}),
         });

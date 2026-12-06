@@ -19,7 +19,14 @@ import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
 import { TaskService } from '../tasks/service.js';
-import { NodeRunDispatcher, runGitTokenNames, SECRET_RETIRE_MS, sleepAfterMinutes, warnBefore } from './dispatch.js';
+import {
+  dockerInRunBudget,
+  NodeRunDispatcher,
+  runGitTokenNames,
+  SECRET_RETIRE_MS,
+  sleepAfterMinutes,
+  warnBefore,
+} from './dispatch.js';
 import { RunLogService } from './run-log.js';
 import { RunService } from './service.js';
 
@@ -322,6 +329,23 @@ describe('NodeRunDispatcher', () => {
     } as never);
     await dispatcher.start(mkRun());
     expect(sent[1]!.run.docker_in_run).toEqual({ mem_limit_mb: 1024 });
+    // A runbook's test services (VM-860) raise the budget and the per-container pids cap.
+    await dispatcher.start(
+      mkRun({
+        resources: {
+          limits: { cpus: 2, memory_mb: 3072, pids: 4096, disk_gb: 20 },
+          requests: { cpus: 1, memory_mb: 8192, pids: 5120, disk_gb: 20 },
+          services: { cpus: 0, memory_mb: 6144, pids: 4096 },
+        },
+      } as never),
+    );
+    expect(sent[2]!.run.docker_in_run).toEqual({ mem_limit_mb: 6144, max_pids: 4096 });
+  });
+
+  it('Docker-in-run budget of reserved test services (VM-860)', () => {
+    expect(dockerInRunBudget(2048, undefined)).toEqual({ mem_limit_mb: 2048 });
+    expect(dockerInRunBudget(2048, { memory_mb: 512, pids: 256 })).toEqual({ mem_limit_mb: 2048 });
+    expect(dockerInRunBudget(2048, { memory_mb: 4096.5, pids: 4096 })).toEqual({ mem_limit_mb: 4097, max_pids: 4096 });
   });
 
   it('needs: config tools.require plus the tools of enabled browser MCPs of the mode (task 288)', async () => {

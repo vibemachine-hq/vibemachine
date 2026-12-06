@@ -3084,6 +3084,7 @@ export class RunExecutor {
               network: plan.egress ? runNetworkName(run.id) : (plan.network ?? 'bridge'),
               restricted: !!plan.egress,
               memLimitMb: run.docker_in_run.mem_limit_mb,
+              ...(run.docker_in_run.max_pids ? { maxPids: run.docker_in_run.max_pids } : {}),
             },
             runContainer: runContainerName(run.id),
             log: (m) => this.opts.log?.(`run ${run.id}: ${m}`),
@@ -3096,6 +3097,10 @@ export class RunExecutor {
             DOCKER_HOST: 'unix:///var/run/docker.sock',
             DOCKER_BUILDKIT: '0',
             COMPOSE_DOCKER_CLI_BUILD: '0',
+            // What the proxy lets the run's sibling containers use (task VM-860): scripts/it-services.mjs refuses a
+            // service that would not fit instead of its pids cap being lowered silently (an exit 134 later).
+            VIBEM_DOCKER_MEM_MB: String(run.docker_in_run.mem_limit_mb),
+            VIBEM_DOCKER_MAX_PIDS: String(Math.max(run.docker_in_run.max_pids ?? 1024, 1024)),
           });
         }
       }

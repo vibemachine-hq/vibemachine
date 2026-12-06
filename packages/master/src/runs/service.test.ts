@@ -1188,3 +1188,47 @@ describe('placement with live memory (VM-973, VM-947)', () => {
     expect(mdb.repos.runs.list({ status: 'running' })).toHaveLength(2);
   });
 });
+
+describe('test services of a runbook (VM-860)', () => {
+  const heavy = { reservation: { memory_mb: 6144, pids: 4096 }, source: 'runbook nightly-heavy' };
+  const sized = (name: string, memory_mb: number, pids: number) => {
+    const n = node(name);
+    connected.add(n.id);
+    return mdb.repos.nodes.update(n.id, { resources: { allocatable: { memory_mb, pids } } } as never)!;
+  };
+  beforeEach(() => {
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+  });
+
+  it('adds the reservation to the requests and places the run only on a node that holds it', async () => {
+    sized('pi', 7000, 8192);
+    const big = sized('big', 30000, 16384);
+    const run = await svc.startChat(project, { text: 'Run the heavy suites' }, 'owner', { services: heavy });
+    expect(run.node_id).toBe(big.id);
+    expect(run.resources?.services).toEqual({ memory_mb: 6144, pids: 4096, cpus: 0 });
+    // On top of the run's own (capped) requests, not capped by its limits.
+    const plain = (await svc.startChat(project, { text: 'hi' }, 'owner')).resources!;
+    expect(run.resources!.requests.memory_mb).toBe(plain.requests.memory_mb + 6144);
+    expect(run.resources!.requests.pids).toBe(plain.requests.pids + 4096);
+    expect(run.resources!.notes).toContain(
+      "requests include runbook nightly-heavy's test services: 6144 MB, 4096 pids",
+    );
+  });
+
+  it('refuses when no node holds it, naming what is short', async () => {
+    sized('pi', 7000, 8192);
+    await expect(
+      svc.startChat(project, { text: 'Run the heavy suites' }, 'owner', { services: heavy }),
+    ).rejects.toThrow(
+      /pi: not enough allocatable resources \(memory: 0 MB requested by 0 active runs \+ \d+ MB > 7000 MB\)/,
+    );
+    // An empty reservation reserves nothing.
+    const run = await svc.startChat(project, { text: 'hi' }, 'owner', {
+      services: { reservation: { memory_mb: 0 }, source: 'runbook x' },
+    });
+    expect(run.resources?.services).toBeUndefined();
+  });
+});

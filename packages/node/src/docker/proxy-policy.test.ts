@@ -130,6 +130,15 @@ describe('docker-in-run creates (tasks 97/181)', () => {
       denied(() => rewriteContainerCreate({ HostConfig: { Memory: 600 * MB } }, RUN, ctx({ usedMemory: 1536 * MB }))),
     ).toMatch(/above what is left/);
     expect(denied(() => rewriteContainerCreate({}, RUN, ctx({ usedMemory: 2048 * MB })))).toMatch(/used up/);
+    // pids: capped at 1024, or at the run's reserved per-container cap (VM-860).
+    const pidsOf = (b: { body: Record<string, unknown> }) => (b.body.HostConfig as { PidsLimit: number }).PidsLimit;
+    expect(pidsOf(rewriteContainerCreate({ HostConfig: { PidsLimit: 4096 } }, RUN, ctx()))).toBe(1024);
+    expect(pidsOf(rewriteContainerCreate({ HostConfig: { PidsLimit: 4096 } }, { ...RUN, maxPids: 4096 }, ctx()))).toBe(
+      4096,
+    );
+    expect(pidsOf(rewriteContainerCreate({ HostConfig: { PidsLimit: 9000 } }, { ...RUN, maxPids: 4096 }, ctx()))).toBe(
+      4096,
+    );
     // A compose network of the run is fine.
     expect(
       (

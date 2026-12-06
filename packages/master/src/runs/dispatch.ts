@@ -1376,7 +1376,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       network: { policy: network.policy, allow: [...network.allow] },
       // A filtered Docker socket for test stacks (task 97; owner-only config). Host runs have none.
       ...(config.docker_in_run.enabled && run.runtime !== 'host'
-        ? { docker_in_run: { mem_limit_mb: config.docker_in_run.mem_limit_mb } }
+        ? { docker_in_run: dockerInRunBudget(config.docker_in_run.mem_limit_mb, run.resources?.services) }
         : {}),
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
       // Tool versions the project pins (task 280).
@@ -1794,4 +1794,20 @@ export function runBranch(
   return run.mode === 'chat'
     ? `vibem/chat-${run.id}`
     : (workspace?.agent_branch_pattern ?? 'vibem/run-{run}').replace('{run}', run.id);
+}
+
+/** The per-container pids cap of Docker-in-run siblings without a reservation (node proxy default). */
+export const DOCKER_IN_RUN_PIDS = 1024;
+
+/**
+ * The run's Docker-in-run budget (task VM-860): the config's memory, raised to the test services the run reserved
+ * (a runbook's `requires.resources`), and a per-container pids cap above the node's default when they need more.
+ */
+export function dockerInRunBudget(
+  memLimitMb: number,
+  services: { memory_mb: number; pids: number } | undefined,
+): { mem_limit_mb: number; max_pids?: number } {
+  const mem = Math.max(memLimitMb, Math.ceil(services?.memory_mb ?? 0));
+  const pids = Math.ceil(services?.pids ?? 0);
+  return { mem_limit_mb: mem, ...(pids > DOCKER_IN_RUN_PIDS ? { max_pids: pids } : {}) };
 }

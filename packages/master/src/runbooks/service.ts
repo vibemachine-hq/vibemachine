@@ -21,6 +21,8 @@ import {
   type RunbookPatch,
   type RunbookRunRequest,
   type RunbookTrigger,
+  serviceAmounts,
+  type ServiceReservation,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
@@ -30,7 +32,13 @@ export interface RunbookServiceDeps {
   repos: Pick<Repositories, 'runbooks' | 'projects' | 'runs'> &
     Partial<Pick<Repositories, 'devices' | 'nodes' | 'inbox'>>;
   /** Opens the chat session of a run (RunService.startChat). */
-  startChat?: (project: Project, body: { text: string; node?: string }, actor: string) => Promise<Run>;
+  startChat?: (
+    project: Project,
+    body: { text: string; node?: string },
+    actor: string,
+    /** The runbook's test services (task VM-860): placement reserves them on top of the chat. */
+    opts?: { services?: { reservation: ServiceReservation; source: string } },
+  ) => Promise<Run>;
   /** Opens a triggered runbook's ask-first question (non-blocking; task VM-31). */
   ask?: (
     projectId: string,
@@ -109,7 +117,7 @@ export class RunbookService {
       name: body.name,
       prompt: body.prompt,
       ...(body.inputs ? { inputs: body.inputs } : {}),
-      requires: { tools: body.requires?.tools ?? [], devices: body.requires?.devices ?? [] },
+      requires: requiresOf(body.requires, undefined),
       ...(body.expected_result !== undefined ? { expected_result: body.expected_result } : {}),
       ...(body.policy ? { policy: body.policy } : {}),
       ...(body.trigger ? { trigger: body.trigger } : {}),
@@ -137,9 +145,7 @@ export class RunbookService {
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.prompt !== undefined ? { prompt: body.prompt } : {}),
         ...(body.inputs !== undefined ? { inputs: body.inputs } : {}),
-        ...(body.requires !== undefined
-          ? { requires: { tools: body.requires.tools ?? [], devices: body.requires.devices ?? [] } }
-          : {}),
+        ...(body.requires !== undefined ? { requires: requiresOf(body.requires, current.requires) } : {}),
         ...(body.expected_result !== undefined ? { expected_result: body.expected_result } : {}),
         ...(body.policy !== undefined ? { policy: body.policy } : {}),
         ...(body.trigger !== undefined ? { trigger: body.trigger } : {}),
@@ -178,7 +184,13 @@ export class RunbookService {
       ]);
     }
     if (why) text = `${why}\n\n${text}`;
-    const run = await this.deps.startChat(project, { text, ...(body.node ? { node: body.node } : {}) }, actor);
+    const reservation = rb.requires.resources;
+    const run = await this.deps.startChat(
+      project,
+      { text, ...(body.node ? { node: body.node } : {}) },
+      actor,
+      serviceAmounts(reservation) ? { services: { reservation: reservation!, source: `runbook ${rb.name}` } } : {},
+    );
     const updated = this.repos.runbooks.update(rb.id, { last_run_id: run.id, last_run_at: null }) ?? rb;
     this.publish('runbook.started', updated, actor, `runbook ${rb.name} started (chat ${run.id.slice(-6)})`, {
       run_id: run.id,
@@ -366,3 +378,16 @@ function checkTriggerInputs(
 }
 
 const runbookTagOf = (rb: Pick<Runbook, 'name'>) => runbookTag(rb.name);
+
+/**
+ * The stored `requires` of a create or patch: a key the patch leaves out keeps its `current` value (none on create);
+ * `resources` (task VM-860) is dropped by null or by a reservation of nothing.
+ */
+function requiresOf(body: RunbookCreate['requires'], current: Runbook['requires'] | undefined): Runbook['requires'] {
+  const resources = body?.resources === undefined ? current?.resources : body.resources;
+  return {
+    tools: body?.tools ?? current?.tools ?? [],
+    devices: body?.devices ?? current?.devices ?? [],
+    ...(resources && serviceAmounts(resources) ? { resources } : {}),
+  };
+}
