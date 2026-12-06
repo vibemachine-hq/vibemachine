@@ -4,7 +4,8 @@
 #      ExecStart, Environment and EnvironmentFile (no systemd in a plain container) becomes healthy and finds the
 #      bundled gitleaks (VM-906);
 #   2. installs it as node on machine b with --user vibemachine --master/--token: the system user is created, the node
-#      joins as that user, its unit's command connects it and the master gets its heartbeats;
+#      joins as that user, its unit's command connects it and the master gets its heartbeats; the installed node finds
+#      the clone step script its build ships and clones a repo fresh with it (host runs, VM-972);
 #   3. upgrades machine a with a newer bundle: current moves, the previous release stays, data and settings stay;
 #   4. `vibem self-update` (task VM-583) with a test-only systemctl (scripts/native-systemctl-shim.sh: the run's
 #      Docker proxy cannot boot systemd): the master from a URL (backup, switch, restart, healthy), a bad checksum
@@ -180,6 +181,28 @@ got_build="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" |
   node -e 'const b=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write((b.items??b).find(x=>x.name==="native-b")?.build ?? "")')"
 [ "$got_build" = "$want_build" ] || fail "node build is '$got_build', the bundle's build is '$want_build'"
 echo "native-install-it: node joined, heartbeats arrive (ready)" >&2
+# Host runs clone themselves from a native install (VM-972): the installed node finds the clone step script its build
+# ships (no source tree here) and the script clones a repo with the bundled Node — fresh, no alternates.
+clone_script="$(inside "$b" "cd /opt/vibemachine/current/master && /opt/vibemachine/current/node/bin/node --input-type=module -e \"
+    const m = await import('/opt/vibemachine/current/master/node_modules/@vibem/node/dist/runs.js');
+    console.log(m.hostCloneScript() ?? 'none');\"")" || fail "clone script lookup did not run"
+case "$clone_script" in /opt/vibemachine/*/vibem-clone.mjs) ;; *) fail "the installed node finds no clone step script (got: $clone_script)" ;; esac
+# A node that runs host sessions has git; the slim base has none (best effort: skipped without a package mirror).
+inside "$b" "command -v git >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends git) >/dev/null 2>&1" || true
+if inside "$b" "command -v git >/dev/null"; then
+  inside "$b" "set -e; rm -rf /tmp/vc && mkdir -p /tmp/vc/meta && git init -q --bare -b main /tmp/vc/up.git &&
+    git init -q -b main /tmp/vc/seed && cd /tmp/vc/seed && echo hi > a.txt && git add a.txt &&
+    git -c user.name=it -c user.email=it@it commit -qm seed && git push -q /tmp/vc/up.git main &&
+    printf '%s' '{\"version\":1,\"branch\":\"vibem/run-NATIVE\",\"repos\":[{\"name\":\"workspace\",\"role\":\"workspace\",\"dir\":\"/tmp/vc/ws\",\"remote\":\"/tmp/vc/up.git\",\"track\":\"main\"}]}' > /tmp/vc/meta/clone-plan.json &&
+    /opt/vibemachine/current/node/bin/node $clone_script /tmp/vc/meta/clone-plan.json 2>/tmp/vc/clone.log" ||
+    fail "the bundled clone step failed: $(inside "$b" 'cat /tmp/vc/clone.log' || true)"
+  inside "$b" "grep -q '^vibem: clone: ok' /tmp/vc/clone.log && test -f /tmp/vc/ws/a.txt && ! test -e /tmp/vc/ws/.git/objects/info/alternates" ||
+    fail "the bundled clone step did not clone fresh: $(inside "$b" 'cat /tmp/vc/clone.log' || true)"
+  inside "$b" "rm -rf /tmp/vc"
+  echo "native-install-it: the installed node's clone step script clones fresh (VM-972)" >&2
+else
+  echo "native-install-it: the installed node finds its clone step script ($clone_script); no git on $b to run it" >&2
+fi
 
 # ── 3. upgrade ──
 stop_unit "$a" vibemachine-master
