@@ -63,6 +63,14 @@ beforeAll(async () => {
   const env = r.environments.create({ project_id: a.id, name: 'dev', deploy: { kind: 'script', command: 'true' } });
   ids.environment = env.id;
   ids.runbook = r.runbooks.create({ project_id: a.id, name: 'rb', prompt: 'do it', created_by: 'owner' }).id;
+  ids.chatRequest = r.chatRequests.create({
+    project_id: a.id,
+    run_id: runA.id,
+    kind: 'text',
+    spec: { title: 'q' },
+    created_by: 'owner',
+    expires_at: '2099-01-01T00:00:00.000Z',
+  }).id;
   ids.schedule = r.schedules.create({ project_id: a.id, name: 'n', cron: '@daily', action: { kind: 'event' } }).id;
   ids.deployment = r.environments.createDeployment({
     project_id: a.id,
@@ -117,6 +125,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   deployments: 'deployment',
   schedules: 'schedule',
   runbooks: 'runbook',
+  'chat-requests': 'chatRequest',
   nodes: 'node',
   tokens: 'token',
 };
@@ -150,6 +159,7 @@ function namesProject(route: RouteDef): boolean {
       'skills',
       'schedules',
       'runbooks',
+      'chat-requests',
     ].includes(head ?? '')
   );
 }

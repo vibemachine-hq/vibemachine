@@ -35,6 +35,7 @@ import { runRepository } from './repositories/runs.js';
 import { mcpCatalogRepository, mcpCheckRepository, scheduleRepository } from './repositories/schedules.js';
 import { pausePointRepository } from './repositories/pause-points.js';
 import { controllerPendingRepository } from './repositories/controller-pending.js';
+import { chatRequestsRepository } from './repositories/chat-requests.js';
 import { usageRepository } from './repositories/usage.js';
 import { artifactRepository } from './repositories/artifacts.js';
 import {
@@ -128,6 +129,7 @@ export function createRepositories(base: RepoContext) {
     schedules: scheduleRepository(ctx),
     pausePoints: pausePointRepository(ctx),
     controllerPending: controllerPendingRepository(ctx),
+    chatRequests: chatRequestsRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),
     mcpChecks: mcpCheckRepository(ctx),
     automations: automationRepository(ctx),
