@@ -1936,6 +1936,26 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
+    'git.push_max_blob_mb': {
+      label: 'Agent push blob limit',
+      description:
+        'Largest file (MiB) a commit an agent pushes to its run branch through the git proxy may add. Bigger files ' +
+        '(core dumps, archives) are refused with the file name; the push of the whole branch is refused.',
+      control: num(1, 10240),
+      unit: 'MiB',
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'git.push_max_mb': {
+      label: 'Agent push size limit',
+      description:
+        'Largest push (MiB, everything sent at once) the git proxy takes from an agent pushing its run branch. The ' +
+        'master holds a push in memory while it checks it.',
+      control: num(1, 10240),
+      unit: 'MiB',
+      effect: 'immediate',
+      risk: 'careful',
+    },
     'mirrors.max_blob_mb': {
       label: 'Mirror push blob limit',
       description:

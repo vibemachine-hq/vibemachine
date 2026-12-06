@@ -201,6 +201,12 @@ export interface PrepareInput {
    * the TLS read proxy under the certificate's name without an `/etc/hosts` entry.
    */
   readProxyResolve?: string;
+  /**
+   * The run may push its session branch through {@link readProxy} (task VM-806, the master checks every push): the
+   * session repos it may change (not reference, not read-only) get `<proxy>/<repo name>.git` as their push URL instead
+   * of the dead one. Repos in `push_allow` keep pushing to their remote.
+   */
+  pushProxy?: boolean;
 }
 
 /** Where session repos start instead of their merge branch heads (VM-255). */
@@ -533,6 +539,15 @@ export class WorkspaceManager {
       );
     }
 
+    // Pushes of the session branch through the master's proxy (VM-806); set on every prepare (a resume may move it).
+    if (input.pushProxy && input.readProxy && /^https?:\/\//.test(input.readProxy)) {
+      const base = input.readProxy.replace(/\/+$/, '');
+      for (const [i, repo] of repos.entries()) {
+        const p = prepared[i]!;
+        if (p.pushAllowed || p.readonly || p.role === 'reference' || p.missing) continue;
+        await this.run(['-C', p.dir, 'config', 'remote.origin.pushurl', `${base}/${repo.name}.git`]);
+      }
+    }
     const allowedRemotes = repos.filter((_, i) => prepared[i]!.pushAllowed).map((r) => r.remote);
     const deniedRemotes = repos
       .filter((_, i) => !prepared[i]!.pushAllowed)
@@ -542,17 +557,16 @@ export class WorkspaceManager {
     const proxied = readProxyRewrites(input.readProxy, repos, input.remoteCredentials);
     // Reads (fetch/pull/ls-remote) work for every session repo: the run's token is read-only (task 238), push denial
     // is the dead pushurl + pushInsteadOf below and the provider refusing the token (task 300).
+    // The proxy answers for every repo the run's token may read (VM-804: its project's, the global controller's every
+    // project's), so the helper answers for any URL under it — `vibem repo clone` uses that.
+    const proxyBase = input.readProxy && /^https?:\/\//.test(input.readProxy) ? input.readProxy : undefined;
     await writeFile(
       helper,
-      proxied.length > 0
-        ? credentialHelperScript(
-            proxied.map((p) => p.proxy),
-            input.readProxy,
-          )
-        : credentialHelperScript(
-            repos.map((r) => r.remote),
-            input.gitOrigin ?? input.credentials?.origin,
-          ),
+      credentialHelperScript(
+        repos.filter((r) => !proxied.some((p) => p.remote === r.remote)).map((r) => r.remote),
+        input.gitOrigin ?? input.credentials?.origin,
+        proxyBase,
+      ),
     );
     await chmod(helper, 0o755);
     const gitconfig = join(metaDir, 'gitconfig');
@@ -565,6 +579,8 @@ export class WorkspaceManager {
           }
         : undefined;
     await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes, proxied, proxyCa));
+    // Where `vibem repo clone/fetch` reaches the proxy from inside the run (VM-804); the token stays in the env.
+    const proxyEnv: Record<string, string> = proxyBase ? { VIBEM_GIT_PROXY_URL: proxyBase.replace(/\/+$/, '') } : {};
     if (!state) {
       const next: SessionState = {
         branch: input.branch,
@@ -583,7 +599,7 @@ export class WorkspaceManager {
       ],
       user: await this.sessionUser(ws, input.asRoot === true),
       repos: prepared,
-      env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
+      env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0', ...proxyEnv },
       warnings,
       ...(fetched.length ? { fetched } : {}),
     };
@@ -1297,9 +1313,11 @@ export function remoteProtocol(remote: string): GitProtocol | undefined {
 
 /**
  * POSIX sh credential helper for the run: answers `get` only for this session's repo URLs (protocol, host and path
- * must match; `credential.useHttpPath` is on) with `$VIBEM_GIT_USER`/`$VIBEM_GIT_TOKEN` from the run's env.
+ * must match; `credential.useHttpPath` is on) with `$VIBEM_GIT_USER`/`$VIBEM_GIT_TOKEN` from the run's env, and for any
+ * URL under the master's read proxy (`proxy`, VM-804) with the proxy read token (`$VIBEM_GIT_READ_TOKEN`, from an older
+ * master `$VIBEM_GIT_TOKEN`).
  */
-export function credentialHelperScript(remotes: readonly string[], origin: string | undefined): string {
+export function credentialHelperScript(remotes: readonly string[], origin: string | undefined, proxy?: string): string {
   const allowed = new Set<string>();
   let only: string | undefined;
   try {
@@ -1321,6 +1339,25 @@ export function credentialHelperScript(remotes: readonly string[], origin: strin
     allowed.add(`${u.protocol.slice(0, -1)}://${u.host}/${path}`);
   }
   const cases = [...allowed].map((a) => `  ${shq(a)} | ${shq(`${a}.git`)}) ;;`).join('\n');
+  let proxyCase = '';
+  try {
+    const u = proxy ? new URL(proxy) : undefined;
+    if (u && (u.protocol === 'http:' || u.protocol === 'https:')) {
+      const path = u.pathname.replace(/^\/+/, '').replace(/\/+$/, '');
+      const prefix = `${u.protocol.slice(0, -1)}://${u.host}/${path ? `${path}/` : ''}`;
+      proxyCase = `case "$protocol://$host/$path" in
+  ${shq(prefix)}*)
+    t=\${VIBEM_GIT_READ_TOKEN:-$VIBEM_GIT_TOKEN}
+    [ -n "$t" ] || exit 0
+    echo "username=vibem-run"
+    echo "password=$t"
+    exit 0 ;;
+esac
+`;
+    }
+  } catch {
+    proxyCase = '';
+  }
   return `#!/bin/sh
 # VibeMachine session credential helper: credentials only for this session's repos (generated, no secrets inside).
 [ "$1" = get ] || exit 0
@@ -1333,7 +1370,7 @@ while IFS= read -r line; do
     path=*) path=\${line#path=} ;;
   esac
 done
-case "$protocol://$host/$path" in
+${proxyCase}case "$protocol://$host/$path" in
 ${cases || "  '') ;;"}
   *) exit 0 ;;
 esac
@@ -1399,7 +1436,7 @@ export function sessionGitConfig(
     ...proxied.flatMap((p) => [`[url ${q(p.proxy)}]`, `\tinsteadOf = ${q(p.remote)}`]),
     // The read proxy over TLS (VM-580): the master's internal CA, for the proxy URL only; the host name is checked.
     // Host-runtime runs pin the certificate's name to the master's address for the proxy URL only (VM-660).
-    ...(proxied.length && proxyCa
+    ...(proxyCa
       ? [
           `[http ${q(proxyCa.url)}]`,
           `\tsslCAInfo = ${q(proxyCa.caFile)}`,
