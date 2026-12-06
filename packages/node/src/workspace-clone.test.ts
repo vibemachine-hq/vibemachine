@@ -1,5 +1,5 @@
 // Sessions whose repos the run clones itself (task VM-952, part 2 of VM-805): the workspace manager writes a clone
-// plan instead of session repos borrowing a mirror, the run image's clone step (`images/vibemachine-run/vibem-clone.mjs`,
+// plan instead of session repos the node clones, the run image's clone step (`images/vibemachine-run/vibem-clone.mjs`,
 // run here as the container's entrypoint would, with only the session env) clones fresh from the remotes, and
 // `afterClone` finishes the session. Real git, local bare repositories as remotes.
 import { execFile, execFileSync } from 'node:child_process';
@@ -387,15 +387,17 @@ describe('sessions the run clones itself (VM-952)', () => {
     );
   });
 
-  it('SSH remotes stay on the mirror path where the proxy does not serve them; without clone the node prepares as before', async () => {
+  it('SSH remotes the proxy does not serve and sessions without clone are cloned by the node, no mirror (VM-955)', async () => {
     const wsRemote = remote('ws', { 'a.md': 'a\n' });
     const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote })];
     const ssh = [...repos, repo({ name: 'gh', remote: 'git@github.example.com:acme/gh.git', path: 'gh' })];
-    // An SSH repo without a deploy key is refused by the mirror path: proof that it was taken.
+    // An SSH repo without a deploy key is refused by the node's own clone: proof that it was taken.
     await expect(wm.prepare(input('SSH1', ssh))).rejects.toThrow(/remote transport ssh is not allowed/);
     const plain = await wm.prepare(input('M1', repos, { clone: false }));
     expect(plain.clone).toBeUndefined();
-    expect(alternatesUnder(plain)).toEqual(['workspace']);
+    expect(alternatesUnder(plain)).toEqual([]);
+    expect(plain.mounts.map((m) => m.source)).toEqual([plain.dir, plain.metaDir]);
+    expect(existsSync(join(tmp, 'nodes', 'alpha', 'mirrors'))).toBe(false);
     // Transports the node does not allow are refused before any plan is written.
     const strict = new WorkspaceManager(join(tmp, 'nodes'), undefined, {});
     await expect(strict.prepare(input('X1', repos))).rejects.toThrow(/remote transport file is not allowed/);

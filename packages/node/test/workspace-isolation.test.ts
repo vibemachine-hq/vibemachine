@@ -1,5 +1,5 @@
 // Task 206 (security): nothing a run can write in its session repos may be executed or trusted by the node on the
-// host. The run owns its session `.git` (config, hooks, refs, alternates); the mirror is node-only (read-only mount).
+// host. The run owns its session `.git` (config, hooks, refs, alternates); nothing node-owned is mounted (VM-955).
 import { execFile, execFileSync } from 'node:child_process';
 import { appendFile, chmod, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -63,9 +63,8 @@ async function preparedRun() {
   const p = await wm.prepare({ projectSlug: 'demo', sessionId: 'RUN1', branch: 'vibem/run-RUN1', repos: [repo] });
   // What the run sees: the common dir of its repo.
   const common = git(p.dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');
-  const mirror = join(tmp, 'nodes', 'demo', 'mirrors', 'workspace.git');
   git(p.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '--allow-empty', '-m', 'run work');
-  return { wm, repo, p, origin, common, mirror };
+  return { wm, repo, p, origin, common };
 }
 
 async function plantScript(path: string, marker: string) {
@@ -74,11 +73,14 @@ async function plantScript(path: string, marker: string) {
 }
 
 describe('workspace isolation against a hostile run (task 206)', () => {
-  it('the run git dir is its own session repo, never the mirror; the mirror is mounted read-only', async () => {
-    const { p, common, mirror } = await preparedRun();
+  it('the run git dir is its own session repo; only the session and its meta dir are mounted (VM-955)', async () => {
+    const { p, common } = await preparedRun();
     expect(common).toBe(join(p.dir, '.git'));
-    expect(p.mounts.filter((m) => !m.readonly).map((m) => m.source)).toEqual([p.dir]);
-    expect(p.mounts).toContainEqual({ source: mirror, target: mirror, readonly: true });
+    expect(p.mounts).toEqual([
+      { source: p.dir, target: p.dir, readonly: false },
+      { source: p.metaDir, target: p.metaDir, readonly: true },
+    ]);
+    expect(existsSync(join(tmp, 'nodes', 'demo', 'mirrors'))).toBe(false);
   });
 
   it('hooks, fsmonitor and pack hooks planted by the run are not executed by the node push on the host', async () => {
@@ -96,13 +98,19 @@ describe('workspace isolation against a hostile run (task 206)', () => {
     expect(git(origin, 'log', '--format=%s', '-1', 'vibem/run-RUN1')).toBe('run work');
   });
 
-  it('a hook in the mirror itself (defence in depth) is not executed by node git calls', async () => {
-    const { wm, repo, mirror } = await preparedRun();
+  it('a hook in the browse copy or the staging repo (defence in depth) is not executed by node git calls', async () => {
+    const { wm, repo } = await preparedRun();
     const marker = join(tmp, 'PWNED');
-    for (const hook of ['pre-push', 'reference-transaction']) await plantScript(join(mirror, 'hooks', hook), marker);
+    await wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1');
+    for (const dir of [
+      join(tmp, 'nodes', 'demo', 'browse', 'workspace.git'),
+      join(tmp, 'nodes', 'demo', 'sessions', 'RUN1', 'push', 'workspace.git'),
+    ]) {
+      for (const hook of ['pre-push', 'reference-transaction']) await plantScript(join(dir, 'hooks', hook), marker);
+    }
     await wm.push('demo', 'RUN1', repo, 'vibem/run-RUN1');
     await wm.prepare({ projectSlug: 'demo', sessionId: 'RUN2', branch: 'vibem/run-RUN2', repos: [repo] });
-    await wm.release('demo', 'RUN1', [repo], { branch: 'vibem/run-RUN1' });
+    await wm.release('demo', 'RUN1', [repo]);
     expect(existsSync(marker)).toBe(false);
   });
 
@@ -170,9 +178,9 @@ describe('workspace isolation against a hostile run (task 206)', () => {
     }
   });
   // Task 220: symlinks *inside* the session .git (loose object dirs, objects/pack, refs/remotes) are not checked, so
-  // the node's fetch from the session repo reads another project's mirror on the host and pushes it to this
+  // the node's fetch from the session repo reads another project's repos on the host and pushes it to this
   // project's remote (cross-project data leak).
-  it('refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', async () => {
+  it('refuses symlinks into another project repo inside objects/ and refs/ (task 220)', async () => {
     const secret = bareRemote('secret');
     const seed = join(tmp, 'secret-seed');
     await writeFile(join(seed, 'SECRET.txt'), 'top secret of project B\n');
@@ -192,7 +200,8 @@ describe('workspace isolation against a hostile run (task 206)', () => {
     };
     const { wm, repo, common, origin } = await preparedRun();
     await wm.prepare({ projectSlug: 'other', sessionId: 'RUNB', branch: 'vibem/run-RUNB', repos: [secretRepo] });
-    const otherMirror = join(tmp, 'nodes', 'other', 'mirrors', 'workspace.git');
+    // Another project's session repo on the same node (there are no shared mirrors any more, VM-955).
+    const otherMirror = join(tmp, 'nodes', 'other', 'sessions', 'RUNB', 'ws', '.git');
     // The run's writes, all inside its own session .git (the path of a sibling project is guessable from its mounts).
     for (const d of await readdir(join(otherMirror, 'objects'))) {
       if (!/^[0-9a-f]{2}$|^pack$/.test(d)) continue;

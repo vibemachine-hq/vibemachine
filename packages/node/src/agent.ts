@@ -210,7 +210,7 @@ export interface NodeAgentOptions {
   wipeAccounts?: () => Promise<{ removed: string[]; busy: string[] }>;
   /** `files` (protocol 13, task 167): the read-only file browser; without it `unsupported`. */
   files?: (request: FilesRequest) => Promise<object>;
-  /** `git.merge` (protocol 14, task 333): a merge in the node's mirror of a generic remote; without it `unsupported`. */
+  /** `git.merge` (protocol 14, task 333): a merge of a generic remote's branches in a throwaway repo; without it `unsupported`. */
   gitMerge?: (msg: NodeGitMergeMessage) => Promise<object>;
   /** `browser.open/close/list` (protocol 15, task 165): built-in browser sessions; without it `unsupported`. */
   browsers?: {

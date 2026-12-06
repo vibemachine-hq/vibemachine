@@ -59,7 +59,7 @@ export interface DiskDocker {
 export interface DiskLayout {
   /** `<data dir>/cache`: per-project caches `cache/<project id>/` (and `cache/shared/`). */
   cache: string;
-  /** Workspace root of the {@link WorkspaceManager}: `<slug>/mirrors`, `<slug>/sessions/<run id>`. */
+  /** Workspace root of the {@link WorkspaceManager}: `<slug>/sessions/<run id>`, `<slug>/browse`. */
   workspaces: string;
   /** `<data dir>/nix`: the Nix store of packages (task 297); counted in the total. */
   nix?: string;

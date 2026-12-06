@@ -384,7 +384,7 @@ describe.skipIf(!enabled)('runs clone their repos in a first container of the ru
     expect(views[0]!.files).toContain('just-before-a.md');
     expect(views[0]!.alternates).toBe(false);
     expect(views[0]!.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
-    // No mirror when the agent started (post-run git stages the branch in one afterwards; VM-953 removes that).
+    // No mirror when the agent started (nodes keep none since VM-955).
     expect(views[0]!.mirrors).toBe(false);
     // The clone container is gone once it exited (only the git server is left).
     expect(docker('ps', '-aq', '--filter', `label=clone-it=${tag}`).split('\n')).toHaveLength(1);

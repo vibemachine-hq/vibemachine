@@ -1,4 +1,4 @@
-// Node file browser (task 167): tree/read/search/diff at a ref of the mirror and in a live worktree.
+// Node file browser (task 167): tree/read/search/diff at a ref of the node's browse copy and in a live worktree.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,13 +19,12 @@ const git = (cwd: string, ...args: string[]) =>
     .toString()
     .trim();
 
-/** Bare mirror laid out exactly like the node's WorkspaceManager.syncMirror: remote branches only as refs/remotes/origin/*. */
-function nodeMirror(from: string, mirror: string): void {
-  git(root, 'clone', '-q', '--bare', from, mirror);
-  git(mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
-  const heads = git(mirror, 'for-each-ref', '--format=%(refname)', 'refs/heads/').split('\n').filter(Boolean);
-  git(mirror, 'fetch', '-q', '--prune', 'origin');
-  for (const h of heads) git(mirror, 'update-ref', '-d', h);
+/** Browse copy laid out exactly like the node's WorkspaceManager.syncBrowseCopy: remote branches only as refs/remotes/origin/*. */
+function browseCopy(from: string, dir: string): void {
+  git(root, 'init', '-q', '--bare', dir);
+  git(dir, 'remote', 'add', 'origin', from);
+  git(dir, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  git(dir, 'fetch', '-q', '--prune', '--no-tags', 'origin');
 }
 
 beforeAll(() => {
@@ -47,12 +46,11 @@ beforeAll(() => {
   git(src, 'add', '-A');
   git(src, 'commit', '-q', '-m', 'feature');
   git(src, 'checkout', '-q', 'main');
-  // Mirror and a session worktree as the workspace manager lays them out.
-  mkdirSync(join(root, 'nodews', 'shop', 'mirrors'), { recursive: true });
-  const mirror = join(root, 'nodews', 'shop', 'mirrors', 'app.git');
-  nodeMirror(src, mirror);
-  // A session branch pushed back into the mirror lives in refs/heads (vibem/run-<id>).
-  git(mirror, 'update-ref', 'refs/heads/vibem/run-r1', git(mirror, 'rev-parse', 'refs/remotes/origin/feature'));
+  // A pushed run branch (vibem/run-<id>) is a remote branch like any other.
+  git(src, 'branch', 'vibem/run-r1', 'feature');
+  // Browse copy and a session worktree as the workspace manager lays them out.
+  mkdirSync(join(root, 'nodews', 'shop', 'browse'), { recursive: true });
+  browseCopy(src, join(root, 'nodews', 'shop', 'browse', 'app.git'));
   const session = join(root, 'nodews', 'shop', 'sessions', SESSION);
   mkdirSync(session, { recursive: true });
   ws = join(session, 'ws');
@@ -76,7 +74,7 @@ const ref = (over: Partial<FilesRequest>): FilesRequest => ({
 });
 const live = (over: Partial<FilesRequest>): FilesRequest => ref({ source: { session: SESSION }, ...over });
 
-describe('FileBrowser at a ref (mirror)', () => {
+describe('FileBrowser at a ref (browse copy)', () => {
   it('tree lists files and dirs with sizes; a path narrows it', async () => {
     const t = (await browser().handle(ref({}))) as FilesTree;
     expect(t.commit).toBe(mainSha);
@@ -103,7 +101,7 @@ describe('FileBrowser at a ref (mirror)', () => {
     });
   });
 
-  it('resolves names like the real mirror: remote branches, session branches, origin/<b>, shas (test session 28)', async () => {
+  it('resolves names like the real copy: remote branches, run branches, origin/<b>, shas (test session 28)', async () => {
     const tree = (r: string) => browser().handle(ref({ source: { ref: r } })) as Promise<FilesTree>;
     expect((await tree('main')).commit).toBe(mainSha);
     expect((await tree('origin/main')).commit).toBe(mainSha);

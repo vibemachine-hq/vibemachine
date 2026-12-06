@@ -106,6 +106,8 @@ interface AgentView {
   spec: RuntimeSpec;
   alternates: boolean;
   mirrors: boolean;
+  /** The session's state says the run cloned it (else the node did). */
+  cloned: boolean;
   head: string;
   files: string[];
 }
@@ -120,6 +122,11 @@ class ViewingRuntime extends FakeRuntime {
         alternates: existsSync(join(spec.cwd, '.git', 'objects', 'info', 'alternates')),
         // `<root>/<slug>/sessions/<id>/ws` → `<root>/<slug>/mirrors`
         mirrors: existsSync(join(spec.cwd, '..', '..', '..', 'mirrors')),
+        cloned: /"cloned": true/.test(
+          existsSync(join(spec.cwd, '..', 'state.json'))
+            ? readFileSync(join(spec.cwd, '..', 'state.json'), 'utf8')
+            : '',
+        ),
         head: git(spec.cwd, 'rev-parse', 'HEAD'),
         files: git(spec.cwd, 'ls-files').split('\n'),
       });
@@ -251,12 +258,12 @@ describe('runs clone their repos themselves (VM-952)', () => {
         // The clone is the run's own, of the remote as it was at the start.
         expect(view.head).toBe(heads[i]);
         expect(view.alternates).toBe(false);
+        expect(view.cloned).toBe(true);
         expect(view.spec.cwd).toBe(join(root, slug, 'sessions', ids[i]!, 'ws'));
         expect(view.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
         expect(view.spec.env.VIBEM_CLONE_PLAN).toBeUndefined();
       }
-      // No mirror before the first run; after it only the node's post-run staging repo (pushes, VM-953 removes it),
-      // which no run reads or mounts.
+      // No node mirror at all (VM-955): post-run git stages in the session's own repo.
       expect(runtime.views[0]!.mirrors).toBe(false);
       // The second run's checkout is not the first's.
       expect(runtime.views[1]!.files).toContain('f1.md');
@@ -402,7 +409,11 @@ describe('runs clone their repos themselves (VM-952)', () => {
     runtime.script({ output: codexOutput, exitCode: 0 });
     await ex.start(run(id));
     await until(() => !!exitOf(id));
-    expect(runtime.views[0]!.alternates).toBe(true);
+    // The node cloned the session itself (VM-955): no alternates, no mirror, nothing shared mounted.
+    expect(runtime.views[0]!.cloned).toBe(false);
+    expect(runtime.views[0]!.alternates).toBe(false);
+    expect(runtime.views[0]!.mirrors).toBe(false);
+    expect(runtime.views[0]!.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
   });
 
   it('a run image without the clone step (older than VM-951): the node prepares the repos itself', async () => {
@@ -419,7 +430,11 @@ describe('runs clone their repos themselves (VM-952)', () => {
     await until(() => !!exitOf(id));
     expect(exitOf(id)?.outcome, exitOf(id)?.reason ?? '').toBe('succeeded');
     expect(runtime.started.map((s) => s.runId)).toEqual([`${id}-clone`, id]);
-    expect(runtime.views[0]!.alternates).toBe(true);
+    // The node cloned the session itself (VM-955): no alternates, no mirror, nothing shared mounted.
+    expect(runtime.views[0]!.cloned).toBe(false);
+    expect(runtime.views[0]!.alternates).toBe(false);
+    expect(runtime.views[0]!.mirrors).toBe(false);
+    expect(runtime.views[0]!.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
     expect(logs.join('\n')).toMatch(/has no clone step; the node prepares the repos/);
   });
 
@@ -538,7 +553,11 @@ describe('workspace terminals and scripts clone their repos themselves (VM-971)'
     runtime.script({ hang: true });
     const shell = await ex.workspaceShell(spec('01M8T00000000000000000CLT3'));
     expect(calls).toHaveLength(1);
-    expect(runtime.views[0]!.alternates).toBe(true);
+    // The node cloned the session itself (VM-955): no alternates, no mirror, nothing shared mounted.
+    expect(runtime.views[0]!.cloned).toBe(false);
+    expect(runtime.views[0]!.alternates).toBe(false);
+    expect(runtime.views[0]!.mirrors).toBe(false);
+    expect(runtime.views[0]!.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
     await shell.close();
   });
 });

@@ -177,7 +177,7 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(git(ws, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
   });
 
-  it('push on demand (VM-154): the imported run branch alone is pushed from the mirror, never forced', async () => {
+  it('push on demand (VM-154): the imported run branch alone is pushed from the staging repo, never forced', async () => {
     const code = remote('code', { 'b.md': 'b\n' });
     const mainBefore = git(code, 'rev-parse', 'main');
     const r = repo({ name: 'workspace', role: 'workspace', remote: code, path: '.', push_allow: [] });
@@ -189,7 +189,7 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     // The run also moves its local main and makes another branch: neither may reach the remote.
     expect((await runGit(dir, p.env, 'branch', '-f', 'main', 'HEAD')).code).toBe(0);
     expect((await runGit(dir, p.env, 'branch', 'side', 'HEAD')).code).toBe(0);
-    // Frozen phase: commits() imports the branch into the mirror; then the push reads only the mirror.
+    // Frozen phase: commits() imports the branch into the staging repo; then the push reads only that repo.
     const found = await wm.commits('p', 'R7', r, 'vibem/run-R7', base);
     expect(found.map((c) => c.message)).toEqual(['work']);
     await rm(join(dir, '.git', 'refs', 'heads', 'vibem'), { recursive: true, force: true }); // the run deletes it now
@@ -299,7 +299,7 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(await readFile(join(p.metaDir, 'gitconfig'), 'utf8')).toContain(`pushInsteadOf = "${url('ws')}"`);
   });
 
-  it('two sessions of one project get separate repos sharing one mirror; release removes session and branch', async () => {
+  it('two sessions of one project get separate repos of their own, no shared mirror (VM-955); release removes the session', async () => {
     const ws = remote('ws', { 'a.md': 'a\n' });
     const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
     const a = await wm.prepare({ projectSlug: 'p', sessionId: 'A', branch: 'vibem/run-A', repos });
@@ -307,16 +307,14 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(a.dir).not.toBe(b.dir);
     await writeFile(join(a.dir, 'a.md'), 'from A\n');
     expect(await readFile(join(b.dir, 'a.md'), 'utf8')).toBe('a\n');
-    const mirror = join(tmp, 'nodes', 'p', 'mirrors', 'workspace.git');
-    // Objects come from the mirror; each session has its own git dir.
+    // Each session is a clone of its own: no alternates, nothing but its own directories mounted, no node mirror.
+    expect(existsSync(join(tmp, 'nodes', 'p', 'mirrors'))).toBe(false);
     for (const s of [a, b]) {
-      expect(await readFile(join(s.dir, '.git', 'objects', 'info', 'alternates'), 'utf8')).toBe(
-        `${join(mirror, 'objects')}\n`,
-      );
+      expect(existsSync(join(s.dir, '.git', 'objects', 'info', 'alternates'))).toBe(false);
+      expect(git(s.dir, 'count-objects', '-v')).toMatch(/^count: \d+$/m);
       expect(s.mounts).toEqual([
         { source: s.dir, target: s.dir, readonly: false },
         { source: s.metaDir, target: s.metaDir, readonly: true },
-        { source: mirror, target: mirror, readonly: true },
       ]);
       expect(s.user).toBe(`${process.getuid!()}:${process.getgid!()}`);
     }
@@ -328,7 +326,10 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(git(join(tmp, 'nodes', 'p', 'sessions', 'A', 'push', 'workspace.git'), 'branch', '--list')).toContain(
       'vibem/run-A',
     );
-    expect(git(mirror, 'branch', '--list', 'vibem/run-A')).toBe('');
+    // The file browser's copy (VM-955) is refreshed after the push; it is not a session's repo.
+    const browse = join(tmp, 'nodes', 'p', 'browse', 'workspace.git');
+    expect(git(browse, 'rev-parse', 'refs/remotes/origin/vibem/run-A')).toBe(git(a.dir, 'rev-parse', 'HEAD'));
+    expect(git(browse, 'branch', '--list')).toBe('');
     // The run's commits since the session base (task 269); B has none; a bad base is refused.
     const commits = await wm.commits('p', 'A', repos[0]!, 'vibem/run-A', a.repos[0]!.base);
     expect(commits).toEqual([{ sha: git(a.dir, 'rev-parse', 'HEAD'), message: 'A work' }]);
@@ -342,7 +343,7 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
 
     // After the merge the provider deletes the run branch; release removes the session with its staging repo.
     git(ws, 'branch', '-D', 'vibem/run-A');
-    await wm.release('p', 'A', repos, { branch: 'vibem/run-A' });
+    await wm.release('p', 'A', repos);
     await expect(stat(join(tmp, 'nodes', 'p', 'sessions', 'A'))).rejects.toThrow();
     expect(git(b.dir, 'status', '--porcelain')).toBe('');
     // A later session on an existing branch continues it.
@@ -356,11 +357,11 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(git(d.dir, 'log', '--format=%s', '-1')).toBe('B work');
   });
 
-  it('the next session reuses the mirror and starts from the latest merge_to', async () => {
+  it('the next session clones fresh and starts from the latest merge_to', async () => {
     const ws = remote('ws', { 'a.md': 'v1\n' });
     const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
     const first = await wm.prepare({ projectSlug: 'p', sessionId: 'R1', branch: 'vibem/run-R1', repos });
-    await wm.release('p', 'R1', repos, { branch: 'vibem/run-R1' });
+    await wm.release('p', 'R1', repos);
     // Someone merges into main meanwhile.
     const seed = join(remotes, 'ws-seed');
     await writeFile(join(seed, 'a.md'), 'v2\n');
@@ -380,18 +381,18 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     await expect(stat(join(rebuilt.dir, 'wip.txt'))).rejects.toThrow();
   });
 
-  it('parallel sessions of one project share the mirror safely: fresh and warm, prepare/push/release (task 477)', async () => {
+  it('parallel sessions of one project prepare, push and release safely (tasks 477, VM-955)', async () => {
     const ws = remote('ws', { 'a.md': 'a\n' });
     const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
     const ids = ['L1', 'L2', 'L3', 'L4'];
-    // Fresh node: every session clones/fetches the same mirror at once.
+    // Fresh node: every session clones at once.
     const fresh = await Promise.all(
       ids.map((id) => wm.prepare({ projectSlug: 'p', sessionId: id, branch: `vibem/run-${id}`, repos })),
     );
     const mirrors = join(tmp, 'nodes', 'p', 'mirrors');
-    expect(await readdir(mirrors)).toEqual(['workspace.git']);
+    expect(existsSync(mirrors)).toBe(false);
     for (const s of fresh) expect(await readFile(join(s.dir, 'a.md'), 'utf8')).toBe('a\n');
-    // Session ends at once: import + push + commits + changed paths + release with branch delete.
+    // Session ends at once: import + push (+ the browse copy refresh) + commits + changed paths + release.
     await Promise.all(
       fresh.map(async (s, i) => {
         const id = ids[i]!;
@@ -401,11 +402,12 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
         await wm.push('p', id, repos[0]!, `vibem/run-${id}`);
         expect(await wm.commits('p', id, repos[0]!, `vibem/run-${id}`, s.repos[0]!.base)).toHaveLength(1);
         expect(await wm.changedPaths('p', id, repos[0]!, `vibem/run-${id}`, s.repos[0]!.base)).toEqual([`${id}.md`]);
-        await wm.release('p', id, repos, { branch: `vibem/run-${id}` });
+        await wm.release('p', id, repos);
       }),
     );
     for (const id of ids) expect(git(ws, 'rev-parse', '--verify', `vibem/run-${id}`)).toMatch(/^[0-9a-f]{40}$/);
-    // Warm mirror while main moves: several rounds of concurrent fetches updating refs/remotes/origin/main.
+    expect(await readdir(join(tmp, 'nodes', 'p', 'browse'))).toEqual(['workspace.git']);
+    // While main moves: several rounds of concurrent session clones.
     const seed = join(remotes, 'ws-seed');
     for (let round = 0; round < 3; round++) {
       await writeFile(join(seed, 'a.md'), `v${round}\n`);
@@ -418,14 +420,14 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
       );
       for (const s of warm) expect(await readFile(join(s.dir, 'a.md'), 'utf8')).toBe(`v${round}\n`);
     }
-    expect(await readdir(mirrors)).toEqual(['workspace.git']);
+    expect(existsSync(mirrors)).toBe(false);
   });
 
-  it('a failed first clone leaves no mirror behind; the next prepare clones again (task 477)', async () => {
+  it('a failed clone fails the prepare; the next prepare clones again (task 477)', async () => {
     const missing = join(remotes, 'later.git');
     const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: missing })];
     await expect(wm.prepare({ projectSlug: 'p', sessionId: 'F1', branch: 'vibem/run-F1', repos })).rejects.toThrow();
-    expect(await readdir(join(tmp, 'nodes', 'p', 'mirrors'))).toEqual([]);
+    expect(existsSync(join(tmp, 'nodes', 'p', 'mirrors'))).toBe(false);
     remote('later', { 'b.md': 'b\n' });
     const ok = await wm.prepare({ projectSlug: 'p', sessionId: 'F2', branch: 'vibem/run-F2', repos });
     expect(await readFile(join(ok.dir, 'b.md'), 'utf8')).toBe('b\n');
@@ -513,6 +515,69 @@ describe('WorkspaceManager.reapSessions (task 274)', () => {
     expect(await readdir(join(root, 'b', 'sessions'))).toEqual([]);
     expect(await readdir(join(root, 'a', 'mirrors'))).toEqual(['ws.git']);
     expect(await new WorkspaceManager(join(tmp, 'missing')).reapSessions(new Set())).toEqual([]);
+  });
+});
+
+describe('old shared mirrors (VM-955)', () => {
+  /** A session as nodes before VM-955 prepared it: a bare mirror and a session repo borrowing its objects. */
+  function legacySession(slug: string, id: string, ws: string): { mirror: string; dir: string } {
+    const mirror = join(tmp, 'nodes', slug, 'mirrors', 'workspace.git');
+    if (!existsSync(mirror)) {
+      execFileSync('git', ['clone', '--quiet', '--bare', ws, mirror]);
+      git(mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+      git(mirror, 'fetch', '--quiet', 'origin');
+    }
+    const dir = join(tmp, 'nodes', slug, 'sessions', id, 'ws');
+    execFileSync('mkdir', ['-p', dir, join(tmp, 'nodes', slug, 'sessions', id, 'meta')]);
+    git(dir, 'init', '--quiet', '-b', `vibem/run-${id}`);
+    writeFileSync(join(dir, '.git', 'objects', 'info', 'alternates'), `${join(mirror, 'objects')}\n`);
+    git(dir, 'fetch', '--quiet', '--no-tags', mirror, '+refs/remotes/origin/*:refs/remotes/origin/*');
+    git(dir, 'remote', 'add', 'origin', ws);
+    git(dir, 'reset', '--quiet', '--hard', 'origin/main');
+    const base = git(dir, 'rev-parse', 'HEAD');
+    writeFileSync(
+      join(tmp, 'nodes', slug, 'sessions', id, 'state.json'),
+      JSON.stringify({ branch: `vibem/run-${id}`, repos: [{ name: 'workspace', base }] }),
+    );
+    return { mirror, dir };
+  }
+
+  it('are removed once no session borrows from them; a resumed old session gets its own objects first', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    const old = legacySession('p', 'OLD', ws);
+    legacySession('q', 'Q1', ws);
+    await rm(join(tmp, 'nodes', 'q', 'sessions'), { recursive: true });
+    // Node start: q's mirror has no session left; p's is still borrowed by the kept session OLD.
+    expect(await wm.removeLegacyMirrors()).toEqual([join(tmp, 'nodes', 'q', 'mirrors')]);
+    expect(existsSync(old.mirror)).toBe(true);
+
+    // The next turn of OLD: dissociated from the mirror, nothing shared mounted, its work kept.
+    await writeFile(join(old.dir, 'wip.md'), 'wip\n');
+    const p = await wm.prepare({ projectSlug: 'p', sessionId: 'OLD', branch: 'vibem/run-OLD', repos });
+    expect(p.dir).toBe(old.dir);
+    expect(existsSync(join(old.dir, '.git', 'objects', 'info', 'alternates'))).toBe(false);
+    expect(p.mounts.map((m) => m.source)).toEqual([p.dir, p.metaDir]);
+    expect(readFileSync(join(old.dir, 'wip.md'), 'utf8')).toBe('wip\n');
+    expect(await wm.removeLegacyMirrors()).toEqual([join(tmp, 'nodes', 'p', 'mirrors')]);
+    // Without the mirror the session repo is complete and the run branch still pushes.
+    git(old.dir, 'fsck', '--no-dangling');
+    git(old.dir, 'add', '-A');
+    git(old.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '-qm', 'old work');
+    await wm.push('p', 'OLD', repos[0]!, 'vibem/run-OLD');
+    expect(git(ws, 'log', '--format=%s', '-1', 'vibem/run-OLD')).toBe('old work');
+  });
+
+  it('a release removes the mirror with the last session that borrowed from it', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    legacySession('p', 'A', ws);
+    legacySession('p', 'B', ws);
+    await wm.release('p', 'A', repos);
+    expect(existsSync(join(tmp, 'nodes', 'p', 'mirrors'))).toBe(true);
+    await wm.release('p', 'B', repos);
+    expect(existsSync(join(tmp, 'nodes', 'p', 'mirrors'))).toBe(false);
+    expect(await wm.removeLegacyMirrors()).toEqual([]);
   });
 });
 
@@ -1095,7 +1160,7 @@ describe('session start: a deployment source (VM-255)', () => {
     expect(p.warnings).toEqual(['code: no branch release; it starts at main']);
   });
 
-  it('a tag, also one pushed after the mirror was cloned and on no branch', async () => {
+  it('a tag, also one pushed after the session repo was cloned and on no branch', async () => {
     const s = setup();
     await prepare('S0', s.repos);
     git(s.work, 'checkout', '--quiet', '--detach');

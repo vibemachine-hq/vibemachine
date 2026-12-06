@@ -578,11 +578,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     browsers,
     terminals,
     files: (request) => fileBrowser.handle(request),
-    // Node-side merges of generic remotes (task 333), in the same mirrors the runs use.
+    // Node-side merges of generic remotes (task 333), each in a throwaway repo fetched fresh from the remote.
     gitMerge: (msg: NodeGitMergeMessage) =>
       workspace instanceof WorkspaceManager
         ? gitMerge(workspace, msg)
-        : Promise.reject(Object.assign(new Error('this node has no repo mirrors'), { code: 'unsupported' })),
+        : Promise.reject(Object.assign(new Error('this node cannot merge branches'), { code: 'unsupported' })),
     runs,
     tools,
     packages: {

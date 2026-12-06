@@ -1,5 +1,5 @@
 /**
- * File browser (SPEC §14.1, task 167): read-only views of a project repo at a ref (the node's mirror) or of a live
+ * File browser (SPEC §14.1, task 167): read-only views of a project repo at a ref (the node's browse copy) or of a live
  * run/chat worktree (uncommitted changes included). The master forwards each request to the node holding the data
  * (`files` node message, protocol 13) and returns the node's answer.
  */
