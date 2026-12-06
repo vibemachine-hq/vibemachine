@@ -98,7 +98,12 @@ describe('chat requests: routes and access (task VM-994)', () => {
       summary: 'withdrawn by the session',
       delivered_to: null,
     });
-    const again = await call<{ error: { details: { reason: string } } }>('POST', `/chat-requests/${id}/cancel`, {}, token);
+    const again = await call<{ error: { details: { reason: string } } }>(
+      'POST',
+      `/chat-requests/${id}/cancel`,
+      {},
+      token,
+    );
     expect(again.status).toBe(409);
     expect(again.body.error.details.reason).toBe('not_pending');
   });

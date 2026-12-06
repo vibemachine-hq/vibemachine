@@ -1,0 +1,96 @@
+// `vibem chat request|requests|cancel` (task VM-994): a chat session asks the owner through its chat; `--wait` prints
+// the answer (exit 0) or says why there is none (exit 1). The delivery to a live session is covered by the master's
+// scenario test; here the master has no node, so answers are written straight into the store.
+import type { Run } from '@vibem/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/index.js';
+import { fakeIO } from './io.js';
+import { startTestMaster, type TestMaster } from './master.js';
+
+let m: TestMaster;
+beforeAll(async () => {
+  m = await startTestMaster();
+});
+afterAll(async () => {
+  await m.close();
+});
+
+async function vibem(argv: string[], env: Record<string, string>, onSleep?: () => void) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, ...env } });
+  if (onSleep) {
+    const sleep = io.sleep!;
+    io.sleep = (ms) => {
+      onSleep();
+      return sleep(ms);
+    };
+  }
+  const code = await main(argv, io);
+  return { code, out: io.stdout, err: io.stderr };
+}
+
+describe('vibem chat request (VM-994)', () => {
+  it('sends a request from the session, waits for the answer, lists and cancels', async () => {
+    const project = m.db.repos.projects.create({ slug: 'chatreq', name: 'Chat req' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'chat',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
+
+    const sent = await vibem(['chat', 'request', 'text', '{"title":"Which region?","options":["eu","us"]}'], env);
+    expect(sent.code, sent.err.join('\n')).toBe(0);
+    expect(sent.out[0]).toMatch(/^\S{26} pending — the answer arrives as a message in this session$/);
+
+    // --wait: answered while it waits → the answer as JSON, exit 0.
+    const waited = await vibem(['chat', 'request', 'text', '{"title":"Name?"}', '--wait', '--json'], env, () => {
+      for (const r of m.db.repos.chatRequests.listByRun(run.id, ['pending'])) {
+        if (r.spec.title === 'Name?') {
+          m.db.repos.chatRequests.resolve(r.id, {
+            state: 'answered',
+            answer: { text: 'vibe' },
+            summary: 'vibe',
+            resolved_by: 'owner',
+            delivered_to: run.id,
+          });
+        }
+      }
+    });
+    expect(waited.code, waited.err.join('\n')).toBe(0);
+    expect(JSON.parse(waited.out.join('\n'))).toMatchObject({ state: 'answered', answer: { text: 'vibe' } });
+
+    const listed = await vibem(['chat', 'requests'], env);
+    expect(listed.out).toHaveLength(2);
+    expect(listed.out[0]).toMatch(/text\s+pending\s+Which region\?/);
+    expect(listed.out[1]).toMatch(/text\s+answered\s+Name\?\s+→ vibe/);
+
+    const id = listed.out[0]!.split(' ')[0]!;
+    const cancelled = await vibem(['chat', 'cancel', id], env);
+    expect(cancelled.code, cancelled.err.join('\n')).toBe(0);
+    expect(cancelled.out[0]).toMatch(/cancelled\s+Which region\?\s+→ withdrawn by the session/);
+
+    // --wait on a request the owner dismissed: exit 1 with the reason.
+    const dismissed = await vibem(['chat', 'request', 'text', '{"title":"Later?"}', '--wait'], env, () => {
+      for (const r of m.db.repos.chatRequests.listByRun(run.id, ['pending'])) {
+        m.db.repos.chatRequests.resolve(r.id, {
+          state: 'cancelled',
+          answer: null,
+          summary: 'not now',
+          resolved_by: 'owner',
+          delivered_to: null,
+        });
+      }
+    });
+    expect(dismissed.code).toBe(1);
+    expect(dismissed.err.join('\n')).toMatch(/cancelled: not now/);
+
+    // Usage errors: no JSON, no session.
+    expect((await vibem(['chat', 'request', 'text', 'not json'], env)).code).toBe(2);
+    const noRun = await vibem(['chat', 'request', 'text', '{"title":"x"}'], { VIBEM_TOKEN: env.VIBEM_TOKEN });
+    expect(noRun.code).toBe(2);
+    expect(noRun.err.join('\n')).toMatch(/no session/);
+  });
+});

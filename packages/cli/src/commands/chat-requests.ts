@@ -1,0 +1,153 @@
+// Chat requests (task VM-994, API.md "Runs"): a controller or chat session asks the owner through an inline window in
+// its chat; the answer comes back as a message (and to `--wait`).
+import type { ChatRequest, ChatRequestCreate } from '@vibem/shared';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
+import { line, oneLine } from '../output.js';
+import { textArg } from './inbox.js';
+
+/** How long `vibem chat request --wait` waits by default (seconds), and how often it looks. */
+const WAIT_S = 3600;
+const POLL_MS = 3000;
+
+const runOpt = {
+  type: 'string',
+  value: '<run-id>',
+  description: 'the session (default $VIBEM_RUN_ID: your own)',
+} as const;
+
+function runOf(ctx: Context): string {
+  const id = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
+  if (!id) throw new UsageError('no session: pass --run <id> (inside a session $VIBEM_RUN_ID is set)', ctx.command);
+  return id;
+}
+
+async function jsonArg(ctx: Context, name: string, raw: string | undefined): Promise<Record<string, unknown>> {
+  const text = await textArg(ctx, raw);
+  let value: unknown;
+  try {
+    value = JSON.parse(text ?? '');
+  } catch {
+    throw new UsageError(`${name}: expected a JSON object (text, - for stdin or @file)`, ctx.command);
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new UsageError(`${name}: expected a JSON object`, ctx.command);
+  }
+  return value as Record<string, unknown>;
+}
+
+const requestLine = (r: ChatRequest) =>
+  line(
+    r.id,
+    r.kind,
+    r.state,
+    oneLine(String((r.spec as { title?: unknown }).title ?? '')),
+    r.summary && `→ ${oneLine(r.summary)}`,
+  );
+
+/**
+ * Waits until the owner answered (exit 0, the request with its answer printed) or it was cancelled, expired or is
+ * still open at the timeout (exit 1). Progress goes to stderr so `--json` output stays the request.
+ */
+async function waitForAnswer(ctx: Context, req: ChatRequest): Promise<number> {
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? WAIT_S) * 1000;
+  ctx.io.err(`waiting for the owner to answer ${req.id} in the chat…`);
+  for (;;) {
+    const current = await ctx.call('getChatRequest', { params: { id: req.id } });
+    if (current.state === 'answered') {
+      ctx.print(current, () => [JSON.stringify(current.answer)]);
+      return 0;
+    }
+    if (current.state !== 'pending') {
+      ctx.io.err(`vibem: chat request ${current.id} ${current.state}${current.summary ? `: ${current.summary}` : ''}`);
+      return 1;
+    }
+    if (now() >= deadline) {
+      ctx.io.err(
+        `vibem: no answer after the timeout; the request stays open in the chat and its answer arrives as a message ` +
+          `(vibem chat requests)`,
+      );
+      return 1;
+    }
+    await sleep(POLL_MS);
+  }
+}
+
+export const chatRequestCommands: Command[] = [
+  {
+    path: ['chat', 'request'],
+    summary:
+      'ask the owner through a window in your chat (controller and chat sessions): kind text = {title, text?, ' +
+      'placeholder?, options?}; the answer arrives as a message with a summary line and the answer as JSON',
+    args: [
+      { name: 'kind', required: true },
+      { name: 'spec', required: true },
+    ],
+    options: {
+      run: runOpt,
+      wait: { type: 'boolean', description: 'wait for the answer and print it (exit 1: cancelled, expired, timeout)' },
+      timeout: { type: 'string', value: '<seconds>', description: `how long --wait waits (default ${WAIT_S})` },
+      expires: {
+        type: 'string',
+        value: '<seconds>',
+        description: 'expire unanswered after this long (default 7 days, at most 30)',
+      },
+    },
+    async run(ctx) {
+      const expires = ctx.int('expires', { min: 60 });
+      const body: ChatRequestCreate = {
+        kind: ctx.arg('kind') as ChatRequestCreate['kind'],
+        spec: await jsonArg(ctx, 'spec', ctx.arg('spec')),
+        ...(expires !== undefined ? { expires_in_s: expires } : {}),
+      };
+      const req = await ctx.call('createChatRequest', { params: { id: runOf(ctx) }, body });
+      if (ctx.flag('wait')) return waitForAnswer(ctx, req);
+      ctx.print(req, () => [`${req.id} pending — the answer arrives as a message in this session`]);
+    },
+  },
+  {
+    path: ['chat', 'requests'],
+    summary: "a session's chat requests, oldest first",
+    options: {
+      run: runOpt,
+      state: { type: 'string', value: '<states>', description: 'pending, answered, cancelled, expired (comma list)' },
+    },
+    async run(ctx) {
+      const state = ctx.str('state');
+      const r = await ctx.call('getRunChatRequests', {
+        params: { id: runOf(ctx) },
+        ...(state ? { query: { state } } : {}),
+      });
+      ctx.print(r, () => (r.items.length ? r.items.map(requestLine) : ['no chat requests']));
+    },
+  },
+  {
+    path: ['chat', 'answer'],
+    summary: 'answer a pending chat request (owner): the answer as JSON, e.g. {"text": "eu-west"} for a text request',
+    args: [
+      { name: 'id', required: true },
+      { name: 'answer', required: true },
+    ],
+    async run(ctx) {
+      const answer = await jsonArg(ctx, 'answer', ctx.arg('answer'));
+      const r = await ctx.call('answerChatRequest', { params: { id: ctx.arg('id') as string }, body: { answer } });
+      ctx.print(r, () => [requestLine(r)]);
+    },
+  },
+  {
+    path: ['chat', 'cancel'],
+    summary: 'withdraw your chat request, or (owner) dismiss one: the session is told',
+    args: [{ name: 'id', required: true }],
+    options: { reason: { type: 'string', short: 'm', value: '<text>', description: 'why' } },
+    async run(ctx) {
+      const reason = ctx.str('reason');
+      const r = await ctx.call('cancelChatRequest', {
+        params: { id: ctx.arg('id') as string },
+        body: reason ? { reason } : {},
+      });
+      ctx.print(r, () => [requestLine(r)]);
+    },
+  },
+];
