@@ -331,6 +331,13 @@ one project.
   warning problem ("Overloaded — load 98/8"; it takes no new runs, its runs go on) instead of `unreachable`, and the
   master keeps its channel and state for up to 5 × the unreachable limit (5 min, `OVERLOAD_SILENCE_MS`) before closing
   it and marking it `unreachable` like any silent node.
+  Load shedding (VM-1048): the node itself looks at its 1-minute load every 10 s; above cores × `max_load_per_core` (the
+  value the master sends with each `run.start`, absent = 1.5, 0 = off) for 2 min it halves the CPU limit of its newest
+  running Docker run (at least 0.5 CPU) through the live `limits` update of manual control, logs it and notes it in the
+  run's transcript (an `owner` event `limits` with `by: node`); each further sustained 2 min sheds the next newest run.
+  After 3 min below the threshold it restores them one per window, the most recently shed first. Runs are never killed
+  or frozen; a run whose CPU limit the owner or a controller changed is not touched (an owner change also ends its
+  shedding); host runs have no live limits and are skipped.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
@@ -894,7 +901,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runs.swap_mb` (0) | swap on top of the memory limit (Docker `MemorySwap`, systemd `MemorySwapMax`) |
 | `runs.cpu_shares` (256), `runs.memory_high_pct` (95, 100 = off), `runs.oom_score_adj` (800) | run pressure settings of §4.7.1 |
 | `max_runs_per_mode.<dev\|test\|merge\|controller\|chat\|terminal>` | active runs (open workspace terminals) of a mode; null = none of its own |
-| `max_load_per_core` (1.5) | no new runs while the 1-minute load average is above this many per core (VM-1042); 0 = off |
+| `max_load_per_core` (1.5) | no new runs while the 1-minute load average is above this many per core (VM-1042); held for 2 min, the node halves its newest run's CPU limit until the load drops (VM-1048); 0 = off |
 | `thermal_policy` (throttle) | `throttle` = no new runs + half CPU (task VM-3); `refuse` = no new runs; `off` = ignore temperature and throttling |
 | `disk.gc_threshold_pct` (90), `disk.gc_target_pct` (80), `disk.host_floor_pct` (10), `disk.images_budget_gb`, `disk.caches_budget_gb` | disk pressure (`pressure_reasons`), GC target, host floor |
 | `runtime.allowed_runtimes`, `runtime.allowed_modes` | placement refuses other runs (and workspace terminals) naming the setting |

@@ -3351,3 +3351,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `slow_collect_s`) when collecting takes over 5 s, and a node whose last heartbeat showed overload gets an
   `overloaded` problem and up to 5 min (5 × the unreachable limit) before the channel is closed. Self-shedding
   (lowering a run's CPU quota on sustained overload) is left to a follow-up task.
+- **2026-12-06 — Node load shedding lowers CPU limits instead of freezing or renicing (task VM-1048, part of
+  VM-1030).** VM-1043's description proposed freezing or renicing the newest run. Freezing stalls the session's own
+  network and timers (the provider connection drops), and renicing inside a container is undone by the cgroup weight
+  the runs already share. The node instead halves the newest run's CPU limit (Docker `NanoCpus`, the same live update
+  as the owner's limits control) after 2 min over cores × `max_load_per_core`, one more run per further 2 min, and
+  restores them after 3 min below. The threshold reuses the placement setting, sent with `run.start` (additive), so
+  there is one knob; 0 turns both off.

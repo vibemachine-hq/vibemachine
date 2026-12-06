@@ -8,6 +8,7 @@
 import { CLONE_FAILED_EXIT, CloneStepTracker } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
+import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import type {
@@ -353,6 +354,11 @@ interface ActiveRun {
   warn?: { minutes: number; timer?: NodeJS.Timeout; sent: boolean };
   /** Manual control state (task 184). */
   control: RunControlState;
+  /** The CPU limit the run started with and the node's `max_load_per_core` (load shedding, VM-1048). */
+  cpus?: number;
+  maxLoadPerCore?: number;
+  /** The load shedder lowered the CPU limit (VM-1048): the limit before and now. */
+  shed?: { from: number; to: number };
   /**
    * Live input of a session started with `stdinOpen` (task 316): messages written (the prompt counts) and results
    * seen; stdin is closed once every message got its result.
@@ -1944,6 +1950,8 @@ export class RunExecutor {
       ...(run.runtime === 'host' ? { host: true } : {}),
       abort: new AbortController(),
       control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
+      cpus: run.resources.cpus,
+      ...(run.resources.max_load_per_core !== undefined ? { maxLoadPerCore: run.resources.max_load_per_core } : {}),
     };
     this.active.set(run.id, entry);
     const done: Promise<void> = this.execute(run, entry, this.channel)
@@ -2069,7 +2077,11 @@ export class RunExecutor {
           ...(action.cpus !== undefined ? { cpus: action.cpus } : {}),
           ...(action.memory_mb !== undefined ? { memoryMb: action.memory_mb } : {}),
         });
-        if (action.cpus !== undefined) state.cpus = action.cpus;
+        if (action.cpus !== undefined) {
+          state.cpus = action.cpus;
+          // The owner's limit wins over load shedding (VM-1048): the shedder leaves the run alone from now on.
+          entry.shed = undefined;
+        }
         if (action.memory_mb !== undefined) state.memory_mb = action.memory_mb;
         break;
       case 'time_limit':
@@ -2165,6 +2177,54 @@ export class RunExecutor {
   }
 
   /** An owner event in the run's transcript (task 316): steer messages and manual control actions. */
+  /** Runs the load shedder may throttle (VM-1048): running Docker runs that are not stopping. */
+  sheddable(): SheddableRun[] {
+    if (!this.opts.control) return [];
+    const out: SheddableRun[] = [];
+    for (const [runId, e] of this.active) {
+      if (!e.handle || e.startedAt === undefined || e.host || e.stopReason || e.cpus === undefined) continue;
+      out.push({
+        runId,
+        startedAt: e.startedAt,
+        cpus: e.shed?.to ?? e.control.cpus ?? e.cpus,
+        shed: e.shed !== undefined,
+        pinned: e.shed === undefined && e.control.cpus !== null,
+        ...(e.maxLoadPerCore !== undefined ? { maxLoadPerCore: e.maxLoadPerCore } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Lowers a run's CPU limit for load shedding (VM-1048); logged and noted in its transcript as the node's action. */
+  async shed(runId: string, cpus: number, text: string): Promise<void> {
+    const entry = this.sheddableEntry(runId);
+    await entry.frozen;
+    const from = entry.shed?.from ?? entry.control.cpus ?? entry.cpus!;
+    await this.opts.control!.update(runId, { cpus });
+    entry.shed = { from, to: cpus };
+    this.opts.log?.(`run ${runId}: ${text}`);
+    await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
+  }
+
+  /** Gives a shed run its CPU limit back (VM-1048). */
+  async unshed(runId: string, text: string): Promise<void> {
+    const entry = this.sheddableEntry(runId);
+    const shed = entry.shed;
+    if (!shed) return;
+    await entry.frozen;
+    await this.opts.control!.update(runId, { cpus: shed.from });
+    entry.shed = undefined;
+    this.opts.log?.(`run ${runId}: ${text}`);
+    await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
+  }
+
+  private sheddableEntry(runId: string): ActiveRun {
+    const entry = this.active.get(runId);
+    if (!entry?.handle || entry.startedAt === undefined || entry.stopReason) throw new Error('the run is not running');
+    if (!this.opts.control || entry.host || entry.cpus === undefined) throw new Error('the run has no live limits');
+    return entry;
+  }
+
   private async ownerEvent(
     runId: string,
     ev: { action: string; text: string; by?: string; attachments?: object[] },

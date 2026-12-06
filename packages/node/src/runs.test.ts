@@ -1539,6 +1539,44 @@ describe('RunExecutor manual control (task 184)', () => {
     await until(() => exitReport() !== undefined);
   });
 
+  it('load shedding lowers and restores the CPU limit, noted as the node; an owner limit pins the run (VM-1048)', async () => {
+    runtime.script({ hang: true });
+    await ex.start(
+      run({
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        resources: { mem_limit_mb: 1024, cpus: 4, pids: 256, max_load_per_core: 2 },
+      }),
+    );
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(ex.sheddable()).toEqual([
+      { runId: RUN, startedAt: clock, cpus: 4, shed: false, pinned: false, maxLoadPerCore: 2 },
+    ]);
+    await ex.shed(RUN, 2, 'CPU limit 4 → 2: the node is overloaded');
+    expect(ex.sheddable()[0]).toMatchObject({ cpus: 2, shed: true, pinned: false });
+    await ex.unshed(RUN, 'CPU limit restored: the load dropped');
+    expect(ex.sheddable()[0]).toMatchObject({ cpus: 4, shed: false });
+    await ex.shed(RUN, 2, 'shed again');
+    // The owner's limit wins: the shed state is dropped and the run is pinned.
+    await ex.control(RUN, { action: 'limits', cpus: 3 });
+    expect(ex.sheddable()[0]).toMatchObject({ cpus: 3, shed: false, pinned: true });
+    expect(calls).toEqual([
+      `update ${RUN} {"cpus":2}`,
+      `update ${RUN} {"cpus":4}`,
+      `update ${RUN} {"cpus":2}`,
+      `update ${RUN} {"cpus":3}`,
+    ]);
+    const owner = events.flatMap((e) => e.events).filter((e) => e.kind === 'owner');
+    expect(owner.slice(0, 2)).toEqual([
+      { kind: 'owner', action: 'limits', text: 'CPU limit 4 → 2: the node is overloaded', by: 'node' },
+      { kind: 'owner', action: 'limits', text: 'CPU limit restored: the load dropped', by: 'node' },
+    ]);
+    await ex.stop(RUN, 'done');
+    await until(() => exitReport() !== undefined);
+    expect(ex.sheddable()).toEqual([]);
+    await expect(ex.shed(RUN, 1, 'x')).rejects.toThrow(/not running/);
+  });
+
   it('a shorter time limit already past stops the run at once with the timeout reason', async () => {
     await running();
     clock += 3 * 60_000;

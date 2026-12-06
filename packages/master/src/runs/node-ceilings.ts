@@ -59,6 +59,7 @@ export function applyNodeCeilings(node: Pick<Node, 'name' | 'settings'>, payload
     memory_high_pct: nodeSetting(s, 'runs.memory_high_pct'),
     oom_score_adj: nodeSetting(s, 'runs.oom_score_adj'),
     cpu_shares: nodeSetting(s, 'runs.cpu_shares'),
+    max_load_per_core: nodeSetting(s, 'max_load_per_core'),
   };
   return notes;
 }

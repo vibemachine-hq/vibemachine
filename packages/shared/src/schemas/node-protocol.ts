@@ -1334,6 +1334,11 @@ export const NodeRunStartMessage = z.object({
       memory_high_pct: z.int().min(50).max(100).optional(),
       oom_score_adj: z.int().min(0).max(1000).optional(),
       cpu_shares: z.int().min(2).max(1024).optional(),
+      /**
+       * The node setting `max_load_per_core` (VM-1048): the node's load shedding throttles its newest runs while the
+       * 1-minute load stays above cores × this (0 = off). Absent = the default 1.5; older nodes ignore it.
+       */
+      max_load_per_core: z.number().min(0).max(100).optional(),
     }),
     /** Run image of this node's settings (`runtime.run_image`, task VM-134) instead of the node's own; absent = own. */
     image: z.string().min(1).max(255).optional(),

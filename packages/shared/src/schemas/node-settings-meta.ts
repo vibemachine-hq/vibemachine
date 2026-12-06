@@ -183,7 +183,9 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     group: 'resources',
     label: 'Max load per core',
     description:
-      'No new runs while the 1-minute load average is above this many per CPU core (1.5 on 8 cores = 12); 0 = off.',
+      'No new runs while the 1-minute load average is above this many per CPU core (1.5 on 8 cores = 12); when it ' +
+      'stays above for 2 min the node halves the CPU limit of its newest run, restored once the load drops (runs ' +
+      'started after a change use the new value). 0 = off.',
     type: 'number',
     min: 0,
     max: 100,

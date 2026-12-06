@@ -21,7 +21,7 @@ describe('applyNodeCeilings (task VM-134)', () => {
       network: { policy: 'full' },
       docker_in_run: { mem_limit_mb: 2048 },
       devices: [usb],
-      resources: { swap_mb: 0, memory_high_pct: 95, oom_score_adj: 800, cpu_shares: 256 },
+      resources: { swap_mb: 0, memory_high_pct: 95, oom_score_adj: 800, cpu_shares: 256, max_load_per_core: 1.5 },
     });
     expect(p.image).toBeUndefined();
     expect(p.dns).toBeUndefined();
@@ -42,6 +42,7 @@ describe('applyNodeCeilings (task VM-134)', () => {
           'runtime.dns': ['10.0.1.53'],
           'runtime.extra_hosts': ['gitea.example.com:10.0.1.5'],
           'runs.cpu_shares': 64,
+          max_load_per_core: 0,
         },
       },
       p,
@@ -56,7 +57,7 @@ describe('applyNodeCeilings (task VM-134)', () => {
       image: 'vibemachine-run:gpu',
       dns: ['10.0.1.53'],
       extra_hosts: ['gitea.example.com:10.0.1.5'],
-      resources: { cpu_shares: 64 },
+      resources: { cpu_shares: 64, max_load_per_core: 0 },
     });
     const off = payload({ docker_in_run: { mem_limit_mb: 2048 } });
     expect(applyNodeCeilings({ name: 'pi', settings: { 'runtime.docker_in_run': false } }, off)).toEqual([
