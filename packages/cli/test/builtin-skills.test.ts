@@ -11,6 +11,23 @@ function vibemSpans(content: string): string[] {
   return [...content.matchAll(/`(vibem [^`]+)`/g)].map((m) => m[1]!.replace(/\s+/g, ' ').trim());
 }
 
+/**
+ * Expand the `a|b` shorthand in command words (`vibem tool add|rm <name>` = `vibem tool add …` and
+ * `vibem tool rm …`, VM-908), so each alternative is checked. Words with `<`, `[` or `-` are arguments or options
+ * (`<name|attr>`), never expanded; expansion stops at the first of them.
+ */
+function expandAlternatives(span: string): string[] {
+  const words = span.split(' ');
+  let variants: string[][] = [[]];
+  let inCommand = true;
+  for (const w of words) {
+    if (inCommand && /^[<[-]/.test(w)) inCommand = false;
+    const alts = inCommand && w.includes('|') ? w.split('|') : [w];
+    variants = variants.flatMap((v) => alts.map((a) => [...v, a]));
+  }
+  return variants.map((v) => v.join(' '));
+}
+
 describe('built-in skills', () => {
   it('ship the SPEC §13.2 set with valid frontmatter and a modest context cost', () => {
     expect(BUILTIN_SKILLS.map((s) => s.name).sort()).toEqual(
@@ -56,7 +73,7 @@ describe('built-in skills', () => {
   it('teach only vibem commands and options that exist', () => {
     const problems: string[] = [];
     for (const s of BUILTIN_SKILLS) {
-      for (const span of vibemSpans(s.content)) {
+      for (const span of vibemSpans(s.content).flatMap(expandAlternatives)) {
         const words = span.split(' ').slice(1);
         const cmd = findCommand(COMMANDS, words);
         if (!cmd) {
