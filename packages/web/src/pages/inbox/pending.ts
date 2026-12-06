@@ -5,7 +5,7 @@
  * (`keepalive` on page hide, a plain request when the inbox unmounts).
  */
 import { useQueryClient } from '@tanstack/react-query';
-import type { InboxItem } from '@vibem/shared';
+import type { InboxItem, MessageAttachment } from '@vibem/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { UNDO_MS } from './answers.js';
@@ -22,6 +22,13 @@ export interface HeldAnswer {
   error?: string;
   /** When the undo window ends (ms). */
   until: number;
+  /**
+   * Screenshots of a reason (VM-931): uploaded to the linked task when the answer is sent, not before (Undo); cleared
+   * once uploaded.
+   */
+  attachments?: MessageAttachment[];
+  /** The linked task the attachments go to. */
+  taskId?: string;
 }
 
 export interface HeldAnswers {
@@ -36,11 +43,17 @@ export interface HeldAnswers {
 
 type Send = (a: HeldAnswer) => Promise<InboxItem>;
 
-const sendAnswer: Send = (a) =>
-  api.ops.answerInboxItem({
+const sendAnswer: Send = async (a) => {
+  if (a.attachments?.length && a.taskId) {
+    await api.ops.addTaskAttachments({ params: { id: a.taskId }, body: { attachments: a.attachments } });
+    // Uploaded: a Retry after a failed answer sends only the answer again.
+    delete a.attachments;
+  }
+  return (await api.ops.answerInboxItem({
     params: { id: a.id },
     body: { option: a.option, ...(a.text ? { text: a.text } : {}) },
-  }) as Promise<InboxItem>;
+  })) as InboxItem;
+};
 
 /** Last resort on page hide: a request that outlives the page (cookies go along, same origin). */
 function beacon(a: HeldAnswer): void {
@@ -140,7 +153,9 @@ export function useHeldAnswers(send: Send = sendAnswer, windowMs = UNDO_MS): Hel
         const t = timers.current.get(a.id);
         if (t) clearTimeout(t);
         timers.current.delete(a.id);
-        beacon(a);
+        // A keepalive body is capped at 64 KiB: an answer with screenshots goes the normal way (best effort).
+        if (a.attachments?.length) void send(a).catch(() => undefined);
+        else beacon(a);
         ref.current = new Map(ref.current).set(a.id, { ...a, state: 'sending' });
       }
     };

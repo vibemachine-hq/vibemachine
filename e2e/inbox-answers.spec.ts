@@ -2,7 +2,7 @@
  * Task VM-930: one-click answers on inbox cards (design VM-928 artboards 03/04). A click on an option answers at once
  * (the card turns into its answered row, a toast offers Undo); the answer is sent after the ~5 s undo window, so Undo
  * restores the card and nothing reaches the master. The recommended option is marked and the auto-answer time is on
- * the card; Approve / Reject and Done / Failed are on the card itself (the "…" options ask for a reason first); keys
+ * the card; Approve / Reject and Done / Failed are on the card itself (the "…" options ask for a reason first, VM-931); keys
  * 1-9 pick an option of the focused card on desktop, gated approvals and owner checks need the key twice.
  * At 1280 px and 390 px (projects desktop/phone).
  */
@@ -149,15 +149,15 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
   expect((await get(page, q.id)).status).toBe('open');
   await expect(card('Merge the checkout branch')).toHaveCount(0);
 
-  // Reject… asks for a reason on the card; the reason goes with the answer.
+  // Reject… asks for a reason in the ReasonDialog (VM-931); the reason goes with the answer.
   const rCard = card('Publish the beta build');
   await rCard.getByRole('button', { name: 'Reject…' }).click();
-  const form = rCard.getByTestId('reason-form');
-  await expect(form).toBeVisible();
-  await expect(form.getByRole('button', { name: 'Reject', exact: true })).toBeDisabled();
-  await form.getByRole('textbox').fill('The beta still logs card numbers');
-  await shot(page, info, 'vm930-inbox-reject-reason');
-  await form.getByRole('button', { name: 'Reject', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: /Reject: Publish the beta build/ });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Send — Reject' })).toBeDisabled();
+  await dialog.getByRole('textbox').fill('The beta still logs card numbers');
+  await dialog.getByRole('button', { name: 'Send — Reject' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => (await get(page, rejected.id)).answer, { timeout: 20_000 })
     .toMatchObject({ option: 'reject', text: 'The beta still logs card numbers' });

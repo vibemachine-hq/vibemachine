@@ -8,7 +8,7 @@
  * `['inbox', …]` and `['tasks', …]`; live events invalidate `['inbox']` too.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, InboxItem, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
+import type { Account, InboxItem, MessageAttachment, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
 import {
   BellOff,
   BellRing,
@@ -46,7 +46,8 @@ import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIAN
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
-import { cardControls, DOUBLE_KEY_MS, ignoresKey, needsDoubleKey } from './inbox/answers.js';
+import { cardControls, DOUBLE_KEY_MS, ignoresKey, isNegativeOption, needsDoubleKey } from './inbox/answers.js';
+import { ReasonDialog, type ReasonSend } from './inbox/ReasonDialog.js';
 import { AnsweredRow, CardAnswers, UndoToast } from './inbox/CardAnswers.js';
 import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
 import {
@@ -778,9 +779,22 @@ export function InboxPage() {
         held={answers.held.get(item.id) ?? null}
         focused={focused === item.id}
         armed={armed?.id === item.id ? armed.key : null}
-        onAnswer={(option, text, label) =>
-          answers.hold({ id: item.id, option, ...(text ? { text } : {}), label, where: item.tasks?.[0]?.key ?? null })
-        }
+        onAnswer={(option, text, label, attachments) => {
+          const task = item.tasks?.[0];
+          const files = attachments?.length && task ? attachments : null;
+          // The reason names the screenshots that go to the linked task with it (VM-931).
+          const said = files
+            ? `${text ?? ''}\n\nScreenshots on ${task!.key}: ${files.map((f) => f.name).join(', ')}`
+            : text;
+          answers.hold({
+            id: item.id,
+            option,
+            ...(said ? { text: said.trim() } : {}),
+            label,
+            where: task?.key ?? null,
+            ...(files ? { attachments: files, taskId: task!.key } : {}),
+          });
+        }}
         answers={answers}
         mutations={mutations}
         similar={similarOpen(loaded, item)}
@@ -1367,7 +1381,7 @@ function InboxCard({
   held?: HeldAnswer | null;
   focused?: boolean;
   armed?: string | null;
-  onAnswer?: (option: string, text: string | undefined, label: string) => void;
+  onAnswer?: (option: string, text: string | undefined, label: string, attachments?: MessageAttachment[]) => void;
   answers?: HeldAnswers;
   mutations: Mutations;
   /** Open health items of the same check family (task VM-447). */
@@ -1771,9 +1785,32 @@ function DetailCard({
   }, setText);
   // One click (or tap) on an option answers, with the note typed so far (task VM-210; phones always did, DESIGN §5);
   // only an option that needs a text first (Change, Request changes) is picked and sent with Answer.
+  // A negative option (Reject, Declined, Discard…) asks for its reason first (VM-931); the text-first ones above keep
+  // their own flow.
+  const [reasonFor, setReasonFor] = useState<string | null>(null);
+  const [reasonError, setReasonError] = useState<string | null>(null);
   const pick = (key: string) => {
-    if (optionClick(item, key) === 'answer') submit(key);
+    if (isNegativeOption(key) && optionClick(item, key) === 'answer') setReasonFor(key);
+    else if (optionClick(item, key) === 'answer') submit(key);
     else setOption((cur) => (cur === key ? null : key));
+  };
+  const sendReason = async ({ text: why, attachments }: ReasonSend) => {
+    const task = item.tasks?.[0];
+    let said = why;
+    if (attachments.length && task) {
+      await api.ops.addTaskAttachments({ params: { id: task.key }, body: { attachments } });
+      said = `${why}\n\nScreenshots on ${task.key}: ${attachments.map((f) => f.name).join(', ')}`;
+    }
+    answer.mutate(
+      { id: item.id, option: reasonFor!, text: said },
+      {
+        onSuccess: () => {
+          setText('');
+          setReasonFor(null);
+        },
+        onError: (e) => setReasonError(errorMessage(e)),
+      },
+    );
   };
   // Approvals are answered by Approve / Reject only: no text-only answer, so Enter in the note is a new line (a design's
   // Request changes, picked, is sent with Answer or Enter like any text-first option).
@@ -1788,6 +1825,23 @@ function DetailCard({
 
   return (
     <Card className="max-md:rounded-xl">
+      {reasonFor ? (
+        <ReasonDialog
+          item={item}
+          option={reasonFor}
+          initialText={text}
+          busy={answer.isPending}
+          error={reasonError}
+          onCancel={() => {
+            setReasonFor(null);
+            setReasonError(null);
+          }}
+          onSend={(r) => {
+            setReasonError(null);
+            void sendReason(r).catch((e: unknown) => setReasonError(errorMessage(e)));
+          }}
+        />
+      ) : null}
       <div
         // Room on the right for the Collapse button of the expanded card (VM-929).
         className="flex flex-col gap-2 border-l-[3px] py-3 pr-12 pl-4 max-md:pr-14"

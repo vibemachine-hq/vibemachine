@@ -3,7 +3,7 @@
  * `UndoToast`): one click answers, the answer is held for the undo window, the recommended option is marked and the
  * foot line says what applies on its own and when.
  */
-import type { InboxItem } from '@vibem/shared';
+import type { InboxItem, MessageAttachment } from '@vibem/shared';
 import {
   AlertTriangle,
   Check,
@@ -28,6 +28,7 @@ import {
   type CardControls,
 } from './answers.js';
 import type { HeldAnswer } from './pending.js';
+import { ReasonDialog } from './ReasonDialog.js';
 
 export function AutoAnswerHint({ item }: { item: InboxItem }) {
   // Re-render each minute so "in 38 min" counts down.
@@ -263,7 +264,7 @@ export function UndoToast({
 /**
  * The answer controls of a card in the list: option buttons (lettered; numbered on the focused card on desktop),
  * yes / no buttons for approvals, owner checks, agent decisions and controller requests, "Add note" (sent with the
- * next click), a reason form for the "…" options, and the auto-answer line.
+ * next click), the ReasonDialog for the "…" options (VM-931), and the auto-answer line.
  */
 export function CardAnswers({
   item,
@@ -277,7 +278,7 @@ export function CardAnswers({
   focused: boolean;
   /** A key pressed once on a gated item: the hint to press it again. */
   armed: string | null;
-  onAnswer: (option: string, text: string | undefined, label: string) => void;
+  onAnswer: (option: string, text: string | undefined, label: string, attachments?: MessageAttachment[]) => void;
   /** "Answer in words…": the expanded card. */
   onWords: () => void;
   footStart?: React.ReactNode;
@@ -285,16 +286,12 @@ export function CardAnswers({
   const controls: CardControls = cardControls(item);
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
+  // A negative option (Reject…, Failed…, Declined…, Change…) asks for its reason in the ReasonDialog (VM-931).
   const [reason, setReason] = useState<AnswerControl | null>(null);
-  const [why, setWhy] = useState('');
   const noteRef = useRef<HTMLTextAreaElement>(null);
-  const whyRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (noteOpen) noteRef.current?.focus();
   }, [noteOpen]);
-  useEffect(() => {
-    if (reason) whyRef.current?.focus();
-  }, [reason]);
 
   if (controls.layout === 'none') return null;
   const send = (c: AnswerControl, text?: string) => {
@@ -302,21 +299,14 @@ export function CardAnswers({
     onAnswer(c.key, t || undefined, answerLabel(controls, c.key));
   };
   const click = (c: AnswerControl) => {
-    if (c.tone === 'negative') {
-      setReason(c);
-      setWhy((w) => w || note);
-      return;
-    }
-    send(c);
+    if (c.tone === 'negative') setReason(c);
+    else send(c);
   };
   const escape = (e: KeyboardEvent, close: () => void) => {
     if (e.key === 'Escape') {
       e.preventDefault();
       close();
     }
-  };
-  const sendReason = () => {
-    if (reason && why.trim()) send(reason, why);
   };
   const pair = controls.layout === 'pair';
 
@@ -345,11 +335,11 @@ export function CardAnswers({
               index={i}
               focused={focused}
               sending={false}
-              disabled={reason !== null && reason.key !== c.key}
+              disabled={false}
               onClick={() => click(c)}
             />
           ))}
-          {!noteOpen && !reason ? (
+          {!noteOpen ? (
             <button
               type="button"
               onClick={() => setNoteOpen(true)}
@@ -365,7 +355,7 @@ export function CardAnswers({
           {`Press ${armed} again to answer`}
         </p>
       ) : null}
-      {noteOpen && !reason ? (
+      {noteOpen ? (
         <label className="flex flex-col gap-1">
           <span className="sr-only">Note</span>
           <textarea
@@ -386,49 +376,16 @@ export function CardAnswers({
         </label>
       ) : null}
       {reason ? (
-        <div className="flex min-w-0 flex-col gap-1.5" data-testid="reason-form">
-          <label className="flex flex-col gap-1 text-[12px] text-tx2">
-            <span>{`${reason.plain}: why? (required)`}</span>
-            <textarea
-              ref={whyRef}
-              value={why}
-              rows={3}
-              onChange={(e) => setWhy(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                  e.preventDefault();
-                  sendReason();
-                }
-                escape(e, () => setReason(null));
-              }}
-              placeholder={
-                item.type === 'owner_task'
-                  ? "What you saw, e.g. step 2 printed 'connection refused'"
-                  : 'Say why; it goes to the thread and the waiting run…'
-              }
-              className="w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px]"
-            />
-          </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={!why.trim()}
-              onClick={sendReason}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-semibold text-white disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
-              style={{ background: 'var(--red)' }}
-            >
-              {reason.plain}
-            </button>
-            <button
-              type="button"
-              onClick={() => setReason(null)}
-              className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2 max-md:h-11 max-md:flex-1 max-md:justify-center"
-            >
-              Cancel
-            </button>
-            <span className="text-[11px] text-tx3">Ctrl+Enter sends · Esc cancels</span>
-          </div>
-        </div>
+        <ReasonDialog
+          item={item}
+          option={reason.key}
+          initialText={note}
+          onCancel={() => setReason(null)}
+          onSend={({ text, attachments }) => {
+            setReason(null);
+            onAnswer(reason.key, text, answerLabel(controls, reason.key), attachments);
+          }}
+        />
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
         {footStart}
