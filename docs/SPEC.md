@@ -671,10 +671,19 @@ done|reopened`.
 ### 4.5 Inbox item
 ```
 id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|assumption|limit|node|update),
-title, context (markdown), options [{key,label,description}], default_option, urgency (low|normal|urgent),
-blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired), answer {option,text,by,at},
-thread (messages), created_by, created_at
+title, context (markdown), options [{key,label,description}], default_option, recommended_option, group_key,
+urgency (low|normal|urgent), blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired),
+answer {option,text,by,at}, thread (messages), created_by, created_at
 ```
+- **One question per card** (owner request, task VM-927): a `question`/`decision` holds exactly one question with its
+  own options (that answer that question), default and recommendation (`recommended_option`). `POST /inbox` refuses
+  items that pack several (Q1/Q2 markers, numbered questions, options keyed per question) with a message to split
+  them. Related questions of one run share a `group_key` (task key plus a short topic, `VM-823-ai-setup`): the inbox
+  lists them under one collapsible head ("3 questions · VM-823-ai-setup", "1 of 3 answered"), each is answered,
+  defaulted and auto-resolved on its own, and a task blocked by several of them is unblocked by the last answer. A
+  run waits for a whole group with `vibem inbox wait --group <id>`; the live answer it gets for each question names
+  the group's open rest. The morning digest counts questions (one line per group with its count, linking
+  `/inbox?group=<id>`). Prompts and skills of runs and controllers carry the rule.
 - Agents create items via `vibem ask` (question), `vibem propose` (proposal), `vibem approve-request` (approval for gated
   actions); the runtime creates `blocked`, `limit`, `node` items.
 - **Updates** (task VM-486): type `update` ("Updates", blue — information, never a problem). One open **digest**

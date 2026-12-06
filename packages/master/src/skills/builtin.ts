@@ -106,8 +106,12 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 
 ## Decisions and questions
 - Small product choice: decide, then \`vibem assume <KEY> "<what you chose and why>"\` and continue.
-- The owner must decide: \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a\`
+- The owner must decide: \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a --recommend b\`
   (non-blocking; the default applies if nobody answers).
+- One question per card: options that answer that one question, a default, your recommendation and a link to the
+  proposal doc for context. Several related questions: one \`vibem ask\` each with the same
+  \`--group <KEY>-<topic>\`; each is answered and auto-resolved on its own, \`vibem inbox wait --group <g>\` waits
+  for all of them. Several questions in one item (Q1/Q2, a numbered list of questions) are refused.
 - Irreversible or outward-facing steps (deploy, publish): \`vibem approve-request <gate> "<what>" -d "<why>"\`;
   it waits for the owner and exits 0 only when approved.
 

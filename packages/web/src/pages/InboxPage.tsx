@@ -42,6 +42,7 @@ import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
+import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -549,6 +550,8 @@ export function InboxPage() {
   const type = parseType(params.get('type'));
   const project = params.get('project') || null;
   const focus = parseFocus(params.get('focus'));
+  // A question group (task VM-927; the morning digest links `/inbox?group=<id>`).
+  const group = params.get('group') || null;
   const selectedId = params.get('item');
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -597,12 +600,12 @@ export function InboxPage() {
   const blocking = loaded.filter((i) => i.blocking).length;
   // New items wait while the pointer is over the list and fade in (VM-691).
   const live = useLiveList(
-    list.data ? loaded.filter((i) => matchesFocus(i, focus)) : undefined,
+    list.data ? loaded.filter((i) => matchesFocus(i, focus) && (!group || i.group_key === group)) : undefined,
     (i) => i.id,
-    `${listAt}|${focus ?? ''}`,
+    `${listAt}|${focus ?? ''}|${group ?? ''}`,
   );
   const items = live.items;
-  const filtered = type !== null || project !== null || focus !== null;
+  const filtered = type !== null || project !== null || focus !== null || group !== null;
   const advanced =
     view !== 'open' || (type !== null && type !== 'approval' && type !== 'assumption') || project !== null;
 
@@ -716,6 +719,11 @@ export function InboxPage() {
             {`${focus} ✕`}
           </Chip>
         ) : null}
+        {group ? (
+          <Chip active label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
+            {`group ${group} ✕`}
+          </Chip>
+        ) : null}
         {INBOX_TYPE_CHIPS.map((t) => (
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
             {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
@@ -772,18 +780,34 @@ export function InboxPage() {
                 <Note>{`Nothing here${filtered ? ' with these filters' : ''}.`}</Note>
               </Card>
             ) : (
-              items.map((item) => (
-                <InboxCard
-                  key={item.id}
-                  item={item}
-                  selected={item.id === selectedId}
-                  project={projectName(item.project_id)}
-                  onSelect={() => set('item', item.id)}
-                  mutations={mutations}
-                  similar={similarOpen(loaded, item)}
-                  fresh={live.fresh(item.id)}
-                />
-              ))
+              groupRows(items).map((row) => {
+                const card = (item: InboxItem) => (
+                  <InboxCard
+                    key={item.id}
+                    item={item}
+                    selected={item.id === selectedId}
+                    project={projectName(item.project_id)}
+                    onSelect={() => set('item', item.id)}
+                    mutations={mutations}
+                    similar={similarOpen(loaded, item)}
+                    fresh={live.fresh(item.id)}
+                  />
+                );
+                if (row.kind === 'item') return card(row.item);
+                // Related questions of one run (task VM-927): one head, each question its own card.
+                const first = row.items[0] as InboxItem;
+                return (
+                  <QuestionGroup
+                    key={row.key}
+                    group={row.group}
+                    project={first.project_id}
+                    projectName={projectName(first.project_id)}
+                    items={row.items}
+                  >
+                    {row.items.map(card)}
+                  </QuestionGroup>
+                );
+              })
             )}
             {hasMore ? (
               <div className="flex justify-center py-1">
@@ -921,6 +945,7 @@ function InboxCard({
                 {o.key === item.default_option ? (
                   <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
                 ) : null}
+                {o.key === item.recommended_option ? <RecommendedBadge /> : null}
               </span>
             ))}
           </span>
@@ -967,6 +992,18 @@ function InboxCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** The asker's recommended option (task VM-927; the full card look is VM-930's). */
+function RecommendedBadge() {
+  return (
+    <span
+      className="ml-1 shrink-0 rounded bg-ac px-1 text-[10px] font-bold whitespace-nowrap text-ac-tx"
+      title="The agent recommends this option"
+    >
+      ★ recommended
+    </span>
   );
 }
 
@@ -1028,6 +1065,7 @@ function OptionButtons({
                 {isDefault ? (
                   <span className="shrink-0 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
                 ) : null}
+                {o.key === item.recommended_option ? <RecommendedBadge /> : null}
               </>
             )}
           </button>
@@ -1274,6 +1312,15 @@ function DetailCard({
             <span>
               gate <span className="font-mono text-tx2">{item.gate}</span>
             </span>
+          ) : null}
+          {item.group_key ? (
+            <Link
+              to={`/inbox?group=${encodeURIComponent(item.group_key)}`}
+              className="min-w-0 break-all hover:underline"
+              title="The other questions of this group"
+            >
+              group <span className="font-mono text-tx2">{item.group_key}</span>
+            </Link>
           ) : null}
           {item.task_ids.length ? (
             <span>{item.task_ids.length === 1 ? '1 linked task' : `${item.task_ids.length} linked tasks`}</span>

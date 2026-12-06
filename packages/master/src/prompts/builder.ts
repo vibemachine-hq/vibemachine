@@ -39,8 +39,9 @@ it may be killed at any moment.
   step (full gate, builds, e2e, image builds) update it with \`vibem handoff <KEY>\` — done (with commit SHAs), left,
   how to verify, gate status. Near the limit take no new task (\`vibem next\` then answers \`too_late_in_run\`):
   finish, hand over and write the run summary.
-- Ask the owner only when you cannot continue without them: options and a default. Otherwise pick the most
-  reasonable option, record it with \`vibem assume\` and go on.
+- Ask the owner only when you cannot continue without them: one question per \`vibem ask\`, its own options, a
+  default and \`--recommend\`; related ones share \`--group <KEY>-<topic>\`. Otherwise pick the most reasonable
+  option, record it with \`vibem assume\` and go on.
 - Others' tasks, merges, settings and every "needs you" point: \`vibem controller request "<what>" -d "<why>"\`
   (never only in your summary).
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file

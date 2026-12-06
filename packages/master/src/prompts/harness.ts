@@ -39,6 +39,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
+- Owner questions: one per inbox card (own options, default, recommendation, proposal link); related ones share a
+  group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
@@ -121,6 +123,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '057006646fd6e83b41554b02d22ac2ec1bfb0e9bc1d2aa5e174afb03b3e44591', // task VM-876 (vibem tool add instead of pkg install)
     '54c61bc6302c01673cd4ec3d1132184c347c048018dc751ac49e91ea42417907', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '9145a0007009292a73c6be6b7ac4e18cfce4f3d8dade07f983ecccb69924e001', // task VM-806 (agents git push their own run branch)
+    'be523f5a74b193677c0fafb7a136f23d14a0b3b703b04296c3ae8f0109153cca', // task VM-927 (one question per inbox card, question groups)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -140,6 +143,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '8dfe3f14b8eed05a139fa0e3bb73bb7efa1bd457ae92a0f3897ad762c4dddf54', // task VM-876 (vibem tool add instead of pkg install)
     '96959d94f840042404a658332394f82baa47dbf59f9f0b0a7b3d65c778fc10fb', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '892479f6e26e05b2b92ef9001f2cecbe1e71c02e263a32794d00fc210fd102db', // task VM-806 (agents git push their own run branch)
+    '358de534844a51e2492332c2b496afd3bb873eb318428cbea0e57b42b888d0a9', // task VM-927 (one question per inbox card, question groups)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -157,6 +161,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '6187c372c534b1f924bedaa2a7c969619bed127b0e8b8baa085a91ca82a3b431', // task VM-876 (vibem tool add instead of pkg install)
     'cc25647df6431103b1aa738fb628aa12177a70dbeac3dde729c670eb6e5b61c0', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '3a67139784b903d28231b2f396abc69d73ced8124f1bdc530c29b3bab9a20889', // task VM-806 (agents git push their own run branch)
+    'a8b98ed23d417b52527edddcacecadd33f9de027c0522decee5810b9c82b94cd', // task VM-927 (one question per inbox card, question groups)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -164,6 +169,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '66c4bb1d16364b8daf1da85290effb5fc1bad039f856aa1b1205a0fdebba39d7', // task VM-876 (vibem tool add instead of pkg install)
     'f58228ae88534a5e291239c2d760616017fce45abab010d6b0288d91d203a9da', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     '44d5cbe2ea2dc228384d46bfc6a44e447544737df3ac55e0ba584123d3559221', // task VM-806 (agents git push their own run branch)
+    '6a7ec66285b00fe417d047bbe75f220473ea9be99e34268b6267012277117136', // task VM-927 (one question per inbox card, question groups)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -173,6 +179,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '3d796bf03d02e607b4423e24a763e199ace36ab940705bd2833bb3b8eab213a2', // task VM-876 (vibem tool add instead of pkg install)
     '7d2b8fdbdb1ecaa4cf801e97d77d63a8f3106ce6f010f2abcd5725b56219047e', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'e0078fb7d75616ccbcb26ef71a6681aff20cec11535a60310953cfe812b20788', // task VM-806 (agents git push their own run branch)
+    'f5ae4dac93dc62da84828cf2400d5e8644f207befe4e8f53c2f84a0a46bf9795', // task VM-927 (one question per inbox card, question groups)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
@@ -187,6 +194,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'efbff9216dc99f8dce16716868e647a1fc81cbab845a5b7c9b56e97023a1d1d2', // task VM-814 (CLI primary, MCP for long bodies, command names, no curl/parsing/sleep)
     '0fc71b83161d98bf5042bb16bde3da6b6eed9bdc66f2f14b9f267081101ea90a', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'd0c61021fbc744d86caba7440a34d77f5c418bbb6ab242accfd5e70cfff5cc96', // task VM-806 (agents git push their own run branch)
+    '74e5e12e7505769359c25f670b808ba907092e20e5c5352178f31191406657d1', // task VM-927 (one question per inbox card, question groups)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

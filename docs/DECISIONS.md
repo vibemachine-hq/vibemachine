@@ -3123,3 +3123,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   bar, where it clipped the session state; phones rely on auto-sleep and the CLI. Wake-ups and background jobs of a
   sleeping session (VM-958) and waking when the node or account is gone (VM-959) are separate tasks.
 
+- **2026-12-06 — One question per inbox card, question groups (owner request, task VM-927).** Runs packed several
+  questions into one item (VM-823: Q1–Q5 behind options that fitted only Q3; VM-803: five choices behind one a/b/c),
+  so the owner could not answer them one by one and the default answered all at once. `POST /inbox` now refuses a
+  `question`/`decision` that holds several questions, found by a heuristic (two or more Q-number or "Question n"
+  markers, two or more numbered lines ending in "?", numbered questions in the title, option keys of several
+  questions); proposals keep their open-point lists. It is applied at the API (CLI, MCP, UI), not to items the master
+  raises itself. Related questions share a `group` (no new table: a nullable `group_key` column, plus
+  `recommended_option` — the recommendation the VM-928 design asked for); answering, defaults and auto-resolve stay
+  per item, so nothing about a group needs its own state. "A run waiting on a group" is covered three ways without a
+  new wait state: blocking items already unblock a task only with the last open blocker, `vibem inbox wait --group`
+  polls the group like `approve-request` does, and each live answer tells the run what of its group is still open.
+  Notifications stay per item: an item is now one question, so counting items counts questions. The full card look
+  (★ recommended, Accept n recommended, discuss the group) is VM-930's and later tasks' of the VM-928 design.

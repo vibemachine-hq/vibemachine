@@ -74,7 +74,8 @@ export const SIDE_MODE_HARNESS: Record<SideMode, (o: { writePaths: readonly stri
   that number (at most \`self_raise_max\`, 50 by default) with
   \`vibem guard raise tasks_created <n> -m "<why>"\`, then file them; if even 50 is too few, file a follow-up research
   task with the rest instead.
-- When the task asks for an owner decision, file it to the inbox (\`vibem ask\`) with the proposal's path.
+- When the task asks for owner decisions, file one \`vibem ask\` per question (its own options, a default and
+  \`--recommend\`, the proposal's path in the context); several questions share one \`--group <KEY>-<topic>\`.
 
 ## Proposal format (one Markdown file per task, named after the task key and topic)
 1. **Question** — what was asked and why (link the task).
