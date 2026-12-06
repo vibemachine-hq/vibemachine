@@ -645,6 +645,9 @@ export function InboxPage() {
         }
         if (value === null || value === '') next.delete(key);
         else next.set(key, value);
+        // A type chip of the other view goes with the switch (the chip row shows only the view's types).
+        const t = parseType(next.get('type'));
+        if (key === 'view' && t && !matchesShow(t, parseShow(value))) next.delete('type');
         if (key !== 'item') next.delete('item');
         return next;
       },
@@ -721,7 +724,7 @@ export function InboxPage() {
     const el = document.getElementById(`inbox-item-${selectedId}`);
     if (!el) return;
     scrolled.current = selectedId;
-    el.scrollIntoView?.({ block: 'nearest' });
+    el.scrollIntoView?.({ block: 'start' });
   });
 
   const has = (keys: readonly string[]) => (selectedId ? keys.includes(selectedId) : false);
@@ -1109,7 +1112,7 @@ function ExpandedCard({
     <div
       id={`inbox-item-${item.id}`}
       data-testid="inbox-expanded"
-      className="min-w-0 rounded-lg ring-2 ring-[var(--ac)] ring-offset-2 ring-offset-[var(--s1)] max-md:rounded-xl"
+      className="min-w-0 scroll-mt-24 rounded-lg ring-2 ring-[var(--ac)] ring-offset-2 ring-offset-[var(--s1)] max-md:rounded-xl"
     >
       <InboxDetail
         id={item.id}
@@ -1633,7 +1636,8 @@ function DetailCard({
   return (
     <Card className="max-md:rounded-xl">
       <div
-        className="flex flex-col gap-2 border-l-[3px] px-4 py-3"
+        // Room on the right for the Collapse button of the expanded card (VM-929).
+        className="flex flex-col gap-2 border-l-[3px] py-3 pr-12 pl-4 max-md:pr-14"
         style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
       >
         <Pills item={item} project={project} />
