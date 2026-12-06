@@ -20,6 +20,7 @@ import { mcpCommands } from './mcp.js';
 import { deviceCommands, nodeCommands } from './nodes.js';
 import { provisionCommands } from './provisions.js';
 import { opsCommands } from './ops.js';
+import { waitCommands } from './waits.js';
 import { packageCommands } from './packages.js';
 import { runCommands } from './runs.js';
 import { taskCommands } from './tasks.js';
@@ -68,6 +69,7 @@ export const COMMANDS: readonly Command[] = [
   ...terminalCommands,
   ...usageCommands,
   ...doctorCommands,
+  ...waitCommands,
   ...accountCommands,
   ...selfUpdateCommands,
 ];

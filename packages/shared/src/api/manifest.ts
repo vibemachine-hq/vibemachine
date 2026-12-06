@@ -270,6 +270,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getDangerSwitches: { operationId: 'getDangerSwitches', method: 'GET', path: '/config/danger', body: false },
   setDangerSwitch: { operationId: 'setDangerSwitch', method: 'POST', path: '/config/danger', body: true },
   listJobs: { operationId: 'listJobs', method: 'GET', path: '/jobs', body: false },
+  waitFor: { operationId: 'waitFor', method: 'POST', path: '/wait', body: true },
   getJob: { operationId: 'getJob', method: 'GET', path: '/jobs/:id', body: false },
   listJobLogs: { operationId: 'listJobLogs', method: 'GET', path: '/jobs/:id/logs', body: false },
   cancelJob: { operationId: 'cancelJob', method: 'POST', path: '/jobs/:id/cancel', body: false },

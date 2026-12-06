@@ -21,9 +21,10 @@ import { HttpError } from '../errors.js';
 
 export const VIBEM_MCP_PATH = '/vibem-mcp';
 
+/** Headers an in-process call carries over: the caller's credentials, origin and address. */
 const FORWARD = ['authorization', 'cookie', 'origin', 'host', 'x-forwarded-for', 'x-forwarded-proto'] as const;
 
-function clientFor(api: FastifyInstance, request: FastifyRequest) {
+export function clientFor(api: FastifyInstance, request: FastifyRequest) {
   const headers: Record<string, string> = { 'user-agent': 'vibem-mcp-http' };
   for (const h of FORWARD) {
     const v = request.headers[h];
