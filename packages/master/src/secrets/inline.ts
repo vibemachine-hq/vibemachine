@@ -275,6 +275,8 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   '/api/v1/integrations': ['auth.secret', 'auth.extra.*'],
   '/api/v1/integrations/:ref': ['auth.secret', 'auth.extra.*'],
   '/api/v1/integrations/test': ['auth.secret', 'auth.extra.*'],
+  // The secret widget (VM-995): a value the owner pastes into a chat's secret window.
+  '/api/v1/chat-requests/:id/answer': ['answer.secret'],
 };
 
 const isValueInput = (v: unknown): v is { value: unknown } =>

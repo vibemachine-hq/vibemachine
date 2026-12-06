@@ -16,6 +16,8 @@ import {
   chatRequestMessage,
   type ChatRequest,
   type ChatRequestCreate,
+  type ChatRequestSecretInput,
+  type ChatRequestSecretSpec,
   type ChatRequestState,
   type JsonObject,
   type Project,
@@ -26,6 +28,7 @@ import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ChatSecrets } from './chat-secrets.js';
 
 export interface ChatRequestDeps {
   repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'>;
@@ -35,6 +38,8 @@ export interface ChatRequestDeps {
    */
   deliver: (run: Run, project: Project, text: string, actor: string) => Promise<Run>;
   events?: Pick<EventBus, 'publish'>;
+  /** The secret widget (VM-995); without it `secret` requests are refused. */
+  secrets?: Pick<ChatSecrets, 'checkSpec' | 'prepare'>;
   now?: () => number;
 }
 
@@ -64,12 +69,14 @@ export class ChatRequests {
     if (!spec.success) {
       throw HttpError.badRequest(`invalid ${body.kind} request: ${issues(spec.error)}`, { reason: 'invalid_spec' });
     }
+    let specData = spec.data as Record<string, unknown>;
+    if (body.kind === 'secret') specData = this.secrets().checkSpec(specData as ChatRequestSecretSpec, run);
     const expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     const req = this.deps.repos.chatRequests.create({
       project_id: run.project_id,
       run_id: run.id,
       kind: body.kind,
-      spec: spec.data as Record<string, unknown>,
+      spec: specData,
       created_by: actor,
       created_at: new Date(this.now()).toISOString(),
       expires_at: new Date(this.now() + expiresIn * 1000).toISOString(),
@@ -98,13 +105,27 @@ export class ChatRequests {
     const { req: stored, run } = this.load(id, { kind: 'owner' });
     const req = this.pending(this.settle(stored, run));
     const rules = CHAT_REQUEST_KIND_RULES[req.kind];
-    const parsed = rules.answer.safeParse(answer);
+    const parsed = (rules.input ?? rules.answer).safeParse(answer);
     if (!parsed.success) {
+      // Issues name paths and messages only, never the submitted values (a secret's value must not echo back).
       throw HttpError.badRequest(`invalid answer: ${issues(parsed.error)}`, { reason: 'invalid_answer' });
     }
-    const value = parsed.data as Record<string, unknown>;
+    let value = parsed.data as Record<string, unknown>;
+    let store: (() => void) | undefined;
+    if (req.kind === 'secret') {
+      // The owner's value stays here: the session, the stored request and the events get only the name (VM-995).
+      const prepared = this.secrets().prepare(
+        req.spec as ChatRequestSecretSpec,
+        value as ChatRequestSecretInput,
+        run,
+        actor,
+      );
+      value = prepared.answer as Record<string, unknown>;
+      store = prepared.store;
+    }
     // Delivered first: an answer the session never got must stay answerable.
     const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor);
+    store?.();
     const done = this.deps.repos.chatRequests.resolve(req.id, {
       state: 'answered',
       answer: value,
@@ -169,6 +190,13 @@ export class ChatRequests {
     if (!done) return this.deps.repos.chatRequests.get(req.id) ?? req;
     this.publish(done, run, 'system', summary);
     return done;
+  }
+
+  private secrets(): NonNullable<ChatRequestDeps['secrets']> {
+    if (!this.deps.secrets) {
+      throw HttpError.conflict('this master has no secrets vault', { reason: 'not_supported' });
+    }
+    return this.deps.secrets;
   }
 
   private pending(req: ChatRequest): ChatRequest {

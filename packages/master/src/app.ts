@@ -173,6 +173,7 @@ import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatRequestRoutes } from './api/chat-requests.js';
 import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
+import { ChatSecrets } from './runs/chat-secrets.js';
 import { InboxService } from './inbox/index.js';
 import { MemoryService } from './memory/index.js';
 import { PromptService } from './prompts/index.js';
@@ -4412,6 +4413,15 @@ export async function buildApp({
           new ChatRequests({
             repos: db.repos,
             ...(bus ? { events: bus } : {}),
+            ...(secretVault
+              ? {
+                  secrets: new ChatSecrets({
+                    vault: secretVault,
+                    repos: db.repos,
+                    ...(bus ? { events: bus } : {}),
+                  }),
+                }
+              : {}),
             deliver: async (run, project, text, actor) => {
               if (sessionOpen(run)) return runs.controllerInput(run, text, actor);
               if (run.mode === 'controller') {
