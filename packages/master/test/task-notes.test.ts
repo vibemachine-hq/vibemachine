@@ -1,7 +1,7 @@
 // Task notes (task VM-879, SPEC §4.3 "Task notes"): append-only, signed notes on any task of the project for every
 // run type, controllers and the owner; other projects 403; redacted like other text; shown by `tasks/next`; audited as
 // `task.note` and filterable by actor; `permissions.<role>.tasks.note` deny closes it.
-import type { Project, Task, TaskNote, TaskNext } from '@vibem/shared';
+import { allMcpTools, mcpCallerAllowed, type Project, type Task, type TaskNote, type TaskNext } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -168,6 +168,18 @@ describe('task notes (VM-879)', () => {
       task_id: t.id,
       data: { task: { id: t.id, key: t.key }, note: { text: 'found the cause in scheduler.ts:42', run_id: run.id } },
     });
+  });
+
+  it('MCP: add_task_note and get_task_notes are tools every session may call', () => {
+    const tools = new Map(allMcpTools().map((t) => [t.name, t]));
+    for (const name of ['add_task_note', 'get_task_notes']) {
+      const tool = tools.get(name);
+      expect(tool, name).toBeDefined();
+      for (const caller of ['run', 'controller', 'global_controller', 'owner'] as const) {
+        expect(mcpCallerAllowed(caller, tool!.scopes), `${name} / ${caller}`).toBe(true);
+      }
+    }
+    expect(tools.get('add_task_note')!.operationId).toBe('addTaskNote');
   });
 
   it('permissions.<role>.tasks.note: deny closes it for that role only', async () => {
