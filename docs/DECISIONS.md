@@ -3173,3 +3173,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the owner can override a wrong or missing one. The strategy uses the plan only to fill in a missing capacity
   (measured capacity per plan unit of the other accounts, else a nominal base) — measured capacity always wins,
   because nominal ratios are the providers' marketing figures and the real weekly limits differ.
+
+- **2026-12-06 — A sleeping session that cannot wake where it slept restarts from its summary (task VM-959, part of
+  VM-950).** Moving the kept session dir to another node was considered and not done: the dir lives on the node that
+  is unavailable, so there is nothing to copy from, and the provider's conversation is tied to that node's CLI state
+  too. A fresh session from the controller's refresh summary (the path a lost provider conversation already takes,
+  VM-252) works for every cause — node gone, account limited, login refused. The fresh start is checked before the
+  old session ends, so a message that nothing can take leaves the session asleep instead of losing it. Sleeping
+  sessions expire after 14 days because the node drops kept dirs after that long anyway.

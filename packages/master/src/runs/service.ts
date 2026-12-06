@@ -258,6 +258,11 @@ interface HeldInput {
 const INPUT_HISTORY = 50;
 /** Runs whose message history is kept (VM-688): the most recently messaged ones, not every run since the start. */
 export const INPUT_HISTORY_RUNS = 200;
+/**
+ * Sleeping (idle) controller and chat sessions end after this long asleep (VM-959): the node keeps an idle session's
+ * dir that long across restarts (`keptSessionTtlMs`, VM-288), so a later resume would find nothing anyway.
+ */
+export const SLEEP_EXPIRY_MS = 14 * 24 * 3600_000;
 /** Run events that show a turn is running (task VM-172); `result` ends it. */
 const TURN_EVENTS = new Set(['text', 'tool', 'compacting']);
 
@@ -1042,6 +1047,11 @@ export class RunService {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
       });
+    }
+    // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead.
+    if (run.status === 'idle' && run.session_ref) {
+      const blocker = this.wakeBlocker(run);
+      if (blocker) return this.wakeElsewhere(run, blocker, { text, actor, attachments: stored ? [] : attachments });
     }
     // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
     // already has the note about them).
@@ -2056,12 +2066,115 @@ export class RunService {
    * fresh session starts with the same message and attachments. Once: the fresh session starts without a resume, and a
    * failed start is reported (event `run.resume_lost`, run log), never retried. Taken-over work runs only fail.
    */
+  /**
+   * Why a sleeping session cannot wake where it slept (VM-959), or null: its node was removed, is unreachable,
+   * draining or not connected; its account was removed, switched off, is at its limit or its login on that node was
+   * refused. A cordoned node still resumes its own sessions (no new work, existing work continues).
+   */
+  wakeBlocker(run: Run): string | null {
+    const { repos } = this.opts;
+    if (run.node_id) {
+      const node = repos.nodes.get(run.node_id);
+      if (!node) return 'its node was removed';
+      if (node.status === 'unreachable' || node.status === 'draining') return `its node ${node.name} is ${node.status}`;
+      const connected = this.opts.connectedNodes?.();
+      if (connected && !connected.some((n) => n.id === node.id)) return `its node ${node.name} is not connected`;
+    }
+    if (run.account_id && repos.accounts) {
+      const account = repos.accounts.get(run.account_id);
+      if (!account) return 'its account was removed';
+      if (account.enabled === false) return `its account ${account.name} is switched off`;
+      const limit = accountLimit(account, this.now());
+      if (limit) return `${limit.reason}${limit.until ? ` until ${limit.until}` : ''}`;
+      if (run.node_id && account.node_states[run.node_id]?.state === 'invalid') {
+        return `the login of account ${account.name} on its node was refused`;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Wakes a sleeping session that cannot resume where it slept (VM-959): when a fresh session can start (another
+   * node or account; checked first, so a session nothing can take stays asleep with a 409 `resume_blocked`), the old one
+   * ends — a controller with its refresh summary, which the fresh controller session starts from — and the message goes
+   * to the fresh one, published as `run.resume_lost` like a conversation the provider lost (VM-252).
+   */
+  private async wakeElsewhere(
+    run: Run,
+    blocker: string,
+    pending: { text: string; actor: string; attachments: MessageAttachment[] },
+  ): Promise<Run> {
+    const project = this.projectOf(run);
+    const interactive =
+      run.mode === 'controller'
+        ? { mode: 'controller' as const, message: pending.text }
+        : {
+            mode: 'chat' as const,
+            message: pending.text,
+            profile: { provider: run.provider, model: run.model, effort: run.effort as Effort },
+          };
+    try {
+      await this.start(project, {}, pending.actor, { interactive, dryRun: true });
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      throw HttpError.conflict(
+        `the session can't wake: ${blocker}, and a new session can't start (${why}); it stays asleep`,
+        { reason: 'resume_blocked', blocker },
+      );
+    }
+    return this.continueLost(run, pending, pending.actor, {
+      why: `it slept and could not wake on its node: ${blocker}`,
+      chat: `it slept and ${blocker}`,
+    });
+  }
+
+  /**
+   * Ends sleeping controller and chat sessions asleep longer than {@link SLEEP_EXPIRY_MS} (VM-959), like the node's
+   * kept sessions: a controller writes its refresh summary first (the next controller session starts from it), a chat
+   * merges what it pushed. Returns the ended runs.
+   */
+  async expireSleeping(): Promise<Run[]> {
+    const { repos } = this.opts;
+    const now = this.now();
+    const out: Run[] = [];
+    for (const run of repos.runs.list({ status: 'idle' }) as Run[]) {
+      if (run.mode !== 'controller' && run.mode !== 'chat') continue;
+      const idled = repos.events?.list({ run_id: run.id, types: ['run.idle'], limit: 1 })[0]?.ts;
+      const since = idled ?? run.started_at ?? run.created_at;
+      if (now - Date.parse(since) < SLEEP_EXPIRY_MS) continue;
+      const why = `expired (asleep since ${since}; sleeping sessions end after ${SLEEP_EXPIRY_MS / 86_400_000} days)`;
+      if (run.mode === 'controller') {
+        try {
+          this.opts.controllerRefreshSummary?.(run, why);
+        } catch (err) {
+          this.opts.log?.('controller refresh summary failed', {
+            run_id: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      try {
+        out.push(await this.stop(run, 'system', why));
+      } catch (err) {
+        this.opts.log?.('ending an expired sleeping session failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
+  }
+
   private continueLost(
     run: Run,
     pending: { text: string; actor: string; attachments: MessageAttachment[] },
     actor: string,
+    cause: { why: string; chat: string } = {
+      why: 'the provider lost the session',
+      chat: 'the provider lost its conversation',
+    },
   ): Run {
-    const why = 'the provider lost the session';
+    const why = cause.why;
     if (run.mode === 'controller') {
       try {
         this.opts.controllerRefreshSummary?.(run, why);
@@ -2073,12 +2186,17 @@ export class RunService {
       }
     }
     const ended = this.end(run, 'stopped', `refreshed (${why}; the message went to a new session)`, actor);
+    if (run.status === 'idle') {
+      // A sleeping session (VM-959): what it pushed is merged, its node drops the kept worktree (best effort).
+      this.dispatcher?.mergeEnded?.(ended);
+      if (run.node_id) void this.dispatcher?.stop(run, ended.reason ?? why).catch(() => false);
+    }
     const project = this.projectOf(run);
     // A chat has no refresh summary: the fresh chat is told what happened.
     const message =
       run.mode === 'chat'
-        ? `[VibeMachine] The previous chat session (run ${run.id}) could not be resumed: the provider lost its ` +
-          `conversation. This is a fresh session without its context; ask the owner for anything you need.\n\n${pending.text}`
+        ? `[VibeMachine] The previous chat session (run ${run.id}) could not be resumed: ${cause.chat}. ` +
+          `This is a fresh session without its context; ask the owner for anything you need.\n\n${pending.text}`
         : pending.text;
     const publish = (summary: string, data: Record<string, unknown>) =>
       this.opts.events?.publish({
@@ -2105,8 +2223,9 @@ export class RunService {
           });
     void start.then(
       (fresh) =>
-        publish(`${runLabel(run)}: the provider lost the session; the message went to a new session ${fresh.id}`, {
+        publish(`${runLabel(run)}: ${why}; the message went to a new session ${fresh.id}`, {
           continued_in: fresh.id,
+          reason: why,
         }),
       (err: unknown) => {
         const error = err instanceof Error ? err.message : String(err);
@@ -2115,8 +2234,9 @@ export class RunService {
           state: 'failed',
           detail: `continuing in a new session failed: ${error}`,
         });
-        publish(`${runLabel(run)}: the provider lost the session and a new session could not start: ${error}`, {
+        publish(`${runLabel(run)}: ${why} and a new session could not start: ${error}`, {
           error,
+          reason: why,
         });
       },
     );

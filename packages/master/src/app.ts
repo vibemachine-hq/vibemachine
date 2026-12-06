@@ -2587,10 +2587,13 @@ export async function buildApp({
     const wakeups = sessionWakeups;
     let wakeTimer: NodeJS.Timeout | undefined;
     app.addHook('onReady', async () => {
-      wakeTimer = setInterval(
-        () => void wakeups.tick().catch((err: unknown) => app.log.warn({ err }, 'session wake-ups failed')),
-        WAKEUP_TICK_MS,
-      );
+      wakeTimer = setInterval(() => {
+        void wakeups.tick().catch((err: unknown) => app.log.warn({ err }, 'session wake-ups failed'));
+        // Sessions asleep for longer than kept sessions live end with a summary (VM-959).
+        void runService
+          ?.expireSleeping()
+          .catch((err: unknown) => app.log.warn({ err }, 'expiring sleeping sessions failed'));
+      }, WAKEUP_TICK_MS);
       wakeTimer.unref();
     });
     app.addHook('onClose', async () => clearInterval(wakeTimer));
