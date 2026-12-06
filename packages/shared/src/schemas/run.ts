@@ -111,6 +111,11 @@ export const RunStamps = named(
     /** Why the run got its provider/model/effort (model policy, SPEC §17.23, task 175); null on older runs. */
     model_reason: z.string().nullable().optional(),
     /**
+     * Why the run got its account (VM-968): `limits.account_strategy` and each usable candidate's score, e.g.
+     * `claude-b by balanced: claude-b 0.36 (5h 3% +2%, 7d 34%) · claude-a 0.62 (…)`; absent on older runs.
+     */
+    account_reason: z.string().nullable().optional(),
+    /**
      * The vibem CLI the run used (task 302): hash of the node's CLI bundle mounted first on PATH, or null when the run
      * image's own (possibly older) build was used.
      */

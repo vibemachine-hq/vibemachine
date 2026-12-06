@@ -871,3 +871,86 @@ describe('accounts per role (VM-503)', () => {
     });
   });
 });
+
+describe('account strategy (VM-968)', () => {
+  const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1' });
+  const report = (id: string, u5: number, u7: number) =>
+    svc.recordProviderLimits(id, [
+      { name: 'five_hour', utilization: u5, resetsAt: '2026-11-25T14:00:00.000Z' },
+      { name: 'seven_day', utilization: u7, resetsAt: '2026-11-29T09:00:00.000Z' },
+    ]);
+  const ended = (accountId: string, cost: number, mode: Run['mode'] = 'dev') => {
+    const r = mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      account_id: accountId,
+    } as never);
+    mdb.repos.runs.update(r.id, {
+      status: 'succeeded',
+      ended_at: new Date(clock).toISOString(),
+      usage: { ...r.usage, cost_usd: cost },
+    } as never);
+  };
+
+  it('balanced (the default) picks the account with the most headroom and explains it; order keeps the order', () => {
+    const trofa = vaultAccount('claude-trofa');
+    const bio = vaultAccount('claude-bio');
+    mdb.repos.config.put({ limits: { account_order: ['claude-trofa', 'claude-bio'] } });
+    expect(svc.select(q())?.id).toBe(trofa.id); // no reports yet: a tie, the order decides
+    report(trofa.id, 0.6, 0.06);
+    report(bio.id, 0.03, 0.34);
+    const chosen = svc.choose(q());
+    expect(chosen?.account.id).toBe(bio.id);
+    expect(chosen?.strategy).toBe('balanced');
+    expect(chosen?.reason).toBe(
+      'claude-bio by balanced: claude-bio 0.34 (5h 3%, 7d 34%) · claude-trofa 0.60 (5h 60%, 7d 6%)',
+    );
+    mdb.repos.config.put({ limits: { account_order: ['claude-trofa', 'claude-bio'], account_strategy: 'order' } });
+    expect(svc.choose(q())).toMatchObject({
+      account: { id: trofa.id },
+      reason: 'claude-trofa: order: first usable account in the account order',
+    });
+    // A project layer may choose its own strategy.
+    mdb.repos.projects.update(project.id, { config_overrides: { limits: { account_strategy: 'pace' } } });
+    expect(svc.choose(q())?.strategy).toBe('pace');
+  });
+
+  it('mode lists and reserved accounts still narrow the pool; a design variant pins its order', () => {
+    const a = vaultAccount('claude-a');
+    const b = vaultAccount('claude-b');
+    const c = vaultAccount('claude-c');
+    report(a.id, 0.9, 0.9);
+    report(b.id, 0.5, 0.5);
+    report(c.id, 0.1, 0.1);
+    mdb.repos.config.put({
+      limits: { account_order: [], accounts: { design: ['claude-a', 'claude-b'] }, reserved_accounts: ['claude-c'] },
+    });
+    // Design: only a and b, balanced between them → b. Dev: c is reserved → b (a is fuller).
+    expect(svc.select({ ...q(), mode: 'design' })?.id).toBe(b.id);
+    expect(svc.select({ ...q(), mode: 'dev' })?.id).toBe(b.id);
+    expect(svc.choose({ ...q(), mode: 'dev' })?.reason).not.toContain('claude-c');
+    // A design variant naming a: pinned, whatever its use.
+    expect(svc.choose({ ...q(), mode: 'design', names: ['claude-a'] })).toMatchObject({
+      account: { id: a.id },
+      reason: 'claude-a: pinned by the design variant',
+      strategy: 'order',
+    });
+    // Only one usable account: no scores needed.
+    mdb.repos.accounts.update(b.id, { enabled: false });
+    expect(svc.choose({ ...q(), mode: 'dev' })?.reason).toBe('claude-a: the only usable account');
+  });
+
+  it('expected run cost: median of the last ended runs of the project and mode, else of the mode anywhere', () => {
+    const a = vaultAccount('claude-a');
+    expect(svc.expectedRunCost(project.id, 'dev')).toBeNull();
+    for (const cost of [1, 3, 2, 0]) ended(a.id, cost);
+    ended(a.id, 50, 'merge');
+    expect(svc.expectedRunCost(project.id, 'dev')).toBe(2);
+    expect(svc.expectedRunCost(project.id, 'merge')).toBe(50);
+    expect(svc.expectedRunCost(other.id, 'dev')).toBe(2);
+    expect(svc.expectedRunCost(project.id, 'test')).toBeNull();
+  });
+});

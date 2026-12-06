@@ -1267,6 +1267,7 @@ limits:
   fallback: { dev: codex, test: none, merge: none }
   wait: { max_hours: 6, then: ask }
   account_order: []                  # existing account names only; the first account added goes here (VM-120)
+  account_strategy: balanced         # order | balanced | pace: how a run picks among its usable accounts (VM-968)
   accounts: { dev: [], test: [], merge: [], controller: [], chat: [], research: [], design: [], global_controller: [] }
                                      # accounts per role (VM-503): names in order; [] = the common order
   reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
@@ -1713,7 +1714,22 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   away, `wait.then` applies (`fallback`: runs may use `limits.fallback.<mode>`; `ask`: as below). `ask` = one open
   `limit` inbox item per project and provider (options `wait`, default, and `fallback` when a fallback provider is
   configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
-  `limits.account_order` (names), then priority, then name. The order names **existing accounts only** (task VM-120):
+  `limits.account_order` (names), then priority, then name. **Account strategy (VM-968, VM-946):** among the
+  usable accounts of that pool, `limits.account_strategy` picks: `order` = the first one (spend one account before the
+  next); `balanced` (default) = the lowest expected utilization after the run, `max(u5h + share5h, u7d + share7d)` from
+  the provider-reported 5 h / weekly windows (Codex `primary`/`secondary`; a window whose reset has passed counts 0,
+  an account without reports 0); `share` = the run's expected cost (median of the last 20 ended runs of the project and
+  mode that cost anything, else of the mode in any project) / the window's estimated capacity (our `usage_windows` cost
+  / the provider's utilization, only from 10 % utilization and when our window lies in the provider's; an account
+  without an estimate takes the median of the others), so one run is a bigger step on a smaller plan and balancing
+  the percentages gives a bigger plan proportionally more work; `pace` = the lowest `u7d + share7d − elapsed share of
+  the weekly window` (furthest below its weekly pace), accounts at ≥ 80 % of their 5 h window after the others while
+  one has room. Scores within 0.01 tie and keep the order; API-key accounts (no windows) are not scored and follow the
+  subscriptions; a design variant's accounts are a pin (their order). A mode's list and reserved accounts narrow the
+  pool first; a session keeps the account of its run. The choice is stamped on the run (`stamps.account_reason`:
+  `claude-b by balanced: claude-b 0.34 (5h 3%, 7d 34%) · claude-a 0.60 (5h 60%, 7d 6%); run ≈ $1.20`), shown as
+  "Account choice" in the run page's Setup card and, when several accounts were compared, as a `placement` log line.
+  The order names **existing accounts only** (task VM-120):
   default `[]`; the first account added to an empty pool goes into the global order (later ones are not added);
   deleting an account removes its name from the global and every project order — an order it empties stays empty and
   a low-urgency `health` item (`account-order-empty:<layer>`) says so, resolved when an account enters the order

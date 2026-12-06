@@ -281,7 +281,7 @@ describe('waiting state and background tasks (task VM-241)', () => {
       branches: {},
       commits: [],
       usage: { input: 0, output: 0, cache_read: 0 },
-      stamps: { mcp: [] },
+      stamps: { mcp: [], account_reason: 'claude-b by balanced: claude-b 0.34 · claude-a 0.60' },
       control: null,
       session_ref: null,
       as_root: false,
@@ -315,6 +315,8 @@ describe('waiting state and background tasks (task VM-241)', () => {
       /waiting: waiting · background: Run the full quality gate · wakes at \d\d:\d\d \(in 17 min\) — gate/,
     );
     expect(show.out).toContain('[failed, exit 2, 1m05s] pnpm build');
+    // Why the account (VM-968).
+    expect(show.out).toMatch(/account choice:\s+claude-b by balanced: claude-b 0\.34 · claude-a 0\.60/);
     const ls = await vibem('run', 'ls');
     expect(ls.code).toBe(0);
     expect(ls.out).toMatch(/running \w+, waiting · background: Run the full quality gate · wakes at \d\d:\d\d/);

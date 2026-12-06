@@ -12,7 +12,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import type { Account, AccountRefreshResult, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
 import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
@@ -42,6 +42,8 @@ type LimitsConfig = {
   fallback?: Record<string, string>;
   wait?: { max_hours?: number; then?: string };
   account_order?: string[];
+  /** How a run picks among its usable accounts (VM-968); the order breaks ties. */
+  account_strategy?: 'order' | 'balanced' | 'pace';
   /** Accounts per role (VM-503): names per mode; reserved accounts serve only the modes that list them. */
   accounts?: Record<string, string[]>;
   reserved_accounts?: string[];
@@ -204,6 +206,12 @@ function useGlobalConfig() {
   });
 }
 
+/** The pool card's note on how runs pick an account (VM-968): the order alone, or a strategy with the order for ties. */
+export function strategyLabel(strategy: LimitsConfig['account_strategy']): string {
+  if (strategy === 'order') return 'in selection order';
+  return `${strategy === 'pace' ? 'by weekly pace' : 'balanced by headroom'} · order breaks ties`;
+}
+
 function limitsOf(doc: ConfigDocument | undefined): LimitsConfig {
   return ((doc?.effective as { limits?: LimitsConfig } | undefined)?.limits ?? {}) as LimitsConfig;
 }
@@ -330,7 +338,18 @@ export function AccountsPage() {
     return (
       <>
         <Card>
-          <CardHeader title="Account pool" right={<span>in selection order</span>} />
+          <CardHeader
+            title="Account pool"
+            right={
+              <Link
+                className="text-[12px] text-blue hover:underline"
+                to="/settings?setting=limits.account_strategy"
+                title="How a run picks among its usable accounts (Settings › Limits)"
+              >
+                {strategyLabel(limits.account_strategy)}
+              </Link>
+            }
+          />
           {patch.error ? <Note tone="red">{patchError(patch.error)}</Note> : null}
           <div className="max-md:hidden">
             <table className="w-full table-fixed text-left text-[13px]">

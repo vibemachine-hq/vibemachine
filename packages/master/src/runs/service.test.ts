@@ -8,6 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SecretVault } from '../secrets/vault.js';
 import { HttpError } from '../errors.js';
+import { RunLogService } from './run-log.js';
 import { automaticStart, RunService, type RunDispatcher } from './service.js';
 
 let mdb: MasterDatabase;
@@ -101,6 +102,36 @@ describe('RunService.start', () => {
     const review = mdb.repos.tasks.create({ project_id: project.id, title: 'R', status: 'review' } as never);
     expect((await auto.start(project, { task: review.key }, 'owner')).mode).toBe('test');
     expect(auto.nextMode(project)).toEqual({ mode: null, reason: 'no work in any mode' });
+  });
+
+  it('stamps why the account was chosen and logs it (VM-968)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const runLog = new RunLogService({ repos: mdb.repos });
+    svc = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      runLog,
+      connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+    });
+    const full = accounts.create(
+      { provider: 'claude', name: 'claude-full', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const free = accounts.create(
+      { provider: 'claude', name: 'claude-free', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    accounts.recordProviderLimits(full.id, [{ name: 'five_hour', utilization: 0.7, resetsAt }]);
+    accounts.recordProviderLimits(free.id, [{ name: 'five_hour', utilization: 0.2, resetsAt }]);
+    const run = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(run.account_id).toBe(free.id);
+    const why = 'claude-free by balanced: claude-free 0.20 (5h 20%, 7d ?) · claude-full 0.70 (5h 70%, 7d ?)';
+    expect(run.stamps.account_reason).toBe(why);
+    expect(mdb.repos.runLog.list(run.id).map((e) => e.detail)).toContain(`account choice: ${why}`);
   });
 
   it('preview (task VM-499): mode and why, profile, node and lane of the start; nothing created; same refusals', async () => {

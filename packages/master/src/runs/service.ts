@@ -145,7 +145,7 @@ export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
     Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending'>>;
-  accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain'>>;
+  accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
@@ -628,7 +628,7 @@ export class RunService {
           }
         },
       });
-    const { node, account, explain, resources, overcommit } = this.place(
+    const { node, account, explain, resources, overcommit, accountReason } = this.place(
       project,
       profile.provider,
       body.node,
@@ -700,6 +700,7 @@ export class RunService {
           ...(this.opts.buildStamps?.(node) ?? { vibem_version: VERSION, node_version: node.vibem_version || null }),
           config_hash: stampHash(config),
           model_reason: profile.reason,
+          ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
           ...(overcommit ? { overcommit } : {}),
@@ -737,6 +738,14 @@ export class RunService {
         `node ${node.name}; ${profile.provider} ${profile.model} (${profile.effort})` +
         `${account ? `; account ${account.name}` : ''}${asRoot ? '; as root' : ''}${profile.reason ? ` — ${profile.reason}` : ''}`,
     });
+    // Only a choice among several candidates is worth a log line (one usable account or a pin is in the stamp).
+    if (accountReason?.compared) {
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'info',
+        detail: `account choice: ${accountReason.reason}`,
+      });
+    }
     if (overcommit) {
       this.opts.runLog?.record(run.id, {
         step: 'placement',
@@ -2267,6 +2276,8 @@ export class RunService {
     explain: string[];
     resources: RunResources;
     overcommit: string | null;
+    /** Why the account (VM-968): the strategy and the candidates' scores; null without accounts. */
+    accountReason: { reason: string; compared: boolean } | null;
   } {
     const { repos } = this.opts;
     const connected = new Set(
@@ -2300,6 +2311,8 @@ export class RunService {
         .filter((id): id is string => !!id),
     );
     const accounts = this.opts.accounts;
+    // The account strategy's reason per node (VM-968), for the chosen node's run details.
+    const accountReasons = new Map<string, { reason: string; compared: boolean }>();
     // Accounts per role (VM-503): the global controller's sessions have a list of their own.
     const accountMode: AccountMode | undefined = runMode
       ? project.internal && runMode === 'controller'
@@ -2343,7 +2356,12 @@ export class RunService {
         ...(gpu ? {} : { spareGpus: (node: Node) => spareGpus(repos.devices?.list(node.id) ?? []) }),
         ...(accounts
           ? {
-              account: (node: Node) => accounts.select(accountQuery(node)) ?? null,
+              account: (node: Node) => {
+                if (!accounts.choose) return accounts.select(accountQuery(node)) ?? null;
+                const chosen = accounts.choose(accountQuery(node));
+                if (chosen) accountReasons.set(node.id, { reason: chosen.reason, compared: chosen.compared });
+                return chosen?.account ?? null;
+              },
               ...(accounts.explain ? { accountWhy: (node: Node) => accounts.explain!(accountQuery(node)) } : {}),
             }
           : {}),
@@ -2367,7 +2385,14 @@ export class RunService {
       const { node } = result.chosen;
       const resources = resolveRunResources(node, wanted);
       const overcommit = force ? resourceShortfall(node, resources, active(node.id)) : null;
-      return { node, account: result.chosen.account, explain, resources, overcommit };
+      return {
+        node,
+        account: result.chosen.account,
+        explain,
+        resources,
+        overcommit,
+        accountReason: result.chosen.account ? (accountReasons.get(node.id) ?? null) : null,
+      };
     }
     // Only the requests sum refused (task VM-177): the owner may start it anyway; the answer says so and what is short.
     const forced = force ? null : attempt(true).chosen;

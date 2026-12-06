@@ -783,11 +783,16 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
       </Card>
       {s?.permissions ? <RunPermissions run={run} /> : null}
       {/* What the run was given rather than which versions it ran (VM-623): model choice, GPUs, a raised limit. */}
-      {runGpusText(run) || s?.model_reason || s?.guard_raise ? (
+      {runGpusText(run) || s?.model_reason || s?.account_reason || s?.guard_raise ? (
         <Card>
           <CardHeader title="Setup" />
           <dl className="py-2">
             {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
+            {s?.account_reason ? (
+              <Row label="Account choice">
+                <span className="break-words">{s.account_reason}</span>
+              </Row>
+            ) : null}
             {runGpusText(run) ? (
               <Row label="GPUs">
                 <span className={mono}>{runGpusText(run)}</span>

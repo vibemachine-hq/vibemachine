@@ -3123,3 +3123,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   bar, where it clipped the session state; phones rely on auto-sleep and the CLI. Wake-ups and background jobs of a
   sleeping session (VM-958) and waking when the node or account is gone (VM-959) are separate tasks.
 
+- **2026-12-06 — Accounts are balanced by provider-reported headroom by default (owner request, task VM-968, part of
+  VM-946).** Replaces "first usable account in `limits.account_order`" as the default; `limits.account_strategy:
+  order` keeps it. The score uses the provider's 5 h and weekly utilization because they already include use outside
+  VibeMachine and are relative to each account's own plan; adding the run's expected cost divided by the window's
+  estimated capacity makes a run a bigger step on a small plan, so equal percentages put proportionally more work on a
+  bigger plan (owner: a Max account must carry more than a Pro one). Capacity is estimated from our own count only
+  from 10 % utilization (smaller samples are noise) and only when our window lies inside the provider's; aligning our
+  windows to the provider's resets (VM-969) and the plan's nominal ratio as a fallback (VM-970) come next. Scores
+  within 0.01 tie and keep the order, so two idle accounts do not alternate on rounding noise and an account without
+  reports keeps its place. API-key accounts are not scored and come after subscriptions: they have no windows and
+  cost money per token, so "0 % used" must not make them first. A design variant's accounts stay a pin. A mode's own
+  account list is balanced inside, not taken in order: the owner described eligibility per mode, and order is still
+  available as a strategy (global or per project).

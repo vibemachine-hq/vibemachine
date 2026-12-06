@@ -19,6 +19,7 @@ import { HttpError } from '../errors.js';
 import { dropUnknown, removeFromLayers, type ConfigRef } from '../config/refs.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
+import { explainChoice, rankAccounts, type AccountStrategy } from './strategy.js';
 import type { SecretVault } from '../secrets/vault.js';
 
 /** How long an account stays `limited` when the provider did not say when the window resets. */
@@ -736,13 +737,61 @@ export class AccountService {
   }
 
   /**
-   * The first usable account in pool order, or undefined (SPEC §9): accounts named in config `limits.account_order`
-   * first, in that order (task 50), then priority, then name.
+   * The account for a run of `q`, or undefined (SPEC §9): among the usable accounts of its pool (accounts named in
+   * config `limits.account_order` first, in that order (task 50), then priority, then name; a mode's list, reserved
+   * accounts and a design variant narrow it), the one `limits.account_strategy` ranks first (VM-968).
    */
   select(q: AccountQuery): Account | undefined {
+    return this.choose(q)?.account;
+  }
+
+  /**
+   * {@link select} with the reason for run details (VM-968): the strategy and every usable candidate's score. A design
+   * variant's accounts are a pin: they keep their order.
+   */
+  choose(
+    q: AccountQuery,
+  ): { account: Account; reason: string; strategy: AccountStrategy; compared: boolean } | undefined {
     const limits = this.limitsFor(q.projectId);
     const pool = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode).accounts;
-    return narrowed(pool, q.names).find((a) => this.usable(a, q));
+    const variant = narrowed(pool, q.names);
+    const usable = variant.filter((a) => this.usable(a, q));
+    if (!usable.length) return undefined;
+    const strategy: AccountStrategy = variant !== pool ? 'order' : limits.account_strategy;
+    if (usable.length === 1 || strategy === 'order') {
+      const why =
+        variant !== pool
+          ? 'pinned by the design variant'
+          : usable.length === 1
+            ? 'the only usable account'
+            : explainChoice('order', [], null);
+      return { account: usable[0]!, reason: `${usable[0]!.name}: ${why}`, strategy, compared: usable.length > 1 };
+    }
+    const cost = this.expectedRunCost(q.projectId, q.mode);
+    const ranked = rankAccounts(usable, strategy, this.now(), cost);
+    const account = ranked.ordered[0]!;
+    const reason = `${account.name} by ${explainChoice(strategy, ranked.scores, cost)}`;
+    return { account, reason, strategy, compared: true };
+  }
+
+  /**
+   * A run's expected cost (VM-968): the median cost of the last ended runs of the project and mode that cost anything
+   * (the mode's runs of every project when the project has none yet); null without history.
+   */
+  expectedRunCost(projectId: string, mode?: AccountMode): number | null {
+    const runMode = mode === 'global_controller' ? 'controller' : mode;
+    const costs = (filter: { project_id?: string }) =>
+      this.opts.repos.runs
+        .list({ ...filter, ...(runMode ? { mode: runMode } : {}), limit: 60 })
+        .filter((r) => r.ended_at && r.usage.cost_usd > 0)
+        .slice(0, 20)
+        .map((r) => r.usage.cost_usd)
+        .sort((a, b) => a - b);
+    let list = costs({ project_id: projectId });
+    if (!list.length) list = costs({});
+    if (!list.length) return null;
+    const mid = Math.floor(list.length / 2);
+    return list.length % 2 ? list[mid]! : (list[mid - 1]! + list[mid]!) / 2;
   }
 
   /** The accounts `mode` may use in the project, in selection order (VM-503; the Accounts page roles, explain). */

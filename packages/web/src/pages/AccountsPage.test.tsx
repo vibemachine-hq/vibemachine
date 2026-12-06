@@ -16,6 +16,7 @@ import {
   moveName,
   poolOrder,
   refreshOutcome,
+  strategyLabel,
   windowUsage,
 } from './AccountsPage.js';
 import { NODES_KEYS } from './NodesPage.js';
@@ -90,6 +91,14 @@ describe('accounts helpers', () => {
     expect(poolOrder(accts, ['z', 'b']).map((a) => a.name)).toEqual(['z', 'b', 'c', 'a']);
   });
 
+  it('the pool card says how runs pick an account (VM-968)', () => {
+    expect(strategyLabel('order')).toBe('in selection order');
+    expect(strategyLabel('balanced')).toBe('balanced by headroom · order breaks ties');
+    expect(strategyLabel('pace')).toBe('by weekly pace · order breaks ties');
+    // Before the setting exists in a stored document the default (balanced) applies.
+    expect(strategyLabel(undefined)).toBe('balanced by headroom · order breaks ties');
+  });
+
   it('moving an account up or down', () => {
     expect(moveName(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c']);
     expect(moveName(['a', 'b', 'c'], 'b', 1)).toEqual(['a', 'c', 'b']);
@@ -135,7 +144,8 @@ describe('AccountsPage (task 71)', () => {
         }),
       ]);
     });
-    // codex-main is first (named in account_order) despite its priority.
+    // codex-main is first (named in account_order) despite its priority; the default strategy is named.
+    expect(html).toContain('balanced by headroom · order breaks ties');
     expect(html.indexOf('codex-main')).toBeLessThan(html.indexOf('claude-main'));
     expect(html).toContain('>limited<');
     expect(html).toContain('until ');
