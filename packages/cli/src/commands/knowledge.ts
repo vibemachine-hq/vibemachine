@@ -94,8 +94,19 @@ export const knowledgeCommands: Command[] = [
     list: true,
     options: {
       project: projectOpt,
-      kind: { type: 'string', short: 'k', value: '<kind>', description: 'only this kind' },
-      tag: { type: 'string', value: '<tag>', description: 'only entries with this tag' },
+      kind: {
+        type: 'string',
+        short: 'k',
+        multiple: true,
+        value: '<kind,…>',
+        description: 'only these kinds (repeatable or a,b)',
+      },
+      tag: {
+        type: 'string',
+        multiple: true,
+        value: '<tag,…>',
+        description: 'only entries with one of these tags (a,b)',
+      },
       superseded: { type: 'boolean', description: 'include superseded entries' },
       body: { type: 'boolean', short: 'b', description: 'print the bodies too' },
     },
@@ -104,8 +115,7 @@ export const knowledgeCommands: Command[] = [
       const q = ctx.arg('query');
       const extra = {
         ...(q ? { q } : {}),
-        ...(ctx.str('kind') ? { kind: ctx.str('kind') } : {}),
-        ...(ctx.str('tag') ? { tag: ctx.str('tag') } : {}),
+        ...ctx.anyOf('kind', ['tag', 'tag', 'tags']),
         ...(ctx.flag('superseded') ? { include_superseded: true } : {}),
       };
       const format = ctx.flag('body')

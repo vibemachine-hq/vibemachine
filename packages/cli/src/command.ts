@@ -1,4 +1,6 @@
 import { parseArgs } from 'node:util';
+import { deprecationNotice, type Deprecation } from '@vibem/shared/light';
+import { closest, didYouMean } from './suggest.js';
 import type { CliIO } from './io.js';
 import type { Context } from './context.js';
 
@@ -13,6 +15,8 @@ export interface OptionSpec {
   dashValue?: boolean;
   /** Accepted but not listed in help. */
   hidden?: boolean;
+  /** Deprecated option (task VM-862, docs/COMPATIBILITY.md): a warning on stderr when it is used. */
+  deprecated?: Deprecation;
 }
 
 export interface ArgSpec {
@@ -34,6 +38,8 @@ export interface Command {
   write?: boolean;
   /** More help lines after the options (e.g. the node settings catalog, task VM-134). */
   details?: () => string[];
+  /** Deprecated command (task VM-862, docs/COMPATIBILITY.md): a warning on stderr on every use. */
+  deprecated?: Deprecation;
   run(ctx: Context): Promise<number | void>;
 }
 
@@ -163,14 +169,16 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
       ),
       allowPositionals: true,
       strict: true,
+      tokens: true,
     });
   } catch (err) {
     // `--help` wins over every other mistake on the line (an agent asks for help to learn the options).
     if (wantsHelp(rest)) return { command: cmd, values: { help: true }, args: {} };
-    throw new UsageError((err as Error).message.replace(/\. To specify a positional.*$/s, ''), cmd);
+    throw new UsageError(optionHint((err as Error).message.replace(/\. To specify a positional.*$/s, ''), cmd), cmd);
   }
   // Help needs no arguments: `vibem project new --help` shows the help instead of "missing <name>".
   if (parsed.values.help === true) return { command: cmd, values: parsed.values as Parsed['values'], args: {} };
+  rejectRepeats(cmd, parsed.tokens ?? []);
   const positionals = [...parsed.positionals];
   const args: Record<string, string | string[] | undefined> = {};
   for (const spec of cmd.args ?? []) {
@@ -189,11 +197,59 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
   return { command: cmd, values: parsed.values as Parsed['values'], args };
 }
 
+/** Warnings for a deprecated command and the deprecated options a parsed call uses (task VM-862). */
+export function deprecationWarnings(parsed: Parsed): string[] {
+  const cmd = parsed.command;
+  const out: string[] = [];
+  if (cmd.deprecated) out.push(`warning: ${deprecationNotice(`vibem ${cmd.path.join(' ')}`, cmd.deprecated)}`);
+  for (const [name, spec] of Object.entries(optionsOf(cmd))) {
+    if (spec.deprecated && parsed.values[name] !== undefined) {
+      out.push(`warning: ${deprecationNotice(`--${name}`, spec.deprecated)}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * A single-value option given twice fails loudly (task VM-854): `parseArgs` keeps the last value, so
+ * `task ls --status ready --status backlog` silently listed backlog only. Booleans may repeat (harmless).
+ */
+function rejectRepeats(cmd: Command, tokens: readonly { kind: string; name?: string; value?: string }[]): void {
+  const options = optionsOf(cmd);
+  const seen = new Map<string, string>();
+  for (const t of tokens) {
+    if (t.kind !== 'option' || !t.name) continue;
+    const spec = options[t.name];
+    if (!spec || spec.type !== 'string' || spec.multiple) continue;
+    const prev = seen.get(t.name);
+    if (prev !== undefined && prev !== t.value) {
+      throw new UsageError(
+        `--${t.name} given twice (${prev}, ${t.value ?? ''}): it takes one value; the last one would be used silently`,
+        cmd,
+      );
+    }
+    seen.set(t.name, t.value ?? '');
+  }
+}
+
+/** An unknown option's error names the closest options of the command (task VM-807). */
+function optionHint(message: string, cmd: Command): string {
+  const m = /^Unknown option '--?([^'=]+)'/.exec(message);
+  if (!m) return message;
+  const names = Object.entries(optionsOf(cmd))
+    .filter(([, o]) => !o.hidden)
+    .map(([n]) => n);
+  return `${message}${didYouMean(closest(m[1]!, names).map((n) => `--${n}`))}`;
+}
+
 /** `-h`/`--help` among the options (before a `--` terminator). */
 function wantsHelp(rest: readonly string[]): boolean {
   const end = rest.indexOf('--');
   return (end < 0 ? rest : rest.slice(0, end)).some((a) => a === '--help' || a === '-h');
 }
+
+const deprecatedTag = (d: Deprecation) =>
+  `deprecated: removed in v${d.removal_version}, ${d.removal_date}; use ${d.use}`;
 
 export function usageOf(cmd: Command): string {
   const args = (cmd.args ?? []).map((a) =>
@@ -218,12 +274,12 @@ export function helpOf(cmd: Command): string[] {
     .filter(([, o]) => !o.hidden)
     .map(([name, o]): [string, string] => [
       `${o.short ? `-${o.short}, ` : '    '}--${name}${o.value ? ` ${o.value}` : ''}`,
-      o.description,
+      o.deprecated ? `${o.description} (${deprecatedTag(o.deprecated)})` : o.description,
     ]);
   return [
     `usage: ${usageOf(cmd)}`,
     '',
-    cmd.summary,
+    cmd.deprecated ? `${cmd.summary} (${deprecatedTag(cmd.deprecated)})` : cmd.summary,
     '',
     'options:',
     ...columns(rows, 24, 40),
@@ -238,7 +294,10 @@ export function overview(commands: readonly Command[]): string[] {
   return [
     ...lines,
     ...columns(
-      sorted.map((c): [string, string] => [c.path.join(' '), c.summary]),
+      sorted.map((c): [string, string] => [
+        c.path.join(' '),
+        c.deprecated ? `${c.summary} (${deprecatedTag(c.deprecated)})` : c.summary,
+      ]),
       24,
       32,
     ),

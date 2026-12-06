@@ -1,8 +1,9 @@
 import { ApiError } from '@vibem/shared/light';
-import { findCommand, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
+import { deprecationWarnings, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
 import { COMMANDS } from './commands/index.js';
 import { Context, describeError } from './context.js';
 import type { CliIO } from './io.js';
+import { closest, didYouMean, groupOf, resolveCommand } from './resolve.js';
 import { loadSettings } from './settings.js';
 
 export type { CliIO } from './io.js';
@@ -17,29 +18,38 @@ export async function main(
   io: CliIO,
   commands: readonly Command[] = COMMANDS,
 ): Promise<number> {
-  if (argv.length === 0 || argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') {
-    const target = argv[0] === 'help' ? findCommand(commands, argv.slice(1)) : undefined;
-    for (const l of target ? helpOf(target) : overview(commands)) io.out(l);
+  if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
+    for (const l of overview(commands)) io.out(l);
+    return 0;
+  }
+  if (argv[0] === 'help') {
+    // `vibem help <command>` = its help; `vibem help <group>` = the group's commands (task VM-807).
+    const rest = argv.slice(1);
+    const target = rest.length > 0 ? resolveCommand(commands, rest).command : undefined;
+    const group = target ? undefined : groupOf(commands, resolveCommand(commands, rest).argv);
+    const lines = target
+      ? withSubcommands(target, commands)
+      : group
+        ? groupHelp(group.words, group.commands)
+        : overview(commands);
+    for (const l of lines) {
+      io.out(l);
+    }
     return 0;
   }
   if (argv[0] === '--version' || argv[0] === '-V') argv = ['version', ...argv.slice(1)];
-  const command = findCommand(commands, argv);
-  if (!command) {
-    const group = commands.filter((c) => c.path[0] === argv[0]);
-    if (group.length > 0) {
-      io.err(`vibem ${argv[0]}: missing or unknown subcommand`);
-      for (const l of overview(group).slice(2)) io.err(l);
-    } else {
-      io.err(`vibem: unknown command ${argv[0]} (vibem help lists the commands)`);
-    }
-    return 2;
-  }
+  const resolved = resolveCommand(commands, argv);
+  const command = resolved.command;
+  argv = resolved.argv;
+  if (!command) return unknownCommand(io, commands, argv);
   try {
     const parsed = parseCommand(command, argv.slice(command.path.length));
     if (parsed.values.help === true) {
-      for (const l of helpOf(command)) io.out(l);
+      for (const l of withSubcommands(command, commands)) io.out(l);
       return 0;
     }
+    // Deprecated commands and options warn on stderr (task VM-862): stdout and --json stay clean for scripts.
+    for (const w of deprecationWarnings(parsed)) io.err(w);
     const api = typeof parsed.values.api === 'string' ? parsed.values.api : undefined;
     const settings = await loadSettings(io, api);
     const ctx = new Context(io, settings, command, parsed.values, parsed.args);
@@ -57,4 +67,45 @@ export async function main(
     io.err(`vibem: ${(err as Error).message ?? String(err)}`);
     return 1;
   }
+}
+
+/** A command's help, plus the commands under it when it is also a group (`vibem history --help`, task VM-807). */
+function withSubcommands(command: Command, commands: readonly Command[]): string[] {
+  const n = command.path.length;
+  const subs = commands.filter((c) => c.path.length > n && command.path.every((w, i) => c.path[i] === w));
+  return subs.length > 0 ? [...helpOf(command), '', 'commands:', ...overview(subs).slice(2)] : helpOf(command);
+}
+
+/** `usage: vibem node token <command>` and the group's commands (task VM-807). */
+function groupHelp(words: readonly string[], group: readonly Command[]): string[] {
+  return [
+    `usage: vibem ${words.join(' ')} <command> [options]   (vibem ${words.join(' ')} <command> --help for details)`,
+    '',
+    ...overview(group).slice(2),
+  ];
+}
+
+/**
+ * No command matched (task VM-807): a bare group (`vibem lane`, `vibem lane --help`) prints its commands and exits 0;
+ * an unknown subcommand or command names the closest ones and exits 2.
+ */
+function unknownCommand(io: CliIO, commands: readonly Command[], argv: readonly string[]): number {
+  const group = groupOf(commands, argv);
+  if (group) {
+    const rest = argv.slice(group.words.length);
+    if (group.next === undefined && rest.every((a) => a === '--help' || a === '-h')) {
+      for (const l of groupHelp(group.words, group.commands)) io.out(l);
+      return 0;
+    }
+    const subs = group.commands.map((c) => c.path[group.words.length]!);
+    const what = group.next === undefined ? 'missing subcommand' : `unknown subcommand ${group.next}`;
+    const hint = group.next === undefined ? '' : didYouMean(closest(group.next, subs));
+    io.err(`vibem ${group.words.join(' ')}: ${what}${hint}`);
+    for (const l of overview(group.commands).slice(2)) io.err(l);
+    return 2;
+  }
+  const word = argv[0] ?? '';
+  const firsts = commands.map((c) => c.path[0]!);
+  io.err(`vibem: unknown command ${word}${didYouMean(closest(word, firsts))} (vibem help lists the commands)`);
+  return 2;
 }

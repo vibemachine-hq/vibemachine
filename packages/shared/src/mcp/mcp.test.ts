@@ -212,18 +212,21 @@ describe('push on demand over MCP (VM-154)', () => {
   });
 });
 
-describe('pause points over MCP (VM-175)', () => {
-  it("project and global controllers' default allowlists give the pause point tools; work runs do not", async () => {
+describe('controllers get a small default MCP set (task VM-854)', () => {
+  it('controllers, chats and the global controller get the structured writes only; every name is a tool', async () => {
     const { mcpTools, parseToolFilter } = await import('./tools.js');
-    const { DEFAULT_CONFIG } = await import('../config/index.js');
-    const names = (list: readonly string[]) => mcpTools(parseToolFilter(list.join(','))).map((t) => t.name);
-    const want = ['list_pause_points', 'create_pause_point', 'delete_pause_point'];
+    const { DEFAULT_CONFIG, CONTROLLER_MCP_TOOLS } = await import('../config/index.js');
     const tools = DEFAULT_CONFIG.vibem_mcp.tools;
-    expect(names(tools.controller)).toEqual(expect.arrayContaining(want));
-    expect(names(tools.global_controller)).toEqual(expect.arrayContaining(want));
-    for (const t of want) expect(names(tools.dev)).not.toContain(t);
-    // Only those three of the projects group reach a project controller.
-    const projects = mcpTools(parseToolFilter(tools.controller.join(','))).filter((t) => t.group === 'projects');
-    expect(projects.map((t) => t.name).sort()).toEqual([...want].sort());
+    for (const mode of ['controller', 'chat', 'global_controller'] as const) {
+      const names = mcpTools(parseToolFilter(tools[mode].join(','))).map((t) => t.name);
+      expect(names.sort(), mode).toEqual([...CONTROLLER_MCP_TOOLS].sort());
+      for (const caller of ['controller', 'global_controller'] as const) {
+        const allowed = mcpTools({ ...parseToolFilter(tools[mode].join(',')), caller }).map((t) => t.name);
+        expect(allowed.sort(), `${mode} as ${caller}`).toEqual([...CONTROLLER_MCP_TOOLS].sort());
+      }
+    }
+    // Pause points and the rest are CLI commands now (`vibem pause-point add|ls|rm`); work runs keep their groups.
+    expect(mcpTools(parseToolFilter(tools.controller.join(','))).map((t) => t.name)).not.toContain('list_pause_points');
+    expect(mcpTools(parseToolFilter(tools.dev.join(','))).length).toBeGreaterThan(CONTROLLER_MCP_TOOLS.length);
   });
 });

@@ -1,3 +1,4 @@
+import type { Deprecation } from '../deprecation.js';
 import type { z } from 'zod';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
@@ -41,6 +42,11 @@ export interface RouteDef {
   returnsSecret?: true;
   /** Request body limit in bytes when it differs from the server's default (messages with attachments, task 537). */
   bodyLimit?: number;
+  /**
+   * Deprecated (task VM-862, docs/COMPATIBILITY.md): the master answers with `Deprecation`/`Sunset` headers, OpenAPI
+   * marks it, MCP says so and the CLI warns; removed no earlier than the entry says.
+   */
+  deprecated?: Deprecation;
 }
 
 /** Whether a call of `route` with this input needs the owner's confirmation when a controller makes it. */

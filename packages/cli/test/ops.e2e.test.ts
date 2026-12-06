@@ -195,7 +195,10 @@ describe('vibem job', () => {
     expect(missing.code).toBe(1);
     expect(missing.err[0]).toMatch(/not_found/);
     expect((await vibem(['job', 'ls', '--limit', '0'])).code).toBe(2);
-    expect((await vibem(['job'])).code).toBe(2);
+    // A bare group lists its commands (task VM-807).
+    const group = await vibem(['job']);
+    expect(group.code).toBe(0);
+    expect(group.out[0]).toMatch(/^usage: vibem job <command>/);
   });
 });
 
@@ -220,7 +223,7 @@ describe('vibem activity', () => {
 
     const paged = await vibem(['activity', '-n', '1', '--type', 'project']);
     expect(paged.out).toHaveLength(1);
-    const cursor = paged.err[0]!.replace('more: --cursor ', '');
+    const cursor = paged.err[0]!.split(' ')[2]!;
     const next = await vibem(['activity', '-n', '1', '--type', 'project', '--cursor', cursor]);
     expect(next.out[0]).toBe(all.out[1]);
 

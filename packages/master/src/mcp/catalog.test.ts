@@ -7,20 +7,19 @@ describe('sessionMcpEnv (task 350, decision 61)', () => {
   const config = DEFAULT_CONFIG;
 
   it('passes the mode allowlist to the built-in vibem server', () => {
+    // Controllers: the small structured-write set (task VM-854); the CLI is their primary interface.
     expect(sessionMcpEnv(vibem, config, 'controller').VIBEM_MCP_TOOLS).toBe(
-      'tasks,milestones,inbox,memory,search,config,runs,prompts,lanes,list_pause_points,create_pause_point,delete_pause_point,' +
-        'list_task_attachments,delete_artifact',
+      'create_task,update_task,bulk_tasks,add_task_attachments,create_memory,update_memory,create_inbox_item,' +
+        'answer_inbox_item,add_inbox_message',
     );
     expect(sessionMcpEnv(vibem, config, 'dev').VIBEM_MCP_TOOLS).toBe('tasks,memory,inbox,push_run');
   });
 
-  it('gives the global controller its own allowlist with projects and nodes', () => {
-    const env = sessionMcpEnv(vibem, config, 'controller', { global: true });
-    expect((env.VIBEM_MCP_TOOLS ?? '').split(',')).toEqual(
-      expect.arrayContaining(['config', 'runs', 'prompts', 'projects', 'nodes']),
-    );
+  it('gives the global controller its own allowlist', () => {
+    const own = { ...config, vibem_mcp: { tools: { ...config.vibem_mcp.tools, global_controller: ['projects'] } } };
+    expect(sessionMcpEnv(vibem, own, 'controller', { global: true }).VIBEM_MCP_TOOLS).toBe('projects');
     // Only controller sessions are affected by the flag.
-    expect(sessionMcpEnv(vibem, config, 'chat', { global: true }).VIBEM_MCP_TOOLS).not.toContain('nodes');
+    expect(sessionMcpEnv(vibem, own, 'chat', { global: true }).VIBEM_MCP_TOOLS).not.toContain('projects');
   });
 
   it('leaves other catalog entries alone', () => {

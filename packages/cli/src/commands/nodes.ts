@@ -4,6 +4,7 @@ import type {
   Device,
   DevicePatch,
   Node,
+  NodeHistory,
   NodeLogLine,
   NodeLogs,
   NodeImagesStatus,
@@ -32,6 +33,7 @@ import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
 import { follow } from './ops.js';
+import { timeArg } from './tasks.js';
 import { raw } from '../raw.js';
 
 /** A token the global controller created (task VM-437): where the owner finds it; the value never reaches us. */
@@ -487,6 +489,32 @@ function resourceOpt(ctx: Context, name: string): Record<string, number | null> 
   return out;
 }
 
+const num = (v: number | null, digits = 0) => (v === null ? '-' : v.toFixed(digits));
+
+/** `vibem node history` rows (task VM-807): one per bucket, oldest first. */
+function historyLines(h: NodeHistory): string[] {
+  if (h.samples.length === 0) return [`no history since ${h.since} (by ${h.by})`];
+  const rows = h.samples.map((s) => [
+    s.at.slice(0, 16).replace('T', ' '),
+    num(s.cpu_pct),
+    num(s.load1, 2),
+    s.memory_used_mb === null ? '-' : `${num(s.memory_used_mb)}/${num(s.memory_total_mb)}`,
+    s.disk_used_mb === null
+      ? '-'
+      : `${num(s.disk_used_mb / 1024, 1)}/${num(s.disk_total_mb === null ? null : s.disk_total_mb / 1024, 1)}`,
+    num(s.temperature_max),
+    num(s.agent_rss_mb),
+  ]);
+  const head = ['time', 'cpu %', 'load', 'memory MB', 'disk GB', 'temp °C', 'agent RSS MB'];
+  const width = head.map((t, i) => Math.max(t.length, ...rows.map((r) => r[i]!.length)));
+  const fmt = (r: string[]) =>
+    r
+      .map((c, i) => c.padEnd(width[i]!))
+      .join('  ')
+      .trimEnd();
+  return [`by ${h.by} since ${h.since}`, fmt(head), ...rows.map(fmt)];
+}
+
 function nodeLine(n: Node): string {
   const hb = n.last_heartbeat;
   return line(
@@ -533,6 +561,26 @@ export const nodeCommands: Command[] = [
     list: true,
     async run(ctx) {
       await ctx.list((query) => ctx.call('listNodes', { query: query as never }), nodeLine);
+    },
+  },
+  {
+    path: ['node', 'history'],
+    summary:
+      'resource history of a node: CPU, load, memory, disk, temperature and agent memory per bucket, oldest first',
+    args: [{ name: 'node', required: true }],
+    options: {
+      since: { type: 'string', value: '<iso|10m|2h|1d>', description: 'start of the range (default 24 h ago)' },
+      by: { type: 'string', value: '<1m|15m>', description: 'bucket size (default 1m within 24 h, else 15m)' },
+    },
+    async run(ctx) {
+      const by = ctx.str('by');
+      if (by !== undefined && by !== '1m' && by !== '15m') throw new UsageError('--by must be 1m or 15m', ctx.command);
+      const since = timeArg(ctx, 'since');
+      const h = await ctx.call('getNodeHistory', {
+        params: { id: ctx.arg('node') as string },
+        query: { ...(since ? { since } : {}), ...(by ? { by } : {}) },
+      });
+      ctx.print(h, () => historyLines(h));
     },
   },
   {

@@ -8,6 +8,7 @@ export * from './client/core.js';
 export * from './constants.js';
 export * from './build-ident.js';
 export * from './native-bundles.js';
+export * from './deprecation.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';

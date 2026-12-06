@@ -3,7 +3,7 @@
  * lives in the master's **internal project** (`projects.internal`, created on first use, hidden from
  * `GET /projects`), which gives it a workspace and a transcript like any controller, while its session acts with the
  * scope `controller:global` (every project, nodes, accounts, global config) and the vibem MCP tool set
- * `vibem_mcp.tools.global_controller` (decision 61).
+ * `vibem_mcp.tools.global_controller` (decision 61; since task VM-854 the small structured-write set: the CLI is primary).
  */
 import type { MessageAttachment, Project, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';

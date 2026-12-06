@@ -2940,3 +2940,28 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   with one `*`. Presets are documents written into a layer (a version-checked merge patch that replaces the role's
   document), not a separate field, so the stored config always shows what is in force. The catalog lives in a zod-free
   module exported from `@vibem/shared/light` because the CLI must not load zod at startup.
+- **2026-12-06 — CLI list flags, paging and the controllers' MCP default (task VM-854; follows the VM-801 decision).**
+  Repeated single-value options used to keep the last value silently (`task ls --status ready --status backlog` listed
+  backlog only). The list shorthands (`--status`, `--mode`, `--type`, `--urgency`, `--kind`, `--tag`) of task, run,
+  inbox, job and memory lists now take repeats and comma lists (one value → the endpoint's shorthand, several →
+  `filter[field]=a,b`), `task ls --open` lists every status but done/cancelled, and any other single-value option
+  given twice with different values is a usage error. Paging: the hint stays on stderr and now says `use --all`; the
+  page size and the non-TTY behaviour stay as they are, because agents' tool output is never a TTY and an implicit
+  `--all` would undo the 25-item agent page (token economy) for every list. `task set -m` goes with any edit (a note
+  in the history; status still needs ≥ 10 characters). `config get` without a project reads the global layer (the
+  global controller has none); writes still need `--project` or `--global`. `artifact add -p <slug>` attaches to a
+  task outside the run's project (as `task attach`). MCP: tools were already generated from the route table the CLI
+  calls; a parity test now pins it (explicit exclusions), and controllers/chats get only the structured-write set by
+  default (≈ 3.7k instead of ≈ 12–16k tokens) — the owner widens it per mode in `vibem_mcp.tools.<mode>`.
+- **2026-12-06 — CLI/API compatibility policy (task VM-862).** The CLI is the agents' primary interface (VM-801), so its
+  machine output is a contract: the `--json` output of task/run/inbox/memory/node/config's main commands has versioned
+  JSON Schema baselines (`packages/cli/contracts/<command>.v<n>.json`, the route responses) and a contract test that
+  runs each command against a test master and refuses breaking schema changes (removed field, field that may now be
+  missing or null, other type). New fields and new enum values are additive: consumers must ignore unknown fields and
+  tolerate unknown enum values (otherwise every API addition would be a new version). Human output and stderr messages
+  may change. Deprecation window: at least two releases and 60 days, whichever ends later; one `Deprecation` entry
+  type for CLI commands, options and API routes drives the CLI warning (stderr, never stdout), the `Deprecation`/
+  `Sunset` headers (RFC 9745/8594), OpenAPI `deprecated` and the MCP description; a guard test checks the window and
+  that `docs/COMPATIBILITY.md` lists every entry with its dates. No interface alias is deprecated today; the
+  integrations migration (VM-819) uses this for its aliases. Header-based warnings in the CLI were the alternative,
+  but the CLI already ships the route manifest, so it warns before the call without parsing response headers.

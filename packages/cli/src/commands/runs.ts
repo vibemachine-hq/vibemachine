@@ -338,13 +338,23 @@ export const runCommands: Command[] = [
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
-      status: { type: 'string', value: '<status>', description: 'queued, running, succeeded, failed, …' },
-      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, design, controller, chat' },
+      status: {
+        type: 'string',
+        multiple: true,
+        value: '<status,…>',
+        description: 'queued, running, succeeded, failed, … (repeatable or a,b)',
+      },
+      mode: {
+        type: 'string',
+        multiple: true,
+        value: '<mode,…>',
+        description: 'dev, test, merge, research, design, controller, chat (a,b)',
+      },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
     async run(ctx) {
-      const extra: Record<string, string> = {};
-      for (const k of ['project', 'node', 'status', 'mode', 'since']) {
+      const extra: Record<string, unknown> = ctx.anyOf('status', 'mode');
+      for (const k of ['project', 'node', 'since']) {
         const v = ctx.str(k);
         if (v) extra[k] = v;
       }
@@ -352,7 +362,7 @@ export const runCommands: Command[] = [
       const waiting = new Map<string, string>();
       await ctx.list(
         async (query) => {
-          const page = await ctx.call('listRuns', { query: { ...(query as object), ...extra } as never });
+          const page = await ctx.call('listRuns', { query: query as never });
           if (!ctx.json) {
             await Promise.all(
               page.items
@@ -380,6 +390,7 @@ export const runCommands: Command[] = [
             r.task_ids.length === 1 ? '1 task' : `${r.task_ids.length} tasks`,
             r.created_at,
           ),
+        extra,
       );
     },
   },

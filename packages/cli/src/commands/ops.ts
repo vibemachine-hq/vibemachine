@@ -224,15 +224,19 @@ export const opsCommands: Command[] = [
     summary: 'list jobs, newest first',
     list: true,
     options: {
-      status: { type: 'string', value: '<status>', description: 'queued|running|succeeded|failed|cancelled' },
-      kind: { type: 'string', value: '<kind>', description: 'job kind, e.g. gc, image_build' },
+      status: {
+        type: 'string',
+        multiple: true,
+        value: '<status,…>',
+        description: 'queued|running|succeeded|failed|cancelled (repeatable or a,b)',
+      },
+      kind: { type: 'string', multiple: true, value: '<kind,…>', description: 'job kind, e.g. gc, image_build (a,b)' },
       project: projectFilter,
     },
     async run(ctx) {
       const project = ctx.str('project') ?? ctx.settings.project;
       await ctx.list((query) => ctx.call('listJobs', { query: query as never }), jobLine, {
-        ...(ctx.str('status') ? { status: ctx.str('status') } : {}),
-        ...(ctx.str('kind') ? { kind: ctx.str('kind') } : {}),
+        ...ctx.anyOf('status', 'kind'),
         ...(project ? { project } : {}),
       });
     },

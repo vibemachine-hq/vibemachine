@@ -156,9 +156,13 @@ export function allMcpTools(): McpTool[] {
     // Owner, controller and run tokens use the tools; node/join/public-only plumbing is left out.
     if (!def.scopes.some((s) => s === 'owner' || s === 'controller' || s === 'global_controller' || s === 'run'))
       continue;
+    const base = def.destructive ? confirmNote(terse(def.summary)) : terse(def.summary);
     out.push({
       name: snakeName(id),
-      description: def.destructive ? confirmNote(terse(def.summary)) : terse(def.summary),
+      // Deprecated routes (task VM-862) say when they go and what replaces them.
+      description: def.deprecated
+        ? `DEPRECATED (removed in v${def.deprecated.removal_version}, ${def.deprecated.removal_date}; use ${def.deprecated.use}): ${base}`
+        : base,
       inputSchema: inputSchema(def),
       operationId: id,
       group,

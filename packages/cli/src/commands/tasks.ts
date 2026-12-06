@@ -306,6 +306,8 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
   write: true,
   options: {
     message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' },
+    // What controllers guess for -m (task VM-807).
+    note: { type: 'string', value: '<note>', description: 'same as -m', hidden: true },
     ...(action === 'cancel'
       ? {
           'duplicate-of': {
@@ -326,7 +328,10 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
       : {}),
   },
   async run(ctx) {
-    const note = await textArg(ctx, ctx.str('message'));
+    if (ctx.str('note') !== undefined && ctx.str('message') !== undefined) {
+      throw new UsageError('-m and --note both given: use -m', ctx.command);
+    }
+    const note = await textArg(ctx, ctx.str('message') ?? ctx.str('note'));
     const duplicateOf = action === 'cancel' ? ctx.str('duplicate-of') : undefined;
     const noBrowser = action === 'verify' && ctx.flag('no-browser');
     if (noBrowser && !note?.trim()) throw new UsageError('--no-browser needs a reason: -m "<why>"', ctx.command);
@@ -408,7 +413,7 @@ async function bulkOps(ctx: Context): Promise<Record<string, unknown>[]> {
 }
 
 /** `10m`, `2h`, `1d`, `30s` before now, or an ISO time as is. */
-function timeArg(ctx: Context, name: string): string | undefined {
+export function timeArg(ctx: Context, name: string): string | undefined {
   const v = ctx.str(name);
   if (v === undefined) return undefined;
   const m = /^(\d+)([smhd])$/.exec(v);
@@ -472,19 +477,36 @@ export const taskCommands: Command[] = [
     list: true,
     options: {
       project: projectOpt,
-      status: { type: 'string', value: '<status>', description: 'only this status' },
-      mode: { type: 'string', value: '<dev|test|any>', description: 'only this mode' },
+      status: {
+        type: 'string',
+        multiple: true,
+        value: '<status,…>',
+        description: 'only these statuses (repeatable or a,b)',
+      },
+      open: { type: 'boolean', description: 'every status except done and cancelled' },
+      mode: { type: 'string', multiple: true, value: '<dev|test|any,…>', description: 'only these modes (a,b)' },
       milestone: { type: 'string', value: '<M1|ulid>', description: 'only this milestone' },
       label: { type: 'string', value: '<label>', description: 'only tasks with this label' },
       source: { type: 'string', value: '<source>', description: 'only this source (owner, agent, project:<id>, …)' },
       query: { type: 'string', short: 'q', value: '<text>', description: 'text search in key, title, description' },
+      // What controllers guess for -q (task VM-807).
+      search: { type: 'string', value: '<text>', description: 'same as -q', hidden: true },
     },
     async run(ctx) {
       const id = ctx.project();
-      const shorthands: Record<string, unknown> = {};
+      if (ctx.str('search') !== undefined) {
+        if (ctx.str('query') !== undefined) throw new UsageError('-q and --search both given: use -q', ctx.command);
+        ctx.values.query = ctx.str('search');
+      }
+      if (ctx.flag('open') && ctx.listValues('status').length > 0) {
+        throw new UsageError('--open and --status both given: use one of them', ctx.command);
+      }
+      const shorthands = ctx.anyOf('status', 'mode');
+      // Open = not finished (task VM-854): `filter[status][ne]=done,cancelled` (none of them).
+      if (ctx.flag('open')) {
+        shorthands.filter = { ...(shorthands.filter as object), status: { ne: 'done,cancelled' } };
+      }
       for (const [flag, field] of [
-        ['status', 'status'],
-        ['mode', 'mode'],
         ['milestone', 'milestone'],
         ['label', 'label'],
         ['source', 'source'],
@@ -574,7 +596,7 @@ export const taskCommands: Command[] = [
   {
     path: ['task', 'set'],
     summary:
-      'change task fields (lists replace; --milestone/--parent none detaches); owner/controllers also set --status with -m',
+      'change task fields (lists replace; --milestone/--parent none detaches; -m notes why); owner/controllers also set --status with -m',
     args: [{ name: 'key', required: true }],
     write: true,
     options: {
@@ -587,7 +609,12 @@ export const taskCommands: Command[] = [
         value: `<${STATUSES.join('|')}>`,
         description: 'owner/controllers: any status; a running run holding the task is steered off it',
       },
-      message: { type: 'string', short: 'm', value: '<reason>', description: 'why the status is set (≥ 10 chars)' },
+      message: {
+        type: 'string',
+        short: 'm',
+        value: '<reason>',
+        description: 'why: required with --status (≥ 10 chars), a note on any other edit; kept in the task history',
+      },
       attempts: { type: 'string', value: '<n>', description: 'owner/controllers: reset or set the attempt count' },
     },
     async run(ctx) {
@@ -596,15 +623,21 @@ export const taskCommands: Command[] = [
       const body = await taskFields(ctx, project);
       if (ctx.str('title') !== undefined) body.title = ctx.str('title');
       const status = oneOf(ctx, 'status', STATUSES);
+      const reason = ctx.str('message')?.trim();
       if (status) {
-        const reason = ctx.str('message')?.trim();
         if (!reason) throw new UsageError('--status needs a reason: -m "<why>"', ctx.command);
         body.status = status;
-        body.reason = reason;
-      } else if (ctx.str('message') !== undefined) throw new UsageError('-m goes with --status', ctx.command);
+      }
       const attempts = intOpt(ctx, 'attempts', 0);
       if (attempts !== undefined) body.attempts = attempts;
-      if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
+      if (Object.keys(body).length === 0) {
+        throw new UsageError(
+          reason ? '-m needs a change to go with (a field or --status)' : 'nothing to change',
+          ctx.command,
+        );
+      }
+      // A note with any edit (task VM-854), recorded in the task history.
+      if (reason) body.reason = reason;
       const t = await ctx.call('updateTask', { params: { id: key }, body: body as never });
       ctx.print(t, () => [taskLine(t)]);
     },
@@ -813,6 +846,8 @@ export const taskCommands: Command[] = [
       passed: { type: 'boolean', description: 'the acceptance holds' },
       failed: { type: 'boolean', description: 'the acceptance does not hold (clears a previous check)' },
       message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' },
+      // What controllers guess for -m (task VM-807).
+      note: { type: 'string', value: '<note>', description: 'same as -m', hidden: true },
     },
     async run(ctx) {
       if (ctx.flag('passed') === ctx.flag('failed')) {
