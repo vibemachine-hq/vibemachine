@@ -11284,6 +11284,93 @@ test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin 
   await check(page, w, info, 'node-detail-self-test');
 });
 
+test('diagnostics git proxy card (VM-857): idle from the real master, busy with long and non-Latin names, error', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The seeded master's own proxy: nothing running yet.
+  await page.goto(`${base()}/settings/diagnostics`);
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Git proxy' }) });
+  await expect(card).toBeVisible();
+  await expect(card.getByText('free slots')).toBeVisible();
+  await expect(card.getByText('0 / 4', { exact: true })).toBeVisible();
+  await expect(card.getByText('0 / 50', { exact: true })).toBeVisible();
+  await check(page, w, info, 'settings-diagnostics-git-proxy-idle');
+  const now = Date.now();
+  const op = (
+    id: number,
+    state: 'active' | 'queued',
+    project: string,
+    repo: string,
+    seconds: number,
+    service = 'upload-pack',
+  ) => ({
+    id,
+    run_id: `01JRUN00000000000000000${String(id).padStart(3, '0')}`,
+    project,
+    repo,
+    service,
+    state,
+    since: new Date(now - seconds * 1000).toISOString(),
+    seconds,
+    bytes_down: state === 'active' ? id * 7_340_032 : 0,
+    bytes_up: state === 'active' ? 2048 : 0,
+  });
+  const busy = {
+    limits: { max_active: 4, max_queued: 50, queue_wait_s: 600, op_timeout_min: 30 },
+    active: 4,
+    queued: 3,
+    peak_active: 4,
+    peak_queued: 6,
+    wait_ms: { last: 4200, max: 95_000 },
+    bytes_down: 1_932_735_283,
+    bytes_up: 5_242_880,
+    totals: {
+      served: 1284,
+      errors: 2,
+      queued: 77,
+      rejected_full: 1,
+      wait_timeouts: 0,
+      op_timeouts: 1,
+      aborted_waiting: 3,
+    },
+    since: new Date(now - 3 * 86_400_000).toISOString(),
+    operations: [
+      op(1, 'active', 'vibe-machine', 'workspace', 42),
+      op(
+        2,
+        'active',
+        'облік-складу-з-дуже-довгою-назвою-проєкту',
+        'репозиторій-з-дуже-довгою-назвою-для-перевірки-переносу',
+        3725,
+      ),
+      op(3, 'active', 'shop', 'internal', 7, 'receive-pack'),
+      op(4, 'active', 'shop', 'docs-site-with-a-rather-long-repository-name-that-keeps-going', 95),
+      op(5, 'queued', 'vibe-machine', 'internal', 12),
+      op(6, 'queued', 'shop', 'workspace', 9),
+      op(7, 'queued', 'shop', 'docs', 2),
+    ],
+  };
+  let answer: { status: number; json: unknown } = { status: 200, json: busy };
+  await page.route('**/api/v1/system/git-proxy', (r) => r.fulfill(answer));
+  await page.reload();
+  await expect(card.getByText('3 waiting')).toBeVisible();
+  await expect(card.getByText('4 / 4', { exact: true })).toBeVisible();
+  await expect(card.getByText('1.80 GiB')).toBeVisible();
+  await expect(card.locator('li')).toHaveCount(7);
+  await expect(card.locator('li').nth(2)).toContainText('push');
+  await expect(card.getByText('1 h 2 min', { exact: false })).toBeVisible();
+  await expect(card.getByRole('link', { name: '00000001' })).toHaveAttribute(
+    'href',
+    '/runs/01JRUN00000000000000000001',
+  );
+  await check(page, w, info, 'settings-diagnostics-git-proxy-busy');
+  answer = { status: 403, json: { error: { code: 'forbidden', message: 'owner or global controller only' } } };
+  await page.reload();
+  await expect(card.getByText('Owner or global controller only.')).toBeVisible({ timeout: 20_000 });
+  await check(page, w, info, 'settings-diagnostics-git-proxy-error');
+});
+
 // VM-69: adding a repo whose remote is empty shows the master's warnings until dismissed; the form never autofills
 // the default branch. The answer is mocked (the seeded master cannot reach a real remote).
 test('repos: adding an empty remote shows its warning', async ({ page }, info) => {
