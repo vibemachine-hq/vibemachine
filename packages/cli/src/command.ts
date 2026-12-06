@@ -36,6 +36,11 @@ export interface Command {
   list?: boolean;
   /** Adds `--if-version <n>` (If-Match). */
   write?: boolean;
+  /**
+   * Adds the show flags (`--fields a,b`, `--field <name>`, task VM-808) applied by `ctx.print`; default: commands whose
+   * last word is `show` or `get`.
+   */
+  show?: boolean;
   /** More help lines after the options (e.g. the node settings catalog, task VM-134). */
   details?: () => string[];
   /** Deprecated command (task VM-862, docs/COMPATIBILITY.md): a warning on stderr on every use. */
@@ -77,6 +82,27 @@ export const LIST_OPTIONS: Record<string, OptionSpec> = {
   },
 };
 
+/** Field selection on a single entity (task VM-808): the same projection as `--fields` of lists, or one raw value. */
+export const SHOW_OPTIONS: Record<string, OptionSpec> = {
+  fields: {
+    type: 'string',
+    value: '<a,b>',
+    description: 'only these fields, in this order (a,b; dotted paths reach nested values)',
+  },
+  field: {
+    type: 'string',
+    value: '<name>',
+    description: 'print one raw value: strings unquoted, objects/arrays as JSON (dotted paths reach nested values)',
+  },
+};
+
+/** Whether a command takes the show flags (task VM-808). */
+export function isShow(cmd: Command): boolean {
+  if (cmd.show !== undefined) return cmd.show;
+  const last = cmd.path[cmd.path.length - 1];
+  return !cmd.list && (last === 'show' || last === 'get');
+}
+
 export const WRITE_OPTIONS: Record<string, OptionSpec> = {
   'if-version': { type: 'string', value: '<n>', description: 'fail with a conflict unless the entity is at version n' },
 };
@@ -85,6 +111,7 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
   const all: Record<string, OptionSpec> = {
     ...GLOBAL_OPTIONS,
     ...(cmd.list ? LIST_OPTIONS : {}),
+    ...(isShow(cmd) ? SHOW_OPTIONS : {}),
     ...(cmd.write ? WRITE_OPTIONS : {}),
     ...cmd.options,
   };

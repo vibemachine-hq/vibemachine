@@ -14,9 +14,9 @@ import {
   type RequestOptions,
   type VibemClient,
 } from '@vibem/shared/light';
-import { UsageError, type Command } from './command.js';
+import { isShow, UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
-import { json, oneLine } from './output.js';
+import { clean, json, oneLine } from './output.js';
 import type { Settings } from './settings.js';
 
 type Values = Record<string, string | boolean | string[] | undefined>;
@@ -162,8 +162,33 @@ export class Context {
     this.io.err(`note: ${kind} ${ref} was renamed to ${name}; use the new name (the old one may stop working)`);
   }
 
-  /** Prints `value` as JSON with --json, else the given lines. */
-  print(value: unknown, lines: () => string[]): void {
+  /**
+   * Prints `value` as JSON with --json, else the given lines. On show commands (task VM-808) `--fields a,b` prints only
+   * those fields (one line two spaces apart like lists, an object with --json) and `--field <name>` one raw value;
+   * `virtual` adds fields only these flags see (`config get <path> --field value`).
+   */
+  print(value: unknown, lines: () => string[], virtual: Record<string, unknown> = {}): void {
+    if (isShow(this.command)) {
+      const field = this.str('field');
+      const fields = this.str('fields');
+      if (field !== undefined && fields !== undefined) {
+        throw new UsageError('--field and --fields: use one of them', this.command);
+      }
+      if (field !== undefined) {
+        this.io.out(rawValue(pickField(value, field, virtual, this.command)));
+        return;
+      }
+      if (fields !== undefined) {
+        const names = fields
+          .split(',')
+          .map((f) => f.trim())
+          .filter((f) => f !== '');
+        if (names.length === 0) throw new UsageError('--fields: name at least one field (a,b)', this.command);
+        const picked = Object.fromEntries(names.map((n) => [n, pickField(value, n, virtual, this.command)]));
+        this.io.out(this.json ? json(picked) : fieldsLine(picked, names));
+        return;
+      }
+    }
     if (this.json) this.io.out(json(value));
     else for (const l of lines()) this.io.out(l);
   }
@@ -286,6 +311,49 @@ export function fieldsLine(item: unknown, fields: readonly string[]): string {
       return oneLine(typeof v === 'object' ? JSON.stringify(v) : v);
     })
     .join('  ');
+}
+
+const own = (o: unknown, k: string): o is Record<string, unknown> =>
+  o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * A field of a shown entity (task VM-808): a virtual field, a top-level key (a null value is a value), else a dotted
+ * path into nested objects (`data.prompt_builder.test.extra`, `steps.0.title`). A name that is none of them is a usage
+ * error listing the valid names at the level where the path stopped.
+ */
+export function pickField(
+  value: unknown,
+  name: string,
+  virtual: Record<string, unknown> = {},
+  command?: Command,
+): unknown {
+  if (own(virtual, name)) return virtual[name];
+  if (own(value, name)) return value[name];
+  let cur: unknown = value;
+  const parts = name.split('.');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (own(cur, part)) {
+      cur = cur[part];
+      continue;
+    }
+    const at = parts.slice(0, i).join('.');
+    const keys = cur !== null && typeof cur === 'object' ? Object.keys(cur) : [];
+    const valid = i === 0 ? [...Object.keys(virtual), ...keys] : keys.map((k) => `${at}.${k}`);
+    const where = i === 0 ? '' : ` (${at} is ${keys.length ? 'an object without it' : 'not an object'})`;
+    throw new UsageError(
+      `unknown field ${name}${where}${valid.length ? `; valid fields: ${valid.join(', ')}` : ''}`,
+      command,
+    );
+  }
+  return cur;
+}
+
+/** One raw value for `--field`: strings unquoted, null/missing as an empty line, objects and arrays as JSON. */
+export function rawValue(v: unknown): string {
+  if (v === undefined || v === null) return '';
+  if (typeof v === 'object') return json(v);
+  return clean(v);
 }
 
 /** Human error lines for an API error (validation paths, current version on conflicts, auth hints). */

@@ -3,7 +3,7 @@ import type { ConfigDocument, DangerState, Project, Repo, SecretInput } from '@v
 import { EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
-import type { Context } from '../context.js';
+import { rawValue, type Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { loadProjectSlugs, scopeLabel, scopeProject } from './slugs.js';
 import { basename, resolve } from 'node:path';
@@ -277,6 +277,16 @@ function configLines(doc: ConfigDocument, ctx: Context): string[] {
   walk(data, '');
   if (out.length === 0) out.push(`(no ${doc.layer} overrides)`);
   return out;
+}
+
+/** The value at a dotted path of a config object; undefined when a segment is missing. */
+function valueAtPath(data: unknown, path: string): unknown {
+  let cur = data;
+  for (const part of path.split('.')) {
+    if (cur === null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, part)) return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
 }
 
 const configScope = {
@@ -1046,8 +1056,21 @@ export const adminCommands: Command[] = [
       ...configScope,
       effective: { type: 'boolean', description: 'the merged effective config' },
       explain: { type: 'boolean', description: 'every effective value with its source layer' },
+      raw: {
+        type: 'boolean',
+        description: 'print the bare value at <path> (= --field value; with --effective the merged value)',
+      },
     },
     async run(ctx) {
+      if (ctx.flag('raw') && (ctx.str('field') !== undefined || ctx.str('fields') !== undefined)) {
+        throw new UsageError('--raw is --field value: use one of them', ctx.command);
+      }
+      const prefix = ctx.arg('path');
+      const wantsValue =
+        ctx.flag('raw') ||
+        ctx.str('field') === 'value' ||
+        (ctx.str('fields') ?? '').split(',').some((f) => f.trim() === 'value');
+      if (wantsValue && !prefix) throw new UsageError('--raw / --field value need a <path>', ctx.command);
       const query = {
         ...(ctx.flag('effective') ? { effective: true } : {}),
         ...(ctx.flag('explain') ? { explain: true } : {}),
@@ -1059,13 +1082,34 @@ export const adminCommands: Command[] = [
       const doc = global
         ? await ctx.call('getConfig', { query })
         : await ctx.call('getProjectConfig', { params: { id: ctx.project() }, query });
-      const prefix = ctx.arg('path');
-      ctx.print(doc, () => {
-        const lines = configLines(doc, ctx);
-        return prefix
-          ? lines.filter((l) => l === prefix || l.startsWith(`${prefix}.`) || l.startsWith(`${prefix} `))
-          : lines;
-      });
+      // `--field value` / `--raw` (task VM-808): the bare value at <path> of the layer, or of the merged config.
+      const virtual: Record<string, unknown> = {};
+      if (prefix) {
+        const value = valueAtPath(
+          ctx.flag('effective') || ctx.flag('explain') ? (doc.effective ?? doc.data) : doc.data,
+          prefix,
+        );
+        virtual.value = value;
+        if (wantsValue && value === undefined) {
+          ctx.io.err(
+            `note: ${prefix} is not set in the ${doc.layer} layer${ctx.flag('effective') ? '' : ' (--effective for the merged value)'}`,
+          );
+        }
+      }
+      if (ctx.flag('raw')) {
+        ctx.out(rawValue(virtual.value));
+        return;
+      }
+      ctx.print(
+        doc,
+        () => {
+          const lines = configLines(doc, ctx);
+          return prefix
+            ? lines.filter((l) => l === prefix || l.startsWith(`${prefix}.`) || l.startsWith(`${prefix} `))
+            : lines;
+        },
+        virtual,
+      );
     },
   },
   {
