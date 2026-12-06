@@ -2373,8 +2373,8 @@ export class RunExecutor {
       begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
       ws = await this.opts.workspace.prepare(prepInput);
       if (ws.clone && cloneRunner && this.opts.workspace.afterClone) {
-        // Before the clone: a node that dies from here on finds the session and removes it.
-        await this.saveRunState(run, ws).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
+        // No salvage state yet (saved below, once the bases are known): a node that dies during the clone reaps the
+        // half-cloned session at its next start (task 274).
         const tracker = new CloneStepTracker((state, extra) => {
           if (state === 'failed') report('workspace', 'failed', extra);
         });
