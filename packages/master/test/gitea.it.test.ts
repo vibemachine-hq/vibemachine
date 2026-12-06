@@ -191,8 +191,14 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     expect(await api(`/repos/${owner}/it-a-code`, `token ${t2.token}`)).toBe(200);
     expect(await api(`/repos/${owner}/it-a-ref`, `token ${t2.token}`)).toBe(404);
 
+    // The Repos page's machine account state (task VM-795): read with the admin token, the token keeps working.
+    expect(await git.machineAccount('it-a')).toMatchObject({ username: 'vibem-it-a', exists: true, tokens: null });
+    expect((await git.machineAccount('it-a'))?.createdAt).toMatch(/^\d{4}-/);
+    expect(await api(`/repos/${owner}/it-a-code`, `token ${t2.token}`)).toBe(200);
+
     expect(await git.revokePrincipal('it-a')).toBe(true);
     expect(await api(`/repos/${owner}/it-a-code`, `token ${t2.token}`)).toBe(401);
+    expect(await git.machineAccount('it-a')).toMatchObject({ exists: false });
     expect(await git.revokePrincipal('it-a')).toBe(false);
     for (const r of ['it-a-code', 'it-a-ref', 'it-b-code']) await git.deleteRepo(r);
   });
