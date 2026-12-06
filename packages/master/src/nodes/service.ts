@@ -134,7 +134,7 @@ const MOUNTS_WATCH_PROTOCOL = 32;
 import { HealthItems } from '../inbox/health.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
-import { dockerDownSince } from './problems.js';
+import { dockerDownSince, OVERLOAD_SILENCE_MS, overloadedBeat } from './problems.js';
 import { resolveNodeItems } from '../inbox/health.js';
 
 /** The part of a WebSocket the hub uses (the `ws` socket in production, a fake in unit tests). */
@@ -825,12 +825,21 @@ export class NodeService {
    * node between its join and its hello, or reconnecting, is not offline yet.
    */
   private stale(node: Node): boolean {
-    const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;
+    const limit = this.silenceLimit(node);
     const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : undefined;
     if (at !== undefined) return this.now() - at > limit;
     if (this.connected(node.id)) return false;
     const seen = this.seenAt.get(node.id);
     return seen === undefined || this.now() - seen > limit;
+  }
+
+  /**
+   * How long the node may stay silent before it counts as offline: the unreachable limit, or {@link OVERLOAD_SILENCE_MS}
+   * after a heartbeat that showed overload (VM-1043: a starved agent beats late; its channel and runs are kept).
+   */
+  private silenceLimit(node: Node): number {
+    const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;
+    return overloadedBeat(node) ? Math.max(limit, OVERLOAD_SILENCE_MS) : limit;
   }
 
   /** The status an `unreachable` node comes back to: `cordoned` when the owner cordoned it while offline (VM-557). */
@@ -2394,7 +2403,10 @@ export class NodeService {
     for (const [nodeId, conn] of [...this.connections]) {
       if (!conn.greeted || conn.inProcess || conn.buildOnly) continue;
       const last = conn.lastMessageAt ?? conn.greetedAt;
-      if (last === undefined || this.now() - last <= limit) continue;
+      // An overloaded node keeps its channel longer (VM-1043): kill and steer must still reach its runs.
+      const node = this.repos.nodes.get(nodeId);
+      const allowed = node ? Math.max(limit, this.silenceLimit(node)) : limit;
+      if (last === undefined || this.now() - last <= allowed) continue;
       this.dropConnection(nodeId, conn);
       try {
         conn.socket.close(NODE_WS_CLOSE.silent, 'no heartbeat');
@@ -2813,8 +2825,8 @@ export class NodeService {
 
   /**
    * Marks `ready`/`draining` nodes `unreachable` when their last heartbeat is older than 60 s (or they never sent
-   * one, are not connected and were not seen within 60 s: {@link stale}). Connections silent for as long are closed first (VM-642). Returns the nodes that
-   * changed.
+   * one, are not connected and were not seen within 60 s: {@link stale}); 5 min after a heartbeat that showed overload
+   * (VM-1043). Connections silent for as long are closed first (VM-642). Returns the nodes that changed.
    */
   sweep(): Node[] {
     const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;

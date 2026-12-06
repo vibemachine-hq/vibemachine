@@ -156,6 +156,74 @@ describe('mount sources in the heartbeat (task VM-226)', () => {
   });
 });
 
+describe('heartbeats on an overloaded host (VM-1043)', () => {
+  it('a stalled collection still sends a heartbeat with fresh load/RAM; only one collection runs at a time', async () => {
+    vi.useFakeTimers();
+    const sent: { type: string; heartbeat?: Record<string, unknown> }[] = [];
+    const socket = new FakeSocket();
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as unknown as FakeSocket['send'];
+    let calls = 0;
+    let release: ((hb: never) => void) | undefined;
+    let load = 1;
+    const agent = new NodeAgent({
+      master: 'http://127.0.0.1:3117',
+      token: 'vbm_x',
+      hello: () => ({}) as never,
+      // The first collection answers; the second stalls (Docker and CLI probes on a host at load 98).
+      heartbeat: () => {
+        calls++;
+        if (calls === 1) return { cpus: 8, load: [1, 1, 1], accounts: [{ id: 'a1' }] } as never;
+        return new Promise<never>((resolve) => (release = resolve));
+      },
+      quickHeartbeat: () => ({ load: [load, load, load], ram: { total_mb: 14834, free_mb: 550 } }),
+      heartbeatDeadlineMs: 2000,
+      connect: () => socket,
+    });
+    agent.start();
+    socket.readyState = 1;
+    socket.onopen?.({});
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: 'welcome',
+        node_id: '01JQ0000000000000000000001',
+        name: 'steamdeck',
+        proto: 32,
+        heartbeat_interval_ms: 10_000,
+        at: new Date().toISOString(),
+      }),
+    });
+    const beats = () => sent.filter((m) => m.type === 'heartbeat').map((m) => m.heartbeat!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(beats()).toHaveLength(1);
+    expect(beats()[0]).not.toHaveProperty('slow_collect_s');
+    load = 70;
+    await vi.advanceTimersByTimeAsync(10_000);
+    // Not yet: the collection has its deadline.
+    expect(beats()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(beats()).toHaveLength(2);
+    expect(beats()[1]).toMatchObject({
+      cpus: 8,
+      accounts: [{ id: 'a1' }],
+      load: [70, 70, 70],
+      ram: { total_mb: 14834, free_mb: 550 },
+      slow_collect_s: 2,
+    });
+    // The next beats reuse the stalled collection (no pile-up) and go out at once with its age.
+    load = 90;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(calls).toBe(2);
+    expect(beats()).toHaveLength(3);
+    expect(beats()[2]).toMatchObject({ load: [90, 90, 90], slow_collect_s: 10 });
+    // It finishes: the next beat collects again in full.
+    release!({ cpus: 8, load: [5, 5, 5] } as never);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(calls).toBe(3);
+    agent.stop();
+    vi.useRealTimers();
+  });
+});
+
 describe('NodeAgent update offer (task VM-448)', () => {
   it('acts on the update offer of a protocol_mismatch error, read from the raw message, then stops on 4426', () => {
     const sockets: FakeSocket[] = [];

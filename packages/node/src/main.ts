@@ -412,6 +412,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           caps.deployTargets.refused(),
         ),
       heartbeat: () => metrics.collect(),
+      // A stalled collection on an overloaded host still sends fresh load/RAM (VM-1043).
+      quickHeartbeat: () => metrics.quick(),
       // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
       mountCheck: (source) => mountSourceProblem(source, { dataDir: dataDir.root }),
       onAccountsChanged: () => metrics.invalidateAccounts(),
