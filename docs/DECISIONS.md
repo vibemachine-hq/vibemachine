@@ -2964,6 +2964,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   a header with a valid approval of exactly this call mark the request as approved (AsyncLocalStorage), and a
   service's unapproved `ask` throws an error the guard turns into the card. `controllers.allow_approvals` does not
   skip an `ask`: it opens destructive confirmations, and `ask` is the owner's explicit per-capability choice.
+- **2026-12-06 — Permission expiries are a sibling key; a run's permissions are a dispatch stamp (task VM-900, part
+  of VM-864).** Expiries live in `permissions_until.<role>` (key → ISO time) beside `permissions.<role>` in the same
+  layer, not inside the role document. The document stays a plain allow/deny/ask map that presets and the merge patch
+  replace as a whole. The resolver drops expired keys at once, so there is no window until the sweep runs, and the
+  sweep keeps the stored config honest and audited. The run snapshot goes into `Run.stamps` (the run's
+  facts-at-start, no migration). It holds the role and the two layer documents, not the resolved values, so the
+  display explains layer and key like the live view. "Fixed at its start" is applied literally: a deny the owner adds
+  mid-run does not reach a running run. Stopping the run is the immediate lever, which keeps a run's rights
+  predictable for the agent. The dangerous-grant check compares the effective values before and after the patch
+  rather than the keys. A wildcard (`*: allow`, `nodes.*`) counts, and narrowing never asks.
 - **2026-12-06 — CLI list flags, paging and the controllers' MCP default (task VM-854; follows the VM-801 decision).**
   Repeated single-value options used to keep the last value silently (`task ls --status ready --status backlog` listed
   backlog only). The list shorthands (`--status`, `--mode`, `--type`, `--urgency`, `--kind`, `--tag`) of task, run,

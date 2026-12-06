@@ -2347,9 +2347,20 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   volumes of the run's project (`nodes.images_rm`, `nodes.volumes_rm`), the git read proxy (`git.clone`/`git.fetch`
   denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
-  standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted. Still to
-  come: danger warnings, audit, expiry and the per-run snapshot (VM-900), the Settings
-  matrix (VM-901) and the generated rights summary in prompts (VM-902).
+  standing rights or a danger switch. `permissions.*` itself stays a strict owner key whatever is granted.
+  **Dangerous grants, audit, expiry, run snapshot** (task VM-900). A patch that makes a dangerous capability (catalog
+  `danger`: host exec, secret values, push to main or force, danger switches, gates, node exec/manage, global config
+  writes; `*: allow` covers them) newly `allow` for any role is refused with 409 `details.reason: dangerous_grant`
+  (the warning and the grants) unless the owner confirms it (`?confirm_danger=1`, CLI `--yes`). Every change of
+  `permissions*` is audited as `permissions.changed` (who, when, layer, each role key from → to with its expiry,
+  `danger`). `permissions_until.<role>` (strict owner key, same layer) gives keys an expiry (CLI `--for 2h` /
+  `--until`). An expired key stops counting at once, and a 30 s sweep removes it with its expiry, audited as
+  `permissions.expired`. A run's permissions are fixed at dispatch (`Run.stamps.permissions`: its role, and that
+  role's documents and expiries of both layers then). Enforcement for its token resolves against that stamp, so a
+  change applies from the next run, and a re-dispatch keeps the first stamp. Controllers stay live, and runs from
+  before VM-900 resolve live. `GET /permissions?run=<id>` (CLI `vibem permissions show --run <id>`, `vibem run
+  show`) and the run page's Permissions card show them with `fixed_at`. Still to come: the Settings matrix (VM-901)
+  and the generated rights summary in prompts (VM-902).
 
 ## 13. MCP and skills
 Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations can attach third-party MCP servers
