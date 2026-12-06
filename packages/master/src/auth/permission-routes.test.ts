@@ -93,6 +93,11 @@ describe('route capabilities (VM-898)', () => {
       'retryProvisionStep',
       // VM-809: each check reads through the API with the caller's credentials, so those reads decide.
       'waitFor',
+      // VM-994: a session's own chat requests; the handlers limit run tokens to their own run.
+      'createChatRequest',
+      'getRunChatRequests',
+      'getChatRequest',
+      'cancelChatRequest',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
       .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))
