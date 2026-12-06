@@ -69,8 +69,8 @@ scan only what is new.
 - With `push_public` in the gates, the approval is asked only after a clean scan, and the item starts with
   `scan: clean (N commits, gitleaks vX)`. With the scan in place you can remove `push_public` from the gates and let
   clean merges reach the mirror on their own.
-- The Repos page shows each mirror's last scan (linked to the job log) and last push. The master image ships
-  gitleaks; a master without it blocks every push with a `gitleaks-unavailable` finding until it is installed (or
+- The Repos page shows each mirror's last scan (linked to the job log) and last push. The master image and the
+  native bundle ship gitleaks; a master without it blocks every push with a `gitleaks-unavailable` finding until it is installed (or
   `VIBEM_GITLEAKS` points at it).
 
 ## 5. When a push fails

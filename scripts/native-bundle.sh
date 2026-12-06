@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Native release bundle (SPEC §3.4, task VM-582): `vibemachine-<version>-linux-<arch>.tar.gz` (+ `.sha256`) from a
 # built vibemachine image of that architecture — its /app (master with production node_modules, CLI, web UI, probes),
-# its Node.js 22 binary and its gitleaks (app/bin, VM-906) — plus images/native/install.sh. The image is built natively per arch (CLAUDE.md rule 4),
-# so the native modules in the bundle match; the bundle needs glibc ≥ the image's (Debian bookworm).
+# its Node.js 22 binary and its gitleaks (app/bin, VM-906) — plus images/native/install.sh. The image is built
+# natively per arch (CLAUDE.md rule 4), so the native modules in the bundle match; the bundle needs glibc ≥ the
+# image's (Debian bookworm).
 #
 #   scripts/native-bundle.sh [--image vibemachine:dev] [--out dist-native] [--version <v>]
 #
@@ -55,7 +56,7 @@ docker cp -L "$cid:/usr/local/bin/node" - | tar -C "$root/node/bin" -xf -
 # gitleaks for the master's mirror pre-push scan (VM-869/VM-906): the image's pinned, checksum-checked binary
 # (images/vibemachine/Dockerfile, MIT, THIRD_PARTY.md); install.sh points the master unit's VIBEM_GITLEAKS at it.
 mkdir -p "$root/app/bin"
-docker cp -L "$cid:/usr/local/bin/gitleaks" - 2>/dev/null | tar -C "$root/app/bin" -xf - ||
+docker cp -L "$cid:/usr/local/bin/gitleaks" - 2>/dev/null | tar -C "$root/app/bin" -xf - 2>/dev/null ||
   { echo "image $image has no /usr/local/bin/gitleaks (built before VM-869?): rebuild it" >&2; exit 2; }
 chmod 755 "$root/node/bin/node" "$root/app/master/dist/main.js" "$root/app/bin/gitleaks"
 cp images/native/install.sh "$root/install.sh"

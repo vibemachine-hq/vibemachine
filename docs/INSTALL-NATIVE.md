@@ -3,7 +3,9 @@
 VibeMachine also installs as plain systemd services (SPEC §3.4): the master, a node, or both on one machine. Runs on
 such a node use the `host` runtime (systemd transient units, weaker isolation than Docker) unless Docker is present
 too. Requirements: Linux `amd64` or `arm64` with systemd and glibc 2.36 or newer (Debian 12, Ubuntu 22.04 or newer).
-The release bundle carries its own Node.js 22; nothing else is installed.
+The release bundle carries its own Node.js 22 and the image's gitleaks (`<prefix>/current/bin/gitleaks`: the master
+unit sets `VIBEM_GITLEAKS` to it for the mirror pre-push scan, VM-906; a `VIBEM_GITLEAKS` in `vibemachine.env` wins);
+nothing else is installed.
 
 ## Bundle
 
@@ -14,6 +16,7 @@ native `vibemachine` image of that architecture:
 scripts/native-bundle.sh --image vibemachine:dev --out dist-native
 ```
 
+The image must carry `/usr/local/bin/gitleaks` (images built since VM-869); the script refuses an older one.
 `<version>` is the image's build identity (`0.4.0+3ecb144f`: its version label, else the build stamp it carries), the
 same build its master and nodes report; `--version` overrides it.
 
