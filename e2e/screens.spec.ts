@@ -206,7 +206,7 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
       // Every section in one picker, the count labelled.
       const picker = page.getByRole('combobox', { name: 'Settings section' });
       await expect(picker).toBeVisible();
-      await expect(picker.locator('option')).toHaveCount(18);
+      await expect(picker.locator('option')).toHaveCount(19);
       await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden();
     }
     await check(page, w, info, `vm732-general-${theme}`);
