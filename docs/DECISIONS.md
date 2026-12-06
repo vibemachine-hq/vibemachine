@@ -228,6 +228,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     recorded HTTP, self-hosted providers in containers, live smoke tests for cloud providers as owner checks with
     owner-provided test tokens.
 
+71. **One Tools section: Tools and Packages merged** (owner 2026-12-06, request in the global controller chat; task
+    VM-865, SPEC §17.32.1): one list per scope is the only way to add a tool, for the owner and for agents; the nix
+    package lists are derived from it and no longer edited by hand. A nixpkgs package that is not in the catalog becomes
+    a custom entry. `vibem pkg install|rm` stay as deprecated aliases; agent requests keep their approval policy
+    (`packages.agent_policy` → `tools.agent_policy` with an alias). The nixpkgs revision, pins, sync and gc stay as
+    internal machinery under Tools → Advanced (Nix). Migration with a dry-run diff first; no node loses a package.
+
 ## Agent decisions
 
 - 2026-11-24 (task 7): the `vibemachine` image has **no git binary** (keeps it under the 400 MB budget: 363 MB
@@ -2900,3 +2907,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   container (the provider CLI needs them) remain the documented exception. (8) "Integration" the entity is distinct
   from the repo's integration strategy (§17.13), which keeps its name. (9) Generic git remotes stay per-repo URLs
   with a credential (VM-833), not integrations: they have no API to detect or health-check.
+- **2026-12-06 — One tool list: the choices decision 71 left open (task VM-871, SPEC §17.32.1).** (1) The project
+  list is a new key `tools.project` (effective per project, `tools.require` becomes its alias), not a project-layer
+  `tools.preinstall`: config arrays are replaced whole across layers, so a project value of `tools.preinstall` would
+  hide the node-wide list in the effective config. (2) Only the owner's adds create custom catalog entries; a
+  controller or an approved agent request lists `nix:<attr>` in the project list. The catalog is the set agents may
+  add without asking (`agent_policy: catalog`), so a project-level add must not widen it for every project. For the
+  same reason project lists migrate to `nix:` entries, while the owner's `packages.shared` and `packages.catalog`
+  migrate to custom entries as the owner asked. (3) The migration is an owner action (dry run, then apply), not an
+  automatic upgrade step; until it is applied the legacy lists are unioned into the derived profiles, so neither the
+  upgrade nor the migration can remove a package (apply refuses a profile that would shrink). (4) `tools.preinstall`
+  grows to 500 entries, the size of `packages.shared`. (5) `POST /tools/list {add, remove, project?}` does the
+  resolve-and-patch in one audited call, so the CLI and UI do not create the custom entry and patch the list in two
+  steps.
