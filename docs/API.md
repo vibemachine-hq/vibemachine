@@ -134,6 +134,12 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   runs once, within 24 h of the approval, and the item is resolved. Otherwise: open → 409 `confirmation_pending`;
   rejected/closed → 403 `confirmation_rejected`; another call or controller, already used, expired → 409
   `confirmation_invalid`. A failed confirmed call leaves the approval unused. Owners never need it.
+  **`ask` permissions** (task VM-899) use the same card and repeat for runs and controllers: a call that needs a
+  capability set to `ask` for the caller's role (`permissions.<role>`, SPEC §12) answers 409 `confirmation_required`
+  with `details {inbox_item_id, operation, status, reason: "permission_ask", capability, role}`. The card is titled
+  `Allow once: …` and names the caller, its role, the capability and the layer and key that set `ask`. The approved
+  repeat runs once. This holds for route capabilities and for those a service resolves (task actions and fields,
+  config security keys). An `ask` on a visibility capability (`inbox.read_project`) acts as `deny`.
   Exception: a controller with both `controllers.allow_all` and `controllers.allow_approvals` on skips it (VM-290).
 - `controllers.allow_all` (SPEC §10 "Allow everything", task VM-290): while the owner's switch is on for a controller
   (its project's effective config; the global config for `controller:global`), owner-only routes (scope **O**) answer
