@@ -86,7 +86,8 @@ function tokenOf(role: PermissionRole): { token: string; project: Project } {
 
 /** The owner sets a role's document in the global layer, or in a project's layer. */
 async function setPermissions(role: PermissionRole, doc: PermissionRoleDoc | null, p?: Project) {
-  const url = p ? `/projects/${p.id}/config` : '/config';
+  // The owner confirms dangerous grants (VM-900) — these tests are about enforcement, not the warning.
+  const url = `${p ? `/projects/${p.id}/config` : '/config'}?confirm_danger=1`;
   const res = await call('PATCH', url, owner, { permissions: { [role]: doc } });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }

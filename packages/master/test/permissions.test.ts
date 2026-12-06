@@ -161,7 +161,9 @@ describe('only the owner changes permissions (VM-864 safety rule)', () => {
       expect((await call('PATCH', '/projects/demo/config', run, widen)).status, mode).toBe(403);
       expect((await call('PATCH', '/config', run, widen)).status, mode).toBe(403);
     }
-    expect((await call('PATCH', '/projects/demo/config', owner, widen)).status).toBe(200);
+    // A dangerous grant needs the owner's confirmation (VM-900).
+    expect((await call('PATCH', '/projects/demo/config', owner, widen)).status).toBe(409);
+    expect((await call('PATCH', '/projects/demo/config?confirm_danger=1', owner, widen)).status).toBe(200);
     const view = (await call('GET', '/permissions?project=demo', owner)).body;
     expect(entry(view, 'project_controller', 'tokens.manage')).toMatchObject({ value: 'allow', key: '*' });
     expect(entry(view, 'dev', 'secrets.read_value')).toMatchObject({ value: 'allow', source: 'project' });
