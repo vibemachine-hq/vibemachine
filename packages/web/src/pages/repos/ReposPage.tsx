@@ -400,7 +400,7 @@ function RepoCard({
         </Field>
         {r.credential ? (
           <Field label="Credential">
-            <Pill tone="yellow" mono>
+            <Pill tone="yellow" mono wrap>
               {r.credential}
             </Pill>
           </Field>

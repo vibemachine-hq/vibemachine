@@ -3091,7 +3091,8 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
 }, info) => {
   const w = watch(page);
   const p = info.project.name;
-  const mirror = `pub-${p}`;
+  // A long name: the auto-named secret chip must wrap inside the card at 390 px (VM-914).
+  const mirror = `pub-${p}-mirror-with-a-long-name`;
   const secret = `MIRROR_PICK_${p.toUpperCase()}`;
   type R = {
     name: string;
@@ -3128,6 +3129,12 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
     await expect(dialog).toHaveCount(0);
     const row = card.locator(`[data-mirror="${mirror}"]`);
     await expect(row).toContainText(/MIRROR_SHOP_/);
+    const chip = row.getByTitle("Vault secret with the mirror's credential");
+    const [chipBox, rowBox] = [await chip.boundingBox(), await row.boundingBox()];
+    expect(chipBox!.x + chipBox!.width, 'the secret chip stays inside the mirror card').toBeLessThanOrEqual(
+      rowBox!.x + rowBox!.width + 1,
+    );
+    await check(page, w, info, 'vm914-mirror-long-secret');
     await expect(row).toContainText('manual pushes only');
     await expect(row).toContainText('never pushed');
     // The push_public gate is on by default: the note links to the gates setting.

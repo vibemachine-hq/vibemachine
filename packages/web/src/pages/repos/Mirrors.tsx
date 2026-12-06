@@ -208,7 +208,7 @@ function MirrorRow({
           <Pill tone="tx3">manual</Pill>
         )}
         {m.credential ? (
-          <Pill tone="yellow" mono title="Vault secret with the mirror's credential">
+          <Pill tone="yellow" mono wrap title="Vault secret with the mirror's credential">
             {m.credential}
           </Pill>
         ) : (

@@ -41,7 +41,7 @@ export function Pill({
   return (
     <span
       title={title}
-      className={`inline-flex items-center gap-1 rounded-full px-2 text-[11px] leading-[20px] font-semibold ${wrap ? 'max-w-full min-w-0 break-words whitespace-normal' : 'shrink-0 whitespace-nowrap'} ${mono ? 'font-mono' : ''}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2 text-[11px] leading-[20px] font-semibold ${wrap ? 'max-w-full min-w-0 whitespace-normal [overflow-wrap:anywhere]' : 'shrink-0 whitespace-nowrap'} ${mono ? 'font-mono' : ''}`}
       style={{ color: VAR[tone], background: `color-mix(in srgb, ${VAR[tone]} 14%, transparent)` }}
     >
       {children}
