@@ -7137,6 +7137,7 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
   const first = page
     .locator('article')
     .filter({ has: page.getByTestId('got-it') })
+    .filter({ hasText: 'tasks_created guard' })
     .first();
   await expect(first.getByRole('button', { name: 'Got it', exact: true })).toBeVisible();
   await expect(first.getByRole('button', { name: 'Got it for all 2 like this' })).toBeVisible();
@@ -7777,7 +7778,7 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   await page.getByRole('button', { name: 'Done — it works' }).click();
   await expect.poll(() => answers.length).toBe(2);
   expect(answers[1]).toEqual({ option: 'done', text: 'step 1: port 3118 busy' });
-  await expect(page.getByRole('button', { name: 'Discuss' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Discuss', exact: true })).toBeVisible();
   // Refetches after the answers may still be in the mocked handler when the page closes ("Response has been disposed").
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
@@ -7837,7 +7838,7 @@ test('inbox: in danger mode an owner check offers Take this check, which hands i
   // Off: no Take button.
   await page.goto(`${base()}/inbox?item=${target}`);
   await settle(page);
-  await expect(page.getByRole('button', { name: 'Discuss' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Discuss', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Take this check' })).toHaveCount(0);
   // On: the button, in danger red, next to Discuss.
   danger = true;
@@ -11913,15 +11914,20 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   // The open list puts the low-urgency agent decision after every other item.
   await page.goto(`${base()}/inbox`);
   await settle(page);
-  const cards = await page.getByRole('region', { name: 'Inbox items' }).locator('article').allInnerTexts();
-  const first = cards.findIndex((c) => c.includes('agent decision'));
-  expect(first).toBeGreaterThan(0);
-  expect(cards.slice(first).every((c) => /\blow\b/.test(c))).toBe(true);
-  // The Agent decisions filter (desktop chip row or phone quick filter).
-  const chip = page
-    .getByRole('button', { name: /^agent decisions$/i })
-    .filter({ visible: true })
-    .first();
+  // Grouped (VM-929): in every task group the agent decisions (FYI, low urgency) follow the cards that need you —
+  // as cards, or rolled into one bundle row.
+  const groups = page.getByTestId('inbox-task');
+  let decisions = 0;
+  for (const g of await groups.all()) {
+    const cards = await g.locator('article, [data-testid="fyi-bundle"]').allInnerTexts();
+    const first = cards.findIndex((c) => /agent decision/.test(c));
+    if (first < 0) continue;
+    decisions++;
+    expect(cards.slice(first).every((c) => /agent decision/.test(c))).toBe(true);
+  }
+  expect(decisions).toBeGreaterThan(0);
+  // The Agent decisions type chip (VM-929: one chip row at every width).
+  const chip = page.getByRole('group', { name: 'Types' }).getByRole('button', { name: /^agent decisions/i });
   await chip.click();
   await expect(page).toHaveURL(/type=assumption/);
   await check(page, w, info, 'inbox-agent-decisions');
@@ -11962,7 +11968,7 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   // Discuss opens the project controller.
   await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
   await settle(page);
-  await page.getByRole('button', { name: 'Discuss' }).click();
+  await page.getByRole('button', { name: 'Discuss', exact: true }).click();
   await expect.poll(() => discussed).toBe(1);
   await expect(page).toHaveURL(/\/projects\/shop\/controller/);
   // The task drawer shows each assumption's inbox state.

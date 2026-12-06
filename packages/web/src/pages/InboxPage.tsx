@@ -679,7 +679,10 @@ export function InboxPage() {
   const projectName = (id: string | null, ref?: InboxItem['project']) => {
     if (!id) return 'Platform';
     const p = projectMap.get(id);
-    if (!p) return ref?.name ?? (allProjects.data ? '(deleted)' : 'project');
+    if (!p) {
+      if (!allProjects.data) return ref?.name ?? 'project';
+      return ref ? `${ref.name} (deleted)` : '(deleted)';
+    }
     return p.status === 'archived' ? `${p.name} (archived)` : p.name;
   };
   const mutations = useInboxMutations();
