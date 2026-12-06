@@ -2,11 +2,10 @@
 # Cluster integration test (task VM-265, part 1 of VM-197): a throwaway master and two nodes from this tree, joined
 # with the CA pin; runs packages/master/test/cluster.it.test.ts against them and removes everything on exit.
 #
-# No image build: inside a run the Docker proxy forces the classic builder, which cannot build
-# images/vibemachine/Dockerfile (COPY --chmod). Instead the containers start from an existing base image
-# (VIBEM_IT_CLUSTER_IMAGE, default vibemachine:dev — tini, the entrypoint, Node and the /app layout) and this tree's
-# fresh build (pnpm build) is copied over it with `docker cp` before they start (no bind mounts: the proxy refuses
-# them). The base image must be close to this tree's dependencies (an image of a recent main).
+# No image build: the containers start from an existing base image (VIBEM_IT_CLUSTER_IMAGE, default vibemachine:dev —
+# tini, the entrypoint, Node and the /app layout; a run builds a fresh one with scripts/image-build.sh, task VM-920,
+# ~4 min) and this tree's fresh build (pnpm build) is copied over it with `docker cp` before they start (no bind
+# mounts: the proxy refuses them). The base image must be close to this tree's dependencies (an image of a recent main).
 #
 # Names: vibem-test-cluster-master / -node-1 / -node-2 on the network vibem-test-cluster; inside a run each gets the
 # run id's suffix (scripts/it-docker.sh) and the test reaches the master by container name. On the host the master
@@ -54,7 +53,7 @@ if ! command -v docker >/dev/null; then
   exit 2
 fi
 docker image inspect "$image" >/dev/null 2>&1 || {
-  echo "base image $image not found (build it on the host: docker build -f images/vibemachine/Dockerfile -t vibemachine:dev .)" >&2
+  echo "base image $image not found (build it with scripts/image-build.sh; inside a run it tags vibem-test-vibemachine:<run id>: set VIBEM_IT_CLUSTER_IMAGE to it)" >&2
   exit 2
 }
 # The overlay below replaces only dist/: the base image's node_modules must already hold every runtime dependency of
@@ -93,17 +92,17 @@ missing_deps() {
 }
 missing="$(missing_deps "$image")"
 if [ -n "$missing" ]; then
-  # The newest other local VibeMachine image that has them, as a hint (runs cannot rebuild vibemachine:dev).
+  # The newest other local VibeMachine image that has them, as a hint (a run builds its own with scripts/image-build.sh).
   hint=""
   for cand in $(docker images --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | sort -r | cut -f2 \
-    | grep -E '(^|/)vibemachine:' | grep -vx "$image" | head -10); do
+    | grep -E '(^|/|vibem-test-)vibemachine:' | grep -vx "$image" | head -10); do
     if [ -z "$(missing_deps "$cand")" ]; then hint="$cand"; break; fi
   done
   echo "cluster-it: base image $image is older than this tree: its node_modules lack ${missing}." >&2
   if [ -n "$hint" ]; then
     echo "cluster-it: the newest local image that has them: VIBEM_IT_CLUSTER_IMAGE=$hint scripts/cluster-it.sh" >&2
   else
-    echo "cluster-it: rebuild it on the host (docker build -f images/vibemachine/Dockerfile -t vibemachine:dev .) or set VIBEM_IT_CLUSTER_IMAGE" >&2
+    echo "cluster-it: rebuild it with scripts/image-build.sh (in a run: vibem-test-vibemachine:<run id>) and set VIBEM_IT_CLUSTER_IMAGE" >&2
   fi
   exit 2
 fi

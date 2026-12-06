@@ -19,7 +19,7 @@ if ! command -v docker >/dev/null; then
   exit 2
 fi
 docker image inspect "$image" >/dev/null 2>&1 || {
-  echo "base image $image not found (build it on the host: docker build -f images/vibemachine/Dockerfile -t vibemachine:dev .)" >&2
+  echo "base image $image not found (build it with scripts/image-build.sh; inside a run it tags vibem-test-vibemachine:<run id>: set VIBEM_IT_BACKUP_IMAGE to it)" >&2
   exit 2
 }
 suffix=""
