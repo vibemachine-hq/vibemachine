@@ -3086,3 +3086,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   sent to review by the owner or a controller gets the same design review item as from its design run (naming the
   task's newest design run, if any); a dev run reviewing a design task still goes to tests. An OOM retry counts as an
   automatic start: a paused project does not restart a killed run by itself.
+
+- **2026-12-06 — Sleep is the existing idle state, on demand (task VM-957, part of VM-950).** The owner asked for a
+  Sleep that stops a controller/chat container and frees its node without losing context. An `idle` session already
+  does that: its container is gone, placement counts only queued/starting/running runs, no run holds an account slot,
+  and the next message resumes it with `--resume`. So Sleep is not a new run status but a `run.control` action (`sleep`,
+  node protocol 38) that fires the node's idle let-go now — after the current turn when one runs — and the UI calls idle
+  sessions "sleeping". The fixed 30-minute idle time became `sessions.auto_sleep_minutes.{controller,chat}` (default
+  30; 0 = never; at least 5, the shortest prompt-cache time). The Sleep button is left out of the narrow phone status
+  bar, where it clipped the session state; phones rely on auto-sleep and the CLI. Wake-ups and background jobs of a
+  sleeping session (VM-958) and waking when the node or account is gone (VM-959) are separate tasks.
+

@@ -2120,8 +2120,13 @@ event's `data.placement`.
   unchanged as normal text.
 - **Session lifecycle** (tasks 359, 360): controller and chat runs are interactive — the node keeps the CLI's input
   open across messages (`POST /runs/:id/input` → `run.input`) and lets the session go after
-  `INTERACTIVE_IDLE_MINUTES` (30) without input: the run becomes **`idle`** (not ended, no merge, run tokens revoked)
-  and the node keeps its session dir and worktree. The next message resumes it on the same node (`run.start` with the
+  `sessions.auto_sleep_minutes.<controller|chat>` (default 30, 0 = never; task VM-957; taken-over work runs: 30) without
+  input: the run becomes **`idle`** — shown as **sleeping** (not ended, no merge, run tokens revoked, no node
+  reservation, no account slot) — and the node keeps its session dir and worktree. **Sleep** (task VM-957) does this on
+  demand: `POST /runs/:id/control {action: sleep}` (node protocol 38), `vibem run sleep <id>`, `vibem controller sleep
+  [--global]` and the Sleep button of the controller/chat bar (desktop widths); the node lets the session go at once
+  between turns, else right after the current one (reason `put to sleep`). The provider's prompt cache is cold after a
+  long sleep, so the first turn after it costs more; auto-sleep is never shorter than 5 min. The next message resumes it on the same node (`run.start` with the
   provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
   A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.
   Stopping an idle run ends it `stopped`; the master also sends its node `run.stop` (no `keep`), which drops the kept
