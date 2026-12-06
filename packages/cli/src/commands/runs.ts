@@ -601,6 +601,14 @@ export const runCommands: Command[] = [
           ['node mounts', (r.stamps.node_mounts ?? []).map((m) => `${m.source} → ${m.target} (${m.mode})`)],
           ['node env', r.stamps.node_env ?? []],
           ['node caps', r.stamps.node_caps ?? []],
+          // Fixed at dispatch (task VM-900): the role and the overrides it had then; details with permissions show.
+          [
+            'permissions',
+            r.stamps.permissions
+              ? `${r.stamps.permissions.role}, fixed ${r.stamps.permissions.at}` +
+                `${permissionOverrides(r.stamps.permissions)} (vibem permissions show --run ${r.id})`
+              : undefined,
+          ],
         ]),
       );
     },
@@ -1091,4 +1099,13 @@ export function pauseLines(pause: PauseState | undefined, pendingOnly = false): 
     out.push(`pause points: ${pause.pending.map((p) => `${p.label}${p.focus ? ' [focus]' : ''}`).join(' · ')}`);
   }
   return out;
+}
+
+/** `, overrides: global {…}, project {…}` of a run's permission snapshot, or `, shipped defaults` (VM-900). */
+function permissionOverrides(p: { global: object | null; project: object | null }): string {
+  const parts = [
+    ...(p.global && Object.keys(p.global).length ? [`global ${JSON.stringify(p.global)}`] : []),
+    ...(p.project && Object.keys(p.project).length ? [`project ${JSON.stringify(p.project)}`] : []),
+  ];
+  return parts.length ? `, overrides: ${parts.join(', ')}` : ', shipped defaults';
 }

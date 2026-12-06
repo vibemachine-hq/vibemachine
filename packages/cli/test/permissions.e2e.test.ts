@@ -40,14 +40,24 @@ describe('vibem permissions (VM-897)', () => {
     expect(diff.out).toMatch(/^ {2}git\.fetch {2}allow -> deny {2}project git\.\*$/m);
     expect(diff.out).not.toContain('test  Test runs');
 
-    // A dangerous grant warns.
+    // A dangerous grant warns and needs --yes (VM-900); --for lets it expire.
     const danger = await vibem(['permissions', 'set', 'chat', 'secrets.read_value', 'allow']);
-    expect(danger.code).toBe(0);
+    expect(danger.code).toBe(2);
     expect(danger.err).toMatch(/^warning: this grants dangerous capabilities/);
+    expect(danger.err).toContain('add --yes');
+    const granted = await vibem(['permissions', 'set', 'chat', 'secrets.read_value', 'allow', '--yes', '--for', '2h']);
+    expect(granted.code, granted.err).toBe(0);
+    expect(granted.out).toMatch(/^chat secrets\.read_value = allow until \d{4}-\d\d-\d\dT.* \(project config v\d+\)$/m);
+    const timed = await vibem(['permissions', 'show', '--role', 'chat']);
+    expect(timed.out).toMatch(
+      /^ {2}secrets\.read_value {2}allow {2}project secrets\.read_value {2}until \S+ {2}DANGER$/m,
+    );
     expect((await vibem(['permissions', 'set', 'chat', 'secrets.read_value', 'default'])).code).toBe(0);
+    expect((await vibem(['permissions', 'set', 'chat', 'tasks.note', 'allow', '--for', 'soon'])).code).toBe(2);
 
     // Presets replace the role's document of the layer.
-    const full = await vibem(['permissions', 'preset', 'dev', 'full']);
+    expect((await vibem(['permissions', 'preset', 'dev', 'full'])).code).toBe(2);
+    const full = await vibem(['permissions', 'preset', 'dev', 'full', '--yes']);
     expect(full.code, full.err).toBe(0);
     expect(full.err).toContain('warning: this grants dangerous');
     const json = await vibem(['permissions', 'show', '--role', 'dev', '--json']);
@@ -74,9 +84,37 @@ describe('vibem permissions (VM-897)', () => {
     expect((await vibem(['permissions', 'preset', 'dev', 'everything'])).code).toBe(2);
     const project = m.db.repos.projects.getBySlug('rights')!;
     const ctl = m.tokens.create({ scope: `controller:${project.id}` }).secret;
-    const refused = await vibem(['permissions', 'set', 'project_controller', '*', 'allow'], ctl);
+    const refused = await vibem(['permissions', 'set', 'project_controller', '*', 'allow', '--yes'], ctl);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain('only the owner can change permissions');
     expect((await vibem(['permissions', 'show', '--role', 'project_controller'], ctl)).code).toBe(0);
+  });
+
+  it('show --run: a run’s permissions as fixed at its start (VM-900)', async () => {
+    const project = m.db.repos.projects.getBySlug('rights')!;
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'research',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    const at = '2026-12-06T09:00:00.000Z';
+    m.db.repos.runs.update(run.id, {
+      stamps: {
+        permissions: {
+          role: 'research',
+          at,
+          global: null,
+          project: { memory: { write: 'deny' } },
+          until: { global: null, project: null },
+        },
+      },
+    });
+    const shown = await vibem(['permissions', 'show', '--run', run.id, '--changed']);
+    expect(shown.code, shown.err).toBe(0);
+    expect(shown.out).toContain(`permissions of run ${run.id} (fixed at its start, ${at})`);
+    expect(shown.out).toMatch(/^ {2}memory\.write {2}allow -> deny {2}project memory\.write$/m);
   });
 });
