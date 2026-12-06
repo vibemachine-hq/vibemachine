@@ -52,6 +52,9 @@ async function listenFresh(build: (port: number) => FastifyInstance): Promise<{ 
   return { app, port };
 }
 
+/** Runs whose role a permissions layer denies git.clone/git.fetch (task VM-898). */
+const deniedRuns = new Set<string>();
+
 beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-read-proxy-'));
   const root = join(tmp, 'git');
@@ -71,10 +74,15 @@ beforeEach(async () => {
   proxy = new GitReadProxy();
   const fr = await listenFresh(() => {
     const app = Fastify();
-    registerGitReadProxy(app, proxy, {
-      cloneUrl: async (repo) => `http://127.0.0.1:${upPort}/git/${repo}.git`,
-      authorization: async () => `Basic ${Buffer.from(`owner:${UPSTREAM_SECRET}`).toString('base64')}`,
-    });
+    registerGitReadProxy(
+      app,
+      proxy,
+      {
+        cloneUrl: async (repo) => `http://127.0.0.1:${upPort}/git/${repo}.git`,
+        authorization: async () => `Basic ${Buffer.from(`owner:${UPSTREAM_SECRET}`).toString('base64')}`,
+      },
+      (runId) => !deniedRuns.has(runId),
+    );
     return app;
   });
   front = fr.app;
@@ -91,6 +99,21 @@ afterEach(async () => {
 });
 
 describe('git read proxy (task VM-236)', () => {
+  it('a run whose role is denied git.clone/git.fetch is refused with 403 before the upstream (VM-898)', async () => {
+    const runId = '01RUN0000000000000000000009';
+    const { username, token } = proxy.issue(runId, ['shop-code']);
+    deniedRuns.add(runId);
+    try {
+      const denied = await git(tmp, 'clone', '-q', `http://${username}:${token}@${base}/shop-code.git`, 'denied');
+      expect(denied.code).not.toBe(0);
+      expect(denied.out).toMatch(/403/);
+    } finally {
+      deniedRuns.delete(runId);
+    }
+    const allowed = await git(tmp, 'clone', '-q', `http://${username}:${token}@${base}/shop-code.git`, 'allowed');
+    expect(allowed).toMatchObject({ code: 0 });
+  });
+
   it('a run token clones and fetches its own repo only; push is refused; a revoked token stops working', async () => {
     const { username, token } = proxy.issue('01RUN0000000000000000000001', ['shop-code']);
     const url = (repo: string, secret = token) => `http://${username}:${secret}@${base}/${repo}.git`;
