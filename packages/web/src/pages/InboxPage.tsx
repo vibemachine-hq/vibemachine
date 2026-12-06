@@ -895,7 +895,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     });
 
   return (
-    <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
+    // `w-full`: inside the project page's flex column (task VM-1027) an auto-margin item would shrink to its content
+    // (up to 1240 px, wider than a phone) instead of filling the column.
+    <div data-inbox-page className="mx-auto flex w-full max-w-[1240px] min-w-0 flex-col gap-3">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2" aria-live="polite">
           {view === 'open' ? (
