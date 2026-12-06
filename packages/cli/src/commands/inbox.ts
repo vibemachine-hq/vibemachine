@@ -37,6 +37,7 @@ export const inboxLine = (i: InboxItem) =>
     i.urgency !== 'normal' && i.urgency,
     i.blocking && 'blocking',
     i.gate && `gate:${i.gate}`,
+    i.group_key && `group:${i.group_key}`,
     oneLine(i.title, 80),
     i.status === 'open' && i.auto_resolve_at && `auto ${i.default_option ?? ''} at ${i.auto_resolve_at}`,
     i.muted_until && Date.parse(i.muted_until) > Date.now() && `muted until ${i.muted_until}`,
@@ -65,7 +66,9 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
       ['tasks', names.tasks ?? i.task_ids],
       ['run', i.run_id],
       ['created', `${i.created_at} by ${i.created_by}`],
+      ['group', i.group_key],
       ['default', i.default_option],
+      ['recommended', i.recommended_option],
       ['auto resolve at', i.auto_resolve_at],
       ['check', i.dedup_key],
       ['muted until', i.muted_until],
@@ -79,6 +82,7 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
               `  ${line(
                 `${oneLine(o.key, 50)}: ${oneLine(o.label, 200)}`,
                 o.key === i.default_option && '(default)',
+                o.key === i.recommended_option && '(recommended)',
                 o.description && `- ${oneLine(o.description, 200)}`,
               )}`,
           ),
@@ -187,6 +191,69 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
   }
 }
 
+/** Items that no longer wait for an answer (task VM-927). */
+const settled = (i: InboxItem) => i.status !== 'open';
+
+/**
+ * Waits until every listed item — or every item of a question group — is answered, auto-resolved or resolved
+ * (task VM-927): a run that asked a group continues once all its questions are answered. Prints each answer as it
+ * arrives (stderr) and the answers at the end (stdout; `--json`: the items).
+ */
+async function waitForAnswers(ctx: Context, ids: readonly string[], group: string | undefined): Promise<number> {
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? APPROVAL_WAIT_S) * 1000;
+  const project = ctx.str('project') ?? ctx.settings.project;
+  const load = async (): Promise<InboxItem[]> => {
+    const byId = await Promise.all(ids.map((id) => ctx.call('getInboxItem', { params: { id } })));
+    if (!group) return byId;
+    const page = await ctx.call('listInbox', {
+      query: { group, limit: 200, ...(project ? { project } : {}) } as never,
+    });
+    const seen = new Set(byId.map((i) => i.id));
+    return [...byId, ...page.items.filter((i) => !seen.has(i.id))];
+  };
+  const told = new Set<string>();
+  let items = await load();
+  if (items.length === 0) {
+    ctx.io.err(`vibem: no inbox items${group ? ` in group ${group}` : ''}`);
+    return 1;
+  }
+  ctx.io.err(`waiting for answers to ${items.length} item(s)${group ? ` of group ${group}` : ''}…`);
+  for (;;) {
+    for (const i of items.filter(settled)) {
+      if (told.has(i.id)) continue;
+      told.add(i.id);
+      ctx.io.err(`answered ${i.id} ${oneLine(i.title, 60)}: ${answerText(i)}`);
+    }
+    const open = items.filter((i) => !settled(i));
+    if (open.length === 0) {
+      ctx.print(items, () => items.map((i) => `${i.id}  ${oneLine(i.title, 60)} → ${answerText(i)}`));
+      return 0;
+    }
+    if (now() >= deadline) {
+      ctx.io.err(
+        `vibem: ${open.length} of ${items.length} still open after the timeout (${open.map((i) => i.id).join(', ')}); ` +
+          'continue with other work and check back',
+      );
+      return 1;
+    }
+    await sleep(APPROVAL_POLL_MS);
+    items = await load();
+  }
+}
+
+/** One line of an item's outcome. */
+function answerText(i: InboxItem): string {
+  const a = i.answer;
+  if (!a) return i.status;
+  const label = i.options.find((o) => o.key === a.option)?.label;
+  const said = [a.option && (label ? `${a.option} (${oneLine(label, 60)})` : a.option), a.text && oneLine(a.text, 200)]
+    .filter(Boolean)
+    .join(': ');
+  return `${said || i.status} by ${a.by}`;
+}
+
 const listOptions = {
   status: {
     type: 'string',
@@ -203,13 +270,16 @@ const listOptions = {
   },
   urgency: { type: 'string', multiple: true, value: '<urgency,…>', description: 'low|normal|urgent (a,b)' },
   project: { ...projectOpt, value: '<slug|global>', description: 'only this project, or global (default all)' },
+  group: { type: 'string', value: '<group>', description: 'only the questions of this group (VM-927)' },
 } as const;
 
 function listInbox(ctx: Context, mine: boolean): Promise<InboxItem[]> {
   const project = ctx.str('project');
+  const group = ctx.str('group');
   const extra = {
     ...ctx.anyOf('status', 'type', 'urgency'),
     ...(project ? { project } : {}),
+    ...(group ? { group } : {}),
     ...(mine ? { mine: true } : {}),
   };
   return ctx.list((query) => ctx.call('listInbox', { query: query as never }), inboxLine, extra);
@@ -346,12 +416,38 @@ export const inboxCommands: Command[] = [
     },
   },
   {
+    path: ['inbox', 'wait'],
+    summary:
+      'wait until the given items, or every question of --group, are answered (VM-927): exit 0 = all answered ' +
+      '(also by auto-resolve), 1 = still open at the timeout',
+    args: [{ name: 'id', rest: true }],
+    options: {
+      group: { type: 'string', value: '<group>', description: 'every item of this question group' },
+      project: { ...projectOpt, value: '<slug>', description: 'project of --group (default $VIBEM_PROJECT)' },
+      timeout: { type: 'string', value: '<seconds>', description: `how long to wait (default ${APPROVAL_WAIT_S})` },
+    },
+    async run(ctx) {
+      const ids = (ctx.args.id as string[] | undefined) ?? [];
+      const group = ctx.str('group');
+      if (ids.length === 0 && !group) throw new UsageError('give item ids or --group', ctx.command);
+      return waitForAnswers(ctx, ids, group);
+    },
+  },
+  {
     path: ['ask'],
-    summary: 'ask the owner a question (options, default, auto-resolve)',
+    summary:
+      'ask the owner ONE question (its own options, default, recommendation; related questions: one ask each with ' +
+      'the same --group)',
     args: [{ name: 'question', required: true }],
     options: {
       ...createOptions,
       default: { type: 'string', value: '<key>', description: 'default option (assumed until answered)' },
+      recommend: { type: 'string', value: '<key>', description: 'the option you recommend (VM-927)' },
+      group: {
+        type: 'string',
+        value: '<group>',
+        description: 'question group: related questions share it, e.g. VM-823-ai-setup (VM-927)',
+      },
       'auto-resolve': {
         type: 'string',
         value: '<duration>',
@@ -372,6 +468,8 @@ export const inboxCommands: Command[] = [
         title: ctx.arg('question') as string,
         ...(context !== undefined ? { context } : {}),
         ...(ctx.str('default') ? { default: ctx.str('default') } : {}),
+        ...(ctx.str('recommend') ? { recommended: ctx.str('recommend') } : {}),
+        ...(ctx.str('group') ? { group: ctx.str('group') } : {}),
         ...(auto !== undefined ? { auto_resolve_after: auto } : {}),
       });
     },

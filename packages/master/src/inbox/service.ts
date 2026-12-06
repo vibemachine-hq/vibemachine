@@ -16,6 +16,9 @@ import {
   ownerTimeZone,
   resolveConfig,
   dangerActive,
+  multipleQuestions,
+  multipleQuestionsMessage,
+  SINGLE_QUESTION_TYPES,
   type Config,
   type InboxAnswer,
   type InboxAnswerRequest,
@@ -260,7 +263,7 @@ export class InboxService {
   }
 
   list(
-    query: Pick<InboxListQuery, 'project' | 'status' | 'type' | 'urgency'> & { mine?: boolean | undefined },
+    query: Pick<InboxListQuery, 'project' | 'status' | 'type' | 'urgency' | 'group'> & { mine?: boolean | undefined },
     grant: Grant | null,
     actor: string,
   ): InboxItem[] {
@@ -278,6 +281,7 @@ export class InboxService {
       ...(query.status ? { status: query.status } : {}),
       ...(query.type ? { type: query.type } : {}),
       ...(query.urgency ? { urgency: query.urgency } : {}),
+      ...(query.group ? { group_key: query.group } : {}),
     });
     // Runs see their own items, and (task VM-140) items linked to tasks of their project — the owner's answers on the
     // backlog (`vibem task show`); answering stays limited to their own items (`load`).
@@ -287,6 +291,19 @@ export class InboxService {
     }
     if (query.mine) items = items.filter((i) => i.created_by === actor);
     return items;
+  }
+
+  /**
+   * One question per card (task VM-927): a `question`/`decision` an agent or the owner files through the API must hold
+   * a single question; several (`Q1 … Q2`, numbered questions, options keyed per question) are refused with a message
+   * to file one item per question in a shared group. Items the master raises itself do not pass through here.
+   */
+  checkOneQuestion(input: InboxCreate): void {
+    if (!(SINGLE_QUESTION_TYPES as readonly string[]).includes(input.type)) return;
+    const found = multipleQuestions(input);
+    if (found.length > 1) {
+      throw new HttpError(400, 'validation_failed', multipleQuestionsMessage(found), { questions: found });
+    }
   }
 
   create(input: InboxCreate, grant: Grant | null, who: TaskActor): InboxItem {
@@ -329,6 +346,8 @@ export class InboxService {
         task_ids: [...new Set(tasks.map((t) => t.id))],
         run_id: who.kind === 'run' ? who.runId : null,
         gate: input.gate ?? null,
+        group_key: input.group ?? null,
+        recommended_option: input.recommended ?? null,
         ...auto,
         created_by: who.actor,
       });

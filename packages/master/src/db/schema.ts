@@ -511,6 +511,13 @@ export const inboxItems = sqliteTable(
     dedup_key: text('dedup_key'),
     /** Health items (task VM-145): the owner muted the key's check until then (ISO); null = not muted. */
     muted_until: text('muted_until'),
+    /**
+     * Question groups (task VM-927): related one-question items of a run share this id (e.g. `VM-823-ai-setup`); the
+     * inbox shows them together, each is answered and auto-resolved on its own. Null = no group.
+     */
+    group_key: text('group_key'),
+    /** The option the asker recommends (task VM-927); null = none (the default is drawn as recommended). */
+    recommended_option: text('recommended_option'),
     /** The item has an owner-only value in `inbox_secrets` (task VM-437). */
     has_owner_value: bool('has_owner_value').notNull().default(false),
     status: text('status').$type<InboxStatus>().notNull().default('open'),
@@ -525,6 +532,7 @@ export const inboxItems = sqliteTable(
     index('inbox_status_idx').on(t.status, t.created_at),
     index('inbox_project_idx').on(t.project_id),
     index('inbox_auto_resolve_idx').on(t.status, t.auto_resolve_at),
+    index('inbox_group_idx').on(t.group_key),
   ],
 );
 

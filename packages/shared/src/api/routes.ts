@@ -1476,7 +1476,9 @@ export const routes = defineRoutes({
   createInboxItem: {
     method: 'POST',
     path: '/inbox',
-    summary: 'Ask a question, propose, or request an approval',
+    summary:
+      'Ask a question (one question per item with its own options; related ones share a `group`), propose, or ' +
+      'request an approval',
     tags: ['inbox'],
     scopes: [O, C, R],
     body: InboxCreate,
