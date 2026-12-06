@@ -872,6 +872,87 @@ describe('push on demand (VM-154)', () => {
   });
 });
 
+describe('per-mode memory from measured peaks (task VM-974)', () => {
+  const setup = () => {
+    const pi = node('pi');
+    mdb.repos.nodes.update(pi.id, {
+      last_heartbeat: {
+        at: '2026-12-01T00:00:00.000Z',
+        cpus: 8,
+        load: [0, 0, 0],
+        ram: { total_mb: 32_000, free_mb: 30_000 },
+      },
+    } as never);
+    connected.add(pi.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    return mdb.repos.nodes.get(pi.id)!;
+  };
+  const measured = (mode: string, peaks: number[], status = 'succeeded') => {
+    for (const peak of peaks) {
+      const r = mdb.repos.runs.create({
+        project_id: project.id,
+        mode,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status,
+      } as never);
+      mdb.repos.runs.update(r.id, {
+        ...(status === 'idle' ? {} : { ended_at: '2026-12-01T00:00:00.000Z' }),
+        resources_used: { peak_memory_mb: peak, limit_mb: 8192, oom: false },
+      } as never);
+    }
+  };
+
+  it('a dev run gets p50/p95 × 1.25 of measured dev runs; too few runs or a project setting keep the config', async () => {
+    const pi = setup();
+    expect(pi.effective_resources.limits_per_run_max.memory_mb).toBeGreaterThan(8000);
+    // Four measured dev runs: too few, the config's fallback request and the automatic limit stay.
+    measured('dev', [2000, 2400, 2800, 3200]);
+    const few = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(few.resources?.requests.memory_mb).toBe(2048);
+    expect(few.resources?.auto).toContain('memory_mb');
+    svc.end(few, 'stopped', 'test', 'owner');
+    // Five measured (few has no peak): p50 2800 × 1.25 = 3500 → 3584; p95 5000 × 1.25 = 6250 → 6272.
+    measured('dev', [5000]);
+    const run = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(run.resources).toMatchObject({ requests: { memory_mb: 3584 }, limits: { memory_mb: 6272 } });
+    expect(run.resources?.auto ?? []).not.toContain('memory_mb');
+    expect(run.resources?.notes).toContain(
+      'memory request 3584 MB, limit 6272 MB measured from 5 dev runs (p50 2800 / p95 5000 MB × 1.25)',
+    );
+    svc.end(run, 'stopped', 'test', 'owner');
+    // The project sets the request: it wins; the limit is still measured.
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: { resources: { requests: { memory_mb: 1024 } } },
+    })!;
+    const own = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(own.resources).toMatchObject({ requests: { memory_mb: 1024 }, limits: { memory_mb: 6272 } });
+    svc.end(own, 'stopped', 'test', 'owner');
+    // Both set: nothing measured applies.
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: { resources: { requests: { memory_mb: 1024 }, limits: { memory_mb: 2048 } } },
+    })!;
+    const set = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(set.resources).toMatchObject({ requests: { memory_mb: 1024 }, limits: { memory_mb: 2048 } });
+    expect(set.resources?.notes ?? []).toEqual([]);
+  });
+
+  it('controllers are measured on their own (idle sessions count), not with the dev runs', async () => {
+    setup();
+    measured('dev', [6000, 6000, 6000, 6000, 6000]);
+    measured('controller', [300, 350, 400], 'idle');
+    measured('controller', [450, 500]);
+    const ctl = await svc.start(project, {}, 'owner', { interactive: { mode: 'controller', message: 'hello' } });
+    expect(ctl.mode).toBe('controller');
+    // p50 400 × 1.25 = 500 → 512; p95 500 × 1.25 = 625 → 640.
+    expect(ctl.resources).toMatchObject({ requests: { memory_mb: 512 }, limits: { memory_mb: 640 } });
+  });
+});
+
 describe('automatic retry after an OOM kill (task VM-322)', () => {
   const OOM = 'oom: the run exceeded its memory limit';
   const settle = async () => {

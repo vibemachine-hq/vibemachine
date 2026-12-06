@@ -492,6 +492,48 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(1);
   });
 
+  it('a controller/chat session keeps its highest peak and any OOM over idle/resume segments (VM-974)', () => {
+    const ctl = mkRun({ mode: 'controller', status: 'running' } as never);
+    const seg = (peak: number, oom = false, outcome: 'idle' | 'stopped' = 'idle') => {
+      mdb.repos.runs.update(ctl.id, { status: 'running' } as never);
+      dispatcher.onExit(nodeId, {
+        type: 'run.exit',
+        run_id: ctl.id,
+        outcome,
+        reason: 'idle',
+        exit_code: 0,
+        oom,
+        killed: false,
+        at: '2026-12-06T10:00:00.000Z',
+        peak_memory_mb: peak,
+        limit_mb: 3072,
+      });
+      return mdb.repos.runs.get(ctl.id)!.resources_used;
+    };
+    expect(seg(900)).toMatchObject({ peak_memory_mb: 900, oom: false });
+    expect(seg(1400, true)).toMatchObject({ peak_memory_mb: 1400, oom: true });
+    // A lighter later segment keeps the highest peak and the OOM.
+    expect(seg(300)).toMatchObject({ peak_memory_mb: 1400, oom: true, limit_mb: 3072 });
+    // A work run's single exit is stored as reported (no merge with anything earlier).
+    const dev = mkRun({
+      status: 'running',
+      resources_used: { peak_memory_mb: 5000, limit_mb: 4096, oom: true },
+    } as never);
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: dev.id,
+      outcome: 'succeeded',
+      reason: 'done',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-12-06T10:00:00.000Z',
+      peak_memory_mb: 700,
+      limit_mb: 4096,
+    });
+    expect(mdb.repos.runs.get(dev.id)!.resources_used).toMatchObject({ peak_memory_mb: 700, oom: false });
+  });
+
   it('a push the node refused for a huge file or core dump raises one inbox item and notes the handoff (VM-675)', async () => {
     const created = mdb.repos.tasks.create({ project_id: project.id, title: 'work' } as never);
     const task = mdb.repos.tasks.update(created.id, { handoff: 'done: x' })!;

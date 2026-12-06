@@ -25,6 +25,8 @@ const LABEL: Record<Key, string> = { cpus: 'cpus', memory_mb: 'memory', pids: 'p
 export interface WantedResources {
   limits: { cpus: number | null; memory_mb: number | null; pids: number; disk_gb: number };
   requests: Record<Key, number>;
+  /** Where values came from (e.g. measured per-mode memory, task VM-974); copied into `resources.notes`. */
+  notes?: string[] | undefined;
 }
 
 /**
@@ -127,7 +129,7 @@ export function resolveRunResources(
   wanted: WantedResources,
 ): RunResources {
   const max = node.effective_resources.limits_per_run_max;
-  const notes: string[] = [];
+  const notes: string[] = [...(wanted.notes ?? [])];
   const auto: ('cpus' | 'memory_mb')[] = [];
   const limits = { ...wanted.limits } as Record<Key, number | null>;
   for (const k of MAX_KEYS) {

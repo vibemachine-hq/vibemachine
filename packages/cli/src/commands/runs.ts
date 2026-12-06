@@ -481,7 +481,7 @@ export const runCommands: Command[] = [
   {
     path: ['run', 'memory'],
     summary:
-      "peak memory of a project's last runs per mode (p50/p95/max) and a suggested memory request/limit to apply with vibem config set",
+      "peak memory of a project's last runs per mode (p50/p95/max, controllers and chats too), each mode's measured default request/limit, and a suggestion to apply with vibem config set",
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
       last: { type: 'string', value: '<n>', description: 'newest ended runs to look at (default 50, max 500)' },
@@ -493,7 +493,11 @@ export const runCommands: Command[] = [
         params: { id: project },
         ...(last ? { query: { last } as never } : {}),
       });
-      const row = (label: string, p: { runs: number; p50_mb: number; p95_mb: number; max_mb: number; oom: number }) =>
+      const row = (
+        label: string,
+        p: { runs: number; p50_mb: number; p95_mb: number; max_mb: number; oom: number },
+        def: string,
+      ) =>
         line(
           label,
           String(p.runs),
@@ -501,11 +505,15 @@ export const runCommands: Command[] = [
           String(Math.round(p.p95_mb)),
           String(Math.round(p.max_mb)),
           p.oom ? `${p.oom} OOM` : '-',
+          def,
         );
+      // Per mode: the request/limit its runs get while the config leaves memory unset (task VM-974).
+      const def = (x: (typeof m.modes)[number]) =>
+        x.suggestion ? `${x.suggestion.request_mb}/${x.suggestion.limit_mb}` : '-';
       ctx.print(m, () => [
-        line('mode', 'measured', 'p50 MB', 'p95 MB', 'max MB', 'oom'),
-        ...m.modes.map((x) => row(x.mode, x)),
-        ...(m.overall ? [row('all', m.overall)] : ['no run measured its peak memory yet']),
+        line('mode', 'measured', 'p50 MB', 'p95 MB', 'max MB', 'oom', 'default req/limit MB'),
+        ...m.modes.map((x) => row(x.mode, x, def(x))),
+        ...(m.overall ? [row('all', m.overall, '')] : ['no run measured its peak memory yet']),
         ...(m.suggestion
           ? [
               `suggested: request ${m.suggestion.request_mb} MB (p50 × 1.25), limit ${m.suggestion.limit_mb} MB (p95 × 1.25)`,
@@ -513,6 +521,7 @@ export const runCommands: Command[] = [
               `       vibem config set resources.limits.memory_mb ${m.suggestion.limit_mb} -p ${project}`,
             ]
           : [`no suggestion: ${m.reason ?? 'too few measured runs'}`]),
+        'per-mode defaults apply while resources.requests/limits.memory_mb are unset; a set value wins',
       ]);
     },
   },

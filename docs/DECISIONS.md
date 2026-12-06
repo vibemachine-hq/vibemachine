@@ -3277,3 +3277,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   VM-252) works for every cause — node gone, account limited, login refused. The fresh start is checked before the
   old session ends, so a message that nothing can take leaves the session asleep instead of losing it. Sleeping
   sessions expire after 14 days because the node drops kept dirs after that long anyway.
+
+- **2026-12-06 — Per-mode memory defaults from measured peaks (task VM-974, part 2 of VM-947).** Config resources are
+  project-wide, not per mode, and the shipped default request is 2048 MB, so "unset" cannot mean null: a key counts as
+  set when the project or global layer gives it (config explain source ≠ `default`, explicit null included). Unset →
+  the run's mode's p50/p95 × 1.25 of its newest 50 measured runs (≥ 5), per mode so idle controllers (a few hundred MB)
+  stop reserving what dev runs need and dev runs reserve what they really use. Session peaks are merged across
+  idle/resume segments (max, OOM sticky) and idle sessions count in the stats; no protocol change was needed — nodes
+  already report a peak on every session exit. Stats rows became per-mode windows so rare modes are not crowded out by
+  work runs in the `last` window; the overall suggestion keeps the old window.
