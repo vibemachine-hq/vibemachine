@@ -76,6 +76,8 @@ import {
   ToolList,
   ToolListChange,
   ToolListQuery,
+  ToolMigration,
+  ToolMigrationRequest,
 } from '../schemas/packages.js';
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
@@ -3607,6 +3609,18 @@ export const routes = defineRoutes({
     scopes: [O, C],
     body: ToolListChange,
     response: ToolList,
+  },
+  migrateTools: {
+    method: 'POST',
+    path: '/tools/migrate',
+    summary:
+      'Move the legacy package lists (packages.shared, packages.project) into the tool lists (SPEC §17.32.1, task ' +
+      'VM-873): dry_run (default) returns the config diff per layer and the derived Nix profiles before/after; ' +
+      'apply refuses when a profile would lose a package (409 profiles_shrink)',
+    tags: ['nodes'],
+    scopes: [O],
+    body: ToolMigrationRequest,
+    response: ToolMigration,
   },
   requestTools: {
     method: 'POST',

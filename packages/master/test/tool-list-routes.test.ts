@@ -113,3 +113,18 @@ describe('legacy /packages lists (task VM-895)', () => {
     });
   });
 });
+
+describe('POST /tools/migrate (task VM-873)', () => {
+  it('owner only; a body without dry_run is a dry run', async () => {
+    mdb.repos.config.put({ packages: { shared: ['hello'] } });
+    expect((await call('POST', '/tools/migrate', globalCtl, {})).statusCode).toBe(403);
+    expect((await call('POST', '/tools/migrate', ctl, {})).statusCode).toBe(403);
+    const dry = await call('POST', '/tools/migrate', owner, {});
+    expect(dry.statusCode).toBe(200);
+    expect(dry.json()).toMatchObject({ dry_run: true, applied: false, custom_added: ['hello'] });
+    expect(mdb.repos.config.get()?.data).toEqual({ packages: { shared: ['hello'] } });
+    const applied = await call('POST', '/tools/migrate', owner, { dry_run: false });
+    expect(applied.json()).toMatchObject({ applied: true });
+    expect(mdb.repos.config.get()?.data).toMatchObject({ tools: { preinstall: ['hello'] } });
+  });
+});

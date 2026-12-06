@@ -252,3 +252,45 @@ export const ToolListChange = named(
   'Entries to add to or remove from a tool list',
 );
 export type ToolListChange = z.infer<typeof ToolListChange>;
+
+/** `POST /tools/migrate` (SPEC §17.32.1, task VM-873). */
+export const ToolMigrationRequest = named(
+  'ToolMigrationRequest',
+  z.object({ dry_run: z.boolean().default(true) }),
+  'Move packages.shared/project into the tool lists; dry_run (default) only reports',
+);
+export type ToolMigrationRequest = z.infer<typeof ToolMigrationRequest>;
+
+export const ToolMigration = named(
+  'ToolMigration',
+  z.object({
+    dry_run: z.boolean(),
+    applied: z.boolean(),
+    /** Per changed layer: the touched keys before and after (`tools.preinstall`, `packages.shared`, …). */
+    layers: z.array(
+      z.object({
+        layer: z.enum(['global', 'project']),
+        project_id: Ulid.nullable(),
+        project: z.string().nullable(),
+        before: z.record(z.string(), z.unknown()),
+        after: z.record(z.string(), z.unknown()),
+      }),
+    ),
+    /** Derived Nix profiles per node (node_id null = the cluster view): apply refuses when any `lost` is not empty. */
+    profiles: z.array(
+      z.object({
+        node_id: Ulid.nullable(),
+        node_name: z.string().nullable(),
+        scope: z.enum(['shared', 'project']),
+        project_id: Ulid.nullable(),
+        before: z.array(z.string()),
+        after: z.array(z.string()),
+        lost: z.array(z.string()),
+      }),
+    ),
+    /** Custom catalog entries created for packages.shared attributes outside the catalog. */
+    custom_added: z.array(z.string()),
+  }),
+  'The package-list migration: config diff per layer and derived profiles before/after',
+);
+export type ToolMigration = z.infer<typeof ToolMigration>;

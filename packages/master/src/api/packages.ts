@@ -5,6 +5,7 @@ import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
 import { addCustomEntry, removeCustomEntry } from '../tools/preinstall.js';
 import { ToolListService, type ToolListEditor } from '../tools/list.js';
+import { ToolMigrationService } from '../tools/migrate.js';
 import { HttpError } from '../errors.js';
 import type { PackageRequester, PackageService } from '../packages/service.js';
 import { actorOf } from './actor.js';
@@ -41,7 +42,7 @@ function editor(principal: Principal | null): ToolListEditor {
 /** `/packages` (SPEC §17.32, task 298): package lists (config edits), per-node state, sync and GC jobs. */
 export function registerPackageRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'projects'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'projects'> & Partial<Pick<Repositories, 'nodes'>> },
   packages: PackageService,
   config: Pick<ConfigService, 'patchGlobal' | 'patchProject'>,
 ): void {
@@ -54,6 +55,14 @@ export function registerPackageRoutes(
   });
   registerRoute(api, routes.getToolList, deps, ({ query }) => toolLists.get(query.project));
   registerRoute(api, routes.editToolList, deps, ({ body, principal }) => toolLists.edit(editor(principal), body));
+  const migration = new ToolMigrationService({
+    repos: deps.repos,
+    config,
+    describe: (attrs) => packages.describe(attrs),
+  });
+  registerRoute(api, routes.migrateTools, deps, ({ body, principal }) =>
+    migration.migrate(body.dry_run, actorOf(principal)),
+  );
   registerRoute(api, routes.requestTools, deps, ({ body, principal }) =>
     packages.request(requester(principal), body.attrs, body.project, body.reason),
   );

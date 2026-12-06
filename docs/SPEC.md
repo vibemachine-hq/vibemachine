@@ -3730,7 +3730,9 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   entries and 500 entries in `tools.preinstall`; derived shared/project profiles (unioned with the legacy lists) and
   `package_sync` on `tools.project` changes; the `tool_preinstall` job reports `nix:` entries as `packages`;
   `GET`/`POST /tools/list` (`packages/master/src/tools/list.ts`) and `POST /tools/requests`; agent requests and their
-  approvals list packages in `tools.project`. The CLI, migration, UI and prompts follow in VM-873..876.
+  approvals list packages in `tools.project`. The migration is `POST /tools/migrate` (task VM-873,
+  `packages/master/src/tools/migrate.ts`; a catalog name a node excludes moves as `nix:<attr>`, since the legacy list
+  ignored exclusions). The CLI, UI and prompts follow in VM-874..876.
 
 ### 17.33 Any git, no mandatory Gitea (owner 2026-11-26)
 Planned (§17.44): git providers become integrations of kind `git`; projects pick one through the `repo_host` role.
