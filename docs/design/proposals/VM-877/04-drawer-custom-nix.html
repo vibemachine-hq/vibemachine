@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-877 · Tool drawer · custom Nix entry</title><style>/* VM-877 artboards — base copied from the VM-248 kit (the product tokens of packages/web/src/styles.css and the sizes of
+   ui/kit.tsx and pages/controls.tsx). System fonts only: every artboard is standalone (this file is inlined by build.py). */
+:root {
+  color-scheme: dark;
+  --bg: #0d0f12;
+  --s1: #14171c;
+  --s2: #1a1e24;
+  --s3: #232831;
+  --bd: #2a303a;
+  --tx: #e7e9ec;
+  --tx2: #a9b1bd;
+  --tx3: #8b94a1;
+  --ac: #ff8c42;
+  --acTx: #1a0f05;
+  --blue: #6cb6ff;
+  --yellow: #e9c46a;
+  --teal: #4fd1c5;
+  --green: #5bd47a;
+  --red: #ff7b72;
+  --gray: #8b94a1;
+  --scrim: rgba(5, 6, 8, 0.62);
+  --sw-off: #3a414d;
+  --sans: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--tx); font-family: var(--sans); font-size: 13px; line-height: 1.45;
+  -webkit-font-smoothing: antialiased; font-feature-settings: 'calt' 0;
+}
+a { color: inherit; text-decoration: none; }
+.mono { font-family: var(--mono); }
+.tx { color: var(--tx); } .tx2 { color: var(--tx2); } .tx3 { color: var(--tx3); }
+.blue { color: var(--blue); } .green { color: var(--green); } .red { color: var(--red); } .yellow { color: var(--yellow); }
+.ac { color: var(--ac); }
+.link { color: var(--blue); }
+.s12 { font-size: 12px; } .s11 { font-size: 11px; }
+.strike { text-decoration: line-through; }
+svg.i { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+svg.i18 { width: 18px; height: 18px; }
+svg.i13 { width: 13px; height: 13px; }
+svg.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- shell (Shell: sidebar 232 px, top bar 58 px; phone: top bar + bottom tab bar) ---------- */
+.app { display: flex; min-height: 100vh; }
+.side { width: 232px; flex-shrink: 0; border-right: 1px solid var(--bd); background: var(--s1); display: flex; flex-direction: column; min-height: 100vh; }
+.logo { display: flex; align-items: center; gap: 10px; height: 58px; padding: 0 18px; font-size: 16px; font-weight: 650; }
+.logo .mark { width: 18px; height: 18px; border-radius: 4px; background: var(--ac); color: var(--acTx); font-size: 11px; font-weight: 800; display: grid; place-items: center; }
+.nav { display: flex; flex-direction: column; gap: 2px; padding: 0 10px; }
+.nav a { display: flex; align-items: center; gap: 12px; height: 34px; padding: 0 10px; border-radius: 6px; color: var(--tx2); font-size: 13px; position: relative; }
+.nav a.on { background: var(--s3); color: var(--tx); font-weight: 600; }
+.nav a.on::before { content: ''; position: absolute; left: -10px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--ac); }
+.nav .badge { margin-left: auto; min-width: 18px; height: 16px; border-radius: 4px; background: var(--ac); color: var(--acTx); font-size: 10px; font-weight: 700; display: grid; place-items: center; }
+.side h6 { margin: 18px 20px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--tx3); text-transform: uppercase; }
+.proj { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 20px; color: var(--tx2); }
+.proj > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj .dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.proj .m { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--tx3); }
+.side .foot { margin-top: auto; border-top: 1px solid var(--bd); padding: 8px 10px; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.top { height: 58px; display: flex; align-items: center; gap: 12px; padding: 0 24px; border-bottom: 1px solid var(--bd); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+.top h1 { margin: 0; font-size: 18px; font-weight: 650; }
+.top .search { margin-left: auto; width: 280px; height: 32px; border: 1px solid var(--bd); border-radius: 6px; background: var(--s1); display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--tx3); }
+.top .search kbd { margin-left: auto; font-family: var(--mono); font-size: 10px; border: 1px solid var(--bd); border-radius: 4px; padding: 0 4px; }
+.live { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--bd); border-radius: 999px; font-family: var(--mono); font-size: 11px; color: var(--tx2); }
+.live::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.tabbar { display: none; }
+.content { padding: 20px 24px 40px; }
+
+/* project header + tabs */
+.phead { padding: 20px 24px 0; }
+.phead .row { display: flex; align-items: center; gap: 10px; }
+.phead h2 { margin: 0; font-size: 22px; font-weight: 650; }
+.phead .meta { font-family: var(--mono); font-size: 12px; color: var(--tx3); }
+.ptabs { display: flex; gap: 4px; margin-top: 14px; border-bottom: 1px solid var(--bd); padding: 0 24px; overflow-x: auto; }
+.ptabs a { padding: 10px 12px; color: var(--tx2); white-space: nowrap; border-bottom: 2px solid transparent; }
+.ptabs a.on { color: var(--tx); font-weight: 600; border-bottom-color: var(--ac); }
+
+/* settings layout: SettingsSubNav 180 px + section */
+.settings { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 20px; }
+.subnav { display: flex; flex-direction: column; gap: 2px; }
+.subnav a { display: flex; align-items: center; height: 32px; padding: 0 10px; border-radius: 6px; color: var(--tx2); font-size: 13px; }
+.subnav a.on { background: var(--s3); color: var(--tx); font-weight: 600; }
+.subnav a .n { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--tx3); }
+.subnav a.new-marker::after { content: 'new'; margin-left: auto; font-size: 10px; font-weight: 700; color: var(--ac); border: 1px solid color-mix(in srgb, var(--ac) 55%, transparent); border-radius: 3px; padding: 0 4px; line-height: 14px; text-transform: uppercase; letter-spacing: .04em; }
+.subnav hr { border: 0; border-top: 1px solid var(--bd); margin: 10px 0; }
+.ssearch { height: 36px; border: 1px solid var(--bd); border-radius: 6px; background: var(--s1); display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--tx3); margin-bottom: 18px; }
+.crumb { display: flex; align-items: baseline; gap: 8px; margin: 0 0 14px; }
+.crumb b { font-size: 18px; font-weight: 650; } .crumb span { color: var(--tx2); font-size: 15px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------- Card / CardHeader / Note (kit.tsx) ---------- */
+.card { min-width: 0; border: 1px solid var(--bd); border-radius: 8px; background: var(--s1); }
+.ch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 16px; border-bottom: 1px solid var(--bd); }
+.ch h2 { margin: 0; font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch .r { display: flex; align-items: center; gap: 8px; flex-shrink: 0; font-size: 12px; color: var(--tx2); }
+.cdesc { padding: 8px 16px; border-bottom: 1px solid var(--bd); color: var(--tx2); font-size: 12px; }
+.cb { padding: 12px 16px; }
+.note { padding: 12px 16px; color: var(--tx3); margin: 0; }
+.cfoot { padding: 10px 16px; border-top: 1px solid var(--bd); color: var(--tx3); font-size: 12px; }
+
+/* Pill (20 px, round), Tag, ProvenanceBadge */
+.pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 0 8px; font-size: 11px; line-height: 20px; font-weight: 600; white-space: nowrap; flex-shrink: 0; --c: var(--gray); color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.pill.mono { font-family: var(--mono); }
+.p-green { --c: var(--green); } .p-red { --c: var(--red); } .p-blue { --c: var(--blue); } .p-yellow { --c: var(--yellow); }
+.p-teal { --c: var(--teal); } .p-ac { --c: var(--ac); } .p-tx3 { --c: var(--tx3); } .p-tx2 { --c: var(--tx2); }
+.tag { display: inline-flex; align-items: center; border-radius: 4px; background: var(--s3); padding: 0 6px; font-family: var(--mono); font-size: 11px; line-height: 18px; color: var(--tx2); white-space: nowrap; }
+.prov { display: inline-flex; align-items: center; height: 16px; border: 1px solid; border-radius: 3px; padding: 0 4px; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; --c: var(--tx3); color: var(--c); border-color: color-mix(in srgb, var(--c) 55%, transparent); flex-shrink: 0; }
+.prov.project { --c: var(--blue); }
+
+/* Button (controls.tsx): h 32, px 12, 12 px text; square 32 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-family: inherit; border: 1px solid var(--bd); background: var(--s2); color: var(--tx); white-space: nowrap; flex-shrink: 0; cursor: pointer; }
+.btn.primary { background: var(--ac); color: var(--acTx); font-weight: 600; border-color: var(--ac); }
+.btn.danger { background: transparent; border-color: var(--red); color: var(--red); }
+.btn.sq { width: 32px; padding: 0; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.btn.link { border: 0; background: none; color: var(--blue); padding: 0; height: auto; }
+
+/* Segmented (controls.tsx): inline-flex, as wide as its options; option h 32, min-w 64, px 12 */
+.seg { display: inline-flex; border: 1px solid var(--bd); border-radius: 6px; background: var(--s2); padding: 2px; }
+.seg button { height: 32px; min-width: 64px; padding: 0 12px; border: 0; border-radius: 4px; background: none; color: var(--tx2); font: inherit; font-size: 12px; white-space: nowrap; }
+.seg button.on { background: var(--s3); color: var(--tx); font-weight: 600; }
+
+/* inputs (SecretField FIELD: h 36, px 10, 13 px), sized per field like the Notifications page */
+.field { height: 36px; min-width: 0; border: 1px solid var(--bd); border-radius: 6px; background: var(--s1); padding: 0 10px; font: inherit; font-size: 13px; color: var(--tx); display: inline-flex; align-items: center; }
+.field.mono { font-family: var(--mono); font-size: 12px; }
+.field .ph { color: var(--tx3); }
+.field.w-url { width: 370px; } .field.w-md { width: 260px; } .field.w-sm { width: 180px; }
+.select { height: 32px; border: 1px solid var(--bd); border-radius: 6px; background: var(--s1); padding: 0 8px 0 10px; display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--tx); white-space: nowrap; }
+.select.mono { font-family: var(--mono); font-size: 12px; }
+.select::after { content: ''; width: 7px; height: 7px; border-right: 1.6px solid var(--tx2); border-bottom: 1.6px solid var(--tx2); transform: translateY(-2px) rotate(45deg); margin-left: 4px; }
+.secret { position: relative; display: inline-flex; width: 370px; }
+.secret .field { width: 100%; padding-right: 36px; font-family: var(--mono); font-size: 12px; }
+.secret svg { position: absolute; right: 11px; top: 11px; color: var(--tx3); }
+.stored { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--tx2); }
+.stored svg { margin-top: 2px; color: var(--tx3); }
+.secretbox { display: flex; flex-direction: column; gap: 6px; width: 370px; max-width: 100%; }
+.secretbox .lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--tx2); }
+
+/* SettingField row: label | control | badges (container ≥ 42rem); stacked below */
+.rows > .sf { border-top: 1px solid var(--bd); }
+.rows > .sf:first-child { border-top: 0; }
+.sf { padding: 10px 16px; display: grid; grid-template-columns: minmax(180px, 32%) minmax(0, 1fr) auto; column-gap: 12px; row-gap: 6px; align-items: start; }
+.sf .lab { display: flex; flex-direction: column; padding-top: 4px; min-width: 0; }
+.sf .lab .t { font-size: 13px; color: var(--tx); display: flex; align-items: center; gap: 4px; }
+.sf .lab .k { font-family: var(--mono); font-size: 11px; color: var(--tx3); }
+.sf .lab .o { font-size: 11px; }
+.sf .ctl { min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.sf .ctl .line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sf .bdg { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.sf .hint { font-size: 12px; color: var(--tx3); max-width: 62ch; }
+.sf.inherited .ctl .seg, .sf.inherited .ctl .select, .sf.inherited .ctl .field { opacity: .9; }
+.help { width: 13px; height: 13px; color: var(--tx3); }
+
+/* explainer box (s2) */
+.explain { margin: 4px 16px 14px; padding: 12px 14px; border-radius: 6px; background: var(--s2); border: 1px solid var(--bd); }
+.explain h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.explain ul { margin: 0; padding-left: 18px; color: var(--tx2); }
+.explain li { margin: 3px 0; }
+.explain p { margin: 8px 0 0; color: var(--tx3); font-size: 12px; }
+
+/* naming preview */
+.namebox { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; border-radius: 6px; background: var(--s2); padding: 5px 10px; font-family: var(--mono); font-size: 12px; color: var(--tx2); overflow: hidden; }
+.namebox b { color: var(--tx); font-weight: 500; }
+
+/* Test section */
+.test { border-top: 1px solid var(--bd); padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.test .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.test .bar .what { color: var(--tx3); font-size: 12px; }
+.steps { border: 1px solid var(--bd); border-radius: 6px; max-width: 720px; }
+.step { display: grid; grid-template-columns: 18px 64px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px 12px; border-top: 1px solid var(--bd); font-size: 12px; }
+.step:first-child { border-top: 0; }
+.step .nm { color: var(--tx); font-weight: 600; }
+.step .msg { color: var(--tx2); min-width: 0; }
+.step .msg .fix { display: block; color: var(--tx3); margin-top: 2px; }
+.step .d { font-family: var(--mono); font-size: 11px; color: var(--tx3); white-space: nowrap; }
+.step svg { margin-top: 2px; }
+.step.ok svg { color: var(--green); } .step.bad svg { color: var(--red); } .step.run svg { color: var(--blue); } .step.skip { opacity: .65; } .step.skip svg { color: var(--tx3); }
+.verdict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--tx3); }
+
+/* notices */
+.notice { display: flex; gap: 8px; align-items: flex-start; margin: 12px 16px; padding: 9px 12px; border-radius: 6px; font-size: 12px; --c: var(--yellow); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); background: color-mix(in srgb, var(--c) 9%, transparent); color: var(--tx); }
+.notice svg { color: var(--c); margin-top: 1px; }
+.notice.red { --c: var(--red); }
+.notice .acts { margin-left: auto; display: flex; gap: 6px; }
+
+/* summary line + KPIs */
+.sumline { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--bd); color: var(--tx2); font-size: 12px; }
+.sumline b { font-family: var(--mono); color: var(--tx); font-weight: 600; }
+.sumline .sp { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+
+/* cleanup rows */
+.kv { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--bd); align-items: center; }
+.kv > .k { color: var(--tx3); }
+.kv .v { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+
+/* tables (ContainerTable look): header 12 px tx3, rows 13 px, dividers bd */
+table.t { width: 100%; border-collapse: collapse; table-layout: fixed; }
+table.t th { text-align: left; font-weight: 400; font-size: 12px; color: var(--tx3); padding: 8px 16px; border-bottom: 1px solid var(--bd); }
+table.t td { padding: 8px 16px; border-bottom: 1px solid var(--bd); vertical-align: middle; font-size: 13px; }
+table.t tr:last-child td { border-bottom: 0; }
+table.t .num { text-align: right; font-family: var(--mono); font-size: 12px; color: var(--tx2); }
+table.t .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.t tr.grp td { background: var(--s2); font-size: 12px; color: var(--tx2); padding: 6px 16px; }
+.mini { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.mini i { display: inline-block; width: 44px; height: 5px; border-radius: 3px; background: var(--s3); overflow: hidden; }
+.mini i b { display: block; height: 100%; background: var(--teal); }
+.showall { display: flex; justify-content: center; padding: 8px; border-top: 1px solid var(--bd); }
+.dim { opacity: .45; filter: grayscale(1); }
+.cards-m { display: none; }
+
+/* skeleton */
+.sk { max-width: 100%; display: block; height: 12px; border-radius: 4px; background: var(--s3); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .5; } }
+
+/* Dialog (controls.tsx) */
+.scrim { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
+.dialog { width: 100%; max-width: 640px; border: 1px solid var(--bd); border-radius: 8px; background: var(--s1); box-shadow: 0 16px 48px rgba(0, 0, 0, .45); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.dialog header { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--bd); }
+.dialog header h2 { margin: 0; font-size: 14px; font-weight: 650; }
+.dialog .body { padding: 12px 16px; color: var(--tx2); overflow: auto; }
+.dialog footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 16px 12px; flex-wrap: wrap; }
+.dialog footer .left { margin-right: auto; font-size: 12px; color: var(--tx3); }
+.chk { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--bd); }
+.chk .box { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--tx3); display: grid; place-items: center; }
+.chk .box.on { background: var(--ac); border-color: var(--ac); color: var(--acTx); }
+.chk .box.on svg { width: 12px; height: 12px; stroke-width: 3; }
+.chk .what { color: var(--tx); min-width: 0; }
+.chk .what small { display: block; color: var(--tx3); font-size: 12px; }
+.grph { margin: 14px 0 2px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx3); display: flex; justify-content: space-between; }
+
+/* save bar */
+.savebar { position: sticky; bottom: 0; margin-top: 16px; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid var(--bd); border-radius: 8px; background: var(--s1); box-shadow: 0 -8px 24px rgba(0, 0, 0, .35); }
+.savebar .t { margin-right: auto; color: var(--tx2); }
+
+/* specimen sheet captions (04) */
+.cap { margin: 22px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx3); display: flex; gap: 8px; align-items: center; }
+.cap:first-child { margin-top: 0; }
+
+/* registry image groups (project Containers tab) */
+.ver { display: inline-flex; gap: 4px; }
+
+/* ---------- phone (< 768 px): no sidebar, bottom tab bar, sub-nav as a scrolling chip row ---------- */
+@media (max-width: 767px) {
+  body { font-size: 14px; }
+  .side { display: none; }
+  .top { height: 52px; padding: 0 12px; }
+  .top .search { display: none; }
+  .top .sicon { margin-left: auto; color: var(--tx2); display: inline-flex; }
+  .content { padding: 12px 12px 24px; }
+  .tabbar { display: flex; position: sticky; left: 0; right: 0; bottom: 0; height: 56px; border-top: 1px solid var(--bd); background: var(--s1); z-index: 10; }
+  .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--tx3); position: relative; }
+  .tabbar a.on { color: var(--tx); font-weight: 600; }
+  .tabbar a.on::before { content: ''; position: absolute; top: 0; left: 30%; right: 30%; height: 2px; background: var(--ac); }
+  .settings { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .subnav { flex-direction: row; overflow-x: auto; gap: 4px; margin: 0 -12px; padding: 0 12px; scrollbar-width: none; }
+  .subnav a { height: 40px; white-space: nowrap; flex-shrink: 0; padding: 0 10px; }
+  .subnav hr, .subnav .hist { display: none; }
+  .ssearch { height: 44px; margin-bottom: 12px; }
+  .crumb b { font-size: 17px; }
+  .btn { height: 44px; }
+  .btn.sq { width: 44px; }
+  .seg button { height: 44px; }
+  .field, .select { height: 44px; }
+  .field.w-url, .field.w-md, .field.w-sm, .secret, .secretbox { width: 100%; }
+  .sf { grid-template-columns: minmax(0, 1fr) auto; padding: 12px; }
+  .sf .lab { padding-top: 0; }
+  .sf .ctl { grid-column: 1 / -1; grid-row: 2; }
+  .sf .bdg { min-height: 0; }
+  .ch { padding: 8px 12px; }
+  .cb, .note, .test, .cfoot, .sumline, .cdesc { padding-left: 12px; padding-right: 12px; }
+  .explain { margin: 4px 12px 12px; }
+  .notice { margin: 12px; flex-wrap: wrap; }
+  .notice > span:not(.acts) { flex: 1 1 calc(100% - 30px); min-width: 0; }
+  .notice .acts { margin-left: 0; width: 100%; }
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px; }
+  .kv > .k { font-size: 12px; }
+  .kv > .k:not(:first-child) { margin-top: 8px; }
+  .step { grid-template-columns: 18px minmax(0, 1fr); }
+  .step .nm { grid-column: 2; }
+  .step .msg { grid-column: 2; }
+  .step .d { grid-column: 2; }
+  .hide-m { display: none !important; }
+  table.t.collapse { display: none; }
+  .cards-m { display: block; }
+  .cards-m .it { padding: 10px 12px; border-top: 1px solid var(--bd); display: flex; flex-direction: column; gap: 4px; }
+  .cards-m .it:first-child { border-top: 0; }
+  .cards-m .it .l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .cards-m .it .l1 .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: 600; }
+  .cards-m .it .l2 { font-family: var(--mono); font-size: 12px; color: var(--tx2); display: flex; gap: 10px; flex-wrap: wrap; }
+  .phead { padding: 12px 12px 0; }
+  .phead h2 { font-size: 18px; }
+  .phead .meta { display: none; }
+  .ptabs { padding: 0 12px; }
+  .ptabs a { padding: 10px; }
+  .dialog { max-width: none; }
+  .savebar { bottom: 8px; padding: 8px 12px; }
+  .savebar .t { font-size: 12px; }
+  .namebox { white-space: normal; word-break: break-all; }
+  .sumline .sp { margin-left: 0; width: 100%; }
+}
+
+/* VM-877 — the Tools section's own components (on top of kit.css). Names match the README's component list. */
+
+/* SubTabs (DESIGN §4): small pill tabs inside a page */
+.subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+.subtabs a { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--bd); color: var(--tx2); font-size: 12px; white-space: nowrap; }
+.subtabs a.on { background: var(--s3); color: var(--tx); font-weight: 600; border-color: var(--tx3); }
+.subtabs a .n { font-family: var(--mono); font-size: 11px; color: var(--tx3); }
+.subtabs a .n.ac { color: var(--ac); font-weight: 700; }
+
+/* page intro line under the crumb */
+.intro { margin: -6px 0 14px; color: var(--tx2); font-size: 12px; max-width: 90ch; }
+.intro a { color: var(--blue); }
+
+/* Chip (kit.tsx) */
+.chips { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--bd); color: var(--tx2); font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+.chip.on { border-color: var(--tx3); background: var(--s3); color: var(--tx); font-weight: 600; }
+.chip .n { font-family: var(--mono); color: var(--tx3); font-weight: 400; }
+.chip .n.y { color: var(--yellow); } .chip .n.r { color: var(--red); }
+
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--bd); }
+.toolbar .grow { flex: 1 1 auto; }
+.toolbar .end { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sfield { height: 32px; width: 260px; max-width: 100%; border: 1px solid var(--bd); border-radius: 6px; background: var(--s1); display: inline-flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--tx3); font-size: 13px; }
+.sfield.wide { width: 420px; }
+.sfield.focus { border-color: var(--ac); box-shadow: 0 0 0 1px var(--ac); color: var(--tx); }
+.sfield .val { color: var(--tx); font-family: var(--mono); font-size: 12px; }
+.sfield .caret { width: 1px; height: 16px; background: var(--ac); margin-left: -6px; }
+.sfield kbd { margin-left: auto; font-family: var(--mono); font-size: 10px; border: 1px solid var(--bd); border-radius: 4px; padding: 0 4px; color: var(--tx3); }
+
+/* Switch (controls.tsx Toggle): 34×20, accent when on */
+.sw { position: relative; display: inline-block; width: 34px; height: 20px; border-radius: 999px; background: var(--sw-off); box-shadow: inset 0 0 0 1px #5b6371; flex-shrink: 0; }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--tx3); }
+.sw.on { background: var(--ac); box-shadow: none; }
+.sw.on::after { left: 16px; background: var(--s1); }
+.sw.dis { opacity: .45; }
+
+/* ToolRow: catalog row (grid) — name+description | source | NodeVersions | size | install */
+.tl { list-style: none; margin: 0; padding: 0; }
+.tl .colh { display: grid; grid-template-columns: minmax(0, 1fr) 56px 190px 64px 132px; gap: 12px; padding: 7px 16px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--tx3); border-bottom: 1px solid var(--bd); }
+.tl .colh .r { text-align: right; }
+.tl .grp { display: flex; align-items: center; gap: 8px; background: var(--s2); padding: 6px 16px; border-bottom: 1px solid var(--bd); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); }
+.tl .grp .c { margin-left: auto; font-family: var(--mono); font-size: 11px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--tx3); }
+.tr { display: grid; grid-template-columns: minmax(0, 1fr) 56px 190px 64px 132px; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--bd); }
+.tr:last-child { border-bottom: 0; }
+.tr.sel { background: color-mix(in srgb, var(--ac) 7%, transparent); box-shadow: inset 3px 0 0 var(--ac); }
+.tr.chg { box-shadow: inset 3px 0 0 var(--ac); }
+.tr .who { min-width: 0; display: flex; flex-direction: column; }
+.tr .l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tr .nm { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tr .star { color: var(--ac); font-size: 12px; }
+.tr .d { font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr .src { display: flex; }
+.tr .sz { text-align: right; font-family: var(--mono); font-size: 12px; color: var(--tx2); }
+.tr .ins { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.tr .ins .w { font-size: 11px; color: var(--tx3); white-space: nowrap; }
+.tr .ins .w.on { color: var(--tx2); }
+.tr .chev { color: var(--tx3); }
+.tr .m-meta { display: none; }
+
+/* NodeVersions: version (mono) + NodeStatusDots */
+.nv { display: flex; align-items: center; gap: 8px; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--tx2); }
+.nv .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv .v.y { color: var(--yellow); } .nv .v.r { color: var(--red); } .nv .v.t3 { color: var(--tx3); font-family: var(--sans); }
+.dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
+.dot9 { width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
+.dot9.b { background: var(--blue); } .dot9.r { background: var(--red); } .dot9.y { background: var(--yellow); }
+.dot9.o { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tx3); }
+.dot9.x { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tx3); position: relative; }
+.dot9.x::after { content: ''; position: absolute; left: 1px; right: 1px; top: 4px; height: 1.5px; background: var(--tx3); transform: rotate(-45deg); }
+.dot9.g { background: var(--gray); opacity: .6; }
+
+/* legend line */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 16px; border-top: 1px solid var(--bd); font-size: 11px; color: var(--tx3); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+
+/* ToolRequestCard / ToolUpdateRow (accent cards that need the owner) */
+.req { border: 1px solid color-mix(in srgb, var(--ac) 55%, transparent); background: color-mix(in srgb, var(--ac) 6%, var(--s1)); border-radius: 8px; padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; }
+.req .h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.req .h .nm { font-family: var(--mono); font-weight: 600; font-size: 13px; }
+.req .why { grid-column: 1; color: var(--tx2); font-size: 12px; min-width: 0; }
+.req .why q { color: var(--tx); quotes: '“' '”'; }
+.req .meta { grid-column: 1; font-size: 12px; color: var(--tx3); }
+.req .acts { grid-column: 2; grid-row: 1 / span 3; display: flex; gap: 8px; align-items: center; }
+.reqs { display: flex; flex-direction: column; gap: 8px; }
+.sechead { display: flex; align-items: center; gap: 8px; margin: 2px 0 -2px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx3); }
+.sechead .n { color: var(--ac); font-family: var(--mono); }
+
+.upd { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--bd); }
+.upd:last-child { border-bottom: 0; }
+.upd .h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--mono); font-size: 13px; }
+.upd .h b { font-weight: 600; }
+.upd .s { grid-column: 1; font-size: 12px; color: var(--tx3); }
+.upd .acts { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; }
+
+/* NixResultRow (Add any package) */
+.nr { display: grid; grid-template-columns: minmax(0, 1fr) 96px 64px 170px; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--bd); }
+.nr:last-child { border-bottom: 0; }
+.nr .who { min-width: 0; }
+.nr .l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nr .nm { font-family: var(--mono); font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr .d { display: block; font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr .ver { font-family: var(--mono); font-size: 12px; color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr .sz { text-align: right; font-family: var(--mono); font-size: 12px; color: var(--tx2); }
+.nr .act { display: flex; justify-content: flex-end; align-items: center; gap: 6px; font-size: 12px; color: var(--tx3); white-space: nowrap; }
+.nr .act .ok { color: var(--green); display: inline-flex; align-items: center; gap: 4px; }
+.addfoot { padding: 10px 16px; border-top: 1px solid var(--bd); color: var(--tx3); font-size: 12px; display: flex; gap: 8px; align-items: flex-start; }
+.addfoot svg { margin-top: 2px; }
+.splitbtn { display: inline-flex; }
+.splitbtn .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.splitbtn .btn:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; width: 28px; padding: 0; }
+
+/* popover menu (Add ▾) */
+.menuwrap { position: relative; display: inline-flex; }
+.menu { position: absolute; right: 0; top: 36px; z-index: 6; width: 250px; border: 1px solid var(--bd); border-radius: 8px; background: var(--s1); box-shadow: 0 12px 32px rgba(0,0,0,.45); padding: 4px; }
+.menu a { display: flex; flex-direction: column; padding: 7px 10px; border-radius: 6px; color: var(--tx); font-size: 13px; white-space: normal; }
+.menu a small { color: var(--tx3); font-size: 11px; }
+.menu a.on { background: var(--s3); }
+.menu hr { border: 0; border-top: 1px solid var(--bd); margin: 4px 0; }
+.menu .lbl { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx3); }
+
+/* Drawer (DESIGN §4): 380 px right panel on s1; phone = full-screen sheet */
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 400px; max-width: 100%; z-index: 30; background: var(--s1); border-left: 1px solid var(--bd); box-shadow: -16px 0 48px rgba(0,0,0,.45); display: flex; flex-direction: column; }
+.drawer > header { display: flex; align-items: flex-start; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid var(--bd); }
+.drawer > header .t { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.drawer > header h2 { margin: 0; font-family: var(--mono); font-size: 16px; font-weight: 650; overflow-wrap: anywhere; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.drawer > header .d { color: var(--tx2); font-size: 12px; }
+.drawer .dbody { flex: 1; overflow: auto; }
+.drawer .dsec { padding: 12px 16px; border-bottom: 1px solid var(--bd); display: flex; flex-direction: column; gap: 8px; }
+.drawer .dsec h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx3); display: flex; align-items: center; gap: 8px; }
+.drawer .dsec h3 .k { margin-left: auto; font-family: var(--mono); font-size: 10px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.drawer .dsec p { margin: 0; font-size: 12px; color: var(--tx3); }
+.drawer > footer { display: flex; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--bd); align-items: center; }
+.drawer > footer .sp { margin-left: auto; display: flex; gap: 8px; }
+.facts2 { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; font-size: 12px; }
+.facts2 .k { color: var(--tx3); }
+.facts2 .v { color: var(--tx2); min-width: 0; overflow-wrap: anywhere; }
+.facts2 .v.mono { font-size: 11.5px; }
+.nvt { width: 100%; border-collapse: collapse; font-size: 12px; }
+.nvt td { padding: 6px 0; border-top: 1px solid var(--bd); vertical-align: middle; }
+.nvt tr:first-child td { border-top: 0; }
+.nvt td.n { font-family: var(--mono); color: var(--tx); }
+.nvt td.v { font-family: var(--mono); color: var(--tx2); }
+.nvt td.a { text-align: right; }
+.nvt .btn { height: 26px; padding: 0 8px; font-size: 11px; }
+.chkl { display: flex; flex-direction: column; gap: 6px; }
+.chkl label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tx2); }
+.chkl .box { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--tx3); display: grid; place-items: center; flex-shrink: 0; }
+.chkl .box.on { background: var(--ac); border-color: var(--ac); color: var(--acTx); }
+.chkl .box.on svg { width: 12px; height: 12px; stroke-width: 3; }
+.pinbox { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pinbox .field { width: 150px; height: 32px; }
+.pinned { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 6px; background: var(--s2); border: 1px solid var(--bd); font-size: 12px; color: var(--tx2); }
+.pinned .mono { color: var(--tx); }
+.drawer-scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 25; }
+
+/* VersionMatrix */
+.vm-wrap { overflow-x: auto; }
+table.vmx { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 12px; }
+table.vmx th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--tx3); padding: 8px 10px; border-bottom: 1px solid var(--bd); white-space: nowrap; }
+table.vmx th.node { text-transform: none; letter-spacing: 0; font-family: var(--mono); font-weight: 500; color: var(--tx2); }
+table.vmx th.node small { display: block; font-family: var(--sans); font-size: 10px; color: var(--tx3); font-weight: 400; }
+table.vmx td { padding: 6px 10px; border-bottom: 1px solid var(--bd); font-family: var(--mono); color: var(--tx2); white-space: nowrap; }
+table.vmx td:first-child, table.vmx th:first-child { padding-left: 16px; position: sticky; left: 0; background: var(--s1); }
+table.vmx td.tn { color: var(--tx); font-weight: 600; }
+table.vmx td.y { color: var(--yellow); } table.vmx td.r { color: var(--red); } table.vmx td.t3 { color: var(--tx3); }
+table.vmx td.off { color: var(--tx3); opacity: .6; }
+table.vmx tr.grp td { background: var(--s2); font-family: var(--sans); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx2); padding: 6px 16px; }
+table.vmx .select { height: 28px; font-size: 12px; }
+table.vmx .pinc { font-size: 11px; }
+
+/* Store / per-node rows */
+.meter { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.meter i { display: inline-block; width: 120px; height: 6px; border-radius: 3px; background: var(--s3); overflow: hidden; flex-shrink: 0; }
+.meter i b { display: block; height: 100%; background: var(--teal); }
+.meter i b.y { background: var(--yellow); }
+.meter span { font-family: var(--mono); font-size: 12px; color: var(--tx2); white-space: nowrap; }
+.revchip { display: inline-flex; align-items: center; gap: 8px; height: 30px; border: 1px solid var(--bd); border-radius: 6px; padding: 0 10px; font-family: var(--mono); font-size: 12px; color: var(--tx2); background: var(--s2); white-space: nowrap; max-width: 100%; overflow: hidden; }
+.revchip b { color: var(--tx); font-weight: 500; }
+.chiplist { display: flex; flex-wrap: wrap; gap: 6px; }
+.chiplist .tag { gap: 6px; }
+.chiplist .tag .xx { color: var(--tx3); }
+.pathchip { display: inline-flex; align-items: center; height: 22px; border: 1px solid var(--bd); border-radius: 4px; padding: 0 6px; font-family: var(--mono); font-size: 11px; color: var(--tx2); white-space: nowrap; }
+
+/* diff list in dialogs */
+.dl { border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; }
+.dl .r { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 6px 10px; border-top: 1px solid var(--bd); font-family: var(--mono); font-size: 12px; color: var(--tx2); align-items: center; }
+.dl .r:first-child { border-top: 0; }
+.dl .r.add { background: color-mix(in srgb, var(--green) 10%, transparent); }
+.dl .r.del { background: color-mix(in srgb, var(--red) 10%, transparent); }
+.dl .r .a { color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl .r .b { white-space: nowrap; }
+.dl .r .b .to { color: var(--tx); }
+.dl .h { padding: 6px 10px; background: var(--s2); font-family: var(--sans); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--tx3); display: flex; justify-content: space-between; gap: 8px; }
+.dl .h span:last-child { text-transform: none; letter-spacing: 0; font-weight: 400; font-family: var(--mono); }
+.okline { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; font-size: 12px; color: var(--tx); border: 1px solid color-mix(in srgb, var(--green) 40%, transparent); background: color-mix(in srgb, var(--green) 9%, transparent); }
+.okline svg { color: var(--green); }
+
+/* JobRow (compact) */
+.job { display: grid; grid-template-columns: 110px minmax(0, 1fr) 150px 90px; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--bd); font-size: 12px; }
+.job:last-child { border-bottom: 0; }
+.job .k { font-family: var(--mono); color: var(--tx2); }
+.job .t { color: var(--tx); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job .p { display: flex; align-items: center; gap: 8px; }
+.job .p i { flex: 1; height: 5px; border-radius: 3px; background: var(--s3); overflow: hidden; }
+.job .p i b { display: block; height: 100%; background: var(--blue); }
+.job .w { text-align: right; color: var(--tx3); font-family: var(--mono); }
+
+/* project list rows (Projects sub-tab) */
+.prow { display: grid; grid-template-columns: 220px minmax(0, 1fr) 90px auto; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--bd); }
+.prow:last-child { border-bottom: 0; }
+.prow .pn { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.prow .pn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.prow .pn .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.prow .cnt { font-family: var(--mono); font-size: 12px; color: var(--tx2); text-align: right; }
+
+/* skeleton rows */
+.skr { display: grid; grid-template-columns: minmax(0, 1fr) 56px 190px 64px 132px; gap: 12px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--bd); }
+.empty { padding: 28px 16px; text-align: center; color: var(--tx2); display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.empty b { color: var(--tx); font-size: 14px; }
+.empty .tx3 { max-width: 60ch; font-size: 12px; }
+
+/* banners */
+.banner { display: flex; gap: 10px; align-items: center; padding: 10px 24px; font-size: 12px; --c: var(--red); background: color-mix(in srgb, var(--c) 10%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--c) 40%, transparent); color: var(--tx); }
+.banner svg { color: var(--c); }
+.banner .acts { margin-left: auto; display: flex; gap: 8px; }
+.stale { opacity: .5; filter: grayscale(1); }
+.nhead { padding: 16px 24px 0; }
+.nhead .back { display: inline-flex; align-items: center; gap: 6px; color: var(--tx3); font-size: 12px; margin-bottom: 8px; }
+.nhead .row1 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nhead h2 { margin: 0; font-size: 22px; font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+.nhead .acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.nhead .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--tx2); }
+.nhead .facts .f { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.nhead .facts .f b { font-family: var(--mono); font-weight: 500; color: var(--tx); }
+.statusdot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
+.ptabs a .cnt { margin-left: 6px; font-family: var(--mono); font-size: 11px; color: var(--tx3); }
+.ptabs a .warn { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--red); margin-left: 6px; vertical-align: 2px; }
+.ptabs a .newt { margin-left: 6px; font-size: 10px; font-weight: 700; color: var(--ac); }
+
+/* node tool table rows */
+.ntr { display: grid; grid-template-columns: minmax(0, 1fr) 56px 150px 120px 150px 100px; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--bd); font-size: 12px; }
+.ntr.colh { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--tx3); padding: 7px 16px; }
+.ntr .nm { font-family: var(--mono); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ntr .v { font-family: var(--mono); color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ntr .from { color: var(--tx2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ntr .a { display: flex; justify-content: flex-end; gap: 6px; }
+.ntr .a .btn { height: 26px; padding: 0 8px; font-size: 11px; }
+.ntr.err { background: color-mix(in srgb, var(--red) 6%, transparent); box-shadow: inset 3px 0 0 var(--red); }
+.ntr.exc { opacity: .7; }
+.profile { display: grid; grid-template-columns: minmax(0, 1fr) 110px 120px 130px; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--bd); font-size: 12px; }
+.profile:last-child { border-bottom: 0; }
+.profile .nm { font-family: var(--mono); color: var(--tx); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile .v { font-family: var(--mono); color: var(--tx2); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+
+/* store table (Advanced) */
+.str { display: grid; grid-template-columns: 150px minmax(0, 1fr) 150px 150px 190px; gap: 12px; align-items: center; padding: 9px 16px; border-bottom: 1px solid var(--bd); font-size: 12px; }
+.str:last-child { border-bottom: 0; }
+.str.colh { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--tx3); padding: 7px 16px; }
+.str .nm { font-family: var(--mono); font-size: 13px; color: var(--tx); font-weight: 600; }
+.str .a { display: flex; justify-content: flex-end; gap: 6px; }
+.str .a .btn { height: 26px; padding: 0 8px; font-size: 11px; }
+.pinr { display: grid; grid-template-columns: 160px 110px 120px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--bd); font-size: 12px; }
+.pinr:last-child { border-bottom: 0; }
+.pinr .nm { font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.pinr .m { font-family: var(--mono); color: var(--tx2); }
+.pinr .btn { height: 26px; padding: 0 8px; font-size: 11px; }
+
+@media (max-width: 1100px) {
+  .tl .colh, .tr { grid-template-columns: minmax(0, 1fr) 56px 160px 132px; }
+  .tl .colh .szh, .tr .sz { display: none; }
+}
+
+@media (max-width: 767px) {
+  .subtabs { margin: 0 -12px 12px; padding: 0 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .subtabs a { height: 40px; padding: 0 14px; font-size: 13px; flex-shrink: 0; }
+  .intro { font-size: 13px; }
+  .toolbar { padding: 8px 12px; }
+  .toolbar .end { margin-left: 0; width: 100%; }
+  .toolbar .end .btn { flex: 1; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; width: calc(100% + 24px); margin: 0 -12px; padding: 0 12px; scrollbar-width: none; }
+  .chip { height: 40px; }
+  .sfield, .sfield.wide { width: 100%; height: 44px; }
+  .tl .colh { display: none; }
+  .tl .grp { padding: 6px 12px; }
+  .tr { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 10px 12px; }
+  .tr .src, .tr .nvc, .tr .sz { display: none; }
+  .tr .d { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .tr .m-meta { display: flex; grid-column: 1 / -1; align-items: center; gap: 10px; flex-wrap: wrap; font-family: var(--mono); font-size: 12px; color: var(--tx2); }
+  .tr .ins { grid-row: 1; grid-column: 2; align-self: start; }
+  .tr .ins .w { display: none; }
+  .tr .ins .sw { transform: scale(1.15); margin: 6px 4px 0 0; }
+  .legend { padding: 8px 12px; }
+  .req { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .req .acts { grid-column: 1; grid-row: auto; }
+  .req .acts .btn { flex: 1; }
+  .upd { grid-template-columns: minmax(0, 1fr); padding: 10px 12px; }
+  .upd .acts { grid-column: 1; grid-row: auto; }
+  .upd .acts .btn { flex: 1; }
+  .nr { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; }
+  .nr .d { white-space: normal; }
+  .nr .l1 { flex-wrap: wrap; }
+  .nr .ver, .nr .sz { display: none; }
+  .nr .act { grid-column: 2; grid-row: 1; }
+  .nr .m-meta { grid-column: 1 / -1; font-family: var(--mono); font-size: 12px; color: var(--tx2); }
+  .addfoot { padding: 10px 12px; }
+  .menu { right: 0; width: min(300px, calc(100vw - 24px)); }
+  .menu a { padding: 11px 12px; }
+  .drawer { width: 100%; border-left: 0; }
+  .drawer > header, .drawer .dsec, .drawer > footer { padding-left: 12px; padding-right: 12px; }
+  .drawer > footer .btn { flex: 1; }
+  .pinbox .field { flex: 1; height: 44px; }
+  .nvt .btn { height: 36px; }
+  .job { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; }
+  .job .k { grid-column: 1; }
+  .job .t { grid-column: 1 / -1; white-space: normal; }
+  .job .p { grid-column: 1 / -1; }
+  .job .w { grid-column: 2; grid-row: 1; }
+  .prow { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 10px 12px; }
+  .prow .chiplist { grid-column: 1 / -1; grid-row: 2; }
+  .prow .cnt { display: none; }
+  .skr { grid-template-columns: minmax(0, 1fr) 40px; padding: 12px; }
+  .skr .hm { display: none; }
+  .banner { padding: 10px 12px; flex-wrap: wrap; }
+  .banner .acts { margin-left: 0; width: 100%; }
+  .banner .acts .btn { flex: 1; }
+  .nhead { padding: 12px 12px 0; }
+  .nhead h2 { font-size: 18px; }
+  .nhead .acts { display: none; }
+  .nhead .facts .sep, .nhead .facts .hm { display: none; }
+  .ntr { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; }
+  .ntr.colh { display: none; }
+  .ntr .src, .ntr .pol { display: none; }
+  .ntr .v { grid-column: 1; }
+  .ntr .st { grid-column: 2; grid-row: 1; justify-self: end; }
+  .ntr .from { grid-column: 1 / -1; font-size: 12px; }
+  .ntr .a { grid-column: 2; grid-row: 2; }
+  .ntr .a .btn { height: 36px; }
+  .profile { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; }
+  .profile .hm { display: none; }
+  .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .str { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 10px 12px; }
+  .str.colh { display: none; }
+  .str .meter { grid-column: 1 / -1; }
+  .str .meter i { width: 100%; flex: none; }
+  .str .meter { display: flex; }
+  .str .hm { display: none; }
+  .str .a { grid-column: 1 / -1; justify-content: stretch; }
+  .str .a .btn { flex: 1; height: 40px; }
+  .pinr { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; }
+  .pinr .hm { display: none; }
+  .pinr .btn { height: 36px; grid-column: 2; grid-row: 1 / span 2; }
+  .revchip { white-space: normal; height: auto; padding: 6px 10px; }
+  .meter i { width: 90px; }
+}
+
+.btn.acc { background: transparent; border-color: var(--ac); color: var(--ac); font-weight: 600; }
+.more { display: block; padding: 7px 16px; border-bottom: 1px solid var(--bd); font-size: 12px; color: var(--blue); }
+@media (max-width: 767px) { .more { padding: 10px 12px; } .sechead .hint { display: none; } }
+/* artboards are full-page screenshots: the save bar (sticky at the bottom in the app) and the phone tab bar
+   (fixed at the bottom in the app) are drawn at the end of the page instead */
+.savebar { position: static; }
+@media (max-width: 767px) { .banner > span:not(.acts) { flex: 1 1 calc(100% - 30px); min-width: 0; } }
+@media (max-width: 767px) { .ch { flex-wrap: wrap; } .ch h2 { white-space: normal; } .ch .r { flex-shrink: 1; flex-wrap: wrap; min-width: 0; } }
+/* phone: the tab row is shown scrolled to the active tab (the app scrolls it into view) */
+@media (max-width: 767px) { .ptabs.node a:nth-child(-n+3), .ptabs.proj a:nth-child(-n+8) { display: none; } }
+.ntr { grid-template-columns: minmax(0, 1fr) 56px 130px 90px minmax(0, 1.2fr) 130px; }
+.ntr .nm { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 767px) { .ntr { grid-template-columns: minmax(0, 1fr) auto; } }
+.str .meter { flex-direction: column; align-items: flex-start; gap: 4px; }
+.str .meter i { width: 100%; }
+.str { grid-template-columns: 120px minmax(150px, 1fr) 130px 120px auto; }
+.str .meter span { white-space: normal; }
+@media (max-width: 767px) { .str { grid-template-columns: minmax(0, 1fr) auto; } .str .a { grid-column: 2; grid-row: 1; } .str .a .btn { flex: 0 0 auto; height: 36px; } }
+.top h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phead .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
+.phead h2 { flex-shrink: 2; }
+@media (max-width: 767px) { .tabbar { position: static; } body { height: auto; } }
+/* overlays span the whole document (fixed to the viewport in the app) so a full-page shot shows them complete */
+html, body { height: auto; min-height: 100%; }
+body { position: relative; }
+.pathchip.ell { display: block; line-height: 20px; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.drawer-scrim, .scrim { position: absolute; }
+.scrim { align-items: flex-start; padding-top: 90px; }
+.dialog { max-height: none; }
+.drawer { position: absolute; bottom: auto; min-height: 100vh; }
+@media (max-width: 767px) { body.has-drawer .app, body.has-drawer .tabbar, body.has-drawer .drawer-scrim { display: none; } body.has-drawer .drawer { position: relative; } }
+.drawer .dbody { flex: 1 0 auto; overflow: visible; }
+</style></head>
+<body class="has-drawer"><div class="app">
+<aside class="side"><div class="logo"><span class="mark">V</span>VibeMachine</div><nav class="nav"><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Dashboard</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></svg>Inbox<span class=badge>5</span></a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Activity</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>Projects</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4H8"/><path d="M9 13v2M15 13v2"/></svg>Global controller</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></svg>Nodes</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></svg>Accounts</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>Jobs</a><a class="on"><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</a></nav>
+<h6>Pinned</h6><div class="proj"><span class="dot" style="background:var(--green)"></span><span>Shop</span><span class="m">dev</span></div><div class="proj"><span class="dot" style="background:var(--green)"></span><span>Sync Music</span><span class="m">test</span></div><h6>Recent</h6><div class="proj"><span class="dot" style="background:var(--gray)"></span><span>Квартирна бухгалтерія</span><span class="m">idle</span></div><div class="proj"><span class="dot" style="background:var(--gray)"></span><span>TCL TV cleanup</span><span class="m">idle</span></div>
+<div class="foot nav"><a><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>About <span class="mono tx3 s11">0.4.0</span></a><a><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>Collapse</a></div></aside>
+<div class="main"><header class="top"><h1>Settings</h1><div class="search"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Search…<kbd>Ctrl K</kbd></div><span class="sicon" hidden><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span><span class="live">live</span></header>
+<div class="content"><div class="settings"><nav class="subnav" aria-label="Settings sections"><a class="">General</a><a class="">Security</a><a class="">Git</a><a class="">Registry</a><a class="on">Tools</a><a class="">MCP</a><a class="">Automations</a><a class="">Skills</a><a class="">Prompt builder</a><a class="">Templates</a><a class="">Notifications</a><a class="">Preview DNS</a><a class="">Secrets</a><a class="">API tokens</a><a class="">Updates &amp; backups</a><a class="">Diagnostics</a><a class="">About</a><hr><a class="hist link">History &amp; undo</a></nav>
+<div style="min-width:0"><div class="ssearch"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Search settings…</div>
+<div class="crumb"><b>Settings</b><span>/</span><span>Tools</span></div>
+<p class="intro">One list of tools for every node. Nix installs the system packages underneath; its revision, store and cleanup are under <a>Advanced (Nix)</a>.</p>
+<nav class="subtabs" aria-label="Tools views"><a class="on">Tools<span class="n ac">2</span></a><a class="">Projects<span class="n">5</span></a><a class="">Advanced (Nix)</a></nav>
+<div class="stack"><section class="card "><header class="ch"><h2>Catalog</h2><div class="r"><span>71 tools · <b class="mono tx">38</b> on every node · ≈ <b class="mono tx">2.6 GB</b> per node</span></div></header><div class="toolbar"><span class="sfield"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Filter the catalog<kbd>/</kbd></span>
+<span class="select hide-m">Any source</span><div class="seg" role="radiogroup" aria-label="View"><button role="radio" aria-checked="true" class=on>List</button><button role="radio" aria-checked="false">By node</button></div></div>
+<div class="toolbar" style="border-bottom:1px solid var(--bd)"><div class="chips" role="group" aria-label="Tool filters"><a class="chip on">All<span class="n ">71</span></a><a class="chip">On every node<span class="n ">38</span></a><a class="chip">★ Recommended<span class="n ">12</span></a><a class="chip">Updates<span class="n y">1</span></a><a class="chip">Problems<span class="n r">1</span></a><a class="chip">Custom<span class="n ">3</span></a></div></div><ul class="tl" aria-label="Tool catalog"><li class="colh"><span>Tool</span><span>Source</span><span>Version on nodes</span><span class="r szh">Size</span><span class="r">Preinstall</span></li><li class="grp">Coding agents<span class="c">2 of 2 on every node</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">claude</span><span class="star" title="Recommended">★</span><span class="pill p-tx3">login</span></span><span class="d" title="Claude Code CLI (Anthropic); needs a login per account">Claude Code CLI (Anthropic); needs a login per account</span></div>
+<span class="src"><span class="tag">tool</span></span><span class="nvc"><span class="nv"><span class="v">2.1.325</span><span class="dots"><span class="dot9 " title="pi5-master: 2.1.325"></span><span class="dot9 " title="pi4-builder: 2.1.325"></span><span class="dot9 " title="nuc-amd64: 2.1.325"></span></span></span></span><span class="sz">370 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall claude on every node"></span></span><span class="m-meta"><span class="tag">tool</span><span class="nv"><span class="v">2.1.325</span><span class="dots"><span class="dot9 " title="pi5-master: 2.1.325"></span><span class="dot9 " title="pi4-builder: 2.1.325"></span><span class="dot9 " title="nuc-amd64: 2.1.325"></span></span></span><span>370 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">codex</span><span class="star" title="Recommended">★</span><span class="pill p-tx3">login</span><span class="pill p-yellow" title="0.142.1 available">update</span></span><span class="d" title="Codex CLI (OpenAI); needs a login per account">Codex CLI (OpenAI); needs a login per account</span></div>
+<span class="src"><span class="tag">tool</span></span><span class="nvc"><span class="nv"><span class="v">0.141.0</span><span class="dots"><span class="dot9 " title="pi5-master: 0.141.0"></span><span class="dot9 " title="pi4-builder: 0.141.0"></span><span class="dot9 " title="nuc-amd64: 0.141.0"></span></span></span></span><span class="sz">430 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall codex on every node"></span></span><span class="m-meta"><span class="tag">tool</span><span class="nv"><span class="v">0.141.0</span><span class="dots"><span class="dot9 " title="pi5-master: 0.141.0"></span><span class="dot9 " title="pi4-builder: 0.141.0"></span><span class="dot9 " title="nuc-amd64: 0.141.0"></span></span></span><span>430 MB</span></span></li><li class="grp">Browser testing<span class="c">1 of 5 on every node</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">playwright</span><span class="star" title="Recommended">★</span></span><span class="d" title="Playwright + headless Chromium for e2e tests and screenshots">Playwright + headless Chromium for e2e tests and screenshots</span></div>
+<span class="src"><span class="tag">tool</span></span><span class="nvc"><span class="nv"><span class="v">1.65.2</span><span class="dots"><span class="dot9 " title="pi5-master: 1.65.2"></span><span class="dot9 " title="pi4-builder: 1.65.2"></span><span class="dot9 " title="nuc-amd64: 1.65.2"></span></span></span></span><span class="sz">730 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall playwright on every node"></span></span><span class="m-meta"><span class="tag">tool</span><span class="nv"><span class="v">1.65.2</span><span class="dots"><span class="dot9 " title="pi5-master: 1.65.2"></span><span class="dot9 " title="pi4-builder: 1.65.2"></span><span class="dot9 " title="nuc-amd64: 1.65.2"></span></span></span><span>730 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">playwright-webkit</span></span><span class="d" title="WebKit engine for Playwright (Safari-like rendering)">WebKit engine for Playwright (Safari-like rendering)</span></div>
+<span class="src"><span class="tag">tool</span></span><span class="nvc"><span class="nv"><span class="v">1.65.2</span><span class="dots"><span class="dot9 " title="pi5-master: 1.65.2"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span></span><span class="sz">250 MB</span><span class="ins"><span class="w">on demand</span><span class="sw" role="switch" aria-checked="false" aria-label="Preinstall playwright-webkit on every node"></span></span><span class="m-meta"><span class="tag">tool</span><span class="nv"><span class="v">1.65.2</span><span class="dots"><span class="dot9 " title="pi5-master: 1.65.2"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span><span>250 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">lighthouse</span></span><span class="d" title="Performance, accessibility and SEO audits of a page">Performance, accessibility and SEO audits of a page</span></div>
+<span class="src"><span class="tag">tool</span></span><span class="nvc"><span class="nv"><span class="v t3">on demand</span><span class="dots"><span class="dot9 o" title="pi5-master: not installed"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span></span><span class="sz">60 MB</span><span class="ins"><span class="w">on demand</span><span class="sw" role="switch" aria-checked="false" aria-label="Preinstall lighthouse on every node"></span></span><span class="m-meta"><span class="tag">tool</span><span class="nv"><span class="v t3">on demand</span><span class="dots"><span class="dot9 o" title="pi5-master: not installed"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span><span>60 MB</span></span></li><li><a class="more">Show 2 more in Browser testing</a></li><li class="grp">Search<span class="c">3 of 3 on every node</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">ripgrep</span><span class="star" title="Recommended">★</span></span><span class="d" title="Fast recursive text search (rg); agents use it constantly">Fast recursive text search (rg); agents use it constantly</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">14.1.1</span><span class="dots"><span class="dot9 " title="pi5-master: 14.1.1"></span><span class="dot9 " title="pi4-builder: 14.1.1"></span><span class="dot9 " title="nuc-amd64: 14.1.1"></span></span></span></span><span class="sz">6 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall ripgrep on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">14.1.1</span><span class="dots"><span class="dot9 " title="pi5-master: 14.1.1"></span><span class="dot9 " title="pi4-builder: 14.1.1"></span><span class="dot9 " title="nuc-amd64: 14.1.1"></span></span></span><span>6 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">fd</span></span><span class="d" title="Fast file finder, saner than find">Fast file finder, saner than find</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">10.2.0</span><span class="dots"><span class="dot9 " title="pi5-master: 10.2.0"></span><span class="dot9 " title="pi4-builder: 10.2.0"></span><span class="dot9 " title="nuc-amd64: 10.2.0"></span></span></span></span><span class="sz">4 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall fd on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">10.2.0</span><span class="dots"><span class="dot9 " title="pi5-master: 10.2.0"></span><span class="dot9 " title="pi4-builder: 10.2.0"></span><span class="dot9 " title="nuc-amd64: 10.2.0"></span></span></span><span>4 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">ast-grep</span></span><span class="d" title="Structural code search and rewrite (sg)">Structural code search and rewrite (sg)</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">0.39.6</span><span class="dots"><span class="dot9 " title="pi5-master: 0.39.6"></span><span class="dot9 " title="pi4-builder: 0.39.6"></span><span class="dot9 " title="nuc-amd64: 0.39.6"></span></span></span></span><span class="sz">30 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall ast-grep on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">0.39.6</span><span class="dots"><span class="dot9 " title="pi5-master: 0.39.6"></span><span class="dot9 " title="pi4-builder: 0.39.6"></span><span class="dot9 " title="nuc-amd64: 0.39.6"></span></span></span><span>30 MB</span></span></li><li class="grp">Data<span class="c">3 of 4 on every node</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">jq</span><span class="star" title="Recommended">★</span><span class="pill p-tx2" title="packages.pins.jq = a1b2c3d">pinned</span></span><span class="d" title="JSON processing in shell: API responses, configs, vibem --json">JSON processing in shell: API responses, configs, vibem --json</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">1.7.1</span><span class="dots"><span class="dot9 " title="pi5-master: 1.7.1"></span><span class="dot9 " title="pi4-builder: 1.7.1"></span><span class="dot9 " title="nuc-amd64: 1.7.1"></span></span></span></span><span class="sz">2 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall jq on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">1.7.1</span><span class="dots"><span class="dot9 " title="pi5-master: 1.7.1"></span><span class="dot9 " title="pi4-builder: 1.7.1"></span><span class="dot9 " title="nuc-amd64: 1.7.1"></span></span></span><span>2 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">yq</span></span><span class="d" title="YAML/TOML/XML processing (compose files, CI configs)">YAML/TOML/XML processing (compose files, CI configs)</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">4.47.1</span><span class="dots"><span class="dot9 " title="pi5-master: 4.47.1"></span><span class="dot9 " title="pi4-builder: 4.47.1"></span><span class="dot9 " title="nuc-amd64: 4.47.1"></span></span></span></span><span class="sz">10 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall yq on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">4.47.1</span><span class="dots"><span class="dot9 " title="pi5-master: 4.47.1"></span><span class="dot9 " title="pi4-builder: 4.47.1"></span><span class="dot9 " title="nuc-amd64: 4.47.1"></span></span></span><span>10 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">sqlite</span></span><span class="d" title="SQLite shell for inspecting app databases">SQLite shell for inspecting app databases</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">3.50.4</span><span class="dots"><span class="dot9 " title="pi5-master: 3.50.4"></span><span class="dot9 " title="pi4-builder: 3.50.4"></span><span class="dot9 " title="nuc-amd64: 3.50.4"></span></span></span></span><span class="sz">9 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall sqlite on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">3.50.4</span><span class="dots"><span class="dot9 " title="pi5-master: 3.50.4"></span><span class="dot9 " title="pi4-builder: 3.50.4"></span><span class="dot9 " title="nuc-amd64: 3.50.4"></span></span></span><span>9 MB</span></span></li><li class="grp">Code quality<span class="c">2 of 4 on every node</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">gitleaks</span></span><span class="d" title="Scan commits for leaked secrets before push">Scan commits for leaked secrets before push</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">8.28.0</span><span class="dots"><span class="dot9 " title="pi5-master: 8.28.0"></span><span class="dot9 " title="pi4-builder: 8.28.0"></span><span class="dot9 " title="nuc-amd64: 8.28.0"></span></span></span></span><span class="sz">20 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall gitleaks on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">8.28.0</span><span class="dots"><span class="dot9 " title="pi5-master: 8.28.0"></span><span class="dot9 " title="pi4-builder: 8.28.0"></span><span class="dot9 " title="nuc-amd64: 8.28.0"></span></span></span><span>20 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">shellcheck</span></span><span class="d" title="Lint shell scripts agents write">Lint shell scripts agents write</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v t3">on demand</span><span class="dots"><span class="dot9 o" title="pi5-master: not installed"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span></span><span class="sz">10 MB</span><span class="ins"><span class="w">on demand</span><span class="sw" role="switch" aria-checked="false" aria-label="Preinstall shellcheck on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v t3">on demand</span><span class="dots"><span class="dot9 o" title="pi5-master: not installed"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span><span>10 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">hadolint</span></span><span class="d" title="Lint Dockerfiles (project run images)">Lint Dockerfiles (project run images)</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v t3">on demand</span><span class="dots"><span class="dot9 o" title="pi5-master: not installed"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span></span><span class="sz">10 MB</span><span class="ins"><span class="w">on demand</span><span class="sw" role="switch" aria-checked="false" aria-label="Preinstall hadolint on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v t3">on demand</span><span class="dots"><span class="dot9 o" title="pi5-master: not installed"></span><span class="dot9 o" title="pi4-builder: not installed"></span><span class="dot9 o" title="nuc-amd64: not installed"></span></span></span><span>10 MB</span></span></li><li class="grp">Language toolchains<span class="c">3 of 19 on every node</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">go</span></span><span class="d" title="Go toolchain">Go toolchain</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">1.24.9</span><span class="dots"><span class="dot9 " title="pi5-master: 1.24.9"></span><span class="dot9 " title="pi4-builder: 1.24.9"></span><span class="dot9 " title="nuc-amd64: 1.24.9"></span></span></span></span><span class="sz">250 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall go on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">1.24.9</span><span class="dots"><span class="dot9 " title="pi5-master: 1.24.9"></span><span class="dot9 " title="pi4-builder: 1.24.9"></span><span class="dot9 " title="nuc-amd64: 1.24.9"></span></span></span><span>250 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">bun</span></span><span class="d" title="Bun runtime and package manager">Bun runtime and package manager</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v r">failed on pi4-builder</span><span class="dots"><span class="dot9 " title="pi5-master: 1.2.21"></span><span class="dot9 r" title="pi4-builder: failed"></span><span class="dot9 " title="nuc-amd64: 1.2.21"></span></span></span></span><span class="sz">95 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall bun on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v r">failed on pi4-builder</span><span class="dots"><span class="dot9 " title="pi5-master: 1.2.21"></span><span class="dot9 r" title="pi4-builder: failed"></span><span class="dot9 " title="nuc-amd64: 1.2.21"></span></span></span><span>95 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">temurin-bin</span></span><span class="d" title="Java 21 (Eclipse Temurin JDK) for Gradle/Maven projects">Java 21 (Eclipse Temurin JDK) for Gradle/Maven projects</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">21.0.8</span><span class="dots"><span class="dot9 " title="pi5-master: 21.0.8"></span><span class="dot9 " title="pi4-builder: 21.0.8"></span><span class="dot9 " title="nuc-amd64: 21.0.8"></span></span></span></span><span class="sz">190 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall temurin-bin on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">21.0.8</span><span class="dots"><span class="dot9 " title="pi5-master: 21.0.8"></span><span class="dot9 " title="pi4-builder: 21.0.8"></span><span class="dot9 " title="nuc-amd64: 21.0.8"></span></span></span><span>190 MB</span></span></li><li><a class="more">Show 16 more in Language toolchains</a></li><li class="grp">MCP servers<span class="c">2 of 5 on every node</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">mcp-playwright</span><span class="star" title="Recommended">★</span></span><span class="d" title="Browser control for agents (Playwright MCP)">Browser control for agents (Playwright MCP)</span></div>
+<span class="src"><span class="tag">mcp</span></span><span class="nvc"><span class="nv"><span class="v">0.0.41</span><span class="dots"><span class="dot9 " title="pi5-master: 0.0.41"></span><span class="dot9 " title="pi4-builder: 0.0.41"></span><span class="dot9 " title="nuc-amd64: 0.0.41"></span></span></span></span><span class="sz">45 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall mcp-playwright on every node"></span></span><span class="m-meta"><span class="tag">mcp</span><span class="nv"><span class="v">0.0.41</span><span class="dots"><span class="dot9 " title="pi5-master: 0.0.41"></span><span class="dot9 " title="pi4-builder: 0.0.41"></span><span class="dot9 " title="nuc-amd64: 0.0.41"></span></span></span><span>45 MB</span></span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">mcp-context7</span><span class="star" title="Recommended">★</span></span><span class="d" title="Up-to-date library documentation (Context7)">Up-to-date library documentation (Context7)</span></div>
+<span class="src"><span class="tag">mcp</span></span><span class="nvc"><span class="nv"><span class="v">1.0.17</span><span class="dots"><span class="dot9 " title="pi5-master: 1.0.17"></span><span class="dot9 " title="pi4-builder: 1.0.17"></span><span class="dot9 " title="nuc-amd64: 1.0.17"></span></span></span></span><span class="sz">30 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall mcp-context7 on every node"></span></span><span class="m-meta"><span class="tag">mcp</span><span class="nv"><span class="v">1.0.17</span><span class="dots"><span class="dot9 " title="pi5-master: 1.0.17"></span><span class="dot9 " title="pi4-builder: 1.0.17"></span><span class="dot9 " title="nuc-amd64: 1.0.17"></span></span></span><span>30 MB</span></span></li><li class="grp">In the run image<span class="c">built in</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">pnpm</span></span><span class="d" title="pnpm via corepack — in the run image">pnpm via corepack — in the run image</span></div>
+<span class="src"><span class="tag">image</span></span><span class="nvc"><span class="nv"><span class="v">10.18.0</span><span class="dots"><span class="dot9 " title="pi5-master: 10.18.0"></span><span class="dot9 " title="pi4-builder: 10.18.0"></span><span class="dot9 " title="nuc-amd64: 10.18.0"></span></span></span></span><span class="sz">—</span><span class="ins"><span class="w">in the run image</span></span><span class="m-meta"><span class="tag">image</span><span class="nv"><span class="v">10.18.0</span><span class="dots"><span class="dot9 " title="pi5-master: 10.18.0"></span><span class="dot9 " title="pi4-builder: 10.18.0"></span><span class="dot9 " title="nuc-amd64: 10.18.0"></span></span></span><span>—</span></span></li><li class="grp">Custom<span class="c">3 entries · added by you</span></li><li class="tr "><div class="who"><span class="l1"><span class="nm">docker-client</span><span class="pill p-blue">custom</span></span><span class="d" title="Docker CLI only (docker, compose plugin) for docker_in_run">Docker CLI only (docker, compose plugin) for docker_in_run</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">28.4.0</span><span class="dots"><span class="dot9 " title="pi5-master: 28.4.0"></span><span class="dot9 " title="pi4-builder: 28.4.0"></span><span class="dot9 " title="nuc-amd64: 28.4.0"></span></span></span></span><span class="sz">70 MB</span><span class="ins"><span class="w on">every node</span><span class="sw on" role="switch" aria-checked="true" aria-label="Preinstall docker-client on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">28.4.0</span><span class="dots"><span class="dot9 " title="pi5-master: 28.4.0"></span><span class="dot9 " title="pi4-builder: 28.4.0"></span><span class="dot9 " title="nuc-amd64: 28.4.0"></span></span></span><span>70 MB</span></span></li><li class="tr sel"><div class="who"><span class="l1"><span class="nm">python313packages-opencv4</span><span class="pill p-blue">custom</span><span class="pill p-tx2">pinned</span></span><span class="d" title="Open Computer Vision Library with more than 2500 algorithms (python313Packages.opencv4)">Open Computer Vision Library with more than 2500 algorithms (python313Packages.opencv4)</span></div>
+<span class="src"><span class="tag">nix</span></span><span class="nvc"><span class="nv"><span class="v">4.11.0</span><span class="tx3" style="font-family:var(--sans);font-size:11px">+ installing</span><span class="dots"><span class="dot9 " title="pi5-master: 4.11.0"></span><span class="dot9 " title="pi4-builder: 4.11.0"></span><span class="dot9 b" title="nuc-amd64: installing"></span></span></span></span><span class="sz">210 MB</span><span class="ins"><span class="w">on demand</span><span class="sw" role="switch" aria-checked="false" aria-label="Preinstall python313packages-opencv4 on every node"></span></span><span class="m-meta"><span class="tag">nix</span><span class="nv"><span class="v">4.11.0</span><span class="tx3" style="font-family:var(--sans);font-size:11px">+ installing</span><span class="dots"><span class="dot9 " title="pi5-master: 4.11.0"></span><span class="dot9 " title="pi4-builder: 4.11.0"></span><span class="dot9 b" title="nuc-amd64: installing"></span></span></span><span>210 MB</span></span></li></ul><div class="legend"><span><span class="dots"><span class="dot9 " title="pi5-master: x"></span></span> installed</span><span><span class="dot9 b"></span> installing</span><span><span class="dot9 r"></span> failed</span><span><span class="dot9 o"></span> not on that node</span><span><span class="dot9 x"></span> excluded</span><span class="mono">pi5-master · pi4-builder · nuc-amd64</span></div></section></div></div></div></div>
+</div></div>
+<nav class="tabbar"><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Home</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></svg>Inbox<span class=badge2></span></a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>Projects</a><a class=""><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></svg>Nodes</a><a class="on"><svg class="i i18 " viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>More</a></nav>
+<div class="drawer-scrim"></div><aside class="drawer" role="dialog" aria-label="Tool details"><header><div class="t"><h2>python313packages-opencv4<span class="tag">nix</span><span class="pill p-blue">custom</span><span class="pill p-tx2">pinned</span></h2>
+<span class="d">Open Computer Vision Library with more than 2500 algorithms, for image and video processing in Python projects</span></div><button class="btn sq" title="Close" aria-label="Close"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></header><div class="dbody"><section class="dsec"><h3>About</h3><div class="facts2"><span class="k">nixpkgs attr</span><span class="v mono">python313Packages.opencv4</span>
+<span class="k">Category</span><span class="v"><span class="select">Custom</span></span>
+<span class="k">Size</span><span class="v mono">210 MB per node</span><span class="k">Licence</span><span class="v">Apache-2.0</span>
+<span class="k">Added</span><span class="v">by you · 2026-12-01 · moved from the old shared package list</span></div></section><section class="dsec"><h3>Install<span class="k">tools.preinstall</span></h3><div class="seg" role="radiogroup" aria-label="Install"><button role="radio" aria-checked="false">Every node</button><button role="radio" aria-checked="true" class=on>On demand</button></div><p>Not on the every-node list. These project lists add it, so their runs have it on every node:</p><div class="chiplist"><span class="pathchip ell" title="Квартирна бухгалтерія та облік комунальних платежів за кожен місяць">Квартирна бухгалтерія та облік комунальних платежів за кожен місяць</span><span class="pathchip">Photo archive indexer</span></div></section><section class="dsec"><h3>Versions on nodes</h3><table class="nvt"><tr><td class="n">pi5-master</td><td class="v">4.11.0</td><td><span class="pill p-green">ok</span></td><td class="tx3">2 projects</td><td class="a"></td></tr><tr><td class="n">pi4-builder</td><td class="v">4.11.0</td><td><span class="pill p-green">ok</span></td><td class="tx3">1 project</td><td class="a"></td></tr><tr><td class="n">nuc-amd64</td><td class="v">—</td><td><span class="pill p-blue">installing</span></td><td class="tx3">sync 3 min</td><td class="a"><button class="btn" title="Open the package_sync job" aria-label="Open the package_sync job">Job</button></td></tr></table></section><section class="dsec"><h3>Updates</h3><p>Nix packages move with the nixpkgs revision: when you update it under <a class="link">Advanced (Nix)</a>, the diff lists this package's new version first. No per-tool policy.</p></section><section class="dsec"><h3>Pin<span class="k">packages.pins</span></h3><div class="pinned"><svg class="i i13 " viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8V6h6v4.8l2 2.2v2H7v-2z"/><path d="M8 3h8"/></svg>Pinned at nixpkgs <span class="mono">a1b2c3d</span> · 2026-11-20 · <span class="mono">4.11.0</span><span style="margin-left:auto"><button class="btn">Unpin</button></span></div><p>Unpinned, it would follow the revision (<span class="mono">3f2a9c1</span> has 4.12.0).</p></section></div><footer><button class="btn danger"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Remove from catalog…</button><span class="sp"><button class="btn">Close</button></span></footer></aside>
+</body></html>
