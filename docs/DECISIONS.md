@@ -3037,3 +3037,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   merge task the post-run merge adds to the dependency (`verified`/`done`, or `review` with its merge run ended). The
   asking run's own tasks are exempt (its branch has their work). Not done: tracking the post-run merge itself (a few
   seconds after the run ends, before the node has pushed), which the VM-529 rule also leaves out.
+- **2026-12-06 — Project controllers read nodes and their project's images (task VM-815, owner answer to VM-801
+  Q4).** The owner chose "open only what runs already read": `nodes.read` (`GET /nodes`, `/nodes/:id`, `vibem node
+  ls|show`) is now a project controller default and the route scope is `O C R`; the VM-898 correction that denied it
+  is reverted by this answer. Node logs, history, inventory, devices and tools (`nodes.inspect`) and accounts stay the
+  global controller's, and every node write stays refused. `vibem image ls` (and `container ls`, `volume ls`) needs
+  the inventory, which lists every project's and unmanaged objects, so instead of opening `nodes.inspect` the CLI
+  falls back on a 403 to `GET /projects/:id/containers` of `$VIBEM_PROJECT` (already open to controllers) and says so
+  on stderr. Decision 61 is unchanged: the project controller's MCP tool set still has no `nodes` group; the CLI is
+  the primary interface (VM-801).

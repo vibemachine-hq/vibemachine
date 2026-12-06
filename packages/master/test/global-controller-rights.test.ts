@@ -141,3 +141,32 @@ describe('global controller standing rights (task VM-346)', () => {
     expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, global)).status).toBe(403);
   });
 });
+
+// Owner 2026-12-06 (VM-815, VM-801 Q4): project controllers read what their runs read — the node list and a node,
+// and their project's images (`vibem image ls` falls back to the project view). Node logs, inventory and accounts stay
+// with the global controller; every write stays refused.
+describe('project controller node reads (task VM-815)', () => {
+  it('node ls/show and the project inventory are readable; logs, inventory, accounts and writes are not', async () => {
+    const list = await call('GET', '/nodes', undefined, projectCtl);
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    expect((list.body.items as Node[]).map((n) => n.id)).toEqual([node.id]);
+    const one = await call('GET', `/nodes/${node.id}`, undefined, projectCtl);
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({ id: node.id, name: 'pi', runs_resources: expect.any(Object) });
+    const own = await call('GET', `/projects/${project.id}/containers`, undefined, projectCtl);
+    expect(own.status).toBe(200);
+    expect(own.body).toMatchObject({ images: [], containers: [], volumes: [] });
+    // Runs read the same node data.
+    expect((await call('GET', `/nodes/${node.id}`, undefined, runToken)).status).toBe(200);
+    // Still the global controller's.
+    for (const url of [`/nodes/${node.id}/logs`, `/nodes/${node.id}/inventory`, '/accounts']) {
+      expect((await call('GET', url, undefined, projectCtl)).status, url).toBe(403);
+      expect((await call('GET', url, undefined, global)).status, url).not.toBe(403);
+    }
+    // Writes stay refused.
+    expect((await call('PATCH', `/nodes/${node.id}`, { labels: { a: 'b' } }, projectCtl)).status).toBe(403);
+    expect((await call('POST', `/nodes/${node.id}/cordon`, {}, projectCtl)).status).toBe(403);
+    expect((await call('POST', `/nodes/${node.id}/prune`, {}, projectCtl)).status).toBe(403);
+    expect((await call('DELETE', `/nodes/${node.id}`, undefined, projectCtl)).status).toBe(403);
+  });
+});

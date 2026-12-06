@@ -129,13 +129,19 @@ describe('routes follow permissions.<role> for every role', () => {
     });
   }
 
-  it('project_controller: deny closes the run list, allow opens the node list', async () => {
+  it('project_controller: deny closes the run and node lists, allow opens the account list', async () => {
     const { token } = tokenOf('project_controller');
     expect((await call('GET', `/runs?project=${project.id}`, token)).status).toBe(200);
-    expect((await call('GET', '/nodes', token)).status).toBe(403);
-    await setPermissions('project_controller', { runs: { read: 'deny' }, nodes: { read: 'allow' } });
+    expect((await call('GET', '/nodes', token)).status).toBe(200); // VM-815: nodes.read is a default
+    expect((await call('GET', '/accounts', token)).status).toBe(403);
+    await setPermissions('project_controller', {
+      runs: { read: 'deny' },
+      nodes: { read: 'deny' },
+      accounts: { read: 'allow' },
+    });
     expect((await call('GET', `/runs?project=${project.id}`, token)).status).toBe(403);
-    expect((await call('GET', '/nodes', token)).status).toBe(200);
+    expect((await call('GET', '/nodes', token)).status).toBe(403);
+    expect((await call('GET', '/accounts', token)).status).toBe(200);
   });
 
   it('global_controller: deny closes the global config, allow opens secrets (an owner-only route)', async () => {

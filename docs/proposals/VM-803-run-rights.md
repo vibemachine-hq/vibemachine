@@ -263,7 +263,7 @@ GC global controller. Capability ids in `code` are VM-864's keys.
 
 | capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
 |---|---|---|---|---|---|---|---|---|---|
-| `nodes.read` (list, show) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ (VM-815) | ✓ | — |
+| `nodes.read` (list, show) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (VM-815) | ✓ | — |
 | `node.containers` (logs, stop, rm) | own | own | own | own | own | own | proj | all | — |
 | `node.images.rm` / `node.volumes.rm` | ✗ → own + ended runs of proj | same | same | same | same | ✗ → own | proj (volumes ‡) | all | #21, #36, #38. Removal through the run's proxy and the API. The run's end removes what it built unless it is labelled to keep. Images of ended runs of the project are fair game; those of running runs are not. |
 | `node.exec` (node user) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | — |

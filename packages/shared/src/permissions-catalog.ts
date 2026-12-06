@@ -186,7 +186,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     rollback: ctl('Roll an environment back'),
   },
   nodes: {
-    read: all('Read nodes and their state', { read: true, roles: { project_controller: D } }),
+    read: all('Read nodes and their state', { read: true }),
     inspect: gc('Read node logs, history, inventory, devices and tools', { read: true }),
     containers_own: all('Manage containers it started (Docker in runs)'),
     test_machines: all('Create and use throwaway test machines of its run', { controllers: D }),

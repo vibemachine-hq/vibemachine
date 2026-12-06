@@ -1,7 +1,14 @@
 // Container/image/volume inventory (SPEC §17.28, task 180, API.md "Nodes"): what VibeMachine runs and stores on
 // each node, from the nodes' inventory reports; actions (logs, inspect, stop, restart, rm; task 233) go to the node
 // over the master.
-import type { InventoryContainer, InventoryImage, InventoryVolume, NodeInventoryView } from '@vibem/shared';
+import type {
+  InventoryContainer,
+  InventoryImage,
+  InventoryVolume,
+  NodeInventoryView,
+  ProjectContainers,
+} from '@vibem/shared';
+import { ApiError } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { json, line, oneLine } from '../output.js';
@@ -131,8 +138,41 @@ const scopeOptions = {
   unmanaged: { type: 'boolean', description: 'include objects VibeMachine did not create (read-only)' },
 } as const;
 
-async function projectView(ctx: Context) {
-  return ctx.call('getProjectContainers', { params: { id: ctx.str('project') as string } });
+async function projectView(ctx: Context, project = ctx.str('project') as string) {
+  return ctx.call('getProjectContainers', { params: { id: project } });
+}
+
+type Kind = 'containers' | 'images' | 'volumes';
+const KIND: Record<Kind, ObjectKind> = { containers: 'container', images: 'image', volumes: 'volume' };
+type ProjectRow = ProjectContainers[Kind][number];
+/** A line formatter; each kind's own row type is checked where it is written (`containerLine`, …). */
+type Fmt = (r: Owned & At, slugs: Slugs) => string;
+
+/**
+ * Rows of one kind: with `--project` the project's managed objects (filtered by `--node`), otherwise the nodes'
+ * inventories. A project controller may not read node inventories (they hold every project's and unmanaged objects;
+ * owner 2026-12-06, VM-815), so a 403 there falls back to the view of its own project (`VIBEM_PROJECT`), said on stderr.
+ */
+async function listKind(ctx: Context, kind: Kind, fmt: Fmt): Promise<void> {
+  const fromProject = async (project: string) => {
+    const all = (await projectView(ctx, project))[kind] as ProjectRow[];
+    const node = ctx.str('node');
+    return node ? all.filter((r) => r.node_name === node || r.node_id === node) : all;
+  };
+  const project = ctx.str('project');
+  if (project) return printRows(ctx, await fromProject(project), fmt);
+  let views: NodeInventoryView[];
+  try {
+    views = await inventories(ctx);
+  } catch (err) {
+    const own = ctx.settings.project;
+    if (!(err instanceof ApiError) || err.status !== 403 || !own) throw err;
+    ctx.io.err(`node inventories are not readable with this token: managed ${kind} of project ${own} only`);
+    return printRows(ctx, await fromProject(own), fmt);
+  }
+  const rows = collect(views, (i) => i[kind] as Owned[], ctx.flag('unmanaged'));
+  if (rows.length === 0) emptyHint(ctx, KIND[kind], views, (i) => i[kind]);
+  await printRows(ctx, rows, fmt);
 }
 
 export const containerCommands: Command[] = [
@@ -140,52 +180,19 @@ export const containerCommands: Command[] = [
     path: ['container', 'ls'],
     summary: 'list containers on the nodes: managed ones (labels vibem.*), with --unmanaged all',
     options: scopeOptions,
-    async run(ctx) {
-      if (ctx.str('project')) {
-        const p = await projectView(ctx);
-        const rows = ctx.str('node')
-          ? p.containers.filter((c) => c.node_name === ctx.str('node') || c.node_id === ctx.str('node'))
-          : p.containers;
-        await printRows(ctx, rows, containerLine);
-        return;
-      }
-      const views = await inventories(ctx);
-      const rows = collect(views, (i) => i.containers, ctx.flag('unmanaged'));
-      if (rows.length === 0) emptyHint(ctx, 'container', views, (i) => i.containers);
-      await printRows(ctx, rows, containerLine);
-    },
+    run: (ctx) => listKind(ctx, 'containers', containerLine as Fmt),
   },
   {
     path: ['image', 'ls'],
     summary: 'list images on the nodes (size, containers using them, owner)',
     options: scopeOptions,
-    async run(ctx) {
-      if (ctx.str('project')) {
-        const rows = (await projectView(ctx)).images;
-        await printRows(ctx, rows, imageLine);
-        return;
-      }
-      const views = await inventories(ctx);
-      const rows = collect(views, (i) => i.images, ctx.flag('unmanaged'));
-      if (rows.length === 0) emptyHint(ctx, 'image', views, (i) => i.images);
-      await printRows(ctx, rows, imageLine);
-    },
+    run: (ctx) => listKind(ctx, 'images', imageLine as Fmt),
   },
   {
     path: ['volume', 'ls'],
     summary: 'list volumes on the nodes (driver, owner)',
     options: scopeOptions,
-    async run(ctx) {
-      if (ctx.str('project')) {
-        const rows = (await projectView(ctx)).volumes;
-        await printRows(ctx, rows, volumeLine);
-        return;
-      }
-      const views = await inventories(ctx);
-      const rows = collect(views, (i) => i.volumes, ctx.flag('unmanaged'));
-      if (rows.length === 0) emptyHint(ctx, 'volume', views, (i) => i.volumes);
-      await printRows(ctx, rows, volumeLine);
-    },
+    run: (ctx) => listKind(ctx, 'volumes', volumeLine as Fmt),
   },
 ];
 

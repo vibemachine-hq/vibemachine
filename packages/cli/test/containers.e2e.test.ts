@@ -26,8 +26,8 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[]) {
-  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+async function vibem(argv: string[], env: Record<string, string> = {}) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...env } });
   const code = await main(argv, io);
   return { code, out: io.stdout, err: io.stderr, bytes: Buffer.concat(io.stdoutBytes).toString('utf8') };
 }
@@ -179,6 +179,21 @@ describe('vibem container|image|volume ls (task 180)', () => {
     expect((await vibem(['volume', 'ls', '--project', 'demo'])).out).toHaveLength(1);
     expect((await vibem(['container', 'ls', '--project', 'nope'])).code).toBe(1);
     expect((await vibem(['container', 'ls', '--node', 'nope'])).code).toBe(1);
+
+    // A project controller may not read node inventories: its own project's managed objects instead (VM-815).
+    const ctl = { VIBEM_TOKEN: m.tokens.create({ scope: `controller:${projectId}` }).secret, VIBEM_PROJECT: 'demo' };
+    const ctlImages = await vibem(['image', 'ls'], ctl);
+    expect(ctlImages.code, ctlImages.err.join('\n')).toBe(0);
+    expect(ctlImages.err).toEqual([
+      'node inventories are not readable with this token: managed images of project demo only',
+    ]);
+    expect(ctlImages.out).toEqual([
+      expect.stringMatching(/^pi-5 {2}vibem-project-demo:abc {2}600 MB {2}1 container {2}image_build project demo$/),
+    ]);
+    expect((await vibem(['container', 'ls', '--node', 'pi-5'], ctl)).out).toHaveLength(1);
+    expect((await vibem(['volume', 'ls', '--node', 'other'], ctl)).out).toEqual([]);
+    // Without a project of its own the refusal stands.
+    expect((await vibem(['image', 'ls'], { VIBEM_TOKEN: ctl.VIBEM_TOKEN })).code).toBe(1);
   });
 
   it('container logs|inspect|stop|restart|rm, image rm, volume rm find the node from the inventory (task 233)', async () => {
