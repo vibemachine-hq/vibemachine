@@ -1352,7 +1352,7 @@ test('chat Sleep (VM-957, VM-967): a running chat offers Sleep (phones: in the s
     : page.getByRole('button', { name: 'Sleep', exact: true });
   if (phone) {
     await expect(page.getByRole('button', { name: 'Sleep', exact: true })).toBeHidden();
-    await expect(page.getByText('running', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('running', { exact: true }).filter({ visible: true }).first()).toBeVisible();
     await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-phone.png') });
     await menu.click();
   }
@@ -1360,7 +1360,7 @@ test('chat Sleep (VM-957, VM-967): a running chat offers Sleep (phones: in the s
   await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleep-running.png') });
   await sleep.click();
   await expect.poll(() => bodies).toEqual([{ action: 'sleep' }]);
-  await expect(page.getByText('sleeping', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('sleeping', { exact: true }).filter({ visible: true }).first()).toBeVisible();
   if (phone) {
     await expect(page.getByRole('menu', { name: 'Session actions' })).toHaveCount(0);
     await menu.click();
