@@ -3122,4 +3122,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   30; 0 = never; at least 5, the shortest prompt-cache time). The Sleep button is left out of the narrow phone status
   bar, where it clipped the session state; phones rely on auto-sleep and the CLI. Wake-ups and background jobs of a
   sleeping session (VM-958) and waking when the node or account is gone (VM-959) are separate tasks.
-
+- 2026-12-06 (task VM-817, integrations core): adapters register as extension kind **`adapter`** (`integration` was
+  already the merge strategy), named by provider. A provider of the §17.44.2 table without an adapter on this master can
+  still be recorded (the migration VM-819 and later milestones need the rows); its Test answers "no adapter" and it gets
+  no health checks. The dry-run test is `POST /integrations/test` with the create body (nothing stored, a pasted value
+  is used in memory only). Until project roles exist (VM-818) the periodic health check covers every enabled
+  integration with an adapter. Check results (health, capabilities, last test) do not bump `version`, so a running
+  check never turns the owner's pending edit into a version conflict. Integrations are not in the entity history yet
+  (§17.18 covers tasks, projects, milestones, config, skills, environments); the events are the audit trail. The
+  `builtin`/`webpush` rows of §17.44.1 are created by the migration (VM-819), not by this task. The new config section
+  `integrations` is owner-only as a whole (roles route credentials and approvals). A failing integration's health item
+  has urgency `normal`.

@@ -4987,6 +4987,7 @@ in M14 AI, M15 Git, M16 Registry, M17 Notifications, M18 Trackers, M19 Deploy, M
 5. Projects **pick an integration per role**; Settings keep only global behaviour.
 
 #### 17.44.1 Entity
+Implemented in VM-817 (API: `docs/API.md` "Integrations"; agent decisions 2026-12-06 in `DECISIONS.md`).
 `integrations {id (ULID), name, version, provider, kinds[], url, auth, settings, capabilities, allowed_projects[],
 enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 - `name`: unique across all integrations (case-insensitive), 1–64 characters without `/` (the UI suggests a slug),

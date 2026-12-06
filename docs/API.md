@@ -606,6 +606,32 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 | POST | /accounts/:id/refresh-limits `{node?}` → `AccountRefreshResult {status ok\|failed, reason, node_id, node_name, windows[], account}`: one tiny provider call with the account on a node (conformance prompt "reply OK", cheapest model, effort low, throwaway run-image container; node login under its lock, vault credential via `secrets.request` on the probe id) — the windows it reports are merged into `account.provider_limits`; waits for the answer (≤ 3 min). `status: failed` with the provider's reason (e.g. a refused credential) is still 200. 409 `busy` (a session holds the node login, or a refresh of the account is running), 409 `no_login` / `node_unavailable` (no connected node can use the account), 409 `node_outdated` (protocol < 22), 404 unknown node (task 541, SPEC §9) | O | `vibem account refresh <a> [--node <n>]` |
 | GET | /usage `?project&account&provider&model&since&until&by=minute|hour|day&group=account` (since/until: ISO or `90m`/`24h`/`7d`; default last 24 h by hour) → `{since, until, by, series[{bucket, provider, model, input, output, cache_read, cache_write, reasoning, requests, cost_usd, unpriced}], totals}` (`unpriced` = usage records with unknown cost, excluded from `cost_usd`; the CLI prints `cost n/a` / `excl. N unpriced`); `group=account` splits the series per account too, each point with `account_id` (null = no account; the id of a deleted account stays; VM-740) | O C | `vibem usage [-p|--project p] [--since 7d] [--by day] [--by-account]` |
 
+## Integrations (SPEC §17.44, task VM-817)
+`Integration {id (ULID), name, version, provider, kinds[] (git|registry|notify|ai|tracker|deploy|secrets|mcp), url,
+auth {method token|basic|ssh_key|app|device_login|none, secret (vault secret name), username, extra {purpose: secret
+name}}, settings, capabilities {items[{name, ok, missing_scopes[], detail}], detected_at}, last_test, allowed_projects[]
+(project ids; empty = every project), enabled, mcp {enabled}, health {state ok|degraded|failing|unknown, error,
+checked_at, since, failures}, source builtin|env|owner|migrated, migrated_from {table, key}|null, adapter (this master
+has an adapter for the provider), created_at, updated_at}`. `:ref` = id or name (case-insensitive); a former name
+resolves through the newest `integration.renamed`. Credentials are **secret refs only**: a pasted `{"value"}` becomes the
+vault secret `INTEGRATION_<NAME>_TOKEN` (`_<FIELD>` for `extra`), rotated by a new value; no answer, event or log carries
+a value, and adapter text (errors, versions, details) is scrubbed of the credential. `settings` are checked by the
+adapter's schema and refused when a value looks like a secret. Unknown providers → 400; kinds the provider cannot serve
+→ 400 `wrong_kind`; a spec provider without an adapter on this master can be recorded (its Test answers that no adapter
+is available). Events `integration.created|updated|renamed|deleted|tested|health` (no values).
+Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations with an adapter): one failed check =
+`degraded`, two in a row or a revoked credential = `failing` with one `health` inbox item `integration:<id>`; the next
+success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too.
+| Method | Path | Scopes | CLI |
+|---|---|---|---|
+| GET | /integrations + list conventions (filters `name`, `provider`, `kinds`, `enabled`, `source`); a project controller sees the ones its project may use | O C | `vibem integration ls` |
+| GET | /integrations/:ref | O C | `vibem integration show <name>` |
+| POST | /integrations `IntegrationCreate {name, provider, kinds?, url?, auth?, settings?, allowed_projects? (ids or slugs), enabled?}` → 201; 409 `exists` (names ignore case) | O | `vibem integration add <name> --provider p [--url] [--kinds] [--token -\|@file \| --token-secret s] [--auth m] [--username] [--setting k=v]… [--projects] [--disabled] [--test]` |
+| POST | /integrations/test `IntegrationCreate` → `IntegrationTestResult`: dry run, nothing stored, a pasted credential is not kept | O | `vibem integration add … --dry-run` |
+| PATCH | /integrations/:ref `IntegrationPatch {name?, kinds?, url?, auth?, settings?, allowed_projects?, enabled?}` (If-Match). `builtin`/`env` rows → 409. A new credential is re-tested at once. The global controller may rename, narrow kinds and enable/disable; `auth` stays the owner's, `url`/`allowed_projects`/`settings` unless `permissions` open `integrations.edit` (403) | O, C(global) | `vibem integration set <name> [--name] [--kinds] [--url] [--token -] [--setting]… [--projects all\|…] [--enable\|--disable]` |
+| DELETE | /integrations/:ref[?delete_secret=true] → `{ok, unused_secrets[], deleted_secrets[]}`; `builtin`/`env` rows → 409; destructive for controllers | O, C(global) | `vibem integration rm <name> [--delete-secret]` |
+| POST | /integrations/:ref/test → `IntegrationTestResult {ok, reachable, version, identity, capabilities[], missing_scopes[], error, tested_at}`: stored as the integration's `capabilities` (on success) and `last_test`, event `integration.tested` | O, C(global) | `vibem integration test <name>` |
+
 ## Global
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
