@@ -3219,3 +3219,61 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   visible (dashed, with the reason) for an hour before it closes; `mark` leaves clearing to the owner. Clearing is a
   resolve with a note, never an answer: no default or revisit task follows. The per-project "Resolve n stale" of the
   VM-928 design comes with the project grouping (VM-929); the header pill clears the current project filter or all.
+- **2026-12-06 — Accounts are balanced by provider-reported headroom by default (owner request, task VM-968, part of
+  VM-946).** Replaces "first usable account in `limits.account_order`" as the default; `limits.account_strategy:
+  order` keeps it. The score uses the provider's 5 h and weekly utilization because they already include use outside
+  VibeMachine and are relative to each account's own plan; adding the run's expected cost divided by the window's
+  estimated capacity makes a run a bigger step on a small plan, so equal percentages put proportionally more work on a
+  bigger plan (owner: a Max account must carry more than a Pro one). Capacity is estimated from our own count only
+  from 10 % utilization (smaller samples are noise) and only when our window lies inside the provider's; aligning our
+  windows to the provider's resets (VM-969) and the plan's nominal ratio as a fallback (VM-970) come next. Scores
+  within 0.01 tie and keep the order, so two idle accounts do not alternate on rounding noise and an account without
+  reports keeps its place. API-key accounts are not scored and come after subscriptions: they have no windows and
+  cost money per token, so "0 % used" must not make them first. A design variant's accounts stay a pin. A mode's own
+  account list is balanced inside, not taken in order: the owner described eligibility per mode, and order is still
+  available as a strategy (global or per project).
+
+- **2026-12-06 — Placement counts live memory, idle sessions at 512 MB (owner report, task VM-973, part of VM-947).**
+  Requests alone let two idle controllers (5120 MB requested, 427 MB used) block a 6200 MB node, while dev runs above
+  their requests could overcommit another. An active run now holds `max(live use, base)`, base = its request — except
+  a controller/chat session between turns, whose base is 512 MB: the owner's "small baseline", enough for a resumed
+  turn to start; when the turn starts its full request counts again (a short burst is allowed, as asked). Work runs
+  keep their request as the floor: their use spikes (builds, tests) faster than the 30 s stats, so their reservation
+  never shrinks, it only grows with real use. The live check uses the node's own free RAM, which also sees processes
+  outside VibeMachine, and the existing `capacity.min_free_ram_mb` as the safety margin, with the new run's request as
+  its expected peak (requests follow measured p50 with VM-974). Stats older than 90 s fall back to requests, so a node
+  that stopped reporting is judged as before.
+
+- **2026-12-06 — Our usage windows follow the provider's (task VM-969, part of VM-946).** Our 5 h / weekly counts
+  used to start at the first use after the previous one elapsed, so the owner's weekly began six days before the
+  provider's and a capacity estimate (our cost / the provider's share) would have mixed two provider weeks. Once the
+  provider reports a window, ours starts at its start (reset minus length) and restarts with it. A report that shows a
+  different start re-cuts ours from the usage buckets, which keep every minute per account, so the aligned window is
+  exact from the first report on instead of after one more window. The estimate needs 10 % utilization; below that
+  rounding of the provider's share makes it noise. Shown as "holds about $X" per window (the Accounts card, `vibem
+  account show`), not as a limit: it is VibeMachine's view of a plan whose real size the provider does not publish.
+
+- **2026-12-06 — Sleeping sessions keep their wake-ups; running background jobs keep them awake (task VM-958, part
+  of VM-950).** Sleep (VM-957) stops the container, which kills its background jobs and dropped the wake-up the agent
+  had scheduled: a controller that said "I'll check the gate in 20 min" never came back. The wake-up is already in the
+  transcript (activity `wake`), so the master, not the node, owns it: a 30 s tick resumes a sleeping session whose
+  wake-up is due, which also works after a node or master restart. Background jobs cannot survive a sleep, so the node
+  keeps such a session awake instead of killing the job, bounded (2 h past the auto-sleep time) because a job whose end
+  is never reported would otherwise pin a node forever; a manual Sleep is refused with the job named rather than
+  silently killing a build. The wake message tells the agent its jobs from before the sleep are gone.
+
+- **2026-12-06 — Account plans from the login, owner override, nominal ratio before measurement (task VM-970).** The
+  balanced strategy (VM-968) only learns a plan's size once a window reaches 10 % utilization, so a fresh Max 20x
+  account and a fresh Pro account looked equal and got the same share of work until then. The plan is already in the
+  credential files the node checks for a login, so the node reads just those fields (never a token) and reports them;
+  the owner can override a wrong or missing one. The strategy uses the plan only to fill in a missing capacity
+  (measured capacity per plan unit of the other accounts, else a nominal base) — measured capacity always wins,
+  because nominal ratios are the providers' marketing figures and the real weekly limits differ.
+
+- **2026-12-06 — A sleeping session that cannot wake where it slept restarts from its summary (task VM-959, part of
+  VM-950).** Moving the kept session dir to another node was considered and not done: the dir lives on the node that
+  is unavailable, so there is nothing to copy from, and the provider's conversation is tied to that node's CLI state
+  too. A fresh session from the controller's refresh summary (the path a lost provider conversation already takes,
+  VM-252) works for every cause — node gone, account limited, login refused. The fresh start is checked before the
+  old session ends, so a message that nothing can take leaves the session asleep instead of losing it. Sleeping
+  sessions expire after 14 days because the node drops kept dirs after that long anyway.

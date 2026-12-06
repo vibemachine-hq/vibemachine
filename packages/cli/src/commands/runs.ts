@@ -566,6 +566,8 @@ export const runCommands: Command[] = [
           ['project', project],
           ['node', node],
           ['account', account],
+          // Why this account (VM-968): the strategy and the candidates' scores.
+          ['account choice', r.stamps.account_reason ?? undefined],
           ['provider', `${r.provider} ${r.model} (effort ${r.effort})`],
           ['as root', r.as_root ? 'yes' : undefined],
           // Parallel test sessions (VM-657): `gate` runs the pass's full quality gate, `tasks` targeted checks.

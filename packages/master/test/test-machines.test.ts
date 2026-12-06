@@ -3,6 +3,7 @@
 // token (and the owner) reach them, scripts stream into a job, every step is audited on the run and the node, and the
 // machines go at run end and by orphan reaping when the node connects.
 import { joinMaster, NodeAgent, nodeHello, type TestMachineHandler } from '@vibem/node';
+import { PROTOCOL_VERSION, TEST_MACHINE_PROTOCOL } from '@vibem/shared';
 import type {
   Job,
   JobAccepted,
@@ -368,10 +369,14 @@ describe('test machines (task VM-534)', () => {
   it('refuses an ended run, a restricted run network, an older node and a node without the handler', async () => {
     const fake = new FakeMachines();
     await connectNode('deck', fake);
-    await connectNode('old', fake, 36);
+    // An older node can only be connected while the master still accepts its protocol (N-1, VM-975): once
+    // PROTOCOL_VERSION moved past TEST_MACHINE_PROTOCOL, no connected node lacks test machines and the case is moot.
+    const oldProto = TEST_MACHINE_PROTOCOL - 1;
+    const withOld = oldProto >= PROTOCOL_VERSION - 1;
+    if (withOld) await connectNode('old', fake, oldProto);
     await connectNode('bare', undefined);
     await enable('deck');
-    await enable('old');
+    if (withOld) await enable('old');
     await enable('bare');
     const ended = newRun('failed');
     let res = await api('POST', `/runs/${ended.id}/test-machines`, { node: 'deck' });
@@ -379,9 +384,11 @@ describe('test machines (task VM-534)', () => {
     expect(res.body.error?.details).toMatchObject({ reason: 'run_not_active' });
 
     const run = newRun();
-    res = await api('POST', `/runs/${run.id}/test-machines`, { node: 'old' }, run.token);
-    expect(res.status).toBe(409);
-    expect(res.body.error?.details).toMatchObject({ reason: 'node_outdated' });
+    if (withOld) {
+      res = await api('POST', `/runs/${run.id}/test-machines`, { node: 'old' }, run.token);
+      expect(res.status).toBe(409);
+      expect(res.body.error?.details).toMatchObject({ reason: 'node_outdated' });
+    }
 
     res = await api('POST', `/runs/${run.id}/test-machines`, { node: 'bare' }, run.token);
     expect(res.status).toBe(409);

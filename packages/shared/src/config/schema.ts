@@ -13,6 +13,8 @@ export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
+/** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
+export const ACCOUNT_STRATEGIES = ['order', 'balanced', 'pace'] as const;
 export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
 /**
  * What can notify (task 86, SPEC §11 routing): inbox items by kind — `inbox.blocking` (blocking questions and
@@ -307,6 +309,11 @@ function build() {
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
       /** Account names in selection order. */
       account_order: z.array(z.string().min(1)),
+      /**
+       * How a run picks among its usable accounts (VM-968): `order` = the first in the order; `balanced` = the lowest
+       * expected 5 h / weekly utilization after the run; `pace` = furthest below its weekly pace. Ties keep the order.
+       */
+      account_strategy: z.enum(ACCOUNT_STRATEGIES),
       /**
        * Accounts per role (VM-503): names in selection order for runs of the mode; when a list names accounts of the
        * run's provider, those are the only ones the mode uses. [] = the common `account_order` (without reserved
@@ -1196,6 +1203,7 @@ export const DEFAULT_CONFIG: Config = {
     fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: [],
+    account_strategy: 'balanced',
     accounts: {
       dev: [],
       test: [],

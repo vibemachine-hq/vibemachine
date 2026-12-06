@@ -2254,6 +2254,63 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'put to sleep' });
   });
 
+  it('background jobs keep a session awake past its idle time; sleep refuses while they run (VM-958)', async () => {
+    const bgCall = (id: string, command: string) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command, run_in_background: true } }] },
+      });
+    const bgRunning = (id: string, taskId: string) =>
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            {
+              tool_use_id: id,
+              type: 'tool_result',
+              content: `Command running in background with ID: ${taskId}. Output is being written to: /tmp/${taskId}.output.`,
+            },
+          ],
+        },
+      });
+    const bgDone = (id: string, taskId: string) =>
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>`,
+            },
+          ],
+        },
+      });
+    const ex = make([]);
+    runtime.script({
+      hang: true,
+      output: [bgCall('b1', 'pnpm build'), bgRunning('b1', 'bash_1'), result('build started')],
+      echo: () => [bgDone('b1', 'bash_1'), result('build finished')],
+    });
+    await ex.start(claude({ interactive: { idle_minutes: 5 } }));
+    await until(() => results() === 1);
+    // Far past the idle time (80 ms): still awake, and the system log says why.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(exitReport()).toBeUndefined();
+    expect(steps.map((x) => x.detail)).toContain(
+      'staying awake: 1 background job running (pnpm build); it sleeps when they end',
+    );
+    await expect(ex.control(RUN, { action: 'sleep' })).rejects.toThrow(
+      'cannot sleep yet: 1 background job running (pnpm build)',
+    );
+    // The job ends (its notification comes with the next turn): the idle time runs again and the session sleeps.
+    await ex.input(RUN, 'how is the build?');
+    await until(() => results() === 2);
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'idle for 1 s' });
+  });
+
   it('a work run cannot sleep', async () => {
     const ex = make([]);
     runtime.script({ hang: true, output: [result('working')] });

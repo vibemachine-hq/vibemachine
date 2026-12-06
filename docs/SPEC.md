@@ -1299,6 +1299,7 @@ limits:
   fallback: { dev: codex, test: none, merge: none }
   wait: { max_hours: 6, then: ask }
   account_order: []                  # existing account names only; the first account added goes here (VM-120)
+  account_strategy: balanced         # order | balanced | pace: how a run picks among its usable accounts (VM-968)
   accounts: { dev: [], test: [], merge: [], controller: [], chat: [], research: [], design: [], global_controller: [] }
                                      # accounts per role (VM-503): names in order; [] = the common order
   reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
@@ -1780,7 +1781,22 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   away, `wait.then` applies (`fallback`: runs may use `limits.fallback.<mode>`; `ask`: as below). `ask` = one open
   `limit` inbox item per project and provider (options `wait`, default, and `fallback` when a fallback provider is
   configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
-  `limits.account_order` (names), then priority, then name. The order names **existing accounts only** (task VM-120):
+  `limits.account_order` (names), then priority, then name. **Account strategy (VM-968, VM-946):** among the
+  usable accounts of that pool, `limits.account_strategy` picks: `order` = the first one (spend one account before the
+  next); `balanced` (default) = the lowest expected utilization after the run, `max(u5h + share5h, u7d + share7d)` from
+  the provider-reported 5 h / weekly windows (Codex `primary`/`secondary`; a window whose reset has passed counts 0,
+  an account without reports 0); `share` = the run's expected cost (median of the last 20 ended runs of the project and
+  mode that cost anything, else of the mode in any project) / the window's estimated capacity (our `usage_windows` cost
+  / the provider's utilization, only from 10 % utilization and when our window lies in the provider's; an account
+  without an estimate takes the median of the others — or, when plans are known (VM-970), the others' measured capacity per plan unit times its own plan ratio, and the nominal base capacity ($10 per 5 h, $100 per week) times the ratio while nothing is measured yet; ratios Claude Pro 1, Max 5x 5, Max 20x 20, ChatGPT Plus 1, Pro 6), so one run is a bigger step on a smaller plan and balancing
+  the percentages gives a bigger plan proportionally more work; `pace` = the lowest `u7d + share7d − elapsed share of
+  the weekly window` (furthest below its weekly pace), accounts at ≥ 80 % of their 5 h window after the others while
+  one has room. Scores within 0.01 tie and keep the order; API-key accounts (no windows) are not scored and follow the
+  subscriptions; a design variant's accounts are a pin (their order). A mode's list and reserved accounts narrow the
+  pool first; a session keeps the account of its run. The choice is stamped on the run (`stamps.account_reason`:
+  `claude-b by balanced: claude-b 0.34 (5h 3%, 7d 34%) · claude-a 0.60 (5h 60%, 7d 6%); run ≈ $1.20`), shown as
+  "Account choice" in the run page's Setup card and, when several accounts were compared, as a `placement` log line.
+  The order names **existing accounts only** (task VM-120):
   default `[]`; the first account added to an empty pool goes into the global order (later ones are not added);
   deleting an account removes its name from the global and every project order — an order it empties stays empty and
   a low-urgency `health` item (`account-order-empty:<layer>`) says so, resolved when an account enters the order
@@ -1803,7 +1819,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   placement refusal names why: `no usable claude account (design runs use only claude-b (limits.accounts.design):
   claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
   Limits a per-mode account list and the reserved accounts; `vibem account ls` prints `roles: …`. History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
-  usage event and count ended runs; a window restarts at the first usage after it elapsed. These are **VibeMachine's
+  usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account strategy divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
   share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
   session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization
   0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
@@ -1955,9 +1971,21 @@ the run page's message box, `vibem run say`) resume the same provider session in
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
 present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**
-(requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
+(requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1;
+memory counts live use, VM-973 below),
 run limits capped at the node's `limits_per_run_max` (never refused, task VM-130), host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
+**Live memory (VM-973, part of VM-947):** while the node's last heartbeat is fresh (≤ 90 s; `run_stats` are measured
+at most every 30 s) an active run holds `max(live memory, base)` of the node's allocatable memory instead of its
+request: base = its request, but for a controller or chat session whose turn ended (waiting for a message, transcript
+`turn_ended`) the smaller of its request and 512 MB — an idle session no longer blocks a node with a request it does
+not use, a run above its request counts what it uses. A stale or missing heartbeat counts the requests (as before).
+On top, the node's live free RAM minus the new run's memory request must stay ≥ `capacity.min_free_ram_mb` (`not
+enough free memory now (free 3500 MB − 3072 MB < capacity.min_free_ram_mb 1024 MB)`), so a node whose processes use
+more than reserved gets no new run; running runs are never stopped to make room. The memory refusal shows both
+numbers: `not enough allocatable resources (memory: 3584 MB held by 2 active runs (reserved 5120 / used 427 MB) + 3072
+MB > 6200 MB)` — the same text in `409 no_placement`, the scheduler's waiting reason and the queued run. A forced start
+(VM-177) skips both checks and names what is short. The least-waste score uses the held memory too.
 Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above (devices since task VM-2, right
 after the taints, from the run's task's `requirements.devices`), in that
 order with the first failing one as the node's reason; `require` = config
@@ -2218,7 +2246,7 @@ event's `data.placement`.
   demand: `POST /runs/:id/control {action: sleep}` (node protocol 38), `vibem run sleep <id>`, `vibem controller sleep
   [--global]` and the Sleep button of the controller/chat bar (desktop widths); the node lets the session go at once
   between turns, else right after the current one (reason `put to sleep`). The provider's prompt cache is cold after a
-  long sleep, so the first turn after it costs more; auto-sleep is never shorter than 5 min. The next message resumes it on the same node (`run.start` with the
+  long sleep, so the first turn after it costs more; auto-sleep is never shorter than 5 min. **Background jobs and wake-ups** (task VM-958): the jobs of a session (Bash/Agent `run_in_background`, Monitor) die with its container, so a session whose jobs still run stays awake past its auto-sleep time — the system log says `staying awake: 1 background job running (pnpm build); it sleeps when they end`; it checks every minute and sleeps once they end, at most 2 h past the auto-sleep time for a job that never reports its end — and Sleep is refused while they run (`cannot sleep yet: …`; one asked for mid-turn waits for them). A wake-up the session scheduled (Claude `ScheduleWakeup`, transcript activity `wake`) survives the sleep: the master checks sleeping controller and chat sessions every 30 s and resumes one whose wake-up is due with a short message (`Scheduled wake-up (<reason>): the session slept …`), through the controller's delivery (held on a usage limit) for a project's current controller, as input otherwise; each wake-up once, a failed resume is logged and not retried. **Waking elsewhere** (task VM-959): a message (or wake-up) for a sleeping session whose node was removed, is unreachable, draining or not connected, or whose account was removed, switched off, is at its limit or had its login on that node refused (a cordoned node still resumes its own sessions) does not resume it there: when a fresh session can start (another node or account; checked first), the sleeping one ends `refreshed (it slept and could not wake on its node: <cause>; the message went to a new session)` — a controller with its refresh summary, which the fresh controller session starts from; a chat's fresh session is told it starts without the context; what it pushed is merged and its node drops the kept worktree — and the message goes to the fresh session (`run.resume_lost` with `continued_in` and `reason`, like a conversation the provider lost). When nothing can take it, it stays asleep and the message is refused with 409 `resume_blocked`. **Expiry**: a session asleep for 14 days (the node's kept-session lifetime, VM-288) ends `expired (asleep since …)`, a controller writing its refresh summary first. The next message resumes it on the same node (`run.start` with the
   provider session id from the transcript, the message as prompt, the transcript continuing after its last seq).
   A node process restart leaves such sessions `idle` instead of `lost` when their provider session id is known.
   Stopping an idle run ends it `stopped`; the master also sends its node `run.stop` (no `keep`), which drops the kept

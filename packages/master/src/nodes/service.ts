@@ -2774,7 +2774,9 @@ export class NodeService {
       }
     }
     // Node-local account logins (task 41): `accounts/<id>/` on the node → `account.nodes`.
-    if (Array.isArray(heartbeat.accounts)) this.opts.accounts?.syncNodeLogins(nodeId, heartbeat.accounts);
+    if (Array.isArray(heartbeat.accounts)) {
+      this.opts.accounts?.syncNodeLogins(nodeId, heartbeat.accounts, heartbeat.account_plans ?? {});
+    }
     if (this.disk || this.updates) {
       const fresh = this.repos.nodes.get(nodeId);
       if (fresh && this.disk) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);

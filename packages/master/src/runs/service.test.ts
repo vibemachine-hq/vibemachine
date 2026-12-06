@@ -8,6 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SecretVault } from '../secrets/vault.js';
 import { HttpError } from '../errors.js';
+import { RunLogService } from './run-log.js';
 import { automaticStart, RunService, type RunDispatcher } from './service.js';
 
 let mdb: MasterDatabase;
@@ -101,6 +102,36 @@ describe('RunService.start', () => {
     const review = mdb.repos.tasks.create({ project_id: project.id, title: 'R', status: 'review' } as never);
     expect((await auto.start(project, { task: review.key }, 'owner')).mode).toBe('test');
     expect(auto.nextMode(project)).toEqual({ mode: null, reason: 'no work in any mode' });
+  });
+
+  it('stamps why the account was chosen and logs it (VM-968)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const runLog = new RunLogService({ repos: mdb.repos });
+    svc = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      runLog,
+      connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+    });
+    const full = accounts.create(
+      { provider: 'claude', name: 'claude-full', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const free = accounts.create(
+      { provider: 'claude', name: 'claude-free', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    accounts.recordProviderLimits(full.id, [{ name: 'five_hour', utilization: 0.7, resetsAt }]);
+    accounts.recordProviderLimits(free.id, [{ name: 'five_hour', utilization: 0.2, resetsAt }]);
+    const run = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(run.account_id).toBe(free.id);
+    const why = 'claude-free by balanced: claude-free 0.20 (5h 20%, 7d ?) · claude-full 0.70 (5h 70%, 7d ?)';
+    expect(run.stamps.account_reason).toBe(why);
+    expect(mdb.repos.runLog.list(run.id).map((e) => e.detail)).toContain(`account choice: ${why}`);
   });
 
   it('preview (task VM-499): mode and why, profile, node and lane of the start; nothing created; same refusals', async () => {
@@ -578,6 +609,182 @@ describe('a resume the provider cannot find continues in a fresh session (task V
   });
 });
 
+describe('waking a sleeping session whose node or account is unavailable (VM-959)', () => {
+  function sleeping(mode: 'controller' | 'chat', opts: { accountId?: string } = {}) {
+    const pi = node('pi');
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+      status: 'idle',
+      node_id: pi.id,
+      ...(opts.accountId ? { account_id: opts.accountId } : {}),
+    } as never) as Run;
+    mdb.repos.runs.update(run.id, { session_ref: 'S1' } as never);
+    const starts: Run[] = [];
+    const resumed: string[] = [];
+    const stopped: string[] = [];
+    svc.setDispatcher({
+      start: (r) => {
+        starts.push(r);
+        return Promise.resolve();
+      },
+      stop: (r) => {
+        stopped.push(r.id);
+        return Promise.resolve(true);
+      },
+      input: () => Promise.resolve(),
+      resume: (r) => {
+        resumed.push(r.id);
+        return Promise.resolve();
+      },
+    } as RunDispatcher);
+    return { pi, run, starts, resumed, stopped };
+  }
+  const account = (name: string) =>
+    accounts.create({ provider: 'claude', name, kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+  const lost = () => mdb.repos.events.list({ type: 'run.resume_lost' });
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it('controller on an unreachable node: ends with its summary, the message starts a fresh session elsewhere', async () => {
+    const summaries: string[] = [];
+    svc = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+      controllerRefreshSummary: (_r, why) => summaries.push(why),
+    });
+    account('claude-main');
+    const { pi, run, starts, resumed, stopped } = sleeping('controller');
+    mdb.repos.nodes.update(pi.id, { status: 'unreachable' });
+    const deck = node('deck');
+    connected.add(deck.id);
+    const out = await svc.input(mdb.repos.runs.get(run.id) as Run, 'how is the gate?', 'owner');
+    expect(out).toMatchObject({
+      id: run.id,
+      status: 'stopped',
+      reason:
+        'refreshed (it slept and could not wake on its node: its node pi is unreachable; the message went to a new session)',
+    });
+    expect(summaries).toEqual(['it slept and could not wake on its node: its node pi is unreachable']);
+    await settle();
+    expect(resumed).toEqual([]);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ mode: 'controller', node_id: deck.id });
+    // Its node drops the kept worktree when it is back (best effort).
+    expect(stopped).toEqual([run.id]);
+    expect(lost()).toHaveLength(1);
+    expect(lost()[0]!.summary).toMatch(/its node pi is unreachable; the message went to a new session/);
+    expect(lost()[0]!.data).toMatchObject({ continued_in: starts[0]!.id });
+  });
+
+  it('chat whose account hit its limit: a fresh chat on another account, told what happened', async () => {
+    const a = account('claude-a');
+    account('claude-b');
+    mdb.repos.accounts.update(a.id, { state: 'limited', limited_until: '2099-01-01T00:00:00.000Z' } as never);
+    const { pi, run, starts, resumed } = sleeping('chat', { accountId: a.id });
+    connected.add(pi.id);
+    await svc.input(mdb.repos.runs.get(run.id) as Run, 'clean up the TV', 'owner');
+    await settle();
+    expect(resumed).toEqual([]);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toMatchObject({ mode: 'chat', model: 'claude-sonnet-5-5', effort: 'medium' });
+    expect(mdb.repos.accounts.get(starts[0]!.account_id!)?.name).toBe('claude-b');
+    expect(lost()[0]!.summary).toMatch(/account claude-a is at its usage limit until 2099-01-01/);
+  });
+
+  it('nothing else can take it: stays asleep with 409 resume_blocked; a usable node and account resume as before', async () => {
+    account('claude-main');
+    const { pi, run, starts, resumed } = sleeping('controller');
+    // Its node is gone from the connection list and no other node is connected.
+    await expect(svc.input(mdb.repos.runs.get(run.id) as Run, 'status?', 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'resume_blocked', blocker: 'its node pi is not connected' },
+    });
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('idle');
+    expect(starts).toEqual([]);
+    expect(lost()).toEqual([]);
+    connected.add(pi.id);
+    const out = await svc.input(mdb.repos.runs.get(run.id) as Run, 'status?', 'owner');
+    expect(out.status).toBe('starting');
+    expect(resumed).toEqual([run.id]);
+  });
+
+  it('wakeBlocker names removed, draining and refused-login causes; a cordoned node still resumes', () => {
+    const a = account('claude-main');
+    const { pi, run } = sleeping('chat', { accountId: a.id });
+    connected.add(pi.id);
+    const blocker = () => svc.wakeBlocker(mdb.repos.runs.get(run.id) as Run);
+    expect(blocker()).toBeNull();
+    mdb.repos.nodes.update(pi.id, { status: 'cordoned' });
+    expect(blocker()).toBeNull();
+    mdb.repos.nodes.update(pi.id, { status: 'draining' });
+    expect(blocker()).toBe('its node pi is draining');
+    mdb.repos.nodes.update(pi.id, { status: 'ready' });
+    mdb.repos.accounts.update(a.id, { node_states: { [pi.id]: { state: 'invalid' } } } as never);
+    expect(blocker()).toBe('the login of account claude-main on its node was refused');
+    mdb.repos.accounts.update(a.id, { node_states: {}, enabled: false } as never);
+    expect(blocker()).toBe('its account claude-main is switched off');
+    // A removed account (its runs keep no account id) leaves nothing to check.
+  });
+
+  it('sessions asleep for 14 days end; a controller writes its summary first', async () => {
+    let clock = Date.now();
+    const summaries: string[] = [];
+    svc = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      now: () => clock,
+      controllerRefreshSummary: (r, why) => summaries.push(`${r.id}: ${why}`),
+    });
+    const stopped: string[] = [];
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: (r) => {
+        stopped.push(r.id);
+        return Promise.resolve(true);
+      },
+      input: () => Promise.resolve(),
+      resume: () => Promise.resolve(),
+    } as RunDispatcher);
+    const pi = node('pi');
+    const mk = (mode: 'controller' | 'chat') => {
+      const r = mdb.repos.runs.create({
+        project_id: project.id,
+        mode,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+        node_id: pi.id,
+      } as never) as Run;
+      return svc.idle(r, 'idle after its turn', 'node:pi');
+    };
+    const controller = mk('controller');
+    const chat = mk('chat');
+    // The test database has its own clock: count from when they went to sleep.
+    clock = Date.parse(mdb.repos.events.list({ run_id: chat.id, types: ['run.idle'], limit: 1 })[0]!.ts);
+    clock += 13 * 86_400_000;
+    expect(await svc.expireSleeping()).toEqual([]);
+    clock += 2 * 86_400_000;
+    const ended = await svc.expireSleeping();
+    expect(ended.map((r) => r.id).sort()).toEqual([controller.id, chat.id].sort());
+    expect(mdb.repos.runs.get(controller.id)).toMatchObject({ status: 'stopped' });
+    expect(mdb.repos.runs.get(controller.id)?.reason).toMatch(
+      /^expired \(asleep since .+; sleeping sessions end after 14 days\)$/,
+    );
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatch(new RegExp(`^${controller.id}: expired`));
+    expect(stopped.sort()).toEqual([controller.id, chat.id].sort());
+  });
+});
+
 describe('push on demand (VM-154)', () => {
   it('running runs only; once a minute per run (429 with retry_after_s); refused requests do not count; audited', async () => {
     let clock = Date.parse('2026-12-01T10:00:00.000Z');
@@ -756,5 +963,80 @@ describe('automatic retry after an OOM kill (task VM-322)', () => {
     await settle();
     expect(mdb.repos.runs.list({ project_id: project.id })).toHaveLength(2);
     expect(mdb.repos.events.list({ type: 'run.oom_retry' })).toEqual([]);
+  });
+});
+
+describe('placement with live memory (VM-973, VM-947)', () => {
+  const NOW = Date.parse('2026-12-06T13:07:00.000Z');
+  const setup = (freeMb: number, stats: Record<string, number>, idle: Set<string>) => {
+    const master = node('master');
+    connected.add(master.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    // Two controller sessions holding 2048 + 3072 MB of requests.
+    const session = (memory_mb: number) => {
+      const r = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'controller',
+        node_id: master.id,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        resources: {
+          limits: { cpus: 2, memory_mb: 6000, pids: 1024, disk_gb: 10 },
+          requests: { cpus: 0.5, memory_mb, pids: 256, disk_gb: 1 },
+        },
+      } as never);
+      return mdb.repos.runs.update(r.id, { status: 'running' })!;
+    };
+    const g = session(2048);
+    const p = session(3072);
+    const ids: Record<string, string> = { G: g.id, P: p.id };
+    mdb.repos.nodes.update(master.id, {
+      resources: { allocatable: { memory_mb: 6200 } },
+      last_heartbeat: {
+        at: new Date(NOW - 20_000).toISOString(),
+        cpus: 4,
+        load: [0, 0, 0],
+        ram: { total_mb: 8062, free_mb: freeMb },
+        run_stats: Object.fromEntries(Object.entries(stats).map(([k, mb]) => [ids[k]!, { cpu_pct: 0, memory_mb: mb }])),
+      },
+    } as never);
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: { resources: { requests: { memory_mb: 3072 } } },
+    })!;
+    svc = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      now: () => NOW,
+      turnEnded: (id) => [...idle].some((k) => ids[k] === id),
+      connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+    });
+    return { master };
+  };
+
+  it('idle controller sessions do not block the node: the run is placed', async () => {
+    const { master } = setup(5600, { G: 231, P: 196 }, new Set(['G', 'P']));
+    const run = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(run.node_id).toBe(master.id);
+  });
+
+  it('a session in a turn holds its request; the refusal shows reserved vs used', async () => {
+    setup(5600, { G: 231, P: 196 }, new Set(['G']));
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      'master: not enough allocatable resources (memory: 3584 MB held by 2 active runs (reserved 5120 / used 427 MB) + 3072 MB > 6200 MB)',
+    );
+  });
+
+  it('tight live memory refuses although the reservations fit; running runs are left alone', async () => {
+    setup(3500, { G: 231, P: 196 }, new Set(['G', 'P']));
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      /master: not enough free memory now \(free 3500 MB − 3072 MB < capacity\.min_free_ram_mb 1024 MB\)/,
+    );
+    expect(mdb.repos.runs.list({ status: 'running' })).toHaveLength(2);
   });
 });

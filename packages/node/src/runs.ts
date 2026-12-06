@@ -366,7 +366,16 @@ interface ActiveRun {
    * message and lets the CLI go (outcome `idle`, the session dir is kept). `sleep` (task VM-957): the owner asked it to
    * sleep — it goes idle as soon as every message is answered.
    */
-  interactive?: { idleMs: number; idle?: NodeJS.Timeout; wentIdle: boolean; sleep?: boolean };
+  interactive?: {
+    idleMs: number;
+    idle?: NodeJS.Timeout;
+    wentIdle: boolean;
+    sleep?: boolean;
+    /** When every message was last answered (VM-958: the idle time and the job hold count from here). */
+    idleSince?: number;
+    /** Kept awake for background jobs (VM-958; logged once). */
+    heldForJobs?: boolean;
+  };
   /** The provider adapter of the session (formats steer messages). */
   adapter?: ProviderAdapter;
   /** Tool versions on the session's PATH (kept by tool updates, task 211). */
@@ -2042,6 +2051,8 @@ export class RunExecutor {
         if (!interactive || !entry.input?.open || interactive.wentIdle) {
           throw new Error('only a live controller or chat session can sleep');
         }
+        // Its background jobs would die with the container (VM-958): no sleep while they run.
+        if (entry.input.jobs.size > 0) throw new Error(`cannot sleep yet: ${jobsText(entry.input)}`);
         interactive.sleep = true;
         this.letGo(entry);
         break;
@@ -2173,6 +2184,36 @@ export class RunExecutor {
     void leftovers.finally(() => entry.handle?.endInput?.());
   }
 
+  /**
+   * The idle time of an interactive session is over (VM-958): it goes idle — unless background jobs still run, which
+   * would die with its container. Then it stays awake and checks again every minute, until the jobs end or
+   * {@link SESSION_JOB_HOLD_MS} past the idle time (a job that never reports its end).
+   */
+  private idleDue(entry: ActiveRun): void {
+    const input = entry.input;
+    const interactive = entry.interactive;
+    if (!input?.open || !interactive || interactive.wentIdle) return;
+    interactive.idle = undefined;
+    const since = interactive.idleSince ?? this.now();
+    const deadline = since + (interactive.sleep ? 0 : interactive.idleMs) + SESSION_JOB_HOLD_MS;
+    if (input.jobs.size > 0 && this.now() < deadline) {
+      if (!interactive.heldForJobs) {
+        interactive.heldForJobs = true;
+        input.logHold?.(`staying awake: ${jobsText(input)}; it sleeps when they end`);
+      }
+      interactive.idle = setTimeout(() => this.idleDue(entry), SESSION_JOB_RECHECK_MS);
+      interactive.idle.unref?.();
+      return;
+    }
+    if (input.jobs.size > 0) {
+      input.logHold?.(
+        `going to sleep after ${holdText(SESSION_JOB_HOLD_MS)} more: ${jobsText(input)} never reported an end`,
+      );
+    }
+    interactive.heldForJobs = false;
+    this.letGo(entry);
+  }
+
   /** After a result of a live-input session: close stdin when every message was answered (task 316). */
   private settleInput(entry: ActiveRun): void {
     const input = entry.input;
@@ -2184,11 +2225,13 @@ export class RunExecutor {
       if (interactive.idle) clearTimeout(interactive.idle);
       interactive.idle = undefined;
       if (input.results < input.written) return;
-      if (interactive.sleep) {
+      interactive.idleSince = this.now();
+      if (interactive.sleep && input.jobs.size === 0) {
         this.letGo(entry);
         return;
       }
-      interactive.idle = setTimeout(() => this.letGo(entry), interactive.idleMs);
+      // A sleep asked for mid-turn waits for the turn's background jobs like the idle time does (VM-958).
+      interactive.idle = setTimeout(() => this.idleDue(entry), interactive.sleep ? 0 : interactive.idleMs);
       interactive.idle.unref?.();
       return;
     }
@@ -3941,6 +3984,20 @@ export const MAX_STEER_CONTINUATIONS = 10;
 
 /** Slack after a scheduled wake-up before a holding session's stdin closes (VM-213). */
 export const WAKE_SLACK_MS = 5 * 60_000;
+
+/** An interactive session past its idle time stays awake this long at most for its background jobs (VM-958). */
+export const SESSION_JOB_HOLD_MS = 2 * 3_600_000;
+/** How often a session kept awake for background jobs checks whether they ended (VM-958). */
+export const SESSION_JOB_RECHECK_MS = 60_000;
+
+/** `2 background jobs running (pnpm build and 1 more)` (VM-958). */
+function jobsText(input: NonNullable<ActiveRun['input']>): string {
+  const [first] = [...input.jobs.values()];
+  const what = first?.command ? first.command.replace(/\s+/g, ' ').slice(0, 120) : null;
+  const n = input.jobs.size;
+  const more = what && n > 1 ? ` and ${n - 1} more` : '';
+  return `${n} background job${n === 1 ? '' : 's'} running${what ? ` (${what}${more})` : ''}`;
+}
 
 /** Default longest hold for a still-running background job after a work run's result (VM-338). */
 export const DEFAULT_BACKGROUND_HOLD_MS = 10 * 60_000;

@@ -1,6 +1,12 @@
 import {
+  AccountPlan,
+  planLabel,
   accountLimitedUntil,
   providerLimitUntil,
+  providerWindowStart,
+  USAGE_WINDOWS,
+  WINDOW_ALIGN_TOLERANCE_MS,
+  type UsageWindowKey,
   resolveConfig,
   type Account,
   type Config,
@@ -19,6 +25,7 @@ import { HttpError } from '../errors.js';
 import { dropUnknown, removeFromLayers, type ConfigRef } from '../config/refs.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
+import { explainChoice, rankAccounts, type AccountStrategy } from './strategy.js';
 import type { SecretVault } from '../secrets/vault.js';
 
 /** How long an account stays `limited` when the provider did not say when the window resets. */
@@ -49,7 +56,7 @@ const EMPTY_WINDOW: UsageWindow = {
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
-    Partial<Pick<Repositories, 'nodes' | 'events' | 'config'>>;
+    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
   events?: EventBus;
   now?: () => number;
@@ -324,12 +331,16 @@ export class AccountService {
       ...(patch.allowed_projects !== undefined ? { allowed_projects: this.projectIds(patch.allowed_projects) } : {}),
       ...(patch.secret !== undefined ? { secret: patch.secret } : {}),
       ...(patch.enabled !== undefined && patch.enabled !== account.enabled ? { enabled: patch.enabled } : {}),
+      // The owner's plan wins over the provider's (VM-970); null forgets it until a node reports the provider's again.
+      ...(patch.plan !== undefined
+        ? { plan: patch.plan, plan_source: patch.plan === null ? null : ('owner' as const) }
+        : {}),
       ...(patch.state === 'ok'
         ? { state: 'ok' as const, limited_until: null, state_reason: null, node_states: {} }
         : {}),
     };
     const fields = Object.keys(values).filter(
-      (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states',
+      (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states' && k !== 'plan_source',
     );
     if (fields.length === 0) return account;
     return this.atomic(() => {
@@ -711,11 +722,28 @@ export class AccountService {
    * holding the provider's credential file; `<dir>` = account ULID or name): keeps `nodes[]` of node-login accounts in
    * sync. Vault-backed accounts are not affected. Returns the accounts that changed.
    */
-  syncNodeLogins(nodeId: string, reported: readonly string[]): Account[] {
+  syncNodeLogins(
+    nodeId: string,
+    reported: readonly string[],
+    /** Plans the node read from its logins (VM-970), by the same `<provider>/<dir>` keys. */
+    plans: Readonly<Record<string, string>> = {},
+  ): Account[] {
     const seen = new Set(reported);
     const changed: Account[] = [];
     for (const account of this.opts.repos.accounts.list()) {
       if (account.secret) continue;
+      const plan = plans[`${account.provider}/${account.id}`] ?? plans[`${account.provider}/${account.name}`];
+      if (plan && account.plan_source !== 'owner' && account.plan !== plan && AccountPlan.safeParse(plan).success) {
+        const updated = this.opts.repos.accounts.update(account.id, { plan, plan_source: 'provider' })!;
+        this.opts.events?.publish({
+          type: 'account.updated',
+          actor: `node:${nodeId}`,
+          node_id: nodeId,
+          summary: `account ${account.name}: plan ${planLabel(plan)} (from its login on node ${nodeId})`,
+          data: { account: updated, fields: ['plan'] } as unknown as JsonObject,
+        });
+        changed.push(updated);
+      }
       const present = seen.has(`${account.provider}/${account.id}`) || seen.has(`${account.provider}/${account.name}`);
       const listed = account.nodes.includes(nodeId);
       if (present === listed) continue;
@@ -736,13 +764,61 @@ export class AccountService {
   }
 
   /**
-   * The first usable account in pool order, or undefined (SPEC §9): accounts named in config `limits.account_order`
-   * first, in that order (task 50), then priority, then name.
+   * The account for a run of `q`, or undefined (SPEC §9): among the usable accounts of its pool (accounts named in
+   * config `limits.account_order` first, in that order (task 50), then priority, then name; a mode's list, reserved
+   * accounts and a design variant narrow it), the one `limits.account_strategy` ranks first (VM-968).
    */
   select(q: AccountQuery): Account | undefined {
+    return this.choose(q)?.account;
+  }
+
+  /**
+   * {@link select} with the reason for run details (VM-968): the strategy and every usable candidate's score. A design
+   * variant's accounts are a pin: they keep their order.
+   */
+  choose(
+    q: AccountQuery,
+  ): { account: Account; reason: string; strategy: AccountStrategy; compared: boolean } | undefined {
     const limits = this.limitsFor(q.projectId);
     const pool = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode).accounts;
-    return narrowed(pool, q.names).find((a) => this.usable(a, q));
+    const variant = narrowed(pool, q.names);
+    const usable = variant.filter((a) => this.usable(a, q));
+    if (!usable.length) return undefined;
+    const strategy: AccountStrategy = variant !== pool ? 'order' : limits.account_strategy;
+    if (usable.length === 1 || strategy === 'order') {
+      const why =
+        variant !== pool
+          ? 'pinned by the design variant'
+          : usable.length === 1
+            ? 'the only usable account'
+            : explainChoice('order', [], null);
+      return { account: usable[0]!, reason: `${usable[0]!.name}: ${why}`, strategy, compared: usable.length > 1 };
+    }
+    const cost = this.expectedRunCost(q.projectId, q.mode);
+    const ranked = rankAccounts(usable, strategy, this.now(), cost);
+    const account = ranked.ordered[0]!;
+    const reason = `${account.name} by ${explainChoice(strategy, ranked.scores, cost)}`;
+    return { account, reason, strategy, compared: true };
+  }
+
+  /**
+   * A run's expected cost (VM-968): the median cost of the last ended runs of the project and mode that cost anything
+   * (the mode's runs of every project when the project has none yet); null without history.
+   */
+  expectedRunCost(projectId: string, mode?: AccountMode): number | null {
+    const runMode = mode === 'global_controller' ? 'controller' : mode;
+    const costs = (filter: { project_id?: string }) =>
+      this.opts.repos.runs
+        .list({ ...filter, ...(runMode ? { mode: runMode } : {}), limit: 60 })
+        .filter((r) => r.ended_at && r.usage.cost_usd > 0)
+        .slice(0, 20)
+        .map((r) => r.usage.cost_usd)
+        .sort((a, b) => a - b);
+    let list = costs({ project_id: projectId });
+    if (!list.length) list = costs({});
+    if (!list.length) return null;
+    const mid = Math.floor(list.length / 2);
+    return list.length % 2 ? list[mid]! : (list[mid - 1]! + list[mid]!) / 2;
   }
 
   /** The accounts `mode` may use in the project, in selection order (VM-503; the Accounts page roles, explain). */
@@ -792,9 +868,19 @@ export class AccountService {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account) return;
     const t = Date.parse(at);
-    const add = (w: UsageWindow, spanMs: number): UsageWindow => {
-      const fresh = !w.window_start || t - Date.parse(w.window_start) >= spanMs;
-      const base = fresh ? { ...EMPTY_WINDOW, window_start: at } : w;
+    const add = (w: UsageWindow, spanMs: number, key: UsageWindowKey): UsageWindow => {
+      // Aligned to the provider's window when it reported one (VM-969): ours starts where the provider's started and
+      // restarts with it; without a report (or after its reset) at the first usage after ours elapsed, as before.
+      const providerStart = providerWindowStart(account.provider_limits, key, t);
+      let fresh: boolean;
+      let start = at;
+      if (providerStart !== null && providerStart <= t) {
+        start = new Date(providerStart).toISOString();
+        fresh = !w.window_start || Date.parse(w.window_start) < providerStart - WINDOW_ALIGN_TOLERANCE_MS;
+      } else {
+        fresh = !w.window_start || t - Date.parse(w.window_start) >= spanMs;
+      }
+      const base = fresh ? { ...EMPTY_WINDOW, window_start: start } : w;
       return {
         window_start: base.window_start,
         input: base.input + delta.input,
@@ -807,8 +893,8 @@ export class AccountService {
     };
     this.opts.repos.accounts.update(accountId, {
       usage_windows: {
-        five_hour: add(account.usage_windows.five_hour, 5 * 3_600_000),
-        weekly: add(account.usage_windows.weekly, 7 * 24 * 3_600_000),
+        five_hour: add(account.usage_windows.five_hour, USAGE_WINDOWS.five_hour.spanMs, 'five_hour'),
+        weekly: add(account.usage_windows.weekly, USAGE_WINDOWS.weekly.spanMs, 'weekly'),
       },
     });
   }
@@ -917,14 +1003,71 @@ export class AccountService {
         window_minutes: w.windowMinutes ?? null,
       });
     }
+    const providerLimits = { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() };
     const updated = this.opts.repos.accounts.update(accountId, {
-      provider_limits: { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() },
+      provider_limits: providerLimits,
+      ...this.realignedWindows(account, providerLimits),
     });
     // A used-up 5 h / weekly window is a limit even without a limit event (VM-738): limited until its reset.
     const until = updated ? providerLimitUntil(updated.provider_limits, this.now()) : null;
     if (until && (updated!.state === 'ok' || updated!.state === 'limited')) {
       this.setState({ account_id: accountId }, 'limited', until, 'the provider reports a used-up limit window');
     }
+  }
+
+  /**
+   * Our usage windows re-cut to the provider's (VM-969) when a report shows a window that starts elsewhere than ours
+   * (more than a minute apart): the counters are summed again from the usage buckets since the provider's start, and
+   * the runs counted from the account's runs that ended since. Without the usage repository a window that started
+   * before the provider's starts empty; one that started inside it keeps its counts. `{}` when nothing moves.
+   */
+  private realignedWindows(
+    account: Account,
+    limits: Account['provider_limits'],
+  ): { usage_windows?: Account['usage_windows'] } {
+    const now = this.now();
+    const next = { ...account.usage_windows };
+    let moved = false;
+    for (const key of Object.keys(USAGE_WINDOWS) as UsageWindowKey[]) {
+      const start = providerWindowStart(limits, key, now);
+      const ours = account.usage_windows[key];
+      if (start === null) continue;
+      const oursStart = ours.window_start ? Date.parse(ours.window_start) : null;
+      if (oursStart !== null && Math.abs(oursStart - start) <= WINDOW_ALIGN_TOLERANCE_MS) continue;
+      const since = new Date(start).toISOString();
+      const usage = this.opts.repos.usage;
+      let window: UsageWindow;
+      if (usage) {
+        const rows = usage.series({
+          since,
+          until: new Date(now + 60_000).toISOString(),
+          by: 'day',
+          account_id: account.id,
+        });
+        const sum = (k: 'input' | 'output' | 'cache_read' | 'cache_write' | 'cost_usd') =>
+          rows.reduce((n, r) => n + (r[k] ?? 0), 0);
+        const runs = this.opts.repos.runs
+          .list({ since: new Date(start - USAGE_WINDOWS.weekly.spanMs).toISOString(), limit: 2000 })
+          .filter((r) => r.account_id === account.id && r.ended_at && Date.parse(r.ended_at) >= start).length;
+        window = {
+          window_start: since,
+          input: sum('input'),
+          output: sum('output'),
+          cache_read: sum('cache_read'),
+          cache_write: sum('cache_write'),
+          cost_usd: Math.round(sum('cost_usd') * 1e6) / 1e6,
+          runs,
+        };
+      } else {
+        window =
+          oursStart !== null && oursStart > start
+            ? { ...ours, window_start: since }
+            : { ...EMPTY_WINDOW, window_start: since };
+      }
+      next[key] = window;
+      moved = true;
+    }
+    return moved ? { usage_windows: next } : {};
   }
 
   /** A session authenticated: remember it for the node login (`last_ok_at`). */

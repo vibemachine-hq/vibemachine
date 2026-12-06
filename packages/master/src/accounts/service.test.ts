@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import { DEFAULT_CONFIG, type Project, type Run } from '@vibem/shared';
+import { DEFAULT_CONFIG, windowCapacity, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -400,6 +400,30 @@ describe('AccountService.syncNodeLogins (heartbeat accounts)', () => {
     expect(svc.syncNodeLogins(pi.id, ['claude/codex-pi'])).toHaveLength(2);
     expect(svc.load(byName.id).nodes).toEqual([]);
     expect(mdb.repos.events.list({ type: 'account.updated' }).length).toBe(4);
+  });
+});
+
+describe('AccountService plans (VM-970)', () => {
+  it("a node's login reports the plan; the owner's wins and null hands it back to the provider", () => {
+    const pi = node('pi');
+    const a = svc.create({ provider: 'claude', name: 'claude-max', kind: 'subscription' }, 'owner');
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' });
+    expect(svc.load(a.id)).toMatchObject({ plan: 'max_20x', plan_source: 'provider' });
+    const ev = mdb.repos.events.list({ type: 'account.updated' }).map((e) => e.summary);
+    expect(ev).toContain(`account claude-max: plan Max 20x (from its login on node ${pi.id})`);
+    // Same plan again → no write; the owner's choice is kept against the login's.
+    expect(svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' })).toEqual([]);
+    svc.update(svc.load(a.id), { plan: 'max_5x' }, 'owner');
+    expect(svc.load(a.id)).toMatchObject({ plan: 'max_5x', plan_source: 'owner' });
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' });
+    expect(svc.load(a.id).plan).toBe('max_5x');
+    svc.update(svc.load(a.id), { plan: null }, 'owner');
+    expect(svc.load(a.id)).toMatchObject({ plan: null, plan_source: null });
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'max_20x' });
+    expect(svc.load(a.id)).toMatchObject({ plan: 'max_20x', plan_source: 'provider' });
+    // A malformed plan from a node is ignored.
+    svc.syncNodeLogins(pi.id, [`claude/${a.id}`], { [`claude/${a.id}`]: 'Max 20x!' });
+    expect(svc.load(a.id).plan).toBe('max_20x');
   });
 });
 
@@ -869,5 +893,216 @@ describe('accounts per role (VM-503)', () => {
     expect(mdb.repos.config.get()?.data).toMatchObject({
       limits: { accounts: { design: ['claude-a'] }, reserved_accounts: [] },
     });
+  });
+});
+
+describe('account strategy (VM-968)', () => {
+  const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1' });
+  const report = (id: string, u5: number, u7: number) =>
+    svc.recordProviderLimits(id, [
+      { name: 'five_hour', utilization: u5, resetsAt: '2026-11-25T14:00:00.000Z' },
+      { name: 'seven_day', utilization: u7, resetsAt: '2026-11-29T09:00:00.000Z' },
+    ]);
+  const ended = (accountId: string, cost: number, mode: Run['mode'] = 'dev') => {
+    const r = mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      account_id: accountId,
+    } as never);
+    mdb.repos.runs.update(r.id, {
+      status: 'succeeded',
+      ended_at: new Date(clock).toISOString(),
+      usage: { ...r.usage, cost_usd: cost },
+    } as never);
+  };
+
+  it('balanced (the default) picks the account with the most headroom and explains it; order keeps the order', () => {
+    const trofa = vaultAccount('claude-trofa');
+    const bio = vaultAccount('claude-bio');
+    mdb.repos.config.put({ limits: { account_order: ['claude-trofa', 'claude-bio'] } });
+    expect(svc.select(q())?.id).toBe(trofa.id); // no reports yet: a tie, the order decides
+    report(trofa.id, 0.6, 0.06);
+    report(bio.id, 0.03, 0.34);
+    const chosen = svc.choose(q());
+    expect(chosen?.account.id).toBe(bio.id);
+    expect(chosen?.strategy).toBe('balanced');
+    expect(chosen?.reason).toBe(
+      'claude-bio by balanced: claude-bio 0.34 (5h 3%, 7d 34%) · claude-trofa 0.60 (5h 60%, 7d 6%)',
+    );
+    mdb.repos.config.put({ limits: { account_order: ['claude-trofa', 'claude-bio'], account_strategy: 'order' } });
+    expect(svc.choose(q())).toMatchObject({
+      account: { id: trofa.id },
+      reason: 'claude-trofa: order: first usable account in the account order',
+    });
+    // A project layer may choose its own strategy.
+    mdb.repos.projects.update(project.id, { config_overrides: { limits: { account_strategy: 'pace' } } });
+    expect(svc.choose(q())?.strategy).toBe('pace');
+  });
+
+  it('mode lists and reserved accounts still narrow the pool; a design variant pins its order', () => {
+    const a = vaultAccount('claude-a');
+    const b = vaultAccount('claude-b');
+    const c = vaultAccount('claude-c');
+    report(a.id, 0.9, 0.9);
+    report(b.id, 0.5, 0.5);
+    report(c.id, 0.1, 0.1);
+    mdb.repos.config.put({
+      limits: { account_order: [], accounts: { design: ['claude-a', 'claude-b'] }, reserved_accounts: ['claude-c'] },
+    });
+    // Design: only a and b, balanced between them → b. Dev: c is reserved → b (a is fuller).
+    expect(svc.select({ ...q(), mode: 'design' })?.id).toBe(b.id);
+    expect(svc.select({ ...q(), mode: 'dev' })?.id).toBe(b.id);
+    expect(svc.choose({ ...q(), mode: 'dev' })?.reason).not.toContain('claude-c');
+    // A design variant naming a: pinned, whatever its use.
+    expect(svc.choose({ ...q(), mode: 'design', names: ['claude-a'] })).toMatchObject({
+      account: { id: a.id },
+      reason: 'claude-a: pinned by the design variant',
+      strategy: 'order',
+    });
+    // Only one usable account: no scores needed.
+    mdb.repos.accounts.update(b.id, { enabled: false });
+    expect(svc.choose({ ...q(), mode: 'dev' })?.reason).toBe('claude-a: the only usable account');
+  });
+
+  it('expected run cost: median of the last ended runs of the project and mode, else of the mode anywhere', () => {
+    const a = vaultAccount('claude-a');
+    expect(svc.expectedRunCost(project.id, 'dev')).toBeNull();
+    for (const cost of [1, 3, 2, 0]) ended(a.id, cost);
+    ended(a.id, 50, 'merge');
+    expect(svc.expectedRunCost(project.id, 'dev')).toBe(2);
+    expect(svc.expectedRunCost(project.id, 'merge')).toBe(50);
+    expect(svc.expectedRunCost(other.id, 'dev')).toBe(2);
+    expect(svc.expectedRunCost(project.id, 'test')).toBeNull();
+  });
+});
+
+describe('usage windows aligned to the provider (VM-969)', () => {
+  const H = 3_600_000;
+  const iso = (t: number) => new Date(t).toISOString();
+  const usage = (accountId: string, at: number, cost: number) =>
+    mdb.repos.usage.add({
+      at: iso(at),
+      project_id: project.id,
+      account_id: accountId,
+      provider: 'claude',
+      model: 'm',
+      input: 100,
+      output: 10,
+      cache_read: 0,
+      cache_write: 0,
+      reasoning: 0,
+      requests: 1,
+      cost_usd: cost,
+      unpriced: 0,
+    });
+
+  it('our windows start where the provider window started and restart with it', () => {
+    const acc = vaultAccount('claude-a');
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.2, resetsAt: iso(NOW + 2 * H) },
+      { name: 'seven_day', utilization: 0.05, resetsAt: iso(NOW + 72 * H) },
+    ]);
+    svc.recordUsage(acc.id, iso(NOW), { input: 10, output: 1, cache_read: 0, cache_write: 0, cost_usd: 1 });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ window_start: iso(NOW - 3 * H), cost_usd: 1 });
+    expect(svc.load(acc.id).usage_windows.weekly).toMatchObject({ window_start: iso(NOW - 96 * H), cost_usd: 1 });
+    // The next usage in the same provider window adds up.
+    clock = NOW + H;
+    svc.recordUsage(acc.id, iso(clock), { input: 10, output: 1, cache_read: 0, cache_write: 0, cost_usd: 2 });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ window_start: iso(NOW - 3 * H), cost_usd: 3 });
+    // The provider's next 5 h window (a new report after the reset) restarts ours at its start.
+    clock = NOW + 3 * H;
+    svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.01, resetsAt: iso(NOW + 7 * H) }]);
+    svc.recordUsage(acc.id, iso(clock), { input: 10, output: 1, cache_read: 0, cache_write: 0, cost_usd: 4 });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ window_start: iso(NOW + 2 * H), cost_usd: 4 });
+    // Without a report the old rule applies: a fresh window at the first usage after ours elapsed.
+    const b = vaultAccount('claude-b');
+    svc.recordUsage(b.id, iso(clock), { input: 1, output: 1, cache_read: 0, cache_write: 0, cost_usd: 1 });
+    expect(svc.load(b.id).usage_windows.five_hour.window_start).toBe(iso(clock));
+  });
+
+  it("a report re-cuts a misaligned window from the usage buckets (the owner's weekly that began 6 days early)", () => {
+    const acc = vaultAccount('claude-trofa');
+    // Ours began at the first use on Monday; usage on Monday ($5), and after the provider's window began ($2 + $3).
+    const weekStart = NOW - 24 * H; // the provider's seven_day began yesterday (resets in 6 days)
+    usage(acc.id, NOW - 5 * 24 * H, 5);
+    usage(acc.id, weekStart + H, 2);
+    usage(acc.id, NOW - H, 3);
+    mdb.repos.accounts.update(acc.id, {
+      usage_windows: {
+        five_hour: {
+          window_start: iso(NOW - H),
+          input: 100,
+          output: 10,
+          cache_read: 0,
+          cache_write: 0,
+          cost_usd: 3,
+          runs: 0,
+        },
+        weekly: {
+          window_start: iso(NOW - 5 * 24 * H),
+          input: 300,
+          output: 30,
+          cache_read: 0,
+          cache_write: 0,
+          cost_usd: 10,
+          runs: 2,
+        },
+      },
+    });
+    const ended = runOf(acc.id);
+    mdb.repos.runs.update(ended.id, { status: 'succeeded', ended_at: iso(NOW - 2 * H) } as never);
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.3, resetsAt: iso(NOW + 4 * H) },
+      { name: 'seven_day', utilization: 0.25, resetsAt: iso(weekStart + 168 * H) },
+    ]);
+    const w = svc.load(acc.id).usage_windows;
+    expect(w.weekly).toEqual({
+      window_start: iso(weekStart),
+      input: 200,
+      output: 20,
+      cache_read: 0,
+      cache_write: 0,
+      cost_usd: 5,
+      runs: 1,
+    });
+    // Our 5 h window began 1 h ago, inside the provider's (began 1 h ago too): within a minute, kept as it is.
+    expect(w.five_hour).toMatchObject({ window_start: iso(NOW - H), cost_usd: 3 });
+    // Capacity: $5 at 25 % → $20 per week; $3 at 30 % → $10 per 5 h.
+    const a = svc.load(acc.id);
+    expect(windowCapacity(a, 'weekly', NOW)).toBe(20);
+    expect(windowCapacity(a, 'five_hour', NOW)).toBe(10);
+  });
+
+  it('no capacity below 10 % utilization, after the reported reset, or from a count older than the window', () => {
+    const acc = vaultAccount('claude-c');
+    const base = (u: number, reset: number, ours: number) => ({
+      provider_limits: {
+        windows: [
+          {
+            name: 'five_hour',
+            utilization: u,
+            resets_at: iso(reset),
+            status: null,
+            window_minutes: null as number | null,
+          },
+        ],
+        updated_at: iso(NOW),
+      },
+      usage_windows: {
+        ...acc.usage_windows,
+        five_hour: { ...acc.usage_windows.five_hour, window_start: iso(ours), cost_usd: 2 },
+      },
+    });
+    expect(windowCapacity(base(0.5, NOW + H, NOW - 4 * H), 'five_hour', NOW)).toBe(4);
+    expect(windowCapacity(base(0.05, NOW + H, NOW - 4 * H), 'five_hour', NOW)).toBeNull();
+    expect(windowCapacity(base(0.5, NOW - H, NOW - 4 * H), 'five_hour', NOW)).toBeNull();
+    expect(windowCapacity(base(0.5, NOW + H, NOW - 9 * H), 'five_hour', NOW)).toBeNull();
+    // Codex reports the window length: a 300-minute primary window.
+    const codex = base(0.5, NOW + H, NOW - 4 * H);
+    codex.provider_limits.windows[0] = { ...codex.provider_limits.windows[0]!, name: 'primary', window_minutes: 300 };
+    expect(windowCapacity(codex, 'five_hour', NOW)).toBe(4);
   });
 });

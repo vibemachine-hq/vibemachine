@@ -54,11 +54,66 @@ export function runResources(config: { resources: Pick<Config['resources'], 'lim
   };
 }
 
+/**
+ * What a node's runs really use (VM-973, part of VM-947), for placement: live memory per run from the node's last
+ * heartbeat (`run_stats`, measured at most every 30 s) while that heartbeat is fresh, and which runs are interactive
+ * sessions waiting for input (controller/chat between turns). Absent = requests only (as before).
+ */
+export interface LiveMemory {
+  /** The run's live memory (MB, page cache excluded); null when not measured or the heartbeat is stale. */
+  usedMb(runId: string): number | null;
+  /** The run is an interactive session whose turn ended (waiting for the owner): it holds only the idle baseline. */
+  idle(run: Pick<Run, 'id' | 'mode'>): boolean;
+  /** The node's free RAM from a fresh heartbeat (MB); null when unknown or stale. */
+  freeMb: number | null;
+  /** `capacity.min_free_ram_mb`: live free RAM must stay at least this after the new run's request. */
+  minFreeMb: number;
+}
+
+/** A heartbeat older than this says nothing about live memory any more (stats every 30 s, heartbeats more often). */
+export const LIVE_STATS_MAX_AGE_MS = 90_000;
+/** What an idle controller/chat session holds in placement instead of its request (VM-973): its live use, at least this. */
+export const IDLE_SESSION_BASELINE_MB = 512;
+
+type ActiveRun = Pick<Run, 'resources'> & Partial<Pick<Run, 'id' | 'mode'>>;
+
+/**
+ * The memory a run holds for placement (VM-973): max(live use, base); base = its request, or for an idle interactive
+ * session the smaller of its request and {@link IDLE_SESSION_BASELINE_MB}. Without live data: the base.
+ */
+export function effectiveMemory(run: ActiveRun, live: LiveMemory | undefined): number {
+  const request = run.resources?.requests.memory_mb ?? 0;
+  if (!live || !run.id || !run.mode) return request;
+  const base = live.idle({ id: run.id, mode: run.mode }) ? Math.min(request, IDLE_SESSION_BASELINE_MB) : request;
+  const used = live.usedMb(run.id);
+  return used === null ? base : Math.max(used, base);
+}
+
 /** Summed requests of runs (runs from before task 212 have none and count as 0). */
 export function requestedBy(runs: readonly Pick<Run, 'resources'>[]): Record<Key, number> {
   const sum: Record<Key, number> = { cpus: 0, memory_mb: 0, pids: 0, disk_gb: 0 };
   for (const r of runs) for (const k of KEYS) sum[k] += r.resources?.requests[k] ?? 0;
   return sum;
+}
+
+/** {@link requestedBy} with memory as {@link effectiveMemory} (VM-973); plain requests without `live`. */
+export function heldBy(runs: readonly ActiveRun[], live: LiveMemory | undefined): Record<Key, number> {
+  const sum = requestedBy(runs);
+  if (live) sum.memory_mb = runs.reduce((n, r) => n + effectiveMemory(r, live), 0);
+  return sum;
+}
+
+/** Summed live memory of the runs that were measured, and how many were (VM-973: `used` in refusals). */
+function liveUsed(runs: readonly ActiveRun[], live: LiveMemory): { mb: number; measured: number } {
+  let mb = 0;
+  let measured = 0;
+  for (const r of runs) {
+    const used = r.id ? live.usedMb(r.id) : null;
+    if (used === null) continue;
+    mb += used;
+    measured++;
+  }
+  return { mb, measured };
 }
 
 /**
@@ -114,12 +169,13 @@ export function resolveRunResources(
 export function resourceRefusal(
   node: Pick<Node, 'name' | 'effective_resources'> & Partial<Pick<Node, 'settings'>>,
   wanted: WantedResources,
-  active: readonly Pick<Run, 'resources'>[],
+  active: readonly ActiveRun[],
   /** The owner starts it anyway (task VM-177): only the per-run max refuses, not the requests sum. */
   overcommit = false,
+  live?: LiveMemory,
 ): string | null {
   const resources = resolveRunResources(node, wanted);
-  return overcommit ? null : resourceShortfall(node, resources, active);
+  return overcommit ? null : resourceShortfall(node, resources, active, live);
 }
 
 /**
@@ -129,18 +185,40 @@ export function resourceRefusal(
 export function resourceShortfall(
   node: Pick<Node, 'effective_resources'>,
   resources: RunResources,
-  active: readonly Pick<Run, 'resources'>[],
+  active: readonly ActiveRun[],
+  /**
+   * Live use (VM-973): memory counts as {@link effectiveMemory} (idle sessions at their baseline, runs above their
+   * request at their use), and the node's live free RAM must keep `min_free_ram_mb` after the run's request.
+   */
+  live?: LiveMemory,
 ): string | null {
   const alloc = node.effective_resources.allocatable;
-  const used = requestedBy(active);
-  const short = KEYS.filter((k) => alloc[k] !== null && used[k] + resources.requests[k] > alloc[k]);
-  if (short.length > 0) {
-    return `not enough allocatable resources (${short
-      .map(
-        (k) =>
-          `${LABEL[k]}: ${fmt(k, used[k])} requested by ${active.length} active run${active.length === 1 ? '' : 's'} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`,
-      )
-      .join(', ')})`;
+  const held = heldBy(active, live);
+  const short = KEYS.filter((k) => alloc[k] !== null && held[k] + resources.requests[k] > alloc[k]);
+  const runs = `${active.length} active run${active.length === 1 ? '' : 's'}`;
+  const part = (k: Key) => {
+    if (k === 'memory_mb' && live) {
+      // `reserved 5120 / used 427`: what the runs requested and what they use now, beside what placement counted.
+      const reserved = requestedBy(active).memory_mb;
+      const used = liveUsed(active, live);
+      // Nothing measured yet and nothing idle: the counted memory is the requests, said as before.
+      if (!used.measured && Math.round(held[k]) === Math.round(reserved)) {
+        return `memory: ${fmt(k, held[k])} requested by ${runs} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
+      }
+      const detail = used.measured
+        ? `reserved ${Math.round(reserved)} / used ${Math.round(used.mb)} MB`
+        : `reserved ${Math.round(reserved)} MB`;
+      return `memory: ${fmt(k, held[k])} held by ${runs} (${detail}) + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
+    }
+    return `${LABEL[k]}: ${fmt(k, held[k])} requested by ${runs} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
+  };
+  if (short.length > 0) return `not enough allocatable resources (${short.map(part).join(', ')})`;
+  // Live headroom (VM-973): what the node has free now, beyond the reservations (other processes, runs above request).
+  if (live?.freeMb != null && live.freeMb - resources.requests.memory_mb < live.minFreeMb) {
+    return (
+      `not enough free memory now (free ${Math.round(live.freeMb)} MB − ${fmt('memory_mb', resources.requests.memory_mb)} ` +
+      `< capacity.min_free_ram_mb ${live.minFreeMb} MB)`
+    );
   }
   return null;
 }
@@ -153,10 +231,11 @@ export function resourceShortfall(
 export function requestShare(
   node: Pick<Node, 'effective_resources'>,
   resources: Pick<RunResources, 'requests'>,
-  active: readonly Pick<Run, 'resources'>[],
+  active: readonly ActiveRun[],
+  live?: LiveMemory,
 ): number | null {
   const alloc = node.effective_resources.allocatable;
-  const used = requestedBy(active);
+  const used = heldBy(active, live);
   let share: number | null = null;
   for (const k of ['cpus', 'memory_mb'] as const) {
     const a = alloc[k];

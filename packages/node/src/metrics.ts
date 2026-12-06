@@ -112,7 +112,49 @@ export interface MetricsOptions {
 /** CLIs reported in `clis` (name → first line of `--version`). */
 export const REPORTED_CLIS = ['claude', 'codex', 'git', 'docker'] as const;
 
-/** Credential files that mean "logged in" per provider (only their existence is checked, never the content). */
+/**
+ * The subscription plan in a login's credential file (VM-970), or null: Claude Code's `.credentials.json`
+ * `claudeAiOauth.subscriptionType` (`pro`, `max`, `team`, `enterprise`) with `rateLimitTier` telling Max 5x from 20x;
+ * Codex's `auth.json` id token claim `https://api.openai.com/auth`.`chatgpt_plan_type` (`plus`, `pro`, …). Only these
+ * fields are read; no token leaves the function.
+ */
+export function planOfLogin(provider: string, text: string): string | null {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const clean = (v: unknown) =>
+    typeof v === 'string' && /^[a-z0-9_]{1,32}$/.test(v.toLowerCase()) ? v.toLowerCase() : null;
+  if (provider === 'claude') {
+    const o = (doc as { claudeAiOauth?: { subscriptionType?: unknown; rateLimitTier?: unknown } }).claudeAiOauth;
+    const type = clean(o?.subscriptionType);
+    if (!type) return null;
+    if (type !== 'max') return type;
+    const tier = typeof o?.rateLimitTier === 'string' ? o.rateLimitTier : '';
+    return /20x/.test(tier) ? 'max_20x' : /5x/.test(tier) ? 'max_5x' : 'max';
+  }
+  if (provider === 'codex') {
+    const token = (doc as { tokens?: { id_token?: unknown } }).tokens?.id_token;
+    if (typeof token !== 'string') return null;
+    const part = token.split('.')[1];
+    if (!part) return null;
+    try {
+      const claims = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>;
+      const auth = claims['https://api.openai.com/auth'] as { chatgpt_plan_type?: unknown } | undefined;
+      return clean(auth?.chatgpt_plan_type);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Credential files that mean "logged in" per provider: their existence is the login; of the content only the plan
+ * fields are read ({@link planOfLogin}, VM-970).
+ */
 export const CREDENTIAL_FILES: Record<string, string[]> = {
   claude: ['.credentials.json', '.claude/.credentials.json'],
   codex: ['auth.json', '.codex/auth.json'],
@@ -152,7 +194,8 @@ export const realProbe: MetricsProbe = {
 export class MetricsCollector {
   private readonly probe: MetricsProbe;
   private prevCpu: CpuTimes[] | undefined;
-  private slow: { at: number; clis: Record<string, string>; accounts: string[] } | undefined;
+  private slow:
+    { at: number; clis: Record<string, string>; accounts: string[]; plans: Record<string, string> } | undefined;
   private slowGeneration = 0;
   private diskReport: DiskReport | undefined;
   private diskStarted: number | undefined;
@@ -206,6 +249,7 @@ export class MetricsCollector {
       ...(this.opts.runtimes ? { runtimes: this.opts.runtimes() } : {}),
       clis: slow.clis,
       accounts: slow.accounts,
+      ...(Object.keys(slow.plans).length ? { account_plans: slow.plans } : {}),
     };
     if (disk) hb.disk = { total_mb: Math.round(disk.total / MB), free_mb: Math.round(disk.free / MB) };
     this.refreshDiskUsage(now);
@@ -410,11 +454,13 @@ export class MetricsCollector {
     return null;
   }
 
-  private async slowFacts(now: number): Promise<{ clis: Record<string, string>; accounts: string[] }> {
+  private async slowFacts(
+    now: number,
+  ): Promise<{ clis: Record<string, string>; accounts: string[]; plans: Record<string, string> }> {
     if (this.slow && now - this.slow.at < (this.opts.slowEveryMs ?? 5 * 60_000)) return this.slow;
     const generation = this.slowGeneration;
-    const [clis, accounts] = await Promise.all([this.clis(), this.accounts()]);
-    const facts = { at: now, clis, accounts };
+    const [clis, logins] = await Promise.all([this.clis(), this.accounts()]);
+    const facts = { at: now, clis, accounts: logins.found, plans: logins.plans };
     if (generation === this.slowGeneration) this.slow = facts; // not cached when invalidated meanwhile
     return facts;
   }
@@ -440,7 +486,7 @@ export class MetricsCollector {
    * `<accountsDir>/<provider>/<name>/` holding the provider's credential file. The node user's own `~/.claude` /
    * `~/.codex` are not accounts (they are never mounted into sessions, SPEC §17.30).
    */
-  private async accounts(): Promise<string[]> {
+  private async accounts(): Promise<{ found: string[]; plans: Record<string, string> }> {
     const home = this.opts.home ?? homedir();
     const dir = this.opts.accountsDir ?? join(home, '.config', 'vibemachine', 'accounts');
     const exists = (path: string) =>
@@ -448,8 +494,15 @@ export class MetricsCollector {
         (names) => names.includes(path.split('/').pop()!),
         () => false,
       );
-    const hasLogin = async (path: string, provider: string) => {
-      for (const f of CREDENTIAL_FILES[provider] ?? []) if (await exists(join(path, f))) return true;
+    const plans: Record<string, string> = {};
+    const hasLogin = async (path: string, provider: string, key: string) => {
+      for (const f of CREDENTIAL_FILES[provider] ?? []) {
+        if (!(await exists(join(path, f)))) continue;
+        // The plan of the login (VM-970); a file it cannot read still counts as a login.
+        const plan = planOfLogin(provider, await this.probe.readFile(join(path, f)).catch(() => ''));
+        if (plan) plans[key] = plan;
+        return true;
+      }
       return false;
     };
     const found: string[] = [];
@@ -457,16 +510,19 @@ export class MetricsCollector {
       const ids = await this.probe.readdir(this.opts.dataAccountsDir).catch(() => [] as string[]);
       for (const id of ids.sort()) {
         for (const provider of Object.keys(CREDENTIAL_FILES)) {
-          if (await hasLogin(join(this.opts.dataAccountsDir, id, provider), provider)) found.push(`${provider}/${id}`);
+          const key = `${provider}/${id}`;
+          if (await hasLogin(join(this.opts.dataAccountsDir, id, provider), provider, key)) found.push(key);
         }
       }
     }
     for (const provider of Object.keys(CREDENTIAL_FILES)) {
       const names = await this.probe.readdir(join(dir, provider)).catch(() => [] as string[]);
-      for (const name of names.sort())
-        if (await hasLogin(join(dir, provider, name), provider)) found.push(`${provider}/${name}`);
+      for (const name of names.sort()) {
+        const key = `${provider}/${name}`;
+        if (await hasLogin(join(dir, provider, name), provider, key)) found.push(key);
+      }
     }
-    return [...new Set(found)];
+    return { found: [...new Set(found)], plans };
   }
 }
 

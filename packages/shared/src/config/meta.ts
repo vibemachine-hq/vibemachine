@@ -16,6 +16,7 @@ import {
   NETWORK_POLICIES,
   NOTIFICATION_CHANNELS,
   ON_LIMIT_POLICIES,
+  ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
   RUN_AS,
@@ -727,6 +728,19 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'account', multiple: true },
       effect: 'immediate',
       related: ['limits.accounts.*', 'limits.reserved_accounts'],
+    },
+    'limits.account_strategy': {
+      label: 'Account choice',
+      description:
+        'How a run picks among the accounts it may use. balanced = the account with the most headroom: the lowest ' +
+        '5-hour and weekly use (as the provider reports it) after the run, so a bigger plan takes proportionally more ' +
+        'work; pace = the account furthest below its weekly pace, an account above 80 % of its 5-hour window last; ' +
+        'order = the first usable account in the account order (spend one account before the next). Ties and API-key ' +
+        'accounts keep the order.',
+      control: sel(ACCOUNT_STRATEGIES),
+      basic: true,
+      effect: 'immediate',
+      related: ['limits.account_order', 'limits.accounts.*'],
     },
     'limits.accounts.*': {
       label: 'Accounts ({1} runs)',

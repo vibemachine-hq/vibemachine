@@ -62,9 +62,11 @@ import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
 import {
   resolveRunResources,
+  LIVE_STATS_MAX_AGE_MS,
   requestShare,
   resourceRefusal,
   resourceShortfall,
+  type LiveMemory,
   runResources,
   type WantedResources,
 } from './resources.js';
@@ -145,7 +147,7 @@ export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
     Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending'>>;
-  accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain'>>;
+  accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
@@ -176,6 +178,11 @@ export interface RunServiceOptions {
   afterEnd?: (run: Run) => void;
   /** The run's system log (task VM-54): queued, placement, dispatch and end steps. */
   runLog?: Pick<RunLogService, 'record'>;
+  /**
+   * Whether a running session's last turn ended and no new one started (VM-973, transcript activity `turn_ended`):
+   * an idle controller/chat session holds only a 512 MB baseline (or its live use) in placement.
+   */
+  turnEnded?: (runId: string) => boolean;
   /** Parallel lanes (SPEC §17.35, task 475): a lane by key/ULID (404 unknown) and the open lane holding a task. */
   lanes?: { load(project: Project, ref: string): Lane; ofTask(task: Task): Lane | undefined };
   /** Where message attachments are stored (task 537: artifacts of the run); without it they are only delivered. */
@@ -251,6 +258,11 @@ interface HeldInput {
 const INPUT_HISTORY = 50;
 /** Runs whose message history is kept (VM-688): the most recently messaged ones, not every run since the start. */
 export const INPUT_HISTORY_RUNS = 200;
+/**
+ * Sleeping (idle) controller and chat sessions end after this long asleep (VM-959): the node keeps an idle session's
+ * dir that long across restarts (`keptSessionTtlMs`, VM-288), so a later resume would find nothing anyway.
+ */
+export const SLEEP_EXPIRY_MS = 14 * 24 * 3600_000;
 /** Run events that show a turn is running (task VM-172); `result` ends it. */
 const TURN_EVENTS = new Set(['text', 'tool', 'compacting']);
 
@@ -628,7 +640,7 @@ export class RunService {
           }
         },
       });
-    const { node, account, explain, resources, overcommit } = this.place(
+    const { node, account, explain, resources, overcommit, accountReason } = this.place(
       project,
       profile.provider,
       body.node,
@@ -700,6 +712,7 @@ export class RunService {
           ...(this.opts.buildStamps?.(node) ?? { vibem_version: VERSION, node_version: node.vibem_version || null }),
           config_hash: stampHash(config),
           model_reason: profile.reason,
+          ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
           ...(overcommit ? { overcommit } : {}),
@@ -737,6 +750,14 @@ export class RunService {
         `node ${node.name}; ${profile.provider} ${profile.model} (${profile.effort})` +
         `${account ? `; account ${account.name}` : ''}${asRoot ? '; as root' : ''}${profile.reason ? ` — ${profile.reason}` : ''}`,
     });
+    // Only a choice among several candidates is worth a log line (one usable account or a pin is in the stamp).
+    if (accountReason?.compared) {
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'info',
+        detail: `account choice: ${accountReason.reason}`,
+      });
+    }
     if (overcommit) {
       this.opts.runLog?.record(run.id, {
         step: 'placement',
@@ -1026,6 +1047,11 @@ export class RunService {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
       });
+    }
+    // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead.
+    if (run.status === 'idle' && run.session_ref) {
+      const blocker = this.wakeBlocker(run);
+      if (blocker) return this.wakeElsewhere(run, blocker, { text, actor, attachments: stored ? [] : attachments });
     }
     // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
     // already has the note about them).
@@ -2040,12 +2066,115 @@ export class RunService {
    * fresh session starts with the same message and attachments. Once: the fresh session starts without a resume, and a
    * failed start is reported (event `run.resume_lost`, run log), never retried. Taken-over work runs only fail.
    */
+  /**
+   * Why a sleeping session cannot wake where it slept (VM-959), or null: its node was removed, is unreachable,
+   * draining or not connected; its account was removed, switched off, is at its limit or its login on that node was
+   * refused. A cordoned node still resumes its own sessions (no new work, existing work continues).
+   */
+  wakeBlocker(run: Run): string | null {
+    const { repos } = this.opts;
+    if (run.node_id) {
+      const node = repos.nodes.get(run.node_id);
+      if (!node) return 'its node was removed';
+      if (node.status === 'unreachable' || node.status === 'draining') return `its node ${node.name} is ${node.status}`;
+      const connected = this.opts.connectedNodes?.();
+      if (connected && !connected.some((n) => n.id === node.id)) return `its node ${node.name} is not connected`;
+    }
+    if (run.account_id && repos.accounts) {
+      const account = repos.accounts.get(run.account_id);
+      if (!account) return 'its account was removed';
+      if (account.enabled === false) return `its account ${account.name} is switched off`;
+      const limit = accountLimit(account, this.now());
+      if (limit) return `${limit.reason}${limit.until ? ` until ${limit.until}` : ''}`;
+      if (run.node_id && account.node_states[run.node_id]?.state === 'invalid') {
+        return `the login of account ${account.name} on its node was refused`;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Wakes a sleeping session that cannot resume where it slept (VM-959): when a fresh session can start (another
+   * node or account; checked first, so a session nothing can take stays asleep with a 409 `resume_blocked`), the old one
+   * ends — a controller with its refresh summary, which the fresh controller session starts from — and the message goes
+   * to the fresh one, published as `run.resume_lost` like a conversation the provider lost (VM-252).
+   */
+  private async wakeElsewhere(
+    run: Run,
+    blocker: string,
+    pending: { text: string; actor: string; attachments: MessageAttachment[] },
+  ): Promise<Run> {
+    const project = this.projectOf(run);
+    const interactive =
+      run.mode === 'controller'
+        ? { mode: 'controller' as const, message: pending.text }
+        : {
+            mode: 'chat' as const,
+            message: pending.text,
+            profile: { provider: run.provider, model: run.model, effort: run.effort as Effort },
+          };
+    try {
+      await this.start(project, {}, pending.actor, { interactive, dryRun: true });
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      throw HttpError.conflict(
+        `the session can't wake: ${blocker}, and a new session can't start (${why}); it stays asleep`,
+        { reason: 'resume_blocked', blocker },
+      );
+    }
+    return this.continueLost(run, pending, pending.actor, {
+      why: `it slept and could not wake on its node: ${blocker}`,
+      chat: `it slept and ${blocker}`,
+    });
+  }
+
+  /**
+   * Ends sleeping controller and chat sessions asleep longer than {@link SLEEP_EXPIRY_MS} (VM-959), like the node's
+   * kept sessions: a controller writes its refresh summary first (the next controller session starts from it), a chat
+   * merges what it pushed. Returns the ended runs.
+   */
+  async expireSleeping(): Promise<Run[]> {
+    const { repos } = this.opts;
+    const now = this.now();
+    const out: Run[] = [];
+    for (const run of repos.runs.list({ status: 'idle' }) as Run[]) {
+      if (run.mode !== 'controller' && run.mode !== 'chat') continue;
+      const idled = repos.events?.list({ run_id: run.id, types: ['run.idle'], limit: 1 })[0]?.ts;
+      const since = idled ?? run.started_at ?? run.created_at;
+      if (now - Date.parse(since) < SLEEP_EXPIRY_MS) continue;
+      const why = `expired (asleep since ${since}; sleeping sessions end after ${SLEEP_EXPIRY_MS / 86_400_000} days)`;
+      if (run.mode === 'controller') {
+        try {
+          this.opts.controllerRefreshSummary?.(run, why);
+        } catch (err) {
+          this.opts.log?.('controller refresh summary failed', {
+            run_id: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      try {
+        out.push(await this.stop(run, 'system', why));
+      } catch (err) {
+        this.opts.log?.('ending an expired sleeping session failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
+  }
+
   private continueLost(
     run: Run,
     pending: { text: string; actor: string; attachments: MessageAttachment[] },
     actor: string,
+    cause: { why: string; chat: string } = {
+      why: 'the provider lost the session',
+      chat: 'the provider lost its conversation',
+    },
   ): Run {
-    const why = 'the provider lost the session';
+    const why = cause.why;
     if (run.mode === 'controller') {
       try {
         this.opts.controllerRefreshSummary?.(run, why);
@@ -2057,12 +2186,17 @@ export class RunService {
       }
     }
     const ended = this.end(run, 'stopped', `refreshed (${why}; the message went to a new session)`, actor);
+    if (run.status === 'idle') {
+      // A sleeping session (VM-959): what it pushed is merged, its node drops the kept worktree (best effort).
+      this.dispatcher?.mergeEnded?.(ended);
+      if (run.node_id) void this.dispatcher?.stop(run, ended.reason ?? why).catch(() => false);
+    }
     const project = this.projectOf(run);
     // A chat has no refresh summary: the fresh chat is told what happened.
     const message =
       run.mode === 'chat'
-        ? `[VibeMachine] The previous chat session (run ${run.id}) could not be resumed: the provider lost its ` +
-          `conversation. This is a fresh session without its context; ask the owner for anything you need.\n\n${pending.text}`
+        ? `[VibeMachine] The previous chat session (run ${run.id}) could not be resumed: ${cause.chat}. ` +
+          `This is a fresh session without its context; ask the owner for anything you need.\n\n${pending.text}`
         : pending.text;
     const publish = (summary: string, data: Record<string, unknown>) =>
       this.opts.events?.publish({
@@ -2089,8 +2223,9 @@ export class RunService {
           });
     void start.then(
       (fresh) =>
-        publish(`${runLabel(run)}: the provider lost the session; the message went to a new session ${fresh.id}`, {
+        publish(`${runLabel(run)}: ${why}; the message went to a new session ${fresh.id}`, {
           continued_in: fresh.id,
+          reason: why,
         }),
       (err: unknown) => {
         const error = err instanceof Error ? err.message : String(err);
@@ -2099,8 +2234,9 @@ export class RunService {
           state: 'failed',
           detail: `continuing in a new session failed: ${error}`,
         });
-        publish(`${runLabel(run)}: the provider lost the session and a new session could not start: ${error}`, {
+        publish(`${runLabel(run)}: ${why} and a new session could not start: ${error}`, {
           error,
+          reason: why,
         });
       },
     );
@@ -2267,6 +2403,8 @@ export class RunService {
     explain: string[];
     resources: RunResources;
     overcommit: string | null;
+    /** Why the account (VM-968): the strategy and the candidates' scores; null without accounts. */
+    accountReason: { reason: string; compared: boolean } | null;
   } {
     const { repos } = this.opts;
     const connected = new Set(
@@ -2299,7 +2437,31 @@ export class RunService {
         .map((r) => r.node_id)
         .filter((id): id is string => !!id),
     );
+    // Live memory (VM-973): the node's last heartbeat while fresh — per-run use and free RAM; idle sessions.
+    const liveCache = new Map<string, LiveMemory>();
+    const live = (node: Node): LiveMemory => {
+      let view = liveCache.get(node.id);
+      if (!view) {
+        const hb = node.last_heartbeat;
+        const at = hb?.at ? Date.parse(hb.at) : NaN;
+        const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
+        const stats = fresh ? (hb?.run_stats ?? {}) : {};
+        view = {
+          usedMb: (id) => stats[id]?.memory_mb ?? null,
+          idle: (run) =>
+            (run.mode === 'controller' || run.mode === 'chat') &&
+            repos.runs.get(run.id)?.status === 'running' &&
+            (this.opts.turnEnded?.(run.id) ?? false),
+          freeMb: fresh && hb?.ram ? hb.ram.free_mb : null,
+          minFreeMb: node.capacity.min_free_ram_mb,
+        };
+        liveCache.set(node.id, view);
+      }
+      return view;
+    };
     const accounts = this.opts.accounts;
+    // The account strategy's reason per node (VM-968), for the chosen node's run details.
+    const accountReasons = new Map<string, { reason: string; compared: boolean }>();
     // Accounts per role (VM-503): the global controller's sessions have a list of their own.
     const accountMode: AccountMode | undefined = runMode
       ? project.internal && runMode === 'controller'
@@ -2338,12 +2500,17 @@ export class RunService {
         prefer: labels.prefer,
         active,
         ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
-        resourceRefusal: (node, list) => resourceRefusal(node, wanted, list, overcommit),
-        fitShare: (node, list) => requestShare(node, resolveRunResources(node, wanted), list),
+        resourceRefusal: (node, list) => resourceRefusal(node, wanted, list, overcommit, live(node)),
+        fitShare: (node, list) => requestShare(node, resolveRunResources(node, wanted), list, live(node)),
         ...(gpu ? {} : { spareGpus: (node: Node) => spareGpus(repos.devices?.list(node.id) ?? []) }),
         ...(accounts
           ? {
-              account: (node: Node) => accounts.select(accountQuery(node)) ?? null,
+              account: (node: Node) => {
+                if (!accounts.choose) return accounts.select(accountQuery(node)) ?? null;
+                const chosen = accounts.choose(accountQuery(node));
+                if (chosen) accountReasons.set(node.id, { reason: chosen.reason, compared: chosen.compared });
+                return chosen?.account ?? null;
+              },
               ...(accounts.explain ? { accountWhy: (node: Node) => accounts.explain!(accountQuery(node)) } : {}),
             }
           : {}),
@@ -2366,13 +2533,25 @@ export class RunService {
     if (result.chosen) {
       const { node } = result.chosen;
       const resources = resolveRunResources(node, wanted);
-      const overcommit = force ? resourceShortfall(node, resources, active(node.id)) : null;
-      return { node, account: result.chosen.account, explain, resources, overcommit };
+      const overcommit = force ? resourceShortfall(node, resources, active(node.id), live(node)) : null;
+      return {
+        node,
+        account: result.chosen.account,
+        explain,
+        resources,
+        overcommit,
+        accountReason: result.chosen.account ? (accountReasons.get(node.id) ?? null) : null,
+      };
     }
     // Only the requests sum refused (task VM-177): the owner may start it anyway; the answer says so and what is short.
     const forced = force ? null : attempt(true).chosen;
     const shortfall = forced
-      ? resourceShortfall(forced.node, resolveRunResources(forced.node, wanted), active(forced.node.id))
+      ? resourceShortfall(
+          forced.node,
+          resolveRunResources(forced.node, wanted),
+          active(forced.node.id),
+          live(forced.node),
+        )
       : null;
     throw new HttpError(
       409,

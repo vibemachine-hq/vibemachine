@@ -9,10 +9,19 @@
  * for the global config document (so `account.*` / `config.*` live events refresh them).
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, AccountRefreshResult, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
+import {
+  planLabel,
+  windowCapacity,
+  type Account,
+  type AccountRefreshResult,
+  type ConfigDocument,
+  type Node,
+  type UsageReport,
+  type UsageWindow,
+} from '@vibem/shared';
 import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
@@ -42,6 +51,8 @@ type LimitsConfig = {
   fallback?: Record<string, string>;
   wait?: { max_hours?: number; then?: string };
   account_order?: string[];
+  /** How a run picks among its usable accounts (VM-968); the order breaks ties. */
+  account_strategy?: 'order' | 'balanced' | 'pace';
   /** Accounts per role (VM-503): names per mode; reserved accounts serve only the modes that list them. */
   accounts?: Record<string, string[]>;
   reserved_accounts?: string[];
@@ -84,6 +95,24 @@ export function windowUsage(w: UsageWindow, spanMs: number, now = Date.now()) {
     runs: w.runs,
     resetAt: new Date(start + spanMs).toISOString(),
   };
+}
+
+/** A window's estimated capacity (VM-969): `$12`, `$1.50`, `$1.2k`. */
+/** Plans the edit dialog offers per provider (VM-970); a login may report another one, which is kept. */
+export const PLAN_CHOICES: Record<Account['provider'], string[]> = {
+  claude: ['pro', 'max_5x', 'max_20x', 'team', 'enterprise'],
+  codex: ['plus', 'pro', 'team', 'business', 'enterprise', 'edu'],
+};
+
+/** `claude · Max 20x` once the plan is known, else `claude · subscription` / `claude · API key` (VM-970). */
+export function accountKindLabel(a: Pick<Account, 'provider' | 'kind' | 'plan'>): string {
+  if (a.kind === 'api_key') return `${a.provider} · API key`;
+  return `${a.provider} · ${a.plan ? planLabel(a.plan) : 'subscription'}`;
+}
+
+export function capacityLabel(usd: number): string {
+  if (usd >= 1000) return `$${(usd / 1000).toFixed(1)}k`;
+  return usd >= 10 ? `$${Math.round(usd)}` : `$${usd.toFixed(2)}`;
 }
 
 /** Pool order (SPEC §9): named in `account_order` first (in that order), then priority, then name. */
@@ -202,6 +231,12 @@ function useGlobalConfig() {
     queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
     staleTime: 30_000,
   });
+}
+
+/** The pool card's note on how runs pick an account (VM-968): the order alone, or a strategy with the order for ties. */
+export function strategyLabel(strategy: LimitsConfig['account_strategy']): string {
+  if (strategy === 'order') return 'in selection order';
+  return `${strategy === 'pace' ? 'by weekly pace' : 'balanced by headroom'} · order breaks ties`;
 }
 
 function limitsOf(doc: ConfigDocument | undefined): LimitsConfig {
@@ -330,7 +365,18 @@ export function AccountsPage() {
     return (
       <>
         <Card>
-          <CardHeader title="Account pool" right={<span>in selection order</span>} />
+          <CardHeader
+            title="Account pool"
+            right={
+              <Link
+                className="text-[12px] text-blue hover:underline"
+                to="/settings?setting=limits.account_strategy"
+                title="How a run picks among its usable accounts (Settings › Limits)"
+              >
+                {strategyLabel(limits.account_strategy)}
+              </Link>
+            }
+          />
           {patch.error ? <Note tone="red">{patchError(patch.error)}</Note> : null}
           <div className="max-md:hidden">
             <table className="w-full table-fixed text-left text-[13px]">
@@ -425,12 +471,15 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
 function WindowBar({
   w,
   p,
+  capacity,
   label,
   now,
   color,
 }: {
   w: Win;
   p: ReturnType<typeof providerWindow>;
+  /** Estimated cost the whole window holds (VM-969): our cost in it / the provider's share; null = not known yet. */
+  capacity: number | null;
   label: string;
   now: number;
   /** The account's palette index (task VM-348): the bar's colour; a high share colours the percentage instead. */
@@ -465,6 +514,14 @@ function WindowBar({
       <div className="text-[11px] text-tx3">
         <span className="font-mono">{tokens(w.tokens)}</span> tok via VibeMachine
       </div>
+      {capacity !== null ? (
+        <div
+          className="text-[11px] text-tx3"
+          title="Estimated from VibeMachine's cost in this window and the provider's share"
+        >
+          holds about <span className="font-mono">{capacityLabel(capacity)}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -582,8 +639,15 @@ function AccountName({ a, ctx }: { a: Account; ctx: RowCtx }) {
           <Pencil size={13} aria-hidden="true" />
         </button>
       </div>
-      <div className="truncate font-mono text-[11px] text-tx3">
-        {a.provider} · {a.kind === 'api_key' ? 'API key' : 'subscription'}
+      <div
+        className="truncate font-mono text-[11px] text-tx3"
+        title={
+          a.plan
+            ? `Subscription plan ${planLabel(a.plan)}, ${a.plan_source === 'owner' ? 'set by you' : 'read from its login'}`
+            : undefined
+        }
+      >
+        {accountKindLabel(a)}
       </div>
       <AccountRoles a={a} ctx={ctx} />
     </div>
@@ -721,6 +785,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
         <WindowBar
           w={five}
           p={providerWindow(a, 'five', ctx.now)}
+          capacity={windowCapacity(a, 'five_hour', ctx.now)}
           label={`${a.name} 5 h window`}
           now={ctx.now}
           color={a.color}
@@ -730,6 +795,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
         <WindowBar
           w={week}
           p={providerWindow(a, 'week', ctx.now)}
+          capacity={windowCapacity(a, 'weekly', ctx.now)}
           label={`${a.name} weekly window`}
           now={ctx.now}
           color={a.color}
@@ -778,6 +844,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             <WindowBar
               w={five}
               p={providerWindow(a, 'five', ctx.now)}
+              capacity={windowCapacity(a, 'five_hour', ctx.now)}
               label={`${a.name} 5 h window`}
               now={ctx.now}
               color={a.color}
@@ -788,6 +855,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             <WindowBar
               w={week}
               p={providerWindow(a, 'week', ctx.now)}
+              capacity={windowCapacity(a, 'weekly', ctx.now)}
               label={`${a.name} weekly window`}
               now={ctx.now}
               color={a.color}
@@ -946,6 +1014,9 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   const qc = useQueryClient();
   const [name, setName] = useState(account.name);
   const [color, setColor] = useState(account.color);
+  // '' = from the login (the provider's plan); otherwise the owner's choice (VM-970).
+  const ownerPlan = account.plan_source === 'owner' ? (account.plan ?? '') : '';
+  const [plan, setPlan] = useState(ownerPlan);
   const next = name.trim();
   const save = useMutation({
     mutationFn: () =>
@@ -955,6 +1026,7 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
           body: {
             ...(next !== account.name ? { name: next } : {}),
             ...(color !== account.color ? { color } : {}),
+            ...(plan !== ownerPlan ? { plan: plan || null } : {}),
           },
         },
         { ifVersion: account.version },
@@ -967,7 +1039,9 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   });
   const taken = next !== account.name && others.some((o) => o.name === next);
   const valid = next.length > 0; // like Add account: any non-empty name, unique
-  const ok = valid && !taken && (next !== account.name || color !== account.color);
+  const ok = valid && !taken && (next !== account.name || color !== account.color || plan !== ownerPlan);
+  const loginPlan = account.plan_source === 'provider' && account.plan ? planLabel(account.plan) : null;
+  const choices = [...new Set([...PLAN_CHOICES[account.provider], ...(ownerPlan ? [ownerPlan] : [])])];
   const usedBy = new Map<number, string[]>();
   for (const o of others) usedBy.set(o.color, [...(usedBy.get(o.color) ?? []), o.name]);
   const submit = (e?: FormEvent) => {
@@ -1018,6 +1092,23 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             Shown beside the name on runs, limits and usage. A dot marks colours other accounts use.
           </span>
         </div>
+        {account.kind === 'subscription' ? (
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Plan
+            <select className={nameField} value={plan} onChange={(e) => setPlan(e.target.value)}>
+              <option value="">{loginPlan ? `From its login (${loginPlan})` : 'From its login (not read yet)'}</option>
+              {choices.map((p) => (
+                <option key={p} value={p}>
+                  {planLabel(p)}
+                </option>
+              ))}
+            </select>
+            <span className="text-tx3">
+              Until usage has been measured, the account choice assumes a plan's nominal size (Max 5x holds 5 times
+              Pro).
+            </span>
+          </label>
+        ) : null}
         {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
         <button type="submit" hidden />
       </form>

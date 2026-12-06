@@ -467,7 +467,7 @@ const win = (start, input, runs) => ({
   runs,
 });
 // Logins per node (task 380): Claude through a vault setup-token, Codex logged in on the node but refused there.
-r.accounts.update(claude.id, { secret: 'CLAUDE_SETUP_TOKEN' });
+r.accounts.update(claude.id, { secret: 'CLAUDE_SETUP_TOKEN', plan: 'max_20x', plan_source: 'provider' });
 r.accounts.update(codex.id, {
   nodes: [node.id],
   node_states: {
@@ -566,7 +566,12 @@ const shopRun = run(shop, 'dev', 'running', 34, t1, 48_000);
 r.runs.update(shopRun.id, { session_ref: '7c1e2a90-4b6d-4f1e-9a3c-5d8e0f2b6a14' });
 // The GPU it got (task VM-273): the run header and details show it.
 r.runs.update(shopRun.id, {
-  stamps: { gpus: [{ label: 'gpu0', vendor: 'nvidia', index: 0, path: '/dev/dri/renderD128' }] },
+  stamps: {
+    gpus: [{ label: 'gpu0', vendor: 'nvidia', index: 0, path: '/dev/dri/renderD128' }],
+    // Why the account (VM-968): the strategy and the candidates' scores.
+    account_reason:
+      'claude-max by balanced: claude-max 0.34 (5h 3% +2%, 7d 34% +1%) · claude-pro 0.62 (5h 60% +10%, 7d 6% +2%); run ≈ $1.20',
+  },
 });
 const longRun = run(long, 'test', 'running', 101, t3, 22_000);
 const musicRun = run(music, 'dev', 'succeeded', 240, null, 90_000);

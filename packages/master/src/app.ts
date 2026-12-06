@@ -317,6 +317,7 @@ import { DeviceService, requiredDevices } from './nodes/devices.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, normalArch, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
+import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -480,6 +481,8 @@ declare module 'fastify' {
     orphans: OrphanTracker | undefined;
     /** Run transcripts (task 39); undefined without a database. */
     transcripts: TranscriptService | undefined;
+    /** Wake-ups of sleeping sessions (VM-958); undefined without a database. Tests call `tick()` directly. */
+    sessionWakeups: SessionWakeups | undefined;
     /** Scheduler (SPEC §7, task 48); undefined unless enabled (`scheduler` dep) with a database and nodes. */
     scheduler: Scheduler | undefined;
     /** Runs (start, stop, interactive sessions; task 360); undefined without a database. */
@@ -1800,6 +1803,10 @@ export async function buildApp({
         repos: db.repos,
         now,
         ...(runLog ? { runLog } : {}),
+        // Idle controller/chat sessions hold only a small baseline in placement (VM-973).
+        ...(transcriptService
+          ? { turnEnded: (runId: string) => transcriptService.activity(runId).turn_ended === true }
+          : {}),
         ...(laneService
           ? {
               lanes: {
@@ -2630,6 +2637,44 @@ export async function buildApp({
       sleepTimer.unref();
     });
     app.addHook('onClose', async () => clearInterval(sleepTimer));
+  }
+  // Sleeping sessions wake on their scheduled wake-ups (VM-958): resumed with a short message at that time.
+  const sessionWakeups =
+    db && runService && transcriptService
+      ? new SessionWakeups({
+          sleeping: () => db.repos.runs.list({ status: 'idle' }) as Run[],
+          wakeOf: (id) => transcriptService.activity(id).wake,
+          resume: async (run, message) => {
+            const project = db.repos.projects.get(run.project_id) as Project | undefined;
+            if (!project) return;
+            // A project controller's message goes through its delivery (held on a usage limit, VM-645); only to its
+            // current session — an older one stays asleep. Chats and the global controller take the input directly.
+            if (run.mode === 'controller' && !project.internal) {
+              if (runService.controllerOf(project)?.id !== run.id) return;
+              await runService.controllerSend(project, message, 'system');
+              return;
+            }
+            await runService.input(run, message, 'system');
+          },
+          now,
+          log: (msg, data) => app.log.warn(data, msg),
+        })
+      : undefined;
+  app.decorate('sessionWakeups', sessionWakeups);
+  if (sessionWakeups) {
+    const wakeups = sessionWakeups;
+    let wakeTimer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      wakeTimer = setInterval(() => {
+        void wakeups.tick().catch((err: unknown) => app.log.warn({ err }, 'session wake-ups failed'));
+        // Sessions asleep for longer than kept sessions live end with a summary (VM-959).
+        void runService
+          ?.expireSleeping()
+          .catch((err: unknown) => app.log.warn({ err }, 'expiring sleeping sessions failed'));
+      }, WAKEUP_TICK_MS);
+      wakeTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(wakeTimer));
   }
   // The global controller (task 77): one pinned session in the master's internal project.
   const globalController =

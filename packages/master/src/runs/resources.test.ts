@@ -2,7 +2,17 @@
 // are capped at the max with a note (never a refusal), automatic memory is shared with the other active runs.
 import { DEFAULT_CONFIG, effectiveNodeResources, type Config, type Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { noNodeFits, nodeRunResources, resolveRunResources, resourceRefusal, runResources } from './resources.js';
+import {
+  effectiveMemory,
+  IDLE_SESSION_BASELINE_MB,
+  noNodeFits,
+  nodeRunResources,
+  requestShare,
+  resolveRunResources,
+  resourceRefusal,
+  runResources,
+  type LiveMemory,
+} from './resources.js';
 
 /** Raspberry Pi 5, 8 GB: 4 cores, 8062 MB RAM. */
 const PI5 = { cpus: 4, ram: { total_mb: 8062 }, disk: { total_mb: 467968 } };
@@ -119,5 +129,70 @@ describe('nodeRunResources (VM-490)', () => {
     expect(r.active_runs).toBe(4);
     expect(r.work_runs).toBe(2);
     expect(r.runs.map((x) => x.mode)).toEqual(['dev', 'controller', 'chat', 'test']);
+  });
+});
+
+describe('live memory in placement (VM-973, VM-947)', () => {
+  // The owner's master of 2026-12-06: 6200 MB allocatable; the global controller (2048 MB requested, 231 MB used) and
+  // the project controller (3072 MB, 196 MB) are idle between turns; a design run asks for 3072 MB.
+  const master = {
+    name: 'master',
+    effective_resources: {
+      ...pi.effective_resources,
+      allocatable: { ...pi.effective_resources.allocatable, memory_mb: 6200 },
+    },
+  };
+  const run = (id: string, mode: Run['mode'], memory_mb: number) =>
+    ({ id, mode, resources: { requests: { cpus: 0.5, memory_mb, pids: 256, disk_gb: 1 } } }) as Pick<
+      Run,
+      'id' | 'mode' | 'resources'
+    >;
+  const wanted = runResources(withLimits({ memory_mb: 6000 }, { memory_mb: 3072 }));
+  const view = (used: Record<string, number>, idle: string[], freeMb: number | null = 5000): LiveMemory => ({
+    usedMb: (id) => used[id] ?? null,
+    idle: (r) => idle.includes(r.id),
+    freeMb,
+    minFreeMb: 1024,
+  });
+  const ctl = [run('G', 'controller', 2048), run('P', 'controller', 3072)];
+
+  it('idle sessions hold their baseline (or their use), not their request: the design run fits', () => {
+    // Without live data: requests only, as before.
+    expect(resourceRefusal(master, wanted, ctl)).toMatch(
+      /memory: 5120 MB requested by 2 active runs \+ 3072 MB > 6200 MB/,
+    );
+    const live = view({ G: 231, P: 196 }, ['G', 'P']);
+    expect(effectiveMemory(ctl[0]!, live)).toBe(IDLE_SESSION_BASELINE_MB);
+    expect(resourceRefusal(master, wanted, ctl, false, live)).toBeNull();
+    // The fit score counts the held memory too.
+    expect(requestShare(master, resolveRunResources(master, wanted), ctl, live)).toBeCloseTo(3072 / (6200 - 1024), 2);
+  });
+
+  it('a session in a turn holds its request; a run above its request holds its use; refusals say reserved / used', () => {
+    // P is working (a turn runs): 2048 → 512 for G, 3072 for P = 3584 + 3072 > 6200.
+    const busy = view({ G: 231, P: 196 }, ['G']);
+    expect(resourceRefusal(master, wanted, ctl, false, busy)).toBe(
+      'not enough allocatable resources (memory: 3584 MB held by 2 active runs (reserved 5120 / used 427 MB) + 3072 MB > 6200 MB)',
+    );
+    // Two dev runs requesting 1536 MB each but using 2800 and 1200: 2800 + 1536 = 4336 + 3072 > 6200.
+    const devs = [run('A', 'dev', 1536), run('B', 'dev', 1536)];
+    expect(resourceRefusal(master, wanted, devs)).toBeNull(); // requests alone would let it in
+    expect(resourceRefusal(master, wanted, devs, false, view({ A: 2800, B: 1200 }, []))).toMatch(
+      /memory: 4336 MB held by 2 active runs \(reserved 3072 \/ used 4000 MB\)/,
+    );
+    // Nothing measured: the requests are what counts, said as before VM-973.
+    expect(resourceRefusal(master, wanted, ctl, false, view({}, []))).toMatch(
+      /memory: 5120 MB requested by 2 active runs \+ 3072 MB > 6200 MB/,
+    );
+  });
+
+  it('tight live memory refuses even when the reservations fit; no live free RAM = no such check', () => {
+    const live = view({ G: 231, P: 196 }, ['G', 'P'], 3500);
+    expect(resourceRefusal(master, wanted, ctl, false, live)).toBe(
+      'not enough free memory now (free 3500 MB − 3072 MB < capacity.min_free_ram_mb 1024 MB)',
+    );
+    expect(resourceRefusal(master, wanted, ctl, false, view({ G: 231, P: 196 }, ['G', 'P'], null))).toBeNull();
+    // The owner's forced start skips the fit (task VM-177).
+    expect(resourceRefusal(master, wanted, ctl, true, live)).toBeNull();
   });
 });

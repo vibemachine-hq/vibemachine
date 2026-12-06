@@ -622,6 +622,70 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('account choice: the run details explain the account, the Accounts page names the strategy (VM-968)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const live = runs.find((r) => r.status === 'running');
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
+  await page.goto(`${base()}/projects/shop/runs/${live!.id}?tab=details`);
+  await settle(page);
+  const row = page.getByText(/^claude-max by balanced: claude-max 0\.34/);
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeVisible();
+  await expect(page.getByText('Account choice', { exact: true })).toBeVisible();
+  // The long reason wraps inside the card instead of widening the page.
+  const viewport = page.viewportSize()!.width;
+  expect((await row.boundingBox())!.x + (await row.boundingBox())!.width).toBeLessThanOrEqual(viewport);
+  await check(page, w, info, 'vm968-run-account-choice');
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await expect(page.getByRole('link', { name: 'balanced by headroom · order breaks ties' })).toBeVisible();
+  // What a provider window holds (VM-969): the seeded claude-max has its usage aligned with the provider's windows.
+  await expect(
+    page
+      .getByText(/holds about \$\d+/)
+      .locator('visible=true')
+      .first(),
+  ).toBeVisible();
+  await check(page, w, info, 'vm968-accounts-strategy');
+  // The note links to the setting (Settings › Limits).
+  await page.getByRole('link', { name: 'balanced by headroom · order breaks ties' }).click();
+  await settle(page);
+  await expect(page.locator('[data-setting="limits.account_strategy"]').first()).toBeVisible();
+  await check(page, w, info, 'vm968-setting');
+});
+
+test('account plan: shown in place of "subscription", set in the Edit dialog (VM-970)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  // The seeded claude-max reported Max 20x from its login; codex-pi has no plan yet.
+  await expect(page.getByText('claude · Max 20x').locator('visible=true').first()).toBeVisible();
+  await expect(page.getByText('codex · subscription').locator('visible=true').first()).toBeVisible();
+  await check(page, w, info, 'vm970-accounts-plan');
+  await page.getByRole('button', { name: 'Edit claude-max' }).locator('visible=true').first().click();
+  const dialog = page.getByRole('dialog');
+  const plan = dialog.getByLabel('Plan');
+  await expect(plan).toHaveValue('');
+  await expect(plan.locator('option').first()).toHaveText('From its login (Max 20x)');
+  await check(page, w, info, 'vm970-edit-plan');
+  await plan.selectOption('max_5x');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await settle(page);
+  await expect(page.getByText('claude · Max 5x').locator('visible=true').first()).toBeVisible();
+  const a = await api<{ plan: string; plan_source: string }>(page, '/accounts/claude-max');
+  expect(a).toMatchObject({ plan: 'max_5x', plan_source: 'owner' });
+  // Back to the login's plan (the seeded master has no node to report it again, so it stays unknown).
+  await page.getByRole('button', { name: 'Edit claude-max' }).locator('visible=true').first().click();
+  await page.getByRole('dialog').getByLabel('Plan').selectOption('');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await settle(page);
+  await expect(page.getByText('claude · subscription').locator('visible=true').first()).toBeVisible();
+});
+
 test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer (VM-937)', async ({
   page,
 }, info) => {
