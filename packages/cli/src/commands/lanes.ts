@@ -1,6 +1,6 @@
 // Lane commands (SPEC §17.35, API.md "Lanes"; task 474): parallel lanes of a project — task set, owned path globs and
 // the justification of their independence. Opening one needs `parallel.max_lanes` > 1 (owner-set).
-import type { LanePatch, LaneView } from '@vibem/shared';
+import type { LaneOrderPolicy, LanePatch, LaneView } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
@@ -11,7 +11,8 @@ const laneLine = (l: LaneView) =>
   line(
     l.key,
     l.name,
-    l.status === 'open' ? (l.paused ? (l.stuck ? 'paused (stuck)' : 'paused') : 'open') : 'closed',
+    (l.status === 'open' ? (l.paused ? (l.stuck ? 'paused (stuck)' : 'paused') : 'open') : 'closed') +
+      (l.ordered ? ' ordered' : ''),
     `${l.progress.done}/${l.progress.total} done`,
     l.owned_paths.join(' '),
   );
@@ -23,8 +24,32 @@ function filterOf(ctx: Context): { milestone?: string; labels?: string[] } | und
   return { ...(milestone !== undefined ? { milestone } : {}), ...(labels.length ? { labels } : {}) };
 }
 
+/** How an ordered lane runs (VM-863): `stop` waits on a held first task, `skip` takes the next one. */
+function policyOf(ctx: Context): LaneOrderPolicy | undefined {
+  const policy = ctx.str('policy');
+  if (policy === undefined) return undefined;
+  if (policy !== 'stop' && policy !== 'skip') throw new UsageError('--policy is stop or skip', ctx.command);
+  return policy;
+}
+
+const ORDER_OPTIONS: Record<string, OptionSpec> = {
+  ordered: {
+    type: 'boolean',
+    description: 'strict order: runs take the first unfinished task of the --task list (in the order given)',
+  },
+  policy: {
+    type: 'string',
+    value: '<stop|skip>',
+    description: 'ordered lanes: when the first unfinished task is blocked/waiting, stop (wait, default) or skip it',
+  },
+  'wait-for-merge': {
+    type: 'boolean',
+    description: 'ordered lanes: a task in review holds the next one until its branch is merged',
+  },
+};
+
 const SET_OPTIONS: Record<string, OptionSpec> = {
-  task: { type: 'string', multiple: true, value: '<key>', description: 'a task of the lane (repeatable)' },
+  task: { type: 'string', multiple: true, value: '<key>', description: 'a task of the lane (repeatable, in order)' },
   milestone: { type: 'string', value: '<M<n>>', description: 'filter: open tasks of this milestone' },
   label: {
     type: 'string',
@@ -72,6 +97,14 @@ export const laneCommands: Command[] = [
               : `closed: ${l.closed_reason ?? ''}`,
           ],
           ['owns', l.owned_paths.join(' ')],
+          ...(l.ordered
+            ? ([
+                [
+                  'order',
+                  `strict, policy ${l.order_policy}${l.wait_for_merge ? ', waits for merges' : ''} (tasks below in order)`,
+                ],
+              ] as [string, string][])
+            : []),
           ['why', l.justification],
           ...(l.model ? ([['model', l.model]] as [string, string][]) : []),
           ...(l.node ? ([['node', l.node]] as [string, string][]) : []),
@@ -79,7 +112,7 @@ export const laneCommands: Command[] = [
           ...(l.idle_reason ? ([['idle', l.idle_reason]] as [string, string][]) : []),
           ['version', String(l.version)],
         ]),
-        ...l.tasks.map((t) => `  ${line(t.key, t.status, t.title)}`),
+        ...l.tasks.map((t, i) => `  ${l.ordered ? `${i + 1}. ` : ''}${line(t.key, t.status, t.title)}`),
       ]);
     },
   },
@@ -91,6 +124,7 @@ export const laneCommands: Command[] = [
     options: {
       project: projectOpt,
       ...SET_OPTIONS,
+      ...ORDER_OPTIONS,
       why: {
         type: 'string',
         value: '<text>',
@@ -105,6 +139,7 @@ export const laneCommands: Command[] = [
       const filter = filterOf(ctx);
       const tasks = ctx.strs('task');
       if (!filter && tasks.length === 0) throw new UsageError('give --task, --milestone or --label', ctx.command);
+      const policy = policyOf(ctx);
       const l = await ctx.call('openLane', {
         params: { id: ctx.project() },
         body: {
@@ -115,6 +150,9 @@ export const laneCommands: Command[] = [
           ...(filter ? { filter } : {}),
           ...(ctx.str('model') ? { model: ctx.str('model') } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+          ...(ctx.flag('ordered') ? { ordered: true } : {}),
+          ...(policy ? { order_policy: policy } : {}),
+          ...(ctx.flag('wait-for-merge') ? { wait_for_merge: true } : {}),
         },
       });
       ctx.print(l, () => [`opened ${laneLine(l)}`]);
@@ -122,7 +160,8 @@ export const laneCommands: Command[] = [
   },
   {
     path: ['lane', 'set'],
-    summary: 'change an open lane (--task/--path replace the lists; --clear-filter drops the filter)',
+    summary:
+      'change an open lane (--task/--path replace the lists; --add-task/--remove-task/--move edit the task order; --clear-filter drops the filter)',
     args: [{ name: 'lane', required: true }],
     write: true,
     options: {
@@ -130,6 +169,19 @@ export const laneCommands: Command[] = [
       name: { type: 'string', value: '<name>', description: 'new name' },
       ...SET_OPTIONS,
       'clear-filter': { type: 'boolean', description: 'remove the milestone/label filter' },
+      ...ORDER_OPTIONS,
+      unordered: { type: 'boolean', description: 'drop the strict order: priority decides again' },
+      'no-wait-for-merge': { type: 'boolean', description: 'ordered lanes: review no longer holds the next task' },
+      'add-task': {
+        type: 'string',
+        multiple: true,
+        value: '<key>',
+        description: 'insert a task (repeatable) at --before/--after <key>, else at the end',
+      },
+      'remove-task': { type: 'string', multiple: true, value: '<key>', description: 'remove a task from the list' },
+      move: { type: 'string', value: '<key>', description: 'move a task of the list to --before/--after <key>' },
+      before: { type: 'string', value: '<key>', description: 'position for --add-task/--move' },
+      after: { type: 'string', value: '<key>', description: 'position for --add-task/--move' },
     },
     async run(ctx) {
       const body: LanePatch = {};
@@ -143,6 +195,33 @@ export const laneCommands: Command[] = [
       if (ctx.flag('clear-filter')) body.filter = null;
       if (ctx.str('model') !== undefined) body.model = ctx.str('model')!;
       if (ctx.str('node') !== undefined) body.node = ctx.str('node')!;
+      if (ctx.flag('ordered') && ctx.flag('unordered')) throw new UsageError('--ordered or --unordered', ctx.command);
+      if (ctx.flag('ordered')) body.ordered = true;
+      if (ctx.flag('unordered')) body.ordered = false;
+      const policy = policyOf(ctx);
+      if (policy) body.order_policy = policy;
+      if (ctx.flag('wait-for-merge') && ctx.flag('no-wait-for-merge')) {
+        throw new UsageError('--wait-for-merge or --no-wait-for-merge', ctx.command);
+      }
+      if (ctx.flag('wait-for-merge')) body.wait_for_merge = true;
+      if (ctx.flag('no-wait-for-merge')) body.wait_for_merge = false;
+      const before = ctx.str('before');
+      const after = ctx.str('after');
+      if (before !== undefined && after !== undefined) throw new UsageError('--before or --after', ctx.command);
+      const position = { ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
+      const move = ctx.str('move');
+      const add = ctx.strs('add-task');
+      if (move !== undefined && add.length > 0) throw new UsageError('--move or --add-task, not both', ctx.command);
+      if ((before !== undefined || after !== undefined) && move === undefined && add.length === 0) {
+        throw new UsageError('--before/--after go with --add-task or --move', ctx.command);
+      }
+      if (move !== undefined) {
+        if (before === undefined && after === undefined)
+          throw new UsageError('--move needs --before or --after', ctx.command);
+        body.move = { task: move, ...position };
+      }
+      if (add.length) body.add_tasks = { tasks: add, ...position };
+      if (ctx.strs('remove-task').length) body.remove_tasks = ctx.strs('remove-task');
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const l = await ctx.call('updateLane', {
         params: { id: ctx.project(), lane: ctx.arg('lane') as string },
