@@ -26,7 +26,10 @@ import {
   type IntegrationHealth,
   type IntegrationHealthOutcome,
   type IntegrationKind,
+  IntegrationMcpServer,
+  type IntegrationMcpInput,
   type IntegrationPatch,
+  type RunMode,
   type IntegrationProviderInfo,
   type IntegrationTestOutcome,
   type IntegrationTestResult,
@@ -82,6 +85,41 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
     checked_at: at,
     since: prev.state === state ? prev.since : at,
     failures,
+  };
+}
+
+/** Run modes that get an integration's MCP server when the toggle names none (§17.44.6). */
+export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'controller'];
+
+/**
+ * The stored "MCP for agents" toggle from a write (VM-821): enabling needs a server (a remote http one; the stdio
+ * sidecar form comes later), except on a legacy row whose toggle maps a catalog entry (the built-in gitea server).
+ */
+export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['mcp']): IntegrationRow['mcp'] {
+  const given = input.server === undefined ? (current.server ?? null) : input.server;
+  const parsed = given ? IntegrationMcpServer.safeParse(given) : null;
+  if (parsed && !parsed.success) {
+    throw HttpError.badRequest(`mcp.server: ${parsed.error.issues.map((i) => i.message).join('; ')}`, {
+      field: 'mcp.server',
+    });
+  }
+  const server = parsed?.data
+    ? {
+        ...parsed.data,
+        auth_header: parsed.data.auth_header ?? 'Authorization',
+        auth_prefix: parsed.data.auth_prefix ?? 'Bearer ',
+      }
+    : null;
+  if (input.enabled && !server && typeof current.catalog !== 'string') {
+    throw HttpError.badRequest('MCP for agents needs mcp.server (the remote MCP endpoint)', { field: 'mcp.server' });
+  }
+  return {
+    ...current,
+    enabled: input.enabled,
+    server: server ?? null,
+    modes: [...new Set(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES)],
+    tool_allowlist: [...(input.tool_allowlist ?? (current.tool_allowlist as string[] | undefined) ?? [])],
+    write_tools: input.write_tools ?? (current.write_tools as boolean | undefined) ?? false,
   };
 }
 
@@ -204,6 +242,29 @@ export class IntegrationService {
 
   get(ref: string, viewer?: IntegrationViewer): Integration {
     return this.entry(this.row(ref, viewer));
+  }
+
+  /** Every stored row (the MCP proxy's generated entries, VM-821). */
+  rows(): IntegrationRow[] {
+    return this.repo.list();
+  }
+
+  /** The stored row by id or name for the ops and the MCP proxy (VM-821); 404 when unknown or not visible. */
+  rowOf(ref: string, viewer?: IntegrationViewer): IntegrationRow {
+    return this.row(ref, viewer);
+  }
+
+  /** The adapter config with credentials resolved, for one master-side call (VM-821); never leaves the master. */
+  adapterConfig(row: IntegrationRow): IntegrationConfig {
+    return this.config(row);
+  }
+
+  /** Removes the config's credential values and known secrets from text an adapter or server answered (VM-821). */
+  scrubFor(text: string, cfg: IntegrationConfig | undefined, max = TEXT_MAX): string {
+    let out = text;
+    for (const v of this.secretsOf(cfg)) if (v && v.length >= 4) out = out.split(v).join(MASK);
+    out = this.deps.redact ? this.deps.redact(out) : out;
+    return out.slice(0, max);
   }
 
   /** Enabled integrations a project may use (runs and roles, VM-818/821). */
@@ -383,7 +444,7 @@ export class IntegrationService {
         capabilities: [],
         allowed_projects: allowed,
         enabled: body.enabled ?? true,
-        mcp: { enabled: false },
+        mcp: body.mcp ? mcpToggle(body.mcp, { enabled: false }) : { enabled: false },
         health: UNKNOWN_HEALTH,
         source: 'owner',
         migrated_table: null,
@@ -418,7 +479,8 @@ export class IntegrationService {
       });
     }
     this.checkNarrowing(row, kinds, allowed);
-    if (this.legacy?.handles(row)) return this.patchLegacy(row, body, actor, kinds, settings);
+    const mcp = body.mcp !== undefined ? mcpToggle(body.mcp, row.mcp) : undefined;
+    if (this.legacy?.handles(row)) return this.patchLegacy(row, body, actor, kinds, settings, mcp);
     const credentialChanged = body.auth !== undefined;
     const updated = this.atomic(() => {
       const auth =
@@ -433,6 +495,7 @@ export class IntegrationService {
         ...(settings ? { settings } : {}),
         ...(allowed ? { allowed_projects: allowed } : {}),
         ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+        ...(mcp ? { mcp } : {}),
       })!;
       if (rename) {
         this.publish('integration.renamed', next, actor, `integration renamed ${row.name} → ${rename}`, {
@@ -467,6 +530,7 @@ export class IntegrationService {
     actor: string,
     kinds: IntegrationKind[] | undefined,
     settings: Record<string, unknown> | undefined,
+    mcp: IntegrationRow['mcp'] | undefined,
   ): Integration {
     this.legacy!.patch(row, body, actor);
     const mirrored = this.repo.get(row.id) ?? row;
@@ -474,6 +538,7 @@ export class IntegrationService {
       ...(kinds ? { kinds } : {}),
       ...(settings ? { settings: { ...mirrored.settings, ...settings } } : {}),
       ...(body.enabled !== undefined && row.migrated_table !== 'accounts' ? { enabled: body.enabled } : {}),
+      ...(mcp ? { mcp: { ...mirrored.mcp, ...mcp } } : {}),
     };
     const next = Object.keys(rest).length ? this.repo.update(row.id, rest)! : mirrored;
     if (next.name !== row.name) {

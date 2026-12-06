@@ -61,7 +61,14 @@ export function mcpCallerAllowed(caller: McpCaller, scopes: readonly RouteScope[
 export const MCP_EXCLUDED_GROUPS: readonly string[] = ['auth', 'tokens', 'secrets'];
 /** Operations that take a raw body or stream, or are not meant for agents. */
 // `previewRun` (task VM-499) feeds the web's Start run confirm; sessions start runs directly and read the refusal.
-const EXCLUDED_OPS = new Set<string>(['uploadArtifact', 'setDangerSwitch', 'lookupTasks', 'previewRun']);
+// `integrationMcp` (VM-821) is the proxy to an integration's own MCP server: runs reach it as an MCP server of its own.
+const EXCLUDED_OPS = new Set<string>([
+  'uploadArtifact',
+  'setDangerSwitch',
+  'lookupTasks',
+  'previewRun',
+  'integrationMcp',
+]);
 
 export function snakeName(operationId: string): string {
   return operationId.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);

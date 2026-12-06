@@ -134,9 +134,21 @@ export function runMcpConfig(
   if (!run.mcp_servers?.length) return null;
   return renderMcpConfig(
     run.provider,
-    run.mcp_servers.map((s) => ({ ...s, providers: [run.provider] })),
+    run.mcp_servers.map((s) => ({ ...s, url: masterRelativeUrl(s.url, runEnv), providers: [run.provider] })),
     runEnv,
   );
+}
+
+/** Prefix of a server URL the master serves itself ("MCP for agents" proxy, VM-821): the run's `VIBEM_API` goes there. */
+export const MASTER_URL_REF = '${VIBEM_API}';
+
+/** A URL starting with `${VIBEM_API}` → the master URL as the run reaches it (urls take no other references). */
+export function masterRelativeUrl<T extends string | null | undefined>(
+  url: T,
+  runEnv: Readonly<Record<string, string | undefined>>,
+): T {
+  if (!url || !url.startsWith(MASTER_URL_REF) || !runEnv.VIBEM_API) return url;
+  return (runEnv.VIBEM_API.replace(/\/+$/, '') + url.slice(MASTER_URL_REF.length)) as T;
 }
 
 /** What the executor needs from the node channel (the {@link NodeAgent}). */

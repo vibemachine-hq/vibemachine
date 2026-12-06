@@ -1,0 +1,446 @@
+/**
+ * Agent access to integrations (SPEC §17.44.6, task VM-821): agents run named ops (`pr.list`, `issue.comment`, …)
+ * through `vibem`, and the master executes them with the integration's credential — no provider token reaches a run.
+ *
+ * - **Catalog**: the adapter's own ops plus the generic git ops of a git provider (the adapter's `git` facet, or the
+ *   legacy git provider a migrated git integration mirrors, VM-819).
+ * - **Scope**: a project-confined caller (run, project controller) reaches only integrations its project may use —
+ *   enabled, allowed for the project, and named by one of its roles (or its current git provider until the roles are
+ *   read by the git code). Repo ops take the project's repo name, never a provider path: the master resolves it to the
+ *   repo's name at the provider and refuses a repo hosted elsewhere.
+ * - **Rights**: `integrations.ops_read` / `integrations.ops_write` of the caller's role (`permissions.<role>`, VM-803).
+ * - **Audit**: every call, refused ones included, publishes `integration.called {integration, op, target, status, ms}`
+ *   (never args or bodies); runs are rate-limited per minute.
+ * - **Untrusted**: results carry text from outside (issue bodies, comments): marked `untrusted` (VM-844), redacted.
+ */
+import {
+  type GitProvider,
+  type IntegrationConfig,
+  type IntegrationOp,
+  type IntegrationOpArg,
+  type IntegrationOpDef,
+  type IntegrationOpResult,
+  type IntegrationOpTarget,
+  type JsonObject,
+} from '@vibem/shared';
+import type { PermissionService } from '../auth/permissions.js';
+import { AskRequired, permissionDenied } from '../auth/permissions.js';
+import { askApproved } from '../auth/ask-context.js';
+import type { Grant } from '../auth/tokens.js';
+import type { Repositories } from '../db/index.js';
+import type { IntegrationRow } from '../db/repositories/integrations.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import { remoteName } from '../git/provider-sync.js';
+import type { IntegrationService } from './service.js';
+
+/** Default calls per run and minute (ops and MCP tool calls together). */
+export const OPS_PER_MINUTE = 60;
+/** Largest result an op may answer (JSON), so one call cannot flood a run's context. */
+const RESULT_MAX = 512 * 1024;
+const ERROR_MAX = 500;
+
+export const OPS_READ = 'integrations.ops_read';
+export const OPS_WRITE = 'integrations.ops_write';
+
+export interface IntegrationOpsDeps {
+  integrations: IntegrationService;
+  repos: Pick<Repositories, 'projects' | 'repos'>;
+  permissions?: PermissionService;
+  events?: EventBus;
+  /** The legacy git provider a migrated git integration mirrors (key = git provider name, VM-819). */
+  legacyGit?: (name: string) => GitProvider | undefined;
+  /** The project's current git provider name (its repo host until the git code reads `integrations.roles`). */
+  projectGitName?: (projectId: string) => string | undefined;
+  ratePerMinute?: () => number;
+  now?: () => number;
+}
+
+/** Who calls: the request's grant. */
+export interface OpsCaller {
+  grant: Grant;
+}
+
+const repoArg: IntegrationOpArg = { name: 'repo', type: 'string', required: true, description: "the project's repo" };
+const numberArg = (what: string): IntegrationOpArg => ({
+  name: 'number',
+  type: 'integer',
+  required: true,
+  description: `${what} number`,
+});
+
+/** A generic git op and whether a provider implements it. */
+export type GitOpDef = IntegrationOpDef & { has: (g: GitProvider) => boolean };
+
+/** The generic git ops over a {@link GitProvider} (whatever of them the provider implements). */
+export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[] {
+  const num = (args: Readonly<Record<string, unknown>>) => args.number as number;
+  const repo = (t: IntegrationOpTarget) => t.repo!;
+  return [
+    {
+      name: 'pr.get',
+      kind: 'git',
+      summary: 'One pull request: title, state, branches, merge state',
+      write: false,
+      target: 'repo',
+      args: [repoArg, numberArg('pull request')],
+      has: (g) => !!g.getPullRequest,
+      run: async (cfg, args, t) => (await git(cfg).getPullRequest!(repo(t), num(args))) ?? null,
+    },
+    {
+      name: 'pr.comments',
+      kind: 'git',
+      summary: 'Comments of a pull request',
+      write: false,
+      target: 'repo',
+      args: [repoArg, numberArg('pull request')],
+      has: (g) => !!g.listComments,
+      run: (cfg, args, t) => git(cfg).listComments!(repo(t), num(args), { pullRequest: true }),
+    },
+    {
+      name: 'issue.list',
+      kind: 'git',
+      summary: 'Issues of a repo (newest activity first)',
+      write: false,
+      target: 'repo',
+      args: [repoArg, { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' }],
+      has: (g) => !!g.listIssues,
+      run: (cfg, args, t) => git(cfg).listIssues!(repo(t), typeof args.since === 'string' ? { since: args.since } : {}),
+    },
+    {
+      name: 'issue.comments',
+      kind: 'git',
+      summary: 'Comments of an issue',
+      write: false,
+      target: 'repo',
+      args: [repoArg, numberArg('issue')],
+      has: (g) => !!g.listComments,
+      run: (cfg, args, t) => git(cfg).listComments!(repo(t), num(args)),
+    },
+    {
+      name: 'issue.comment',
+      kind: 'git',
+      summary: 'Comment on an issue',
+      write: true,
+      target: 'repo',
+      args: [repoArg, numberArg('issue'), { name: 'body', type: 'string', required: true, description: 'markdown' }],
+      has: (g) => !!g.commentIssue,
+      run: async (cfg, args, t) => {
+        await git(cfg).commentIssue!(repo(t), num(args), String(args.body));
+        return { ok: true };
+      },
+    },
+  ];
+}
+
+export class IntegrationOpsService {
+  /** Call times per run (ms), for the per-run rate limit. */
+  private readonly calls = new Map<string, number[]>();
+
+  constructor(private readonly deps: IntegrationOpsDeps) {}
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  // ── scope ──────────────────────────────────────────────────────────────────
+
+  /** The project a call is for: a confined caller's own; the owner and the global controller name one (optional). */
+  projectOf(caller: OpsCaller, requested?: string): string | null {
+    const g = caller.grant;
+    const own = g.kind === 'run' ? g.project : g.kind === 'controller' ? g.project : null;
+    if (own) {
+      if (requested) {
+        const p = this.deps.repos.projects.resolve(requested);
+        if (!p || p.id !== own) throw new HttpError(403, 'forbidden', 'this token is confined to another project');
+      }
+      return own;
+    }
+    if (g.kind !== 'owner' && g.kind !== 'controller') {
+      throw new HttpError(403, 'forbidden', `integration ops are not available to ${g.kind} tokens`);
+    }
+    if (!requested) return null;
+    const p = this.deps.repos.projects.resolve(requested);
+    if (!p) throw HttpError.badRequest(`project ${requested} not found`, { field: 'project' });
+    return p.id;
+  }
+
+  private confined(caller: OpsCaller): boolean {
+    const g = caller.grant;
+    return g.kind === 'run' || (g.kind === 'controller' && g.project !== null);
+  }
+
+  /**
+   * Whether `projectId` may use the integration (§17.44.6): enabled, allowed for it, and named by one of its roles —
+   * or its current git provider (a migrated git integration) until the git code reads the roles.
+   */
+  usable(row: IntegrationRow, projectId: string): boolean {
+    if (!row.enabled) return false;
+    if (row.allowed_projects.length > 0 && !row.allowed_projects.includes(projectId)) return false;
+    const roles = this.deps.integrations.roles(projectId).roles;
+    if (roles.some((r) => r.effective.some((e) => e.id === row.id))) return true;
+    const git = this.deps.projectGitName?.(projectId);
+    return !!git && row.migrated_table === 'git_providers' && row.migrated_key === git;
+  }
+
+  /** The integration for a caller: a confined caller sees only those its project may use (else 404). */
+  private rowFor(ref: string, caller: OpsCaller, projectId: string | null): IntegrationRow {
+    const row = this.deps.integrations.rowOf(ref, projectId ? { projectId } : {});
+    if (this.confined(caller) && projectId && !this.usable(row, projectId)) {
+      throw new HttpError(404, 'not_found', `integration ${ref} not found`, {
+        reason: 'not_usable',
+        hint: 'runs reach only enabled integrations allowed for their project and named by one of its roles',
+      });
+    }
+    return row;
+  }
+
+  // ── catalog ────────────────────────────────────────────────────────────────
+
+  /** The legacy git provider a migrated git integration mirrors. */
+  private legacyGit(row: IntegrationRow): GitProvider | undefined {
+    if (row.migrated_table !== 'git_providers' || !row.migrated_key) return undefined;
+    return this.deps.legacyGit?.(row.migrated_key);
+  }
+
+  /** Every op of an integration with how to run it. */
+  private catalog(row: IntegrationRow): IntegrationOpDef[] {
+    const adapter = this.deps.integrations.adapter(row.provider);
+    const out = new Map<string, IntegrationOpDef>();
+    for (const op of adapter?.ops ?? []) if (row.kinds.includes(op.kind)) out.set(op.name, op);
+    if (row.kinds.includes('git')) {
+      const facet = adapter?.facets?.git;
+      const legacy = this.legacyGit(row);
+      const source = facet ?? (legacy ? () => legacy : undefined);
+      if (source) {
+        // Probe what the provider implements without credentials: the facet with an empty config, else the legacy one.
+        const probe = legacy ?? (facet ? safe(() => facet(this.blankConfig(row))) : undefined);
+        for (const op of gitOps(source)) {
+          if (!out.has(op.name) && probe && op.has(probe)) out.set(op.name, op);
+        }
+      }
+    }
+    return [...out.values()];
+  }
+
+  private blankConfig(row: IntegrationRow): IntegrationConfig {
+    return {
+      id: row.id,
+      name: row.name,
+      provider: row.provider,
+      kinds: row.kinds,
+      url: row.url,
+      settings: row.settings,
+      auth: { method: row.auth.method, username: row.auth.username, secret: null, extra: {} },
+    };
+  }
+
+  /** `integrations.ops_read|ops_write` for the caller: true/false; an unapproved `ask` throws. Owner: true. */
+  private allowed(caller: OpsCaller, write: boolean, projectId: string | null, opts: { throws: boolean }): boolean {
+    const p = this.deps.permissions;
+    const subject = p?.subjectOf(caller.grant) ?? null;
+    if (!p || !subject) return caller.grant.kind === 'owner' || !p;
+    const entry = p.resolve(subject, write ? OPS_WRITE : OPS_READ, projectId);
+    if (entry.value === 'allow') return true;
+    if (!opts.throws) return false;
+    if (entry.value === 'ask') {
+      if (askApproved()) return true;
+      throw new AskRequired(entry);
+    }
+    throw permissionDenied(entry);
+  }
+
+  /** Whether the caller's permissions allow read (or write) ops now; never throws (an `ask` counts as no). */
+  may(caller: OpsCaller, write: boolean, projectId: string | null): boolean {
+    return this.allowed(caller, write, projectId, { throws: false });
+  }
+
+  /** `GET /integrations/:ref/ops`. */
+  list(ref: string, caller: OpsCaller, project?: string): IntegrationOp[] {
+    const projectId = this.projectOf(caller, project);
+    const row = this.rowFor(ref, caller, projectId);
+    return this.catalog(row).map((op) => ({
+      name: op.name,
+      kind: op.kind,
+      summary: op.summary,
+      write: op.write,
+      target: op.target,
+      args: op.args.map((a) => ({ ...a })),
+      allowed: this.allowed(caller, op.write, projectId, { throws: false }),
+    }));
+  }
+
+  // ── calls ──────────────────────────────────────────────────────────────────
+
+  /** Counts one call of a run against `ratePerMinute`; 429 past it. */
+  rateCheck(caller: OpsCaller): void {
+    if (caller.grant.kind !== 'run') return;
+    const limit = this.deps.ratePerMinute?.() ?? OPS_PER_MINUTE;
+    if (limit <= 0) return;
+    const now = this.now();
+    const recent = (this.calls.get(caller.grant.run) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= limit) {
+      this.calls.set(caller.grant.run, recent);
+      throw new HttpError(429, 'rate_limited', `at most ${limit} integration calls per minute for a run`, {
+        retry_after_s: Math.ceil((60_000 - (now - recent[0]!)) / 1000),
+      });
+    }
+    recent.push(now);
+    this.calls.set(caller.grant.run, recent);
+  }
+
+  /** Publishes `integration.called` (no args, no bodies). */
+  audit(
+    caller: OpsCaller,
+    actor: string,
+    entry: { integration: string; integration_id: string | null; op: string; target: string | null },
+    projectId: string | null,
+    status: string,
+    ms: number,
+  ): void {
+    const data: JsonObject = {
+      integration: entry.integration,
+      integration_id: entry.integration_id,
+      op: entry.op,
+      target: entry.target,
+      status,
+      ms,
+      run_id: caller.grant.kind === 'run' ? caller.grant.run : null,
+    };
+    this.deps.events?.publish({
+      type: 'integration.called',
+      actor,
+      project_id: projectId,
+      summary: `integration ${entry.integration} ${entry.op}${entry.target ? ` on ${entry.target}` : ''}: ${status}`,
+      data,
+      ...(caller.grant.kind === 'run' ? { run_id: caller.grant.run } : {}),
+    });
+  }
+
+  /** Validated args: known names, required ones present, types coerced (the CLI sends strings). */
+  private args(op: IntegrationOpDef, raw: Readonly<Record<string, string | number | boolean>>) {
+    const out: Record<string, string | number | boolean> = {};
+    const known = new Map(op.args.map((a) => [a.name, a]));
+    const unknown = Object.keys(raw).filter((k) => !known.has(k));
+    if (unknown.length) {
+      throw HttpError.badRequest(
+        `unknown arg ${unknown.join(', ')} for ${op.name} (takes ${[...known.keys()].join(', ')})`,
+        {
+          field: 'args',
+        },
+      );
+    }
+    for (const a of op.args) {
+      const v = raw[a.name];
+      if (v === undefined || v === '') {
+        if (a.required) throw HttpError.badRequest(`${op.name} needs arg ${a.name}`, { field: `args.${a.name}` });
+        continue;
+      }
+      if (a.type === 'integer') {
+        const n = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+$/.test(v) ? Number(v) : NaN;
+        if (!Number.isSafeInteger(n)) throw HttpError.badRequest(`arg ${a.name} must be an integer`);
+        out[a.name] = n;
+      } else if (a.type === 'boolean') {
+        if (typeof v === 'boolean') out[a.name] = v;
+        else if (v === 'true' || v === 'false') out[a.name] = v === 'true';
+        else throw HttpError.badRequest(`arg ${a.name} must be true or false`);
+      } else {
+        out[a.name] = String(v);
+      }
+    }
+    return out;
+  }
+
+  /** `target: repo`: the project's repo (by name or id) hosted on this integration → its name at the provider. */
+  private target(row: IntegrationRow, op: IntegrationOpDef, args: Record<string, unknown>, projectId: string | null) {
+    if (op.target !== 'repo') return { target: {}, label: null };
+    const ref = String(args.repo);
+    if (!projectId) {
+      throw HttpError.badRequest(`${op.name} acts on a project's repo: give the project`, { field: 'project' });
+    }
+    const repo = this.deps.repos.repos.list(projectId).find((r) => r.name === ref || r.id === ref);
+    if (!repo) {
+      throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
+    }
+    const name = remoteName(repo);
+    const base = row.url?.replace(/\/+$/, '').toLowerCase();
+    if (!name || (base && !repo.remote.toLowerCase().startsWith(`${base}/`))) {
+      throw HttpError.badRequest(`repo ${repo.name} is not hosted on integration ${row.name}`, {
+        reason: 'not_project_resource',
+      });
+    }
+    delete args.repo;
+    return { target: { repo: name }, label: repo.name };
+  }
+
+  /** `POST /integrations/:ref/ops/:op`. */
+  async call(
+    ref: string,
+    opName: string,
+    body: { args?: Readonly<Record<string, string | number | boolean>>; project?: string },
+    caller: OpsCaller,
+    actor: string,
+  ): Promise<IntegrationOpResult> {
+    const started = this.now();
+    let projectId: string | null = null;
+    const entry = {
+      integration: ref,
+      integration_id: null as string | null,
+      op: opName,
+      target: null as string | null,
+    };
+    let cfg: IntegrationConfig | undefined;
+    try {
+      projectId = this.projectOf(caller, body.project);
+      this.rateCheck(caller);
+      const row = this.rowFor(ref, caller, projectId);
+      entry.integration = row.name;
+      entry.integration_id = row.id;
+      const op = this.catalog(row).find((o) => o.name === opName);
+      if (!op) {
+        throw new HttpError(404, 'not_found', `integration ${row.name} has no op ${opName}`, { reason: 'unknown_op' });
+      }
+      this.allowed(caller, op.write, projectId, { throws: true });
+      const args = this.args(op, body.args ?? {});
+      const { target, label } = this.target(row, op, args, projectId);
+      entry.target = label;
+      try {
+        cfg = this.deps.integrations.adapterConfig(row);
+      } catch (err) {
+        throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(String(err), undefined), {
+          reason: 'integration_failed',
+        });
+      }
+      let raw: unknown;
+      try {
+        raw = await op.run(cfg, args, target);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(msg, cfg, ERROR_MAX), {
+          reason: 'integration_failed',
+        });
+      }
+      const text = this.deps.integrations.scrubFor(JSON.stringify(raw ?? null), cfg, Number.MAX_SAFE_INTEGER);
+      if (text.length > RESULT_MAX) {
+        throw new HttpError(502, 'unavailable', `${op.name} answered more than ${RESULT_MAX} bytes: narrow it`, {
+          reason: 'result_too_large',
+        });
+      }
+      const ms = this.now() - started;
+      this.audit(caller, actor, entry, projectId, 'ok', ms);
+      return { integration: row.name, op: op.name, untrusted: op.untrusted ?? true, result: JSON.parse(text), ms };
+    } catch (err) {
+      const status = err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error';
+      this.audit(caller, actor, entry, projectId, status, this.now() - started);
+      throw err;
+    }
+  }
+}
+
+function safe<T>(fn: () => T): T | undefined {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+}

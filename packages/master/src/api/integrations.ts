@@ -7,7 +7,10 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { LiveSmokeService } from '../integrations/live-smoke.js';
+import type { IntegrationMcpProxy } from '../integrations/mcp-proxy.js';
+import type { IntegrationOpsService } from '../integrations/ops.js';
 import type { IntegrationService } from '../integrations/service.js';
+import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -19,6 +22,7 @@ export function registerIntegrationRoutes(
   deps: RegisterDeps,
   integrations: IntegrationService,
   smoke?: LiveSmokeService,
+  agents?: { ops: IntegrationOpsService; mcp: IntegrationMcpProxy },
 ): void {
   const viewerOf = (principal: { grant: { kind: string; project?: string | null } } | null) =>
     principal?.grant.kind === 'controller' ? { projectId: principal.grant.project ?? null } : {};
@@ -39,7 +43,12 @@ export function registerIntegrationRoutes(
     if (principal?.grant.kind !== 'owner') {
       // Credentials stay the owner's always; where they are sent and who may use them unless permissions open it.
       ownerOnlyFields(body, ['auth']);
-      ownerOnlyFields(body, ['url', 'allowed_projects', 'settings'], permissionOpens(request, 'integrations.edit'));
+      // "MCP for agents" (VM-821) sends the credential to a server for runs: like the url, the owner's.
+      ownerOnlyFields(
+        body,
+        ['url', 'allowed_projects', 'settings', 'mcp'],
+        permissionOpens(request, 'integrations.edit'),
+      );
     }
     return integrations.patch(params.ref, body, ifMatch, actorOf(principal));
   });
@@ -60,6 +69,43 @@ export function registerIntegrationRoutes(
     return smoke.run(body.providers, actorOf(principal));
   });
   registerRoute(api, routes.getIntegrationSmoke, deps, () => smoke?.last() ?? null);
+  // Agent access (§17.44.6, VM-821): ops and the MCP proxy run on the master with the integration's credential.
+  const callerOf = (principal: { grant: Grant } | null) => {
+    if (!principal) throw new HttpError(401, 'unauthorized', 'authentication required');
+    return { grant: principal.grant };
+  };
+  const unavailable = () => new HttpError(503, 'unavailable', 'integration ops need the database');
+  registerRoute(api, routes.getIntegrationOps, deps, ({ params, query, principal }) => {
+    if (!agents) throw unavailable();
+    return { items: agents.ops.list(params.ref, callerOf(principal), query.project) };
+  });
+  registerRoute(api, routes.callIntegrationOp, deps, ({ params, body, principal }) => {
+    if (!agents) throw unavailable();
+    return agents.ops.call(params.ref, params.op, body, callerOf(principal), actorOf(principal));
+  });
+  registerRoute(api, routes.integrationMcp, deps, async ({ params, body, principal, request, reply }) => {
+    if (!agents) throw unavailable();
+    const header = (name: string) => {
+      const v = request.headers[name];
+      return Array.isArray(v) ? v[0] : v;
+    };
+    const answer = await agents.mcp.handle(params.ref, body, callerOf(principal), actorOf(principal), {
+      session: header('mcp-session-id'),
+      protocol: header('mcp-protocol-version'),
+    });
+    if (answer.session) reply.header('mcp-session-id', answer.session);
+    reply.status(answer.status);
+    return answer.body;
+  });
+  // Streamable HTTP clients open a GET stream and end sessions with DELETE: the proxy offers neither (JSON answers to
+  // POSTs only), and 405 is the answer the MCP spec lets them fall back on.
+  for (const method of ['GET', 'DELETE'] as const) {
+    api.route({
+      method,
+      url: '/integrations/:ref/mcp',
+      handler: (_request, reply) => reply.code(405).header('allow', 'POST').send(),
+    });
+  }
   registerRoute(api, routes.getProjectIntegrations, deps, ({ target }) => {
     if (target.kind !== 'project') throw HttpError.notFound('project not found');
     return integrations.roles(target.id);

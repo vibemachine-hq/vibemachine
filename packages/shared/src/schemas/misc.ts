@@ -315,6 +315,11 @@ export const McpServer = named(
     /** Resource caps of the server process. */
     resources: z.object({ memory_mb: z.int().min(16).max(65_536).optional() }),
     notes: z.string(),
+    /**
+     * Where the entry comes from: absent = the catalog; `integration:<name>` = generated from an integration's "MCP for
+     * agents" toggle (SPEC §17.44.6, task VM-821), read-only here and changed through the integration.
+     */
+    source: z.string().optional(),
   }),
   'MCP catalog entry (SPEC §13)',
 );

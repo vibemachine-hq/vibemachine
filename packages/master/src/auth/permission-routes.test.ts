@@ -78,6 +78,8 @@ describe('route capabilities (VM-898)', () => {
       'promoteProject',
       'undoHistory',
       'compactGlobalController',
+      'callIntegrationOp',
+      'integrationMcp',
       'compactProjectController',
       'getProvision',
       'createProvision',
@@ -122,6 +124,7 @@ describe('route capabilities (VM-898)', () => {
       'safety.gates_edit',
       'projects.read_other',
       'projects.write_other',
+      'integrations.ops_write',
     ]);
     // The rest say why no API check decides them (VM-917), and nothing enforced claims that.
     const unenforced = new Set(CAPABILITIES.filter((c) => c.unenforced).map((c) => c.id));

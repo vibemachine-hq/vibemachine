@@ -217,6 +217,10 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   integrations: {
     read: ctl('Read git providers and integrations', { read: true }),
     edit: gc('Change git providers and MCP servers (credentials stay the owner’s)', { danger: true }),
+    // Agent access (VM-821, SPEC §17.44.6): ops run on the master with the integration's credential, scoped to the
+    // project's own resources; reads for everyone, writes (comments, …) for controllers until the owner opens them.
+    ops_read: all('Call read ops of the project’s integrations (list PRs, show issues, CI status)', { read: true }),
+    ops_write: ctl('Call write ops of the project’s integrations (comment on PRs and issues)'),
   },
   automations: {
     read: gc('Read automations', { read: true }),

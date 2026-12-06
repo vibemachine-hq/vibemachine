@@ -16,6 +16,8 @@ import type {
   IntegrationConfig,
   IntegrationHealthOutcome,
   IntegrationInput,
+  IntegrationOpDef,
+  IntegrationOpTarget,
   IntegrationTestOutcome,
   IntegrationResult,
   IntegrationStrategy,
@@ -357,6 +359,7 @@ export class FakeIntegrationStrategy implements IntegrationStrategy {
  * `failWith` makes `test` fail as unreachable; `acceptSecret` (when set) rejects any other credential like a provider
  * answering 401 (test: reachable but not ok; health: `revoked`). `calls` records the configs it got (credentials
  * included, for isolation tests). It passes the adapter contract suite (VM-822, `packages/master/test/integration-contract.ts`).
+ * Ops (VM-821): `pr.list` (read) and `pr.comment` (write) on a repo answer from `pulls` and record `opCalls`.
  */
 export class FakeIntegrationAdapter implements IntegrationAdapter {
   readonly capabilities = { dryRun: true };
@@ -367,6 +370,51 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
   failWith: string | null = null;
   acceptSecret: string | null = null;
   version = '1.0.0-fake';
+  /** Pull requests per provider repo name, for `pr.list`. */
+  pulls: Record<string, { number: number; title: string; body: string; state: string }[]> = {};
+  readonly opCalls: {
+    op: string;
+    args: Record<string, unknown>;
+    target: IntegrationOpTarget;
+    secret: string | null;
+  }[] = [];
+  readonly ops: readonly IntegrationOpDef[] = [
+    {
+      name: 'pr.list',
+      kind: 'git',
+      summary: 'Open pull requests of a repo',
+      write: false,
+      target: 'repo',
+      args: [
+        { name: 'repo', type: 'string', required: true, description: "the project's repo" },
+        { name: 'state', type: 'string', required: false, description: 'open (default), closed or all' },
+      ],
+      run: (cfg, args, target) => {
+        this.opCalls.push({ op: 'pr.list', args: { ...args }, target, secret: cfg.auth.secret });
+        if (this.rejected(cfg)) return Promise.reject(new Error(`credential rejected (401): ${cfg.auth.secret}`));
+        const state = typeof args.state === 'string' ? args.state : 'open';
+        return Promise.resolve(
+          (this.pulls[target.repo ?? ''] ?? []).filter((p) => state === 'all' || p.state === state),
+        );
+      },
+    },
+    {
+      name: 'pr.comment',
+      kind: 'git',
+      summary: 'Comment on a pull request',
+      write: true,
+      target: 'repo',
+      args: [
+        { name: 'repo', type: 'string', required: true, description: "the project's repo" },
+        { name: 'number', type: 'integer', required: true, description: 'pull request number' },
+        { name: 'body', type: 'string', required: true, description: 'comment text (markdown)' },
+      ],
+      run: (cfg, args, target) => {
+        this.opCalls.push({ op: 'pr.comment', args: { ...args }, target, secret: cfg.auth.secret });
+        return Promise.resolve({ ok: true });
+      },
+    },
+  ];
 
   constructor(
     readonly name = 'fake',

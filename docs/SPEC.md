@@ -5372,6 +5372,14 @@ like `notifications.*`: a controller that could re-point a role could route code
   registry [--project p]`.
 
 #### 17.44.6 Agent access and "MCP for agents"
+Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integrations/:ref/ops`, `POST
+/integrations/:ref/ops/:op`, `vibem integration ops|call`), the remote form of "MCP for agents" (`POST
+/integrations/:ref/mcp`, `vibem integration mcp`) and the generated MCP entry. The capabilities are
+`integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
+`integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
+project's current git provider counts as named by a role. Not yet: friendly commands (`vibem pr`, `vibem issue`), MCP
+tools generated from the op catalog in vibem-mcp, the stdio sidecar, per-run tokens and the toggle on the card
+(follow-up tasks of VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
   `ci.status`, `ci.logs`, `registry.tags`, `deploy.status`, `deploy.logs`, … with a JSON schema for args and result.

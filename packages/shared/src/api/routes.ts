@@ -5,6 +5,10 @@ import {
   INTEGRATION_SOURCES,
   Integration,
   IntegrationCreate,
+  IntegrationOp,
+  IntegrationOpCall,
+  IntegrationOpParams,
+  IntegrationOpResult,
   IntegrationParams,
   IntegrationPatch,
   IntegrationProviderInfo,
@@ -1244,6 +1248,45 @@ export const routes = defineRoutes({
     tags: ['integrations'],
     scopes: [O, C],
     response: LiveSmokeReport.nullable(),
+  },
+
+  getIntegrationOps: {
+    method: 'GET',
+    path: '/integrations/:ref/ops',
+    summary:
+      'Ops agents can run on an integration through the master (SPEC §17.44.6, task VM-821): name, kind, read/write, ' +
+      'args and whether the caller may run it now. Runs see the integrations their project may use',
+    tags: ['integrations'],
+    scopes: [O, C, R],
+    params: IntegrationParams,
+    query: z.object({ project: z.string().min(1).max(100).optional() }),
+    response: z.object({ items: z.array(IntegrationOp) }),
+  },
+  callIntegrationOp: {
+    method: 'POST',
+    path: '/integrations/:ref/ops/:op',
+    summary:
+      "Run an op on the master with the integration's credential (no provider token reaches the caller): only on the " +
+      "project's own resources, as the caller's permissions allow (integrations.ops_read / ops_write), rate-limited " +
+      'per run and audited (`integration.called`, no bodies). Text from outside is marked untrusted',
+    tags: ['integrations'],
+    scopes: [O, C, R],
+    params: IntegrationOpParams,
+    body: IntegrationOpCall,
+    response: IntegrationOpResult,
+  },
+  integrationMcp: {
+    method: 'POST',
+    path: '/integrations/:ref/mcp',
+    summary:
+      '"MCP for agents" proxy (Streamable HTTP, JSON answers; task VM-821): forwards JSON-RPC to the integration\'s MCP ' +
+      "server with the credential added by the master, filters tools by the allowlist and the caller's permissions " +
+      "and audits each tool call. Runs of the allowed projects in the toggle's modes only",
+    tags: ['integrations'],
+    scopes: [O, C, R],
+    params: IntegrationParams,
+    body: z.unknown(),
+    response: z.unknown(),
   },
 
   getProjectIntegrations: {

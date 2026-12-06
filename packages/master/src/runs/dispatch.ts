@@ -130,6 +130,8 @@ export interface NodeRunDispatcherOptions {
   devices?: Pick<DeviceService, 'acquire' | 'release'> & Partial<Pick<DeviceService, 'acquireGpus'>>;
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
   skills?: Pick<SkillService, 'forRun'>;
+  /** "MCP for agents" (VM-821): integration MCP servers a project's runs of a mode get, through the master's proxy. */
+  integrationMcp?: { entries(projectId: string, mode: Run['mode']): McpServer[] };
   /**
    * The files attached to the run's task (task VM-150), within the config `attachments` limits: saved by the node
    * under `attachments/task-<KEY>/` and named in the prompt; images also go to the CLI as image input.
@@ -1454,6 +1456,11 @@ export class NodeRunDispatcher implements RunDispatcher {
         .filter((e) => e.scope !== 'project' || e.project_id === projectId)
         // Servers that need the Gitea URL only exist for runs on a gitea provider (task 327: not on builtin/none).
         .filter((e) => usableWithGit(e, this.git(projectId)?.name))
+        .concat(
+          (this.opts.integrationMcp?.entries(projectId, run.mode) ?? []).filter((e) =>
+            e.providers.includes(run.provider),
+          ),
+        )
     );
   }
 
