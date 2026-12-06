@@ -101,7 +101,9 @@ export class IntegrationMcpProxy {
       // The node puts the master URL as the run reaches it in place of ${VIBEM_API} (urls take no other references).
       url: `\${VIBEM_API}/api/v1/integrations/${row.id}/mcp`,
       needs_secret: null,
-      default_modes: t.modes.filter((m): m is McpServer['default_modes'][number] => (WORK_MODES as readonly string[]).includes(m)),
+      default_modes: t.modes.filter((m): m is McpServer['default_modes'][number] =>
+        (WORK_MODES as readonly string[]).includes(m),
+      ),
       description: `MCP server of integration ${row.name} (${row.provider}) through the master; the credential stays on the master`,
       providers: ['claude', 'codex'],
       env: {},
@@ -234,7 +236,10 @@ export class IntegrationMcpProxy {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
     };
-    if (cfg.auth.secret) out[server.auth_header.toLowerCase()] = `${server.auth_prefix}${cfg.auth.secret}`;
+    if (cfg.auth.secret) {
+      out[(server.auth_header ?? 'Authorization').toLowerCase()] =
+        `${server.auth_prefix ?? 'Bearer '}${cfg.auth.secret}`;
+    }
     if (headers.session) out['mcp-session-id'] = headers.session;
     if (headers.protocol) out['mcp-protocol-version'] = headers.protocol;
     const scrub = (s: string) => this.deps.integrations.scrubFor(s, cfg, Number.MAX_SAFE_INTEGER);
@@ -259,9 +264,14 @@ export class IntegrationMcpProxy {
     if (!res.ok) {
       const text = scrub((await res.text().catch(() => '')).slice(0, 500));
       // 404 = the server forgot the session: the client starts a new one.
-      throw new HttpError(res.status === 404 ? 404 : 502, res.status === 404 ? 'not_found' : 'unavailable', `MCP server of ${row.name} answered ${res.status}${text ? `: ${text}` : ''}`, {
-        reason: 'integration_failed',
-      });
+      throw new HttpError(
+        res.status === 404 ? 404 : 502,
+        res.status === 404 ? 'not_found' : 'unavailable',
+        `MCP server of ${row.name} answered ${res.status}${text ? `: ${text}` : ''}`,
+        {
+          reason: 'integration_failed',
+        },
+      );
     }
     const raw = await readAnswer(res, msg.id);
     let answer = JSON.parse(scrub(JSON.stringify(raw))) as { result?: { tools?: unknown[] } } | null;
@@ -290,7 +300,8 @@ export class IntegrationMcpProxy {
 /** The JSON-RPC response to `id` from a JSON or an SSE answer (an SSE stream is read only up to it). */
 async function readAnswer(res: Response, id: JsonRpc['id']): Promise<unknown> {
   const sse = (res.headers.get('content-type') ?? '').includes('text/event-stream');
-  if (!res.body) throw new HttpError(502, 'unavailable', 'the MCP server answered nothing', { reason: 'integration_failed' });
+  if (!res.body)
+    throw new HttpError(502, 'unavailable', 'the MCP server answered nothing', { reason: 'integration_failed' });
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let text = '';

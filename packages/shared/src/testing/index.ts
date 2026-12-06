@@ -372,8 +372,12 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
   version = '1.0.0-fake';
   /** Pull requests per provider repo name, for `pr.list`. */
   pulls: Record<string, { number: number; title: string; body: string; state: string }[]> = {};
-  readonly opCalls: { op: string; args: Record<string, unknown>; target: IntegrationOpTarget; secret: string | null }[] =
-    [];
+  readonly opCalls: {
+    op: string;
+    args: Record<string, unknown>;
+    target: IntegrationOpTarget;
+    secret: string | null;
+  }[] = [];
   readonly ops: readonly IntegrationOpDef[] = [
     {
       name: 'pr.list',

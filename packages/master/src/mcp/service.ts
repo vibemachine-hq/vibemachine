@@ -469,8 +469,7 @@ export class McpService {
       const entry = this.repos.mcpCatalog.get(name);
       if (!entry) {
         if (!this.generatedEntry(name)) missing.push(name);
-      }
-      else if (!entry.enabled || (entry.scope === 'project' && entry.project_id !== project.id)) disabled.push(name);
+      } else if (!entry.enabled || (entry.scope === 'project' && entry.project_id !== project.id)) disabled.push(name);
       else if (provider && !entry.providers.includes(provider)) notForProvider.push(name);
       else if (this.failing(name, nodeId)) failing.push(name);
       else servers.push(entry);

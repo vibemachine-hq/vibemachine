@@ -1277,8 +1277,8 @@ export const routes = defineRoutes({
     path: '/integrations/:ref/mcp',
     summary:
       '"MCP for agents" proxy (Streamable HTTP, JSON answers; task VM-821): forwards JSON-RPC to the integration\'s MCP ' +
-      'server with the credential added by the master, filters tools by the allowlist and the caller\'s permissions ' +
-      'and audits each tool call. Runs of the allowed projects in the toggle\'s modes only',
+      "server with the credential added by the master, filters tools by the allowlist and the caller's permissions " +
+      "and audits each tool call. Runs of the allowed projects in the toggle's modes only",
     tags: ['integrations'],
     scopes: [O, C, R],
     params: IntegrationParams,

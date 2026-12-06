@@ -147,13 +147,15 @@ export const IntegrationMcpServer = named(
       .max(500)
       .refine((u) => /^https?:\/\//i.test(u), { message: 'expected an http(s) URL' })
       .refine((u) => !/^https?:\/\/[^/]*@/i.test(u), { message: 'no credentials in the URL' }),
+    /** Header that carries the credential; default `Authorization` (stored filled in). */
     auth_header: z
       .string()
       .min(1)
       .max(100)
       .regex(/^[A-Za-z0-9-]+$/)
-      .default('Authorization'),
-    auth_prefix: z.string().max(40).default('Bearer '),
+      .optional(),
+    /** Before the credential in `auth_header`; default `Bearer ` (stored filled in). */
+    auth_prefix: z.string().max(40).optional(),
   }),
 );
 export type IntegrationMcpServer = z.infer<typeof IntegrationMcpServer>;

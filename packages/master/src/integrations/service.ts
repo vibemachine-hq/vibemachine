@@ -103,7 +103,13 @@ export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['m
       field: 'mcp.server',
     });
   }
-  const server = parsed?.data ?? null;
+  const server = parsed?.data
+    ? {
+        ...parsed.data,
+        auth_header: parsed.data.auth_header ?? 'Authorization',
+        auth_prefix: parsed.data.auth_prefix ?? 'Bearer ',
+      }
+    : null;
   if (input.enabled && !server && typeof current.catalog !== 'string') {
     throw HttpError.badRequest('MCP for agents needs mcp.server (the remote MCP endpoint)', { field: 'mcp.server' });
   }

@@ -105,8 +105,7 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       target: 'repo',
       args: [repoArg, { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' }],
       has: (g) => !!g.listIssues,
-      run: (cfg, args, t) =>
-        git(cfg).listIssues!(repo(t), typeof args.since === 'string' ? { since: args.since } : {}),
+      run: (cfg, args, t) => git(cfg).listIssues!(repo(t), typeof args.since === 'string' ? { since: args.since } : {}),
     },
     {
       name: 'issue.comments',
@@ -324,9 +323,12 @@ export class IntegrationOpsService {
     const known = new Map(op.args.map((a) => [a.name, a]));
     const unknown = Object.keys(raw).filter((k) => !known.has(k));
     if (unknown.length) {
-      throw HttpError.badRequest(`unknown arg ${unknown.join(', ')} for ${op.name} (takes ${[...known.keys()].join(', ')})`, {
-        field: 'args',
-      });
+      throw HttpError.badRequest(
+        `unknown arg ${unknown.join(', ')} for ${op.name} (takes ${[...known.keys()].join(', ')})`,
+        {
+          field: 'args',
+        },
+      );
     }
     for (const a of op.args) {
       const v = raw[a.name];
@@ -381,7 +383,12 @@ export class IntegrationOpsService {
   ): Promise<IntegrationOpResult> {
     const started = this.now();
     let projectId: string | null = null;
-    const entry = { integration: ref, integration_id: null as string | null, op: opName, target: null as string | null };
+    const entry = {
+      integration: ref,
+      integration_id: null as string | null,
+      op: opName,
+      target: null as string | null,
+    };
     let cfg: IntegrationConfig | undefined;
     try {
       projectId = this.projectOf(caller, body.project);

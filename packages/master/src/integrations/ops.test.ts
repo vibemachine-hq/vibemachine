@@ -97,9 +97,9 @@ describe('git ops through a migrated git integration (VM-821)', () => {
   it('rate-limits a run', async () => {
     rate = 1;
     await ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
-    await expect(ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run')).rejects.toMatchObject(
-      { statusCode: 429 },
-    );
+    await expect(
+      ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run'),
+    ).rejects.toMatchObject({ statusCode: 429 });
   });
 
   it('issue.comment posts through the provider', async () => {

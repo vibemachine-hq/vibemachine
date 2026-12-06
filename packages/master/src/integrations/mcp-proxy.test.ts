@@ -153,7 +153,12 @@ describe('MCP for agents proxy (VM-821)', () => {
     expect(toolNames(await rpc(runGrant(), 'tools/list'))).toEqual(['search_issues', 'get_file']);
     // A project controller may write by default.
     const ctl: Grant = { kind: 'controller', project: projectId };
-    expect(toolNames(await rpc(ctl, 'tools/list'))).toEqual(['search_issues', 'get_file', 'create_issue', 'delete_repo']);
+    expect(toolNames(await rpc(ctl, 'tools/list'))).toEqual([
+      'search_issues',
+      'get_file',
+      'create_issue',
+      'delete_repo',
+    ]);
     service.patch('hub', { mcp: { enabled: true, tool_allowlist: ['get_file', 'create_issue'] } }, undefined, 'owner');
     expect(toolNames(await rpc(ctl, 'tools/list'))).toEqual(['get_file', 'create_issue']);
     const outside = await rpc(ctl, 'tools/call', { name: 'search_issues' });
