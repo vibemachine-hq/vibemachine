@@ -166,6 +166,11 @@ export function segments(cmd) {
       cur += ch;
       continue;
     }
+    // `2>&1`, `&>file`, `>&2` are redirections, not separators.
+    if (ch === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) {
+      cur += ch;
+      continue;
+    }
     if (ch === ';' || ch === '\n' || ch === '|' || ch === '&') {
       if (cur.trim()) out.push(cur.trim());
       cur = '';
@@ -232,7 +237,8 @@ export function classify(cmd) {
     classes.add('exec-script');
   if (/\/tmp\/claude-|\/tmp\/[A-Za-z0-9_.-]+\.jsonl\b/.test(cmd)) classes.add('tmp-files');
   if (vibemCalls.length && /\b(grep|awk|sed|head|tail|cut|wc)\b/.test(cmd) && /vibem[^|]*\|/.test(cmd)) classes.add('vibem-text-filter');
-  if (/vibem\s[^|;&]*>\s*\S/.test(cmd)) classes.add('vibem-to-file');
+  // `vibem … > file` (not `2>&1`, `2>/dev/null`, `>&2`).
+  if (/vibem\s[^|;&\n]*?(?<![0-9&])>\s*(?!&|\/dev\/null)[^\s&]/.test(cmd)) classes.add('vibem-to-file');
   if (/\bvibem\s+run\s+(log|transcript)\b/.test(cmd)) classes.add('transcript');
   if (progs.includes('git') && !vibemCalls.length) classes.add('git');
   const other = progs.filter(
@@ -247,7 +253,11 @@ export function classify(cmd) {
   return { classes: [...classes], vibemCalls, progs };
 }
 
-const CLI_ERROR = /(missing or unknown subcommand|unknown (option|command|flag|subcommand)|^error: .*|^usage: vibem|Unknown argument|is not a valid|invalid value)/im;
+// `vibem: …` = a usage error (followed by a `usage:` line), `error: …` = the API refused. A bare `usage:` line is
+// `--help` output, not an error.
+const CLI_ERROR = /(missing or unknown subcommand|unknown (option|command|flag|subcommand)|^error: .*|^vibem: .*|Unknown argument|is not a valid|invalid value)/im;
+/** `vibem <group> --help` / `vibem <group>`: the CLI has no group help and answers "missing or unknown subcommand". */
+const GROUP_HELP = /(^|[;&|(]\s*|\n\s*)vibem\s+[a-z-]+(\s+(--help|-h))?\s*($|[;&|)\n]|2>)/m;
 const GUESS_ERROR = /(missing or unknown subcommand|unknown (option|command|flag|subcommand)|Unknown argument|unexpected argument)/i;
 
 /** The first error line of a vibem call's output, or null. */
@@ -257,7 +267,8 @@ export function cliError(call) {
   const m = CLI_ERROR.exec(text);
   if (!m && !call.result.isError) return null;
   const line = (m ? text.slice(m.index).split('\n')[0] : text.split('\n').find((l) => l.trim())) ?? '';
-  return { line: cut(redact(line), 200), guessed: GUESS_ERROR.test(text) };
+  const groupHelp = /missing or unknown subcommand/.test(text) && GROUP_HELP.test(String(call.input?.command ?? ''));
+  return { line: cut(redact(line), 200), guessed: GUESS_ERROR.test(text) && !groupHelp, groupHelp };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -300,7 +311,14 @@ export function scanRun(id, lines, meta = {}) {
     if (wk.length) workarounds.push({ classes: wk, command: cut(redact(cmd)) });
     const err = c.vibemCalls.length ? cliError(call) : null;
     if (err) {
-      errors.push({ command: cut(redact(cmd), 200), error: err.line, guessed: err.guessed, path: paths[0] });
+      errors.push({
+        command: cut(redact(cmd), 200),
+        error: err.line,
+        guessed: err.guessed,
+        groupHelp: err.groupHelp,
+        forbidden: /forbidden/.test(err.line),
+        path: paths[0],
+      });
       lastFailedPath = paths[0];
       sinceFail = 0;
     } else if (lastFailedPath) {
@@ -350,7 +368,7 @@ const md = (s) => String(s).replace(/\|/g, '\\|').replace(/`/g, "'");
 
 export function markdown(runs) {
   const out = [];
-  const tot = { calls: 0, bash: 0, bashVibem: 0, mcp: 0, skill: 0, errors: 0, guessed: 0, retries: 0 };
+  const tot = { calls: 0, bash: 0, bashVibem: 0, mcp: 0, skill: 0, errors: 0, guessed: 0, groupHelp: 0, forbidden: 0, retries: 0 };
   const classes = new Map();
   const vibem = new Map();
   const errorLines = new Map();
@@ -362,6 +380,8 @@ export function markdown(runs) {
     tot.skill += Object.values(r.skills).reduce((a, b) => a + b, 0);
     tot.errors += r.errors.length;
     tot.guessed += r.errors.filter((e) => e.guessed).length;
+    tot.groupHelp += r.errors.filter((e) => e.groupHelp).length;
+    tot.forbidden += r.errors.filter((e) => e.forbidden).length;
     tot.retries += r.retries;
     for (const [k, v] of Object.entries(r.classes)) inc(classes, k, v);
     for (const [k, v] of Object.entries(r.vibem)) inc(vibem, k, v);
@@ -374,7 +394,7 @@ export function markdown(runs) {
     }
   }
   out.push('# Controller/chat transcript scan', '');
-  out.push(`Runs: ${runs.length} · tool calls: ${tot.calls} · Bash: ${tot.bash} (with vibem: ${tot.bashVibem}) · MCP calls: ${tot.mcp} · Skill calls: ${tot.skill} · vibem errors: ${tot.errors} (guessed commands/options: ${tot.guessed}) · retries after an error: ${tot.retries}`, '');
+  out.push(`Runs: ${runs.length} · tool calls: ${tot.calls} · Bash: ${tot.bash} (with vibem: ${tot.bashVibem}) · MCP calls: ${tot.mcp} · Skill calls: ${tot.skill} · vibem errors: ${tot.errors} (guessed commands/options: ${tot.guessed}, group help asked: ${tot.groupHelp}, forbidden: ${tot.forbidden}) · retries after an error: ${tot.retries}`, '');
   out.push('## Per run', '');
   out.push('| run | mode | project | lines | calls | Bash (vibem) | MCP | Skill | top tools | workaround classes | errors (guessed) | retries |');
   out.push('|---|---|---|---|---|---|---|---|---|---|---|---|');

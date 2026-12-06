@@ -93,3 +93,23 @@ test('redacts tokens', () => {
   assert.equal(redact('Bearer abcdefghijklmnop'), 'Bearer ***');
   assert.equal(redact('vibem_abcdefghijklmnopqr'), 'vibem_***');
 });
+
+test('help output is no error; group help is counted apart from guesses', () => {
+  const l = [
+    ...call('Bash', { command: 'vibem task add --help 2>&1 | head' }, 'usage: vibem task add <title> [options]'),
+    ...call('Bash', { command: 'vibem lane --help 2>&1 | head -20' }, 'vibem lane: missing or unknown subcommand', true),
+    ...call('Bash', { command: 'vibem scheduler status' }, 'vibem: unknown command scheduler (vibem help lists the commands)', true),
+    ...call('Bash', { command: 'vibem task ls 2>&1 | head; vibem node ls --json > /tmp/n.json' }, ''),
+  ];
+  const s = scanRun('x', l);
+  assert.equal(s.errors.length, 2);
+  assert.deepEqual(
+    s.errors.map((e) => [e.groupHelp, e.guessed]),
+    [
+      [true, false],
+      [false, true],
+    ],
+  );
+  assert.ok(s.classes['vibem-to-file'] === 1);
+  assert.equal(classify('vibem task ls 2>&1 | head').classes.includes('vibem-to-file'), false);
+});
