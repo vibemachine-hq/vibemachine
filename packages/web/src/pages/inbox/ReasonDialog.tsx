@@ -85,6 +85,7 @@ export function ReasonDialog({
 
   return (
     <div
+      data-no-swipe=""
       className="fixed inset-0 z-50 flex items-center justify-center p-4 max-md:items-end max-md:p-0"
       style={{ background: 'var(--scrim)' }}
     >

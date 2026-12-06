@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { armedSide, gestureAxis, swipeActions, swipeOffset, type SwipeItem } from './swipe.js';
+import { inOverlay } from './SwipeRow.js';
 
 const base: SwipeItem = {
   id: '01JITEM0000000000000000001',
@@ -150,5 +151,19 @@ describe('swipe geometry (task VM-935)', () => {
     expect(gestureAxis(4, 6)).toBeNull();
     expect(gestureAxis(30, 8)).toBe('x');
     expect(gestureAxis(-12, 40)).toBe('y');
+  });
+});
+
+describe('swipe row overlays (VM-1075)', () => {
+  // A fake element: `closest` answers for the selectors of the given ancestors.
+  const el = (...attrs: string[]) => ({
+    closest: (s: string) => (s.split(',').some((part) => attrs.includes(part.trim())) ? {} : null),
+  });
+  it('taps and clicks inside the reason sheet are never a swipe nor swallowed', () => {
+    expect(inOverlay(el('[data-no-swipe]') as unknown as EventTarget)).toBe(true);
+    expect(inOverlay(el('[aria-modal="true"]') as unknown as EventTarget)).toBe(true);
+    expect(inOverlay(el() as unknown as EventTarget)).toBe(false);
+    expect(inOverlay(null)).toBe(false);
+    expect(inOverlay({} as EventTarget)).toBe(false);
   });
 });

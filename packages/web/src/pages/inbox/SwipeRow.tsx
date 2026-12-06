@@ -51,6 +51,15 @@ function Layer({ action, side, armed }: { action: SwipeAction; side: 'right' | '
   );
 }
 
+/**
+ * A dialog the card opens (the ReasonDialog of a swipe left, VM-1075) lives inside the row: its taps and drags are its
+ * own, never a swipe, and its clicks are never swallowed.
+ */
+export function inOverlay(target: EventTarget | null): boolean {
+  const el = target as { closest?: (s: string) => unknown } | null;
+  return !!el?.closest?.('[data-no-swipe], [aria-modal="true"]');
+}
+
 export function SwipeRow({
   actions,
   onAction,
@@ -102,6 +111,10 @@ export function SwipeRow({
   };
 
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (inOverlay(e.target)) {
+      swallow.current = false;
+      return;
+    }
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
     // Buttons, fields and links inside the card keep their own taps; a long press still works on them.
     const width = box.current?.getBoundingClientRect().width ?? 0;
@@ -174,7 +187,7 @@ export function SwipeRow({
         if (g.current?.pressed || swallow.current) e.preventDefault();
       }}
       onClickCapture={(e) => {
-        if (!swallow.current) return;
+        if (!swallow.current || inOverlay(e.target)) return;
         swallow.current = false;
         e.preventDefault();
         e.stopPropagation();
