@@ -7,6 +7,7 @@ import type { ArtifactStore } from './artifacts.js';
 import type { ContextProvider } from './context.js';
 import type { GitProvider } from './git.js';
 import type { IntegrationStrategy } from './integration.js';
+import type { IntegrationAdapter } from './integration-adapter.js';
 import type { NotificationChannel } from './notification.js';
 import type { ProviderAdapter } from './provider-adapter.js';
 import type { Runtime } from './runtime.js';
@@ -31,6 +32,8 @@ export interface ExtensionTypes {
   artifacts: ArtifactStore;
   context: ContextProvider;
   integration: IntegrationStrategy;
+  /** Integration adapters by provider (SPEC §17.44.3, VM-817). */
+  adapter: IntegrationAdapter;
 }
 export type ExtensionKind = keyof ExtensionTypes;
 export const EXTENSION_KINDS: readonly ExtensionKind[] = [
@@ -42,6 +45,7 @@ export const EXTENSION_KINDS: readonly ExtensionKind[] = [
   'artifacts',
   'context',
   'integration',
+  'adapter',
 ];
 
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;

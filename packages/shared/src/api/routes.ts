@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
 import {
+  INTEGRATION_SOURCES,
+  Integration,
+  IntegrationCreate,
+  IntegrationParams,
+  IntegrationPatch,
+  IntegrationTestResult,
+} from '../schemas/integration.js';
+import {
   Account,
   AccountCreate,
   AccountLoginPrompt,
@@ -1104,6 +1112,91 @@ export const routes = defineRoutes({
     scopes: [O],
     body: GitRemoteTest,
     response: GitRemoteTestResult,
+  },
+
+  // ── Integrations (SPEC §17.44, task VM-817) ─────────────────────────────
+  listIntegrations: {
+    method: 'GET',
+    path: '/integrations',
+    summary:
+      'Integrations (git hosts, registries, notification services, AI, trackers, deploy, secrets, MCP): provider, ' +
+      'kinds, secret refs, allowed projects, capabilities and health. Project controllers see the ones their project may use',
+    tags: ['integrations'],
+    scopes: [O, C],
+    query: listQuery({
+      name: 'string',
+      provider: 'string',
+      kinds: 'array',
+      enabled: 'boolean',
+      source: INTEGRATION_SOURCES,
+    }),
+    response: listOf(Integration),
+  },
+  getIntegration: {
+    method: 'GET',
+    path: '/integrations/:ref',
+    summary: 'One integration by id or name (a former name resolves after a rename)',
+    tags: ['integrations'],
+    scopes: [O, C],
+    params: IntegrationParams,
+    response: Integration,
+  },
+  createIntegration: {
+    method: 'POST',
+    path: '/integrations',
+    summary:
+      'Add an integration (owner): credentials as vault secret names or pasted values (stored in the vault, never ' +
+      'echoed); settings are checked by the adapter and refused when they hold a secret; 409 `exists`',
+    tags: ['integrations'],
+    scopes: [O],
+    body: IntegrationCreate,
+    response: Integration,
+    status: 201,
+  },
+  patchIntegration: {
+    method: 'PATCH',
+    path: '/integrations/:ref',
+    summary:
+      'Change or rename an integration (If-Match); built-in and env-seeded ones are refused (409). A new credential ' +
+      'is re-tested at once',
+    tags: ['integrations'],
+    scopes: [O, CG],
+    params: IntegrationParams,
+    body: IntegrationPatch,
+    response: Integration,
+  },
+  deleteIntegration: {
+    method: 'DELETE',
+    path: '/integrations/:ref',
+    summary:
+      'Remove an integration (not built-in or env-seeded ones). Reports the auto-created secrets it leaves unused; ' +
+      '`delete_secret=true` deletes them',
+    tags: ['integrations'],
+    scopes: [O, CG],
+    destructive: true,
+    params: IntegrationParams,
+    query: z.object({ delete_secret: QueryFlag.optional() }),
+    response: OkResponse.extend(UnusedSecrets.shape),
+  },
+  testIntegration: {
+    method: 'POST',
+    path: '/integrations/:ref/test',
+    summary:
+      'Test connection now: reachability, version, identity, capabilities and missing token scopes (stored as the ' +
+      "integration's capabilities; never returns a credential)",
+    tags: ['integrations'],
+    scopes: [O, CG],
+    params: IntegrationParams,
+    response: IntegrationTestResult,
+  },
+  testIntegrationDraft: {
+    method: 'POST',
+    path: '/integrations/test',
+    summary: 'Test an integration before adding it (dry run): nothing is stored, a pasted credential is not kept',
+    tags: ['integrations'],
+    scopes: [O],
+    body: IntegrationCreate,
+    response: IntegrationTestResult,
   },
 
   // ── Tasks ─────────────────────────────────────────────────────────────────

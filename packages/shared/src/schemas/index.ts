@@ -51,3 +51,4 @@ export * from './node-resource-history.js';
 export * from './project-archive.js';
 export * from './config-sync.js';
 export * from './project-template.js';
+export * from './integration.js';

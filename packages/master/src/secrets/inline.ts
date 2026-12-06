@@ -272,6 +272,9 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   '/api/v1/mcp/:name': ['env.*', 'headers.*'],
   '/api/v1/automations': ['then.secret'],
   '/api/v1/automations/:id': ['then.secret'],
+  '/api/v1/integrations': ['auth.secret', 'auth.extra.*'],
+  '/api/v1/integrations/:ref': ['auth.secret', 'auth.extra.*'],
+  '/api/v1/integrations/test': ['auth.secret', 'auth.extra.*'],
 };
 
 const isValueInput = (v: unknown): v is { value: unknown } =>

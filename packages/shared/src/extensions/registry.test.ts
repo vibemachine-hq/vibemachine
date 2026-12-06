@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FakeContextProvider,
+  FakeIntegrationAdapter,
   FakeIntegrationStrategy,
   FakeNotificationChannel,
   FakeProviderAdapter,
@@ -20,6 +21,7 @@ const fakes: { [K in keyof ExtensionTypes]: () => ExtensionTypes[K] } = {
   artifacts: () => new MemoryArtifactStore(),
   context: () => new FakeContextProvider(),
   integration: () => new FakeIntegrationStrategy(),
+  adapter: () => new FakeIntegrationAdapter(),
 };
 
 describe('ExtensionRegistry', () => {

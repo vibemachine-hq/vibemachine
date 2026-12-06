@@ -1,0 +1,708 @@
+/**
+ * Integrations (SPEC §17.44, task VM-817): CRUD with secret refs and allowed projects, Test connection through the
+ * provider's adapter (capabilities and missing scopes), and the periodic health check that raises one `health` inbox
+ * item per failing integration (key `integration:<id>`) and resolves it on recovery.
+ *
+ * Credentials: rows, answers, events and logs carry vault secret names only. Values are revealed in memory for one
+ * adapter call and scrubbed from everything the adapter answers (errors, versions, identities, details).
+ */
+import {
+  INTEGRATION_PROVIDER_KINDS,
+  integrationHealthKey,
+  type ExtensionRegistry,
+  type Integration,
+  type IntegrationAdapter,
+  type IntegrationAuth,
+  type IntegrationAuthInput,
+  type IntegrationCapability,
+  type IntegrationConfig,
+  type IntegrationCreate,
+  type IntegrationHealth,
+  type IntegrationHealthOutcome,
+  type IntegrationKind,
+  type IntegrationPatch,
+  type IntegrationTestOutcome,
+  type IntegrationTestResult,
+  type SecretInput,
+  type UnusedSecrets,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { newId } from '../db/ids.js';
+import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
+import { checkVersion, HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import { HealthItems } from '../inbox/health.js';
+import { looksSecret } from '../mcp/service.js';
+import { secretInputName, secretNameFrom, type InlineSecrets, type SecretVault } from '../secrets/index.js';
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+/** Longest error/detail text kept from an adapter. */
+const TEXT_MAX = 2000;
+const MASK = '***';
+
+export interface IntegrationServiceDeps {
+  repos: Pick<Repositories, 'integrations' | 'projects' | 'inbox'> & Partial<Pick<Repositories, 'events'>>;
+  /** Adapters by provider (extension kind `adapter`). */
+  registry: ExtensionRegistry;
+  vault?: Pick<SecretVault, 'get' | 'reveal'>;
+  /** Resolves pasted values into auto-named vault secrets (task VM-65); absent = names only. */
+  inline?: InlineSecrets;
+  events?: EventBus;
+  /** The master's redactor (known secret values and shapes). */
+  redact?: (text: string) => string;
+  /** `integrations.health_minutes` of the global config (0 = off). */
+  healthMinutes?: () => number;
+  now?: () => number;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
+}
+
+/** Who reads: a project controller sees only integrations its project may use. */
+export interface IntegrationViewer {
+  projectId?: string | null;
+}
+
+/** The next health after one check (§17.44.3): one failure degraded, two in a row (or a revoked credential) failing. */
+export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOutcome, at: string): IntegrationHealth {
+  if (outcome.ok) {
+    return { state: 'ok', error: null, checked_at: at, since: prev.state === 'ok' ? prev.since : at, failures: 0 };
+  }
+  const failures = prev.failures + 1;
+  const state = outcome.revoked || failures >= 2 ? 'failing' : 'degraded';
+  return {
+    state,
+    error: outcome.error ?? 'check failed',
+    checked_at: at,
+    since: prev.state === state ? prev.since : at,
+    failures,
+  };
+}
+
+export class IntegrationService {
+  /** Health checks in flight (one per integration). */
+  private readonly checking = new Set<string>();
+
+  constructor(private readonly deps: IntegrationServiceDeps) {}
+
+  private get repo() {
+    return this.deps.repos.integrations;
+  }
+
+  private nowIso(): string {
+    return new Date((this.deps.now ?? Date.now)()).toISOString();
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.deps.events ? this.deps.events.atomic(fn) : fn();
+  }
+
+  adapter(provider: string): IntegrationAdapter | undefined {
+    return this.deps.registry.get('adapter', provider);
+  }
+
+  /** Kinds a provider can serve: its adapter's, else the spec table; undefined = unknown provider. */
+  private providerKinds(provider: string): readonly IntegrationKind[] | undefined {
+    return this.adapter(provider)?.kinds ?? INTEGRATION_PROVIDER_KINDS[provider];
+  }
+
+  // ── reads ──────────────────────────────────────────────────────────────────
+
+  /**
+   * The row addressed by `ref`: an id, a name (any case) or a former name (newest `integration.renamed` from it).
+   */
+  private find(ref: string): IntegrationRow | undefined {
+    if (ULID.test(ref)) {
+      const byId = this.repo.get(ref);
+      if (byId) return byId;
+    }
+    const byName = this.repo.byName(ref);
+    if (byName) return byName;
+    const key = ref.toLowerCase();
+    const hit = this.deps.repos.events
+      ?.list({ type: 'integration.renamed', limit: 500 })
+      .find((e) => typeof e.data.from === 'string' && e.data.from.toLowerCase() === key);
+    const id = hit?.data.id;
+    return typeof id === 'string' ? this.repo.get(id) : undefined;
+  }
+
+  private row(ref: string, viewer?: IntegrationViewer): IntegrationRow {
+    const row = this.find(ref);
+    if (!row || !this.visible(row, viewer)) throw HttpError.notFound(`integration ${ref} not found`);
+    return row;
+  }
+
+  private visible(row: IntegrationRow, viewer?: IntegrationViewer): boolean {
+    const p = viewer?.projectId;
+    return !p || row.allowed_projects.length === 0 || row.allowed_projects.includes(p);
+  }
+
+  entry(row: IntegrationRow): Integration {
+    return {
+      id: row.id,
+      name: row.name,
+      version: row.version,
+      provider: row.provider,
+      kinds: row.kinds,
+      url: row.url,
+      auth: row.auth,
+      settings: row.settings,
+      capabilities: { items: row.capabilities, detected_at: row.detected_at },
+      last_test: row.last_test ?? null,
+      allowed_projects: row.allowed_projects,
+      enabled: row.enabled,
+      mcp: row.mcp,
+      health: row.health,
+      source: row.source,
+      migrated_from:
+        row.migrated_table && row.migrated_key ? { table: row.migrated_table, key: row.migrated_key } : null,
+      adapter: this.adapter(row.provider) !== undefined,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  list(viewer?: IntegrationViewer): Integration[] {
+    return this.repo
+      .list()
+      .filter((r) => this.visible(r, viewer))
+      .map((r) => this.entry(r));
+  }
+
+  get(ref: string, viewer?: IntegrationViewer): Integration {
+    return this.entry(this.row(ref, viewer));
+  }
+
+  /** Enabled integrations a project may use (runs and roles, VM-818/821). */
+  forProject(projectId: string, kind?: IntegrationKind): Integration[] {
+    return this.list({ projectId }).filter((i) => i.enabled && (!kind || i.kinds.includes(kind)));
+  }
+
+  // ── writes ─────────────────────────────────────────────────────────────────
+
+  private checkFreeName(name: string, self?: string): void {
+    const taken = this.repo.byName(name);
+    if (taken && taken.id !== self) {
+      throw HttpError.conflict(`integration ${taken.name} already exists (names ignore case)`, {
+        reason: 'exists',
+        field: 'name',
+      });
+    }
+  }
+
+  private checkKinds(provider: string, kinds: readonly IntegrationKind[] | undefined): IntegrationKind[] {
+    const supported = this.providerKinds(provider);
+    if (!supported) {
+      const known = [...new Set([...Object.keys(INTEGRATION_PROVIDER_KINDS), ...this.deps.registry.names('adapter')])];
+      throw HttpError.badRequest(`unknown provider ${provider} (known: ${known.sort().join(', ')})`, {
+        field: 'provider',
+      });
+    }
+    if (!kinds) return [...supported];
+    const wrong = kinds.filter((k) => !supported.includes(k));
+    if (wrong.length) {
+      throw HttpError.badRequest(
+        `provider ${provider} cannot serve ${wrong.join(', ')} (it serves ${supported.join(', ')})`,
+        { reason: 'wrong_kind', field: 'kinds' },
+      );
+    }
+    return [...new Set(kinds)];
+  }
+
+  /** Project ids or slugs → ids (404 for an unknown one). */
+  private projectIds(refs: readonly string[]): string[] {
+    const out: string[] = [];
+    for (const ref of refs) {
+      const p = this.deps.repos.projects.resolve(ref);
+      if (!p) throw HttpError.badRequest(`project ${ref} not found`, { field: 'allowed_projects' });
+      if (!out.includes(p.id)) out.push(p.id);
+    }
+    return out;
+  }
+
+  /** Adapter schema + no secret-looking literals anywhere in `settings` (§17.44.1). */
+  private checkSettings(provider: string, settings: Record<string, unknown>): Record<string, unknown> {
+    const problems: string[] = [];
+    const walk = (value: unknown, path: string, key: string) => {
+      if (typeof value === 'string') {
+        if (looksSecret(key, value)) {
+          problems.push(`settings.${path} looks like a secret: store it in the vault and reference it from auth`);
+        }
+      } else if (Array.isArray(value)) {
+        value.forEach((v, i) => walk(v, `${path}[${i}]`, key));
+      } else if (value && typeof value === 'object') {
+        for (const [k, v] of Object.entries(value)) walk(v, path ? `${path}.${k}` : k, k);
+      }
+    };
+    walk(settings, '', '');
+    if (problems.length) throw HttpError.badRequest(problems.join('; '), { problems });
+    const schema = this.adapter(provider)?.settingsSchema;
+    if (!schema) return settings;
+    const parsed = schema.safeParse(settings);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `settings.${i.path.join('.')}: ${i.message}`);
+      throw HttpError.badRequest(issues.join('; '), { problems: issues });
+    }
+    return parsed.data as Record<string, unknown>;
+  }
+
+  /** A secret field input → the vault name to store (a pasted value becomes `INTEGRATION_<NAME>_<FIELD>`). */
+  private secretName(
+    input: SecretInput,
+    owner: { id: string; name: string; field: string; current: string | null; actor: string },
+  ): string {
+    const inline = this.deps.inline;
+    if (!inline) {
+      const named = secretInputName(input);
+      if (named === undefined) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+      return named;
+    }
+    return inline.resolve(input, {
+      kind: 'integration',
+      id: owner.id,
+      suggest: secretNameFrom(`INTEGRATION_${owner.name}_${owner.field}`),
+      current: owner.current,
+      actor: owner.actor,
+    });
+  }
+
+  private auth(
+    input: IntegrationAuthInput | undefined,
+    current: IntegrationAuth | null,
+    owner: { id: string; name: string; actor: string },
+  ): IntegrationAuth {
+    if (!input) return current ?? { method: 'none', secret: null, username: null, extra: {} };
+    if (input.method === 'none' && (input.secret || Object.keys(input.extra ?? {}).length)) {
+      throw HttpError.badRequest('auth method none takes no secret', { field: 'auth.secret' });
+    }
+    const secret =
+      input.secret === undefined
+        ? (current?.secret ?? null)
+        : input.secret === null
+          ? null
+          : this.secretName(input.secret, { ...owner, field: 'TOKEN', current: current?.secret ?? null });
+    if (input.method !== 'none' && input.method !== 'device_login' && !secret) {
+      throw HttpError.badRequest(`auth method ${input.method} needs a secret`, { field: 'auth.secret' });
+    }
+    const extra: Record<string, string> = input.extra === undefined ? { ...(current?.extra ?? {}) } : {};
+    for (const [key, value] of Object.entries(input.extra ?? {})) {
+      extra[key] = this.secretName(value, { ...owner, field: key, current: current?.extra[key] ?? null });
+    }
+    const username = input.username === undefined ? (current?.username ?? null) : input.username;
+    return { method: input.method, secret, username, extra };
+  }
+
+  private publish(type: string, row: IntegrationRow, actor: string, summary: string, data: object = {}): void {
+    this.deps.events?.publish({
+      type,
+      actor,
+      summary,
+      data: {
+        id: row.id,
+        name: row.name,
+        provider: row.provider,
+        kinds: row.kinds,
+        url: row.url,
+        enabled: row.enabled,
+        version: row.version,
+        ...data,
+      },
+    });
+  }
+
+  create(body: IntegrationCreate, actor: string): Integration {
+    this.checkFreeName(body.name);
+    const kinds = this.checkKinds(body.provider, body.kinds);
+    const adapter = this.adapter(body.provider);
+    const url = body.url ? body.url.replace(/\/+$/, '') : null;
+    if (adapter?.needsUrl && !url)
+      throw HttpError.badRequest(`provider ${body.provider} needs a url`, { field: 'url' });
+    if (adapter && body.auth && !adapter.authMethods.includes(body.auth.method)) {
+      throw HttpError.badRequest(
+        `provider ${body.provider} takes auth ${adapter.authMethods.join(', ')}, not ${body.auth.method}`,
+        { field: 'auth.method' },
+      );
+    }
+    const settings = this.checkSettings(body.provider, body.settings ?? {});
+    const allowed = this.projectIds(body.allowed_projects ?? []);
+    const id = newId();
+    // The pasted secrets and the row commit together (a refused insert leaves no stray vault secret).
+    const row = this.atomic(() => {
+      const created = this.repo.create({
+        id,
+        name: body.name,
+        provider: body.provider,
+        kinds,
+        url,
+        auth: this.auth(body.auth, null, { id, name: body.name, actor }),
+        settings,
+        capabilities: [],
+        allowed_projects: allowed,
+        enabled: body.enabled ?? true,
+        mcp: { enabled: false },
+        health: UNKNOWN_HEALTH,
+        source: 'owner',
+        migrated_table: null,
+        migrated_key: null,
+      });
+      this.publish('integration.created', created, actor, `integration ${created.name} added (${created.provider})`);
+      return created;
+    });
+    return this.entry(row);
+  }
+
+  patch(ref: string, body: IntegrationPatch, ifMatch: number[] | undefined, actor: string): Integration {
+    const row = this.row(ref);
+    if (row.source === 'builtin' || row.source === 'env') {
+      throw HttpError.conflict(
+        `integration ${row.name} is ${row.source === 'env' ? "configured by the master's environment" : 'built in'} and cannot be changed here`,
+        { reason: row.source },
+      );
+    }
+    checkVersion(row, ifMatch);
+    const rename = body.name !== undefined && body.name !== row.name ? body.name : undefined;
+    if (rename) this.checkFreeName(rename, row.id);
+    const kinds = body.kinds !== undefined ? this.checkKinds(row.provider, body.kinds) : undefined;
+    const settings = body.settings !== undefined ? this.checkSettings(row.provider, body.settings) : undefined;
+    const allowed = body.allowed_projects !== undefined ? this.projectIds(body.allowed_projects) : undefined;
+    const url = body.url === undefined ? undefined : body.url ? body.url.replace(/\/+$/, '') : null;
+    const adapter = this.adapter(row.provider);
+    if (adapter?.needsUrl && url === null) throw HttpError.badRequest(`provider ${row.provider} needs a url`);
+    if (adapter && body.auth && !adapter.authMethods.includes(body.auth.method)) {
+      throw HttpError.badRequest(`provider ${row.provider} takes auth ${adapter.authMethods.join(', ')}`, {
+        field: 'auth.method',
+      });
+    }
+    const credentialChanged = body.auth !== undefined;
+    const updated = this.atomic(() => {
+      const auth =
+        body.auth !== undefined
+          ? this.auth(body.auth, row.auth, { id: row.id, name: rename ?? row.name, actor })
+          : undefined;
+      const next = this.repo.update(row.id, {
+        ...(rename ? { name: rename } : {}),
+        ...(kinds ? { kinds } : {}),
+        ...(url !== undefined ? { url } : {}),
+        ...(auth ? { auth } : {}),
+        ...(settings ? { settings } : {}),
+        ...(allowed ? { allowed_projects: allowed } : {}),
+        ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+      })!;
+      if (rename) {
+        this.publish('integration.renamed', next, actor, `integration renamed ${row.name} → ${rename}`, {
+          from: row.name,
+        });
+      }
+      const changed = Object.keys(body).filter((k) => k !== 'name');
+      if (changed.length) {
+        this.publish('integration.updated', next, actor, `integration ${next.name} changed (${changed.join(', ')})`, {
+          changed,
+        });
+      }
+      return next;
+    });
+    if (body.enabled === false) this.health().resolve(integrationHealthKey(row.id), 'integration disabled');
+    // Rotation (§17.44.4): a new credential is re-tested at once; a pass resolves a failing item.
+    if (credentialChanged && updated.enabled && this.adapter(updated.provider)) {
+      void this.test(updated.id, actor).catch((err) =>
+        this.deps.log?.('integration re-test failed', { id: updated.id, err: this.scrub(String(err), []) }),
+      );
+    }
+    return this.entry(updated);
+  }
+
+  delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
+    const row = this.row(ref);
+    if (row.source === 'builtin' || row.source === 'env') {
+      throw HttpError.conflict(
+        `integration ${row.name} is ${row.source === 'env' ? 'env-seeded' : 'built in'} and cannot be removed`,
+        {
+          reason: row.source,
+        },
+      );
+    }
+    const refs = [row.auth.secret, ...Object.values(row.auth.extra)];
+    const result = this.atomic(() => {
+      this.repo.delete(row.id);
+      this.publish('integration.deleted', row, actor, `integration ${row.name} removed`);
+      const unused = this.deps.inline?.unused(refs) ?? [];
+      const deleted = opts.deleteSecret && unused.length ? this.deps.inline!.deleteUnused(unused, actor) : [];
+      return { unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
+    });
+    this.health().resolve(integrationHealthKey(row.id), 'integration removed');
+    return { ok: true, ...result };
+  }
+
+  // ── secrets (inline secret users, task VM-65) ──────────────────────────────
+
+  /** Every secret reference of every integration, for the vault's `used_by` and renames. */
+  *secretRefs(): Generator<{ secret: string; kind: string; id: string; label: string }> {
+    for (const r of this.repo.list()) {
+      for (const secret of [r.auth.secret, ...Object.values(r.auth.extra)]) {
+        if (secret) yield { secret, kind: 'integration', id: r.id, label: `integration ${r.name}` };
+      }
+    }
+  }
+
+  /** A vault secret was renamed: references follow (inside the rename's transaction). */
+  renameSecret(from: string, to: string): void {
+    for (const r of this.repo.list()) {
+      const extra = Object.fromEntries(Object.entries(r.auth.extra).map(([k, v]) => [k, v === from ? to : v]));
+      if (r.auth.secret !== from && !Object.values(r.auth.extra).includes(from)) continue;
+      this.repo.update(r.id, { auth: { ...r.auth, secret: r.auth.secret === from ? to : r.auth.secret, extra } });
+    }
+  }
+
+  // ── test and health ────────────────────────────────────────────────────────
+
+  private reveal(name: string): string {
+    const vault = this.deps.vault;
+    if (!vault?.get(name)) throw new Error(`vault secret ${name} not found`);
+    return vault.reveal(name);
+  }
+
+  /** The adapter's config with credentials resolved (in memory only). */
+  private config(row: Pick<IntegrationRow, 'id' | 'name' | 'provider' | 'kinds' | 'url' | 'settings' | 'auth'>) {
+    const extra: Record<string, string> = {};
+    for (const [k, v] of Object.entries(row.auth.extra)) extra[k] = this.reveal(v);
+    const cfg: IntegrationConfig = {
+      id: row.id,
+      name: row.name,
+      provider: row.provider,
+      kinds: row.kinds,
+      url: row.url,
+      settings: row.settings,
+      auth: {
+        method: row.auth.method,
+        username: row.auth.username,
+        secret: row.auth.secret ? this.reveal(row.auth.secret) : null,
+        extra,
+      },
+    };
+    return cfg;
+  }
+
+  /** Removes credential values (and anything the redactor knows) from adapter text. */
+  private scrub(text: string, values: readonly (string | null)[]): string {
+    let out = text;
+    for (const v of values) if (v && v.length >= 4) out = out.split(v).join(MASK);
+    out = this.deps.redact ? this.deps.redact(out) : out;
+    return out.slice(0, TEXT_MAX);
+  }
+
+  private secretsOf(cfg: IntegrationConfig | undefined): (string | null)[] {
+    return cfg ? [cfg.auth.secret, ...Object.values(cfg.auth.extra)] : [];
+  }
+
+  private result(
+    outcome: IntegrationTestOutcome,
+    cfg: IntegrationConfig | undefined,
+    at: string,
+  ): IntegrationTestResult {
+    const values = this.secretsOf(cfg);
+    const clean = (s: string | null | undefined) => (s == null ? null : this.scrub(s, values));
+    const capabilities: IntegrationCapability[] = outcome.capabilities.map((c) => ({
+      name: c.name,
+      ok: c.ok,
+      missing_scopes: c.missing_scopes.map((s) => this.scrub(s, values)),
+      detail: clean(c.detail),
+    }));
+    return {
+      ok: outcome.ok,
+      reachable: outcome.reachable,
+      version: clean(outcome.version),
+      identity: clean(outcome.identity),
+      capabilities,
+      missing_scopes: [...new Set(capabilities.flatMap((c) => c.missing_scopes))],
+      error: clean(outcome.error),
+      tested_at: at,
+    };
+  }
+
+  private async runTest(
+    row: Pick<IntegrationRow, 'id' | 'name' | 'provider' | 'kinds' | 'url' | 'settings' | 'auth'>,
+    resolve: () => IntegrationConfig,
+  ): Promise<IntegrationTestResult> {
+    const at = this.nowIso();
+    const adapter = this.adapter(row.provider);
+    if (!adapter) {
+      return this.result(
+        {
+          ok: false,
+          reachable: false,
+          capabilities: [],
+          error: `no adapter for provider ${row.provider} on this master yet (planned in the integrations milestones)`,
+        },
+        undefined,
+        at,
+      );
+    }
+    let cfg: IntegrationConfig | undefined;
+    try {
+      cfg = resolve();
+    } catch (err) {
+      return this.result(
+        { ok: false, reachable: false, capabilities: [], error: err instanceof Error ? err.message : String(err) },
+        undefined,
+        at,
+      );
+    }
+    let outcome: IntegrationTestOutcome;
+    try {
+      outcome = await adapter.test(cfg);
+    } catch (err) {
+      outcome = {
+        ok: false,
+        reachable: false,
+        capabilities: [],
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+    return this.result(outcome, cfg, at);
+  }
+
+  /** Test connection (§17.44.3): stores capabilities and `last_test`, publishes `integration.tested`. */
+  async test(ref: string, actor: string): Promise<IntegrationTestResult> {
+    const row = this.row(ref);
+    const result = await this.runTest(row, () => this.config(row));
+    const current = this.repo.get(row.id);
+    if (!current) return result; // removed meanwhile
+    const patch: Parameters<typeof this.repo.noteCheck>[1] = { last_test: result };
+    if (result.ok) {
+      patch.capabilities = result.capabilities;
+      patch.detected_at = result.tested_at;
+    }
+    this.atomic(() => {
+      const after = this.repo.noteCheck(row.id, patch) ?? current;
+      this.publish(
+        'integration.tested',
+        after,
+        actor,
+        `integration ${after.name} tested: ${result.ok ? 'ok' : `failed (${result.error ?? 'error'})`}`,
+        { ok: result.ok, missing_scopes: result.missing_scopes, error: result.error },
+      );
+    });
+    // A passing test is a successful check: health recovers (rotation resolves a failing item at once).
+    if (result.ok && current.enabled) this.applyHealth(current, { ok: true });
+    return result;
+  }
+
+  /** Tests a draft before it is added (`POST /integrations/test`): nothing is stored; pasted values stay in memory. */
+  async testDraft(body: IntegrationCreate): Promise<IntegrationTestResult> {
+    const kinds = this.checkKinds(body.provider, body.kinds);
+    const settings = this.checkSettings(body.provider, body.settings ?? {});
+    const valueOf = (input: SecretInput) => {
+      const named = secretInputName(input);
+      return named !== undefined ? this.reveal(named) : (input as { value: string }).value;
+    };
+    const draft = {
+      id: '00000000000000000000000000',
+      name: body.name,
+      provider: body.provider,
+      kinds,
+      url: body.url ? body.url.replace(/\/+$/, '') : null,
+      settings,
+      auth: { method: body.auth?.method ?? 'none', secret: null, username: body.auth?.username ?? null, extra: {} },
+    } satisfies Parameters<typeof this.config>[0];
+    return this.runTest(draft, () => ({
+      ...draft,
+      auth: {
+        method: draft.auth.method,
+        username: draft.auth.username,
+        secret: body.auth?.secret ? valueOf(body.auth.secret) : null,
+        extra: Object.fromEntries(Object.entries(body.auth?.extra ?? {}).map(([k, v]) => [k, valueOf(v)])),
+      },
+    }));
+  }
+
+  private health(): HealthItems {
+    return new HealthItems({
+      repos: this.deps.repos,
+      events: this.deps.events,
+      ...(this.deps.now ? { now: this.deps.now } : {}),
+    });
+  }
+
+  /** Projects an integration serves, for the health item. */
+  private affected(row: IntegrationRow): string {
+    if (row.allowed_projects.length === 0) return 'every project';
+    return row.allowed_projects.map((id) => this.deps.repos.projects.get(id)?.slug ?? id).join(', ');
+  }
+
+  /** Applies one check result: stores health, publishes `integration.health` on a change, raises/resolves the item. */
+  private applyHealth(row: IntegrationRow, outcome: IntegrationHealthOutcome): IntegrationHealth {
+    const prev = row.health;
+    const next = nextHealth(prev, outcome, this.nowIso());
+    this.atomic(() => {
+      const after = this.repo.noteCheck(row.id, { health: next }) ?? row;
+      if (next.state !== prev.state) {
+        this.publish(
+          'integration.health',
+          after,
+          'system',
+          `integration ${row.name} is ${next.state}${next.error ? `: ${next.error}` : ''}`,
+          { state: next.state, from: prev.state, error: next.error },
+        );
+      }
+    });
+    const key = integrationHealthKey(row.id);
+    if (next.state === 'failing') {
+      this.health().raise({
+        key,
+        title: `Integration ${row.name} is failing`,
+        context: [
+          `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} failed ${next.failures} health check${next.failures === 1 ? '' : 's'} in a row.`,
+          `Error: ${next.error ?? 'unknown'}`,
+          `Kinds: ${row.kinds.join(', ')}. Projects: ${this.affected(row)}.`,
+          `Check it with \`vibem integration test ${row.name}\`; fix the credential with \`vibem integration set ${row.name} --token -\`.`,
+        ].join('\n'),
+        urgency: 'normal',
+      });
+    } else if (next.state === 'ok') {
+      this.health().resolve(key, `integration ${row.name} answers again`);
+    }
+    return next;
+  }
+
+  /** One health check of an integration now (the adapter's cheapest authenticated call). */
+  async checkHealth(ref: string): Promise<IntegrationHealth> {
+    const row = this.row(ref);
+    const adapter = this.adapter(row.provider);
+    if (!adapter || !row.enabled) return row.health;
+    if (this.checking.has(row.id)) return row.health;
+    this.checking.add(row.id);
+    try {
+      let cfg: IntegrationConfig | undefined;
+      let outcome: IntegrationHealthOutcome;
+      try {
+        cfg = this.config(row);
+        outcome = await adapter.health(cfg);
+      } catch (err) {
+        outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+      if (outcome.error) outcome = { ...outcome, error: this.scrub(outcome.error, this.secretsOf(cfg)) };
+      const current = this.repo.get(row.id);
+      if (!current || !current.enabled) return row.health;
+      return this.applyHealth(current, outcome);
+    } finally {
+      this.checking.delete(row.id);
+    }
+  }
+
+  /**
+   * The periodic pass: every enabled integration with an adapter whose last check is `integrations.health_minutes`
+   * old. Roles (VM-818) will narrow this to integrations a role or an allowed project uses.
+   */
+  async healthTick(): Promise<number> {
+    const minutes = this.deps.healthMinutes?.() ?? 15;
+    if (minutes <= 0) return 0;
+    const now = (this.deps.now ?? Date.now)();
+    let checked = 0;
+    for (const row of this.repo.list()) {
+      if (!row.enabled || !this.adapter(row.provider)) continue;
+      const last = row.health.checked_at ? Date.parse(row.health.checked_at) : 0;
+      if (now - last < minutes * 60_000) continue;
+      await this.checkHealth(row.id);
+      checked++;
+    }
+    return checked;
+  }
+}

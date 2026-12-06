@@ -881,6 +881,11 @@ function build() {
       proxy_queue_wait_s: z.number().int().min(1).max(86_400),
       proxy_op_timeout_min: z.number().int().min(1).max(1440),
     }),
+    /** Integrations (SPEC §17.44, task VM-817). */
+    integrations: obj({
+      /** Minutes between health checks of enabled integrations (§17.44.3); 0 = off. Owner-only. */
+      health_minutes: z.number().int().min(0).max(1440),
+    }),
     /**
      * Pre-push scan of public mirror pushes (task VM-869): every `mirror_push` first scans the commits the mirror lacks
      * with gitleaks, this blob-size limit and the denied path patterns; findings block the push. Owner-only.
@@ -1441,6 +1446,9 @@ export const DEFAULT_CONFIG: Config = {
     proxy_max_queued: 50,
     proxy_queue_wait_s: 600,
     proxy_op_timeout_min: 30,
+  },
+  integrations: {
+    health_minutes: 15,
   },
   mirrors: {
     max_blob_mb: 50,

@@ -7,3 +7,4 @@ export * from './trigger.js';
 export * from './artifacts.js';
 export * from './context.js';
 export * from './integration.js';
+export * from './integration-adapter.js';

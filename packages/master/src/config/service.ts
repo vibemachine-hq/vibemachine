@@ -211,6 +211,8 @@ const STRICT_OWNER_PATHS = [
   'git.proxy_max_queued',
   'git.proxy_queue_wait_s',
   'git.proxy_op_timeout_min',
+  // Integrations (task VM-817, SPEC §17.44.5): health checks and project roles route credentials and approvals.
+  'integrations',
 ] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */

@@ -1956,6 +1956,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
+    'integrations.health_minutes': {
+      label: 'Check integrations every',
+      description:
+        'Minutes between health checks of enabled integrations (the cheapest authenticated call of each). One failure ' +
+        'marks it degraded, two in a row failing with an inbox item; the next success clears it. 0 = never check.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+    },
     'git.push_max_blob_mb': {
       label: 'Agent push blob limit',
       description:

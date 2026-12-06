@@ -116,6 +116,8 @@ import { ArtifactService, LocalArtifactStore } from './artifacts/index.js';
 import { registerRepoRoutes } from './api/repos.js';
 import { registerGitAccountRoutes } from './api/git-account.js';
 import { registerGitRoutes } from './api/git.js';
+import { registerIntegrationRoutes } from './api/integrations.js';
+import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
@@ -750,6 +752,51 @@ export async function buildApp({
         })
       : undefined;
   gitProviders?.seed();
+  // Integrations (SPEC §17.44, task VM-817): adapters come from the extension registry (kind `adapter`).
+  const integrationService = db
+    ? new IntegrationService({
+        repos: db.repos,
+        registry,
+        ...(secretVault ? { vault: secretVault } : {}),
+        ...(inlineSecrets ? { inline: inlineSecrets } : {}),
+        ...(bus ? { events: bus } : {}),
+        redact: (text) => redactor.redactString(text),
+        healthMinutes: () => {
+          try {
+            return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.integrations
+              .health_minutes;
+          } catch {
+            return 15; // invalid global config: the default
+          }
+        },
+        now,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (integrationService && inlineSecrets) {
+    inlineSecrets.addSource(
+      () => integrationService.secretRefs(),
+      (from, to) => integrationService.renameSecret(from, to),
+    );
+  }
+  if (integrationService) {
+    // Health checks (§17.44.3): every minute, each integration when its `integrations.health_minutes` is due.
+    let integrationTimer: NodeJS.Timeout | undefined;
+    let integrationBusy = false;
+    const integrationTick = () => {
+      if (integrationBusy) return;
+      integrationBusy = true;
+      integrationService
+        .healthTick()
+        .catch((err) => app.log.warn({ err }, 'integration health check failed'))
+        .finally(() => (integrationBusy = false));
+    };
+    app.addHook('onReady', async () => {
+      integrationTimer = setInterval(integrationTick, 60_000);
+      integrationTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(integrationTimer));
+  }
   const gitProvider = git ?? gitProviders?.default() ?? envGit;
   const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);
   // Pull requests and issues of the git provider (SPEC §17.13, task VM-21): every `git.poll_minutes` and on demand.
@@ -2761,6 +2808,7 @@ export async function buildApp({
             ...(lsRemote ? { lsRemote } : {}),
           },
         );
+        if (integrationService) registerIntegrationRoutes(api, { repos: db.repos }, integrationService);
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
         registerPermissionRoutes(api, { repos: db.repos });
         registerPreferencesRoutes(

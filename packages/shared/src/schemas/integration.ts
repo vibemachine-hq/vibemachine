@@ -1,0 +1,271 @@
+/**
+ * Integrations (SPEC §17.44, task VM-817): one entity for everything VibeMachine talks to outside itself — git hosts,
+ * registries, notification services, AI providers, trackers, deploy targets, secret backends and third-party MCP
+ * servers. Credentials are secret refs (vault names), never values: answers, events and logs carry names only.
+ */
+import { z } from 'zod';
+import { LINE_CONTROL_CHARS, Ulid, Version } from './common.js';
+import { SecretInput, SecretName } from './misc.js';
+import { named } from './registry.js';
+
+/** Roles an integration can serve (§17.44.2). */
+export const INTEGRATION_KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'] as const;
+export const IntegrationKind = named('IntegrationKind', z.enum(INTEGRATION_KINDS));
+export type IntegrationKind = z.infer<typeof IntegrationKind>;
+
+/**
+ * The providers of the spec (§17.44.2) and the kinds each can serve. A provider without an adapter on this master can
+ * still be recorded (migration, later milestones); its Test answers that no adapter is available. Adapters registered
+ * by tests or plugins add their own providers with the kinds they declare.
+ */
+export const INTEGRATION_PROVIDER_KINDS: Readonly<Record<string, readonly IntegrationKind[]>> = {
+  vibemachine: ['git', 'registry'],
+  gitea: ['git', 'registry', 'tracker'],
+  forgejo: ['git', 'registry', 'tracker'],
+  github: ['git', 'registry', 'tracker'],
+  gitlab: ['git', 'registry', 'tracker'],
+  bitbucket: ['git'],
+  oci: ['registry'],
+  harbor: ['registry'],
+  ghcr: ['registry'],
+  dockerhub: ['registry'],
+  webpush: ['notify'],
+  ntfy: ['notify'],
+  telegram: ['notify'],
+  discord: ['notify'],
+  slack: ['notify'],
+  matrix: ['notify'],
+  smtp: ['notify'],
+  webhook: ['notify'],
+  claude: ['ai'],
+  codex: ['ai'],
+  gemini: ['ai'],
+  openrouter: ['ai'],
+  ollama: ['ai'],
+  jira: ['tracker'],
+  plane: ['tracker'],
+  ssh: ['deploy'],
+  docker: ['deploy'],
+  portainer: ['deploy'],
+  kubernetes: ['deploy'],
+  vault: ['secrets'],
+  mcp: ['mcp'],
+};
+
+/** Stable capability names per kind (§17.44.3). Features check these, never provider names. */
+export const INTEGRATION_CAPABILITIES: Readonly<Record<IntegrationKind, readonly string[]>> = {
+  git: [
+    'repos.read',
+    'repos.create',
+    'repos.delete',
+    'push',
+    'scoped_tokens',
+    'branch_protection',
+    'merge',
+    'pull_requests',
+    'webhooks',
+    'push_events',
+    'deploy_keys',
+    'machine_account',
+  ],
+  registry: ['registry.pull', 'registry.push', 'registry.delete', 'registry.catalog'],
+  tracker: ['issues.read', 'issues.write', 'comments', 'labels', 'webhooks'],
+  notify: ['send', 'actions', 'two_way', 'attachments'],
+  ai: ['runs', 'models', 'limits', 'device_login'],
+  deploy: ['deploy', 'health', 'logs', 'rollback'],
+  secrets: ['secrets.read', 'secrets.list', 'secrets.write'],
+  mcp: [],
+};
+
+/** Auth methods (§17.44.1). */
+export const INTEGRATION_AUTH_METHODS = ['token', 'basic', 'ssh_key', 'app', 'device_login', 'none'] as const;
+export const IntegrationAuthMethod = z.enum(INTEGRATION_AUTH_METHODS);
+export type IntegrationAuthMethod = z.infer<typeof IntegrationAuthMethod>;
+
+/** Where a row comes from: `builtin` and `env` rows are not edited or deleted through the API. */
+export const INTEGRATION_SOURCES = ['builtin', 'env', 'owner', 'migrated'] as const;
+export type IntegrationSource = (typeof INTEGRATION_SOURCES)[number];
+
+export const INTEGRATION_HEALTH_STATES = ['ok', 'degraded', 'failing', 'unknown'] as const;
+export type IntegrationHealthState = (typeof INTEGRATION_HEALTH_STATES)[number];
+
+/** Key of an integration's `health` inbox item (§17.44.3). */
+export const integrationHealthKey = (id: string): string => `integration:${id}`;
+
+/**
+ * Integration name: 1–64 characters, no `/`, no control characters, no leading/trailing spaces; unique across all
+ * integrations ignoring case. Not a ULID (a ULID-shaped name would be ambiguous with ids in `:ref` params).
+ */
+export const IntegrationName = named(
+  'IntegrationName',
+  z
+    .string()
+    .min(1)
+    .max(64)
+    .refine((s) => s.trim() === s, { message: 'no leading or trailing spaces' })
+    .refine((s) => !s.includes('/'), { message: 'no "/" in integration names' })
+    .refine((s) => !LINE_CONTROL_CHARS.test(s), { message: 'no control characters' })
+    .refine((s) => !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(s), { message: 'a ULID-shaped name would read as an id' }),
+  'Integration name: 1-64 characters without "/" (unique, case-insensitive)',
+);
+
+const ProviderName = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, 'expected a provider such as gitea or ntfy');
+
+/** A service base URL: http(s), no user/password (credentials are secret refs). */
+const IntegrationUrl = z
+  .url()
+  .max(500)
+  .refine((u) => /^https?:\/\//i.test(u), { message: 'expected an http(s) URL' })
+  .refine(
+    (u) => {
+      try {
+        const p = new URL(u);
+        return !p.username && !p.password;
+      } catch {
+        return false;
+      }
+    },
+    { message: 'put credentials in auth.secret (a vault secret), not in the URL' },
+  );
+
+/** Provider settings: flat-ish JSON, validated by the adapter; never a secret (secret-looking literals are refused). */
+const IntegrationSettings = z.record(z.string().min(1).max(100), z.unknown());
+
+/** Auth as written: `secret` and `extra` take a vault secret name or a pasted `{"value"}` (stored, never echoed). */
+export const IntegrationAuthInput = named(
+  'IntegrationAuthInput',
+  z.strictObject({
+    method: IntegrationAuthMethod,
+    secret: SecretInput.nullable().optional(),
+    username: z.string().min(1).max(200).nullable().optional(),
+    /** Further secret refs by purpose (a registry `pull_secret`, a webhook signing secret). */
+    extra: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), SecretInput).optional(),
+  }),
+);
+export type IntegrationAuthInput = z.infer<typeof IntegrationAuthInput>;
+
+/** Auth as stored and answered: secret refs (names) only. */
+export const IntegrationAuth = named(
+  'IntegrationAuth',
+  z.object({
+    method: IntegrationAuthMethod,
+    /** Vault secret name, never the value. */
+    secret: SecretName.nullable(),
+    username: z.string().nullable(),
+    extra: z.record(z.string(), SecretName),
+  }),
+);
+export type IntegrationAuth = z.infer<typeof IntegrationAuth>;
+
+/** One detected capability (§17.44.3). */
+export const IntegrationCapability = named(
+  'IntegrationCapability',
+  z.object({
+    name: z.string(),
+    ok: z.boolean(),
+    /** Token scopes the credential lacks for this capability (e.g. `pull_requests: write`). */
+    missing_scopes: z.array(z.string()),
+    detail: z.string().nullable(),
+  }),
+);
+export type IntegrationCapability = z.infer<typeof IntegrationCapability>;
+
+export const IntegrationHealth = named(
+  'IntegrationHealth',
+  z.object({
+    state: z.enum(INTEGRATION_HEALTH_STATES),
+    error: z.string().nullable(),
+    checked_at: z.string().nullable(),
+    /** When the current state began. */
+    since: z.string().nullable(),
+    /** Failed checks in a row (2 = `failing`). */
+    failures: z.int().min(0),
+  }),
+);
+export type IntegrationHealth = z.infer<typeof IntegrationHealth>;
+
+/** `POST /integrations/:ref/test` and `POST /integrations/test` (§17.44.3): never carries a credential. */
+export const IntegrationTestResult = named(
+  'IntegrationTestResult',
+  z.object({
+    ok: z.boolean(),
+    /** The service answered at all. */
+    reachable: z.boolean(),
+    version: z.string().nullable(),
+    /** Who the credential belongs to (user, bot, account), when the provider says. */
+    identity: z.string().nullable(),
+    capabilities: z.array(IntegrationCapability),
+    /** Every missing scope across the capabilities, deduplicated. */
+    missing_scopes: z.array(z.string()),
+    error: z.string().nullable(),
+    tested_at: z.string(),
+  }),
+);
+export type IntegrationTestResult = z.infer<typeof IntegrationTestResult>;
+
+export const Integration = named(
+  'Integration',
+  z.object({
+    id: Ulid,
+    name: z.string(),
+    version: Version,
+    provider: z.string(),
+    kinds: z.array(IntegrationKind),
+    url: z.string().nullable(),
+    auth: IntegrationAuth,
+    settings: z.record(z.string(), z.unknown()),
+    capabilities: z.object({ items: z.array(IntegrationCapability), detected_at: z.string().nullable() }),
+    last_test: IntegrationTestResult.nullable(),
+    /** Project ids allowed to use it; empty = every project. */
+    allowed_projects: z.array(z.string()),
+    enabled: z.boolean(),
+    /** "MCP for agents" toggle (§17.44.6; details in VM-821). */
+    mcp: z.object({ enabled: z.boolean() }).catchall(z.unknown()),
+    health: IntegrationHealth,
+    source: z.enum(INTEGRATION_SOURCES),
+    migrated_from: z.object({ table: z.string(), key: z.string() }).nullable(),
+    /** This master has an adapter for the provider (Test and health need one). */
+    adapter: z.boolean(),
+    created_at: z.string(),
+    updated_at: z.string(),
+  }),
+  'An integration (SPEC §17.44.1): provider, roles (kinds), secret refs, allowed projects, capabilities and health',
+);
+export type Integration = z.infer<typeof Integration>;
+
+export const IntegrationCreate = named(
+  'IntegrationCreate',
+  z.strictObject({
+    name: IntegrationName,
+    provider: ProviderName,
+    /** Roles it serves; default = every kind of the provider. */
+    kinds: z.array(IntegrationKind).min(1).max(INTEGRATION_KINDS.length).optional(),
+    url: IntegrationUrl.nullable().optional(),
+    auth: IntegrationAuthInput.optional(),
+    settings: IntegrationSettings.optional(),
+    /** Project ids or slugs; empty/absent = every project. */
+    allowed_projects: z.array(z.string().min(1).max(100)).max(500).optional(),
+    enabled: z.boolean().optional(),
+  }),
+);
+export type IntegrationCreate = z.infer<typeof IntegrationCreate>;
+
+export const IntegrationPatch = named(
+  'IntegrationPatch',
+  z.strictObject({
+    /** Rename: the old name keeps resolving (newest `integration.renamed`). */
+    name: IntegrationName.optional(),
+    kinds: z.array(IntegrationKind).min(1).max(INTEGRATION_KINDS.length).optional(),
+    url: IntegrationUrl.nullable().optional(),
+    /** A new pasted `{"value"}` rotates the secret it created; the integration is re-tested at once. */
+    auth: IntegrationAuthInput.optional(),
+    /** Replaces the settings object. */
+    settings: IntegrationSettings.optional(),
+    allowed_projects: z.array(z.string().min(1).max(100)).max(500).optional(),
+    enabled: z.boolean().optional(),
+  }),
+);
+export type IntegrationPatch = z.infer<typeof IntegrationPatch>;
+
+/** `:ref` = the integration's id or name (a former name resolves through its rename). */
+export const IntegrationParams = z.object({ ref: z.string().min(1).max(64) });

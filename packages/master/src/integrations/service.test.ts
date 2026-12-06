@@ -1,0 +1,149 @@
+// Integration health (SPEC §17.44.3, task VM-817): one failure = degraded, two in a row = failing with one health
+// inbox item `integration:<id>`; a revoked credential fails at once; the next success resolves it. Checks run every
+// `integrations.health_minutes` (0 = off) and only for enabled integrations with an adapter.
+import { ExtensionRegistry, integrationHealthKey } from '@vibem/shared';
+import { FakeIntegrationAdapter } from '@vibem/shared/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/index.js';
+import { Redactor } from '../redact.js';
+import { InlineSecrets, SecretVault } from '../secrets/index.js';
+import { IntegrationService, nextHealth } from './service.js';
+
+const TOKEN = 'fake-health-token-value-2024';
+
+describe('integration health (VM-817)', () => {
+  let mdb: MasterDatabase;
+  let adapter: FakeIntegrationAdapter;
+  let service: IntegrationService;
+  let clock: number;
+  let minutes: number;
+
+  beforeEach(() => {
+    mdb = memoryDb();
+    clock = Date.parse('2026-12-06T10:00:00Z');
+    minutes = 15;
+    adapter = new FakeIntegrationAdapter('fakehub', ['git']);
+    const registry = new ExtensionRegistry().register('adapter', adapter);
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 3), redactor: new Redactor() });
+    service = new IntegrationService({
+      repos: mdb.repos,
+      registry,
+      vault,
+      inline: new InlineSecrets(vault, events),
+      events,
+      healthMinutes: () => minutes,
+      now: () => clock,
+    });
+  });
+  afterEach(() => mdb.close());
+
+  const add = (name = 'hub') =>
+    service.create(
+      {
+        name,
+        provider: 'fakehub',
+        url: 'https://hub.example.com',
+        auth: { method: 'token', secret: { value: TOKEN } },
+      },
+      'owner',
+    );
+  const openItems = () => mdb.repos.inbox.list({ status: 'open', type: 'health' });
+  const healthEvents = () => mdb.repos.events.list({ type: 'integration.health', limit: 50 }).map((e) => e.data.state);
+
+  it('degraded after one failure, failing with one item after two, resolved by the next success', async () => {
+    const hub = add();
+    adapter.healthQueue = [
+      { ok: false, error: `timeout talking to hub with ${TOKEN}` },
+      { ok: false, error: 'timeout' },
+      { ok: false, error: 'timeout' },
+      { ok: true },
+    ];
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'degraded', failures: 1 });
+    expect(service.get(hub.id).health.error).toBe('timeout talking to hub with ***');
+    expect(openItems()).toHaveLength(0);
+
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'failing', failures: 2 });
+    const items = openItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ dedup_key: integrationHealthKey(hub.id), title: 'Integration hub is failing' });
+    expect(items[0]?.context).toContain('vibem integration test hub');
+
+    // Still failing: no second item.
+    await service.checkHealth(hub.id);
+    expect(openItems()).toHaveLength(1);
+
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'ok', failures: 0 });
+    expect(openItems()).toHaveLength(0);
+    expect(mdb.repos.inbox.list({ type: 'health' })[0]).toMatchObject({ status: 'resolved' });
+    expect(healthEvents()).toEqual(expect.arrayContaining(['degraded', 'failing', 'ok']));
+    // The adapter got the credential; nothing stored shows it.
+    expect(adapter.calls[0]?.cfg.auth.secret).toBe(TOKEN);
+    expect(JSON.stringify(mdb.repos.events.list({ limit: 500 }))).not.toContain(TOKEN);
+    expect(JSON.stringify(mdb.repos.inbox.list({}))).not.toContain(TOKEN);
+  });
+
+  it('a revoked credential fails at once; a passing Test after rotation resolves it', async () => {
+    const hub = add();
+    adapter.healthQueue = [{ ok: false, error: '401 token revoked', revoked: true }];
+    expect(await service.checkHealth(hub.id)).toMatchObject({ state: 'failing', failures: 1 });
+    expect(openItems()).toHaveLength(1);
+    const result = await service.test(hub.id, 'owner');
+    expect(result.ok).toBe(true);
+    expect(service.get(hub.id).health.state).toBe('ok');
+    expect(openItems()).toHaveLength(0);
+  });
+
+  it('the periodic pass checks due, enabled integrations with an adapter; 0 minutes = off', async () => {
+    const a = add('a');
+    const b = add('b');
+    service.patch(b.id, { enabled: false }, undefined, 'owner');
+    service.create({ name: 'no-adapter', provider: 'ntfy', url: 'https://ntfy.sh' }, 'owner');
+    expect(await service.healthTick()).toBe(1); // only `a`
+    expect(service.get(a.id).health.state).toBe('ok');
+    expect(service.get(b.id).health.state).toBe('unknown');
+    clock += 5 * 60_000;
+    expect(await service.healthTick()).toBe(0); // not due yet
+    clock += 10 * 60_000;
+    expect(await service.healthTick()).toBe(1);
+    minutes = 0;
+    clock += 60 * 60_000;
+    expect(await service.healthTick()).toBe(0);
+  });
+
+  it('disabling or removing a failing integration resolves its item', async () => {
+    const hub = add();
+    adapter.healthQueue = [{ ok: false, revoked: true, error: 'revoked' }];
+    await service.checkHealth(hub.id);
+    expect(openItems()).toHaveLength(1);
+    service.patch(hub.id, { enabled: false }, undefined, 'owner');
+    expect(openItems()).toHaveLength(0);
+    service.patch(hub.id, { enabled: true }, undefined, 'owner');
+    adapter.healthQueue = [{ ok: false, revoked: true, error: 'revoked' }];
+    await service.checkHealth(hub.id);
+    expect(openItems()).toHaveLength(1);
+    service.delete(hub.id, 'owner');
+    expect(openItems()).toHaveLength(0);
+  });
+
+  it('nextHealth keeps `since` while the state holds', () => {
+    const start = { state: 'unknown' as const, error: null, checked_at: null, since: null, failures: 0 };
+    const ok = nextHealth(start, { ok: true }, 't1');
+    expect(nextHealth(ok, { ok: true }, 't2')).toMatchObject({ state: 'ok', since: 't1' });
+    const degraded = nextHealth(ok, { ok: false }, 't3');
+    expect(degraded).toMatchObject({ state: 'degraded', since: 't3', error: 'check failed' });
+    expect(nextHealth(degraded, { ok: false }, 't4')).toMatchObject({ state: 'failing', since: 't4', failures: 2 });
+  });
+
+  it('secret renames follow into integrations; used_by lists them', () => {
+    const hub = add();
+    const name = service.get(hub.id).auth.secret!;
+    expect([...service.secretRefs()]).toEqual([
+      { secret: name, kind: 'integration', id: hub.id, label: 'integration hub' },
+    ]);
+    service.renameSecret(name, 'HUB_TOKEN');
+    expect(service.get(hub.id).auth.secret).toBe('HUB_TOKEN');
+  });
+});

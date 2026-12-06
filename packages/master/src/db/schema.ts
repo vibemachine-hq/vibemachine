@@ -29,6 +29,12 @@ import type {
   DeploymentSource,
   HealthCheckResult,
   HealthCheck,
+  IntegrationAuth,
+  IntegrationCapability,
+  IntegrationHealth,
+  IntegrationKind,
+  IntegrationSource,
+  IntegrationTestResult,
   AutomationWhen,
   AccountNodeState,
   RunControlState,
@@ -1416,6 +1422,41 @@ export const gitProviders = sqliteTable('git_providers', {
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),
 });
+
+/**
+ * Integrations (SPEC §17.44.1, task VM-817): one row per external service. `name_key` = the lower-cased name (names
+ * are unique ignoring case). `auth` holds secret refs only, never values.
+ */
+export const integrations = sqliteTable(
+  'integrations',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    name: text('name').notNull(),
+    name_key: text('name_key').notNull(),
+    provider: text('provider').notNull(),
+    kinds: json<IntegrationKind[]>('kinds').notNull(),
+    url: text('url'),
+    auth: json<IntegrationAuth>('auth').notNull(),
+    settings: json<Record<string, unknown>>('settings').notNull(),
+    capabilities: json<IntegrationCapability[]>('capabilities').notNull(),
+    detected_at: text('detected_at'),
+    last_test: json<IntegrationTestResult | null>('last_test'),
+    allowed_projects: json<string[]>('allowed_projects').notNull(),
+    enabled: bool('enabled').notNull().default(true),
+    mcp: json<{ enabled: boolean } & Record<string, unknown>>('mcp').notNull(),
+    health: json<IntegrationHealth>('health').notNull(),
+    source: text('source').$type<IntegrationSource>().notNull(),
+    migrated_table: text('migrated_table'),
+    migrated_key: text('migrated_key'),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('integrations_name_key_uq').on(t.name_key),
+    uniqueIndex('integrations_migrated_uq').on(t.migrated_table, t.migrated_key),
+  ],
+);
 
 /**
  * The run's system log (task VM-54): lifecycle steps of the master and the node, kept with the run (deleted with it).

@@ -673,6 +673,13 @@
       "when": 1796534995476,
       "tag": "0095_lane_order",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1796570246157,
+      "tag": "0096_integrations",
+      "breakpoints": true
     }
   ]
 }

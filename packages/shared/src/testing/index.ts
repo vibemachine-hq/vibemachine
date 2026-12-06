@@ -12,7 +12,11 @@ import type {
   ContextProvider,
   ContextRequest,
   ContextSnippet,
+  IntegrationAdapter,
+  IntegrationConfig,
+  IntegrationHealthOutcome,
   IntegrationInput,
+  IntegrationTestOutcome,
   IntegrationResult,
   IntegrationStrategy,
   NotificationChannel,
@@ -28,6 +32,7 @@ import type {
   TriggerFired,
   TriggerSource,
 } from '../extensions/index.js';
+import { INTEGRATION_CAPABILITIES, type IntegrationCapability, type IntegrationKind } from '../schemas/integration.js';
 
 /**
  * Fake provider CLI: `command()` runs `vibem-fake-agent` with the prompt on stdin; `parse()` understands JSON lines
@@ -343,5 +348,63 @@ export class FakeIntegrationStrategy implements IntegrationStrategy {
   integrate(input: IntegrationInput): Promise<IntegrationResult> {
     this.calls.push(input);
     return Promise.resolve(this.results.shift() ?? { status: 'merged', commit: '0'.repeat(40) });
+  }
+}
+
+/**
+ * Integration adapter with scripted answers (SPEC §17.44.3, task VM-817): every capability of its kinds is detected
+ * unless listed in `missing` (capability → scopes the credential lacks); `health` answers from `healthQueue` (then ok);
+ * `failWith` makes `test` fail. `calls` records the configs it got (credentials included, for isolation tests).
+ */
+export class FakeIntegrationAdapter implements IntegrationAdapter {
+  readonly capabilities = { dryRun: true };
+  readonly authMethods = ['token', 'basic', 'none'] as const;
+  readonly calls: { op: 'detect' | 'test' | 'health'; cfg: IntegrationConfig }[] = [];
+  missing: Record<string, string[]> = {};
+  healthQueue: IntegrationHealthOutcome[] = [];
+  failWith: string | null = null;
+  version = '1.0.0-fake';
+
+  constructor(
+    readonly name = 'fake',
+    readonly kinds: readonly IntegrationKind[] = ['git', 'tracker'],
+  ) {}
+
+  private caps(): IntegrationCapability[] {
+    return this.kinds.flatMap((k) =>
+      INTEGRATION_CAPABILITIES[k].map((name) => {
+        const missing = this.missing[name] ?? [];
+        return {
+          name,
+          ok: missing.length === 0,
+          missing_scopes: missing,
+          detail: missing.length ? 'missing scopes' : null,
+        };
+      }),
+    );
+  }
+
+  detect(cfg: IntegrationConfig): Promise<readonly IntegrationCapability[]> {
+    this.calls.push({ op: 'detect', cfg });
+    return Promise.resolve(this.caps());
+  }
+
+  test(cfg: IntegrationConfig): Promise<IntegrationTestOutcome> {
+    this.calls.push({ op: 'test', cfg });
+    if (this.failWith) {
+      return Promise.resolve({ ok: false, reachable: false, capabilities: [], error: this.failWith });
+    }
+    return Promise.resolve({
+      ok: true,
+      reachable: true,
+      version: this.version,
+      identity: cfg.auth.username ?? 'fake-user',
+      capabilities: this.caps(),
+    });
+  }
+
+  health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome> {
+    this.calls.push({ op: 'health', cfg });
+    return Promise.resolve(this.healthQueue.shift() ?? { ok: true });
   }
 }
