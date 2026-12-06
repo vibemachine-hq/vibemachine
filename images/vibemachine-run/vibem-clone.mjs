@@ -49,7 +49,9 @@ async function git(repo, args, cwd) {
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean);
-    throw new CloneError(repo, stderr.slice(-3).join(' | ') || `git ${args[0]} failed`);
+    // The whole message (git's reason often comes first, its generic advice last), capped.
+    const text = stderr.join(' | ');
+    throw new CloneError(repo, (text.length > 800 ? `${text.slice(0, 800)}…` : text) || `git ${args[0]} failed`);
   }
 }
 
