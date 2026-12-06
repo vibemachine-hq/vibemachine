@@ -341,9 +341,10 @@ interface ActiveRun {
   };
   /**
    * Interactive session (task 359): stdin stays open across turns; `idle` fires `idleMs` after the last answered
-   * message and lets the CLI go (outcome `idle`, the session dir is kept).
+   * message and lets the CLI go (outcome `idle`, the session dir is kept). `sleep` (task VM-957): the owner asked it to
+   * sleep — it goes idle as soon as every message is answered.
    */
-  interactive?: { idleMs: number; idle?: NodeJS.Timeout; wentIdle: boolean };
+  interactive?: { idleMs: number; idle?: NodeJS.Timeout; wentIdle: boolean; sleep?: boolean };
   /** The provider adapter of the session (formats steer messages). */
   adapter?: ProviderAdapter;
   /** Tool versions on the session's PATH (kept by tool updates, task 211). */
@@ -1752,11 +1753,13 @@ export class RunExecutor {
     if (entry.stopReason) throw new Error('the run is stopping');
     // Pause/resume must not race the freeze of a push on demand (task VM-154).
     await entry.frozen;
-    if (entry.host && action.action !== 'time_limit') {
-      throw new Error('manual control of host runs is not supported yet (time limit only)');
+    // Sleep (task VM-957) only closes the session's input: no container control, host runs too.
+    const own = action.action === 'time_limit' || action.action === 'sleep';
+    if (entry.host && !own) {
+      throw new Error('manual control of host runs is not supported yet (time limit and sleep only)');
     }
     const ctl = this.opts.control;
-    if (!ctl && action.action !== 'time_limit') throw new Error('this node cannot control runs');
+    if (!ctl && !own) throw new Error('this node cannot control runs');
     const state = entry.control;
     switch (action.action) {
       case 'pause':
@@ -1793,6 +1796,16 @@ export class RunExecutor {
         state.max_run_minutes = action.max_run_minutes;
         this.arm(entry, action.max_run_minutes);
         break;
+      case 'sleep': {
+        // Now when every message is answered, else right after the current turn (settleInput).
+        const interactive = entry.interactive;
+        if (!interactive || !entry.input?.open || interactive.wentIdle) {
+          throw new Error('only a live controller or chat session can sleep');
+        }
+        interactive.sleep = true;
+        this.letGo(entry);
+        break;
+      }
     }
     await this.ownerEvent(runId, { action: action.action, text: describeControl(action) });
     return { ...state };
@@ -1903,6 +1916,23 @@ export class RunExecutor {
     entry.input.written++;
   }
 
+  /**
+   * Lets an interactive session go idle (task 359): every message is answered, so stdin closes and the CLI exits;
+   * outcome `idle`, the session dir is kept for a resume. From its idle timer or a sleep (task VM-957).
+   */
+  private letGo(entry: ActiveRun): void {
+    const input = entry.input;
+    const interactive = entry.interactive;
+    if (!input?.open || !interactive || input.results < input.written) return;
+    if (interactive.idle) clearTimeout(interactive.idle);
+    interactive.idle = undefined;
+    interactive.wentIdle = true;
+    input.open = false;
+    // Leftovers first (task 501): post-run git pushes them with the session's commits.
+    const leftovers = entry.session ? this.commitSessionLeftovers(entry.session, entry) : Promise.resolve();
+    void leftovers.finally(() => entry.handle?.endInput?.());
+  }
+
   /** After a result of a live-input session: close stdin when every message was answered (task 316). */
   private settleInput(entry: ActiveRun): void {
     const input = entry.input;
@@ -1914,14 +1944,11 @@ export class RunExecutor {
       if (interactive.idle) clearTimeout(interactive.idle);
       interactive.idle = undefined;
       if (input.results < input.written) return;
-      interactive.idle = setTimeout(() => {
-        if (!input.open || input.results < input.written) return;
-        interactive.wentIdle = true;
-        input.open = false;
-        // Leftovers first (task 501): post-run git pushes them with the session's commits.
-        const leftovers = entry.session ? this.commitSessionLeftovers(entry.session, entry) : Promise.resolve();
-        void leftovers.finally(() => entry.handle?.endInput?.());
-      }, interactive.idleMs);
+      if (interactive.sleep) {
+        this.letGo(entry);
+        return;
+      }
+      interactive.idle = setTimeout(() => this.letGo(entry), interactive.idleMs);
       interactive.idle.unref?.();
       return;
     }
@@ -2744,7 +2771,8 @@ export class RunExecutor {
         };
       }
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
-        exit = { ...exit, outcome: 'idle', reason: `idle for ${idleText(entry.interactive.idleMs)}` };
+        const reason = entry.interactive.sleep ? 'put to sleep' : `idle for ${idleText(entry.interactive.idleMs)}`;
+        exit = { ...exit, outcome: 'idle', reason };
       }
       // A provider without live input (Codex exec) answers one message per process (task 450): the session stays
       // resumable and the next message resumes it — it does not end the controller or chat.
@@ -3486,6 +3514,8 @@ function describeControl(a: RunControlAction): string {
         .join(', ')}`;
     case 'time_limit':
       return `set the time limit to ${a.max_run_minutes} min`;
+    case 'sleep':
+      return 'put the session to sleep (after its current turn); the next message wakes it';
   }
 }
 

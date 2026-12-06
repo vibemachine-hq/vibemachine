@@ -1256,6 +1256,49 @@ test('tool call groups: collapsed rows with counts, failed group open, expand al
   await page.evaluate(() => localStorage.removeItem('vm-expand-tool-calls'));
 });
 
+test('chat Sleep (VM-957): a running chat offers Sleep, the request asks the node to sleep, an idle one reads sleeping', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  let status = 'running';
+  const bodies: unknown[] = [];
+  // The seeded chat is idle and its node never connects: the run shows as running until the (mocked) sleep.
+  await page.route(`**/api/v1/runs/${chat.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), status } });
+  });
+  await page.route(`**/api/v1/runs/${chat.id}/control`, async (r) => {
+    bodies.push(r.request().postDataJSON());
+    status = 'idle';
+    const res = await page.request.get(`${base()}/api/v1/runs/${chat.id}`);
+    await r.fulfill({ json: { ...(await res.json()), status: 'running' } });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  const sleep = page.getByRole('button', { name: 'Sleep', exact: true });
+  // Phones leave it out of the narrow status bar so the state stays readable (auto-sleep and the CLI cover them).
+  if (info.project.name === 'phone') {
+    await expect(sleep).toBeHidden();
+    await expect(page.getByText('running', { exact: true }).first()).toBeVisible();
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-phone.png') });
+    expect(w.problems, 'chat sleep: errors').toEqual([]);
+    return;
+  }
+  await expect(sleep).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleep-running.png') });
+  await sleep.click();
+  await expect.poll(() => bodies).toEqual([{ action: 'sleep' }]);
+  await expect(page.getByText('sleeping', { exact: true }).first()).toBeVisible();
+  await expect(sleep).toHaveCount(0);
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'vm957-chat-sleeping.png') });
+  expect(w.problems, 'chat sleep: errors').toEqual([]);
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
@@ -1746,7 +1789,7 @@ test('controller chat follows a session the platform started in place of a lost 
   await page.goto(`${base()}/projects/shop/controller`);
   await settle(page);
   const transcript = page.getByRole('region', { name: 'Transcript' }).last();
-  await expect(bar.getByText('idle', { exact: true })).toBeVisible();
+  await expect(bar.getByText('sleeping', { exact: true })).toBeVisible();
   expect(socket, 'the page listens on the events socket').not.toBeNull();
 
   replaced = true;

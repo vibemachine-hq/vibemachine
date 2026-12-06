@@ -47,6 +47,13 @@ export const NIX_ATTR = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}$/;
 export const NIX_ENTRY_PREFIX = 'nix:';
 /** A tool-list entry: a catalog name, or `nix:<attr>` for a nixpkgs package outside the catalog (task VM-872). */
 export const TOOL_ENTRY = /^(?:[a-z0-9][a-z0-9_-]{0,63}|nix:[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127})$/;
+/** `sessions.auto_sleep_minutes.<mode>` (task VM-957): 0 = never, else 5 min to a week. */
+const AutoSleepMinutes = z
+  .number()
+  .int()
+  .min(0)
+  .max(7 * 24 * 60)
+  .refine((n) => n === 0 || n >= 5, 'expected 0 (never) or at least 5 minutes');
 const ToolEntry = z.string().regex(TOOL_ENTRY, 'expected a catalog tool name or nix:<nixpkgs attribute>');
 /** A nixpkgs git commit. */
 export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
@@ -898,6 +905,14 @@ function build() {
        */
       background_hold_minutes: z.number().int().min(0).max(240),
     }),
+    /** Controller and chat sessions (task VM-957). */
+    sessions: obj({
+      /**
+       * Minutes after the last answered message before a session sleeps (its container goes, the session is kept and
+       * the next message resumes it); 0 = never. Not below 5, the provider's shortest prompt-cache time.
+       */
+      auto_sleep_minutes: obj({ controller: AutoSleepMinutes, chat: AutoSleepMinutes }),
+    }),
     /** Deleted projects (decision 65, task 452). */
     trash: obj({
       /** Days a deleted project stays restorable before it is purged. */
@@ -1419,6 +1434,7 @@ export const DEFAULT_CONFIG: Config = {
   config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   runs: { background_hold_minutes: 10 },
+  sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },

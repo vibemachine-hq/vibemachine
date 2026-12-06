@@ -144,6 +144,19 @@ export interface NodeRunDispatcherOptions {
 /** Run modes that are long-lived interactive sessions (task 360). */
 export const INTERACTIVE_MODES: ReadonlySet<string> = new Set(['controller', 'chat']);
 
+/**
+ * Minutes without a message before an interactive session sleeps (goes idle; task VM-957): the mode's
+ * `sessions.auto_sleep_minutes` for controller and chat sessions (0 = never: the node's longest), the fixed default for
+ * a work run the owner took over.
+ */
+export function sleepAfterMinutes(
+  run: Pick<Run, 'mode'>,
+  config: { sessions: { auto_sleep_minutes: { controller: number; chat: number } } },
+): number {
+  if (run.mode !== 'controller' && run.mode !== 'chat') return INTERACTIVE_IDLE_MINUTES;
+  return config.sessions.auto_sleep_minutes[run.mode] || 7 * 24 * 60;
+}
+
 /** Controller and chat sessions, and work runs the owner took over (task 81), are interactive. */
 export function isInteractive(run: Pick<Run, 'mode' | 'takeover'>): boolean {
   return INTERACTIVE_MODES.has(run.mode) || run.takeover === true;
@@ -1313,7 +1326,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       ...(worktreeContext ? { context: worktreeContext } : {}),
       resume_session: null,
       // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
-      ...(isInteractive(run) ? { interactive: { idle_minutes: INTERACTIVE_IDLE_MINUTES } } : {}),
+      ...(isInteractive(run) ? { interactive: { idle_minutes: sleepAfterMinutes(run, config) } } : {}),
       // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
       ...(run.mode === 'chat' && project.kind === 'workshop' ? { autocommit: true } : {}),
       branch,

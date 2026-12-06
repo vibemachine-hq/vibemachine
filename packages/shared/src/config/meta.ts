@@ -647,6 +647,26 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       effect: 'next_run',
     },
+    'sessions.auto_sleep_minutes.controller': {
+      label: 'Controller sleeps after',
+      description:
+        'Minutes after the last answered message before a controller session sleeps: its container goes and frees the ' +
+        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
+        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
+    },
+    'sessions.auto_sleep_minutes.chat': {
+      label: 'Chat sleeps after',
+      description:
+        'Minutes after the last answered message before a chat session sleeps: its container goes and frees the ' +
+        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
+        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
+    },
     'stall.limit': {
       label: 'Stall after runs without progress',
       description:

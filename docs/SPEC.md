@@ -1250,6 +1250,7 @@ require_test_verification: true
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
 runs: { background_hold_minutes: 10 }   # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
+sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
   on_limit: wait                 # wait | fallback | ask
   fallback: { dev: codex, test: none, merge: none }

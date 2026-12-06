@@ -850,6 +850,12 @@ export class RunService {
     if (!this.dispatcher?.control || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
     }
+    // Sleep (task VM-957): controller and chat sessions only; a work run ends instead.
+    if (action.action === 'sleep' && run.mode !== 'controller' && run.mode !== 'chat') {
+      throw HttpError.conflict(`run ${run.id} is a ${run.mode} run; only controller and chat sessions sleep`, {
+        reason: 'not_interactive',
+      });
+    }
     if (action.action === 'limits') {
       if (action.cpus === undefined && action.memory_mb === undefined) {
         throw HttpError.badRequest('limits: give cpus and/or memory_mb');
@@ -2416,5 +2422,7 @@ function describeControl(a: RunControlAction): string {
         .join(', ')}`;
     case 'time_limit':
       return `time limit → ${a.max_run_minutes} min`;
+    case 'sleep':
+      return 'put to sleep';
   }
 }

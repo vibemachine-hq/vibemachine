@@ -331,6 +331,8 @@ export const INVENTORY_REQUEST_PROTOCOL = 10;
 export const PACKAGES_PROTOCOL = 11;
 /** First protocol with `run.control` and `run.stop.kill` (task 184). */
 export const RUN_CONTROL_PROTOCOL = 12;
+/** First protocol with the `sleep` run control (task VM-957). */
+export const RUN_SLEEP_PROTOCOL = 38;
 /** First protocol with interactive sessions: `run.start.interactive`, `run.input` (task 359). */
 export const INTERACTIVE_PROTOCOL = 16;
 /** `run.stop.keep`: takeover keeps the interrupted session (task 81). */
@@ -1465,8 +1467,8 @@ export class NodeService {
   async runControl(nodeId: string, runId: string, control: RunControlAction): Promise<RunControlState> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      RUN_CONTROL_PROTOCOL,
-      'run control',
+      control.action === 'sleep' ? RUN_SLEEP_PROTOCOL : RUN_CONTROL_PROTOCOL,
+      control.action === 'sleep' ? 'sleep' : 'run control',
       RUN_CONTROL_TIMEOUT_MS,
       (request_id) => ({ type: 'run.control', request_id, run_id: runId, control }),
     );

@@ -16,7 +16,7 @@ import {
   type Node,
   type Run,
 } from '@vibem/shared';
-import { FoldVertical, Loader2, RotateCcw, Square } from 'lucide-react';
+import { FoldVertical, Loader2, Moon, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
@@ -119,7 +119,7 @@ export function sessionHint(run: Run | null, nodeDown?: string | null, hadEarlie
     case 'running':
       return 'Running — your message goes straight into the session.';
     case 'idle':
-      return 'Idle — it resumes on your next message.';
+      return 'Sleeping — it wakes on your next message (its container is gone, its context is kept).';
     default:
       return 'This session ended — your next message starts a new one.';
   }
@@ -283,6 +283,11 @@ export function ControllerChat({
       qc.setQueryData(queryKey, r);
       void qc.invalidateQueries({ queryKey });
     },
+  });
+  // Sleep (task VM-957): the session goes idle after its current turn and frees its node; the next message wakes it.
+  const doSleep = useMutation({
+    mutationFn: (id: string) => api.ops.controlRun({ params: { id }, body: { action: 'sleep' } }) as Promise<Run>,
+    onSuccess: () => void qc.invalidateQueries({ queryKey }),
   });
   const starting = run?.status === 'queued' || run?.status === 'starting';
   const open = run?.status === 'running' || run?.status === 'idle';
@@ -485,7 +490,8 @@ export function ControllerChat({
                   title={hint}
                   className={`${activity?.waiting ? 'hidden @xl:inline-flex' : 'inline-flex'} shrink-0 cursor-help`}
                 >
-                  <StatusPill status={run.status} />
+                  {/* An idle session sleeps (task VM-957): no container, its context kept. */}
+                  {run.status === 'idle' ? <Pill tone="gray">sleeping</Pill> : <StatusPill status={run.status} />}
                 </span>
                 {open ? <ActivityButton activity={activity} /> : null}
                 {compaction?.pendingSince && open ? (
@@ -530,6 +536,25 @@ export function ControllerChat({
               error={doCompact.error ? errorMessage(doCompact.error) : null}
               onCompact={(instructions) => doCompact.mutate(instructions)}
             />
+          ) : null}
+          {/* Narrow cards (phones) leave it out so the state stays readable: auto-sleep and `vibem run sleep` cover
+              them (task VM-957). */}
+          {run?.status === 'running' ? (
+            <span className="hidden @md:inline-flex">
+              <Button
+                square
+                disabled={doSleep.isPending}
+                onClick={() => doSleep.mutate(run.id)}
+                title={
+                  doSleep.error
+                    ? `Sleep failed: ${errorMessage(doSleep.error)}`
+                    : 'Sleep: after its current turn the session frees its node; your next message wakes it with its context'
+                }
+                label="Sleep"
+              >
+                <Moon size={14} aria-hidden="true" />
+              </Button>
+            </span>
           ) : null}
           {canRefresh ? (
             <Button

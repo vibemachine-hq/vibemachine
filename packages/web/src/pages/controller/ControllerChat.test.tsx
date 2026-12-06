@@ -26,7 +26,7 @@ describe('controller chat (task 406)', () => {
     expect(sessionHint(null, null, true)).toBe('Your next message starts a new session.');
     expect(sessionHint(run({ status: 'starting' }))).toMatch(/starting/);
     expect(sessionHint(run({ status: 'running' }))).toMatch(/straight into the session/);
-    expect(sessionHint(run({ status: 'idle' }))).toMatch(/resumes on your next message/);
+    expect(sessionHint(run({ status: 'idle' }))).toMatch(/^Sleeping — it wakes on your next message/);
     expect(sessionHint(run({ status: 'stopped' }))).toMatch(/starts a new one/);
     // Its node is unreachable (task 430): say so instead of promising delivery.
     expect(sessionHint(run({ status: 'running' }), 'pi')).toBe(
@@ -148,7 +148,11 @@ describe('controller chat (task 406)', () => {
     expect(empty).toContain('Describe a project');
     expect(empty).toContain('controller:global');
     const idle = render(run({ status: 'idle' }));
-    expect(idle).toContain('resumes on your next message');
+    expect(idle).toContain('wakes on your next message');
+    // An idle session reads 'sleeping' and offers no Sleep; a running one does (task VM-957).
+    expect(idle).toContain('>sleeping<');
+    expect(idle).not.toContain('aria-label="Sleep"');
+    expect(render(run({ status: 'running' }))).toContain('aria-label="Sleep"');
     // The model sits in the composer's toolbar (task VM-70), the provider in its title.
     expect(idle).toMatch(/title="claude claude-haiku-5-5"[^>]*>.*claude-haiku-5-5/);
     expect(idle).not.toContain('Describe a project');

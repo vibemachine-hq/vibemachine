@@ -282,6 +282,11 @@ export const RunControlAction = named(
         .min(1)
         .max(7 * 24 * 60),
     }),
+    /**
+     * Sleep (task VM-957, node protocol 38): an interactive controller/chat session goes idle now — after its current
+     * turn when one runs. Its container goes away, the session is kept and the next message resumes it (`--resume`).
+     */
+    z.object({ action: z.literal('sleep') }),
   ]),
 );
 export type RunControlAction = z.infer<typeof RunControlAction>;

@@ -109,6 +109,8 @@ When test runs happen, whether tasks need a test run to be done, and how stalls 
 | `stall.limit` | Stall after runs without progress (runs) | `3` | next run | After this many runs in a row without progress (no commits, task changes or memory), the project pauses and a blocked inbox item explains why, so it stops burning limits. |
 | `stall.cooldown_minutes` | Stall cooldown (min) | `60` | next run | How long a stalled project waits before the scheduler tries again, unless you answer the blocked item first. 0 = retry right away. |
 | `runs.background_hold_minutes` | Wait for background jobs (min) | `10` | next run | When a work run ends its turn while a background job it started (a gate in the background, Monitor) is still running, the session stays open at most this long for the job to finish and the agent to look at it. A job that already finished, or a run that wrote its summary, ends the run at once. 0 = never wait. |
+| `sessions.auto_sleep_minutes.controller` | Controller sleeps after (min) | `30` | next run | Minutes after the last answered message before a controller session sleeps: its container goes and frees the node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold after a long sleep, so the first turn costs more. 0 = never; at least 5. |
+| `sessions.auto_sleep_minutes.chat` | Chat sleeps after (min) | `30` | next run | Minutes after the last answered message before a chat session sleeps: its container goes and frees the node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold after a long sleep, so the first turn costs more. 0 = never; at least 5. |
 
 ## Limits, accounts and budget
 

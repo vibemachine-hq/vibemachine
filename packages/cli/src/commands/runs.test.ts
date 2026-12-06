@@ -142,6 +142,10 @@ describe('run control commands (task 184)', () => {
       out: ['R1 paused since 2026-11-26T10:00:00.000Z, time limit 90 min, 1.5 CPUs, 2048 MB'],
     });
     await vibem('run', 'resume', 'R1');
+    expect(await vibem('run', 'sleep', 'R1')).toMatchObject({
+      code: 0,
+      out: ['R1 goes to sleep after its current turn — the next message wakes it'],
+    });
     await vibem('run', 'kill', 'R1', '42', '--group', '--signal', 'sigkill');
     await vibem('run', 'limit', 'R1', '--cpus', '1.5', '--memory', '2048');
     await vibem('run', 'time', 'R1', '90');
@@ -154,6 +158,7 @@ describe('run control commands (task 184)', () => {
     expect(calls.map((c) => [c.method, c.url.replace('http://m/api/v1', ''), c.body])).toEqual([
       ['POST', '/runs/R1/control', { action: 'pause' }],
       ['POST', '/runs/R1/control', { action: 'resume' }],
+      ['POST', '/runs/R1/control', { action: 'sleep' }],
       ['POST', '/runs/R1/control', { action: 'kill', pid: 42, group: true, signal: 'KILL' }],
       ['POST', '/runs/R1/control', { action: 'limits', cpus: 1.5, memory_mb: 2048 }],
       ['POST', '/runs/R1/control', { action: 'time_limit', max_run_minutes: 90 }],
@@ -165,7 +170,7 @@ describe('run control commands (task 184)', () => {
     expect((await vibem('run', 'kill', 'R1', '1')).code).toBe(2);
     expect((await vibem('run', 'kill', 'R1', '7', '--signal', 'HUP')).code).toBe(2);
     expect((await vibem('run', 'time', 'R1', '0')).code).toBe(2);
-    expect(calls).toHaveLength(8);
+    expect(calls).toHaveLength(9);
   });
 });
 

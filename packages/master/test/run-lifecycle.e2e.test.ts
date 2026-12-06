@@ -1172,6 +1172,38 @@ describe('interactive sessions (task 360)', () => {
     expect(types).toEqual(expect.arrayContaining(['run.idle', 'run.input', 'run.ended']));
   }, 30_000);
 
+  it('sleep (task VM-957): a chat put to sleep goes idle at once, frees the node, and the next message resumes it', async () => {
+    const t = await setup();
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+    } as never);
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    t.runtime.script({ hang: true, output: [init('S1'), result('hello')], echo });
+    const project = t.db.repos.projects.get(t.project.id)!;
+    const run = await t.app.runs!.start(project, {}, 'owner', { interactive: { mode: 'chat', message: 'hi there' } });
+    await until(() => t.db.repos.runs.get(run.id)!.session_ref === 'S1');
+    await until(() => t.db.repos.runs.get(run.id)!.status === 'running');
+
+    // The default idle time is 30 min: only the sleep makes it idle now.
+    const slept = await t.call('POST', `/runs/${run.id}/control`, { action: 'sleep' });
+    expect(slept.status, JSON.stringify(slept.body)).toBe(200);
+    await until(() => t.db.repos.runs.get(run.id)!.status === 'idle');
+    expect(t.db.repos.runs.get(run.id)).toMatchObject({ status: 'idle', reason: 'put to sleep', ended_at: null });
+    const audit = t.db.repos.events.list({ type: 'run.control' }).filter((e) => e.run_id === run.id);
+    expect(audit.map((e) => e.summary)).toEqual([expect.stringMatching(/put to sleep by owner$/)]);
+    // Asleep it cannot be put to sleep again; the next message wakes the same conversation.
+    expect((await t.call('POST', `/runs/${run.id}/control`, { action: 'sleep' })).status).toBe(409);
+    t.runtime.script({ hang: true, output: [init('S1'), result('welcome back')], echo });
+    const woke = await t.call('POST', `/runs/${run.id}/input`, { text: 'are you there?' });
+    expect(woke.status, JSON.stringify(woke.body)).toBe(200);
+    await until(() => t.runtime.started.length === 2);
+    expect(t.runtime.started[1]!.argv).toEqual(expect.arrayContaining(['--resume', 'S1']));
+    await until(() => t.db.repos.runs.get(run.id)!.status === 'running');
+    await t.call('POST', `/runs/${run.id}/stop`, { kill: true });
+  }, 30_000);
+
   it('the project controller (task 76): started by a message, controller-scoped token, vibem MCP with its tools', async () => {
     const t = await setup();
     t.db.repos.projects.update(t.project.id, {
