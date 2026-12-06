@@ -16,7 +16,7 @@ import {
 } from '../db/data-migrations.js';
 import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
-import { INTEGRATIONS_MIGRATION_ID, registryProviderFor, syncLegacyIntegrations } from './legacy.js';
+import { hasLegacyRecords, INTEGRATIONS_MIGRATION_ID, registryProviderFor, syncLegacyIntegrations } from './legacy.js';
 
 /** The shape of a production database before VM-819 (names as on a real install, values fictional). */
 function seedProdShape(db: MasterDatabase): { web: string; tools: string; plain: string } {
@@ -256,6 +256,16 @@ describe('integrations migration (VM-819)', () => {
       expect(backedUp).toBe(1);
       expect(dataMigrationRecords(after.sqlite)[0]).toMatchObject({ backup: join(dir, 'backup.tar') });
       after.close();
+    });
+
+    it('a fresh install has nothing to convert: applied without a backup', async () => {
+      const fresh = createMasterDatabase({ path: join(dir, 'fresh.db') });
+      fresh.repos.gitProviders.create({ name: 'builtin', kind: 'builtin', env: true });
+      expect(hasLegacyRecords(fresh)).toBe(false);
+      const applied = await applyDataMigrations(fresh, DATA_MIGRATIONS, {});
+      expect(applied.map((r) => [r.id, r.backup])).toEqual([[INTEGRATIONS_MIGRATION_ID, null]]);
+      expect(fresh.repos.integrations.list().map((i) => i.name)).toContain('builtin');
+      fresh.close();
     });
   });
 
