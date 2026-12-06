@@ -1427,6 +1427,87 @@ test('chat request (VM-994): a pending request is a window in the chat; a quick 
   await check(page, w, info, 'vm994-chat-request-answered', { keepLayout: true });
 });
 
+test('secret window (VM-995): paste or generate an SSH key pair in the chat; the answered window shows the public key', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  // Mocked like VM-994's window: the seeded chat's node never connects, so a real answer could not be delivered.
+  const request = {
+    id: '01M96Z00000000000000000E2S',
+    project_id: shop.id,
+    run_id: chat.id,
+    kind: 'secret',
+    spec: {
+      name: 'WEB1_DEPLOY_SSH_KEY',
+      scope: 'project',
+      project: 'shop',
+      type: 'ssh_private_key',
+      description: 'SSH key for deploys to **web-1** (ключ для розгортання).',
+      public_key_hint: '~/.ssh/authorized_keys of deploy@web-1',
+    },
+    state: 'pending',
+    answer: null as unknown,
+    summary: null as string | null,
+    resolved_by: null as string | null,
+    delivered_to: null as string | null,
+    created_by: `run:${chat.id}`,
+    created_at: new Date().toISOString(),
+    resolved_at: null as string | null,
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  };
+  const publicKey = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'x'.repeat(43)} vibemachine-web1_deploy_ssh_key`;
+  const answers: unknown[] = [];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: [request] } }));
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    Object.assign(request, {
+      state: 'answered',
+      answer: {
+        name: 'WEB1_DEPLOY_SSH_KEY',
+        scope: 'project',
+        type: 'ssh_private_key',
+        project: 'shop',
+        public_key: publicKey,
+      },
+      summary: 'WEB1_DEPLOY_SSH_KEY (project shop, SSH private key, key pair generated)',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-state', 'pending');
+  await expect(card).toHaveAttribute('data-kind', 'secret');
+  await expect(card.getByRole('heading', { name: 'Secret WEB1_DEPLOY_SSH_KEY' })).toBeVisible();
+  await expect(card.getByRole('textbox', { name: 'Name' })).toHaveValue('WEB1_DEPLOY_SSH_KEY');
+  await expect(card.getByRole('radio', { name: 'Project shop' })).toHaveAttribute('aria-checked', 'true');
+  // Paste: a multi-line key, masked; the submit is enabled once there is a value.
+  const store = card.getByRole('button', { name: 'Store secret' });
+  await expect(store).toBeDisabled();
+  await card.getByRole('textbox', { name: 'SSH private key value' }).fill('-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n');
+  await expect(store).toBeEnabled();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm995-secret-pending', { keepLayout: true });
+  // Generate instead: switching drops the pasted value; the master generates the pair.
+  await card.getByRole('radio', { name: 'Generate key pair' }).click();
+  await expect(card.getByTestId('secret-generate')).toContainText('authorized_keys of deploy@web-1');
+  await card.getByRole('button', { name: 'Generate key pair' }).click();
+  await expect
+    .poll(() => answers)
+    .toEqual([{ answer: { source: 'generate', name: 'WEB1_DEPLOY_SSH_KEY', scope: 'project' } }]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  await expect(card).toContainText('answered: WEB1_DEPLOY_SSH_KEY (project shop');
+  await expect(card.getByRole('textbox', { name: 'Public key' })).toHaveValue(publicKey);
+  await expect(card.getByRole('button', { name: 'Copy public key' })).toBeVisible();
+  await check(page, w, info, 'vm995-secret-answered', { keepLayout: true });
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');

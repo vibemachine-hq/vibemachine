@@ -41,7 +41,7 @@ const requestLine = (r: ChatRequest) =>
     r.id,
     r.kind,
     r.state,
-    oneLine(String((r.spec as { title?: unknown }).title ?? '')),
+    oneLine(String((r.spec as { title?: unknown; name?: unknown }).title ?? (r.spec as { name?: unknown }).name ?? '')),
     r.summary && `→ ${oneLine(r.summary)}`,
   );
 
@@ -80,7 +80,9 @@ export const chatRequestCommands: Command[] = [
     path: ['chat', 'request'],
     summary:
       'ask the owner through a window in your chat (controller and chat sessions): kind text = {title, text?, ' +
-      'placeholder?, options?}; the answer arrives as a message with a summary line and the answer as JSON',
+      'placeholder?, options?}; kind secret = {name, type: ssh_private_key|token|user_password|text, ' +
+      'scope?: project|global, description?, public_key_hint?, project?} — you get only {name, scope, type, ' +
+      'public_key?}, never the value; the answer arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
       { name: 'spec', required: true },

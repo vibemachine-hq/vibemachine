@@ -2618,8 +2618,9 @@ export const routes = defineRoutes({
     method: 'POST',
     path: '/runs/:id/chat-requests',
     summary:
-      'Send a structured request into your chat (kind text: a prompt with a free answer and quick picks); the ' +
-      "owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      'Send a structured request into your chat (kind text: a prompt with a free answer and quick picks; kind ' +
+      'secret: the owner creates, generates or picks a vault secret and you get only its name, scope, type and a ' +
+      "generated key's public key, never the value); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
       'session. Controller and chat sessions only; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2652,7 +2653,9 @@ export const routes = defineRoutes({
     path: '/chat-requests/:id/answer',
     summary:
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
-      'current session). 409 not_pending',
+      'current session). A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
+      '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
+      '409 not_pending, secret_exists, secret_out_of_scope',
     tags: ['runs'],
     scopes: [O],
     params: IdParams,

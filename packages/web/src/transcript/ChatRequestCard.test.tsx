@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ChatRequestCard, chatRequestBlocks } from './ChatRequestCard.js';
+import { secretAnswerBody } from './SecretRequestCard.js';
 import { mergeByTime } from './owner.js';
 import type { Block } from './model.js';
 
@@ -61,5 +62,96 @@ describe('chat request card (task VM-994)', () => {
       chatRequestBlocks([req()]),
     );
     expect(blocks.map((b) => b.type)).toEqual(['message', 'chat_request', 'message']);
+  });
+});
+
+describe('secret window (task VM-995)', () => {
+  const secretReq = (over: Partial<ChatRequest> = {}) =>
+    req({
+      kind: 'secret',
+      spec: {
+        name: 'WEB1_SSH_KEY',
+        scope: 'project',
+        project: 'deploy',
+        type: 'ssh_private_key',
+        description: 'Deploy key for **web-1**',
+        public_key_hint: 'authorized_keys of deploy@web-1',
+      },
+      ...over,
+    });
+
+  it('pending: name, scope, type, what it is for, paste/upload, generate and pick existing; never a value', () => {
+    const html = render(secretReq());
+    expect(html).toContain('data-kind="secret"');
+    expect(html).toContain('Secret WEB1_SSH_KEY');
+    expect(html).toContain('value="WEB1_SSH_KEY"');
+    expect(html).toContain('Project deploy');
+    expect(html).toContain('Global');
+    expect(html).toContain('SSH private key');
+    expect(html).toContain('web-1');
+    expect(html).toContain('Only the name reaches the session; the value stays in the vault.');
+    expect(html).toContain('Paste or upload');
+    expect(html).toContain('Generate key pair');
+    expect(html).toContain('Use existing secret');
+    expect(html).toContain('Upload file');
+    expect(html).toContain('<textarea'); // a key keeps its line breaks
+    expect(html).toContain('Store secret');
+    expect(html).toContain('Dismiss');
+  });
+
+  it('a token is one masked line and cannot be generated', () => {
+    const html = render(
+      secretReq({ spec: { name: 'API_TOKEN', scope: 'global', type: 'token', title: 'Token for the registry' } }),
+    );
+    expect(html).toContain('Token for the registry');
+    expect(html).toContain('type="password"');
+    expect(html).not.toContain('Generate key pair');
+    // No project known: only global scope.
+    expect(html).not.toContain('Project ');
+  });
+
+  it('answered with a generated key pair: the public key to copy, where it goes', () => {
+    const publicKey = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample vibemachine-web1_ssh_key';
+    const html = render(
+      secretReq({
+        state: 'answered',
+        answer: {
+          name: 'WEB1_SSH_KEY',
+          scope: 'project',
+          type: 'ssh_private_key',
+          project: 'deploy',
+          public_key: publicKey,
+        },
+        summary: 'WEB1_SSH_KEY (project deploy, SSH private key, key pair generated)',
+      }),
+    );
+    expect(html).toContain('answered: WEB1_SSH_KEY (project deploy, SSH private key, key pair generated)');
+    expect(html).toContain('data-testid="secret-public-key"');
+    expect(html).toContain('Public key — add it to authorized_keys of deploy@web-1:');
+    expect(html).toContain(publicKey);
+    expect(html).toContain('aria-label="Copy public key"');
+    expect(html).not.toContain('Store secret');
+  });
+
+  it('the submitted answer: a value under secret.value, a key pair to generate, or an existing name', () => {
+    expect(secretAnswerBody('paste', 'API_TOKEN', 'project', { value: 's3cr3t' })).toEqual({
+      source: 'value',
+      name: 'API_TOKEN',
+      scope: 'project',
+      secret: { value: 's3cr3t' },
+    });
+    expect(secretAnswerBody('paste', 'API_TOKEN', 'project', null)).toBeNull();
+    expect(secretAnswerBody('paste', 'API_TOKEN', 'project', { value: '   ' })).toBeNull();
+    expect(secretAnswerBody('paste', '1BAD NAME', 'project', { value: 'x' })).toBeNull();
+    expect(secretAnswerBody('generate', 'KEY', 'global', null)).toEqual({
+      source: 'generate',
+      name: 'KEY',
+      scope: 'global',
+    });
+    expect(secretAnswerBody('existing', 'IGNORED', 'project', { secret: 'SHARED' })).toEqual({
+      source: 'existing',
+      name: 'SHARED',
+    });
+    expect(secretAnswerBody('existing', 'X', 'project', null)).toBeNull();
   });
 });

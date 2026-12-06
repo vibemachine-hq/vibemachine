@@ -2,11 +2,15 @@
 // inline window; the owner's answer goes back to the session as a structured message. The widgets (secret, questions,
 // apply as owner: VM-995, VM-996, VM-998) are kinds of this one mechanism.
 import { z } from 'zod';
-import { BodyText, TitleText, Timestamp, Ulid } from './common.js';
+import { BodyText, NonEmptyString, TitleText, Timestamp, Ulid } from './common.js';
+import { SECRET_VALUE_MAX, SecretName } from './misc.js';
 import { named } from './registry.js';
 
-/** Kinds of request. `text`: a prompt with a free answer and optional quick picks. */
-export const CHAT_REQUEST_KINDS = ['text'] as const;
+/**
+ * Kinds of request. `text`: a prompt with a free answer and optional quick picks. `secret` (VM-995): the owner creates,
+ * generates (SSH key pair) or picks a vault secret; the session gets only its name, scope and type.
+ */
+export const CHAT_REQUEST_KINDS = ['text', 'secret'] as const;
 export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
@@ -38,10 +42,94 @@ export const ChatRequestTextAnswer = named(
 );
 export type ChatRequestTextAnswer = z.infer<typeof ChatRequestTextAnswer>;
 
-/** Per kind: the spec and answer schemas, and the one-line summary of an answer the session reads first. */
+/** What a requested secret holds (VM-995); the window's hints and the generate button follow it. */
+export const CHAT_SECRET_TYPES = ['ssh_private_key', 'token', 'user_password', 'text'] as const;
+export type ChatSecretType = (typeof CHAT_SECRET_TYPES)[number];
+export const CHAT_SECRET_TYPE_LABELS: Record<ChatSecretType, string> = {
+  ssh_private_key: 'SSH private key',
+  token: 'Token',
+  user_password: 'user:password',
+  text: 'Free text',
+};
+/** `global`: no project may use it (privileged jobs only); `project`: scoped to one project (SPEC §12). */
+export const CHAT_SECRET_SCOPES = ['global', 'project'] as const;
+export type ChatSecretScope = (typeof CHAT_SECRET_SCOPES)[number];
+
+/** The spec of a `secret` request (VM-995): what the session needs, never a value. */
+export const ChatRequestSecretSpec = named(
+  'ChatRequestSecretSpec',
+  z.strictObject({
+    /** Suggested vault name (= env var name); the owner may change it. */
+    name: SecretName,
+    /** Default `project`. */
+    scope: z.enum(CHAT_SECRET_SCOPES).default('project'),
+    type: z.enum(CHAT_SECRET_TYPES),
+    /** What it is for (markdown), e.g. "SSH key for deploys to web-1". */
+    description: BodyText.optional(),
+    /** Where the public key of a generated key pair goes, e.g. "~/.ssh/authorized_keys of deploy@web-1". */
+    public_key_hint: z.string().trim().max(500).optional(),
+    /** Project id or slug for `project` scope; default the session's project (the global controller must name one). */
+    project: NonEmptyString.max(128).optional(),
+    /** One-line window title; default "Secret <name>". */
+    title: TitleText.optional(),
+  }),
+);
+export type ChatRequestSecretSpec = z.infer<typeof ChatRequestSecretSpec>;
+
+/**
+ * The owner's submit of a `secret` window (VM-995): a value to store, an SSH key pair the master generates, or an
+ * existing secret. Only the master sees it: the stored and delivered answer is {@link ChatRequestSecretAnswer}.
+ */
+export const ChatRequestSecretInput = named(
+  'ChatRequestSecretInput',
+  z.discriminatedUnion('source', [
+    z.strictObject({
+      source: z.literal('value'),
+      name: SecretName,
+      /** `{value}` like every pasted secret input (SecretInput): the master's body redaction exempts exactly this. */
+      secret: z.strictObject({ value: z.string().min(1).max(SECRET_VALUE_MAX) }),
+      scope: z.enum(CHAT_SECRET_SCOPES).optional(),
+    }),
+    z.strictObject({
+      source: z.literal('generate'),
+      name: SecretName,
+      scope: z.enum(CHAT_SECRET_SCOPES).optional(),
+    }),
+    z.strictObject({ source: z.literal('existing'), name: SecretName }),
+  ]),
+);
+export type ChatRequestSecretInput = z.infer<typeof ChatRequestSecretInput>;
+
+/** What the session receives for a `secret` request: the name and how to use it, never the value. */
+export const ChatRequestSecretAnswer = named(
+  'ChatRequestSecretAnswer',
+  z.strictObject({
+    name: SecretName,
+    scope: z.enum(CHAT_SECRET_SCOPES),
+    type: z.enum(CHAT_SECRET_TYPES),
+    /** Slug of the project a `project`-scoped secret belongs to. */
+    project: z.string().optional(),
+    /** OpenSSH public key line of a generated key pair, to install on the server. */
+    public_key: z.string().max(2000).optional(),
+  }),
+);
+export type ChatRequestSecretAnswer = z.infer<typeof ChatRequestSecretAnswer>;
+
+/** The title of a secret request. */
+export const chatSecretTitle = (spec: ChatRequestSecretSpec): string => spec.title ?? `Secret ${spec.name}`;
+
+/**
+ * Per kind: the spec and answer schemas, `input` when the owner submits something else than the answer the session
+ * gets (the master turns it into the answer: `secret` stores the value in the vault first), and the one-line summary of an answer the session reads first. */
 export const CHAT_REQUEST_KIND_RULES: Record<
   ChatRequestKind,
-  { spec: z.ZodType; answer: z.ZodType; summary: (answer: unknown) => string; title: (spec: unknown) => string }
+  {
+    spec: z.ZodType;
+    answer: z.ZodType;
+    input?: z.ZodType;
+    summary: (answer: unknown) => string;
+    title: (spec: unknown) => string;
+  }
 > = {
   text: {
     spec: ChatRequestTextSpec,
@@ -49,13 +137,23 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     summary: (a) => (a as ChatRequestTextAnswer).text,
     title: (s) => (s as ChatRequestTextSpec).title,
   },
+  secret: {
+    spec: ChatRequestSecretSpec,
+    answer: ChatRequestSecretAnswer,
+    input: ChatRequestSecretInput,
+    summary: (a) => {
+      const s = a as ChatRequestSecretAnswer;
+      return `${s.name} (${s.scope === 'project' && s.project ? `project ${s.project}` : s.scope}, ${CHAT_SECRET_TYPE_LABELS[s.type]}${s.public_key ? ', key pair generated' : ''})`;
+    },
+    title: (s) => chatSecretTitle(s as ChatRequestSecretSpec),
+  },
 };
 
 export const ChatRequestCreate = named(
   'ChatRequestCreate',
   z.object({
     kind: z.enum(CHAT_REQUEST_KINDS),
-    /** What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec). */
+    /** What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec, `secret`: ChatRequestSecretSpec). */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */
     expires_in_s: z.number().int().min(60).max(CHAT_REQUEST_EXPIRY_MAX_S).optional(),
@@ -66,7 +164,10 @@ export type ChatRequestCreate = z.input<typeof ChatRequestCreate>;
 export const ChatRequestAnswerBody = named(
   'ChatRequestAnswerBody',
   z.object({
-    /** The owner's answer; its shape depends on the kind (`text`: ChatRequestTextAnswer). */
+    /**
+     * The owner's answer; its shape depends on the kind (`text`: ChatRequestTextAnswer, `secret`:
+     * ChatRequestSecretInput — the master stores a value and keeps only the name).
+     */
     answer: z.record(z.string(), z.unknown()),
   }),
 );

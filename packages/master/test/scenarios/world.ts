@@ -109,6 +109,8 @@ export interface WorldOptions {
   hostRuntime?: boolean;
   /** Transcripts on disk like a real master (`FileTranscriptStore` in the world's temp dir; default: in memory). */
   fileTranscripts?: boolean;
+  /** Collects the master's log lines (level debug, no redaction) here, e.g. to prove a value is never logged (VM-995). */
+  logLines?: string[];
 }
 
 export interface World {
@@ -123,6 +125,10 @@ export interface World {
   scheduler: Scheduler;
   /** The master app (soak tests drop ended runs' transcripts from its in-memory store, VM-592). */
   app: Awaited<ReturnType<typeof buildApp>>;
+  /** The world's temp dir: remotes, node data dir, workspaces, file transcripts, mock state. */
+  dir: string;
+  /** The node's log lines. */
+  nodeLog: string[];
   /** Scenario (built-in name or inline YAML/JSON) for the next started session; falls back to `byMode`. */
   queue: string[];
   byMode: Record<string, string>;
@@ -244,7 +250,13 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     const tokens = new TokenService({ repos: db.repos });
     const app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', ...(real ? { VIBEM_NODE_SECRETS_INSECURE: '1' } : {}) }),
-      logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+      logger: opts.logLines
+        ? createLogger({
+            level: 'debug',
+            redactor: new Redactor(),
+            destination: { write: (line: string) => void opts.logLines!.push(line) },
+          })
+        : createLogger({ level: 'silent', redactor: new Redactor() }),
       db,
       tokens,
       git: provider,
@@ -370,6 +382,8 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
 
     Object.assign(world, {
       url,
+      dir: tmp,
+      nodeLog,
       db,
       project,
       owner,

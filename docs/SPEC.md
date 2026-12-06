@@ -2390,8 +2390,19 @@ event's `data.placement`.
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
   answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
-  10 quick picks; answer `{text}`); the secret, questions and apply-as-owner widgets are further kinds (VM-995,
-  VM-996, VM-998). Run tokens reach only their own run's requests, controller tokens their project's.
+  10 quick picks; answer `{text}`) and `secret` (below); the questions and apply-as-owner widgets are further kinds
+  (VM-996, VM-998).
+- **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
+  secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
+  `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller
+  names the `project` of a project secret) instead of asking for the value in the chat. The window is the SecretField
+  (VM-66): the owner edits the name and scope and pastes or uploads the value (multi-line for keys), lets the master
+  generate an ed25519 key pair (SSH keys only), or picks an existing vault secret. The master stores the value in the
+  vault (project-scoped or global; an existing name is refused, `secret_exists`) after the answer reached the session,
+  and the session gets only `{name, scope, type, project?, public_key?}` — the value never enters the transcript, the
+  stored request, events, notifications, logs or the session. A generated key pair's private key stays in the vault
+  (OpenSSH format) and its public key is in the answer: the answered window shows it with a copy button and where it
+  goes. Picking an existing secret writes nothing (one of the project's or a global one). Run tokens reach only their own run's requests, controller tokens their project's.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,

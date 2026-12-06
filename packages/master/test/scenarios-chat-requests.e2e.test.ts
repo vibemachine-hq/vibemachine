@@ -1,6 +1,10 @@
 // Chat requests (task VM-994) on the real platform — master, in-process node, mock Claude CLI as local processes: a
 // controller session sends a request into its chat with its own token, the owner answers, and the session gets the
-// structured answer as its next message; answered while the session sleeps, the answer wakes it.
+// structured answer as its next message; answered while the session sleeps, the answer wakes it. The secret widget
+// (VM-995): the owner's value goes to the vault only — the session, transcript, database, logs and files never see it.
+import { randomBytes } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import type { ChatRequest, Run } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createWorld, until, type World } from './scenarios/world.js';
@@ -98,6 +102,142 @@ describe('chat requests reach the session (VM-994)', () => {
       );
       await w.api<Run>('POST', `/runs/${id}/stop`, {});
       await w.waitEnded(id);
+    },
+  );
+});
+
+/** Every file under `dir` whose content contains `needle` (paths relative to `dir`). */
+async function filesContaining(dir: string, needle: string): Promise<string[]> {
+  const hits: string[] = [];
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const content = await readFile(path).catch(() => null);
+    if (content?.includes(needle)) hits.push(relative(dir, path));
+  }
+  return hits;
+}
+
+/** `table.column` of every text cell of the master database that contains `needle`. */
+function dbCellsContaining(w: World, needle: string): string[] {
+  const out: string[] = [];
+  const tables = w.db.sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .all() as { name: string }[];
+  for (const { name } of tables) {
+    for (const col of w.db.sqlite.pragma(`table_info("${name}")`) as { name: string }[]) {
+      const rows = w.db.sqlite
+        .prepare(`SELECT 1 FROM "${name}" WHERE typeof("${col.name}") = 'text' AND instr("${col.name}", ?) > 0`)
+        .all(needle);
+      if (rows.length) out.push(`${name}.${col.name}`);
+    }
+  }
+  return out;
+}
+
+describe('the secret widget (VM-995)', () => {
+  it(
+    'the owner creates, generates and picks secrets in the chat; the session gets only names, the value is nowhere',
+    { timeout: 120_000 },
+    async () => {
+      const logLines: string[] = [];
+      world = await createWorld({
+        providers: ['claude'],
+        fileTranscripts: true,
+        logLines,
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [
+          { steps: ['Hello.'] },
+          { steps: ['One: {{prompt}}'] },
+          { steps: ['Two: {{prompt}}'] },
+          { steps: ['Three: {{prompt}}'] },
+        ],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Deploy to web-1.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+      const value = `vm995-${randomBytes(16).toString('hex')}`;
+
+      // 1. Pasted: stored in the vault for the project; the session gets the name, scope and type.
+      const ask = {
+        kind: 'secret',
+        spec: { name: 'WEB1_TOKEN', type: 'token', description: 'API token of **web-1** for the deploy' },
+      };
+      const made = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, ask, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body.spec).toMatchObject({ scope: 'project', project: 'demo' });
+      const answered = await w.api<ChatRequest>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: { source: 'value', name: 'WEB1_TOKEN', secret: { value } },
+      });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      expect(answered.body.answer).toEqual({ name: 'WEB1_TOKEN', scope: 'project', type: 'token', project: 'demo' });
+      expect(answered.body.summary).toBe('WEB1_TOKEN (project demo, Token)');
+      const stored = w.db.repos.secrets.get('WEB1_TOKEN');
+      expect(stored?.project_ids).toEqual([w.project.id]);
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes(`One: [chat request ${made.body.id} answered]`)),
+        30_000,
+        'the name as the next turn',
+      );
+
+      // 2. Generated SSH key pair: the session (and the window) get the public key, the private key stays in the vault.
+      const ssh = {
+        kind: 'secret',
+        spec: { name: 'WEB1_SSH_KEY', type: 'ssh_private_key', public_key_hint: 'authorized_keys of deploy@web-1' },
+      };
+      const second = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, ssh, token);
+      const generated = await w.api<ChatRequest>('POST', `/chat-requests/${second.body.id}/answer`, {
+        answer: { source: 'generate', name: 'WEB1_SSH_KEY' },
+      });
+      expect(generated.status, JSON.stringify(generated.body)).toBe(200);
+      const publicKey = (generated.body.answer as { public_key?: string }).public_key ?? '';
+      expect(publicKey).toMatch(/^ssh-ed25519 [A-Za-z0-9+/=]+ vibemachine-web1_ssh_key$/);
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('Two: ') && t.includes(publicKey)),
+        30_000,
+        'the public key as the next turn',
+      );
+
+      // 3. An existing secret picked instead: nothing is written.
+      const third = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, ask, token);
+      const taken = await w.api<{ error: { details: { reason: string } } }>(
+        'POST',
+        `/chat-requests/${third.body.id}/answer`,
+        { answer: { source: 'value', name: 'WEB1_TOKEN', secret: { value: 'other' } } },
+      );
+      expect(taken.status).toBe(409);
+      expect(taken.body.error.details.reason).toBe('secret_exists');
+      const picked = await w.api<ChatRequest>('POST', `/chat-requests/${third.body.id}/answer`, {
+        answer: { source: 'existing', name: 'WEB1_TOKEN' },
+      });
+      expect(picked.body.answer).toEqual({ name: 'WEB1_TOKEN', scope: 'project', type: 'token', project: 'demo' });
+      expect(w.db.repos.secrets.get('WEB1_TOKEN')?.version).toBe(stored?.version);
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Three: ')), 30_000, 'turn 4');
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+
+      // The value and the private key are nowhere: transcript, database (requests, events, inbox, notifications…),
+      // master and node logs, and every file of the world (transcripts on disk, node data dir, session state).
+      const all = (await texts(w, id)).join('\n');
+      expect(all).toContain('WEB1_TOKEN'); // the scan reads what the session saw
+      expect(logLines.length).toBeGreaterThan(0);
+      for (const needle of [value, 'PRIVATE KEY']) {
+        expect(all).not.toContain(needle);
+        expect(dbCellsContaining(w, needle), needle).toEqual([]);
+        expect(logLines.filter((l) => l.includes(needle))).toEqual([]);
+        expect(w.nodeLog.filter((l) => l.includes(needle))).toEqual([]);
+        expect(await filesContaining(w.dir, needle), needle).toEqual([]);
+      }
+      expect(await filesContaining(w.dir, 'WEB1_TOKEN')).not.toEqual([]); // the transcript files were scanned
     },
   );
 });
