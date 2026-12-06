@@ -1446,7 +1446,8 @@ test('controller chat works on a paused project (VM-160); the line says what pau
     const head = page.getByTestId('project-head');
     await expect(head).toContainText('paused');
     // Paused stops only automatic starts: the scheduler line says so, and a start by hand stays offered.
-    await expect(head).toContainText('automatic runs stopped; manual runs and active runs continue');
+    // (below the sticky head on phones)
+    await expect(page.locator('#main')).toContainText('automatic runs stopped; manual runs and active runs continue');
     await expect(head.getByRole('button', { name: /^Run now/ }).first()).toBeEnabled();
     await page.screenshot({ path: join(SHOTS, info.project.name, 'vm939-paused-head.png') });
     await page.getByRole('textbox', { name: 'Message' }).fill('What is still open before the release?');
