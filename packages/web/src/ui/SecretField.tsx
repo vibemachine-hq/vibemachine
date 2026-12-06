@@ -140,6 +140,7 @@ export function SecretField({
             label={`${label}: source`}
             value={mode}
             options={modes}
+            fill={modes.length > 2}
             labels={{
               paste: upload ? 'Paste or upload' : 'Paste value',
               existing: 'Use existing secret',
