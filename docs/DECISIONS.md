@@ -3102,6 +3102,30 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `git log`/merge-base fetch blobs through the proxy one by one. A failed clone has its own exit code (86) and the run
   fails at start with git's whole error and a hint, not later at the first git command.
 
+- **2026-12-06 — The clone step runs in a first container of the run; the node finishes the session on the clone
+  (task VM-952, VM-805).** VM-951 put the clone in the run image's entrypoint, but the node reads the checkout before
+  the agent's container exists: rule files, worktree context (repo map, code search) appended to the prompt, the
+  project image built from `.vibemachine/`, host setup scripts, the fetch report. Cloning only in the agent's container
+  would have dropped those. So the node starts the run image once with `argv true` and the run's mounts, secrets and
+  network policy (`<run id>-clone`), lets the entrypoint clone from the plan, then runs `afterClone` and starts the
+  agent's container, which finds the repos and keeps them. The clone still happens in a container of the run with its
+  own read token, which is what the owner decided. The node only reads the clone (hooks/fsmonitor off), as it read the
+  session repos before. Costs one extra container start, about a second. Not done: a node-side clone (it would use the
+  node's credentials) or the clone only in the agent's container (it would lose the features above). Interim: SSH
+  sessions keep the mirror path (VM-954 until VM-961), and post-run git still stages through the mirror (VM-953). A run
+  image without the clone step falls back to the mirror path, so a newer node with an older image keeps working.
+
+- **2026-12-06 — Post-run git stages in a repo per session, merges in a repo per merge (task VM-953, VM-805).**
+  Pushing through the master's proxy (VM-806) was the other option, but the node's push is the gate that never lets
+  a run's credentials push: it uses the node's own push credential, checks file sizes and core dumps against the
+  remote's branches and pushes only to the record URL. Moving that into the proxy would change who pushes. So the
+  node keeps pushing, from a bare repo inside the session dir instead of the shared mirror: nothing outlives the
+  session, parallel sessions share no lock, and a salvage after a node restart finds it with the session. The first
+  import copies the session's history (a full clone, ~30 MiB for the largest repo); the remote fetch before a push is
+  then incremental. Node merges fetch into a throwaway repo (a clone's cost, 2–3 s, VM-805 measurements) for the full
+  history the merge base needs. The shared mirror stays only as the file browser's copy (refreshed after pushes,
+  best effort, a failure never fails a push) and for SSH sessions until VM-961. VM-955 decides whether to keep it.
+
 - **2026-12-06 — A paused project stops only automatic run starts (owner decision, task VM-939).** Reverses the part
   of VM-95 that gave runs of a paused project no new task, and VM-160's refusal of manual work runs. Found when a
   design run finished VM-928 after the owner paused the project: its `task start` was refused with `project_paused`,
@@ -3150,3 +3174,24 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   projects whose **own** role names it (the global default falls back per project). `vibem integration use` adds to list
   roles (from the role's current value there) and sets single roles; `--remove` takes a name out.
 
+
+- **2026-12-06 — SSH remotes through the git proxy: a per-request SSH bridge on the master (task VM-960, from VM-954
+  option a).** Runs clone fresh through the master's proxy (VM-805), which only spoke http(s) upstream, so sessions
+  with SSH remotes stayed on the node's mirror path and nodes held the deploy key. The proxy now keeps its smart HTTP
+  side for SSH repos too and opens one SSH channel per request (`git-upload-pack '<path>'` with the deploy key and the
+  pinned host keys only, locked-down ssh options). Smart HTTP is stateless and the SSH service stateful, so `info/refs`
+  takes the advertisement up to its flush and ends the session cleanly, and each POST is a fresh channel whose
+  advertisement is dropped; a v0 negotiation round makes upload-pack hang up after its ACK/NAK lines, which is not
+  a failure once bytes reached the client. No cache or mirror on the master (VM-805 still holds); the key file lives
+  only while its channel does. A host key mismatch reuses task 323's rescan + pending-key inbox flow. Pushes to SSH
+  remotes are VM-962, the sessions' switch to the proxy VM-961; nodes keep the key for their own git until the
+  proposal's phase 4 moves merges and salvage to the master.
+
+- **2026-12-06 — SSH repos clone in the run through the proxy; the master says when it can (task VM-961).** With
+  VM-960's bridge the node rewrites SSH repos to the proxy like provider repos and drops VM-952's interim mirror path
+  for them. A node cannot tell from the proxy URL whether its master serves SSH, and a fresh clone of an SSH repo
+  against an older master would fail with a 404, so the master adds `VIBEM_GIT_READ_PROXY_SSH=1` to the session env
+  and only then do SSH sessions clone in the run (else the mirror path, as before). `insteadOf` covers the record
+  spelling and its `ssh://`/scp-like equivalents: tools often rewrite one form into the other, and hosted forges take
+  both. The deploy key still reaches the node (never a container) for post-run pushes, merges and salvage; moving those
+  to the master is the proposal's phase 4, pushes from runs are VM-962.

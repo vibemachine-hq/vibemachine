@@ -229,6 +229,7 @@ import { BuiltinGitProvider } from './git/builtin.js';
 import { registerGitHttp } from './git/http.js';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
+import { SshBridge } from './git/ssh-bridge.js';
 import {
   DeployKeys,
   HOST_KEY_FAILURE,
@@ -896,7 +897,18 @@ export async function buildApp({
     registerGitReadProxy(
       app,
       gitReadProxy,
-      projectReadProxyUpstream(db.repos, (id) => projectGit.forProject(id), secretVault),
+      projectReadProxyUpstream(
+        db.repos,
+        (id) => projectGit.forProject(id),
+        secretVault,
+        // SSH remotes over the master's SSH bridge (VM-960): the deploy key and pinned host keys stay here.
+        secretVault
+          ? {
+              key: (projectId) => deployKeys?.privateKey(projectId) ?? null,
+              knownHosts: (remote) => knownHosts?.lines([remote]) ?? '',
+            }
+          : undefined,
+      ),
       (runId) => {
         const subject = permissionService?.subjectOfActor(`run:${runId}`) ?? null;
         return ['git.clone', 'git.fetch'].every((cap) => permissionService?.override(subject, cap)?.allowed !== false);
@@ -932,6 +944,17 @@ export async function buildApp({
         },
       },
       gitProxyLimiter,
+      new SshBridge({
+        dir: join(env.dataDir, 'ssh-bridge'),
+        // A changed host key: the master rescans and asks the owner (task 323), as for a node's report.
+        onHostKeyFailure: (remote) => {
+          const repo = db.repos.projects
+            .list()
+            .flatMap((p) => db.repos.repos.list(p.id).map((r) => ({ project: p.id, remote: r.remote })))
+            .find((r) => r.remote === remote);
+          void knownHosts?.recheck(remote, repo?.project ?? null);
+        },
+      }),
     );
   }
   const outbox =
@@ -2359,6 +2382,7 @@ export async function buildApp({
           runDispatcher ? runDispatcher.scriptGitEnv(projectId, slug, repos, tokenName) : Promise.resolve(null),
         revoke: (slug, tokenName) => runDispatcher?.revokeScriptGit(slug, tokenName) ?? Promise.resolve(),
       },
+      ...(gitReadProxy ? { readProxy: gitReadProxy } : {}),
       pending: (params) => automationsRef?.scriptPending(params) ?? false,
       onEnded: (params, jobId, outcome) => automationsRef?.scriptEnded(params, jobId, outcome),
       log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -4040,6 +4064,7 @@ export async function buildApp({
               revoke: (slug, tokenName) => runDispatcher?.revokeTerminalGit(slug, tokenName) ?? Promise.resolve(),
             },
             merge: (t) => runDispatcher?.mergeTerminal(t),
+            ...(gitReadProxy ? { readProxy: gitReadProxy } : {}),
             // Node env vars backed by vault secrets (task VM-222): only secrets scoped to the terminal's project.
             ...(secretVault
               ? {

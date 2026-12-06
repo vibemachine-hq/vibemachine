@@ -6,6 +6,7 @@ import type { ActivityEvent, Job, Node, NodeScriptRunMessage, RegistryAccess, Sc
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AutomationService } from '../src/automations/index.js';
 import { AutomationScripts, type ScriptJobParams } from '../src/automations/scripts.js';
+import { GitReadProxy } from '../src/git/read-proxy.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import type { JobContext } from '../src/jobs/index.js';
 import { SessionSecrets } from '../src/secrets/session.js';
@@ -163,6 +164,7 @@ describe('AutomationScripts runner (task 356)', () => {
       pending?: boolean;
       signal?: AbortSignal;
       registry?: { access: RegistryAccess | null; reason: string | null };
+      readProxy?: GitReadProxy;
     } = {},
   ) {
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
@@ -204,6 +206,7 @@ describe('AutomationScripts runner (task 356)', () => {
       pending: () => opts.pending ?? true,
       onEnded: (_p, _id, outcome) => ended.push(outcome),
       ...(opts.registry ? { registryAccess: () => opts.registry! } : {}),
+      ...(opts.readProxy ? { readProxy: opts.readProxy } : {}),
     });
     const logs: string[] = [];
     const ctx = {
@@ -282,6 +285,21 @@ describe('AutomationScripts runner (task 356)', () => {
       registry: true,
     });
     expect(missing.logs).toContain('registry images: not available (credentials_missing)');
+  });
+
+  it("a script gets a read-only proxy token for its project's repos while it runs (VM-971)", async () => {
+    const readProxy = new GitReadProxy();
+    const h = harness(ok, { readProxy });
+    await h.scripts.runner()(h.ctx);
+    expect(h.envDuring()).toMatchObject({
+      VIBEM_GIT_TOKEN: 'read-token',
+      VIBEM_GIT_READ_PROXY: '/git-proxy',
+      VIBEM_GIT_READ_PROXY_SSH: '1',
+    });
+    const token = h.envDuring().VIBEM_GIT_READ_TOKEN!;
+    expect(token).toMatch(/^vgr_/);
+    // Revoked with the script's end.
+    expect(readProxy.access(token)).toBeUndefined();
   });
 
   it('sends script.run with the repos and its own git token, logs the output, revokes the token', async () => {

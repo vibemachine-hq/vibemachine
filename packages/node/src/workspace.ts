@@ -1,6 +1,14 @@
 /**
- * Workspace manager (SPEC §6.1 step 2, §17 item 6; tasks 35, 154, 206). Per project the node keeps one bare clone
- * ("mirror") per repo and gives every session (run, chat, takeover) its own repositories:
+ * Workspace manager (SPEC §6.1 step 2, §17 item 6; tasks 35, 154, 206, VM-952).
+ *
+ * Runs that clone their repos themselves (task VM-952, `PrepareInput.clone`): {@link WorkspaceManager.prepare} writes
+ * the session git config and a clone plan into the meta dir and leaves `ws` empty — no mirror, no alternates, no
+ * mirror mount; the run's clone step clones fresh from the remotes, then {@link WorkspaceManager.afterClone} finishes
+ * the session (rule files, fetch report, state). A kept session keeps its clone. The rest of this comment is the mirror
+ * path, still used for sessions with SSH remotes (VM-954) and without the master's proxy.
+ *
+ * Per project the node keeps one bare clone ("mirror") per repo and gives every session (run, chat, takeover) its own
+ * repositories:
  *
  *   <root>/<slug>/mirrors/<repo>.git          bare clone, fetched before each session; node-only (read-only in runs)
  *   <root>/<slug>/sessions/<id>/ws/           workspace repo on the session branch ("." in the run)
@@ -11,9 +19,10 @@
  * Session repos are ordinary repositories with their own `.git` (config, hooks, refs, index) that borrow the
  * mirror's objects through `objects/info/alternates`. Everything a run can write therefore lives in its own session
  * directory; the mirror — the only repo the node runs git in with credentials — is mounted read-only (task 206).
- * After the run the node imports the session branch from the (untrusted) session repo into the mirror with hooks
- * and fsmonitor disabled, after checking the repo layout, and pushes it to the URL from the master record — never
- * to a URL a run could have written.
+ * After the run (any session kind) the node imports the session branch from the (untrusted) session repo into the
+ * session's own staging repo (`sessions/<id>/push/<repo>.git`, VM-953; never mounted) with hooks and fsmonitor
+ * disabled, after checking the repo layout, and pushes it to the URL from the master record — never to a URL a run
+ * could have written.
  *
  * Inside the container git uses `GIT_CONFIG_GLOBAL=<meta>/gitconfig`, whose credential helper answers only for the
  * URLs of this session's repos (any role, so fetch/pull/ls-remote work — task 300) with the
@@ -40,6 +49,7 @@ import {
   RULES_MAX_BYTES,
   RULES_SOURCE,
 } from '@vibem/shared/node';
+import { CLONE_PLAN_FILE, writeClonePlan, type ClonedRepo, type ClonePlan, type ClonePlanRepo } from './clone-plan.js';
 import { openSshPrivateKey } from './ssh-key.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
@@ -207,6 +217,20 @@ export interface PrepareInput {
    * of the dead one. Repos in `push_allow` keep pushing to their remote.
    */
   pushProxy?: boolean;
+  /**
+   * The run clones its repos itself (task VM-952, VM-805): a fresh session gets a clone plan
+   * ({@link PreparedWorkspace.clone}) instead of session repos borrowing a mirror — no mirror fetch, no alternates, no
+   * mirror mount. The caller runs the clone step in the run's container, then {@link WorkspaceManager.afterClone}.
+   * Ignored while any repo has an SSH remote the proxy does not serve ({@link readProxySsh}; then the mirror path) or the
+   * project has no repos. A kept session keeps the way it was prepared.
+   */
+  clone?: boolean;
+  /**
+   * The master's proxy serves SSH remotes too (task VM-960, `VIBEM_GIT_READ_PROXY_SSH`): SSH repos are rewritten to it
+   * like provider repos, in every spelling of the remote ({@link sshRemoteSpellings}), and clone in the run (VM-961).
+   * The deploy key stays on the node for its own git (post-run push, merges) and never reaches the run.
+   */
+  readProxySsh?: boolean;
 }
 
 /** Where session repos start instead of their merge branch heads (VM-255). */
@@ -255,12 +279,26 @@ export interface PreparedWorkspace {
   warnings?: string[];
   /** What fetching the non-workspace repos brought (task VM-772); absent without such repos. */
   fetched?: RepoFetch[];
+  /**
+   * A fresh session whose repos the run clones itself (task VM-952): the plan the clone step reads
+   * (`VIBEM_CLONE_PLAN` = `path`). Until {@link WorkspaceManager.afterClone} the repos' `base` is unknown and the
+   * session is not kept (no state file).
+   */
+  clone?: { path: string; plan: ClonePlan };
 }
 
 /** Node bookkeeping of a prepared session (outside the mounts, so a run cannot change it). */
 interface SessionState {
   branch: string;
   repos: { name: string; base: string; missing?: boolean }[];
+  /** The run cloned the repos itself (VM-952): no mirror is fetched or mounted for the session, also on resume. */
+  cloned?: boolean;
+}
+
+/** What the run's clone step reported (task VM-952). */
+export interface CloneResult {
+  repos: readonly ClonedRepo[];
+  warnings: readonly string[];
 }
 
 export const DEAD_PUSH_URL_PREFIX = 'vibem-push-denied://';
@@ -441,10 +479,16 @@ export class WorkspaceManager {
     const statePath = join(session, 'state.json');
     // A session is reused only when its preparation finished (state written last); a half-prepared one is redone.
     const state = await readState(statePath);
+    // The run clones its repos itself (VM-952); SSH remotes too where the master's proxy serves them (VM-961).
+    const inRun = state
+      ? state.cloned === true
+      : input.clone === true &&
+        repos.every((r) => remoteProtocol(r.remote) !== 'ssh' || (input.readProxySsh === true && !!input.readProxy));
+    if (inRun) return this.prepareInRun(input, repos, state);
     if (!state) await rm(ws, { recursive: true, force: true });
     await mkdir(metaDir, { recursive: true });
     const ssh = await this.sshEnv(input.projectSlug, input.sessionId, input.ssh);
-    const env = { ...credentialEnv(input.credentials), ...ssh };
+    const nodeEnv = { ...credentialEnv(input.credentials), ...ssh };
     const prepared: PreparedRepo[] = [];
     const mirrors: string[] = [];
     const warnings: string[] = [];
@@ -463,7 +507,7 @@ export class WorkspaceManager {
           repo.role !== 'workspace' && (await isDir(mirror))
             ? await this.revParse(mirror, `refs/remotes/origin/${tracked}`)
             : '';
-        await this.syncMirror(input.projectSlug, repo, own ? { ...credentialEnv(own), ...ssh } : env);
+        await this.syncMirror(input.projectSlug, repo, own ? { ...credentialEnv(own), ...ssh } : nodeEnv);
         if (repo.role === 'workspace') return null;
         const after = await this.revParse(mirror, `refs/remotes/origin/${tracked}`);
         return { before, after, new_commits: await this.newCommits(mirror, before, after) };
@@ -487,7 +531,7 @@ export class WorkspaceManager {
       let at: string | undefined;
       if (!kept && start) {
         at = await this.withMirror(mirror, () =>
-          this.resolveStart(mirror, repo, start, own ? { ...credentialEnv(own), ...ssh } : env),
+          this.resolveStart(mirror, repo, start, own ? { ...credentialEnv(own), ...ssh } : nodeEnv),
         );
         if (at) {
           if (!('commits' in start)) startHits.push(repo.name);
@@ -539,8 +583,44 @@ export class WorkspaceManager {
       );
     }
 
+    const env = await this.writeSessionConfig(input, repos, prepared, metaDir, true);
+    if (!state) {
+      const next: SessionState = {
+        branch: input.branch,
+        repos: prepared.map((r) => ({ name: r.name, base: r.base, ...(r.missing ? { missing: true } : {}) })),
+      };
+      await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`);
+    }
+    return {
+      sessionId: input.sessionId,
+      dir: ws,
+      metaDir,
+      mounts: [
+        { source: ws, target: ws, readonly: false },
+        { source: metaDir, target: metaDir, readonly: true },
+        ...mirrors.map((source) => ({ source, target: source, readonly: true })),
+      ],
+      user: await this.sessionUser(ws, input.asRoot === true),
+      repos: prepared,
+      env,
+      warnings,
+      ...(fetched.length ? { fetched } : {}),
+    };
+  }
+
+  /**
+   * The session's git config and credential helper in the read-only meta dir (and, with `setPushUrls`, the proxy push
+   * URL in each session repo, VM-806: set on every prepare, a resume may move it). Returns the session's git env.
+   */
+  private async writeSessionConfig(
+    input: PrepareInput,
+    repos: readonly WorkspaceRepo[],
+    prepared: readonly PreparedRepo[],
+    metaDir: string,
+    setPushUrls: boolean,
+  ): Promise<Record<string, string>> {
     // Pushes of the session branch through the master's proxy (VM-806); set on every prepare (a resume may move it).
-    if (input.pushProxy && input.readProxy && /^https?:\/\//.test(input.readProxy)) {
+    if (setPushUrls && input.pushProxy && input.readProxy && /^https?:\/\//.test(input.readProxy)) {
       const base = input.readProxy.replace(/\/+$/, '');
       for (const [i, repo] of repos.entries()) {
         const p = prepared[i]!;
@@ -554,7 +634,7 @@ export class WorkspaceManager {
       .map((r) => ({ name: r.name, remote: r.remote }));
     const helper = join(metaDir, 'git-credential-vibem');
     // Repos fetched through the master's read proxy (task VM-237): their remotes are rewritten inside the run.
-    const proxied = readProxyRewrites(input.readProxy, repos, input.remoteCredentials);
+    const proxied = readProxyRewrites(input.readProxy, repos, input.remoteCredentials, input.readProxySsh === true);
     // Reads (fetch/pull/ls-remote) work for every session repo: the run's token is read-only (task 238), push denial
     // is the dead pushurl + pushInsteadOf below and the provider refusing the token (task 300).
     // The proxy answers for every repo the run's token may read (VM-804: its project's, the global controller's every
@@ -581,28 +661,229 @@ export class WorkspaceManager {
     await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes, proxied, proxyCa));
     // Where `vibem repo clone/fetch` reaches the proxy from inside the run (VM-804); the token stays in the env.
     const proxyEnv: Record<string, string> = proxyBase ? { VIBEM_GIT_PROXY_URL: proxyBase.replace(/\/+$/, '') } : {};
+    return { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0', ...proxyEnv };
+  }
+
+  /**
+   * A session whose repos the run clones itself (task VM-952, VM-805). A fresh one gets an empty workspace directory,
+   * the session git config and a clone plan in the meta dir: no mirror is fetched, no alternates file written, no
+   * mirror mounted and nothing of another session reused; the run's clone step clones every repo fresh from its remote
+   * with the run's own read credentials, then {@link afterClone} finishes the session. A kept session (resume, a later
+   * turn) keeps its clone: no plan, nothing fetched.
+   */
+  private async prepareInRun(
+    input: PrepareInput,
+    repos: readonly WorkspaceRepo[],
+    state: SessionState | null,
+  ): Promise<PreparedWorkspace> {
+    const session = this.sessionDir(input.projectSlug, input.sessionId);
+    const ws = join(session, 'ws');
+    const metaDir = join(session, 'meta');
     if (!state) {
-      const next: SessionState = {
-        branch: input.branch,
-        repos: prepared.map((r) => ({ name: r.name, base: r.base, ...(r.missing ? { missing: true } : {}) })),
-      };
-      await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`);
+      await rm(ws, { recursive: true, force: true });
+      await rm(join(metaDir, CLONE_PLAN_FILE), { force: true });
     }
+    await mkdir(ws, { recursive: true });
+    await mkdir(metaDir, { recursive: true });
+    const start = state ? undefined : input.start;
+    if (start) checkStart(start, repos);
+    const proxyBase =
+      input.pushProxy && input.readProxy && /^https?:\/\//.test(input.readProxy)
+        ? input.readProxy.replace(/\/+$/, '')
+        : undefined;
+    const prepared: PreparedRepo[] = [];
+    const planned: ClonePlanRepo[] = [];
+    const warnings: string[] = [];
+    for (const repo of repos) {
+      const dir = repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path));
+      const reference = repo.role === 'reference';
+      const readonly = reference || repo.readonly;
+      const pushAllowed =
+        !reference && !repo.readonly && repo.push_allow.includes('origin') && !repo.push_deny.includes('origin');
+      const kept = state?.repos.find((r) => r.name === repo.name);
+      if (kept?.missing) {
+        warnings.push(
+          `${repo.name}: reference branch ${repo.default_branch} does not exist on the remote; ${repo.path} is empty in this session`,
+        );
+      }
+      prepared.push({
+        name: repo.name,
+        role: repo.role,
+        dir,
+        branch: reference ? null : input.branch,
+        base: kept?.base ?? '',
+        readonly,
+        pushAllowed,
+        ...(kept?.missing ? { missing: true } : {}),
+      });
+      if (state) continue;
+      // Only the node's allowed transports, as for its own fetches (never `ext::`/`fd::` helpers); SSH remotes reach
+      // the run only rewritten to the proxy (VM-961).
+      if (remoteProtocol(repo.remote) !== 'ssh') this.remoteArgs(repo);
+      else if (!sshRemoteSpellings(repo.remote))
+        throw new GitError(`${repo.name}: the SSH remote ${repo.remote} cannot be served through the git proxy`);
+      const at =
+        start && !reference
+          ? 'commits' in start
+            ? start.commits[repo.name]
+              ? { commit: start.commits[repo.name]! }
+              : undefined
+            : 'branch' in start
+              ? { branch: start.branch }
+              : { tag: start.tag }
+          : undefined;
+      planned.push({
+        name: repo.name,
+        role: repo.role,
+        dir,
+        ...(repo.role === 'workspace' ? {} : { path: safeRelPath(repo.path) }),
+        remote: repo.remote,
+        track: reference ? repo.default_branch : repo.merge_to,
+        ...(at ? { start: at } : {}),
+        // Pushes from the run: the repo's remote (push_allow), the master's proxy (VM-806) or a dead URL.
+        ...(pushAllowed
+          ? {}
+          : { pushurl: proxyBase && !readonly ? `${proxyBase}/${repo.name}.git` : deadPushUrl(repo.name) }),
+        // Nested repos must not show up as untracked embedded repos in the workspace repo (rule files are added by
+        // afterClone, they need the checkout); files the owner attached to messages are committed only on purpose.
+        ...(repo.role === 'workspace'
+          ? {
+              exclude: [
+                '# vibem: nested session repos',
+                ...repos.filter((r) => r.role !== 'workspace').map((r) => `/${safeRelPath(r.path)}/`),
+                '# vibem: chat attachments',
+                `/${ATTACHMENTS_DIR}/`,
+              ],
+            }
+          : {}),
+      });
+    }
+    const env = await this.writeSessionConfig(input, repos, prepared, metaDir, state !== null);
+    const plan: ClonePlan | undefined = state ? undefined : { version: 1, branch: input.branch, repos: planned };
+    const path = plan ? await writeClonePlan(metaDir, plan) : undefined;
     return {
       sessionId: input.sessionId,
       dir: ws,
       metaDir,
+      // The session's own repos and its meta dir; no mirror.
       mounts: [
         { source: ws, target: ws, readonly: false },
         { source: metaDir, target: metaDir, readonly: true },
-        ...mirrors.map((source) => ({ source, target: source, readonly: true })),
       ],
       user: await this.sessionUser(ws, input.asRoot === true),
       repos: prepared,
-      env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0', ...proxyEnv },
+      env,
       warnings,
-      ...(fetched.length ? { fetched } : {}),
+      ...(plan && path ? { clone: { path, plan } } : {}),
     };
+  }
+
+  /**
+   * Finishes a session after the run's clone step (task VM-952): the start commits and missing reference repos the
+   * step reported, its warnings, a start branch/tag that no repo has (GitError, as on the mirror path), the rule files
+   * generated from `.vibemachine/rules.md` (and excluded when untracked), what the other repos brought since this node
+   * last started a session of the project (`fetched`, VM-772) and the state file that makes the session kept. The node
+   * only reads the fresh clones (hooks and fsmonitor off), before the agent runs.
+   */
+  async afterClone(input: PrepareInput, ws: PreparedWorkspace, result: CloneResult): Promise<PreparedWorkspace> {
+    assertSafeName(input.projectSlug, 'project slug');
+    assertSafeName(input.sessionId, 'session id');
+    if (!ws.clone) return ws;
+    const byName = new Map(result.repos.map((r) => [r.name, r]));
+    const repos = ws.repos.map((r) => {
+      const got = byName.get(r.name);
+      if (!got) throw new GitError(`${r.name}: the clone step did not report this repo`);
+      const { missing: _drop, ...rest } = r;
+      return { ...rest, base: got.base ?? '', ...(got.missing ? { missing: true } : {}) };
+    });
+    const read = (dir: string, args: string[]) => this.run(['-c', `safe.directory=${dir}`, '-C', dir, ...args]);
+    const rev = (dir: string, ref: string) =>
+      read(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then(
+        (out) => out.trim(),
+        () => '',
+      );
+    const start = input.start;
+    if (start && !('commits' in start)) {
+      let hit = false;
+      for (const r of repos) {
+        if (r.role === 'reference' || r.missing) continue;
+        const ref = 'branch' in start ? `refs/remotes/origin/${start.branch}` : `refs/tags/${start.tag}`;
+        if (await rev(r.dir, ref)) hit = true;
+      }
+      if (!hit) {
+        const what = 'branch' in start ? `branch ${start.branch}` : `tag ${start.tag}`;
+        throw new GitError(
+          `${what} was not found in any of the project's repos (${repos.map((r) => r.name).join(', ')})`,
+        );
+      }
+    }
+    const rules = await this.generateRules(ws.dir, (args) => read(ws.dir, args));
+    if (rules.length) {
+      const exclude = join(ws.dir, '.git', 'info', 'exclude');
+      const current = await readRegularFile(ws.dir, '.git/info/exclude', RULES_MAX_BYTES).then((t) => t ?? '');
+      await writeFile(
+        exclude,
+        `${current}${current && !current.endsWith('\n') ? '\n' : ''}# vibem: rule files generated from ${RULES_SOURCE}\n${rules.join('\n')}\n`,
+      );
+    }
+    // What the other repos brought (VM-772): their tracked branch now against what this node saw at the last session
+    // start of the project (bookkeeping only: commit ids, no objects are kept between sessions).
+    const seenPath = join(this.projectDir(input.projectSlug), 'tracked-heads.json');
+    const seen = await readFile(seenPath, 'utf8').then(
+      (t) => JSON.parse(t) as Record<string, string>,
+      () => ({}) as Record<string, string>,
+    );
+    const fetched: RepoFetch[] = [];
+    for (const r of repos) {
+      if (r.role === 'workspace') continue;
+      const repo = input.repos.find((x) => x.name === r.name);
+      if (!repo) continue;
+      const tracked = repo.role === 'reference' ? repo.default_branch : repo.merge_to;
+      const after = r.missing ? '' : await rev(r.dir, `refs/remotes/origin/${tracked}`);
+      const before = seen[repo.name] ?? '';
+      let newCommits: number | null = null;
+      if (after && before === after) newCommits = 0;
+      else if (after && before && (await rev(r.dir, before))) {
+        newCommits = await read(r.dir, ['rev-list', '--count', `${before}..${after}`]).then(
+          (out) => (Number.isNaN(Number.parseInt(out.trim(), 10)) ? null : Number.parseInt(out.trim(), 10)),
+          () => null,
+        );
+      }
+      fetched.push({
+        repo: repo.name,
+        branch: tracked,
+        before: before || null,
+        after: after || null,
+        new_commits: newCommits,
+      });
+      if (after) seen[repo.name] = after;
+    }
+    if (fetched.length) {
+      const tmp = `${seenPath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+      await writeFile(tmp, `${JSON.stringify(seen, null, 2)}\n`);
+      await rename(tmp, seenPath);
+    }
+    const next: SessionState = {
+      branch: input.branch,
+      repos: repos.map((r) => ({ name: r.name, base: r.base, ...(r.missing ? { missing: true } : {}) })),
+      cloned: true,
+    };
+    // A root node hands what it wrote to the session owner, as prepare does (task 139).
+    const uid = this.opts.processUid ?? process.getuid?.() ?? -1;
+    if (uid === 0 && input.asRoot !== true) {
+      const [u, g] = ws.user.split(':').map(Number);
+      for (const file of [...GENERATED_RULES_FILES, '.git/info/exclude']) {
+        const path = join(ws.dir, file);
+        if ((await lstat(path).catch(() => null))?.isFile()) await lchown(path, u!, g!);
+      }
+    }
+    await writeFile(
+      join(this.sessionDir(input.projectSlug, input.sessionId), 'state.json'),
+      `${JSON.stringify(next, null, 2)}\n`,
+    );
+    const { clone: _done, ...rest } = ws;
+    const warnings = [...(ws.warnings ?? []), ...result.warnings];
+    return { ...rest, repos, warnings, ...(fetched.length ? { fetched } : {}) };
   }
 
   /**
@@ -651,13 +932,14 @@ export class WorkspaceManager {
    * and kept. Only regular files are read or written (a repo could commit symlinks pointing anywhere on the node).
    * Returns the exclude patterns of generated files the repo does not track.
    */
-  private async generateRules(ws: string): Promise<string[]> {
+  private async generateRules(
+    ws: string,
+    git: (args: string[]) => Promise<string> = (args) => this.run(['-C', ws, ...args]),
+  ): Promise<string[]> {
     const rules = await readRegularFile(ws, RULES_SOURCE, RULES_MAX_BYTES);
     if (rules === null) return [];
     const content = generatedRules(rules);
-    const tracked = new Set(
-      (await this.run(['-C', ws, 'ls-files', '--', ...GENERATED_RULES_FILES])).split('\n').filter(Boolean),
-    );
+    const tracked = new Set((await git(['ls-files', '--', ...GENERATED_RULES_FILES])).split('\n').filter(Boolean));
     const excluded: string[] = [];
     for (const file of GENERATED_RULES_FILES) {
       const path = join(ws, file);
@@ -690,8 +972,12 @@ export class WorkspaceManager {
     at?: string,
   ): Promise<string | null> {
     const reference = repo.role === 'reference';
-    // An existing session branch in the mirror (pushed by an earlier session) is continued.
-    const existing = reference || at ? '' : await this.revParse(mirror, `refs/heads/${branch}`);
+    // An existing session branch on the remote (pushed by an earlier session) is continued.
+    const existing =
+      reference || at
+        ? ''
+        : (await this.revParse(mirror, `refs/remotes/origin/${branch}`)) ||
+          (await this.revParse(mirror, `refs/heads/${branch}`));
     const startRef = reference ? `refs/remotes/origin/${repo.default_branch}` : `refs/remotes/origin/${repo.merge_to}`;
     const start = at || existing || (await this.revParse(mirror, startRef));
     await mkdir(dir, { recursive: true });
@@ -804,15 +1090,31 @@ export class WorkspaceManager {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
     const env = { ...credentialEnv(credentials), ...(await this.sshEnv(slug, sessionId, ssh)) };
-    await this.withMirror(this.mirrorDir(slug, repo.name), async () => {
-      const mirror = opts.imported
-        ? this.mirrorDir(slug, repo.name)
-        : await this.importBranch(slug, sessionId, repo, branch);
-      await this.checkPushedFiles(mirror, repo, branch);
+    const staging = this.stagingDir(slug, sessionId, repo.name);
+    await this.withMirror(staging, async () => {
+      if (!opts.imported) await this.importBranch(slug, sessionId, repo, branch);
+      // The remote's branches (the file check compares against them), fetched with the node's credentials from the
+      // record URL; mostly known objects already, the import brought the session's history.
+      await this.run(
+        [
+          ...this.remoteArgs(repo, env),
+          ...(env.VIBEM_GIT_TOKEN && env.VIBEM_GIT_ORIGIN ? credentialArgsFromEnv(env.VIBEM_GIT_ORIGIN) : []),
+          '-C',
+          staging,
+          'fetch',
+          '--quiet',
+          '--prune',
+          '--no-tags',
+          repo.remote,
+          '+refs/heads/*:refs/remotes/origin/*',
+        ],
+        { env },
+      );
+      await this.checkPushedFiles(staging, repo, branch);
       await this.run(
         [
           '-C',
-          mirror,
+          staging,
           ...this.remoteArgs(repo, env),
           ...credentialArgs(credentials),
           'push',
@@ -823,6 +1125,11 @@ export class WorkspaceManager {
         { env, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) },
       );
     });
+    // The file browser's copy of the repo (SPEC §14.1, task 167; never read or mounted by runs, VM-952/953): refreshed
+    // after a push now that session starts no longer fetch it. Best effort.
+    await this.withMirror(this.mirrorDir(slug, repo.name), () => this.syncMirror(slug, repo, env)).catch(
+      () => undefined,
+    );
   }
 
   /**
@@ -902,7 +1209,7 @@ export class WorkspaceManager {
     if (repo.role === 'reference') return [];
     let mirror: string;
     try {
-      mirror = await this.withMirror(this.mirrorDir(slug, repo.name), () =>
+      mirror = await this.withMirror(this.stagingDir(slug, sessionId, repo.name), () =>
         this.importBranch(slug, sessionId, repo, branch),
       );
     } catch (err) {
@@ -942,7 +1249,7 @@ export class WorkspaceManager {
   ): Promise<string[]> {
     if (repo.role === 'reference') return [];
     if (base !== '' && !/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
-    const mirror = await this.withMirror(this.mirrorDir(slug, repo.name), () =>
+    const mirror = await this.withMirror(this.stagingDir(slug, sessionId, repo.name), () =>
       this.importBranch(slug, sessionId, repo, branch),
     );
     const out = base
@@ -952,22 +1259,25 @@ export class WorkspaceManager {
   }
 
   /**
-   * Imports the session branch from the (untrusted) session repo into the node-owned mirror; returns the mirror.
-   * Callers hold the mirror's lock.
+   * Imports the session branch from the (untrusted) session repo into the session's node-owned staging repo (task
+   * VM-953: `<session>/push/<repo>.git`, never mounted, removed with the session; no shared mirror) and returns it.
+   * Callers hold the staging repo's lock.
    */
   private async importBranch(slug: string, sessionId: string, repo: WorkspaceRepo, branch: string): Promise<string> {
     assertSafeName(slug, 'project slug');
     assertSafeName(sessionId, 'session id');
-    const mirror = this.mirrorDir(slug, repo.name);
+    const staging = this.stagingDir(slug, sessionId, repo.name);
     const ws = join(this.sessionDir(slug, sessionId), 'ws');
     const gitDir = join(repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path)), '.git');
-    await assertPlainGitDir(gitDir, join(mirror, 'objects'));
+    // Mirror-path sessions (SSH, VM-954) borrow the mirror's objects: the only alternate allowed.
+    await assertPlainGitDir(gitDir, join(this.mirrorDir(slug, repo.name), 'objects'));
+    await this.ensureBare(repo, staging);
     await this.run(
       [
         '-c',
         `safe.directory=${gitDir}`,
         '-C',
-        mirror,
+        staging,
         'fetch',
         '--quiet',
         '--no-tags',
@@ -977,7 +1287,12 @@ export class WorkspaceManager {
       ],
       { env: { GIT_CONFIG_NOSYSTEM: '1' } },
     );
-    return mirror;
+    return staging;
+  }
+
+  /** The session's staging repo for post-run git (task VM-953): inside the session dir, outside every mount. */
+  private stagingDir(slug: string, sessionId: string, repo: string): string {
+    return join(this.sessionDir(slug, sessionId), 'push', `${repo}.git`);
   }
 
   /**
@@ -1018,30 +1333,46 @@ export class WorkspaceManager {
       ssh?: SshCredentials;
     },
   ): Promise<MergeBranchResult> {
-    const id = `merge-${process.pid}-${Date.now()}`;
+    const id = `merge-${process.pid}-${Date.now()}-${randomBytes(3).toString('hex')}`;
+    assertSafeName(slug, 'project slug');
+    assertSafeName(repo.name, 'repo name');
+    // A throwaway bare repo per merge (task VM-953): fresh from the remote with full history (merge-base), no shared
+    // mirror; removed afterwards.
+    const dir = join(this.projectDir(slug), 'merges', `${id}.git`);
     try {
       const ssh = await this.sshEnv(slug, id, input.ssh);
-      assertSafeName(slug, 'project slug');
-      assertSafeName(repo.name, 'repo name');
-      return await this.withMirror(this.mirrorDir(slug, repo.name), () => this.mergeIn(slug, repo, input, ssh));
+      return await this.mergeIn(dir, repo, input, ssh);
     } finally {
+      await rm(dir, { recursive: true, force: true });
       await rm(this.sshDir(slug, id), { recursive: true, force: true });
     }
   }
 
   private async mergeIn(
-    slug: string,
+    mirror: string,
     repo: WorkspaceRepo,
     input: { head: string; base: string; title: string; deleteHead?: boolean; credentials?: GitCredentials },
     ssh: Record<string, string>,
   ): Promise<MergeBranchResult> {
-    assertSafeName(slug, 'project slug');
-    assertSafeName(repo.name, 'repo name');
     for (const b of [input.head, input.base]) {
       if (!SAFE_BRANCH.test(b) || b.includes('..')) throw new GitError(`invalid branch name: ${b}`);
     }
     const env = { ...credentialEnv(input.credentials), ...ssh };
-    const mirror = await this.syncMirror(slug, repo, env);
+    await this.ensureBare(repo, mirror);
+    await this.run(
+      [
+        ...this.remoteArgs(repo, env),
+        ...(env.VIBEM_GIT_TOKEN && env.VIBEM_GIT_ORIGIN ? credentialArgsFromEnv(env.VIBEM_GIT_ORIGIN) : []),
+        '-C',
+        mirror,
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        repo.remote,
+        '+refs/heads/*:refs/remotes/origin/*',
+      ],
+      { env },
+    );
     const resolve = (b: string) =>
       this.run(['-C', mirror, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${b}^{commit}`]).then(
         (out) => out.trim(),
@@ -1107,6 +1438,23 @@ export class WorkspaceManager {
     await this.run(['-C', mirror, 'update-ref', `refs/remotes/origin/${input.base}`, sha]).catch(() => undefined);
     await deleteHead();
     return { status, sha };
+  }
+
+  /** An empty bare repo (origin = the record URL) at `dir` unless one is there. Callers hold its lock. */
+  private async ensureBare(repo: WorkspaceRepo, dir: string): Promise<void> {
+    if (await isDir(dir)) return;
+    await mkdir(join(dir, '..'), { recursive: true });
+    const tmp = `${dir}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+    try {
+      await this.run(['init', '--quiet', '--bare', tmp]);
+      await this.run(['-C', tmp, 'remote', 'add', 'origin', repo.remote]);
+      await this.run(['-C', tmp, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*']);
+      await rename(tmp, dir).catch(async (err: NodeJS.ErrnoException) => {
+        if (!(await isDir(dir))) throw err;
+      });
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
   }
 
   /**
@@ -1296,6 +1644,46 @@ function credentialArgs(c: GitCredentials | undefined): string[] {
 }
 
 /**
+ * The spellings of an SSH remote that name the same repo (task VM-961), the record one first: `ssh://` with and
+ * without the default port and scp-like `user@host:path` (with and without a leading `/`, as hosted forges take both),
+ * so a remote URL an agent or tool writes in either form still resolves through the proxy (`insteadOf`). `name` is the
+ * repo's name under the proxy (the last path segment without `.git`, as the master resolves it). Undefined for other
+ * remotes and paths that could be options.
+ */
+export function sshRemoteSpellings(remote: string): { name: string; spellings: string[] } | undefined {
+  const r = remote.trim();
+  if (remoteProtocol(r) !== 'ssh' || /[\s\0]/.test(r)) return undefined;
+  let user: string | undefined;
+  let host: string;
+  let port: string | undefined;
+  let path: string;
+  const url = /^(?:ssh|git\+ssh|ssh\+git):\/\/(?:([^@/]+)@)?(\[[^\]/]+\]|[^:/@]+)(?::(\d+))?(\/.+)$/i.exec(r);
+  const scp = url ? null : /^([^/:@]+)@(\[[^\]/]+\]|[^/:]+):(.+)$/.exec(r);
+  if (url)
+    [, user, host, port, path] = url as unknown as [string, string | undefined, string, string | undefined, string];
+  else if (scp) [, user, host, path] = scp as unknown as [string, string, string, string];
+  else return undefined;
+  const rel = path.replace(/^\/+/, '');
+  if (!rel || rel.startsWith('-')) return undefined;
+  const name = rel
+    .split('/')
+    .filter(Boolean)
+    .pop()
+    ?.replace(/\.git$/, '');
+  if (!name || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name)) return undefined;
+  const u = user ? `${user}@` : '';
+  const defaultPort = !port || port === '22';
+  const spellings = [
+    r,
+    `ssh://${u}${host}${defaultPort ? '' : `:${port}`}/${rel}`,
+    ...(defaultPort
+      ? [`ssh://${u}${host}:22/${rel}`, ...(u ? [`${u}${host}:${rel}`, `${u}${host}:/${rel}`] : [])]
+      : []),
+  ];
+  return { name, spellings: [...new Set(spellings)] };
+}
+
+/**
  * Transport of a git remote: `http`/`https`/`ssh`/`file` (local paths too), or undefined for remote helpers
  * (`ext::…`, `fd::…`) and unknown schemes.
  */
@@ -1382,17 +1770,25 @@ echo "password=$VIBEM_GIT_TOKEN"
 
 /**
  * Remote rewrites to the master's read proxy (task VM-237): every http(s) repo with node-only credentials fetches from
- * `<proxy>/<last path segment of its remote>.git` (the name the master granted). None without a proxy.
+ * `<proxy>/<last path segment of its remote>.git` (the name the master granted). With `ssh` (the proxy serves SSH
+ * remotes, VM-960/VM-961) every SSH repo too, one rewrite per spelling of its remote. None without a proxy.
  */
 export function readProxyRewrites(
   proxy: string | undefined,
   repos: readonly Pick<WorkspaceRepo, 'name' | 'remote'>[],
   remoteCreds: Readonly<Record<string, GitCredentials>> | undefined,
+  ssh = false,
 ): { remote: string; proxy: string }[] {
   if (!proxy || !/^https?:\/\//.test(proxy)) return [];
   const base = proxy.replace(/\/+$/, '');
   const out: { remote: string; proxy: string }[] = [];
   for (const r of repos) {
+    const viaSsh = ssh && remoteProtocol(r.remote) === 'ssh' ? sshRemoteSpellings(r.remote) : undefined;
+    if (viaSsh) {
+      // The record spelling first: the credential helper and the push rules key on it.
+      for (const spelling of viaSsh.spellings) out.push({ remote: spelling, proxy: `${base}/${viaSsh.name}.git` });
+      continue;
+    }
     if (!remoteCreds?.[r.name] || !/^https?:\/\//.test(r.remote)) continue;
     const name = new URL(r.remote).pathname
       .split('/')

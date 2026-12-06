@@ -994,6 +994,8 @@ export class NodeRunDispatcher implements RunDispatcher {
         : { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token, VIBEM_GIT_PROXY: READ_PROXY_PREFIX }),
       VIBEM_GIT_READ_TOKEN: read.token,
       VIBEM_GIT_READ_PROXY: READ_PROXY_PREFIX,
+      // The proxy serves SSH remotes over the master's bridge (VM-960): the node routes SSH repos through it (VM-961).
+      VIBEM_GIT_READ_PROXY_SSH: '1',
       // The node points the session repos' push URL at the proxy for this branch (VM-806).
       ...(push ? { VIBEM_GIT_PUSH_BRANCH: push.branch } : {}),
     };

@@ -123,6 +123,8 @@ export class CloneStepTracker {
   readonly repos: ClonedRepo[] = [];
   readonly warnings: string[] = [];
   failure: string | undefined;
+  /** The step announced itself (a run image without it prints no marker at all). */
+  started = false;
 
   constructor(
     private readonly report: (
@@ -136,6 +138,7 @@ export class CloneStepTracker {
     if (!ev) return false;
     switch (ev.kind) {
       case 'started':
+        this.started = true;
         this.report('started', { detail: `cloning ${ev.repos} repo(s) in the container` });
         break;
       case 'repo':
