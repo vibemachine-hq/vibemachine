@@ -1394,7 +1394,9 @@ test('chat request (VM-994): a pending request is a window in the chat; a quick 
     resolved_by: null as string | null,
     delivered_to: null as string | null,
     created_by: `run:${chat.id}`,
-    created_at: new Date().toISOString(),
+    // After the seeded transcript (its times run up to ~1 h ahead around midnight): sent "now" it could fall into an
+    // earlier, folded part of the chat and the window would not be shown (VM-1076 test run).
+    created_at: new Date(Date.now() + 3 * 3600_000).toISOString(),
     resolved_at: null as string | null,
     expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
   };
@@ -1454,7 +1456,9 @@ test('secret window (VM-995): paste or generate an SSH key pair in the chat; the
     resolved_by: null as string | null,
     delivered_to: null as string | null,
     created_by: `run:${chat.id}`,
-    created_at: new Date().toISOString(),
+    // After the seeded transcript (its times run up to ~1 h ahead around midnight): sent "now" it could fall into an
+    // earlier, folded part of the chat and the window would not be shown (VM-1076 test run).
+    created_at: new Date(Date.now() + 3 * 3600_000).toISOString(),
     resolved_at: null as string | null,
     expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
   };
