@@ -2359,6 +2359,22 @@ event's `data.placement`.
   keep" field) next to Fresh context; `/compact …` typed in the composer does the same. A running session compacts
   after its current turn; an idle one is resumed with it. Codex cannot compact in place (its `exec` JSON mode has no
   such command): the button is disabled with that reason and the API answers 409 `not_supported`.
+- **Chat requests** (owner 2026-12-06, task VM-994): a controller (project or global) or chat session asks the owner
+  for data or a choice through a small window in its chat instead of plain text — `vibem chat request <kind> <spec>`
+  (spec: JSON, `-` or `@file`; MCP `create_chat_request`), `POST /runs/:id/chat-requests`. The request is stored
+  (`chat_requests`: kind, spec, state `pending` → `answered` | `cancelled` | `expired`, answer, one-line summary, who
+  resolved it, the session the answer went to) and shown inline in the chat at the time it was asked; pending ones stay
+  answerable after a reload and on another device (desktop and phone). The owner's answer (`POST
+  /chat-requests/:id/answer`) reaches the session as a message through the normal input path — so it wakes a sleeping
+  session — as a one-line summary (`[chat request <id> answered] <title> → <answer>`) followed by the answer as JSON;
+  it is delivered before the request is marked answered, so an answer the session never got stays answerable. A
+  refreshed controller's request is answered into the project's current controller session; a chat that ended cancels
+  its requests (`the chat ended`); unanswered requests expire after 7 days (`expires_in_s`, at most 30). The owner's
+  Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
+  request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
+  answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
+  10 quick picks; answer `{text}`); the secret, questions and apply-as-owner widgets are further kinds (VM-995,
+  VM-996, VM-998). Run tokens reach only their own run's requests, controller tokens their project's.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,

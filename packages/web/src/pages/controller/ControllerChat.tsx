@@ -46,6 +46,7 @@ import { useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
+import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
 
 export interface ControllerChatProps {
   /**
@@ -1014,17 +1015,21 @@ function ChatTranscript({
       (await api.ops.listActivity({ query: { run: run.id, type: 'run.repos_fetched', limit: 5 } }))
         .items as ActivityEvent[],
   });
+  const requests = useChatRequests(run.id);
   const blocks = useMemo(() => {
     const wake = (fetched.data ?? [])
       .map(reposFetchedOf)
       .filter((w): w is ReposFetched => w !== null && w.repos.length > 0)
       .sort((a, b) => a.ts.localeCompare(b.ts))
       .map(wakeBlock);
-    const owner = [...ownerBlocks(inputs.data ?? [], delivery.data?.items), ...wake].sort((a, b) =>
-      a.at.localeCompare(b.at),
-    );
+    // Requests the session sent into the chat (task VM-994) sit where they were asked.
+    const owner = [
+      ...ownerBlocks(inputs.data ?? [], delivery.data?.items),
+      ...wake,
+      ...chatRequestBlocks(requests.data ?? []),
+    ].sort((a, b) => a.at.localeCompare(b.at));
     return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
-  }, [snap, inputs.data, delivery.data, fetched.data, live]);
+  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, live]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);

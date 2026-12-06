@@ -3443,3 +3443,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   narrow cards (below the `@md` container width) the bar now shows one "⋯" Session actions button whose menu holds
   Sleep (running sessions), Fresh context and End chat, each with a one-line description (no tooltips on touch); wide
   cards keep the icon buttons. One 44 px button instead of up to three leaves the state pill more room than before.
+- **2026-12-06 — Chat requests: the shared mechanism of the chat widgets (task VM-994).** A session's request is a
+  row of its own (`chat_requests`), not an inbox item: it belongs to one chat, renders inline there and its answer is
+  a message to that session (summary line + JSON) through the normal input path, which also wakes a sleeping session.
+  The answer is delivered before the request is marked answered, so a failed delivery leaves it answerable. The CLI
+  takes the spec as a positional argument (`vibem chat request <kind> <json|-|@file>`) instead of the task's
+  `--json <spec>`: `--json` is the CLI's global output flag. The first kind is `text` (prompt, quick picks, free
+  answer); secret, questions and apply-as-owner are further kinds (VM-995, VM-996, VM-998). Expiry (7 days) and an
+  ended chat are applied when a request is read; a refreshed controller's requests stay answerable and go to its
+  current session.
