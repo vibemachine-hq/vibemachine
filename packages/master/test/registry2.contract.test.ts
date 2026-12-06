@@ -30,7 +30,7 @@ function config(url: string, user: string, password: string): IntegrationConfig 
 
 const REPLAY_URL = 'https://registry.example.com';
 const REPLAY_USER = 'vibem';
-const REPLAY_PASSWORD = 'replay-password-not-real';
+const REPLAY_PASSWORD = 'replay-password-not-real'; // secret-scan: allow (fake)
 
 describeIntegrationAdapterContract('oci example on recorded registry:2 fixtures', {
   setup(scenario: ContractScenario) {

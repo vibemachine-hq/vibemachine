@@ -60,7 +60,7 @@ describe('contract checks catch broken adapters (VM-822)', () => {
 
   it('a leaking adapter fails the leak check', async () => {
     const adapter = new FakeIntegrationAdapter('leaky', ['git']);
-    adapter.failWith = `401 for https://bob:s3cret-value@git.example.com`;
+    adapter.failWith = `401 for https://bob:s3cret-value@git.example.com`; // secret-scan: allow (fake)
     const r = await adapter.test(cfg);
     expect(credentialLeaks(JSON.stringify(r), cfg)).not.toEqual([]);
   });
