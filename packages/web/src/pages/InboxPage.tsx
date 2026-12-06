@@ -719,11 +719,6 @@ export function InboxPage() {
             {`${focus} ✕`}
           </Chip>
         ) : null}
-        {group ? (
-          <Chip active label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
-            {`group ${group} ✕`}
-          </Chip>
-        ) : null}
         {INBOX_TYPE_CHIPS.map((t) => (
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
             {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
@@ -749,6 +744,15 @@ export function InboxPage() {
           </select>
         </label>
       </div>
+
+      {/* A question group (VM-927, digest links): shown at every width, so phones can clear it too. */}
+      {group ? (
+        <div className="flex min-w-0 items-center gap-1.5" role="group" aria-label="Group filter">
+          <Chip active label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
+            <span className="min-w-0 truncate">{`group ${group} ✕`}</span>
+          </Chip>
+        </div>
+      ) : null}
 
       {list.isPending ? (
         <Card>
