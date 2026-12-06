@@ -40,9 +40,10 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    you change, \`apt-get install -y\`, \`useradd … || true\`), then \`vibem provision step <id> s1 done --note
    '<what happened>'\` (or \`failed\` / \`skipped\` with the reason). A refusal (403) means the command needs another
    step or approval: stop and tell the owner; never rephrase a command to slip past the guard.
-5. **Join.** In the node-service step: \`vibem provision join-token <id> --json\` returns \`script\` — run it as
-   one \`exec\` inside that step with \`--timeout 3600\` (it starts the node container with a single-use token; never
-   print or store the token). The script pulls the node image for the machine's architecture from the configured
+5. **Join.** In the node-service step: \`vibem provision join-token <id> --out /tmp/join.sh\` writes the script (0600)
+   and prints only node and expiry — run it as one \`vibem provision exec <id> --step <step> --timeout 3600 --file
+   /tmp/join.sh\`, then \`rm /tmp/join.sh\` (it starts the node container with a single-use token; never print or
+   store the token). The script pulls the node image for the machine's architecture from the configured
    registry, else loads it from the master (same architecture only); it never builds it on the machine. When it stops
    with "no <arch> node image", do not build one yourself: mark the step \`failed\` with that reason and tell the owner
    (an image for that architecture has to be built on a node of it or pushed to the registry); the owner retries the

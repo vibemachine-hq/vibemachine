@@ -100,12 +100,32 @@ export const provisionCommands: Command[] = [
     summary:
       'agent: a single-use node join token and the script that starts the node service (run it in the node step)',
     args: [{ name: 'id', required: true }],
-    options: { name: { type: 'string', value: '<node-name>', description: "node name (default: the probe's name)" } },
+    options: {
+      name: { type: 'string', value: '<node-name>', description: "node name (default: the probe's name)" },
+      out: {
+        type: 'string',
+        value: '<file>',
+        description:
+          'write the script (it holds the token) to this file, mode 0600, and print only the path, node and expiry; run it with `provision exec <id> --step <s> --file <file>`',
+      },
+    },
     async run(ctx) {
       const t = await ctx.call('createProvisionJoinToken', {
         params: { id: ctx.arg('id')! },
         body: ctx.str('name') ? { name: ctx.str('name') } : {},
       });
+      const out = ctx.str('out');
+      if (out !== undefined) {
+        // Task VM-808: the token never reaches stdout (a controller's transcript), only the 0600 file.
+        await ctx.io.writeFile(out, t.script.endsWith('\n') ? t.script : `${t.script}\n`, 0o600);
+        const { script: _script, ...meta } = t;
+        ctx.print({ ...meta, file: out }, () => [
+          `wrote ${out} (mode 0600, holds the single-use token)`,
+          `node ${t.node_name}, image ${t.image}, token expires ${t.expires_at}`,
+          `run it as one \`vibem provision exec ${ctx.arg('id')!} --step <node step> --file ${out}\`, then delete the file`,
+        ]);
+        return;
+      }
       ctx.print(t, () => [
         `node ${t.node_name}, image ${t.image}, token expires ${t.expires_at}`,
         'run the script below as one `vibem provision exec <id> --step <node step>` (it holds the single-use token):',
@@ -194,14 +214,26 @@ export const provisionCommands: Command[] = [
       'agent: run a root command on the machine (`sh -c`); inspection needs no --step, changes run inside an approved step',
     args: [
       { name: 'id', required: true },
-      { name: 'script', required: true, rest: true },
+      { name: 'script', rest: true },
     ],
     options: {
       step: { type: 'string', value: '<step-id>', description: 'the approved plan step this command belongs to' },
       timeout: { type: 'string', value: '<seconds>', description: 'kill it after this long (default 300, max 3600)' },
+      file: {
+        type: 'string',
+        value: '<file>',
+        description:
+          'read the script from a file instead (e.g. `provision join-token --out`: keeps the token off the command line)',
+      },
     },
     async run(ctx) {
-      const script = (ctx.args.script as string[]).join(' ');
+      const words = (ctx.args.script as string[] | undefined) ?? [];
+      const file = ctx.str('file');
+      if (file !== undefined && words.length > 0)
+        throw new UsageError('give the script or --file, not both', ctx.command);
+      if (file === undefined && words.length === 0)
+        throw new UsageError('missing <script> (or --file <file>)', ctx.command);
+      const script = file !== undefined ? await ctx.io.readFile(file) : words.join(' ');
       const timeout = ctx.int('timeout', { min: 1, max: 3600 });
       const r: ProbeExecResult = await ctx.call('execProvision', {
         params: { id: ctx.arg('id')! },

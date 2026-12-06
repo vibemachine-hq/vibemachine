@@ -39,6 +39,18 @@ single-value option given twice with different values is a usage error, never "t
 without `--project` (and no `$VIBEM_PROJECT`, e.g. the global controller) reads the global layer with a note on
 stderr; `config set|unset` then fail naming `--global`. Exit codes: 0 ok, 1 error from the master or network, 2 usage
 error.
+Show commands (task VM-808): `--json` of every `… show` / `… get` command is the entity itself as one top-level object,
+never wrapped (`vibem task show K --json` → `{id, key, status, …}`, plus `answers` when the owner answered on it;
+`config get --json` → the config document `{layer, project_id, data, version, …}`); only lists wrap (`{items,
+next_cursor}`). Every show command and `config get` take `--fields a,b` (only those fields in that order: one line two
+spaces apart like lists, `-` for empty; an object with `--json`) and `--field <name>` (one raw value: a string bare and
+unquoted, numbers/booleans as text, objects and arrays as JSON, null as an empty line; it wins over `--json`). Names are
+top-level keys or dotted paths into nested objects (`--field data.prompt_builder.test.extra`, `steps.0.title`); an
+unknown name is a usage error (exit 2) listing the valid fields. `config get <path> --field value` (= `--raw`) prints
+the bare value at `<path>` of the layer (with `--effective` of the merged config; an unset path prints an empty line
+and a note on stderr). `provision join-token --out <file>` writes the script holding the single-use token to a 0600
+file and prints only the path, node, image and expiry (`--json`: the same without `script`, plus `file`); `provision
+exec <id> --step <s> --file <file>` runs it from there, so the token never enters a transcript.
 
 ## Conventions
 - Route definitions (method, path, scopes, zod schemas) live in `packages/shared/src/api/routes.ts`; the master
