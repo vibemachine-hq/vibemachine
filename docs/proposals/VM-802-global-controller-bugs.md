@@ -178,6 +178,23 @@ on main. VM-802 now depends on them (`depends_on` VM-801, VM-890, VM-891, VM-804
 checked once they merge: the `file-bug` entry in `packages/master/src/skills/builtin.ts`, a test for `search --open`
 (or `task similar`), and a read-only `git clone` of vibe-machine from a global-controller run.
 
+**Status 2026-12-06 12:05Z (attempt 3, run 01M95K6AY41TEYA5HK3ZW4DCXD).** Steps 2–3 have shipped:
+- VM-890 (fc380791) and VM-891 (cc046d04) are on main 002151e8. The `file-bug` skill
+  (`packages/master/src/skills/builtin.ts`, `FILE_BUG`) is in `GLOBAL_CONTROLLER_SKILLS`
+  (`packages/shared/src/constants.ts:41`). The global controller harness has the section "Finding and filing
+  VibeMachine bugs" (`packages/master/src/runs/global-controller.ts:78`).
+- `vibem search --open --any` and `vibem task similar` give a duplicate search over open tasks. `task ls` takes a comma
+  or repeated `--status` and `--open` (VM-854).
+- Checked on main in this run: `pnpm vitest run` of `packages/master/test/search.test.ts`,
+  `packages/cli/test/knowledge.e2e.test.ts`, `packages/master/test/skills.test.ts`,
+  `packages/cli/test/builtin-skills.test.ts`, `packages/master/src/prompts/harness.test.ts`,
+  `packages/shared/src/mcp/mcp.test.ts` and `packages/cli/test/list-flags.e2e.test.ts`: 7 files, 62 tests, all passed.
+
+VM-804 (read-only clone; the global controller reads every project's repos) is implemented and in review (run
+01M95HNGPTWCQGHN489JYV2BJ9, commits 8e170730, b9f31788, cec0b88a), but not on main yet. When it lands, the skill and
+the harness should name `vibem repo clone` instead of the `--help` hedge: task VM-926 (backlog, depends on VM-804).
+Step 6, re-scanning the global controller's runs, makes sense only after a week of runs with these changes.
+
 ## 6. Open questions (for the owner)
 
 - **Chats of the global controller's project (task 4):** should they act with read-only global rights, or stay
