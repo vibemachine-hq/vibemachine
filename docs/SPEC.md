@@ -696,6 +696,13 @@ title, context (markdown), options [{key,label,description}], default_option, re
 urgency (low|normal|urgent), blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired),
 answer {option,text,by,at}, thread (messages), created_by, created_at
 ```
+- **Grouping** (task VM-929): reads add `project {id, slug, name}` and `tasks [{id, key, title, status}]`. The web inbox
+  groups items by project (global ones under *Platform*), then by their first task (*Not tied to a task* without one),
+  most urgent first (urgent → blocking → soonest auto-answer → oldest; groups rank by their best item; *Oldest* /
+  *Newest first* as options). *Needs me* = question, decision, approval, owner check, proposal, blocked, limit; *FYI* =
+  agent decisions, health, node, updates, digest. View, type, project, status and sort live in the URL
+  (`?view=needs|fyi&type=…&project=<slug>&status=answered|archive&sort=oldest|newest`); `?item=<id>` opens its groups
+  with the card expanded, lifting a filter that hides it.
 - **Stale items** (task VM-934): an open item nobody needs any more is marked by the inbox sweep (`stale_reason`,
   `stale_at`): every linked task is done or cancelled; no linked task and the run that asked ended (not idle
   controller/chat sessions, not controller requests); or a question/decision repeats one answered in the project.
