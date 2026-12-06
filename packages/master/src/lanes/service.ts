@@ -5,7 +5,9 @@
  * preferences + a justification of its independence, recorded as a `decision` memory entry. Opening (and changing) a
  * lane refuses task sets shared with another open lane, unfinished task dependencies across lanes and overlapping
  * owned paths. A lane closes by hand or on its own once every task of its set is done or cancelled. The scheduler
- * side (one dev run per lane, serialized merges, conflicts pausing lanes) is task 475.
+ * side (one dev run per lane, serialized merges, conflicts pausing lanes) is task 475. An ordered lane (VM-863) keeps
+ * its explicit task list in order: its dev runs take the first unfinished task of the list ({@link LaneService.orderOf},
+ * the order walk itself is in `TaskService.next`).
  */
 import {
   overlappingGlobs,
@@ -13,6 +15,7 @@ import {
   type Config,
   type Lane,
   type LaneCreate,
+  type LaneOrderPolicy,
   type LanePatch,
   type LaneStatus,
   type LaneView,
@@ -22,6 +25,16 @@ import {
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+
+/**
+ * Dev task scope of a stream (task 475): a lane's tasks (`only`) or, for the main stream, the tasks of every open lane
+ * (`except`). An ordered lane (VM-863) adds its task order and policies.
+ */
+export interface LaneScope {
+  only?: ReadonlySet<string>;
+  except?: ReadonlySet<string>;
+  ordered?: { ids: readonly string[]; policy: LaneOrderPolicy; wait_for_merge: boolean };
+}
 
 export interface LaneServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
@@ -49,6 +62,9 @@ const FINISHED = new Set(['done', 'cancelled']);
 const HOLDING = ['queued', 'starting', 'running', 'idle'] as const;
 /** Statuses of a merge task that no run picks up by itself (VM-632): a paused lane waiting for it is stuck. */
 const STUCK_STATUSES = new Set(['review', 'blocked', 'waiting', 'backlog']);
+
+/** Filing order of tasks (ULIDs sort by creation time). */
+const filed = (a: Task, b: Task) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
 
 function conflict(reason: string, message: string, details: object = {}): HttpError {
   return HttpError.conflict(message, { reason, ...details });
@@ -110,8 +126,38 @@ export class LaneService {
     return tasks.filter((t) => inLane.has(t.id));
   }
 
-  view(lane: Lane, all?: readonly Task[]): LaneView {
+  /**
+   * An ordered lane's task set in order (VM-863): the explicit list, each task followed by its subtasks (recursively,
+   * in filing order — a container's subtasks are its work, so they take its place), then the tasks only the filter
+   * matches (by priority, then filing order) with their subtasks.
+   */
+  orderOf(lane: Pick<Lane, 'project_id' | 'task_ids' | 'filter'>, all?: readonly Task[]): Task[] {
     const tasks = this.tasksOf(lane, all);
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const children = new Map<string, Task[]>();
+    for (const t of [...tasks].sort((a, b) => filed(a, b))) {
+      if (t.parent_id) children.set(t.parent_id, [...(children.get(t.parent_id) ?? []), t]);
+    }
+    const out: Task[] = [];
+    const seen = new Set<string>();
+    const visit = (t: Task | undefined) => {
+      if (!t || seen.has(t.id)) return;
+      seen.add(t.id);
+      out.push(t);
+      for (const c of children.get(t.id) ?? []) visit(c);
+    };
+    for (const id of lane.task_ids) visit(byId.get(id));
+    const rest = tasks
+      .filter((t) => !seen.has(t.id) && !(t.parent_id && byId.has(t.parent_id)))
+      .sort((a, b) => a.priority - b.priority || filed(a, b));
+    for (const t of rest) visit(t);
+    // Subtasks of tasks outside the set (a parent not in the lane) come last.
+    for (const t of tasks) visit(t);
+    return out;
+  }
+
+  view(lane: Lane, all?: readonly Task[]): LaneView {
+    const tasks = lane.ordered ? this.orderOf(lane, all) : this.tasksOf(lane, all);
     const done = tasks.filter((t) => FINISHED.has(t.status)).length;
     const idle = lane.status === 'open' && !lane.paused ? (this.opts.idleReason?.(lane) ?? null) : null;
     const stuck = lane.status === 'open' ? this.stuckReason(lane, all) : null;
@@ -195,15 +241,23 @@ export class LaneService {
    * Dev task scope (task 475): a lane run picks only from its open lane's tasks; a main-stream run (or one whose lane
    * closed meanwhile) skips the tasks of every open lane. Undefined when the project has no open lanes.
    */
-  scope(
-    projectId: string,
-    lane: string | null,
-  ): { only?: ReadonlySet<string>; except?: ReadonlySet<string> } | undefined {
+  scope(projectId: string, lane: string | null): LaneScope | undefined {
     const open = this.openLanes(projectId);
     if (open.length === 0) return undefined;
     const all = this.repos.tasks.list(projectId);
     const own = lane ? open.find((l) => l.id === lane) : undefined;
-    if (own) return { only: new Set(this.tasksOf(own, all).map((t) => t.id)) };
+    if (own) {
+      const only = new Set(this.tasksOf(own, all).map((t) => t.id));
+      if (!own.ordered) return { only };
+      return {
+        only,
+        ordered: {
+          ids: this.orderOf(own, all).map((t) => t.id),
+          policy: own.order_policy,
+          wait_for_merge: own.wait_for_merge,
+        },
+      };
+    }
     return { except: new Set(open.flatMap((l) => this.tasksOf(l, all).map((t) => t.id))) };
   }
 
@@ -232,6 +286,55 @@ export class LaneService {
       if (!out.includes(t.id)) out.push(t.id);
     }
     return out;
+  }
+
+  /** A task ref (key or ULID) of the project → its id, whatever its status. */
+  private taskId(project: Pick<Project, 'id'>, ref: string): string {
+    const t = this.repos.tasks.getByKey(ref.toUpperCase()) ?? this.repos.tasks.get(ref);
+    if (!t || t.project_id !== project.id) throw HttpError.badRequest(`task ${ref} is not a task of this project`);
+    return t.id;
+  }
+
+  /**
+   * The explicit task list after a patch (VM-863), applied in this order: `tasks` replaces it, `add_tasks` inserts
+   * (tasks already in the list move to the new place), `remove_tasks` drops, `move` moves one task before/after
+   * another. Positions name tasks of the list.
+   */
+  private editList(project: Project, lane: Lane, patch: LanePatch): string[] {
+    let list = patch.tasks !== undefined ? this.resolveTasks(project, patch.tasks, lane.task_ids) : [...lane.task_ids];
+    const keyOf = (id: string) => this.repos.tasks.get(id)?.key ?? id;
+    const at = (pos: { before?: string | undefined; after?: string | undefined }, moving: readonly string[]) => {
+      const ref = pos.before ?? pos.after;
+      if (ref === undefined) return list.length;
+      const id = this.taskId(project, ref);
+      if (moving.includes(id)) throw HttpError.badRequest(`task ${keyOf(id)} cannot be placed next to itself`);
+      const i = list.indexOf(id);
+      if (i < 0) throw HttpError.badRequest(`task ${keyOf(id)} is not in the list of lane ${lane.key}`);
+      return pos.before !== undefined ? i : i + 1;
+    };
+    if (patch.add_tasks) {
+      const ids = this.resolveTasks(project, patch.add_tasks.tasks, list);
+      list = list.filter((id) => !ids.includes(id));
+      list.splice(at(patch.add_tasks, ids), 0, ...ids);
+    }
+    if (patch.remove_tasks) {
+      for (const ref of patch.remove_tasks) {
+        const id = this.taskId(project, ref);
+        if (!list.includes(id)) {
+          throw HttpError.badRequest(
+            `task ${keyOf(id)} is not in the list of lane ${lane.key}${lane.filter ? ' (a filter match leaves with the filter)' : ''}`,
+          );
+        }
+        list = list.filter((x) => x !== id);
+      }
+    }
+    if (patch.move) {
+      const id = this.taskId(project, patch.move.task);
+      if (!list.includes(id)) throw HttpError.badRequest(`task ${keyOf(id)} is not in the list of lane ${lane.key}`);
+      list = list.filter((x) => x !== id);
+      list.splice(at(patch.move, [id]), 0, id);
+    }
+    return list;
   }
 
   private resolveFilter(project: Project, f: NonNullable<LaneCreate['filter']> | null | undefined): Lane['filter'] {
@@ -331,6 +434,9 @@ export class LaneService {
         name: input.name,
         model: input.model ?? null,
         node: input.node ?? null,
+        ordered: input.ordered ?? false,
+        order_policy: input.order_policy ?? 'stop',
+        wait_for_merge: input.wait_for_merge ?? false,
         justification: input.justification.trim(),
         created_by: who.actor,
       });
@@ -363,9 +469,14 @@ export class LaneService {
     if (lane.status !== 'open') throw conflict('lane_closed', `lane ${lane.key} is closed`);
     const project = { id: lane.project_id } as Project;
     return this.atomic(() => {
+      const listChanged =
+        patch.tasks !== undefined ||
+        patch.add_tasks !== undefined ||
+        patch.remove_tasks !== undefined ||
+        patch.move !== undefined;
       const next = {
         project_id: lane.project_id,
-        task_ids: patch.tasks !== undefined ? this.resolveTasks(project, patch.tasks, lane.task_ids) : lane.task_ids,
+        task_ids: listChanged ? this.editList(project, lane, patch) : lane.task_ids,
         filter: patch.filter !== undefined ? this.resolveFilter(project, patch.filter) : lane.filter,
         owned_paths:
           patch.owned_paths !== undefined ? [...new Set(patch.owned_paths.map((p) => p.trim()))] : lane.owned_paths,
@@ -373,11 +484,18 @@ export class LaneService {
       this.checkIndependent(next, lane);
       const values = {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.tasks !== undefined ? { task_ids: next.task_ids } : {}),
+        ...(listChanged && next.task_ids.join() !== lane.task_ids.join() ? { task_ids: next.task_ids } : {}),
         ...(patch.filter !== undefined ? { filter: next.filter } : {}),
         ...(patch.owned_paths !== undefined ? { owned_paths: next.owned_paths } : {}),
         ...(patch.model !== undefined ? { model: patch.model } : {}),
         ...(patch.node !== undefined ? { node: patch.node } : {}),
+        ...(patch.ordered !== undefined && patch.ordered !== lane.ordered ? { ordered: patch.ordered } : {}),
+        ...(patch.order_policy !== undefined && patch.order_policy !== lane.order_policy
+          ? { order_policy: patch.order_policy }
+          : {}),
+        ...(patch.wait_for_merge !== undefined && patch.wait_for_merge !== lane.wait_for_merge
+          ? { wait_for_merge: patch.wait_for_merge }
+          : {}),
       };
       const fields = Object.keys(values);
       const updated = this.repos.lanes.update(lane.id, values)!;

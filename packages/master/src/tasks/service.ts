@@ -78,7 +78,14 @@ export interface TaskServiceOptions {
   laneScope?: (
     projectId: string,
     lane: string | null,
-  ) => { only?: ReadonlySet<string>; except?: ReadonlySet<string> } | undefined;
+  ) =>
+    | {
+        only?: ReadonlySet<string>;
+        except?: ReadonlySet<string>;
+        /** An ordered lane (VM-863): its tasks in order; the run takes the first unfinished one. */
+        ordered?: { ids: readonly string[]; policy: 'stop' | 'skip'; wait_for_merge: boolean };
+      }
+    | undefined;
   /**
    * The open lanes paused on merge tasks, e.g. "lane B paused on VM-628 (review; stuck: its run was lost …)" (VM-632);
    * null when none. A merge run that finds no ready merge task gets it in the reason of its `next`.
@@ -451,25 +458,95 @@ export class TaskService {
         if (page.length < CANDIDATE_PAGE) return;
       }
     }
-    for (const id of found ? [] : candidates()) {
+    // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
+    const actionable = (t: Task) =>
+      (!testScope || testScope(t)) &&
+      !filedLater(t) &&
+      !variantHeld(t) &&
+      !claimed?.has(t.id) &&
+      !unmerged?.has(t.id) &&
+      !designReview?.has(t.id) &&
+      depsDone(t) &&
+      this.openSubtasks(t).length === 0 &&
+      (!context.hardware || requiredDevices(t).length > 0 || !!t.requirements?.gpu) &&
+      devicesReady(t) &&
+      gpusReady(t) &&
+      placeable(t, context);
+    // Why a candidate is not actionable (VM-505): its first blocker.
+    const blockedBy = (t: Task): string | null => {
+      if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
+      if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
+      if (variantHeld(t)) {
+        return isVariant(t)
+          ? `${t.key} is a design variant: only the run started for it takes it`
+          : `${t.key} is drawn in variants: the scheduler splits it into one subtask per variant`;
+      }
+      if (claimed?.has(t.id)) return `${t.key} is held by another test session`;
+      if (designReview?.has(t.id)) return `${t.key} is a design waiting for its review item`;
+      const why = unmerged?.get(t.id);
+      if (why) return `${t.key} is not merged yet: ${why}`;
+      const deps = t.depends_on.map((id) => ({ id, t: repos.tasks.get(id) })).filter((d) => !depOk(d.t));
+      if (deps.length) {
+        return `${t.key} waits for ${deps.map((d) => (d.t ? `${d.t.key} (${d.t.status})` : 'a missing task')).join(', ')}`;
+      }
+      const subs = this.openSubtasks(t);
+      if (subs.length) {
+        return `${t.key} has open subtasks ${subs.map((c) => `${c.key} (${c.status}${outside(c)})`).join(', ')}`;
+      }
+      if (!devicesReady(t))
+        return `${t.key} needs devices ${requiredDevices(t).join(', ')} (none free on a ready node)`;
+      if (!gpusReady(t)) return `${t.key} needs GPUs no ready node can give now`;
+      if (!placeable(t, context)) return `${t.key}: no node meets its requirements`;
+      return null;
+    };
+    const outside = (c: Task) => (scope && !inScope(c.id) ? (scope.only ? ', outside the lane' : ', in a lane') : '');
+    // An ordered lane (VM-863) walks its list instead of the ranked candidates: the first task not finished (nor in
+    // review, unless `wait_for_merge` holds the lane until its branch is merged) is the one to take; one that cannot be
+    // taken stops the lane (`stop`) or is passed over (`skip`).
+    const ordered = scope?.ordered;
+    let orderedReason: string | null = null;
+    if (ordered && !found) {
+      const candidateIds = new Set(repos.tasks.nextCandidateIds(projectId, mode, routing));
+      const merging = ordered.wait_for_merge ? unmergedReview(repos, projectId, Date.now()) : null;
+      const held: string[] = [];
+      for (const id of ordered.ids) {
+        if (!inScope(id)) continue;
+        const t = repos.tasks.get(id);
+        if (!t || ['done', 'cancelled', 'verified'].includes(t.status) || !routed(t)) continue;
+        if (this.openSubtasks(t).length > 0) continue; // a container: its subtasks follow it in the order
+        if (t.status === 'review') {
+          const why = merging?.get(t.id);
+          if (!why) continue;
+          // The lane waits for the merge whatever the policy: the next task builds on this one's branch.
+          held.push(`${t.key} is in review and not merged yet (wait_for_merge): ${why}`);
+          break;
+        }
+        if (candidateIds.has(t.id) && actionable(t)) {
+          if (context.count) {
+            if (!seen.has(t.id)) count++;
+            if (ordered.policy === 'stop') break;
+            continue;
+          }
+          found = t;
+          break;
+        }
+        held.push(
+          candidateIds.has(t.id) ? (blockedBy(t) ?? `${t.key} cannot be taken now`) : `${t.key} is ${t.status}`,
+        );
+        if (ordered.policy === 'stop') break;
+      }
+      if (!found && context.explain) {
+        const policy = ordered.policy === 'stop' ? 'policy stop: the lane waits for it' : 'policy skip';
+        orderedReason =
+          held.length > 0
+            ? `no actionable dev task in this ordered lane (${policy}): ${held.slice(0, 5).join('; ')}${held.length > 5 ? `; ${held.length - 5} more` : ''}`
+            : 'no ready dev task in this ordered lane: every task of its list is finished or in review';
+      }
+    }
+    for (const id of found || ordered ? [] : candidates()) {
       if (!inScope(id)) continue;
       const t = repos.tasks.get(id);
-      // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
-      if (
-        t &&
-        (!testScope || testScope(t)) &&
-        !filedLater(t) &&
-        !variantHeld(t) &&
-        !claimed?.has(t.id) &&
-        !unmerged?.has(t.id) &&
-        !designReview?.has(t.id) &&
-        depsDone(t) &&
-        this.openSubtasks(t).length === 0 &&
-        (!context.hardware || requiredDevices(t).length > 0 || !!t.requirements?.gpu) &&
-        devicesReady(t) &&
-        gpusReady(t) &&
-        placeable(t, context)
-      ) {
+      if (t && actionable(t)) {
         if (context.count) {
           if (!seen.has(t.id)) count++;
           continue;
@@ -482,33 +559,7 @@ export class TaskService {
     const task = found;
     if (!task && context.explain) {
       // Why nothing is actionable (VM-505): each skipped candidate's first blocker, else what is open in scope.
-      const outside = (c: Task) => (scope && !inScope(c.id) ? (scope.only ? ', outside the lane' : ', in a lane') : '');
-      const blockedBy = (t: Task): string | null => {
-        if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
-        if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
-        if (variantHeld(t)) {
-          return isVariant(t)
-            ? `${t.key} is a design variant: only the run started for it takes it`
-            : `${t.key} is drawn in variants: the scheduler splits it into one subtask per variant`;
-        }
-        if (claimed?.has(t.id)) return `${t.key} is held by another test session`;
-        if (designReview?.has(t.id)) return `${t.key} is a design waiting for its review item`;
-        const why = unmerged?.get(t.id);
-        if (why) return `${t.key} is not merged yet: ${why}`;
-        const deps = t.depends_on.map((id) => ({ id, t: repos.tasks.get(id) })).filter((d) => !depOk(d.t));
-        if (deps.length) {
-          return `${t.key} waits for ${deps.map((d) => (d.t ? `${d.t.key} (${d.t.status})` : 'a missing task')).join(', ')}`;
-        }
-        const subs = this.openSubtasks(t);
-        if (subs.length) {
-          return `${t.key} has open subtasks ${subs.map((c) => `${c.key} (${c.status}${outside(c)})`).join(', ')}`;
-        }
-        if (!devicesReady(t))
-          return `${t.key} needs devices ${requiredDevices(t).join(', ')} (none free on a ready node)`;
-        if (!gpusReady(t)) return `${t.key} needs GPUs no ready node can give now`;
-        if (!placeable(t, context)) return `${t.key}: no node meets its requirements`;
-        return null;
-      };
+      if (orderedReason) return { task: null, answers: [], reason: orderedReason };
       const ids = repos.tasks.nextCandidateIds(projectId, mode, side ? { types: side.types } : { exclude });
       const blockers = ids
         .filter(inScope)
