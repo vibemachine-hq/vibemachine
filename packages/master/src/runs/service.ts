@@ -1018,7 +1018,10 @@ export class RunService {
     let asked = this.gitStatusAsked.get(run.id);
     if (!asked) {
       const at = new Date(now).toISOString();
-      const answer = dispatcher.gitStatus(run).then((repos: RunGitStatusRepo[]) => ({ repos, at }));
+      // A synchronous refusal (no node, no channel) becomes the answer too.
+      const answer = Promise.resolve()
+        .then(() => dispatcher.gitStatus!(run))
+        .then((repos: RunGitStatusRepo[]) => ({ repos, at }));
       answer.catch(() => undefined);
       asked = { at: now, answer };
       this.gitStatusAsked.set(run.id, asked);
