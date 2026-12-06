@@ -151,6 +151,7 @@ import {
   selectMode,
 } from './runs/index.js';
 import { RunSalvage } from './runs/salvage.js';
+import { recordProxyPush, type PushedRuns } from './runs/git-status.js';
 import {
   preinstallList,
   toolCatalog,
@@ -1007,6 +1008,9 @@ export async function buildApp({
         },
         onPush: (push) => {
           app.log.info({ git_push: push }, 'git proxy push');
+          // The run's Branches card shows what the remote has (task VM-944).
+          recordProxyPush(db.repos.runs as unknown as PushedRuns, push, new Date(now()).toISOString());
+          if (push.result === 'ok') runService?.forgetGitStatus(push.run_id);
           bus?.publish({
             type: 'run.agent_push',
             actor: `run:${push.run_id}`,

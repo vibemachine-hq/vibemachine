@@ -27,6 +27,7 @@ import {
   plainMasterUrl,
   readProxyPath,
   readProxyUrl,
+  RUN_GIT_STATUS_CACHE_MS,
   RUN_MASTER_CA_PATH,
   RunExecutor,
   runDockerSocketPath,
@@ -4179,6 +4180,89 @@ describe('RunExecutor push on demand (VM-154)', () => {
     await ex.start(run({ repos, runtime: 'host' }));
     await until(() => reports.some((r) => r.type === 'run.status'));
     await expect(ex.pushNow(RUN)).rejects.toThrow(/host runs/);
+  });
+
+  describe('run.git_status (VM-944)', () => {
+    let clock: number;
+    beforeEach(() => {
+      clock = 1_000_000;
+      make({ now: () => clock });
+    });
+
+    it('reads the local commits of writable repos frozen, thawed after, without pushing', async () => {
+      await running();
+      tips.workspace = [SHA2, SHA1];
+      calls = [];
+      const res = await ex.gitStatus(RUN);
+      expect(res.repos).toEqual([
+        { repo: 'workspace', branch: BRANCH, commits: 2, sha: SHA2, message: 'work', shas: [SHA2, SHA1], error: null },
+        { repo: 'lib', branch: BRANCH, commits: 0, sha: null, message: null, shas: [], error: null },
+        {
+          repo: 'app',
+          branch: BRANCH,
+          commits: 0,
+          sha: null,
+          message: null,
+          shas: [],
+          error: 'session repo rejected: commondir is set',
+        },
+      ]);
+      expect(calls).toEqual([
+        `pause ${RUN}`,
+        `commits workspace ${BRANCH}`,
+        `commits lib ${BRANCH}`,
+        `commits app ${BRANCH}`,
+        `resume ${RUN}`,
+      ]);
+    });
+
+    it('answers from the last read for a few seconds (the page polls), then reads again; a push refreshes it', async () => {
+      await running();
+      await ex.gitStatus(RUN);
+      calls = [];
+      tips.workspace = [SHA2, SHA1];
+      clock += RUN_GIT_STATUS_CACHE_MS - 1;
+      expect((await ex.gitStatus(RUN)).repos[0]!.sha).toBe(SHA1);
+      expect(calls).toEqual([]);
+      clock += 1;
+      expect((await ex.gitStatus(RUN)).repos[0]!.sha).toBe(SHA2);
+      expect(calls[0]).toBe(`pause ${RUN}`);
+      tips.workspace = ['3'.repeat(40), SHA2, SHA1];
+      await ex.pushNow(RUN);
+      calls = [];
+      expect((await ex.gitStatus(RUN)).repos[0]).toMatchObject({ commits: 3, sha: '3'.repeat(40) });
+      expect(calls).toEqual([]);
+    });
+
+    it('while a push runs it answers the last read (or an error); refuses runs not running here and host runs', async () => {
+      await expect(ex.gitStatus(RUN)).rejects.toThrow(/not running on this node/);
+      await running();
+      let open!: () => void;
+      gate = new Promise((r) => (open = r));
+      const push = ex.pushNow(RUN);
+      await until(() => calls.includes(`commits workspace ${BRANCH}`));
+      await expect(ex.gitStatus(RUN)).rejects.toThrow(/in progress/);
+      open();
+      gate = undefined;
+      await push;
+      clock += RUN_GIT_STATUS_CACHE_MS;
+      gate = new Promise((r) => (open = r));
+      const second = ex.pushNow(RUN);
+      await until(() => calls.filter((c) => c === `commits workspace ${BRANCH}`).length === 2);
+      expect((await ex.gitStatus(RUN)).repos[0]!.sha).toBe(SHA1);
+      open();
+      gate = undefined;
+      await second;
+      await ex.stop(RUN, 'next', true);
+      await until(() => exitReport() !== undefined);
+      reports = [];
+      const host = new FakeRuntime();
+      make({ hostRuntime: host, now: () => clock });
+      host.script({ hang: true });
+      await ex.start(run({ repos, runtime: 'host' }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      await expect(ex.gitStatus(RUN)).rejects.toThrow(/host runs/);
+    });
   });
 });
 

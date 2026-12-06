@@ -2005,6 +2005,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (task 220): the node freezes the run container while it checks the git dir and imports the branch into the
   session's staging repo (VM-953), thaws it, then pushes from that repo. At most once a minute per run; running Docker runs only (host runs: not yet).
   Post-run git is unchanged (it pushes the rest and merges).
+  **Branch state while a run runs (task VM-944):** the run page's Branches card shows each writable repo's run branch
+  with its local commits before the first push (`3 local commits, not pushed yet · abc1234`) and afterwards the pushed
+  sha and any newer local commits. Local commits come from the node (`GET /runs/:id/git`, node protocol 39
+  `run.git_status`): it reads the untrusted session repo like push on demand (frozen, imported into the staging repo,
+  thawed), asked by the master at most every 20 s per run. The pushed tip is recorded on the run (`Run.pushed`) at every
+  push of the run branch through the master's git proxy (the agent's own push, VM-806, and the node's), every push on
+  demand and from `run.exit`.
   They can read every session repo with it (fetch/pull/ls-remote: the session credential helper answers for all of
   them; task 300).
   **Push guard (task VM-675):** before every push of a run branch (post-run git and push on demand) the node checks

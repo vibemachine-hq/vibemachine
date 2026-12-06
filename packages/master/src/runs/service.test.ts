@@ -872,6 +872,73 @@ describe('push on demand (VM-154)', () => {
   });
 });
 
+describe('run branch status (VM-944)', () => {
+  it('asks the node at most every 20 s per run (callers share one request), falls back to the recorded state, asks again after a push', async () => {
+    let clock = Date.parse('2026-12-01T10:00:00.000Z');
+    svc = new RunService({ db: mdb, repos: mdb.repos, events, now: () => clock });
+    const pi = node('pi');
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: pi.id,
+    } as never) as Run;
+    const branch = `vibem/run-${run.id}`;
+    const [s1, s2] = ['1'.repeat(40), '2'.repeat(40)];
+    // No dispatcher: the recorded state with why.
+    expect(await svc.gitStatus(run)).toMatchObject({ source: 'none', error: expect.stringMatching(/cannot reach/) });
+    let asked = 0;
+    let shas = [s1];
+    let fail: Error | null = null;
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: () => Promise.resolve(true),
+      push: () =>
+        Promise.resolve([
+          { repo: 'workspace', branch, status: 'pushed', sha: shas[0], commits: shas.length, error: null },
+        ]),
+      gitStatus: () => {
+        asked++;
+        if (fail) throw fail;
+        return Promise.resolve([
+          { repo: 'workspace', branch, commits: shas.length, sha: shas[0], message: 'w', shas: [...shas], error: null },
+        ]);
+      },
+    } as unknown as RunDispatcher);
+    const [a, b] = await Promise.all([svc.gitStatus(run), svc.gitStatus(run)]);
+    expect(asked).toBe(1);
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ source: 'node', at: '2026-12-01T10:00:00.000Z' });
+    expect(a.repos[0]).toMatchObject({ commits: 1, sha: s1, pushed: null, unpushed: 1 });
+    shas = [s2, s1];
+    clock += 19_000;
+    expect((await svc.gitStatus(run)).repos[0]!.sha).toBe(s1);
+    expect(asked).toBe(1);
+    // A push on demand records the tip and makes the next read ask the node again.
+    await svc.push(run, 'owner');
+    expect((mdb.repos.runs.get(run.id) as Run).pushed).toEqual({
+      workspace: { branch, sha: s2, at: '2026-12-01T10:00:19.000Z', by: 'node' },
+    });
+    const after = await svc.gitStatus(mdb.repos.runs.get(run.id) as Run);
+    expect(asked).toBe(2);
+    expect(after.repos[0]).toMatchObject({ commits: 2, sha: s2, pushed: { sha: s2 }, unpushed: 0 });
+    // A node that cannot answer (even synchronously): the recorded pushes with the error, still an answer.
+    clock += 20_000;
+    fail = new HttpError(409, 'conflict', 'the node speaks protocol 38; update it for the run branch status');
+    const failed = await svc.gitStatus(run);
+    expect(failed).toMatchObject({ source: 'run', error: expect.stringMatching(/speaks protocol 38/) });
+    expect(failed.repos[0]).toMatchObject({ sha: s2, pushed: { sha: s2 }, unpushed: 0 });
+    // Ended runs never ask the node.
+    const ended = { ...(mdb.repos.runs.get(run.id) as Run), status: 'succeeded' as const };
+    clock += 20_000;
+    await svc.gitStatus(ended);
+    expect(asked).toBe(3);
+  });
+});
+
 describe('per-mode memory from measured peaks (task VM-974)', () => {
   const setup = () => {
     const pi = node('pi');

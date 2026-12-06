@@ -34,9 +34,11 @@ import type {
   RunControlAction,
   RunControlState,
   RunPushRepoResult,
+  RunGitStatusRepo,
   RunSkill,
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
+import { pushedAfterExit } from './git-status.js';
 import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -102,7 +104,7 @@ export interface NodeRunDispatcherOptions {
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'> & Partial<Pick<MergeService, 'afterTerminal'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'> &
-    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush'>>;
+    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
   runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle'>>;
@@ -444,6 +446,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     return results;
   }
 
+  /** The run branch's local commits on the run's node (task VM-944); node errors become 409s. */
+  gitStatus(run: Run): Promise<RunGitStatusRepo[]> {
+    if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
+    if (!this.opts.nodes.runGitStatus) {
+      throw new HttpError(503, 'unavailable', 'this master cannot read run branches while they run');
+    }
+    return this.opts.nodes.runGitStatus(run.node_id, run.id);
+  }
+
   /**
    * The node refused to push a run branch whose new commits add a huge file or a core dump (task VM-675): one inbox
    * item per run for the owner, and a note on the handoff of each of the run's tasks naming the file and the commit.
@@ -619,6 +630,12 @@ export class NodeRunDispatcher implements RunDispatcher {
       this.opts.repos.runs.update(run.id, {
         ...(msg.branches ? { branches: msg.branches } : {}),
         ...(msg.commits ? { commits: msg.commits } : {}),
+        // Post-run git pushed the newest commit of each branch it names (task VM-944: the Branches card).
+        ...(msg.branches && Object.keys(msg.branches).length
+          ? {
+              pushed: pushedAfterExit(run.pushed, msg.branches, msg.commits ?? [], new Date(this.now()).toISOString()),
+            }
+          : {}),
         ...used,
       });
     }

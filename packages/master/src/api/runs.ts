@@ -147,6 +147,13 @@ export function registerRunRoutes(
       }
       return runs.load(params.id);
     });
+    registerRoute(api, routes.getRunGit, deps, ({ params, principal }) => {
+      // Like GET /runs/:id: a run token reads its own run unless its role has `runs.read` (VM-898).
+      if (principal?.grant.kind === 'run' && principal.grant.run !== params.id && !readsOtherRuns(api, principal)) {
+        throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
+      }
+      return runs.gitStatus(runs.load(params.id));
+    });
     registerRoute(api, routes.startRun, deps, ({ params, body, principal, request }) => {
       const project = deps.repos.projects.resolve(params.id);
       if (!project) throw HttpError.notFound('project not found');

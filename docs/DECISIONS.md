@@ -3354,6 +3354,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   plan, owner 2026-12-06); docker-in-docker and kind need privileged containers and therefore a test machine; Harbor
   and Plane are multi-container and stay unwired until a node fits them (VM-860) / the tracker milestone.
 
+- **2026-12-06 — The run's branch state: local commits from the node on request, the pushed tip recorded on the run
+  (task VM-944).** The Branches card said `No branch yet` for a whole run because `branches`/`commits` come only with
+  `run.exit`. Local commits now come from a node request (protocol 39 `run.git_status`) rather than a periodic report:
+  reading the untrusted session repo safely needs the same freeze + import into the node-owned staging repo as push on
+  demand (no cheaper safe way: git must not run inside a repo the run can rewrite while it reads), so it happens only
+  while someone looks — the master asks at most every 20 s per run and the node coalesces within 3 s. The node returns
+  the commit ids (≤ 500) so the master can place the pushed tip among them without a second read. The pushed tip is a
+  new run field `pushed` (migration 0103) rather than reusing `branches`, which keeps its meaning (what post-run git
+  pushed, read by merges and task release). It is recorded where every push is seen: the git proxy's push audit
+  (`result: ok`; per-ref rejections inside git's report are not parsed — the proxy already refuses force and other
+  refs, so a stale-old-sha rejection is the only miss, and the next push corrects it), push on demand's answer and
+  `run.exit`; an older tip never replaces a newer one.
+
 - **2026-12-06 — The SSH deploy key is master-only: nodes use a node token of the git proxy, SSH merges run on the
   master (task VM-963, VM-954 phase 4).** After VM-960–VM-962 only the node's own git still needed the key (node
   clones, post-run push, push on demand, salvage, terminal pushes, `git.merge`). Instead of a node-side SSH path the

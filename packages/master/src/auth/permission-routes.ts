@@ -48,6 +48,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   createRequest: 'controller.request',
   // Runs and jobs
   getRun: 'runs.read_own',
+  getRunGit: 'runs.read_own',
   getRunActivity: 'runs.read_own',
   listRuns: 'runs.read',
   getRunLog: 'runs.read',

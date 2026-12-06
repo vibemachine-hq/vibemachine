@@ -40,6 +40,7 @@ import type {
   RunControlState,
   RunResources,
   RunResourcesUsed,
+  RunPushedTip,
   GpuInfo,
   GpuShare,
   RunStamps,
@@ -449,6 +450,8 @@ export const runs = sqliteTable(
     control: json<RunControlState>('control'),
     /** Peak memory, limit and OOM from the node's `run.exit` (task VM-441); null while running and from older nodes. */
     resources_used: json<RunResourcesUsed>('resources_used'),
+    /** repo name → the run branch tip its remote has (task VM-944); null = no push recorded. */
+    pushed: json<Record<string, RunPushedTip>>('pushed'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

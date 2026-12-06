@@ -27,6 +27,7 @@ import type {
   ProviderAdapter,
   RunControlAction,
   RunControlState,
+  RunGitStatusRepo,
   RunPushRepoResult,
   Runtime,
   RuntimeMount,
@@ -43,6 +44,7 @@ import {
   planRunNetwork,
   SCRIPT_OUTPUT_MAX_BYTES,
   VIBEM_LABELS,
+  RUN_GIT_STATUS_MAX_SHAS,
   RUN_LOG_OUTPUT_MAX,
   runPressureLimits,
   REGISTRY_AUTH_ENV,
@@ -438,6 +440,8 @@ interface ActiveRun {
   frozen?: Promise<void>;
   /** Branch tips pushed on demand per repo: the same tip again is `up_to_date` without a network push. */
   pushed?: Map<string, string>;
+  /** The last read of the run branches (task VM-944): `run.git_status` within {@link RUN_GIT_STATUS_CACHE_MS} reuses it. */
+  gitStatus?: { at: number; repos: RunGitStatusRepo[] };
 }
 
 /** A run's checkout and the node-only git credentials (push on demand, task VM-154). */
@@ -451,6 +455,11 @@ interface RunGit {
 
 /** Limit of one git push on demand (task VM-154); the master waits up to 120 s. */
 export const RUN_PUSH_GIT_TIMEOUT_MS = 45_000;
+/**
+ * `run.git_status` (task VM-944) answers from the last read for this long: each read freezes the run briefly. The
+ * master asks at most every 20 s per run; this only coalesces requests close together.
+ */
+export const RUN_GIT_STATUS_CACHE_MS = 3_000;
 
 /** One run's reading of its events: the last result, a limit, the last error. */
 interface Tally {
@@ -3556,12 +3565,50 @@ export class RunExecutor {
     }
   }
 
-  private async pushRunBranches(
+  /**
+   * The run branches of a running session (task VM-944, protocol 39): per writable code repo the commits since the
+   * session base, newest first. Read like a push on demand's first phase (frozen, imported into the node-owned staging
+   * repo, thawed; the session repos are untrusted, task 220) and cached for {@link RUN_GIT_STATUS_CACHE_MS}, so a page
+   * that polls does not freeze the run each time. While a push runs the last read is answered (or an error).
+   */
+  async gitStatus(runId: string): Promise<{ repos: RunGitStatusRepo[] }> {
+    const entry = this.active.get(runId);
+    if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
+    if (entry.stopReason || entry.exited) throw new Error('the run is ending; post-run git records its branch');
+    if (entry.host) throw new Error('host runs report their branches at the end only');
+    const ctl = this.opts.control;
+    if (!ctl || !this.opts.workspace.commits) throw new Error('this node cannot read run branches while they run');
+    if (!entry.git) throw new Error('the run has no workspace');
+    const cached = entry.gitStatus;
+    if (cached && this.now() - cached.at < RUN_GIT_STATUS_CACHE_MS) return { repos: cached.repos };
+    if (entry.pushing) {
+      if (cached) return { repos: cached.repos };
+      throw new Error('a push of this run is in progress; ask again in a moment');
+    }
+    entry.pushing = true;
+    try {
+      await this.readRunBranches(runId, entry, entry.git, ctl);
+      return { repos: entry.gitStatus?.repos ?? [] };
+    } finally {
+      entry.pushing = false;
+    }
+  }
+
+  /**
+   * Phase 1 of a push on demand and the whole of `run.git_status`: with the run frozen (nothing of it can write the
+   * session repos while git reads them), each writable repo's run branch is imported into the node-owned staging repo
+   * and its commits since the base listed; then thawed. A run the owner paused stays paused. Also refreshes
+   * {@link ActiveRun.gitStatus}.
+   */
+  private async readRunBranches(
     runId: string,
     entry: ActiveRun,
     git: RunGit,
     ctl: RunControl,
-  ): Promise<RunPushRepoResult[]> {
+  ): Promise<{
+    targets: { repo: RunStart['repos'][number]; branch: string; base: string }[];
+    found: Map<string, { sha: string; message: string }[] | Error>;
+  }> {
     const workspace = this.opts.workspace;
     const run = git.run;
     const targets = git.ws.repos.flatMap((prepared) => {
@@ -3570,7 +3617,62 @@ export class RunExecutor {
         ? [{ repo, branch: prepared.branch, base: prepared.base }]
         : [];
     });
-    if (targets.length === 0) return [];
+    const found = new Map<string, { sha: string; message: string }[] | Error>();
+    if (targets.length === 0) {
+      entry.gitStatus = { at: this.now(), repos: [] };
+      return { targets, found };
+    }
+    const ownerPaused = entry.control.paused_at !== null;
+    let thaw!: () => void;
+    entry.frozen = new Promise<void>((resolve) => (thaw = resolve));
+    try {
+      if (!ownerPaused) await ctl.pause(runId);
+      try {
+        for (const t of targets) {
+          try {
+            found.set(
+              t.repo.name,
+              await workspace.commits!.call(workspace, run.project_slug, runId, t.repo, t.branch, t.base),
+            );
+          } catch (err) {
+            found.set(t.repo.name, err instanceof Error ? err : new Error(String(err)));
+          }
+        }
+      } finally {
+        if (!ownerPaused) await this.thawAfterPush(runId, ctl);
+      }
+    } finally {
+      entry.frozen = undefined;
+      thaw();
+    }
+    entry.gitStatus = {
+      at: this.now(),
+      repos: targets.map((t) => {
+        const list = found.get(t.repo.name);
+        const error = list instanceof Error ? list.message.slice(0, 2000) : null;
+        const commits = list instanceof Error || !list ? [] : list;
+        return {
+          repo: t.repo.name,
+          branch: t.branch,
+          commits: commits.length,
+          sha: commits[0]?.sha ?? null,
+          message: commits[0]?.message.slice(0, 1000) ?? null,
+          shas: commits.slice(0, RUN_GIT_STATUS_MAX_SHAS).map((c) => c.sha),
+          error,
+        };
+      }),
+    };
+    return { targets, found };
+  }
+
+  private async pushRunBranches(
+    runId: string,
+    entry: ActiveRun,
+    git: RunGit,
+    ctl: RunControl,
+  ): Promise<RunPushRepoResult[]> {
+    const workspace = this.opts.workspace;
+    const run = git.run;
     const results = new Map<string, RunPushRepoResult>();
     const tips = new Map<string, { sha: string; commits: number }>();
     const fail = (name: string, branch: string, err: unknown, commits = 0) =>
@@ -3583,35 +3685,21 @@ export class RunExecutor {
         error: (err instanceof Error ? err.message : String(err)).slice(0, 2000),
       });
     // Phase 1, frozen: nothing of the run can write the session repos while git reads them.
-    const ownerPaused = entry.control.paused_at !== null;
-    let thaw!: () => void;
-    entry.frozen = new Promise<void>((resolve) => (thaw = resolve));
-    try {
-      if (!ownerPaused) await ctl.pause(runId);
-      try {
-        for (const t of targets) {
-          try {
-            const found = await workspace.commits!.call(workspace, run.project_slug, runId, t.repo, t.branch, t.base);
-            if (found.length === 0) {
-              results.set(t.repo.name, {
-                repo: t.repo.name,
-                branch: t.branch,
-                status: 'nothing',
-                sha: null,
-                commits: 0,
-                error: null,
-              });
-            } else tips.set(t.repo.name, { sha: found[0]!.sha, commits: found.length });
-          } catch (err) {
-            fail(t.repo.name, t.branch, err);
-          }
-        }
-      } finally {
-        if (!ownerPaused) await this.thawAfterPush(runId, ctl);
-      }
-    } finally {
-      entry.frozen = undefined;
-      thaw();
+    const { targets, found: read } = await this.readRunBranches(runId, entry, git, ctl);
+    if (targets.length === 0) return [];
+    for (const t of targets) {
+      const found = read.get(t.repo.name);
+      if (found instanceof Error || !found) fail(t.repo.name, t.branch, found ?? 'not read');
+      else if (found.length === 0) {
+        results.set(t.repo.name, {
+          repo: t.repo.name,
+          branch: t.branch,
+          status: 'nothing',
+          sha: null,
+          commits: 0,
+          error: null,
+        });
+      } else tips.set(t.repo.name, { sha: found[0]!.sha, commits: found.length });
     }
     // Phase 2: the push reads only the node-owned staging repo.
     const pushed = (entry.pushed ??= new Map());

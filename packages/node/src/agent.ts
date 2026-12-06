@@ -30,6 +30,7 @@ import type {
   NodeScriptRunMessage,
   RunControlAction,
   RunControlState,
+  RunGitStatusRepo,
   RunPushRepoResult,
   NodeRunSalvagedMessage,
   NodeRunStatusMessage,
@@ -376,6 +377,8 @@ export interface NodeAgentOptions {
     control?(runId: string, action: RunControlAction): Promise<RunControlState>;
     /** Push on demand of the run's branch (protocol 28, task VM-154): per-repo results. */
     pushNow?(runId: string): Promise<{ repos: RunPushRepoResult[] }>;
+    /** The run branch's local commits per writable repo (protocol 39, task VM-944). */
+    gitStatus?(runId: string): Promise<{ repos: RunGitStatusRepo[] }>;
     /** A steer message into the running session (protocol 12, task 316). */
     steer?(
       runId: string,
@@ -767,6 +770,17 @@ export class NodeAgent {
       const pushNow = this.opts.runs?.pushNow?.bind(this.opts.runs);
       const { run_id } = msg;
       void this.command(ws, msg.request_id, pushNow && (() => pushNow(run_id)), 'this node cannot push runs on demand');
+      return;
+    }
+    if (msg.type === 'run.git_status') {
+      const gitStatus = this.opts.runs?.gitStatus?.bind(this.opts.runs);
+      const { run_id } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        gitStatus && (() => gitStatus(run_id)),
+        'this node cannot read run branches while they run',
+      );
       return;
     }
     if (msg.type === 'run.stop') {

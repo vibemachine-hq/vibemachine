@@ -292,6 +292,7 @@ import {
   RunStatsQuery,
   RunControlAction,
   RunPushResult,
+  RunGitStatus,
   GuardRaiseBody,
   GuardRaiseResult,
   RunActivityView,
@@ -2215,6 +2216,20 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: Run,
+  },
+  getRunGit: {
+    method: 'GET',
+    path: '/runs/:id/git',
+    summary:
+      "The run's own branch per writable repo (task VM-944): its local commits (count, newest sha) and the tip the " +
+      'remote has (`Run.pushed`, recorded at each push through the git proxy and each push on demand). A running ' +
+      "run's node reads the session (frozen briefly; at most every 20 s per run, else the last answer); ended runs " +
+      'answer from their post-run git. A node that cannot answer gives the recorded state with `error`. Run tokens: ' +
+      'their own run only',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: RunGitStatus,
   },
   getRunTranscript: {
     method: 'GET',
