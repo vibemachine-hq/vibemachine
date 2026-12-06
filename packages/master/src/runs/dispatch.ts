@@ -72,7 +72,7 @@ import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
 import { liveLayers, PermissionService } from '../auth/permissions.js';
 import { permissionsSummary } from './permissions-summary.js';
-import { READ_PROXY_PREFIX, readProxyName, type GitReadProxy } from '../git/read-proxy.js';
+import { READ_PROXY_PREFIX, type GitReadProxy } from '../git/read-proxy.js';
 import {
   claimedByOtherTests,
   supersededMerge,
@@ -831,7 +831,6 @@ export class NodeRunDispatcher implements RunDispatcher {
         ...runGitTokenNames(run.id),
       });
       if (issued) {
-        Object.assign(issued, this.readProxyEnv(run, issued));
         this.gitEnv.set(run.id, issued);
         this.gitPrincipal.set(run.id, payload.project_slug);
       }
@@ -841,6 +840,9 @@ export class NodeRunDispatcher implements RunDispatcher {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    // Every run type reads through the proxy (VM-804), whatever the provider issued (or failed to issue).
+    const proxy = this.readProxyEnv(run, this.gitEnv.get(run.id) ?? {}, payload.branch);
+    if (Object.keys(proxy).length) this.gitEnv.set(run.id, { ...this.gitEnv.get(run.id), ...proxy });
     this.dropGiteaMcp(run, payload);
     await this.dangerCredentials(run);
   }
@@ -956,25 +958,38 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /**
-   * Fetch access through the master's read proxy for a run that got node-only provider credentials (task VM-237,
-   * Gitea regular mode): a proxy read token limited to those repos. `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` reach the
-   * container; there is no `VIBEM_GIT_ORIGIN`, so the node never uses the token for its own git. `VIBEM_GIT_PROXY` (the
-   * path prefix on the master) tells the node to point the container's provider remotes at the proxy.
+   * Fetch access through the master's read proxy for every run type (tasks VM-237, VM-804): a proxy read token for all
+   * repos of the run's project — for the global controller every project's — resolved per fetch, so repos, branches
+   * and commits that appear after the session started are readable too. `VIBEM_GIT_READ_TOKEN` and
+   * `VIBEM_GIT_READ_PROXY` (the path prefix on the master) reach the container: the node points the repos it holds node-only credentials for
+   * at the proxy, and `vibem repo clone/fetch` uses it for the rest. Without per-run provider tokens (Gitea regular
+   * mode, generic remotes only, no provider) the proxy token is also `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` with
+   * `VIBEM_GIT_PROXY` as before (older nodes read them); there is no `VIBEM_GIT_ORIGIN` for it, so the node never uses
+   * it for its own git.
    */
-  private readProxyEnv(run: Run, issued: Readonly<Record<string, string>>): Record<string, string> {
-    const raw = issued[REMOTE_CREDS_ENV];
-    if (!this.opts.readProxy || !raw || issued.VIBEM_GIT_TOKEN) return {};
-    let creds: RemoteCredential[];
-    try {
-      creds = JSON.parse(raw) as RemoteCredential[];
-    } catch {
-      return {};
-    }
-    const names = [...new Set(creds.map((c) => readProxyName(c.remote)).filter((n): n is string => !!n))];
-    if (names.length === 0) return {};
-    const read = this.opts.readProxy.issue(run.id, names);
+  private readProxyEnv(run: Run, issued: Readonly<Record<string, string>>, branch?: string): Record<string, string> {
+    if (!this.opts.readProxy) return {};
+    // The same token pushes the session branch of the run's own repos (VM-806); the proxy checks every push.
+    const push = branch && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) ? { branch } : undefined;
+    const read = this.opts.readProxy.issue(run.id, this.isGlobalController(run) ? 'all' : 'project', push);
     this.addOwnSecret(run.id, read.token);
-    return { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token, VIBEM_GIT_PROXY: READ_PROXY_PREFIX };
+    // `VIBEM_GIT_PROXY` only next to a proxy `VIBEM_GIT_TOKEN`: an older node pairs the two, and would answer the proxy
+    // with a provider token. Newer nodes read `VIBEM_GIT_READ_PROXY` + `VIBEM_GIT_READ_TOKEN`.
+    return {
+      ...(issued.VIBEM_GIT_TOKEN
+        ? {}
+        : { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token, VIBEM_GIT_PROXY: READ_PROXY_PREFIX }),
+      VIBEM_GIT_READ_TOKEN: read.token,
+      VIBEM_GIT_READ_PROXY: READ_PROXY_PREFIX,
+      // The node points the session repos' push URL at the proxy for this branch (VM-806).
+      ...(push ? { VIBEM_GIT_PUSH_BRANCH: push.branch } : {}),
+    };
+  }
+
+  /** The internal project's controller (task 77): the global controller. */
+  private isGlobalController(run: Run): boolean {
+    const mode = this.opts.repos.runs.get(run.id)?.mode ?? run.mode;
+    return mode === 'controller' && this.opts.repos.projects.get(run.project_id)?.internal === true;
   }
 
   /**

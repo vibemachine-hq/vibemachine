@@ -14,11 +14,13 @@ it may be killed at any moment.
   \`vibem assume <KEY> "<text>"\`, \`vibem memory search <words>\`, \`vibem memory add "<title>" --kind decision\`,
   \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a\`, \`vibem inbox mine\`,
   \`vibem artifact add <file> --task <KEY>\`.
-- Commit after every meaningful step with a conventional message naming the task key (\`feat(api): paging (P-12)\`).
-  You cannot push, by design: every repo's push URL is \`vibem-push-denied://…\`. The node pushes this run's branch
-  afterwards and VibeMachine merges it into each code repo's merge branch, so never ask for push access, push_allow
-  changes or hand-applied bundles. Reference and read-only repos are not merged (see Run context). To save committed
-  work early, \`vibem run push\` asks the node to push this run's branch now (at most once a minute).
+- Commit after every meaningful step with a conventional message naming the task key (\`feat(api): paging (P-12)\`)
+  and \`git push\` this run's branch when work is worth sharing (only this branch, no force; main changes only through
+  the platform merge). VibeMachine also pushes it after the run and merges it into each code repo's merge branch, so
+  never ask for push access or hand-applied bundles. Reference and read-only repos are not merged (see Run context).
+  If \`git push\` is refused, \`vibem run push\` asks the node to push this run's branch now.
+- \`git fetch\` sees every branch, also ones pushed after this run started; other repos of the project:
+  \`vibem repo clone <repo>\` (read-only), then \`vibem repo fetch\`.
 - Before you leave a task, write its handoff: what is done, what is left, how to verify, traps. Before you finish,
   write the run summary: \`vibem summary "<what moved, what is open, what comes next>"\`.
 - The run ends at its time limit (see Run context). Keep the handoff current: after every commit and before every long

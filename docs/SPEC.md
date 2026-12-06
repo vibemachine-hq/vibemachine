@@ -516,7 +516,40 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `VIBEM_GIT_ORIGIN`, so the node keeps using the provider credential for its own git) limited to the project's
   provider repos and revoked at run end; the node points the run's provider remotes at `<master URL>/git-proxy/<name>.git`
   (session `url.….insteadOf`) and the session credential helper answers only for those proxy URLs. Pushes from the run
-  stay impossible (dead push URL; the proxy refuses receive-pack). The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
+  stay impossible (dead push URL; the proxy refuses receive-pack).
+  **Every run type reads through the proxy (task VM-804).** Dev, test (also concurrent test sessions), merge, research,
+  design, chat and both controllers get a proxy read token at dispatch, whatever the provider (also with per-run
+  provider tokens, with generic remotes only, or with no provider): `VIBEM_GIT_READ_TOKEN` + `VIBEM_GIT_READ_PROXY`
+  in the session env (when the provider issued no token, also `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` + `VIBEM_GIT_PROXY`
+  as before, for older nodes; never `VIBEM_GIT_PROXY` next to a provider token, which an older node would pair). Its scope is resolved
+  per fetch, not fixed at session start: every http(s) repo of the run's project (workspace and code repos, all
+  branches, also branches, commits and repos that appear after the session started) — **every project's repos for the
+  global controller** (the internal project's controller) — and never another project's for any other run. The proxy
+  path is `/git-proxy/<repo>.git` (the run's project; `<repo>` = the repo name or the last segment of its remote) or
+  `/git-proxy/<slug>/<repo>.git`. Upstream the master uses the repo's own vault credential (a generic remote), else the
+  project's provider credential where the project has provider access, else none; no credential reaches the run.
+  The node rewrites the repos it holds node-only credentials for (provider fallback and generic remotes) to the proxy,
+  sets `VIBEM_GIT_PROXY_URL` (the proxy as the container reaches it, with the master's CA in the session git config)
+  and the session credential helper answers for any URL under the proxy with the read token, read from the env at
+  call time. `vibem repo clone -p <slug> <repo> [dir]` and `vibem repo fetch` use it: a read-only clone (dead
+  push URL, the env helper in its config, no secret on disk). Each fetch is audited in the master log (run, project,
+  repo, scope); the token is revoked at run end (a resumed session gets a new one). `permissions.<role>` `git.clone` /
+  `git.fetch` deny it (403). Commits: every run type gets the project's repos writable on its own run branch; the node
+  pushes the branch after the run (or on `vibem run push`) and the post-run merge merges it, as for dev runs.
+  **Agents push their own run branch (task VM-806, owner decision 2026-12-06).** The same proxy token pushes
+  `refs/heads/<session branch>` (`vibem/run-<id>`, chats `vibem/chat-<id>`; one branch per run, owner-confirmed) of
+  the run's own project: the master sends `VIBEM_GIT_PUSH_BRANCH`, and the node sets the push URL of every session
+  repo the run may change (not reference, not read-only, not already in `push_allow`) to `<proxy>/<repo>.git`. The
+  proxy serves `git-receive-pack` only for such a token and repo (`permissions.<role>` `git.push_own`), holds the
+  request in memory (at most `git.push_max_mb`, default 200 MiB) and checks it in plain JS before it goes upstream with
+  the master's credential: only the own branch (other branches, `main` included, and tags are refused: "main changes
+  only through the platform merge"), no deletion, no force (the new commit must reach the old one through the pushed
+  commits), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
+  (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys); a refusal names the file and the
+  rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
+  push is audited (`run.agent_push` event and a master log line: run, repo, ref, old→new, bytes, result). Post-run git
+  is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
+  session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror. The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
   the run, which only an admin token can mint; the dispatcher leaves it out of such runs (not installed, not given to
   the provider CLI; the run log's dispatch step says why) — use an admin token for it. `check()` is ok
   in both modes and reports `mode` and the degraded features; Settings › Git shows them.
@@ -1261,7 +1294,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
 notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
-git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
+git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only

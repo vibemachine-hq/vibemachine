@@ -1022,6 +1022,61 @@ export const adminCommands: Command[] = [
     },
   },
   {
+    path: ['repo', 'clone'],
+    summary:
+      "clone a project's repo read-only through the master's git proxy (inside runs; fetch later with plain git fetch or vibem repo fetch)",
+    args: [{ name: 'repo', required: true }, { name: 'dir' }],
+    options: {
+      project: projectOpt,
+      branch: { type: 'string', value: '<branch>', description: 'branch to check out (default the remote HEAD)' },
+      depth: { type: 'string', value: '<n>', description: 'shallow clone with n commits per branch' },
+    },
+    details: () => [
+      "Every run type reads its own project's repos (all branches, also ones pushed after it started); the global",
+      "controller reads every project's. The token comes from the session env and is never written to disk; pushes",
+      'from the clone go to a dead URL (runs never push; their node pushes the run branch of the session repos).',
+    ],
+    async run(ctx) {
+      const { cloneRepo, gitRunner, proxyAccess } = await import('../repo-git.js');
+      const access = proxyAccess(ctx.io.env);
+      if (typeof access === 'string') throw new Error(access);
+      const repo = ctx.arg('repo') as string;
+      const project = ctx.project();
+      const depth = ctx.str('depth') !== undefined ? ctx.int('depth', { min: 1, max: 100000 }) : undefined;
+      const dir = (ctx.arg('dir') as string | undefined) ?? repo.replace(/\.git$/, '');
+      const branch = ctx.str('branch');
+      const res = await cloneRepo(gitRunner(ctx.io.env), access, {
+        project,
+        repo,
+        dir,
+        ...(branch ? { branch } : {}),
+        ...(depth ? { depth } : {}),
+      });
+      ctx.print({ project, repo, dir: resolve(res.dir), url: res.url }, () => [
+        `cloned ${project}/${repo} into ${res.dir} (read-only, through the git proxy)`,
+      ]);
+    },
+  },
+  {
+    path: ['repo', 'fetch'],
+    summary: "fetch a clone's remote through the master's git proxy (all branches, prune); inside runs",
+    args: [{ name: 'refs', rest: true }],
+    options: {
+      dir: { type: 'string', value: '<dir>', description: 'the clone (default the current directory)' },
+      remote: { type: 'string', value: '<name>', description: 'remote (default origin)' },
+    },
+    async run(ctx) {
+      const { fetchRepo, gitRunner, proxyAccess } = await import('../repo-git.js');
+      const access = proxyAccess(ctx.io.env);
+      if (typeof access === 'string') throw new Error(access);
+      const dir = ctx.str('dir') ?? '.';
+      const remote = ctx.str('remote') ?? 'origin';
+      const refs = (ctx.args.refs as string[] | undefined) ?? [];
+      const out = await fetchRepo(gitRunner(ctx.io.env), access, { dir, remote, refs });
+      ctx.print({ dir: resolve(dir), remote, output: out }, () => [out || `fetched ${remote} in ${dir}: up to date`]);
+    },
+  },
+  {
     path: ['repo', 'push-mirror'],
     summary: "push a branch (default merge_to) to one of the repo's mirrors, as a job (owner)",
     args: [

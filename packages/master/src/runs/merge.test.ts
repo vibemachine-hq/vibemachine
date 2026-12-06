@@ -1,6 +1,6 @@
 // Post-run merge (SPEC §6.5, task 52): merged branches, conflicts → one merge task + agent-editable merge rules,
 // skipped repos and outcomes, and the merge run's prompt.
-import { DEFAULT_CONFIG, type MergeBranchResult, type Repo, type Run, type WorkMode } from '@vibem/shared';
+import { DEFAULT_CONFIG, RUN_MODES, type MergeBranchResult, type Repo, type Run, type WorkMode } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -91,6 +91,42 @@ describe('MergeService (task 52)', () => {
       `vibem/run-${run.id} (lib) merged into develop (fast-forward)`,
     ]);
     expect(mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge')).toEqual([]);
+  });
+
+  it('commits of every run type on its own run branch are merged after the run, the global controller too (VM-804)', async () => {
+    const internal = mdb.repos.projects.create({ slug: 'gc', name: 'GC', internal: true } as never);
+    await git.createRepo({ name: 'gc-workspace' });
+    mdb.repos.repos.create({
+      provider_access: true,
+      project_id: internal.id,
+      name: 'workspace',
+      role: 'workspace',
+      remote: 'http://git.fake/vibem/gc-workspace.git',
+    } as never);
+    for (const mode of RUN_MODES) {
+      const run = endedRun('succeeded', ['workspace'], mode as WorkMode);
+      const res = await merges.afterRun(run);
+      expect(
+        res.map((m) => [m.repo, m.base, m.result.status]),
+        mode,
+      ).toEqual([['workspace', 'main', 'merged']]);
+      expect(git.merges.at(-1), mode).toMatchObject({ repo: 'p-workspace', head: `vibem/run-${run.id}` });
+    }
+    const gc = mdb.repos.runs.create({
+      project_id: internal.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    mdb.repos.runs.update(gc.id, {
+      status: 'stopped',
+      branches: { workspace: `vibem/run-${gc.id}` },
+      commits: [{ repo: 'workspace', sha: 'g1', message: 'notes' }],
+    } as never);
+    const res = await merges.afterRun(mdb.repos.runs.get(gc.id) as Run);
+    expect(res.map((m) => [m.repo, m.result.status])).toEqual([['workspace', 'merged']]);
+    expect(git.merges.at(-1)).toMatchObject({ repo: 'gc-workspace', head: `vibem/run-${gc.id}` });
   });
 
   it('run.integrated: once per run after its merges when new commits landed; terminals say so; nothing new → none (VM-27)', async () => {

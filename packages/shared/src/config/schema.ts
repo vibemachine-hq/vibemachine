@@ -861,6 +861,10 @@ function build() {
     git: obj({
       /** Minutes between polls of generic remotes for external pushes (task 334); 0 = off. */
       poll_minutes: z.number().int().min(0).max(1440),
+      /** Largest blob (MiB) an agent's push of its run branch through the proxy may add (task VM-806). Owner-only. */
+      push_max_blob_mb: z.number().int().min(1).max(10_240),
+      /** Largest push (MiB, the whole request) the proxy takes from an agent (task VM-806). Owner-only. */
+      push_max_mb: z.number().int().min(1).max(10_240),
     }),
     /**
      * Pre-push scan of public mirror pushes (task VM-869): every `mirror_push` first scans the commits the mirror lacks
@@ -1406,7 +1410,7 @@ export const DEFAULT_CONFIG: Config = {
     danger_host_rules: null,
     danger_changelog_path: '~/CHANGELOG.md',
   },
-  git: { poll_minutes: 5 },
+  git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200 },
   mirrors: {
     max_blob_mb: 50,
     denied_paths: ['core', 'core.[0-9]*', '*.pem', '*.p12', '*.pfx', 'id_rsa', 'id_ecdsa', 'id_ed25519', '.env'],
