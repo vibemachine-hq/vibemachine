@@ -25,6 +25,18 @@ export default tseslint.config(
   {
     files: ['packages/web/**/*.{ts,tsx}'],
     languageOptions: { globals: { ...globals.browser } },
+    rules: {
+      // VM-1072: scrollIntoView() returns a Promise in current Chromium; a concise effect body hands it to React as
+      // the cleanup and the page goes blank. Effects that scroll use a block body.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.name=/^use(Layout|Insertion)?Effect$/] > ArrowFunctionExpression[expression=true] CallExpression[callee.property.name='scrollIntoView']",
+          message: 'Use a block body: scrollIntoView() may return a Promise, which React would call as the cleanup.',
+        },
+      ],
+    },
   },
   {
     // The PWA service worker (task 85).

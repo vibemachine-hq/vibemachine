@@ -127,7 +127,10 @@ export function DiscussPanel({
   }, [onClose]);
   const end = useRef<HTMLDivElement>(null);
   const count = item?.thread.length ?? 0;
-  useEffect(() => end.current?.scrollIntoView?.({ block: 'nearest' }), [count]);
+  // A block body: scrollIntoView() returns a Promise in current Chromium, and an effect must not return one (VM-1072).
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [count]);
 
   const entries = item ? threadView(item.thread, name) : [];
   const waiting = discuss.isPending || say.isPending || (item ? awaitingReply(item.thread) : false);
