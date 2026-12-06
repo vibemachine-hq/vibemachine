@@ -1,0 +1,2 @@
+{"method":"POST","url":"/v1/messages?beta=true","bytes":48668,"model":"qwen3-coder:30b","stream":true,"n_tools":12,"has_bash":true,"n_messages":2,"auth":"bearer"}
+{"method":"POST","url":"/v1/messages?beta=true","bytes":48940,"model":"qwen3-coder:30b","stream":true,"n_tools":12,"has_bash":true,"n_messages":4,"auth":"bearer"}

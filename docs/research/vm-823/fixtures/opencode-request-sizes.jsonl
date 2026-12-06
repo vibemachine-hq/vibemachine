@@ -1,0 +1,3 @@
+{"method":"POST","url":"/v1/chat/completions","bytes":2137,"model":"fake-coder","stream":true,"tools":[],"n_messages":2}
+{"method":"POST","url":"/v1/chat/completions","bytes":20561,"model":"fake-coder","stream":true,"tools":["edit","glob","grep","question","read","shell","skill","subagent","webfetch","websearch","write","execute"],"n_messages":2}
+{"method":"POST","url":"/v1/chat/completions","bytes":20803,"model":"fake-coder","stream":true,"tools":["edit","glob","grep","question","read","shell","skill","subagent","webfetch","websearch","write","execute"],"n_messages":4}

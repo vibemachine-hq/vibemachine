@@ -19,7 +19,7 @@ createServer((req, res) => {
   req.on('end', () => {
     const json = body ? JSON.parse(body) : {};
     const tools = (json.tools ?? []).map((t) => t.function?.name);
-    appendFileSync(log, JSON.stringify({ method: req.method, url: req.url, model: json.model, stream: json.stream, tools, n_messages: json.messages?.length }) + '\n');
+    appendFileSync(log, JSON.stringify({ method: req.method, url: req.url, bytes: body.length, model: json.model, stream: json.stream, tools, n_messages: json.messages?.length }) + '\n');
     if (req.url.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ object: 'list', data: [{ id: 'fake-coder', object: 'model' }] }));

@@ -17,7 +17,7 @@ createServer((req, res) => {
     const tools = (json.tools ?? []).map((t) => t.name);
     const last = json.messages?.at(-1);
     const lastIsToolResult = Array.isArray(last?.content) && last.content.some((c) => c.type === 'tool_result');
-    appendFileSync(log, JSON.stringify({ method: req.method, url: req.url, model: json.model, stream: json.stream, n_tools: tools.length, has_bash: tools.includes('Bash'), n_messages: json.messages?.length, auth: req.headers['x-api-key'] ? 'x-api-key' : req.headers.authorization ? 'bearer' : 'none' }) + '\n');
+    appendFileSync(log, JSON.stringify({ method: req.method, url: req.url, bytes: body.length, model: json.model, stream: json.stream, n_tools: tools.length, has_bash: tools.includes('Bash'), n_messages: json.messages?.length, auth: req.headers['x-api-key'] ? 'x-api-key' : req.headers.authorization ? 'bearer' : 'none' }) + '\n');
     if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
       res.writeHead(404, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'not here' } }));
