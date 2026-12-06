@@ -171,6 +171,13 @@ instead of a note.
 6. **Check:** after these ship, re-run `controller-scan.mjs` over the global controller's runs. The python/JSON and
    transcript-dump classes and the guessed commands should fall to near zero.
 
+**Status 2026-12-06 11:10Z (attempt 2, run 01M95GGHBY9X9815AMQ3A6W6BB).** The five tasks are filed: VM-890 (skill +
+harness section), VM-891 (duplicate search), VM-892 (observability), VM-893 and VM-894 (bugs). On main c3bf51ed,
+step 1 and the multi-status `task ls` are in. Steps 2–3 are not: VM-890, VM-891 and VM-804 are `ready` with no commit
+on main. VM-802 now depends on them (`depends_on` VM-801, VM-890, VM-891, VM-804). Its acceptance items 3–5 are
+checked once they merge: the `file-bug` entry in `packages/master/src/skills/builtin.ts`, a test for `search --open`
+(or `task similar`), and a read-only `git clone` of vibe-machine from a global-controller run.
+
 ## 6. Open questions (for the owner)
 
 - **Chats of the global controller's project (task 4):** should they act with read-only global rights, or stay
