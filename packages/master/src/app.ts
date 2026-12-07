@@ -106,6 +106,7 @@ import { registerJobRoutes } from './api/jobs.js';
 import { registerWaitRoutes } from './api/wait.js';
 import { BackupService } from './backups/service.js';
 import { DbMaintenance } from './dbmaint/service.js';
+import { DbHealthWatch } from './dbmaint/health.js';
 import { DbStatsService } from './dbmaint/stats.js';
 import { registerDbMaintenanceRoutes } from './api/dbmaint.js';
 import { NodeExecs } from './nodes/exec.js';
@@ -1258,6 +1259,10 @@ export async function buildApp({
           }
         },
         timing: db.timing,
+        // Thresholds over N samples open and resolve health items (VM-1138).
+        watch: new DbHealthWatch({
+          health: new HealthItems({ repos: db.repos, ...(bus ? { events: bus } : {}), now }),
+        }),
         now,
         onError: (err) => app.log.warn({ err }, 'database statistics sample failed'),
       })

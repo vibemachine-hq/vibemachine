@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DEFAULT_CONFIG, DbStats, type Config } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
+import type { DbHealthValues, DbHealthWatch } from './health.js';
 import { DB_STATS_TOP, DbStatsService } from './stats.js';
 
 let dir: string;
@@ -26,7 +27,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function service(extra: { noDbstat?: boolean; config?: Config | undefined } = {}) {
+function service(extra: { noDbstat?: boolean; config?: Config | undefined; watch?: DbHealthWatch } = {}) {
   return new DbStatsService({
     sqlite: mdb.sqlite,
     dbPath,
@@ -34,6 +35,7 @@ function service(extra: { noDbstat?: boolean; config?: Config | undefined } = {}
     config: () => ('config' in extra ? extra.config : (DEFAULT_CONFIG as Config)),
     now: () => clock,
     ...(extra.noDbstat ? { noDbstat: true } : {}),
+    ...(extra.watch ? { watch: extra.watch } : {}),
   });
 }
 
@@ -165,5 +167,25 @@ describe('database statistics (VM-1135)', () => {
     times.sort((a, b) => a - b);
     expect(times[10]).toBeLessThan(5);
     expect(s.get().cost_ms.tables).toBeLessThan(1000);
+  });
+});
+
+describe('database health check per sample (VM-1138)', () => {
+  it('every sample hands the WAL, the growth over 24 h (after an hour) and the thresholds to the watch', () => {
+    const seen: [DbHealthValues, Config['db_health'] | undefined][] = [];
+    const watch = { observe: (v: DbHealthValues, t: Config['db_health'] | undefined) => seen.push([v, t]) };
+    const s = service({ watch: watch as unknown as DbHealthWatch });
+    s.tick();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]![0]).toMatchObject({ growth_mb_per_day: null, write_p95_ms: null, lock_failures: null });
+    expect(seen[0]![0].wal_mb).toBeGreaterThanOrEqual(0);
+    expect(seen[0]![1]).toEqual(DEFAULT_CONFIG.db_health);
+    addEvents(5000);
+    mdb.sqlite.pragma('wal_checkpoint(TRUNCATE)');
+    clock += 2 * 3600_000;
+    s.tick();
+    const growth = seen[1]![0].growth_mb_per_day;
+    expect(growth).not.toBeNull();
+    expect(growth!).toBeGreaterThan(0);
   });
 });

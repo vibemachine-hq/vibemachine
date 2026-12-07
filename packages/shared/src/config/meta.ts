@@ -2010,6 +2010,53 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'h',
     },
+    'db_health.growth_mb_per_day': {
+      label: 'Database growth alert (MiB per day)',
+      description:
+        "An inbox item opens when the master's database file grows faster than this over the last 24 hours (Settings " +
+        '→ About → Database shows what grows). Master-wide. Empty = off.',
+      control: num(1),
+      effect: 'immediate',
+      unit: 'MiB/day',
+      nullLabel: 'off',
+    },
+    'db_health.wal_mb': {
+      label: 'Database WAL alert (MiB)',
+      description:
+        "An inbox item opens when the database's write-ahead log stays larger than this — a long reader keeps it " +
+        'from being checkpointed. Master-wide. Empty = off.',
+      control: num(1),
+      effect: 'immediate',
+      unit: 'MiB',
+      nullLabel: 'off',
+    },
+    'db_health.write_p95_ms': {
+      label: 'Slow database writes alert (ms)',
+      description:
+        'An inbox item opens when the 95th percentile of write transactions in a minute stays above this. ' +
+        'Master-wide. Empty = off.',
+      control: num(1),
+      effect: 'immediate',
+      unit: 'ms',
+      nullLabel: 'off',
+    },
+    'db_health.lock_failures': {
+      label: 'Database lock failures alert (per minute)',
+      description:
+        'An inbox item opens when more writes than this fail on a busy (locked) database in a minute; 0 = any ' +
+        'failure. Master-wide. Empty = off.',
+      control: num(0),
+      effect: 'immediate',
+      nullLabel: 'off',
+    },
+    'db_health.samples': {
+      label: 'Database alerts after samples in a row',
+      description:
+        'How many one-minute samples in a row must be over a database threshold before its item opens, and under ' +
+        'it before the item resolves — higher ignores short spikes.',
+      control: num(1, 120),
+      effect: 'immediate',
+    },
     'doctor.watch.tick_minutes': {
       label: 'Health watch every',
       description:

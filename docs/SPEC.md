@@ -3483,6 +3483,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   and read p95 over 24 h / 7 d / 30 d (one measure per chart on its own scale, a shared crosshair), the 10 biggest
   tables with growth per day, the tables growing with use with their retention (unbounded ones labelled, a link to
   the setting), and the slowest statements with Reset.
+  Health items (task VM-1138): every sample is checked against `db_health` (global only): file growth per day over
+  the last 24 h (`growth_mb_per_day`, default 200 MiB; after an hour of history), the WAL size (`wal_mb`, 512 MiB), the
+  minute's write p95 (`write_p95_ms`, 100 ms) and its lock failures (`lock_failures`, over 0); null turns a check off.
+  `samples` (5) samples in a row over a threshold open one `health` inbox item per check (`db-health:growth|wal|
+  write_p95|lock_failures`); as many in a row under it resolve it ("Recovered after …"). A value not known in a sample (no
+  writes, timing off, too little history) counts neither way; a check turned off resolves its item.
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,

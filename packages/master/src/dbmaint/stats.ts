@@ -28,6 +28,7 @@ import type Database from 'better-sqlite3';
 import type { DbSampleInput, DbSampleRepository } from '../db/repositories/db-samples.js';
 import { bucketStart } from '../nodes/resource-history.js';
 import { mergeWindow, newWindow, type QueryTiming, type QueryStat, type TimingWindow } from '../db/timing.js';
+import type { DbHealthWatch } from './health.js';
 
 export const DB_STATS_SAMPLE_MS = 60_000;
 /** Table sizes are measured this often (a full page walk with dbstat). */
@@ -37,6 +38,7 @@ export const DB_STATS_TOP = 20;
 /** Growth per day needs at least this much history. */
 const GROWTH_MIN_SPAN_MS = 60 * 60_000;
 const DAY_MS = 24 * 3600_000;
+const MIB = 1024 * 1024;
 const RANGE_MS: Record<DbStatsRange, number> = { '24h': DAY_MS, '7d': 7 * DAY_MS, '30d': 30 * DAY_MS };
 
 const HISTORY_BUCKETS = '1m buckets 24 h, 15m buckets 30 days (gc)';
@@ -116,6 +118,8 @@ export interface DbStatsOptions {
   tablesEveryMs?: number;
   /** Query timing of the connection (task VM-1136); absent = timing off. */
   timing?: QueryTiming | undefined;
+  /** Database health items (task VM-1138): each sample is checked against the global `db_health` thresholds. */
+  watch?: DbHealthWatch | undefined;
   /** Test hook: pretend SQLite has no dbstat. */
   noDbstat?: boolean;
   onError?: (err: unknown) => void;
@@ -284,9 +288,28 @@ export class DbStatsService {
         }
         this.opts.repo.add(by, at, { ...input, timing });
       }
+      if (this.opts.watch) this.check(ms, f, minute ? this.lastMinute : null);
     } catch (err) {
       this.opts.onError?.(err);
     }
+  }
+
+  /** One sample against the health thresholds (VM-1138): growth over the last 24 h, the WAL now, the minute's timing. */
+  private check(ms: number, f: DbFileStats, minute: DbTiming | null): void {
+    const first = this.opts.repo.first('1m', bucketStart(ms - DAY_MS, '1m'));
+    const growth = perDay(first ? { at: Date.parse(first.at), v: first.file_bytes } : undefined, {
+      at: ms,
+      v: f.file_bytes,
+    });
+    this.opts.watch!.observe(
+      {
+        growth_mb_per_day: growth === null ? null : growth / MIB,
+        wal_mb: f.wal_bytes / MIB,
+        write_p95_ms: minute?.write_p95_ms ?? null,
+        lock_failures: minute ? minute.lock_failures : null,
+      },
+      this.opts.config()?.db_health,
+    );
   }
 
   /** The current numbers and the history of `range` (default 24 h). */

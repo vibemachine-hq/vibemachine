@@ -99,6 +99,19 @@ export function dbSampleRepository({ db }: RepoContext) {
         }));
     },
 
+    /** The oldest bucket of `by` starting at or after `since` (ISO): its start and file size (VM-1138 growth check). */
+    first(by: NodeHistoryResolution, since: string): { at: string; file_bytes: number } | null {
+      return (
+        db
+          .select({ at: t.at, file_bytes: t.file_bytes })
+          .from(t)
+          .where(and(eq(t.by, by), gte(t.at, since)))
+          .orderBy(asc(t.at))
+          .limit(1)
+          .get() ?? null
+      );
+    },
+
     /** The table sizes measured in buckets of `by` since `since`, oldest first. */
     tables(
       by: NodeHistoryResolution,

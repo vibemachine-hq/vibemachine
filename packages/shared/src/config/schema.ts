@@ -1064,6 +1064,24 @@ function build() {
       registry: z.boolean(),
     }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
+    /**
+     * Database health items (task VM-1138, part 4 of VM-1065): checked on every database statistics sample (each
+     * minute). A check over its threshold for `samples` samples in a row opens one `health` inbox item
+     * (`db-health:<check>`); `samples` good ones in a row resolve it. null = that check is off. Master-wide: only the
+     * global value counts.
+     */
+    db_health: obj({
+      /** Growth of the database file per day (MiB), over the last 24 h (needs an hour of history). */
+      growth_mb_per_day: z.number().min(1).max(1_000_000).nullable(),
+      /** Size of the WAL file (MiB). */
+      wal_mb: z.number().min(1).max(1_000_000).nullable(),
+      /** 95th percentile of write transactions in the minute (ms). */
+      write_p95_ms: z.number().min(1).max(600_000).nullable(),
+      /** Writes that failed on a busy database (SQLITE_BUSY) in the minute; over this count. */
+      lock_failures: z.number().int().min(0).max(100_000).nullable(),
+      /** Samples in a row over a threshold before an item opens, and under it before the item resolves. */
+      samples: z.number().int().min(1).max(120),
+    }),
     doctor: obj({
       interval_hours: z.number().int().min(1).max(168),
       /**
@@ -1588,6 +1606,7 @@ export const DEFAULT_CONFIG: Config = {
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },
+  db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
   permissions: {
