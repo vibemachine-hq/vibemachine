@@ -41,7 +41,9 @@ provider limits.
    `setup(scenario)` returns the adapter and a config for `ok`, `missing_scopes`, `unreachable` and `unauthorized`.
    Give the adapter an injectable `FetchLike` and run the suite on recorded fixtures (`test/http-fixtures.ts`:
    `recordingFetch` against a container from `scripts/it-services.mjs` with `VIBEM_FIXTURES_RECORD=1`, then
-   `replayFetch` in the gate). `test/registry2.contract.test.ts` is the worked example.
+   `replayFetch` in the gate). `test/registry2.contract.test.ts` is the worked example. Adapters of kind `registry`
+   also pass `describeRegistryFacetContract` from `packages/master/test/registry-contract.ts` (VM-834) with their
+   `registry` facet.
 
 ## Using the registry in tests
 ```ts

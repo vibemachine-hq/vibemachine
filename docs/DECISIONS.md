@@ -3887,3 +3887,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   headers; under 10 % left polling stops until the reset and a health item opens, so merges and pull requests keep the
   rest. (4) Poll state and the budget stay in memory, not in the integration row: they change every pass and would
   bump its version and history; a restart starts with a baseline pass.
+- **2026-12-07 — The registry setting runs on registry integration facets; a generic `oci` adapter (task VM-834).**
+  The `registry` facet (address, namespace, `login(use)` for nodes and runs, catalog and delete) is the old
+  `RegistryCatalog` bound to one integration, so cleanup and usage keep their behaviour. As with git (VM-828), the
+  `registry.*` setting stays the source of truth until the role takes over: `RegistryService.facet()` builds a config
+  from it and asks the provider's adapter (`vibemachine`, `gitea`, else the provider guessed from the host when it has
+  an adapter, else `oci`). The built-in registry is the `vibemachine` adapter's registry facet: it gets the master's
+  token minter and in-process catalog through a getter, because the registry exists only once the app is built. The
+  test-only example OCI adapter (VM-822) became the real `oci` adapter; it handles the Bearer challenge as well, since
+  most registries other than registry:2 use it. Push cannot be detected without writing: it is assumed from a working
+  login. Delete is reported unknown until a cleanup tries. The live run exposed a latent catalog bug: auth was cached
+  per origin and scope only, so a second login on the same registry reused the first one's header. The cache key now
+  includes a hash of the credential. `POST /registry/test` and `vibem registry test` are not deprecated: they push
+  and pull through a node, which an integration Test (master-side HTTP) does not replace.

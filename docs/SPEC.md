@@ -5438,7 +5438,8 @@ same. Today one preference exists: **pinned projects**.
   `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
-Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration.
+Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration. Since
+VM-834 every registry use goes through the registry facet of the setting's provider (§17.44.3).
 Where built images live: project run images, environment-deploy images and the node image `vibemachine` per
 architecture (VM-207, VM-208). No registry container: VibeMachine has its own **built-in registry served by the master
 itself** (kind `builtin`, the default, task VM-292); the owner can connect their own instead (`gitea` = a Gitea's
@@ -5970,6 +5971,29 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   are not supported yet — pull requests are polled, merges run on the node; per-run tokens and machine accounts never.
   Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
   (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
+- **Registry adapters on the core (M16, task VM-834)**: the `registry` facet (`RegistryFacet` in
+  `packages/shared/src/extensions/integration-adapter.ts`) = `host`, `origin`, `namespace`, `login(use)` (the Docker
+  login of a node or run for `{sub, repos, pullOnly, ttlMs}`) and the catalog the master reads and cleans up
+  (`repositories`, `tags`, `manifest`, `remove` by digest; today's `RegistryCatalog` bound to the integration). Facets:
+  `vibemachine` (the built-in registry, §17.40: every login is a token the master signs for the asked repositories,
+  pull-only for joining machines; the catalog is read in process), `gitea`/`forgejo` (packages at `<url>/v2/`, images
+  under `settings.registry_namespace` else `owner`, login `auth.username` else the owner with `auth.extra.registry`
+  else the git token) and the new generic **`oci`** adapter (any OCI registry: registry:2, Zot, a cloud registry
+  without an adapter of its own; auth `basic`/`token`/`none`, setting `namespace`; Test and detect follow the
+  distribution API's auth flow — `/v2/` with Basic, on a Bearer challenge the realm's token — `registry.catalog` is
+  probed, push is assumed from a working login and delete reported as unknown until a cleanup tries). Pulls only
+  (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. The platform's registry setting
+  stays the source of truth (§17.44.8) but every use goes through the facet of its provider: `RegistryService.facet()`
+  builds the config from `registry.*` and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
+  → the provider guessed from the host when it has an adapter, else `oci`), so run image pushes, node and join pulls,
+  `POST /registry/test` and the registry cleanup answer as before. The catalog caches auth per origin, scope **and
+  credential** (two integrations on one registry never share a login). Registry contract suite
+  (`packages/master/test/registry-contract.ts`, on top of the adapter contract): push a fixed tiny image with the
+  facet's push login, list it, read tag and manifest (digest, size, `created`), delete it by digest (or
+  `unsupported`), a rejected login is `unauthorized`, no credential anywhere. Built-in in process; `oci` against
+  registry:2, Gitea 1.22/1.24 and Forgejo 9/11 live (`node scripts/it-services.mjs run registry|gitea|forgejo -- pnpm
+  vitest run packages/master/test/registry2|gitea|forgejo.contract.test.ts`, `VIBEM_FIXTURES_RECORD=1` re-records)
+  and on recorded fixtures in the gate. Harbor, GHCR/Docker Hub and the GitLab registry follow (VM-835–VM-837).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
