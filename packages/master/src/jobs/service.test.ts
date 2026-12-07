@@ -85,6 +85,36 @@ describe('a fake long job', () => {
     ]);
   });
 
+  it('writes a throttled progress update when the interval ends, without another call from the runner (VM-976)', async () => {
+    const pending: { fn: () => void; ms: number }[] = [];
+    await jobs.stop();
+    jobs = new JobService({
+      db,
+      events: bus,
+      now: clock,
+      timers: { set: (fn, ms) => pending.push({ fn, ms }) - 1, clear: (h) => (pending[h as number]!.fn = () => {}) },
+    });
+    const g = gate();
+    jobs.register('fake', async ({ progress }) => {
+      progress(5, 'checking');
+      t += 10;
+      progress(40, 'replacing'); // within a second, then a long wait
+      await g.released;
+      return {};
+    });
+    const job = enqueue();
+    jobs.tick();
+    expect(get(job.id).progress).toEqual({ percent: 5, message: 'checking' });
+    const trailing = pending.find((p) => p.ms === 990);
+    expect(trailing).toBeDefined();
+    t += 990;
+    trailing!.fn();
+    expect(get(job.id).progress).toEqual({ percent: 40, message: 'replacing' });
+    g.release();
+    await jobs.idle();
+    expect(get(job.id).status).toBe('succeeded');
+  });
+
   it('can be cancelled while running (runner sees the abort) and while queued', async () => {
     jobs.register(
       'fake',

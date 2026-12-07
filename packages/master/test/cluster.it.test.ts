@@ -193,15 +193,40 @@ async function ignoreHostLoad(nodeId: string): Promise<void> {
 
 async function until<T>(
   fn: () => Promise<T | undefined> | T | undefined,
-  why: () => string = () => '',
+  why: () => string | Promise<string> = () => '',
   ms = 90_000,
 ): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
     if (v !== undefined) return v;
-    if (Date.now() > end) throw new Error(`timed out ${why()}`);
+    if (Date.now() > end) throw new Error(`timed out ${await why()}`);
     await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+/**
+ * The master's job queue for timeout messages (VM-976): the main queue runs one master job at a time, so a job that
+ * waits (a node.update for its offer, a long check) holds every later one — the list says which.
+ */
+interface QueueJob {
+  kind: string;
+  status: string;
+  node_id: string | null;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  progress: { percent: number; message: string };
+}
+async function jobQueue(): Promise<string> {
+  try {
+    const r = await api<{ items: QueueJob[] }>('GET', '/jobs?limit=50');
+    const line = (j: QueueJob) =>
+      `  ${j.kind} ${j.status} ${j.progress.percent}% "${j.progress.message}" node=${j.node_id ?? '-'} ` +
+      `created=${j.created_at} started=${j.started_at ?? '-'} ended=${j.ended_at ?? '-'}`;
+    return `master jobs (newest first):\n${r.body.items.map(line).join('\n')}`;
+  } catch (err) {
+    return `master jobs: ${String(err)}`;
   }
 }
 
@@ -220,6 +245,15 @@ interface NodeRow {
 describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', () => {
   // The automatic prebuild (VM-553) would queue image builds on the nodes 2 min after the master starts and every
   // 10 min once a registry is set — at random points of the other scenarios. Its scenario runs a pass by hand.
+  // The master runs one job at a time: a scenario's node.update or image build that is still waiting (up to 30 min for
+  // an offer and the reconnect) would hold the queue and fail every later scenario that needs a job (VM-976).
+  afterEach(async () => {
+    const left = (await api<{ items: { id: string; kind: string; status: string }[] }>('GET', '/jobs?limit=100')).body
+      .items;
+    for (const j of left.filter((j) => j.status === 'queued' || j.status === 'running')) {
+      if (j.kind === 'node.update' || j.kind === 'node.image_build') await api('POST', `/jobs/${j.id}/cancel`);
+    }
+  });
   beforeAll(async () => {
     const off = await api('PATCH', '/config', { registry: { prebuild_node_images: false } });
     expect(off.status, JSON.stringify(off.body)).toBe(200);
@@ -905,11 +939,21 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const reg = await api('PATCH', '/config', { registry: { url: `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100` } });
       expect(reg.status, JSON.stringify(reg.body)).toBe(200);
       const accepted = JSON.parse(vibem('node', 'update', 'it-old', '--json')) as { job_id: string };
+      const jobLines = async () =>
+        (await api<{ items: { line: string }[] }>('GET', `/jobs/${accepted.job_id}/logs?limit=200`)).body.items
+          .map((l) => l.line)
+          .join('\n');
+      // The offer is pending once the job runs (VM-976): a node that connects before that is refused without it and,
+      // with no restart policy here, never comes back — the job then waits 20 min for it and holds the master's queue.
+      await until(
+        async () => (/the update offer goes out when it connects again/.test(await jobLines()) ? true : undefined),
+        async () => `job:\n${await jobLines()}\n${await jobQueue()}`,
+      );
       // Its restart policy would bring it back: it connects with protocol 30 again and gets the update offer.
       execFileSync('docker', ['start', container], { stdio: 'ignore' });
       await until(
         () => (state(container) === 'exited' && /update offer: helper/.test(logs(container)) ? true : undefined),
-        () => logs(container),
+        async () => `${logs(container)}\njob:\n${await jobLines()}\n${await jobQueue()}`,
       );
       const asked = JSON.parse(
         execFileSync('sh', ['-c', `docker cp ${container}:/data/node/test-self-update.json - | tar -xO`], {
@@ -934,7 +978,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           jobLog = `${JSON.stringify({ ...j, result: undefined })}\n${lines.items.map((l) => l.line).join('\n')}`;
           return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
         },
-        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
+        async () => `job:\n${jobLog}\nnode:\n${logs(container)}\n${await jobQueue()}`,
         240_000,
       );
       expect(job.status, `${job.error ?? ''}\n${logs(container)}`).toBe('succeeded');
@@ -1005,7 +1049,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           await jobState();
           return /builds it itself when it connects again/.test(jobLog) ? true : undefined;
         },
-        () => `job:\n${jobLog}`,
+        async () => `job:\n${jobLog}\n${await jobQueue()}`,
       );
       // Its restart policy would bring it back: the master holds the refused connection open for the build, then
       // closes it with 4426 and the node stops again.
@@ -1017,7 +1061,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
             ? true
             : undefined;
         },
-        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
+        async () => `job:\n${jobLog}\nnode:\n${logs(container)}\n${await jobQueue()}`,
       );
       expect(jobLog).toMatch(/over its build-only connection/);
       // The node's progress lines reach the job log (command.progress).
@@ -1041,7 +1085,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           const j = await jobState();
           return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
         },
-        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
+        async () => `job:\n${jobLog}\nnode:\n${logs(container)}\n${await jobQueue()}`,
         240_000,
       );
       expect(job.status, `${job.error ?? ''}\n${jobLog}\n${logs(container)}`).toBe('succeeded');
@@ -1117,7 +1161,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           jobLog = `${JSON.stringify(j)}\n${lines.items.map((l) => l.line).join('\n')}`;
           return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
         },
-        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
+        async () => `job:\n${jobLog}\nnode:\n${logs(container)}\n${await jobQueue()}`,
       );
       expect(job.status, jobLog).toBe('succeeded');
       expect(jobLog).toContain(`/${item!.image} (VIBEM_TEST_FAKE_IMAGE_BUILD)`);

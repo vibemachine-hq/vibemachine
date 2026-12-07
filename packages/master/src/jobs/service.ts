@@ -413,10 +413,25 @@ export class JobService {
     let open = true;
     let lastProgress = 0;
     let pendingProgress: { percent: number; message: string } | undefined;
+    // A throttled update is written when the interval ends, not only on the runner's next call: a runner that reports
+    // a step and then waits minutes must not keep showing the step before it (VM-976: a node.update waiting for its
+    // offer showed "checking the images in the registry").
+    let trailing: unknown;
     const flushProgress = (force: boolean) => {
       if (!pendingProgress || !open) return;
       const t = this.now();
-      if (!force && t - lastProgress < PROGRESS_INTERVAL_MS) return;
+      if (!force && t - lastProgress < PROGRESS_INTERVAL_MS) {
+        trailing ??= this.timers.set(
+          () => {
+            trailing = undefined;
+            flushProgress(true);
+          },
+          PROGRESS_INTERVAL_MS - (t - lastProgress),
+        );
+        return;
+      }
+      if (trailing !== undefined) this.timers.clear(trailing);
+      trailing = undefined;
       lastProgress = t;
       const progress = pendingProgress;
       pendingProgress = undefined;
@@ -467,6 +482,8 @@ export class JobService {
         };
       }
       flushProgress(true);
+      if (trailing !== undefined) this.timers.clear(trailing);
+      trailing = undefined;
       open = false;
       this.finish(claimed, attempt, controller.signal, outcome, immediate !== undefined);
     })()
