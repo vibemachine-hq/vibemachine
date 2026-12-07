@@ -895,10 +895,21 @@ export async function buildApp({
             return 15; // invalid global config: the default
           }
         },
+        secretCacheSeconds: () => {
+          try {
+            return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.integrations
+              .secret_cache_seconds;
+          } catch {
+            return DEFAULT_CONFIG.integrations.secret_cache_seconds; // invalid global config: the default
+          }
+        },
+        registerSecret: (value) => redactor.addSecret(value),
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
       })
     : undefined;
+  // External secret refs (VM-852): `<integration>:<mount>/<path>#<key>` resolve through secrets integrations.
+  if (integrationService && secretVault) secretVault.attachExternal(integrationService.externalSecrets);
   if (integrationService && inlineSecrets) {
     inlineSecrets.addSource(
       () => integrationService.secretRefs(),
@@ -985,11 +996,31 @@ export async function buildApp({
         .catch((err) => app.log.warn({ err }, 'integration health check failed'))
         .finally(() => (integrationBusy = false));
     };
+    // External secrets (VM-852): every 15 s the refs in use that are half a TTL old are read again, so sync users see
+    // rotated values within the TTL; integration credentials that are external refs are warmed on start.
+    let secretsTimer: NodeJS.Timeout | undefined;
+    let secretsBusy = false;
+    const secretsTick = () => {
+      if (secretsBusy) return;
+      secretsBusy = true;
+      const external = integrationService.externalSecrets;
+      external
+        .warm(integrationService.externalRefs())
+        .then(() => external.refreshTick())
+        .catch((err) => app.log.warn({ err }, 'external secret refresh failed'))
+        .finally(() => (secretsBusy = false));
+    };
     app.addHook('onReady', async () => {
       integrationTimer = setInterval(integrationTick, 60_000);
       integrationTimer.unref();
+      secretsTimer = setInterval(secretsTick, 15_000);
+      secretsTimer.unref();
+      secretsTick();
     });
-    app.addHook('onClose', async () => clearInterval(integrationTimer));
+    app.addHook('onClose', async () => {
+      clearInterval(integrationTimer);
+      clearInterval(secretsTimer);
+    });
   }
   const gitProvider = git ?? gitProviders?.default() ?? envGit;
   const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);

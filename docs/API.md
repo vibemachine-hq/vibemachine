@@ -689,6 +689,16 @@ edits and deletes (change the setting); global roles the owner sets go back to t
 Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations with an adapter): one failed check =
 `degraded`, two in a row or a revoked credential = `failing` with one `health` inbox item `integration:<id>`; the next
 success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too.
+External secret refs (task VM-852, SPEC §17.44.4): `auth.secret` and `auth.extra.*` of `IntegrationCreate`/
+`IntegrationPatch` also take `<integration>:<mount>/<path>#<key>` (`SecretRefName`), naming a key of a KV v2 secret in
+a `vault` integration (auth `token`, or `approle` with the role id as `auth.username` and the secret id as the secret).
+400 `unknown_reference` / `wrong_kind` when the named integration is missing or not of kind `secrets`, 400
+`external_ref_not_allowed` for a secrets integration's own credential or a legacy-backed integration (accounts, git
+providers). At use time 503 `unavailable` with `details.reason` `secret_backend_unavailable | secret_backend_denied |
+secret_pending`, 404 `secret_not_found`, 403 when the vault integration is not allowed for the project. Cached for
+`integrations.secret_cache_seconds` (default 60). CLI: `vibem integration add vault-main --provider vault --url
+https://vault.example.com:8200 --auth approle --username <role id> --token -` (secret id on stdin), then
+`--token-secret vault-main:secret/vibem/github#token` on another integration.
 `run_modes` (ai integrations, task VM-903): `IntegrationCreate`/`IntegrationPatch` take `run_modes: RunMode[] | null`
 (null or [] = the provider's default; 400 on other kinds; 403 for anyone but the owner, whatever permissions say); an
 integration answers `run_modes` (stored) and `allowed_modes` (effective, null for other kinds). `PATCH /config` and

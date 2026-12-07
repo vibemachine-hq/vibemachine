@@ -75,7 +75,11 @@ const options = {
     value: '<-|@file>',
     description: 'credential read from stdin (-) or a file (@path), stored in the vault for you (never echoed)',
   },
-  'token-secret': { type: 'string', value: '<secret>', description: 'an existing vault secret with the credential' },
+  'token-secret': {
+    type: 'string',
+    value: '<secret>',
+    description: 'an existing vault secret with the credential, or a Vault ref <integration>:<mount>/<path>#<key>',
+  },
   setting: {
     type: 'string',
     multiple: true,

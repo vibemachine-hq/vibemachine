@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import type { Secret } from '@vibem/shared';
+import { parseExternalSecretRef, type Secret } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { Redactor } from '../redact.js';
+import type { ExternalSecrets } from './external.js';
 import { MASTER_KEY_BYTES } from './key.js';
 
 /** Format tag of stored values: `v1.<base64url(iv | tag | ciphertext)>`. */
@@ -37,6 +38,8 @@ export class SecretVault {
   private readonly key: Buffer;
   /** Plain values currently registered with the redactor, by secret name. */
   private readonly registered = new Map<string, string>();
+  /** Resolver of external refs `<integration>:<mount>/<path>#<key>` (task VM-852), attached once integrations exist. */
+  private external: Pick<ExternalSecrets, 'peek' | 'resolve'> | undefined;
 
   constructor(opts: SecretVaultOptions) {
     if (opts.key.length !== MASTER_KEY_BYTES) throw new Error(`master key must be ${MASTER_KEY_BYTES} bytes`);
@@ -61,6 +64,25 @@ export class SecretVault {
       }
     }
     return { loaded, unreadable };
+  }
+
+  /** Attaches the resolver of external secret refs (VM-852). */
+  attachExternal(external: Pick<ExternalSecrets, 'peek' | 'resolve'>): void {
+    this.external = external;
+  }
+
+  /**
+   * Plain value of a vault secret or an external ref, waiting for the backend when the cached value is stale (VM-852).
+   * Same errors as {@link reveal}; an external ref adds 503 when its backend is down.
+   */
+  async resolve(name: string, opts: { projectId?: string } = {}): Promise<string> {
+    if (parseExternalSecretRef(name)) return this.externalOf(name).resolve(name, opts);
+    return this.reveal(name, opts);
+  }
+
+  private externalOf(name: string): Pick<ExternalSecrets, 'peek' | 'resolve'> {
+    if (!this.external) throw HttpError.notFound(`secret ${name}: no secrets integrations on this master`);
+    return this.external;
   }
 
   list(): Secret[] {
@@ -110,9 +132,12 @@ export class SecretVault {
 
   /**
    * Plain value for the runtime. With `projectId`, the secret must be scoped to that project (403 otherwise).
-   * Throws 404 for an unknown name and 500 `internal` when the master key does not match.
+   * Throws 404 for an unknown name and 500 `internal` when the master key does not match. An external ref (VM-852)
+   * answers its cached value or 503 (see {@link ExternalSecrets.peek}); async callers use {@link resolve}.
    */
   reveal(name: string, opts: { projectId?: string } = {}): string {
+    // An external ref (VM-852): the cached value, else 503 while it is read (scoping = the integration's projects).
+    if (parseExternalSecretRef(name)) return this.externalOf(name).peek(name, opts);
     const meta = this.repos.secrets.get(name);
     if (!meta) throw HttpError.notFound('secret not found');
     if (opts.projectId !== undefined && !meta.project_ids.includes(opts.projectId)) {

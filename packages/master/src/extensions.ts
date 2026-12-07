@@ -27,6 +27,7 @@ import { SlackIntegrationAdapter } from './integrations/notify-slack.js';
 import { SmtpIntegrationAdapter } from './integrations/notify-smtp.js';
 import { WebhookIntegrationAdapter } from './integrations/notify-webhook.js';
 import { NtfyIntegrationAdapter } from './integrations/notify-ntfy.js';
+import { VaultIntegrationAdapter } from './integrations/secrets-vault.js';
 import { TelegramIntegrationAdapter } from './integrations/notify-telegram.js';
 import { WebpushIntegrationAdapter, type WebpushDeps } from './integrations/notify-webpush.js';
 import type { BuiltinRegistryDeps } from './registry/facet.js';
@@ -91,6 +92,8 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new DockerhubRegistryAdapter());
   // Notification channels (VM-838): the push service sends through their notify facets.
   registry.registerBuiltin('adapter', new NtfyIntegrationAdapter());
+  // HashiCorp Vault as a secret backend (VM-852): external secret refs `<integration>:<mount>/<path>#<key>`.
+  registry.registerBuiltin('adapter', new VaultIntegrationAdapter());
   registry.registerBuiltin('adapter', new TelegramIntegrationAdapter());
   registry.registerBuiltin('adapter', new DiscordIntegrationAdapter());
   registry.registerBuiltin('adapter', new SlackIntegrationAdapter());

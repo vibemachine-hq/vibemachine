@@ -42,7 +42,8 @@ import {
   type IntegrationProviderInfo,
   type IntegrationTestOutcome,
   type IntegrationTestResult,
-  type SecretInput,
+  parseExternalSecretRef,
+  type SecretRefInput,
   type UnusedSecrets,
 } from '@vibem/shared';
 import { z, type ZodType } from 'zod';
@@ -54,8 +55,14 @@ import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
-import type { LegacyBridge } from './legacy-bridge.js';
-import { secretInputName, secretNameFrom, type InlineSecrets, type SecretVault } from '../secrets/index.js';
+import { LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
+import {
+  ExternalSecrets,
+  secretInputName,
+  secretNameFrom,
+  type InlineSecrets,
+  type SecretVault,
+} from '../secrets/index.js';
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 /** Longest error/detail text kept from an adapter. */
@@ -72,6 +79,10 @@ export interface IntegrationServiceDeps {
   events?: EventBus;
   /** The master's redactor (known secret values and shapes). */
   redact?: (text: string) => string;
+  /** `integrations.secret_cache_seconds` of the global config (VM-852; default 60). */
+  secretCacheSeconds?: () => number;
+  /** Registers a value read from an external secret backend with the master's redactor (VM-852). */
+  registerSecret?: (value: string) => void;
   /** `integrations.health_minutes` of the global config (0 = off). */
   healthMinutes?: () => number;
   now?: () => number;
@@ -211,7 +222,33 @@ export class IntegrationService {
   /** Webhooks or polling and the rate-limit budget of an integration (the poller, VM-859). */
   private eventsView: ((row: IntegrationRow) => IntegrationEvents | null) | undefined;
 
-  constructor(private readonly deps: IntegrationServiceDeps) {}
+  /** External secret refs through `secrets` integrations (HashiCorp Vault, VM-852). */
+  readonly externalSecrets: ExternalSecrets;
+
+  constructor(private readonly deps: IntegrationServiceDeps) {
+    this.externalSecrets = new ExternalSecrets({
+      integration: (name) => this.repo.byName(name),
+      backend: (row) => {
+        const full = this.repo.get(row.id);
+        const facet = full ? this.adapter(full.provider)?.facets?.secrets : undefined;
+        if (!full || !facet) return undefined;
+        // A backend's own credential is a local vault secret (written so; checked again against loops).
+        if ([full.auth.secret, ...Object.values(full.auth.extra)].some((r) => r && parseExternalSecretRef(r))) {
+          throw new HttpError(503, 'unavailable', `integration ${full.name} takes its credential from another backend`);
+        }
+        return facet(this.config(full));
+      },
+      reportHealth: (row, outcome) => {
+        const current = this.repo.get(row.id);
+        if (!current?.enabled) return;
+        this.applyHealth(current, outcome.error ? { ...outcome, error: this.scrub(outcome.error, []) } : outcome);
+      },
+      cacheSeconds: () => deps.secretCacheSeconds?.() ?? 60,
+      ...(deps.registerSecret ? { register: deps.registerSecret } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+      ...(deps.log ? { log: deps.log } : {}),
+    });
+  }
 
   private get repo() {
     return this.deps.repos.integrations;
@@ -418,6 +455,19 @@ export class IntegrationService {
     return this.config(row);
   }
 
+  /**
+   * Reads the row's external secret refs (VM-852) so {@link adapterConfig} finds them fresh; throws the backend's
+   * clear error (503 when it is down). A no-op for rows with vault secrets only.
+   */
+  async prepare(row: Pick<IntegrationRow, 'auth'>): Promise<void> {
+    for (const ref of externalRefsOf(row.auth)) await this.externalSecrets.resolve(ref);
+  }
+
+  /** Every external secret ref an enabled integration names (VM-852), for the periodic refresh. */
+  *externalRefs(): Generator<string> {
+    for (const r of this.repo.list()) if (r.enabled) yield* externalRefsOf(r.auth);
+  }
+
   /** Removes the config's credential values and known secrets from text an adapter or server answered (VM-821). */
   scrubFor(text: string, cfg: IntegrationConfig | undefined, max = TEXT_MAX): string {
     let out = text;
@@ -502,16 +552,18 @@ export class IntegrationService {
 
   /** A secret field input → the vault name to store (a pasted value becomes `INTEGRATION_<NAME>_<FIELD>`). */
   private secretName(
-    input: SecretInput,
-    owner: { id: string; name: string; field: string; current: string | null; actor: string },
+    input: SecretRefInput,
+    owner: { id: string; name: string; field: string; current: string | null; actor: string; provider: string },
   ): string {
+    const named = secretInputName(input as Parameters<typeof secretInputName>[0]);
+    if (named !== undefined && parseExternalSecretRef(named)) return this.checkExternalRef(named, owner);
     const inline = this.deps.inline;
     if (!inline) {
       const named = secretInputName(input);
       if (named === undefined) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
       return named;
     }
-    return inline.resolve(input, {
+    return inline.resolve(input as Parameters<typeof inline.resolve>[0], {
       kind: 'integration',
       id: owner.id,
       suggest: secretNameFrom(`INTEGRATION_${owner.name}_${owner.field}`),
@@ -520,10 +572,55 @@ export class IntegrationService {
     });
   }
 
+  /**
+   * An external ref written into a credential (VM-852): its integration must exist and be a `secrets` integration
+   * other than this one, and a secrets backend's own credential must stay a local vault secret (no chains or loops).
+   */
+  private checkExternalRef(ref: string, owner: { id: string; field: string; provider: string }): string {
+    const field = owner.field === 'TOKEN' ? 'auth.secret' : `auth.extra.${owner.field}`;
+    if (this.providerKinds(owner.provider)?.includes('secrets')) {
+      throw HttpError.badRequest(`a secrets integration takes its credential from the local vault, not ${ref}`, {
+        field,
+        reason: 'external_ref_not_allowed',
+      });
+    }
+    const target = this.repo.byName(parseExternalSecretRef(ref)!.integration);
+    if (!target) {
+      throw HttpError.badRequest(`${ref}: no integration named ${parseExternalSecretRef(ref)!.integration}`, {
+        field,
+        reason: 'unknown_reference',
+      });
+    }
+    if (target.id === owner.id || !target.kinds.includes('secrets')) {
+      throw HttpError.badRequest(`${ref}: ${target.name} is not a secrets integration`, {
+        field,
+        reason: 'wrong_kind',
+      });
+    }
+    return ref;
+  }
+
+  /**
+   * A create with an external ref (VM-852) must not reach a legacy record (accounts, git providers keep vault names):
+   * answers the body when the bridge would not take it, else 400 before anything is written.
+   */
+  private noLegacyExternal(body: IntegrationCreate): IntegrationCreate {
+    if (this.legacy && LEGACY_CREATE_PROVIDERS.has(body.provider)) {
+      throw HttpError.badRequest(
+        `${body.provider} integrations keep their credential in a legacy record: external secret refs are not supported there yet`,
+        {
+          field: 'auth.secret',
+          reason: 'external_ref_not_allowed',
+        },
+      );
+    }
+    return body;
+  }
+
   private auth(
     input: IntegrationAuthInput | undefined,
     current: IntegrationAuth | null,
-    owner: { id: string; name: string; actor: string },
+    owner: { id: string; name: string; actor: string; provider: string },
   ): IntegrationAuth {
     if (!input) return current ?? { method: 'none', secret: null, username: null, extra: {} };
     if (input.method === 'none' && (input.secret || Object.keys(input.extra ?? {}).length)) {
@@ -581,7 +678,7 @@ export class IntegrationService {
     const allowed = this.projectIds(body.allowed_projects ?? []);
     const runModes = checkRunModes(kinds, body.run_modes);
     // A legacy-backed provider (an account, a git provider) is created as its legacy record and mirrored (VM-819).
-    const legacyId = this.legacy?.create(body, actor);
+    const legacyId = this.legacy?.create(externalRefsOf(body.auth).length ? this.noLegacyExternal(body) : body, actor);
     if (legacyId) {
       const mirrored = this.repo.get(legacyId);
       if (mirrored) {
@@ -605,7 +702,7 @@ export class IntegrationService {
         provider: body.provider,
         kinds,
         url,
-        auth: this.auth(body.auth, null, { id, name: body.name, actor }),
+        auth: this.auth(body.auth, null, { id, name: body.name, actor, provider: body.provider }),
         settings,
         capabilities: [],
         allowed_projects: allowed,
@@ -648,12 +745,20 @@ export class IntegrationService {
     this.checkNarrowing(row, kinds, allowed);
     const mcp = body.mcp !== undefined ? mcpToggle(body.mcp, row.mcp) : undefined;
     const runModes = checkRunModes(kinds ?? row.kinds, body.run_modes);
-    if (this.legacy?.handles(row)) return this.patchLegacy(row, body, actor, kinds, settings, mcp, runModes);
+    if (this.legacy?.handles(row)) {
+      if (externalRefsOf(body.auth).length) {
+        throw HttpError.badRequest(
+          `integration ${row.name} keeps its credential in its ${row.migrated_table ?? 'legacy'} record: external secret refs are not supported there yet`,
+          { field: 'auth.secret', reason: 'external_ref_not_allowed' },
+        );
+      }
+      return this.patchLegacy(row, body, actor, kinds, settings, mcp, runModes);
+    }
     const credentialChanged = body.auth !== undefined;
     const updated = this.atomic(() => {
       const auth =
         body.auth !== undefined
-          ? this.auth(body.auth, row.auth, { id: row.id, name: rename ?? row.name, actor })
+          ? this.auth(body.auth, row.auth, { id: row.id, name: rename ?? row.name, actor, provider: row.provider })
           : undefined;
       const next = this.repo.update(row.id, {
         ...(rename ? { name: rename } : {}),
@@ -680,6 +785,11 @@ export class IntegrationService {
       return next;
     });
     if (body.enabled === false) this.health().resolve(integrationHealthKey(row.id), 'integration disabled');
+    // A secrets backend whose address or credential changed answers anew (VM-852).
+    if (updated.kinds.includes('secrets')) {
+      this.externalSecrets.forget(row.name);
+      if (rename) this.externalSecrets.forget(rename);
+    }
     // Rotation (§17.44.4): a new credential is re-tested at once; a pass resolves a failing item.
     if (credentialChanged && updated.enabled && this.adapter(updated.provider)) {
       void this.test(updated.id, actor).catch((err) =>
@@ -916,7 +1026,10 @@ export class IntegrationService {
     for (const r of this.repo.list()) {
       if (r.migrated_table && MIRRORED_TABLES.has(r.migrated_table)) continue;
       for (const secret of [r.auth.secret, ...Object.values(r.auth.extra)]) {
-        if (secret) yield { secret, kind: 'integration', id: r.id, label: `integration ${r.name}` };
+        // External refs (VM-852) are not vault secrets: nothing to keep alive there.
+        if (secret && !parseExternalSecretRef(secret)) {
+          yield { secret, kind: 'integration', id: r.id, label: `integration ${r.name}` };
+        }
       }
     }
   }
@@ -933,6 +1046,8 @@ export class IntegrationService {
   // ── test and health ────────────────────────────────────────────────────────
 
   private reveal(name: string): string {
+    // An external ref (VM-852): read beforehand by prepare(); a stale one answers the backend's error (503).
+    if (parseExternalSecretRef(name)) return this.externalSecrets.peek(name);
     const vault = this.deps.vault;
     if (!vault?.get(name)) throw new Error(`vault secret ${name} not found`);
     return vault.reveal(name);
@@ -999,6 +1114,7 @@ export class IntegrationService {
   private async runTest(
     row: Pick<IntegrationRow, 'id' | 'name' | 'provider' | 'kinds' | 'url' | 'settings' | 'auth'>,
     resolve: () => IntegrationConfig,
+    externalRefs: readonly string[] = externalRefsOf(row.auth),
   ): Promise<IntegrationTestResult> {
     const at = this.nowIso();
     const adapter = this.adapter(row.provider);
@@ -1016,6 +1132,7 @@ export class IntegrationService {
     }
     let cfg: IntegrationConfig | undefined;
     try {
+      for (const ref of externalRefs) await this.externalSecrets.resolve(ref);
       cfg = resolve();
     } catch (err) {
       return this.result(
@@ -1068,8 +1185,8 @@ export class IntegrationService {
   async testDraft(body: IntegrationCreate): Promise<IntegrationTestResult> {
     const kinds = this.checkKinds(body.provider, body.kinds);
     const settings = this.checkSettings(body.provider, body.settings ?? {});
-    const valueOf = (input: SecretInput) => {
-      const named = secretInputName(input);
+    const valueOf = (input: SecretRefInput) => {
+      const named = secretInputName(input as Parameters<typeof secretInputName>[0]);
       return named !== undefined ? this.reveal(named) : (input as { value: string }).value;
     };
     const draft = {
@@ -1081,15 +1198,19 @@ export class IntegrationService {
       settings,
       auth: { method: body.auth?.method ?? 'none', secret: null, username: body.auth?.username ?? null, extra: {} },
     } satisfies Parameters<typeof this.config>[0];
-    return this.runTest(draft, () => ({
-      ...draft,
-      auth: {
-        method: draft.auth.method,
-        username: draft.auth.username,
-        secret: body.auth?.secret ? valueOf(body.auth.secret) : null,
-        extra: Object.fromEntries(Object.entries(body.auth?.extra ?? {}).map(([k, v]) => [k, valueOf(v)])),
-      },
-    }));
+    return this.runTest(
+      draft,
+      () => ({
+        ...draft,
+        auth: {
+          method: draft.auth.method,
+          username: draft.auth.username,
+          secret: body.auth?.secret ? valueOf(body.auth.secret) : null,
+          extra: Object.fromEntries(Object.entries(body.auth?.extra ?? {}).map(([k, v]) => [k, valueOf(v)])),
+        },
+      }),
+      externalRefsOf(body.auth),
+    );
   }
 
   private health(): HealthItems {
@@ -1154,6 +1275,7 @@ export class IntegrationService {
       let cfg: IntegrationConfig | undefined;
       let outcome: IntegrationHealthOutcome;
       try {
+        await this.prepare(row);
         cfg = this.config(row);
         outcome = await adapter.health(cfg);
       } catch (err) {
@@ -1186,6 +1308,20 @@ export class IntegrationService {
     }
     return checked;
   }
+}
+
+/** The external secret refs (VM-852) among an auth's secret refs, stored or as written. */
+export function externalRefsOf(
+  auth: { secret?: SecretRefInput | null; extra?: Record<string, SecretRefInput> } | null | undefined,
+): string[] {
+  if (!auth) return [];
+  const out: string[] = [];
+  for (const input of [auth.secret, ...Object.values(auth.extra ?? {})]) {
+    if (input === null || input === undefined) continue;
+    const name = typeof input === 'string' ? input : 'secret' in input ? input.secret : undefined;
+    if (name && parseExternalSecretRef(name)) out.push(name);
+  }
+  return out;
 }
 
 const userText = (u: { project: string | null; role: string }) =>

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { LIVE_SMOKE_PROVIDER_IDS, type LiveSmokeProvider } from '../live-smoke.js';
 import { LINE_CONTROL_CHARS, RUN_MODES, Ulid, Version } from './common.js';
 import type { RunMode } from './run.js';
-import { SecretInput, SecretName } from './misc.js';
+import { SecretName, SecretRefInput, SecretRefName } from './misc.js';
 import { named } from './registry.js';
 
 /** Roles an integration can serve (§17.44.2). */
@@ -172,7 +172,15 @@ export const INTEGRATION_CAPABILITIES: Readonly<Record<IntegrationKind, readonly
 };
 
 /** Auth methods (§17.44.1). */
-export const INTEGRATION_AUTH_METHODS = ['token', 'basic', 'ssh_key', 'app', 'device_login', 'none'] as const;
+export const INTEGRATION_AUTH_METHODS = [
+  'token',
+  'basic',
+  'ssh_key',
+  'app',
+  'device_login',
+  'approle',
+  'none',
+] as const;
 export const IntegrationAuthMethod = z.enum(INTEGRATION_AUTH_METHODS);
 export type IntegrationAuthMethod = z.infer<typeof IntegrationAuthMethod>;
 
@@ -281,15 +289,18 @@ export const IntegrationMcpInput = named(
 );
 export type IntegrationMcpInput = z.infer<typeof IntegrationMcpInput>;
 
-/** Auth as written: `secret` and `extra` take a vault secret name or a pasted `{"value"}` (stored, never echoed). */
+/**
+ * Auth as written: `secret` and `extra` take a vault secret name, an external ref (`<integration>:<mount>/<path>#<key>`,
+ * task VM-852) or a pasted `{"value"}` (stored, never echoed).
+ */
 export const IntegrationAuthInput = named(
   'IntegrationAuthInput',
   z.strictObject({
     method: IntegrationAuthMethod,
-    secret: SecretInput.nullable().optional(),
+    secret: SecretRefInput.nullable().optional(),
     username: z.string().min(1).max(200).nullable().optional(),
     /** Further secret refs by purpose (a registry `pull_secret`, a webhook signing secret). */
-    extra: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), SecretInput).optional(),
+    extra: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), SecretRefInput).optional(),
   }),
 );
 export type IntegrationAuthInput = z.infer<typeof IntegrationAuthInput>;
@@ -299,10 +310,10 @@ export const IntegrationAuth = named(
   'IntegrationAuth',
   z.object({
     method: IntegrationAuthMethod,
-    /** Vault secret name, never the value. */
-    secret: SecretName.nullable(),
+    /** Vault secret name or external secret ref (VM-852), never the value. */
+    secret: SecretRefName.nullable(),
     username: z.string().nullable(),
-    extra: z.record(z.string(), SecretName),
+    extra: z.record(z.string(), SecretRefName),
   }),
 );
 export type IntegrationAuth = z.infer<typeof IntegrationAuth>;

@@ -6146,7 +6146,26 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   an auto-named secret (`INTEGRATION_<NAME>_TOKEN`, `created_for` the integration) like every inline secret (§12), and
   rotated on a new value. With a `secrets` integration (M20) a ref may also name an external secret
   (`{"secret": "vault-main:kv/vibem/github#token"}`), resolved by the master at use time and cached at most
-  `secrets.cache_seconds`.
+  `integrations.secret_cache_seconds` (default 60; 0 = every use).
+- **HashiCorp Vault** (task VM-852): provider `vault`, kind `secrets`. A ref `<integration>:<mount>/<path>#<key>`
+  reads key `<key>` of the latest version of the KV v2 secret `<path>` under `<mount>`; the integration name in a ref
+  has no spaces, `/` or `#`. Auth from the local vault only (no chains): `token` (a Vault token) or `approle`
+  (`auth.username` = role id, `auth.secret` = secret id; the login token is reused until 80 % of its lease and
+  replaced after a 403). Settings `namespace` (`X-Vault-Namespace`) and `approle_mount` (default `approle`). Test:
+  `sys/health` (sealed, version), login, `auth/token/lookup-self` (identity, policies). External refs are accepted in
+  integration credentials (`auth.secret`, `auth.extra`) whose integration is not legacy-backed (accounts and git
+  providers keep vault names until their migration); a write naming an unknown or non-`secrets` integration is 400
+  (`unknown_reference`, `wrong_kind`), a secrets integration's own credential must be a vault name
+  (`external_ref_not_allowed`). Use: the integration must be enabled and, for a project's use, allow the project
+  (403). A value younger than the TTL is served from memory; else Vault is read (one read per ref at a time), so a
+  rotated value is picked up within the TTL. An expired value is never served while Vault is down: the use fails with
+  503 `unavailable`, `details.reason` `secret_backend_unavailable` (unreachable, sealed, 5xx) or
+  `secret_backend_denied` (credential or policy refused) and a message naming the ref, the integration and the cause;
+  a missing secret or key is 404 (`secret_not_found`). Every failed read counts as a failed health check of the
+  integration (a refusal fails it at once), so the second one raises its health item; the next good read resolves it.
+  Sync users of the vault (`SecretVault.reveal`) get the cached value or 503 while it is being read; the master reads
+  every integration credential that is an external ref at start and every ref used in the last hour again once it is
+  half a TTL old (a 15 s pass). Values are registered with the redactor.
 - Resolved values are registered with the redactor for as long as they live (§12).
 - **Who holds them**: the master (all provider API calls, principle 1). A node receives a credential only for
   an operation the node itself must perform and only over a secure channel, in the session env stripped before the

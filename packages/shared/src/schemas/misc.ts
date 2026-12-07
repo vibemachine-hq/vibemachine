@@ -101,6 +101,60 @@ export const SecretInput = named(
 );
 export type SecretInput = z.infer<typeof SecretInput>;
 
+/**
+ * An external secret ref (SPEC §17.44.4, task VM-852): `<integration>:<mount>/<path>#<key>` names key `<key>` of the
+ * KV v2 secret `<path>` under mount `<mount>` of a `secrets` integration (HashiCorp Vault), e.g.
+ * `vault-main:kv/vibem/github#token`. The integration name has no spaces, `/` or `#`; the last `:` before the first
+ * `/` ends it. Resolved by the master at use time, never stored as a value.
+ */
+export const EXTERNAL_SECRET_REF_PATTERN =
+  /^([^\s/#]{1,64}):([A-Za-z0-9_.-]{1,128})\/([A-Za-z0-9_.@=+-]+(?:\/[A-Za-z0-9_.@=+-]+)*)#([A-Za-z0-9_.@=+-]{1,256})$/;
+
+export interface ExternalSecretRefParts {
+  integration: string;
+  mount: string;
+  path: string;
+  key: string;
+}
+
+/** The parts of an external secret ref; null for a plain vault secret name or anything malformed. */
+export function parseExternalSecretRef(ref: string): ExternalSecretRefParts | null {
+  if (ref.length > 600) return null;
+  const m = EXTERNAL_SECRET_REF_PATTERN.exec(ref);
+  if (!m) return null;
+  const [, integration, mount, path, key] = m as unknown as [string, string, string, string, string];
+  if (path.split('/').some((seg) => seg === '.' || seg === '..')) return null;
+  return { integration, mount, path, key };
+}
+
+export const ExternalSecretRef = named(
+  'ExternalSecretRef',
+  z.string().refine((s) => parseExternalSecretRef(s) !== null, {
+    message: 'expected <integration>:<mount>/<path>#<key>',
+  }),
+  'External secret ref <integration>:<mount>/<path>#<key> (a key of a Vault KV v2 secret)',
+);
+
+/** A secret ref: a vault secret name or an external ref into a `secrets` integration (VM-852). */
+export const SecretRefName = named(
+  'SecretRefName',
+  z.union([SecretName, ExternalSecretRef]),
+  'Vault secret name or external secret ref <integration>:<mount>/<path>#<key>',
+);
+export type SecretRefName = z.infer<typeof SecretRefName>;
+
+/** {@link SecretInput} that also takes an external secret ref by name (integration credentials, VM-852). */
+export const SecretRefInput = named(
+  'SecretRefInput',
+  z.union([
+    SecretRefName,
+    z.strictObject({ secret: SecretRefName }),
+    z.strictObject({ value: z.string().trim().min(1).max(SECRET_VALUE_MAX) }),
+  ]),
+  'Vault secret name or external ref, {"secret": ref} or {"value": pasted value} (stored in the vault, never echoed)',
+);
+export type SecretRefInput = z.infer<typeof SecretRefInput>;
+
 /** Auto-created secrets a change left unused (`deleted`: removed now because the caller asked to). */
 export const UnusedSecrets = named(
   'UnusedSecrets',

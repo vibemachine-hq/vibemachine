@@ -51,6 +51,8 @@ export interface LegacyBridgeDeps {
 
 const ACCOUNT_PROVIDERS = new Set(['claude', 'codex', 'gemini']);
 const GIT_PROVIDERS = new Set(['gitea', 'github', 'gitlab']);
+/** Providers whose integrations may be created as legacy records (accounts, git providers; VM-819). */
+export const LEGACY_CREATE_PROVIDERS: ReadonlySet<string> = new Set([...ACCOUNT_PROVIDERS, ...GIT_PROVIDERS]);
 const SETTING_OF: Record<string, string> = {
   'notifications.ntfy': 'notifications.ntfy.*',
   'notifications.telegram': 'notifications.telegram.*',
