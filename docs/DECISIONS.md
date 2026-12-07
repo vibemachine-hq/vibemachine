@@ -3652,3 +3652,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   or done (VM-887's `merged:` waits for done; a controller checking a push wants the earlier signal). A cron
   condition fires once at its next match: repeating work belongs to schedules. VM-887's task follow-ups ("do X when
   Y" as a backlog task) stay as they are: they create work for a run; these wake the session that asked.
+
+- **2026-12-07 — Tables and charts are display-only chat requests; datasets are resolved by the master (task
+  VM-1003).** `table` and `chart` reuse VM-994's card, list and events but nobody answers them: the master stores them
+  answered at once and delivers nothing, so they never wait, expire or show in a "waiting" strip. A dataset reference
+  (account usage, account limit windows, node history, run stats) is stored as the reference and read through `GET
+  /chat-requests/:id/data` when the card is shown, so a chart stays current and the session sends no raw rows; the
+  card refreshes every minute. Project scoping happens when the request is sent: a project session's usage and run
+  stats are pinned to its project; node history and account limits may be shown to the owner by any session (they
+  are the owner's view) but are read back through the data route only by the owner and the global controller. The
+  charts are the app's own SVG (like the node history and usage charts), not a chart library: no new dependency.
