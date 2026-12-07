@@ -15508,7 +15508,8 @@ test('inbox: open node info items are gray — their options and Resolve in the 
   }
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
   // The detail reads as a note with one line per node.
-  await updated.getByRole('button').first().click();
+  // The row itself, not its first button: that is Discuss since VM-932 (VM-1117).
+  await updated.getByRole('button', { name: /Tools updated on master, steamdeck/ }).click();
   await expect(page.getByText('claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0').first()).toBeVisible();
   // Its auto-resolve in 3 days names the day, not a bare clock that reads as already past (VM-612).
   const day = await page.evaluate(() =>

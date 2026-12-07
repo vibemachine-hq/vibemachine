@@ -2381,7 +2381,10 @@ function DetailCard({
             <button
               type="button"
               disabled={discuss.isPending}
-              onClick={() => discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })}
+              // Beside the list like the owner-check form's Discuss (VM-932; VM-1117: this one still left the inbox).
+              onClick={() =>
+                onDiscuss ? onDiscuss() : discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })
+              }
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12 max-md:flex-1 max-md:justify-center"
             >
               <MessageSquare size={14} aria-hidden /> Discuss
