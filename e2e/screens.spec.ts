@@ -2576,8 +2576,9 @@ test('tables and charts (VM-1003): a sortable table and dataset charts inline wi
     await expect(stacked.getByTestId('chart-tooltip')).toContainText('max $7.70');
     // The tooltip: the values of the bar under the pointer (the last day).
     const plot = stacked.getByTestId('data-chart');
+    // hover() scrolls the chart into view first; a raw mouse move at an off-screen box hits nothing.
     const box = (await plot.boundingBox())!;
-    await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2);
+    await plot.hover({ position: { x: box.width - 4, y: box.height / 2 } });
     await expect(stacked.getByTestId('chart-tooltip')).toContainText('$7.50');
     await stacked.scrollIntoViewIfNeeded();
     await check(page, w, info, `vm1003-chart-stacked-${theme}`, { keepLayout: true });
@@ -2589,9 +2590,10 @@ test('tables and charts (VM-1003): a sortable table and dataset charts inline wi
     const line = charts.nth(1);
     await expect(line.getByTestId('data-chart')).toHaveAttribute('data-type', 'line');
     await expect(line.getByTestId('data-note')).toContainText('Node node-a');
-    const lbox = (await line.getByTestId('data-chart').boundingBox())!;
-    // A tap (pointer down) works like hovering on a phone.
-    await page.mouse.move(lbox.x + 2, lbox.y + lbox.height / 2);
+    const lplot = line.getByTestId('data-chart');
+    const lbox = (await lplot.boundingBox())!;
+    // Scrolled into view first (a raw mouse move at an off-screen box hits nothing).
+    await lplot.hover({ position: { x: 2, y: lbox.height / 2 } });
     await expect(line.getByTestId('chart-tooltip')).toContainText('Memory');
     await expect(line.getByTestId('chart-tooltip')).toContainText('40%');
     await line.scrollIntoViewIfNeeded();
