@@ -166,6 +166,8 @@ describe('ProjectPage frame (task 62)', () => {
       c.setQueryData(['projects', project({}).id, 'controller'], null); // no session yet (task 406)
     });
     expect(html).toContain('vibem controller say');
+    // VM-1028: the line wraps inside the card on phones (long name or slug).
+    expect(html).toMatch(/<p class="mt-1 \[overflow-wrap:anywhere\]">It plans milestones/);
     expect(html).toContain('aria-label="Message"');
     expect(html).toContain('Your first message starts the session.');
     expect(html).not.toContain('coming in M5, task 76');
