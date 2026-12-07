@@ -3550,3 +3550,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   request time (no sign-in, tokens, secret values, danger switches, shells), same replay with the owner's
   credentials and the same audit. The diff is computed in the browser from before/after (the transcript's line diff),
   so the session only sends the two texts it already has.
+
+- **2026-12-07 — Progress cards: answered by the master, Stop through the existing APIs, Retry as an owner replay
+  (task VM-1001).** A `progress` card is a chat request nobody answers: the master answers it with the outcome when
+  its job or run ends (event-driven on `job.finished`/`run.ended`, plus a sweep at start), so the session gets one
+  structured finish message instead of polling, and the existing answer/dismiss/expiry machinery applies unchanged.
+  Stop calls the jobs/runs API from the browser (the owner's rights already); Retry goes through the master
+  (`POST /chat-requests/:id/retry`) because the card must follow the retried work — a run retry is a *new* run — so
+  the master reopens the request with the new reference. The retry itself is replayed through the API with the
+  owner's credentials (as owner actions are, VM-998), so its checks and audit are the API's. Only `job` and `run`
+  references: pipeline runs execute as jobs (VM-988), so a separate `pipeline_run` type would duplicate `job`.
+
