@@ -3789,3 +3789,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the return (earlier attempts were already judged). (3) Cost per finished task is all-time (work before the period
   belongs to the task), split equally among a run's tasks; controller and chat sessions never count as task cost and
   are always reported apart from work. (4) Throughput days are UTC days.
+- 2026-12-07 (task VM-1144): **a product project's setup tabs sit behind "More".** With Lanes and Inbox the row had 14
+  tabs and no longer fit at 1280 px. Containers, Repos, Automations and Runbooks now open from a "More" toggle at the
+  end of the row, the same toggle and second row that workshops use (VM-712). The row opens by itself while one of
+  them is current. The other ten tabs (Controller · Board · Milestones · Lanes · Runs · Inbox · Chats · Workbench ·
+  Memory · Settings) stay in DESIGN order. This deviates from DESIGN `ProjectTabs`, which lists all fourteen in one row.

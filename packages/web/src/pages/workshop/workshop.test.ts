@@ -61,7 +61,27 @@ describe('workshop UI (task 331)', () => {
     const ws = projectTabs('workshop');
     expect(ws.map((t) => t.tab.path)).not.toContain('milestones');
     expect(projectTabs('product')[0]!.label).toBe('Controller');
-    expect(projectTabs('product').some((t) => t.more)).toBe(false);
+    // Products (VM-1144): ten tabs in the row, the setup tabs behind More, so the row fits at 1280 px.
+    const product = projectTabs('product');
+    expect(product.filter((t) => !t.more).map((t) => t.label)).toEqual([
+      'Controller',
+      'Board',
+      'Milestones',
+      'Lanes',
+      'Runs',
+      'Inbox',
+      'Chats',
+      'Workbench',
+      'Memory',
+      'Settings',
+    ]);
+    expect(product.filter((t) => t.more).map((t) => t.label)).toEqual([
+      'Containers',
+      'Repos',
+      'Automations',
+      'Runbooks',
+    ]);
+    expect(currentTab(product, 'automations').more).toBe(true);
   });
 
   it("shows DESIGN's six workshop tabs, the product tabs behind More (VM-712)", () => {

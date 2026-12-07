@@ -134,7 +134,15 @@ describe('ProjectPage frame (task 62)', () => {
     expect(html).toContain('aria-label="Rename project"');
     expect(html).toContain('Pause');
     expect(html).toContain('Run now');
-    for (const t of PROJECT_TABS) expect(html).toContain(`href="/projects/shop/${t.path}"`);
+    // The setup tabs sit behind More (VM-1144): closed on Board, open on one of them.
+    const more = ['containers', 'repos', 'automations', 'runbooks'];
+    for (const t of PROJECT_TABS) {
+      if (more.includes(t.path)) expect(html).not.toContain(`href="/projects/shop/${t.path}"`);
+      else expect(html).toContain(`href="/projects/shop/${t.path}"`);
+    }
+    expect(html).toMatch(/aria-expanded="false"[^>]*>More/);
+    const onMore = render('/projects/shop/repos', (c) => c.setQueryData(projectKey('shop'), project({})));
+    for (const path of more) expect(onMore).toContain(`href="/projects/shop/${path}"`);
     expect(html).toMatch(
       /aria-current="page"[^>]*href="\/projects\/shop\/board"|href="\/projects\/shop\/board"[^>]*aria-current="page"/,
     );

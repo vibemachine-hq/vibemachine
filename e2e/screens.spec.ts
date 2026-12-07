@@ -3377,8 +3377,8 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
 test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
   page,
 }, info) => {
-  // 12 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
-  test.setTimeout(60_000);
+  // 14 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
+  test.setTimeout(75_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
   /** The active item lies inside its row (2 px tolerance for the underline). */
@@ -3391,7 +3391,9 @@ test('project tabs: the active tab is fully in view on every tab after the count
     'controller',
     'board',
     'milestones',
+    'lanes',
     'runs',
+    'inbox',
     'chats',
     'workbench',
     'containers',
@@ -3407,10 +3409,18 @@ test('project tabs: the active tab is fully in view on every tab after the count
     const row = page.getByRole('navigation', { name: 'Project sections' });
     // The counts ("2", "1 live") arrive after the first render and widen their tabs.
     await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
-    await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
+    // The setup tabs sit behind More (VM-1144): their row is open while one of them is current.
+    const behindMore = ['containers', 'repos', 'automations', 'runbooks'].includes(tab);
+    const moreRow = page.getByRole('navigation', { name: 'More project sections' });
+    await expect(moreRow).toHaveCount(behindMore ? 1 : 0);
+    await expect.poll(() => inView(behindMore ? moreRow : row), `${tab}: active tab in view`).toBe(true);
     if (!phone) {
       const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
       expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
+      if (behindMore) {
+        const moreFits = await moreRow.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+        expect(moreFits, `${tab}: the More row fits at 1280 px`).toBe(true);
+      }
     }
     if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
   }

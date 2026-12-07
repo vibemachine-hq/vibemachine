@@ -82,9 +82,22 @@ export interface ProjectTabItem {
 
 const tabOf = (path: ProjectTab['path']) => PROJECT_TABS.find((t) => t.path === path)!;
 
+/**
+ * Product projects (VM-1144): the setup tabs sit behind "More" like a workshop's product tabs, so the row of the other
+ * ten (with their counts) fits at 1280 px; the row opens by itself while one of them is current.
+ */
+const PRODUCT_MORE: readonly ProjectTab['path'][] = ['containers', 'repos', 'automations', 'runbooks'];
+
 export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
   if (kind !== 'workshop') {
-    return PROJECT_TABS.map((tab) => ({ key: tab.path, tab, label: tab.label, to: tab.path, more: false }));
+    const items = PROJECT_TABS.map((tab) => ({
+      key: tab.path,
+      tab,
+      label: tab.label,
+      to: tab.path,
+      more: PRODUCT_MORE.includes(tab.path),
+    }));
+    return [...items.filter((t) => !t.more), ...items.filter((t) => t.more)];
   }
   const primary = WORKSHOP_PRIMARY.map((key): ProjectTabItem => {
     if (key === 'terminal') {
