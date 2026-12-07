@@ -4203,7 +4203,7 @@ full backups and `vibem-master restore` are in §15.
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
-  `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|image_build|job)`,
+  `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
   `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
   `vibem.node` (ULID of the creating node; task 232). Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
@@ -5952,8 +5952,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 - **GitHub (task VM-830)**: the `github` adapter (kinds git, registry, tracker; URL optional = github.com, a GitHub
   Enterprise Server URL uses `<url>/api/v3`; setting `owner`; preset `github.com`). **Auth: a personal access token**
   (classic or fine-grained), decided over a GitHub App for now: it covers users and organisations without a public
-  callback URL or key management; an `app` auth method (installation tokens, which would also give per-run tokens,
-  §17.44.6) is a later addition. Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
+  callback URL or key management. A GitHub App set up beside it (settings `app_id`, extra secret `app_private_key`)
+  mints only the per-run tokens of MCP servers in run containers (§17.44.6, VM-1208). Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
   webhooks, issues), and added GitHub hosts are built through it. `detect` makes no changing call: a classic token's
   `X-OAuth-Scopes` on `/user` decide the capabilities (`repo` → repos, push, merge, pull requests, rulesets, deploy
   keys, issues; `delete_repo`; `repo` or `admin:repo_hook` → webhooks; `read|write|delete:packages` → GHCR); a
@@ -6222,8 +6222,23 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
 `vibem issue ls|show|comment` call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
 to the repo host until tracker adapters exist), with `repo` defaulting to the project's only repo on that integration,
-else its workspace repo. Not yet: MCP tools generated from the op catalog in vibem-mcp, the stdio sidecar, per-run
-tokens and the toggle on the card (follow-up tasks of VM-821).
+else its workspace repo. The stdio form (VM-1058): `mcp.server {transport: stdio, command, args, env, credential_env,
+memory_mb, node}` runs the server in the run image in a sidecar container on a node (kind `mcp_sidecar`, memory-capped,
+default 256 MB, removed when idle for 10 minutes, when the toggle goes off and when the node restarts) with the
+credential in `credential_env` as a session secret; the master forwards each message over the node channel (protocol 43
+`mcp.sidecar`) to the toggle's node or a connected one on a secure channel, and the sidecar holds one MCP session for
+every caller. The exception's core (VM-1205): `mcp.server {transport: container, command, args, env, token_env,
+ttl_minutes}`, allowed only for adapters with a `runTokens` minter and switched on only with the owner's
+`confirm_token_in_runs` (kept as `mcp.token_in_runs`); the generated entry runs the command in the run container with
+`token_env` = `${VIBEM_MCP_TOKEN_<id>}`, a token the master mints with the run's session secrets (scoped to the
+project's repos, read-only unless writes are on and allowed), records in `integration_run_tokens` and revokes at run end
+or by the 10-minute sweep. Minters: GitLab project access tokens on the workspace (or first) repo, expiring by day
+(VM-1206); Gitea/Forgejo per-run machine accounts (site-admin token; collaborator on the project's repos, read or
+write; tokens never expire, so the revoke deletes the account, VM-1207); GitHub App installation tokens (VM-1208: an App
+set up beside the personal token — settings `app_id`, optional `app_installation_id`, extra secret `app_private_key`;
+one-hour tokens on the project's repos with contents/issues/pull_requests read or write, revoked as themselves and
+kept only in the master's memory; a row without the App refuses the form). Not yet: MCP tools generated from the op catalog in vibem-mcp
+(follow-up of VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
   `ci.status`, `ci.logs`, `registry.tags`, `deploy.status`, `deploy.logs`, … with a JSON schema for args and result.

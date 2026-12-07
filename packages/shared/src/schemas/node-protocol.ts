@@ -1031,6 +1031,44 @@ export const NodeMcpCheckMessage = z.object({
 });
 export type NodeMcpCheckMessage = z.infer<typeof NodeMcpCheckMessage>;
 
+/** Master → node (protocol 43, task VM-1058): the stdio form of "MCP for agents" (SPEC §17.44.6). */
+export const MCP_SIDECAR_PROTOCOL = 43;
+
+/** A stdio MCP server run as a memory-capped sidecar on the node, one per integration (`key`). */
+export const NodeMcpSidecarSpec = z.object({
+  key: z.string().min(1).max(64),
+  name: z.string().min(1).max(200),
+  command: z.string().min(1).max(4096),
+  args: z.array(z.string().max(4096)).max(256),
+  env: z.record(EnvName, z.string().max(65_536)),
+  /** The integration's credential (secure channel only); in the process env, never in the container config. */
+  secret_env: z.record(EnvName, z.string().max(65_536)),
+  memory_mb: z.number().int().min(32).max(8192),
+  idle_s: z.number().int().min(10).max(86_400),
+});
+export type NodeMcpSidecarSpec = z.infer<typeof NodeMcpSidecarSpec>;
+
+/**
+ * Master → node (protocol 43, task VM-1058): one JSON-RPC message for an integration's stdio MCP sidecar (started,
+ * or replaced when its spec changed); answered by `command.result` `{answer}` (null for a notification).
+ */
+export const NodeMcpSidecarMessage = z.object({
+  type: z.literal('mcp.sidecar'),
+  request_id: z.string().min(1).max(64),
+  sidecar: NodeMcpSidecarSpec,
+  message: z.record(z.string(), z.unknown()),
+  timeout_ms: z.number().int().min(1000).max(600_000),
+});
+export type NodeMcpSidecarMessage = z.infer<typeof NodeMcpSidecarMessage>;
+
+/** Master → node (protocol 43, task VM-1058): stops an integration's sidecar; `command.result` `{stopped}`. */
+export const NodeMcpSidecarStopMessage = z.object({
+  type: z.literal('mcp.sidecar_stop'),
+  request_id: z.string().min(1).max(64),
+  key: z.string().min(1).max(64),
+});
+export type NodeMcpSidecarStopMessage = z.infer<typeof NodeMcpSidecarStopMessage>;
+
 /** Master → node (protocol 6, task 183): what the run is doing right now (processes, ports, child containers). */
 export const NodeRunMonitorMessage = z.object({
   type: z.literal('run.monitor'),
@@ -2113,6 +2151,8 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,
   NodeMcpInstallMessage,
+  NodeMcpSidecarMessage,
+  NodeMcpSidecarStopMessage,
   NodeRunMonitorMessage,
   NodeBrowserOpenMessage,
   NodeBrowserCloseMessage,

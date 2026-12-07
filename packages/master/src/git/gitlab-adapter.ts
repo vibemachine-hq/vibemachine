@@ -7,9 +7,9 @@
  * Auth: an access token — personal, group or project access token — sent as `PRIVATE-TOKEN`. `detect` changes
  * nothing: `GET /personal_access_tokens/self` names the token's own scopes (all three token kinds answer it), so the
  * capabilities follow from them (`api` → everything over the API; `read_api` → reads; `write_repository` → git push;
- * `read_registry`/`write_registry` → the container registry). GitLab mints no repo-scoped tokens from them here and
- * has no machine accounts: `scoped_tokens` and `machine_account` are never available (nodes clone and push with this
- * token, runs fetch through the read proxy).
+ * `read_registry`/`write_registry` → the container registry). `scoped_tokens` and `machine_account` are never
+ * available: nodes clone and push with this token, runs fetch through the read proxy, and GitLab has no machine
+ * accounts. Per-run project access tokens are minted only for MCP servers inside run containers (`runTokens`, VM-1206).
  */
 import type {
   IntegrationAdapter,
@@ -19,6 +19,7 @@ import type {
   IntegrationKind,
   IntegrationPreset,
   IntegrationTestOutcome,
+  RunTokenMinter,
 } from '@vibem/shared';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { GitLabProvider } from './gitlab.js';
@@ -60,6 +61,32 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
         ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
         ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
       }),
+  };
+
+  /**
+   * Per-run tokens (task VM-1206, SPEC §17.44.6 "Exception"): a project access token on the run project's first repo
+   * here (one GitLab project per token; the workspace repo comes first), `read_api` at Reporter, `api` at Developer
+   * with writes, named `vibem-run-<run id>`. GitLab expires tokens by day, so the expiry is the day after the wanted
+   * lifetime ends; the run's end revokes it earlier.
+   */
+  readonly runTokens: RunTokenMinter = {
+    mint: async (cfg, req) => {
+      const repo = req.repos[0];
+      if (!repo) throw new Error('the run has no repo on this GitLab integration: nothing to scope a token to');
+      const git = this.facets.git(cfg) as GitLabProvider;
+      const end = new Date(Date.now() + req.ttl_s * 1000);
+      const day = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() + 1));
+      const minted = await git.mintProjectToken(repo, {
+        tokenName: `vibem-run-${req.run_id.toLowerCase()}`,
+        scopes: req.write ? ['api'] : ['read_api'],
+        accessLevel: req.write ? 30 : 20,
+        expiresAt: day.toISOString().slice(0, 10),
+      });
+      return { token: minted.token, ref: minted.ref, expires_at: minted.expiresAt };
+    },
+    revoke: async (cfg, ref) => {
+      await (this.facets.git(cfg) as GitLabProvider).revokeProjectToken(ref);
+    },
   };
 
   constructor(private readonly opts: GitLabAdapterOptions = {}) {}
@@ -161,7 +188,10 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
         need('repos.create', ['api'], 'api'),
         need('repos.delete', ['api'], 'api'),
         need('push', ['api', 'write_repository'], 'write_repository'),
-        never('scoped_tokens', 'GitLab tokens are not minted per run here: nodes clone and push with this token'),
+        never(
+          'scoped_tokens',
+          'nodes clone and push with this token (per-run project tokens are only minted for MCP servers in runs)',
+        ),
         need('branch_protection', ['api'], 'api'),
         need('merge', ['api'], 'api'),
         need('pull_requests', ['api'], 'api'),

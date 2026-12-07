@@ -2,6 +2,7 @@ import { automationRepository } from './repositories/automations.js';
 import { skillRepository } from './repositories/skills.js';
 import { gitProviderRepository } from './repositories/git-providers.js';
 import { integrationRepository } from './repositories/integrations.js';
+import { integrationRunTokenRepository } from './repositories/integration-run-tokens.js';
 import { pipelineRunRepository } from './repositories/pipeline-runs.js';
 import { pipelineRepository } from './repositories/pipelines.js';
 import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './database.js';
@@ -155,6 +156,7 @@ export function createRepositories(base: RepoContext) {
     skills: skillRepository(ctx),
     gitProviders: gitProviderRepository(ctx),
     integrations: integrationRepository(ctx),
+    integrationRunTokens: integrationRunTokenRepository(ctx),
     owner: ownerRepository(ctx),
     sessions: sessionRepository(ctx),
     idempotency: idempotencyRepository(ctx),

@@ -1722,6 +1722,30 @@ export const integrations = sqliteTable(
 );
 
 /**
+ * Per-run tokens minted from an integration for an MCP server that runs inside the run container (task VM-1205, SPEC
+ * §17.44.6 "Exception"): what the provider needs to revoke it (`token_ref`, never the token), revoked at run end. No
+ * foreign keys: a row outlives its run and its integration until the token is revoked or expired.
+ */
+export const integrationRunTokens = sqliteTable(
+  'integration_run_tokens',
+  {
+    id: text('id').primaryKey(),
+    integration_id: text('integration_id').notNull(),
+    run_id: text('run_id').notNull(),
+    token_ref: text('token_ref').notNull(),
+    expires_at: text('expires_at'),
+    created_at: text('created_at').notNull(),
+    revoked_at: text('revoked_at'),
+    /** The last failed revoke (scrubbed), retried by the sweep until the token expired. */
+    revoke_error: text('revoke_error'),
+  },
+  (t) => [
+    index('integration_run_tokens_run_idx').on(t.run_id),
+    index('integration_run_tokens_open_idx').on(t.revoked_at),
+  ],
+);
+
+/**
  * Data migrations in code (task VM-858): one row per migration that ran (`applied`, with the backup taken before an
  * infrastructure migration) or was rolled back (`rolled_back`: held, not re-applied until the owner retries it).
  */

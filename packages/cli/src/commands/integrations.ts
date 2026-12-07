@@ -80,6 +80,13 @@ const options = {
     value: '<secret>',
     description: 'an existing vault secret with the credential, or a Vault ref <integration>:<mount>/<path>#<key>',
   },
+  'extra-secret': {
+    type: 'string',
+    multiple: true,
+    value: '<key=secret|key=@file>',
+    description:
+      'a further credential by purpose (github: app_private_key = the GitHub App key for per-run tokens): a vault secret name or @file (stored in the vault for you)',
+  },
   setting: {
     type: 'string',
     multiple: true,
@@ -157,10 +164,40 @@ function settings(ctx: Context): Record<string, unknown> | undefined {
   return out;
 }
 
-/** auth from --auth/--token/--token-secret/--username; undefined when none is given. */
-async function authInput(ctx: Context, required: boolean) {
+/** --extra-secret key=<vault name>|key=@file; undefined when none is given (VM-1208). */
+async function extraInput(ctx: Context): Promise<Record<string, SecretInput> | undefined> {
+  const raw = ctx.strs('extra-secret');
+  if (raw.length === 0) return undefined;
+  const out: Record<string, SecretInput> = {};
+  for (const pair of raw) {
+    const at = pair.indexOf('=');
+    if (at <= 0 || at === pair.length - 1) {
+      throw new UsageError(`--extra-secret takes key=secret or key=@file, got ${pair.slice(0, 40)}`, ctx.command);
+    }
+    const ref = pair.slice(at + 1);
+    if (ref.startsWith('@')) {
+      const value = (await ctx.io.readFile(ref.slice(1))).trim();
+      if (!value) throw new UsageError(`--extra-secret ${pair.slice(0, at)}: the file is empty`, ctx.command);
+      out[pair.slice(0, at)] = { value };
+    } else out[pair.slice(0, at)] = ref;
+  }
+  return out;
+}
+
+/**
+ * auth from --auth/--token/--token-secret/--username/--extra-secret; undefined when none is given. `current` (edits)
+ * keeps the method and the other extras when only --extra-secret is given (the API replaces extras as a whole).
+ */
+async function authInput(
+  ctx: Context,
+  required: boolean,
+  current?: () => Promise<{ method: string; extra: Record<string, string> }>,
+) {
   const secret = await tokenInput(ctx);
-  const method = ctx.str('auth') ?? (secret ? 'token' : required ? 'none' : undefined);
+  const given = await extraInput(ctx);
+  const base = given && current ? await current() : undefined;
+  const extra = given ? { ...(base?.extra ?? {}), ...given } : undefined;
+  const method = ctx.str('auth') ?? (secret ? 'token' : (base?.method ?? (required || given ? 'none' : undefined)));
   const username = ctx.str('username');
   if (method === undefined) {
     if (username !== undefined) throw new UsageError('--username needs --auth (and the credential)', ctx.command);
@@ -171,6 +208,7 @@ async function authInput(ctx: Context, required: boolean) {
     method: method as (typeof METHODS)[number],
     ...(secret ? { secret } : {}),
     ...(username !== undefined ? { username: username === '' ? null : username } : {}),
+    ...(extra ? { extra } : {}),
   };
 }
 
@@ -369,7 +407,10 @@ export const integrationCommands: Command[] = [
       if (ctx.flag('enable') && ctx.flag('disable'))
         throw new UsageError('--enable or --disable, not both', ctx.command);
       const kinds = kindsOf(ctx);
-      const auth = await authInput(ctx, false);
+      const auth = await authInput(ctx, false, async () => {
+        const i = await ctx.call('getIntegration', { params: { ref } });
+        return { method: i.auth.method, extra: { ...i.auth.extra } };
+      });
       const set = settings(ctx);
       const projects = list(ctx, 'projects');
       const runModes = runModesOf(ctx);
@@ -529,7 +570,10 @@ export const integrationCommands: Command[] = [
     path: ['integration', 'mcp'],
     summary:
       '"MCP for agents" (owner): attach the integration\'s MCP server to runs of its allowed projects through the ' +
-      'master (the credential stays there): --enable --server <url> [--modes dev,test] [--tools a,b] [--write-tools] | --disable',
+      'master (the credential stays there): --enable --server <url> | --command <cmd> [--arg a]… [--env K=V]… ' +
+      '[--credential-env NAME] [--memory MB] [--node <node>] (a stdio server in a node sidecar; with --in-run inside ' +
+      'run containers with a per-run token: [--token-env NAME] [--ttl-minutes N] --confirm-token-in-runs) ' +
+      '[--modes dev,test] [--tools a,b] [--write-tools] | --disable',
     args: [{ name: 'integration', required: true }],
     write: true,
     options: {
@@ -538,6 +582,35 @@ export const integrationCommands: Command[] = [
       server: { type: 'string', value: '<url>', description: 'the remote MCP endpoint (Streamable HTTP)' },
       'auth-header': { type: 'string', value: '<name>', description: 'header for the credential (Authorization)' },
       'auth-prefix': { type: 'string', value: '<text>', description: "before the credential ('Bearer ')" },
+      command: {
+        type: 'string',
+        value: '<cmd>',
+        description: 'a stdio server: its command in the run image, run in a memory-capped sidecar on a node',
+      },
+      arg: { type: 'string', value: '<arg>', multiple: true, description: 'an argument of --command (repeat)' },
+      env: {
+        type: 'string',
+        value: '<K=V>',
+        multiple: true,
+        description: 'plain env of --command (repeat; no secrets)',
+      },
+      'credential-env': {
+        type: 'string',
+        value: '<NAME>',
+        description: 'env variable of --command that gets the credential (MCP_TOKEN)',
+      },
+      memory: { type: 'string', value: '<MB>', description: 'memory cap of the sidecar (256)' },
+      node: { type: 'string', value: '<node>', description: 'node that runs the sidecar (default: any connected one)' },
+      'in-run': {
+        type: 'boolean',
+        description: 'run --command inside run containers with a per-run token minted from the integration',
+      },
+      'token-env': { type: 'string', value: '<NAME>', description: 'env variable of the per-run token (MCP_TOKEN)' },
+      'ttl-minutes': { type: 'string', value: '<n>', description: 'per-run token lifetime (120; revoked at run end)' },
+      'confirm-token-in-runs': {
+        type: 'boolean',
+        description: 'confirm that a (short-lived, scoped) token enters run containers (needed to switch --in-run on)',
+      },
       modes: {
         type: 'string',
         value: '<mode,…>',
@@ -559,6 +632,19 @@ export const integrationCommands: Command[] = [
               .map((x) => x.trim())
               .filter(Boolean);
       const url = ctx.str('server');
+      const command = ctx.str('command');
+      if (url && command) throw new UsageError('--server or --command, not both', ctx.command);
+      const env: Record<string, string> = {};
+      for (const kv of ctx.strs('env')) {
+        const eq = kv.indexOf('=');
+        if (eq < 1) throw new UsageError(`--env ${kv}: expected K=V`, ctx.command);
+        env[kv.slice(0, eq)] = kv.slice(eq + 1);
+      }
+      const memory = ctx.str('memory');
+      const ttl = ctx.str('ttl-minutes');
+      if (ttl !== undefined && !/^\d+$/.test(ttl)) throw new UsageError('--ttl-minutes: minutes', ctx.command);
+      if (ctx.flag('in-run') && !command) throw new UsageError('--in-run needs --command', ctx.command);
+      if (memory !== undefined && !/^\d+$/.test(memory)) throw new UsageError('--memory: megabytes', ctx.command);
       const server = url
         ? {
             transport: 'http' as const,
@@ -566,7 +652,26 @@ export const integrationCommands: Command[] = [
             ...(ctx.str('auth-header') ? { auth_header: ctx.str('auth-header') } : {}),
             ...(ctx.str('auth-prefix') !== undefined ? { auth_prefix: ctx.str('auth-prefix') } : {}),
           }
-        : undefined;
+        : command && ctx.flag('in-run')
+          ? {
+              transport: 'container' as const,
+              command,
+              args: ctx.strs('arg'),
+              env,
+              ...(ctx.str('token-env') ? { token_env: ctx.str('token-env') } : {}),
+              ...(ttl !== undefined ? { ttl_minutes: Number(ttl) } : {}),
+            }
+          : command
+            ? {
+                transport: 'stdio' as const,
+                command,
+                args: ctx.strs('arg'),
+                env,
+                ...(ctx.str('credential-env') ? { credential_env: ctx.str('credential-env') } : {}),
+                ...(memory !== undefined ? { memory_mb: Number(memory) } : {}),
+                ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+              }
+            : undefined;
       const modes = split(ctx.str('modes'));
       const tools = split(ctx.str('tools'));
       const body = {
@@ -576,13 +681,25 @@ export const integrationCommands: Command[] = [
           ...(modes ? { modes } : {}),
           ...(tools ? { tool_allowlist: tools } : {}),
           ...(ctx.flag('write-tools') ? { write_tools: true } : ctx.flag('read-only') ? { write_tools: false } : {}),
+          ...(ctx.flag('confirm-token-in-runs') ? { confirm_token_in_runs: true } : {}),
         },
       };
       const i = await ctx.call('patchIntegration', { params: { ref: current.id }, body: body as never });
-      const m = i.mcp as { enabled: boolean; modes?: string[]; server?: { url: string } | null };
+      const m = i.mcp as {
+        enabled: boolean;
+        modes?: string[];
+        server?: { transport: string; url?: string; command?: string; args?: string[]; node?: string | null } | null;
+      };
+      const where = !m.server
+        ? '(catalog entry)'
+        : m.server.transport === 'stdio'
+          ? `${[m.server.command, ...(m.server.args ?? [])].join(' ')} in a sidecar on ${m.server.node ?? 'any connected node'}`
+          : m.server.transport === 'container'
+            ? `${[m.server.command, ...(m.server.args ?? [])].join(' ')} inside run containers with a per-run token`
+            : m.server.url;
       ctx.print(i.mcp, () => [
         m.enabled
-          ? `MCP for agents on: ${m.server?.url ?? '(catalog entry)'} for ${(m.modes ?? []).join(', ')} runs of its allowed projects`
+          ? `MCP for agents on: ${where} for ${(m.modes ?? []).join(', ')} runs of its allowed projects`
           : `MCP for agents off for ${i.name}`,
       ]);
     },

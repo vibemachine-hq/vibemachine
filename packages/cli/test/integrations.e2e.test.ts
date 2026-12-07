@@ -82,6 +82,29 @@ describe('vibem integration (VM-817)', () => {
   });
 });
 
+describe('vibem integration --extra-secret (VM-1208)', () => {
+  it('adds a further credential by purpose on set, keeping the method, the token and the other extras', async () => {
+    expect((await run(['secret', 'set', 'APP_KEY_SECRET'], 'app-key-value-5512\n')).code).toBe(0);
+    const add = await run(
+      ['integration', 'add', 'gh', '--provider', 'fakehub', '--token', '-'],
+      'gh-token-value-4411\n',
+    );
+    expect(add, add.err).toMatchObject({ code: 0 });
+    const set = await run(['integration', 'set', 'gh', '--extra-secret', 'app_private_key=APP_KEY_SECRET']);
+    expect(set, set.err).toMatchObject({ code: 0 });
+    const shown = JSON.parse((await run(['integration', 'show', 'gh', '--json'])).out) as {
+      auth: { method: string; secret: string; extra: Record<string, string> };
+    };
+    expect(shown.auth).toMatchObject({
+      method: 'token',
+      secret: 'INTEGRATION_GH_TOKEN',
+      extra: { app_private_key: 'APP_KEY_SECRET' },
+    });
+    expect((await run(['integration', 'set', 'gh', '--extra-secret', 'app_private_key'])).code).toBe(2);
+    await run(['integration', 'rm', 'gh', '--delete-secret']);
+  });
+});
+
 describe('vibem integration add --preset (VM-829)', () => {
   it('codeberg fills in Forgejo and its URL: only the name and the token are asked for', async () => {
     const add = await run(['integration', 'add', 'codeberg', '--preset', 'codeberg', '--token', '-'], `${TOKEN}\n`);

@@ -29,6 +29,7 @@ export const KIND_GROUPS = [
   { kind: 'browser', label: 'Browser sessions' },
   { kind: 'terminal', label: 'Terminals' },
   { kind: 'mcp_install', label: 'MCP installs' },
+  { kind: 'mcp_sidecar', label: 'MCP sidecars' },
   { kind: 'image_build', label: 'Image builds' },
   { kind: 'job', label: 'Jobs' },
 ] as const;

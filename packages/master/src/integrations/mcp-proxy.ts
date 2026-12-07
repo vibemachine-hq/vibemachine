@@ -6,11 +6,23 @@
  * container. Tools are filtered by the toggle's allowlist and, unless `write_tools` is on and the caller's permissions
  * allow writes, to tools the server annotates read-only; every tool call is rate-limited and audited like an op.
  *
+ * A stdio server (task VM-1058) runs in a memory-capped sidecar container on a node instead, outside every run
+ * container, with the credential in its env: the proxy forwards each message over the node channel (`mcp.sidecar`) to
+ * the toggle's node or, without one, the node that ran it last while it stays connected, else the first connected one
+ * (by name) whose channel may carry the credential. Filtering, rate limit and audit are the same for both forms.
+ *
  * Turning the toggle off (or disabling the integration, or narrowing its allowed projects) removes the entry from new
- * runs and makes the proxy refuse running ones at once. A stdio server in a node sidecar and per-run tokens for
- * servers that must run in the container are later forms (not accepted by the toggle yet).
+ * runs and makes the proxy refuse running ones at once; `syncSidecars` stops sidecars whose toggle went off or changed
+ * to another form. Per-run tokens for servers that must run in the container are a later form (not accepted yet).
  */
-import { WORK_MODES, type IntegrationMcpServer, type McpServer, type RunMode } from '@vibem/shared';
+import {
+  WORK_MODES,
+  type IntegrationMcpServer,
+  type IntegrationMcpStdioServer,
+  type McpServer,
+  type NodeMcpSidecarSpec,
+  type RunMode,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
@@ -24,12 +36,24 @@ const UPSTREAM_TIMEOUT_MS = 60_000;
 const ANSWER_MAX = 4 * 1024 * 1024;
 /** JSON-RPC "invalid params": a tool the caller may not use. */
 const TOOL_REFUSED = -32602;
+/** A stdio sidecar without messages for this long is stopped on its node (the next message starts it again). */
+export const MCP_SIDECAR_IDLE_S = 600;
+
+/** The nodes' side of stdio sidecars (NodeService, task VM-1058). */
+export interface McpSidecarHost {
+  /** Connected nodes that can run sidecars; `secure` = the channel may carry a credential. */
+  nodes(): { id: string; name: string; secure: boolean }[];
+  send(nodeId: string, spec: NodeMcpSidecarSpec, message: Record<string, unknown>, timeoutMs: number): Promise<unknown>;
+  stop(nodeId: string, key: string): Promise<boolean>;
+}
 
 export interface IntegrationMcpDeps {
   integrations: IntegrationService;
   ops: IntegrationOpsService;
   repos: Pick<Repositories, 'runs'>;
   fetch?: typeof fetch;
+  /** stdio servers (VM-1058); without it they answer 409 `node_unavailable`. Set later with `attachSidecars`. */
+  sidecars?: McpSidecarHost;
 }
 
 /** What a stored toggle says (`mcp` of the row, VM-821 fields). */
@@ -52,6 +76,11 @@ export function toggleOf(row: Pick<IntegrationRow, 'mcp'>): McpToggle {
   };
 }
 
+/** The session env variable that carries an integration's per-run token (VM-1205). */
+export function runTokenEnv(integrationId: string): string {
+  return `VIBEM_MCP_TOKEN_${integrationId.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`;
+}
+
 /** The generated catalog name of an integration's MCP entry. */
 export function integrationMcpName(name: string): string {
   return `integration-${name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}`.slice(0, 64);
@@ -64,7 +93,35 @@ export class IntegrationMcpProxy {
   /** Tools each integration's server annotates read-only (from the tools/list answers that passed the proxy). */
   private readonly readOnly = new Map<string, Set<string>>();
 
-  constructor(private readonly deps: IntegrationMcpDeps) {}
+  /** The node that runs each integration's stdio sidecar (by integration id). */
+  private readonly sidecarNode = new Map<string, string>();
+  private sidecars: McpSidecarHost | undefined;
+
+  constructor(private readonly deps: IntegrationMcpDeps) {
+    this.sidecars = deps.sidecars;
+  }
+
+  /** The node service exists after the proxy (app wiring). */
+  attachSidecars(host: McpSidecarHost): void {
+    this.sidecars = host;
+  }
+
+  /**
+   * Stops the sidecars of integrations that no longer serve a stdio server (removed, disabled, toggle off, now http),
+   * after integration writes. Errors are ignored: an unreachable node's sidecar idles out there.
+   */
+  async syncSidecars(): Promise<void> {
+    const host = this.sidecars;
+    if (!host) return;
+    const rows = new Map(this.deps.integrations.rows().map((r) => [r.id, r]));
+    for (const [id, nodeId] of [...this.sidecarNode]) {
+      const row = rows.get(id);
+      const t = row ? toggleOf(row) : null;
+      if (row?.enabled && t?.enabled && t.server?.transport === 'stdio') continue;
+      this.sidecarNode.delete(id);
+      await host.stop(nodeId, id).catch(() => false);
+    }
+  }
 
   /** Whether runs of `projectId` in `mode` get the integration's server. */
   private serves(row: IntegrationRow, projectId: string, mode: RunMode | null): boolean {
@@ -92,27 +149,41 @@ export class IntegrationMcpProxy {
 
   private entry(row: IntegrationRow): McpServer {
     const t = toggleOf(row);
+    const inContainer = t.server?.transport === 'container' ? t.server : null;
     return {
       name: integrationMcpName(row.name),
       version: row.version,
-      transport: 'http',
-      command: null,
-      args: [],
-      // The node puts the master URL as the run reaches it in place of ${VIBEM_API} (urls take no other references).
-      url: `\${VIBEM_API}/api/v1/integrations/${row.id}/mcp`,
+      ...(inContainer
+        ? {
+            // The exception (VM-1205): the server runs in the run container with the run's own minted token.
+            transport: 'stdio' as const,
+            command: inContainer.command,
+            args: [...(inContainer.args ?? [])],
+            url: null,
+            env: { ...inContainer.env, [inContainer.token_env ?? 'MCP_TOKEN']: `\${${runTokenEnv(row.id)}}` },
+            headers: {},
+            description: `MCP server of integration ${row.name} (${row.provider}) in the run container with a per-run token revoked at run end`,
+          }
+        : {
+            transport: 'http' as const,
+            command: null,
+            args: [],
+            // The node puts the master URL as the run reaches it in place of ${VIBEM_API} (urls take no other references).
+            url: `\${VIBEM_API}/api/v1/integrations/${row.id}/mcp`,
+            env: {},
+            // The session's own token: the proxy knows the run (project, mode, permissions) from it.
+            headers: { Authorization: 'Bearer ${VIBEM_TOKEN}' },
+            description: `MCP server of integration ${row.name} (${row.provider}) through the master; the credential stays on the master`,
+          }),
       needs_secret: null,
       default_modes: t.modes.filter((m): m is McpServer['default_modes'][number] =>
         (WORK_MODES as readonly string[]).includes(m),
       ),
-      description: `MCP server of integration ${row.name} (${row.provider}) through the master; the credential stays on the master`,
       providers: ['claude', 'codex'],
-      env: {},
       builtin: false,
       scope: row.allowed_projects.length === 1 ? 'project' : 'global',
       project_id: row.allowed_projects.length === 1 ? row.allowed_projects[0]! : null,
       install: null,
-      // The session's own token: the proxy knows the run (project, mode, permissions) from it.
-      headers: { Authorization: 'Bearer ${VIBEM_TOKEN}' },
       enabled: true,
       tool_allowlist: [...t.tool_allowlist],
       resources: {},
@@ -162,6 +233,11 @@ export class IntegrationMcpProxy {
       });
     }
     const writes = toggleOf(row).write_tools && this.deps.ops.may(caller, true, projectId);
+    if (toggleOf(row).server?.transport === 'container') {
+      throw new HttpError(409, 'conflict', `the MCP server of ${row.name} runs inside the run container, not here`, {
+        reason: 'mcp_in_container',
+      });
+    }
     if (Array.isArray(body)) {
       const out: unknown[] = [];
       let session: string | null | undefined;
@@ -233,17 +309,39 @@ export class IntegrationMcpProxy {
         reason: 'integration_failed',
       });
     }
+    const scrub = (s: string) => this.deps.integrations.scrubFor(s, cfg, Number.MAX_SAFE_INTEGER);
+    if (server.transport === 'container')
+      throw new HttpError(409, 'conflict', 'not proxied', { reason: 'mcp_in_container' });
+    const sent =
+      server.transport === 'stdio'
+        ? await this.viaSidecar(row, server, cfg.auth.secret ?? null, msg, scrub)
+        : await this.viaHttp(row, server, cfg.auth.secret ?? null, msg, headers, scrub);
+    if (sent.raw === null) return { status: 202, body: null, session: sent.session };
+    let answer = JSON.parse(scrub(JSON.stringify(sent.raw))) as { result?: { tools?: unknown[] } } | null;
+    if (msg.method === 'tools/list' && answer?.result && Array.isArray(answer.result.tools)) {
+      answer = { ...answer, result: { ...answer.result, tools: this.filterTools(row, answer.result.tools, writes) } };
+    }
+    return { status: 200, body: answer, session: sent.session };
+  }
+
+  /** The remote form: Streamable HTTP with the credential in a header. `raw` null = accepted (a notification). */
+  private async viaHttp(
+    row: IntegrationRow,
+    server: Extract<IntegrationMcpServer, { transport: 'http' }>,
+    secret: string | null,
+    msg: JsonRpc,
+    headers: { session?: string | undefined; protocol?: string | undefined },
+    scrub: (s: string) => string,
+  ): Promise<{ raw: unknown; session: string | null }> {
     const out: Record<string, string> = {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
     };
-    if (cfg.auth.secret) {
-      out[(server.auth_header ?? 'Authorization').toLowerCase()] =
-        `${server.auth_prefix ?? 'Bearer '}${cfg.auth.secret}`;
+    if (secret) {
+      out[(server.auth_header ?? 'Authorization').toLowerCase()] = `${server.auth_prefix ?? 'Bearer '}${secret}`;
     }
     if (headers.session) out['mcp-session-id'] = headers.session;
     if (headers.protocol) out['mcp-protocol-version'] = headers.protocol;
-    const scrub = (s: string) => this.deps.integrations.scrubFor(s, cfg, Number.MAX_SAFE_INTEGER);
     let res: Response;
     try {
       res = await (this.deps.fetch ?? fetch)(server.url, {
@@ -260,7 +358,7 @@ export class IntegrationMcpProxy {
     const session = res.headers.get('mcp-session-id');
     if (res.status === 202 || msg.id === undefined) {
       await res.body?.cancel().catch(() => undefined);
-      return { status: 202, body: null, session };
+      return { raw: null, session };
     }
     if (!res.ok) {
       const text = scrub((await res.text().catch(() => '')).slice(0, 500));
@@ -274,12 +372,79 @@ export class IntegrationMcpProxy {
         },
       );
     }
-    const raw = await readAnswer(res, msg.id);
-    let answer = JSON.parse(scrub(JSON.stringify(raw))) as { result?: { tools?: unknown[] } } | null;
-    if (msg.method === 'tools/list' && answer?.result && Array.isArray(answer.result.tools)) {
-      answer = { ...answer, result: { ...answer.result, tools: this.filterTools(row, answer.result.tools, writes) } };
+    return { raw: await readAnswer(res, msg.id), session };
+  }
+
+  /**
+   * The stdio form (VM-1058): the message goes over the node channel to the integration's sidecar, which the node
+   * starts (or replaces) with this spec. `raw` null = a notification.
+   */
+  private async viaSidecar(
+    row: IntegrationRow,
+    server: IntegrationMcpStdioServer,
+    secret: string | null,
+    msg: JsonRpc,
+    scrub: (s: string) => string,
+  ): Promise<{ raw: unknown; session: null }> {
+    const nodeId = this.sidecarNodeFor(row, server, secret !== null);
+    const spec: NodeMcpSidecarSpec = {
+      key: row.id,
+      name: row.name,
+      command: server.command,
+      args: [...(server.args ?? [])],
+      env: { ...server.env },
+      secret_env: secret ? { [server.credential_env ?? 'MCP_TOKEN']: secret } : {},
+      memory_mb: server.memory_mb ?? 256,
+      idle_s: MCP_SIDECAR_IDLE_S,
+    };
+    try {
+      const raw = await this.sidecars!.send(nodeId, spec, msg as Record<string, unknown>, UPSTREAM_TIMEOUT_MS);
+      this.sidecarNode.set(row.id, nodeId);
+      return { raw: msg.id === undefined ? null : raw, session: null };
+    } catch (err) {
+      const e = err instanceof HttpError ? err : null;
+      const message = scrub(err instanceof Error ? err.message : String(err));
+      throw new HttpError(e?.statusCode ?? 502, e?.code ?? 'unavailable', `MCP server of ${row.name}: ${message}`, {
+        reason: (e?.details as { reason?: string } | undefined)?.reason ?? 'integration_failed',
+      });
     }
-    return { status: 200, body: answer, session };
+  }
+
+  /**
+   * The node for an integration's sidecar: the toggle's node (by name or id), else the one that ran it last while it is
+   * connected, else the first connected one (by name). With a credential only nodes whose channel may carry it.
+   */
+  private sidecarNodeFor(row: IntegrationRow, server: IntegrationMcpStdioServer, credential: boolean): string {
+    const nodes = this.sidecars?.nodes() ?? [];
+    const usable = nodes.filter((n) => !credential || n.secure);
+    if (server.node) {
+      const named = nodes.find((n) => n.id === server.node || n.name === server.node);
+      if (!named) {
+        throw new HttpError(409, 'conflict', `node ${server.node} of the MCP sidecar of ${row.name} is not connected`, {
+          reason: 'node_unavailable',
+        });
+      }
+      if (!usable.includes(named)) {
+        throw new HttpError(409, 'conflict', `node ${named.name} has no secure channel for the credential`, {
+          reason: 'insecure',
+        });
+      }
+      return named.id;
+    }
+    const last = this.sidecarNode.get(row.id);
+    const sticky = last ? usable.find((n) => n.id === last) : undefined;
+    const pick = sticky ?? usable[0];
+    if (!pick) {
+      throw new HttpError(
+        409,
+        'conflict',
+        nodes.length && credential
+          ? `no connected node has a secure channel for the credential of ${row.name}`
+          : `no connected node can run the MCP sidecar of ${row.name}`,
+        { reason: nodes.length && credential ? 'insecure' : 'node_unavailable' },
+      );
+    }
+    return pick.id;
   }
 
   /** Remembers read-only tools; keeps the ones the caller may use. */

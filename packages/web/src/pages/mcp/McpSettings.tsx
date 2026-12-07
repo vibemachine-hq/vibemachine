@@ -37,7 +37,11 @@ export function useMcpChecks(names: readonly string[]) {
   });
 }
 
-export function McpSettings() {
+/**
+ * `onAddIntegration` (VM-1087): the Integrations › MCP tab hosts the catalog and adds its "Add integration" (an MCP
+ * integration with a credential) to this header instead of a second header of its own.
+ */
+export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => void } = {}) {
   const qc = useQueryClient();
   const catalog = useMcpCatalog();
   const projects = useProjects();
@@ -87,6 +91,12 @@ export function McpSettings() {
           <RefreshCw size={14} aria-hidden="true" className={checkAll.isPending ? 'animate-spin' : ''} />
           {checkAll.isPending ? 'Checking…' : 'Check all'}
         </Button>
+        {onAddIntegration ? (
+          <Button onClick={onAddIntegration}>
+            <Plus size={14} aria-hidden="true" />
+            Add integration
+          </Button>
+        ) : null}
         <Button kind="primary" onClick={() => setEditing('new')}>
           <Plus size={14} aria-hidden="true" />
           Add server

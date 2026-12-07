@@ -17,6 +17,7 @@ import type {
   IntegrationKind,
   IntegrationTestOutcome,
   RegistryFacet,
+  RunTokenMinter,
 } from '@vibem/shared';
 import { httpRegistryCatalog, type RegistryCatalog } from '../registry/catalog.js';
 import { giteaRegistryFacet } from '../registry/facet.js';
@@ -25,6 +26,11 @@ import { GiteaProvider, type GiteaProviderOptions } from './gitea.js';
 import type { GitProvider } from './provider.js';
 
 const TIMEOUT_MS = 10_000;
+
+/** The machine-account principal of a run's MCP token (VM-1207): one account per run, removed at run end. */
+export function runTokenPrincipal(runId: string): string {
+  return `mcp-${runId.toLowerCase()}`;
+}
 /** A repo/package name Gitea never accepts: probes against it change nothing whatever the token may do. */
 const PROBE = 'vibem~probe';
 const SCOPE_MESSAGE = /required scope\(s\)[^[]*\[([^\]]*)\]/;
@@ -64,6 +70,37 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
     registry: (cfg: IntegrationConfig): RegistryFacet => giteaRegistryFacet(cfg, this.registryCatalog),
   };
   private readonly registryCatalog: RegistryCatalog;
+
+  /**
+   * Per-run tokens (task VM-1207, SPEC §17.44.6 "Exception") through the provider's machine accounts: each run gets its
+   * own machine account for the principal `mcp-<run id>` (site-admin token needed, like per-run git tokens) as a collaborator on the run
+   * project's repos — read, or write with writes — and one token with the matching scopes. Gitea tokens never expire,
+   * so the revoke deletes the whole account (its tokens and collaborator rights go with it).
+   */
+  readonly runTokens: RunTokenMinter = {
+    mint: async (cfg, req) => {
+      if (req.repos.length === 0) {
+        throw new Error(`the run has no repo on this ${this.label} integration: nothing to scope a token to`);
+      }
+      const access = req.write ? 'write' : 'read';
+      const principal = runTokenPrincipal(req.run_id);
+      const minted = await (this.facets.git(cfg) as GiteaProvider).issueScopedToken({
+        principal,
+        repos: req.repos.map((name) => ({ name, access })),
+        tokenName: 'mcp',
+        scope: access,
+      });
+      return { token: minted.token, ref: principal, expires_at: null };
+    },
+    revoke: async (cfg, ref) => {
+      const git = this.facets.git(cfg) as GiteaProvider;
+      if (await git.revokePrincipal(ref)) return;
+      // false: gone already (fine), or the token is no longer a site admin (the account and its token stay).
+      if ((await git.machineAccount(ref)) === null) {
+        throw new Error(`${this.label} needs a site-admin token to remove the run's account ${ref}`);
+      }
+    },
+  };
 
   constructor(protected readonly opts: GiteaAdapterOptions = {}) {
     this.registryCatalog = httpRegistryCatalog(opts.fetch ? { fetch: opts.fetch } : {});

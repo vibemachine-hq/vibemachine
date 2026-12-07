@@ -130,6 +130,7 @@ import { registerGitAccountRoutes } from './api/git-account.js';
 import { registerGitRoutes } from './api/git.js';
 import { registerIntegrationRoutes } from './api/integrations.js';
 import { IntegrationMcpProxy } from './integrations/mcp-proxy.js';
+import { McpRunTokens } from './integrations/mcp-run-tokens.js';
 import { IntegrationOpsService } from './integrations/ops.js';
 import { LiveSmokeService } from './integrations/live-smoke.js';
 import { AccountIntegrationAdapter } from './integrations/ai-accounts.js';
@@ -1052,6 +1053,47 @@ export async function buildApp({
     db && integrationService && integrationOps
       ? new IntegrationMcpProxy({ integrations: integrationService, ops: integrationOps, repos: db.repos })
       : undefined;
+  // Per-run tokens for MCP servers inside run containers (VM-1205): minted with the session secrets, revoked at run end.
+  const mcpRunTokens =
+    db && integrationService && integrationOps
+      ? new McpRunTokens({
+          integrations: integrationService,
+          ops: integrationOps,
+          repos: db.repos,
+          registerSecret: (value) => redactor.addSecret(value),
+          ...(bus
+            ? {
+                publish: (type: string, row: { id: string; name: string } | null, data: Record<string, unknown>) =>
+                  bus.publish({
+                    type,
+                    actor: 'system',
+                    ...(typeof data.run_id === 'string' ? { run_id: data.run_id } : {}),
+                    summary: `${type.replace('integration.', '')} ${row ? `(${row.name})` : ''}`.trim(),
+                    data: { ...data, ...(row ? { integration: row.name, integration_id: row.id } : {}) },
+                  }),
+              }
+            : {}),
+          log: (message) => app.log.warn(message),
+        })
+      : undefined;
+  if (mcpRunTokens) {
+    let sweepTimer: NodeJS.Timeout | undefined;
+    const sweep = () => void mcpRunTokens.sweep().catch((err) => app.log.warn({ err }, 'per-run token sweep failed'));
+    app.addHook('onReady', async () => {
+      sweepTimer = setInterval(sweep, 10 * 60_000);
+      sweepTimer.unref();
+      sweep();
+    });
+    app.addHook('onClose', async () => clearInterval(sweepTimer));
+    if (bus) {
+      const off = bus.subscribe((event) => {
+        if (event.type !== 'run.ended') return;
+        const run = (event.data as { run?: { id?: string } }).run;
+        if (run?.id) void mcpRunTokens.revokeRun(run.id).catch(() => undefined);
+      });
+      app.addHook('onClose', async () => void off());
+    }
+  }
   // Pull requests and issues of the git provider (SPEC §17.13, task VM-21): every `git.poll_minutes` and on demand.
   const providerSync = db
     ? new ProviderSync({
@@ -2135,9 +2177,14 @@ export async function buildApp({
                         ? terminalService?.adopt(runId, nodeId)
                         : undefined
                       : runSalvage?.adopt(runId, nodeId);
+                    // Per-run MCP tokens (VM-1205) are minted after the checks of `forRun` passed.
+                    const withTokens = async (env: Record<string, string>) =>
+                      mcpRunTokens && db.repos.runs.get(runId)
+                        ? { ...env, ...(await mcpRunTokens.forRun(runId)) }
+                        : env;
                     return salvage
                       ? salvage.then(() => sessions.forRun(nodeId, runId, channel))
-                      : sessions.forRun(nodeId, runId, channel);
+                      : withTokens(sessions.forRun(nodeId, runId, channel));
                   };
                 })(),
               }
@@ -2145,6 +2192,24 @@ export async function buildApp({
           onError: (err) => app.log.error({ err }, 'node channel error'),
         })
       : undefined;
+  // stdio MCP servers of integrations run in node sidecars (VM-1058); integration writes stop the ones switched off.
+  if (integrationMcp && nodeService) {
+    integrationMcp.attachSidecars({
+      nodes: () => nodeService.mcpSidecarNodes(env.nodeSecretsInsecure === true),
+      send: (nodeId, spec, message, timeoutMs) => nodeService.mcpSidecar(nodeId, spec, message, timeoutMs),
+      stop: (nodeId, key) => nodeService.mcpSidecarStop(nodeId, key),
+    });
+    if (bus) {
+      const off = bus.subscribe((event) => {
+        // Integration events travel as `activity` envelopes carrying the stored row.
+        const type = event.type === 'activity' ? (event.data as { type?: unknown }).type : event.type;
+        if (type === 'integration.updated' || type === 'integration.deleted') {
+          void integrationMcp.syncSidecars().catch(() => undefined);
+        }
+      });
+      app.addHook('onClose', async () => void off());
+    }
+  }
   if (accountService && nodeService) {
     accountProbes = new AccountProbes({
       accounts: accountService,

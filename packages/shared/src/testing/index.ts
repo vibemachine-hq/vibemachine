@@ -18,6 +18,7 @@ import type {
   IntegrationInput,
   IntegrationOpDef,
   IntegrationOpTarget,
+  RunTokenMinter,
   IntegrationTestOutcome,
   IntegrationResult,
   IntegrationStrategy,
@@ -415,6 +416,27 @@ export class FakeIntegrationAdapter implements IntegrationAdapter {
       },
     },
   ];
+
+  /** Per-run tokens (VM-1205): minted and revoked ones; `mintFails` makes the next mint throw. */
+  readonly minted: { run_id: string; repos: string[]; write: boolean; ttl_s: number; ref: string; token: string }[] =
+    [];
+  readonly revoked: string[] = [];
+  mintFails: string | null = null;
+  revokeFails: string | null = null;
+  readonly runTokens: RunTokenMinter = {
+    mint: (cfg, req) => {
+      if (this.mintFails) return Promise.reject(new Error(`${this.mintFails} (${cfg.auth.secret})`));
+      const ref = `tok-${this.minted.length + 1}`;
+      const token = `fake-run-token-${req.run_id.toLowerCase()}-${this.minted.length + 1}`;
+      this.minted.push({ ...req, repos: [...req.repos], ref, token });
+      return Promise.resolve({ token, ref, expires_at: new Date(Date.now() + req.ttl_s * 1000).toISOString() });
+    },
+    revoke: (_cfg, ref) => {
+      if (this.revokeFails) return Promise.reject(new Error(this.revokeFails));
+      this.revoked.push(ref);
+      return Promise.resolve();
+    },
+  };
 
   constructor(
     readonly name = 'fake',

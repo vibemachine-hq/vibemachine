@@ -165,6 +165,40 @@ export interface IntegrationOpDef {
   ): Promise<unknown>;
 }
 
+/**
+ * A per-run token request (SPEC §17.44.6 "Exception", task VM-1205): a short-lived token for an MCP server that must run
+ * inside the run container, scoped to the run's project repos (provider names) and read-only unless `write`.
+ */
+export interface RunTokenRequest {
+  run_id: string;
+  /** Provider repo names of the run's project on this integration (may be empty: the adapter's narrowest scope). */
+  repos: readonly string[];
+  write: boolean;
+  /** Wanted lifetime; the adapter may round it (e.g. GitLab expires by day). */
+  ttl_s: number;
+}
+
+export interface RunToken {
+  /** The token itself: goes only into the run's session env. */
+  token: string;
+  /** What `revoke` needs (provider token id); never the token. */
+  ref: string;
+  /** When the provider expires it by itself; null = never (the revoke matters). */
+  expires_at: string | null;
+}
+
+/** Mints and revokes per-run tokens (task VM-1205); providers that cannot mint one have none. */
+export interface RunTokenMinter {
+  /**
+   * Why this integration cannot mint (missing setup on the row: settings, names of its extra secrets); null = it can.
+   * Absent = every integration of the provider can (VM-1208: GitHub needs an App besides the personal token).
+   */
+  unavailable?(setup: { settings: Readonly<Record<string, unknown>>; extra: readonly string[] }): string | null;
+  mint(cfg: IntegrationConfig, req: RunTokenRequest): Promise<RunToken>;
+  /** Revokes `ref`; resolves when it is gone (also when it was gone already). */
+  revoke(cfg: IntegrationConfig, ref: string): Promise<void>;
+}
+
 export interface IntegrationAdapterCapabilities {
   /** The adapter can test a draft before it is stored (`POST /integrations/test`). */
   dryRun: boolean;
@@ -194,4 +228,6 @@ export interface IntegrationAdapter extends Extension<IntegrationAdapterCapabili
   readonly facets?: IntegrationFacets;
   /** Ops agents may call through the master (§17.44.6); a `git` facet adds the generic git ops on its own. */
   readonly ops?: readonly IntegrationOpDef[];
+  /** Per-run tokens for MCP servers inside run containers (§17.44.6 "Exception", VM-1205); absent = cannot mint. */
+  readonly runTokens?: RunTokenMinter;
 }

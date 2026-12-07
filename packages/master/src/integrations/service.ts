@@ -36,6 +36,8 @@ import {
   type IntegrationHealthOutcome,
   type IntegrationKind,
   IntegrationMcpServer,
+  MCP_SIDECAR_DEFAULT_MEMORY_MB,
+  MCP_RUN_TOKEN_DEFAULT_TTL_MINUTES,
   type IntegrationMcpInput,
   type IntegrationPatch,
   type RunMode,
@@ -113,11 +115,44 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
 /** Run modes that get an integration's MCP server when the toggle names none (§17.44.6). */
 export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'controller'];
 
+/** What a toggle write needs to know besides the input (VM-1205). */
+export interface McpToggleContext {
+  /** The provider's adapter can mint per-run tokens (the `container` form). */
+  canMint: boolean;
+  /** Why this integration cannot mint although its provider can (missing setup, VM-1208); null = it can. */
+  mintProblem?: string | null;
+  actor: string;
+  at: string;
+}
+
+/** The toggle context of a write: can the provider mint, and does this row have what its minter needs (VM-1208). */
+function mintContext(
+  adapter: IntegrationAdapter | undefined,
+  settings: Readonly<Record<string, unknown>>,
+  extra: readonly string[],
+  actor: string,
+): McpToggleContext {
+  const minter = adapter?.runTokens;
+  return {
+    canMint: !!minter,
+    mintProblem: minter?.unavailable?.({ settings, extra }) ?? null,
+    actor,
+    at: new Date().toISOString(),
+  };
+}
+
 /**
- * The stored "MCP for agents" toggle from a write (VM-821): enabling needs a server (a remote http one; the stdio
- * sidecar form comes later), except on a legacy row whose toggle maps a catalog entry (the built-in gitea server).
+ * The stored "MCP for agents" toggle from a write (VM-821): enabling needs a server — a remote http one, a stdio one
+ * for a node sidecar (VM-1058) or a command inside the run container with per-run tokens (VM-1205), defaults filled in
+ * — except on a legacy row whose toggle maps a catalog entry (the built-in gitea server). The container form needs a
+ * provider that mints tokens, and switching it on needs the owner's confirmation (`confirm_token_in_runs`), kept as
+ * `token_in_runs` while the form stays.
  */
-export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['mcp']): IntegrationRow['mcp'] {
+export function mcpToggle(
+  input: IntegrationMcpInput,
+  current: IntegrationRow['mcp'],
+  ctx: McpToggleContext = { canMint: false, actor: 'owner', at: new Date().toISOString() },
+): IntegrationRow['mcp'] {
   const given = input.server === undefined ? (current.server ?? null) : input.server;
   const parsed = given ? IntegrationMcpServer.safeParse(given) : null;
   if (parsed && !parsed.success) {
@@ -125,23 +160,89 @@ export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['m
       field: 'mcp.server',
     });
   }
-  const server = parsed?.data
-    ? {
-        ...parsed.data,
-        auth_header: parsed.data.auth_header ?? 'Authorization',
-        auth_prefix: parsed.data.auth_prefix ?? 'Bearer ',
-      }
-    : null;
+  const server = parsed?.data ? mcpServerDefaults(parsed.data) : null;
   if (input.enabled && !server && typeof current.catalog !== 'string') {
-    throw HttpError.badRequest('MCP for agents needs mcp.server (the remote MCP endpoint)', { field: 'mcp.server' });
+    throw HttpError.badRequest('MCP for agents needs mcp.server (a remote MCP endpoint or a stdio command)', {
+      field: 'mcp.server',
+    });
   }
+  const container = server?.transport === 'container';
+  if (container && !ctx.canMint) {
+    throw HttpError.badRequest('this provider cannot mint per-run tokens: use a remote or a stdio server', {
+      field: 'mcp.server.transport',
+      reason: 'run_tokens_unsupported',
+    });
+  }
+  if (container && ctx.mintProblem) {
+    throw HttpError.badRequest(ctx.mintProblem, { field: 'mcp.server.transport', reason: 'run_tokens_unsupported' });
+  }
+  const wasContainer = (current.server as { transport?: unknown } | null | undefined)?.transport === 'container';
+  const kept = container && wasContainer ? (current.token_in_runs ?? null) : null;
+  const confirmed =
+    container && input.confirm_token_in_runs === true ? { confirmed_by: ctx.actor, confirmed_at: ctx.at } : kept;
+  if (container && input.enabled && !confirmed) {
+    throw HttpError.badRequest(
+      'a token enters runs with this form: confirm it (confirm_token_in_runs) to switch it on',
+      { field: 'mcp.confirm_token_in_runs', reason: 'confirmation_required' },
+    );
+  }
+  const { token_in_runs: _old, ...rest } = current;
   return {
-    ...current,
+    ...rest,
+    ...(confirmed ? { token_in_runs: confirmed } : {}),
     enabled: input.enabled,
     server: server ?? null,
     modes: [...new Set(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES)],
     tool_allowlist: [...(input.tool_allowlist ?? (current.tool_allowlist as string[] | undefined) ?? [])],
     write_tools: input.write_tools ?? (current.write_tools as boolean | undefined) ?? false,
+  };
+}
+
+/** A server with its defaults filled in; a stdio server's plain env must not hold a secret (VM-1058). */
+function mcpServerDefaults(server: IntegrationMcpServer): IntegrationMcpServer {
+  if (server.transport === 'http') {
+    return {
+      ...server,
+      auth_header: server.auth_header ?? 'Authorization',
+      auth_prefix: server.auth_prefix ?? 'Bearer ',
+    };
+  }
+  if (server.transport === 'stdio') {
+    for (const [key, value] of Object.entries(server.env ?? {})) {
+      if (looksSecret(key, value)) {
+        throw HttpError.badRequest(
+          `mcp.server.env.${key} looks like a secret: put the credential in the integration's auth (credential_env)`,
+          { field: `mcp.server.env.${key}`, reason: 'secret_literal' },
+        );
+      }
+    }
+  }
+  if (server.transport === 'container') {
+    for (const [key, value] of Object.entries(server.env ?? {})) {
+      if (looksSecret(key, value)) {
+        throw HttpError.badRequest(
+          `mcp.server.env.${key} looks like a secret: the run gets its own token in token_env`,
+          { field: `mcp.server.env.${key}`, reason: 'secret_literal' },
+        );
+      }
+    }
+    return {
+      transport: 'container',
+      command: server.command,
+      args: [...(server.args ?? [])],
+      env: { ...server.env },
+      token_env: server.token_env ?? 'MCP_TOKEN',
+      ttl_minutes: server.ttl_minutes ?? MCP_RUN_TOKEN_DEFAULT_TTL_MINUTES,
+    };
+  }
+  return {
+    transport: 'stdio',
+    command: server.command,
+    args: [...(server.args ?? [])],
+    env: { ...server.env },
+    credential_env: server.credential_env ?? 'MCP_TOKEN',
+    memory_mb: server.memory_mb ?? MCP_SIDECAR_DEFAULT_MEMORY_MB,
+    node: server.node ?? null,
   };
 }
 
@@ -707,7 +808,13 @@ export class IntegrationService {
         capabilities: [],
         allowed_projects: allowed,
         enabled: body.enabled ?? true,
-        mcp: body.mcp ? mcpToggle(body.mcp, { enabled: false }) : { enabled: false },
+        mcp: body.mcp
+          ? mcpToggle(
+              body.mcp,
+              { enabled: false },
+              mintContext(adapter, settings ?? {}, Object.keys(body.auth?.extra ?? {}), actor),
+            )
+          : { enabled: false },
         run_modes: runModes ?? null,
         health: UNKNOWN_HEALTH,
         source: 'owner',
@@ -743,7 +850,19 @@ export class IntegrationService {
       });
     }
     this.checkNarrowing(row, kinds, allowed);
-    const mcp = body.mcp !== undefined ? mcpToggle(body.mcp, row.mcp) : undefined;
+    const mcp =
+      body.mcp !== undefined
+        ? mcpToggle(
+            body.mcp,
+            row.mcp,
+            mintContext(
+              adapter,
+              settings ?? row.settings,
+              Object.keys(body.auth?.extra === undefined ? row.auth.extra : body.auth.extra),
+              actor,
+            ),
+          )
+        : undefined;
     const runModes = checkRunModes(kinds ?? row.kinds, body.run_modes);
     if (this.legacy?.handles(row)) {
       if (externalRefsOf(body.auth).length) {

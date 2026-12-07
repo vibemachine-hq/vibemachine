@@ -1,6 +1,7 @@
 /**
  * "MCP for agents" on an integration card (task VM-1057, SPEC §17.44.6/§17.44.7): the owner switches an integration's
- * third-party MCP server on for runs and sets its server URL, the header that carries the credential, the run modes,
+ * third-party MCP server on for runs and sets its server — a remote URL with the header that carries the credential,
+ * or a stdio command run in a memory-capped sidecar on a node with the credential in an env variable (VM-1058) — the run modes,
  * a tool allowlist and whether write tools are offered. Runs get the generated catalog entry `integration-<name>`
  * pointing at the master's proxy; the credential stays on the master. Others see the state read-only (the API keeps
  * `mcp` the owner's unless permissions open `integrations.edit`).
@@ -19,7 +20,11 @@ import {
   managedElsewhere,
   mcpUrlProblem,
   mcpView,
+  parseEnvLines,
   parseToolList,
+  stdioCommandLine,
+  stdioProblem,
+  ttlProblem,
   toolListProblem,
   type McpToggleView,
 } from './model.js';
@@ -48,7 +53,7 @@ export function McpForAgents({ entry: i }: { entry: Integration }) {
   const editable = owner && fixed === null;
   const flip = (next: boolean) => {
     // Switching on without a server asks for one first (the API refuses an enabled toggle without `server`).
-    if (next && !view.url && !view.catalog) {
+    if (next && !view.transport && !view.catalog) {
       setDialog({ enable: true });
       return;
     }
@@ -109,7 +114,7 @@ function McpSummary({
       </p>
     );
   }
-  if (!view.url) {
+  if (!view.transport) {
     return (
       <p className="text-[12px] text-tx3">
         {on ? 'No MCP server set yet.' : "Give agents this service's MCP server through the master."}
@@ -124,9 +129,22 @@ function McpSummary({
           {entryName}
         </dd>
         <dt className="text-tx3">Server</dt>
-        <dd className="min-w-0 truncate font-mono text-tx2" title={view.url}>
-          {view.url}
-        </dd>
+        {view.transport === 'stdio' || view.transport === 'container' ? (
+          <dd className="min-w-0 text-tx2">
+            <span className="block truncate font-mono" title={stdioCommandLine(view)}>
+              {stdioCommandLine(view)}
+            </span>
+            <span className="block text-[11px] text-tx3">
+              {view.transport === 'container'
+                ? `inside run containers · per-run token in ${view.tokenEnv}, ${view.ttlMinutes} min, revoked at run end`
+                : `stdio sidecar on ${view.node ?? 'any connected node'} · ${view.memoryMb} MB`}
+            </span>
+          </dd>
+        ) : (
+          <dd className="min-w-0 truncate font-mono text-tx2" title={view.url ?? undefined}>
+            {view.url}
+          </dd>
+        )}
         <dt className="text-tx3">Modes</dt>
         <dd className="flex min-w-0 flex-wrap gap-1">
           {view.modes.length ? (
@@ -148,9 +166,15 @@ function McpSummary({
       </dl>
       {on ? (
         <p className="text-[11px] text-tx3">
-          {credential
-            ? 'Runs reach it through the master with their own session token; the credential stays on the master.'
-            : 'Runs reach it through the master with their own session token.'}
+          {view.transport === 'container'
+            ? 'A token enters runs: each run gets its own short-lived token minted from the integration, scoped to the project’s repos; never the integration’s credential.'
+            : view.transport === 'stdio'
+              ? credential
+                ? `Runs reach it through the master with their own session token; the credential is only in the sidecar's ${view.credentialEnv}, never in a run container.`
+                : 'Runs reach it through the master with their own session token.'
+              : credential
+                ? 'Runs reach it through the master with their own session token; the credential stays on the master.'
+                : 'Runs reach it through the master with their own session token.'}
         </p>
       ) : null}
     </>
@@ -171,31 +195,80 @@ function McpDialog({
 }) {
   const qc = useQueryClient();
   const [enabled, setEnabled] = useState(enable || view.enabled);
+  const [transport, setTransport] = useState<'http' | 'stdio' | 'container'>(view.transport ?? 'http');
   const [url, setUrl] = useState(view.url ?? '');
+  const [command, setCommand] = useState(view.command ?? '');
+  const [args, setArgs] = useState(view.args.join('\n'));
+  const [envText, setEnvText] = useState(
+    Object.entries(view.env)
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n'),
+  );
+  const [credentialEnv, setCredentialEnv] = useState(view.credentialEnv);
+  const [memory, setMemory] = useState(String(view.memoryMb));
+  const [node, setNode] = useState(view.node ?? '');
+  const [tokenEnv, setTokenEnv] = useState(view.tokenEnv);
+  const [ttl, setTtl] = useState(String(view.ttlMinutes));
+  const [confirmed, setConfirmed] = useState(view.tokenConfirmed);
   const [header, setHeader] = useState(view.authHeader);
   const [prefix, setPrefix] = useState(view.authPrefix);
   const [modes, setModes] = useState<RunMode[]>(view.modes);
   const [tools, setTools] = useState(view.toolAllowlist.join('\n'));
   const [writeTools, setWriteTools] = useState(view.writeTools);
   const credential = i.auth.method !== 'none';
-  const urlErr = mcpUrlProblem(url.trim());
-  const headerErr = credential ? headerProblem(header.trim()) : null;
-  const prefixErr = prefix.length > 40 ? 'At most 40 characters.' : null;
+  const inRun = transport === 'container';
+  const stdio = transport === 'stdio' || inRun;
+  const argList = args.split('\n').filter((a) => a.trim() !== '');
+  const env = parseEnvLines(envText);
+  const urlErr = stdio ? null : mcpUrlProblem(url.trim());
+  const stdioErr = stdio
+    ? (stdioProblem({
+        command,
+        args: argList,
+        credentialEnv: inRun ? tokenEnv : credentialEnv,
+        memoryMb: inRun ? '256' : memory,
+      }) ??
+      env.problem ??
+      (inRun ? ttlProblem(ttl) : null) ??
+      (inRun && enabled && !confirmed ? 'Confirm that a token enters runs to switch it on.' : null))
+    : null;
+  const headerErr = credential && !stdio ? headerProblem(header.trim()) : null;
+  const prefixErr = !stdio && prefix.length > 40 ? 'At most 40 characters.' : null;
   const toolList = parseToolList(tools);
   const toolsErr = toolListProblem(toolList);
-  const ok = urlErr === null && headerErr === null && prefixErr === null && toolsErr === null;
+  const ok = urlErr === null && stdioErr === null && headerErr === null && prefixErr === null && toolsErr === null;
   const save = useMutation({
     mutationFn: () => {
       const mcp: IntegrationMcpInput = {
         enabled,
-        server: {
-          transport: 'http',
-          url: url.trim(),
-          ...(credential ? { auth_header: header.trim(), auth_prefix: prefix } : {}),
-        },
+        server: inRun
+          ? {
+              transport: 'container',
+              command: command.trim(),
+              args: argList,
+              env: env.env,
+              token_env: tokenEnv.trim(),
+              ttl_minutes: Number(ttl),
+            }
+          : stdio
+            ? {
+                transport: 'stdio',
+                command: command.trim(),
+                args: argList,
+                env: env.env,
+                credential_env: credentialEnv.trim(),
+                memory_mb: Number(memory),
+                node: node.trim() || null,
+              }
+            : {
+                transport: 'http',
+                url: url.trim(),
+                ...(credential ? { auth_header: header.trim(), auth_prefix: prefix } : {}),
+              },
         modes,
         tool_allowlist: toolList,
         write_tools: writeTools,
+        ...(inRun && confirmed && !view.tokenConfirmed ? { confirm_token_in_runs: true } : {}),
       };
       return api.ops.patchIntegration({ params: { ref: i.id }, body: { mcp } }, { ifVersion: i.version });
     },
@@ -233,45 +306,192 @@ function McpDialog({
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
           On for agents
         </label>
-        <label className="flex flex-col gap-1 text-[12px] text-tx2">
-          MCP server URL (Streamable HTTP)
-          <input
-            className={`${field} font-mono`}
-            value={url}
-            placeholder="https://mcp.example.com/mcp"
-            maxLength={500}
-            onChange={(e) => setUrl(e.target.value)}
-            aria-invalid={url.trim() !== '' && urlErr !== null}
-          />
-          {url.trim() && urlErr ? <span className="text-red">{urlErr}</span> : null}
-        </label>
-        {credential ? (
-          <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
-            <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
-              Credential header
-              <input
-                className={`${field} font-mono`}
-                value={header}
-                maxLength={100}
-                onChange={(e) => setHeader(e.target.value)}
-                aria-invalid={headerErr !== null}
-              />
-              {headerErr ? <span className="text-red">{headerErr}</span> : null}
-            </label>
-            <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
-              Prefix
-              <input
-                className={`${field} font-mono`}
-                value={prefix}
-                placeholder="(none)"
-                maxLength={40}
-                onChange={(e) => setPrefix(e.target.value)}
-                aria-invalid={prefixErr !== null}
-              />
-              {prefixErr ? <span className="text-red">{prefixErr}</span> : null}
-            </label>
+        <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
+          <legend className="mb-1">Server</legend>
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['http', 'Remote URL'],
+                ['stdio', 'Command on a node (stdio)'],
+                ['container', 'Command in run containers'],
+              ] as const
+            ).map(([t, label]) => (
+              <label
+                key={t}
+                className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] max-md:h-11 ${
+                  transport === t ? 'border-ac bg-s2 text-tx' : 'border-bd bg-s1 text-tx2'
+                }`}
+              >
+                <input type="radio" name="mcp-transport" checked={transport === t} onChange={() => setTransport(t)} />
+                {label}
+              </label>
+            ))}
           </div>
-        ) : null}
+        </fieldset>
+        {stdio ? (
+          <>
+            {inRun ? (
+              <p className="text-[12px] text-tx3">
+                For servers that must run beside the agent. Each run gets its own short-lived token minted from the
+                integration (scoped to the project&apos;s repos, read-only unless write tools are on and allowed) in an
+                env variable, revoked when the run ends. Only providers that can mint such tokens offer this.
+              </p>
+            ) : (
+              <p className="text-[12px] text-tx3">
+                The command runs in the run image, in a memory-capped sidecar container on a node — outside every run
+                container
+                {credential ? ', with the credential in its env' : ''}. It is stopped after 10 minutes without calls.
+              </p>
+            )}
+            <label className="flex flex-col gap-1 text-[12px] text-tx2">
+              Command
+              <input
+                className={`${field} font-mono`}
+                value={command}
+                placeholder="npx"
+                maxLength={500}
+                onChange={(e) => setCommand(e.target.value)}
+                aria-invalid={command.trim() === '' && stdioErr !== null}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[12px] text-tx2">
+              Arguments
+              <textarea
+                className="min-h-[56px] w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 py-1.5 font-mono text-[13px] text-tx placeholder:text-tx3 hover:border-tx3"
+                value={args}
+                placeholder={'One per line, e.g.\n-y\n@example/mcp-server@1.2.3'}
+                onChange={(e) => setArgs(e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[12px] text-tx2">
+              Environment (no secrets)
+              <textarea
+                className="min-h-[56px] w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 py-1.5 font-mono text-[13px] text-tx placeholder:text-tx3 hover:border-tx3"
+                value={envText}
+                placeholder="NAME=value, one per line"
+                onChange={(e) => setEnvText(e.target.value)}
+                aria-invalid={env.problem !== null}
+              />
+            </label>
+            {inRun ? (
+              <>
+                <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                    Token variable
+                    <input
+                      className={`${field} font-mono`}
+                      value={tokenEnv}
+                      maxLength={128}
+                      onChange={(e) => setTokenEnv(e.target.value)}
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                    Token lifetime (min)
+                    <input
+                      className={`${field} font-mono`}
+                      value={ttl}
+                      inputMode="numeric"
+                      maxLength={4}
+                      onChange={(e) => setTtl(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <label className="flex items-start gap-2 rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx max-md:min-h-11">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={confirmed}
+                    disabled={view.tokenConfirmed}
+                    onChange={(e) => setConfirmed(e.target.checked)}
+                  />
+                  <span className="min-w-0">
+                    A token enters runs
+                    <span className="block text-[12px] text-tx3">
+                      Agents can read it while their run lasts. It is never the integration&apos;s own credential.
+                    </span>
+                  </span>
+                </label>
+              </>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 max-md:grid-cols-1">
+                {credential ? (
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                    Credential variable
+                    <input
+                      className={`${field} font-mono`}
+                      value={credentialEnv}
+                      maxLength={128}
+                      onChange={(e) => setCredentialEnv(e.target.value)}
+                    />
+                  </label>
+                ) : null}
+                <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                  Memory (MB)
+                  <input
+                    className={`${field} font-mono`}
+                    value={memory}
+                    inputMode="numeric"
+                    maxLength={4}
+                    onChange={(e) => setMemory(e.target.value)}
+                  />
+                </label>
+                <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                  Node
+                  <input
+                    className={field}
+                    value={node}
+                    placeholder="any connected node"
+                    maxLength={100}
+                    onChange={(e) => setNode(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+            {stdioErr ? <span className="text-[12px] text-red">{stdioErr}</span> : null}
+          </>
+        ) : (
+          <>
+            <label className="flex flex-col gap-1 text-[12px] text-tx2">
+              MCP server URL (Streamable HTTP)
+              <input
+                className={`${field} font-mono`}
+                value={url}
+                placeholder="https://mcp.example.com/mcp"
+                maxLength={500}
+                onChange={(e) => setUrl(e.target.value)}
+                aria-invalid={url.trim() !== '' && urlErr !== null}
+              />
+              {url.trim() && urlErr ? <span className="text-red">{urlErr}</span> : null}
+            </label>
+            {credential ? (
+              <div className="grid grid-cols-2 gap-2 max-md:grid-cols-1">
+                <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                  Credential header
+                  <input
+                    className={`${field} font-mono`}
+                    value={header}
+                    maxLength={100}
+                    onChange={(e) => setHeader(e.target.value)}
+                    aria-invalid={headerErr !== null}
+                  />
+                  {headerErr ? <span className="text-red">{headerErr}</span> : null}
+                </label>
+                <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                  Prefix
+                  <input
+                    className={`${field} font-mono`}
+                    value={prefix}
+                    placeholder="(none)"
+                    maxLength={40}
+                    onChange={(e) => setPrefix(e.target.value)}
+                    aria-invalid={prefixErr !== null}
+                  />
+                  {prefixErr ? <span className="text-red">{prefixErr}</span> : null}
+                </label>
+              </div>
+            ) : null}
+          </>
+        )}
         <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
           <legend className="mb-1">Run modes</legend>
           <div className="flex flex-wrap gap-1.5">

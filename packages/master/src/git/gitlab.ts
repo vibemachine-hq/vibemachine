@@ -536,6 +536,58 @@ export class GitLabProvider implements GitProvider {
     return r.status !== 404;
   }
 
+  /**
+   * A project access token on the repo `name` (task VM-1206, per-run MCP tokens): `scopes` at `accessLevel`, expiring
+   * at the start of `expiresAt` (a UTC date: GitLab expires by day). Needs Maintainer on the project and `api`.
+   * Returns the token and `<project id>:<token id>` for {@link revokeProjectToken}.
+   */
+  async mintProjectToken(
+    name: string,
+    input: { tokenName: string; scopes: string[]; accessLevel: number; expiresAt: string },
+  ): Promise<{ token: string; ref: string; expiresAt: string | null }> {
+    const project = await this.projectPath(name);
+    const info = await this.request<{ id?: number }>('GET', project, { allow: [404] });
+    if (info.status === 404 || !info.body?.id) {
+      throw new GitProviderError('not_found', `GitLab project ${name} does not exist or the token cannot see it`, 404);
+    }
+    const r = await this.request<{ id?: number; token?: string; expires_at?: string | null }>(
+      'POST',
+      `/projects/${info.body.id}/access_tokens`,
+      {
+        body: {
+          name: input.tokenName,
+          scopes: input.scopes,
+          access_level: input.accessLevel,
+          expires_at: input.expiresAt,
+        },
+        allow: [400, 403],
+      },
+    );
+    if (r.status === 403) {
+      throw new GitProviderError(
+        'unauthorized',
+        `GitLab refused a project access token on ${name} (403): the integration's token needs Maintainer and api`,
+        403,
+      );
+    }
+    if (r.status === 400 || !r.body?.token || typeof r.body.id !== 'number') {
+      throw new GitProviderError('invalid', `GitLab refused the project access token${serverMessage(r.body)}`, 400);
+    }
+    const expires = r.body.expires_at ?? input.expiresAt;
+    return {
+      token: r.body.token,
+      ref: `${info.body.id}:${r.body.id}`,
+      expiresAt: expires ? `${expires.slice(0, 10)}T00:00:00Z` : null,
+    };
+  }
+
+  /** Revokes a project access token minted by {@link mintProjectToken} (`ref` = `<project id>:<token id>`); a gone one counts. */
+  async revokeProjectToken(ref: string): Promise<void> {
+    const m = /^(\d+):(\d+)$/.exec(ref);
+    if (!m) throw new GitProviderError('invalid', `not a GitLab project token ref: ${ref}`, 400);
+    await this.request('DELETE', `/projects/${m[1]}/access_tokens/${m[2]}`, { allow: [404] });
+  }
+
   /** `/projects/<namespace%2Fname>`. */
   private async projectPath(name: string): Promise<string> {
     const ns = await this.namespace();

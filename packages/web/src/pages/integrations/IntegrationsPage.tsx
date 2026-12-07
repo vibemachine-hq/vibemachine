@@ -128,13 +128,16 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <IntegrationTabs tab={tab} counts={q.data ? counts : null} />
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <p className="min-w-0 text-[13px] text-tx2">{tab.blurb}</p>
-        <Button kind="primary" onClick={() => setEditing({ entry: null })}>
-          <Plus size={14} aria-hidden="true" /> Add
-        </Button>
-      </div>
-      {panel ? <LegacyPanel tab={tab.path} /> : null}
+      {/* The MCP catalog brings its own header; the tab's Add joins it there (one header, VM-1087). */}
+      {tab.path === 'mcp' ? null : (
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <p className="min-w-0 text-[13px] text-tx2">{tab.blurb}</p>
+          <Button kind="primary" onClick={() => setEditing({ entry: null })}>
+            <Plus size={14} aria-hidden="true" /> Add
+          </Button>
+        </div>
+      )}
+      {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
       {tab.kind === 'git' && q.data ? (
         <MirroredEvents
           rows={all.filter((i) => i.events && i.enabled && i.migrated_from !== null && i.kinds.includes('git'))}
@@ -678,7 +681,6 @@ function IntegrationDialog({
               current={entry?.auth.secret}
               value={secret}
               onChange={setSecret}
-              hint="Stored in the vault; the integration keeps only the secret's name."
             />
           ) : null}
           {fields.map((f) => {
@@ -743,14 +745,15 @@ function IntegrationDialog({
               ) : null}
             </fieldset>
           ) : null}
-          <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
+          {/* min-w-0: a fieldset is min-content wide by default, so long names would not truncate (VM-1088). */}
+          <fieldset className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
             <legend className="mb-1">Projects</legend>
             <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
               <input type="checkbox" checked={allowed.length === 0} onChange={() => setAllowed([])} />
               All projects
             </label>
             {projects.length > 0 ? (
-              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+              <div className="flex max-h-40 min-w-0 flex-col gap-1 overflow-y-auto">
                 {projects.map((p) => (
                   <label key={p.id} className="flex min-w-0 items-center gap-2 text-[13px] text-tx max-md:min-h-11">
                     <input
@@ -760,7 +763,9 @@ function IntegrationDialog({
                         setAllowed((a) => (e.target.checked ? [...a, p.id] : a.filter((x) => x !== p.id)))
                       }
                     />
-                    <span className="min-w-0 truncate">{p.name}</span>
+                    <span className="min-w-0 truncate" title={p.name}>
+                      {p.name}
+                    </span>
                   </label>
                 ))}
               </div>

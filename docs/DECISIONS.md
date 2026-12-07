@@ -4048,3 +4048,36 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   before connecting); a scan runs only without the key, once per host per run or dry-run, one key type per connection,
   never two at once; connections sshd closes before login are retried after 16 s and 32 s with
   PerSourcePenalties/MaxStartups named as the likely cause.
+- **2026-12-07 — A stdio "MCP for agents" server is one shared sidecar per integration on one node, reached over the
+  node channel (task VM-1058).** The master cannot run containers itself, so the sidecar lives on a node and every
+  JSON-RPC message travels as `mcp.sidecar` (protocol 43) answered by `command.result`, like `mcp.check`; no new tunnel
+  or port. A stdio server is a single MCP session, so the sidecar initializes it once, answers each caller's
+  `initialize` from that result and maps request ids, instead of one container per run (memory) or per MCP session (the
+  proxy is stateless). It runs the run image only: the credential reaches the process through the image entrypoint's
+  session-secret line, never Docker `Env`; a custom image would need that entrypoint. Node choice is sticky to the last
+  node while it stays connected (one warm sidecar), with an optional `node` on the toggle; a credential needs a secure
+  channel, like secrets. Idle sidecars stop after 10 minutes and the master stops them after integration writes that
+  switch the form off; a master restart forgets where they run, so those idle out.
+- **2026-12-07 — Per-run MCP tokens are minted with the session secrets and revoked by the master (task VM-1205).** The
+  exception of §17.44.6 (a server that must run beside the agent) gets a token minted from the integration when the
+  run's node asks for its session secrets, not at dispatch: the token then lives only in the session env (registered
+  with the redactor) and is minted only for runs that really start; the run's MCP entry names it as
+  `${VIBEM_MCP_TOKEN_<id>}`, so a failed mint just skips the server. The master records only the provider's token id
+  (`integration_run_tokens`) and revokes at `run.ended` plus a 10-minute sweep (a master that was down at run end, idle
+  interactive sessions whose container is gone, failed revokes; an expired token is closed without a call). The owner's
+  confirmation is stored on the toggle and dropped when the form changes, so switching to another form and back asks
+  again. Scope: the project's repos on the integration, read-only unless the toggle's `write_tools` and the run's
+  `integrations.ops_write` (controller sessions count as their project controller). The provider minters are separate
+  tasks because each provider mints differently (GitLab by day expiry, Gitea needs basic auth or sudo, GitHub an App).
+- **2026-12-07 — Per-run MCP tokens on GitHub come from a GitHub App set up beside the personal token (task
+  VM-1208).** Rather than a separate `app` auth method that would replace the personal token (and with it the git,
+  registry and tracker facets the PAT drives), the App is extra setup on the same `github` row: settings `app_id`
+  (optionally `app_installation_id`, else looked up on the owner) and the App's private key as the extra secret
+  `app_private_key`. It is used only to mint installation tokens for MCP servers in run containers (repositories = the
+  project's repos, contents/issues/pull_requests read or write, metadata read). GitHub fixes their lifetime at one hour,
+  so the toggle's `ttl_minutes` does not apply on GitHub; a session started later in the run gets a fresh one. The
+  token is revoked as itself (`DELETE /installation/token`), so it is kept in the master's memory under a random ref
+  and never stored; after a master restart the revoke is a no-op and the token expires within the hour. A row without
+  the App refuses the container form (400 `run_tokens_unsupported` naming what is missing) through the minter's new
+  `unavailable(setup)` check. The add/edit dialog has no field for extra secrets yet: the App is set up with
+  `vibem integration set <gh> --setting app_id=… --extra-secret app_private_key=<vault secret>`.

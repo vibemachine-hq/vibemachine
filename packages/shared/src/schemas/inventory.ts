@@ -31,6 +31,8 @@ export const MANAGED_KINDS = [
   'browser',
   'terminal',
   'mcp_install',
+  /** stdio MCP servers of integrations (task VM-1058): live as long as the node process that started them. */
+  'mcp_sidecar',
   'image_build',
   'job',
 ] as const;
