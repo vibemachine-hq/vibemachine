@@ -10,7 +10,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
-import { ControllerRequests } from '../src/inbox/controller-requests.js';
+import { ControllerRequests, alreadyPlaced } from '../src/inbox/controller-requests.js';
 import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
@@ -316,5 +316,25 @@ describe('lane placement requests (VM-1046)', () => {
     );
     expect(real.status, JSON.stringify(real.body)).toBe(201);
     expect(mdb.repos.inbox.list({ project_id: project.id })).toHaveLength(1);
+  });
+
+  it('only a plain placement into the lane the tasks are in is a no-op: moves out, between lanes and reorders go through', () => {
+    const project = { id: 'p' } as Project;
+    const laneOf = (_: Project, ref: string) => ({
+      task_key: ref,
+      lane: { id: '01M00000000000000000000000', key: 'A', name: 'Scheduler', ordered: true, position: 1, total: 2 },
+    });
+    const placed = (summary: string, details?: string) => alreadyPlaced(project, { summary, details }, laneOf);
+    expect(placed('Place VM-1 in lane A')).toMatch(/^already in lane A/);
+    expect(placed('Put VM-1 into the lane a')).toMatch(/^already in lane A/);
+    expect(placed('Lanes', 'Add VM-1 to lane A')).toBeNull(); // the summary names no task key
+    expect(placed('Move VM-1 from lane A to lane B')).toBeNull();
+    expect(placed('Move VM-1 out of lane A into a new lane')).toBeNull();
+    expect(placed('Remove VM-1 from lane A')).toBeNull();
+    expect(placed('Move VM-1 to lane B')).toBeNull(); // another lane: a real request
+    expect(placed('Move VM-1 to position 2 in lane A')).toBeNull();
+    expect(placed('Move VM-1 after VM-2 in lane A')).toBeNull();
+    expect(placed('Place VM-1 in lane A and VM-3 in lane B')).toBeNull();
+    expect(placed('Lane A is slow, please look at VM-1')).toBeNull();
   });
 });

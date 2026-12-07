@@ -51,8 +51,29 @@ export interface ControllerRequestsOptions {
   laneOf?: (project: Project, taskRef: string) => { task_key: string; lane: TaskLane } | null;
 }
 
-/** "place VM-1 in lane U", "put … into lane U", "add VM-1, VM-2 to lane U", "move … to lane U" (VM-1046). */
-const PLACEMENT_RE = /\b(?:place|put|add|move|assign|join)\b[^\n]*?\blane\s+([A-Za-z]{1,3})\b/i;
+/**
+ * "place VM-1 in lane U", "put … into lane U", "add VM-1, VM-2 to lane U", "move … to lane U" (VM-1046): the lane is
+ * the target (after in/into/to/onto).
+ */
+const PLACEMENT_RE =
+  /\b(?:place|put|add|move|assign|join)\b[^\n]*?\b(?:in|into|to|onto)\s+(?:the\s+)?lane\s+([A-Za-z]{1,3})\b/i;
+/**
+ * Not a plain placement, so never a no-op: taking a task out of a lane or moving it from one, or reordering it inside
+ * the lane (a position, before/after another task).
+ */
+const NOT_PLACEMENT_RE =
+  /\b(?:out|from|remove|removes|removing|leave|leaves|drop|unassign|detach|position|positions|before|after|first|last|reorder|order|top|bottom|front|end)\b/i;
+const MENTIONS_LANE_RE = /\blane\s+[A-Za-z]{1,3}\b/i;
+const LANE_RE = /\blane\s+([A-Za-z]{1,3})\b/gi;
+
+/** The target lane of a placement sentence, null when the text is not a plain placement into exactly one lane. */
+function placementLane(text: string): string | null {
+  const m = PLACEMENT_RE.exec(text);
+  if (!m) return null;
+  if (NOT_PLACEMENT_RE.test(text)) return null;
+  const lanes = new Set([...text.matchAll(LANE_RE)].map((l) => l[1]!.toUpperCase()));
+  return lanes.size === 1 ? m[1]!.toUpperCase() : null;
+}
 const TASK_KEY_RE = /\b[A-Z][A-Z0-9]{0,9}-\d+\b/g;
 
 /**
@@ -64,9 +85,10 @@ export function alreadyPlaced(
   body: Pick<ControllerRequestCreate, 'summary' | 'details' | 'task_ids'>,
   laneOf: NonNullable<ControllerRequestsOptions['laneOf']>,
 ): string | null {
-  const m = PLACEMENT_RE.exec(body.summary) ?? PLACEMENT_RE.exec(body.details ?? '');
-  if (!m) return null;
-  const wanted = m[1]!.toUpperCase();
+  // The summary decides when it reads as a placement; the details only when the summary does not mention a lane.
+  const text = MENTIONS_LANE_RE.test(body.summary) ? body.summary : (body.details ?? '');
+  const wanted = placementLane(text);
+  if (!wanted) return null;
   const refs = new Set([...(body.task_ids ?? []), ...(body.summary.match(TASK_KEY_RE) ?? [])]);
   if (refs.size === 0) return null;
   const placed: string[] = [];
