@@ -176,6 +176,21 @@ export function hasLegacyRecords(db: MasterDatabase): boolean {
 }
 
 /**
+ * Settings a legacy record owns (VM-1176): they follow the record, so one it dropped (an owner cleared on the Git
+ * providers panel) leaves the row too; the row's other settings stay.
+ */
+const LEGACY_SETTING_KEYS: Readonly<Record<string, readonly string[]>> = {
+  git_providers: ['owner', 'registry_namespace'],
+  accounts: ['account_kind'],
+};
+
+function withoutLegacyKeys(settings: Record<string, unknown>, table: string): Record<string, unknown> {
+  const next = { ...settings };
+  for (const k of LEGACY_SETTING_KEYS[table] ?? []) delete next[k];
+  return next;
+}
+
+/**
  * Mirrors the legacy records into integrations and pins the roles; idempotent. Runs synchronously; callers wrap it in
  * a transaction (the data migration does).
  */
@@ -511,7 +526,7 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
       kinds: [...new Set([...row.kinds, ...x.kinds])],
       url: x.url,
       auth: x.auth,
-      settings: { ...row.settings, ...x.settings },
+      settings: { ...withoutLegacyKeys(row.settings, x.table), ...x.settings },
       allowed_projects: x.allowed_projects,
       enabled: x.table === 'accounts' ? x.enabled : row.enabled,
       ...(x.mcp ? { mcp: { ...row.mcp, ...x.mcp } } : {}),

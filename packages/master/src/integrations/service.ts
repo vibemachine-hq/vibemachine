@@ -579,6 +579,10 @@ export class IntegrationService {
       if (mirrored) {
         if (body.kinds && kinds.some((k) => !mirrored.kinds.includes(k))) this.repo.update(legacyId, { kinds });
         if (runModes !== undefined) this.repo.update(legacyId, { run_modes: runModes });
+        // Settings the legacy record has no column for (the Changes mode, a poll interval) stay on the row (VM-1176).
+        if (Object.keys(settings).some((k) => !(k in mirrored.settings))) {
+          this.repo.update(legacyId, { settings: { ...mirrored.settings, ...settings } });
+        }
         const row = this.repo.get(legacyId)!;
         this.publish('integration.created', row, actor, `integration ${row.name} added (${row.provider})`);
         return this.entry(row);
@@ -679,7 +683,8 @@ export class IntegrationService {
 
   /**
    * A patch of a legacy-backed row (VM-819): the legacy part (name, url, credential, owner, allowed projects, enabled)
-   * goes to the legacy record and comes back through the mirror; kinds and other settings stay on the row.
+   * goes to the legacy record and comes back through the mirror; kinds and the settings (a git provider's replaced,
+   * VM-1176) stay on the row.
    */
   private patchLegacy(
     row: IntegrationRow,
@@ -694,7 +699,11 @@ export class IntegrationService {
     const mirrored = this.repo.get(row.id) ?? row;
     const rest = {
       ...(kinds ? { kinds } : {}),
-      ...(settings ? { settings: { ...mirrored.settings, ...settings } } : {}),
+      // A git provider's settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner
+      // goes too. Account rows keep what their record derives (`account_kind`) under the patch.
+      ...(settings
+        ? { settings: row.migrated_table === 'git_providers' ? settings : { ...mirrored.settings, ...settings } }
+        : {}),
       ...(body.enabled !== undefined && row.migrated_table !== 'accounts' ? { enabled: body.enabled } : {}),
       ...(mcp ? { mcp: { ...mirrored.mcp, ...mcp } } : {}),
       ...(runModes !== undefined ? { run_modes: runModes } : {}),
