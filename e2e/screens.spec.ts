@@ -3406,7 +3406,7 @@ test('project tabs: the active tab is fully in view on every tab after the count
   for (const tab of tabs) {
     await page.goto(`${base()}/projects/shop/${tab}`);
     await settle(page);
-    const row = page.getByRole('navigation', { name: 'Project sections' });
+    const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
     // The counts ("2", "1 live") arrive after the first render and widen their tabs.
     await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
     // The setup tabs sit behind More (VM-1144): their row is open while one of them is current.
