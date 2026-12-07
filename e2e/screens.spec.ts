@@ -9563,9 +9563,10 @@ test('settings: approvals from notifications — switch, per-channel override, w
     .filter({ has: page.getByText('Approvals from notifications', { exact: true }) })
     .last();
   const note = page.getByRole('note').filter({ hasText: 'can answer approvals' });
-  await expect(note).toContainText('Web push, Telegram, ntfy can answer approvals');
+  // Slack answers approvals too since VM-840 (VM-1199).
+  await expect(note).toContainText('Web push, Telegram, ntfy, Slack can answer approvals');
   await card.getByRole('radiogroup', { name: 'Approvals from Telegram' }).getByRole('radio', { name: 'Off' }).click();
-  await expect(note).toContainText('Web push, ntfy can answer approvals');
+  await expect(note).toContainText('Web push, ntfy, Slack can answer approvals');
   await card.getByRole('switch', { name: 'Approve or reject from a notification' }).click();
   await expect(note).toHaveCount(0);
   await expect(page.getByText('Approvals are answered in VibeMachine only; notifications link to them.')).toBeVisible();
