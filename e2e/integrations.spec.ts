@@ -128,6 +128,19 @@ test('old URLs land on the Integrations tabs; Settings keeps notification routin
   // Discord (VM-839): a webhook URL or a bot token with a channel id.
   await expect(page.getByLabel('Webhook URL or bot token (Discord) value')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Discord channel id' })).toBeVisible();
+  // Slack and Matrix (VM-840): webhook/bot token with an optional app token for buttons; homeserver, room, token.
+  await expect(page.getByLabel('Webhook URL or bot token (Slack) value')).toBeVisible();
+  await expect(page.getByLabel('App token for answer buttons (Slack) value')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Slack channel id' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Matrix homeserver' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Matrix room' })).toBeVisible();
+  await expect(page.getByLabel('Access token (Matrix) value')).toBeVisible();
+  // Email and the signed webhook (VM-841).
+  await expect(page.getByRole('textbox', { name: 'Email server' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Email recipients' })).toBeVisible();
+  await expect(page.getByLabel('Password (Email) value')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Webhook receiver' })).toBeVisible();
+  await expect(page.getByLabel('Signing secret (Webhook) value')).toBeVisible();
   await shot(page, info, 'integrations-notifications');
   await page.goto(`${base()}/settings?section=notifications`);
   await expect(

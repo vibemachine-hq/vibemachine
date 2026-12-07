@@ -28,6 +28,9 @@ import {
 import type { Repositories } from '../db/index.js';
 import { answerable, type AnswerLinks } from './answer-links.js';
 import type { DiscordChannel } from './discord.js';
+import type { DeliverChannel } from './deliver-channel.js';
+import type { MatrixChannel } from './matrix.js';
+import type { SlackChannel } from './slack.js';
 import type { NtfyChannel } from './ntfy.js';
 import type { TelegramChannel } from './telegram.js';
 import type { PushSubscriptionRecord } from '../db/repositories/system.js';
@@ -303,6 +306,12 @@ export class PushService {
   ntfy: NtfyChannel | null = null;
   /** The Discord channel (task VM-839), set by the app likewise. */
   discord: DiscordChannel | null = null;
+  /** The Slack and Matrix channels (task VM-840), set by the app likewise. */
+  slack: SlackChannel | null = null;
+  matrix: MatrixChannel | null = null;
+  /** Email and the signed webhook (task VM-841), set by the app likewise. */
+  smtp: DeliverChannel | null = null;
+  webhook: DeliverChannel | null = null;
   /** Signed answer links for web push buttons (task 488), set by the app; without them pushes only deep-link. */
   links: AnswerLinks | null = null;
 
@@ -325,12 +334,25 @@ export class PushService {
   }
 
   /** Where a notification goes now: web push subscriptions and/or Telegram. */
-  private targets(kind: NotifyEvent): { push: boolean; telegram: boolean; ntfy: boolean; discord: boolean } {
+  private targets(kind: NotifyEvent): {
+    push: boolean;
+    telegram: boolean;
+    ntfy: boolean;
+    discord: boolean;
+    slack: boolean;
+    matrix: boolean;
+    smtp: boolean;
+    webhook: boolean;
+  } {
     return {
       push: this.routed(kind, 'webpush') && this.repos.pushSubscriptions.list().length > 0,
       telegram: this.routed(kind, 'telegram') && this.telegram?.configured() != null,
       ntfy: this.routed(kind, 'ntfy') && this.ntfy?.configured() != null,
       discord: this.routed(kind, 'discord') && this.discord?.configured() != null,
+      slack: this.routed(kind, 'slack') && this.slack?.configured() != null,
+      matrix: this.routed(kind, 'matrix') && this.matrix?.configured() != null,
+      smtp: this.routed(kind, 'smtp') && this.smtp?.configured() != null,
+      webhook: this.routed(kind, 'webhook') && this.webhook?.configured() != null,
     };
   }
 
@@ -340,6 +362,18 @@ export class PushService {
 
   private discordSend(p: PushPayload, item?: InboxItem): void {
     void this.discord?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+  }
+
+  private slackSend(p: PushPayload, item?: InboxItem): void {
+    void this.slack?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+  }
+
+  private matrixSend(p: PushPayload, item?: InboxItem): void {
+    void this.matrix?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+  }
+
+  private deliverSend(ch: 'smtp' | 'webhook', p: PushPayload, item?: InboxItem): void {
+    void this[ch]?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
   }
 
   private telegramSend(p: { title: string; body: string; url: string }, item?: InboxItem): void {
@@ -460,7 +494,7 @@ export class PushService {
     const p = this.payloadFor(eventOf(envelope));
     if (!p) return null;
     const to = this.targets(p.kind);
-    if (!to.push && !to.telegram && !to.ntfy && !to.discord) return null;
+    if (!Object.values(to).some(Boolean)) return null;
     // Quiet hours (task 87): hold it for the digest unless it is urgent and urgent items may bypass.
     const { quiet, bypass } = this.quiet();
     if (quiet && !(p.urgent && bypass)) {
@@ -470,6 +504,10 @@ export class PushService {
     if (to.telegram) this.telegramSend(p.payload, p.item);
     if (to.ntfy) this.ntfySend(p.payload, p.item);
     if (to.discord) this.discordSend(p.payload, p.item);
+    if (to.slack) this.slackSend(p.payload, p.item);
+    if (to.matrix) this.matrixSend(p.payload, p.item);
+    if (to.smtp) this.deliverSend('smtp', p.payload, p.item);
+    if (to.webhook) this.deliverSend('webhook', p.payload, p.item);
     return to.push ? this.send(this.repos.pushSubscriptions.list(), this.withActions(p.payload, p.item)) : null;
   }
 
@@ -518,6 +556,10 @@ export class PushService {
       if (to('telegram') && this.telegram?.configured() != null) this.telegramSend(payload);
       if (to('ntfy') && this.ntfy?.configured() != null) this.ntfySend(payload);
       if (to('discord') && this.discord?.configured() != null) this.discordSend(payload);
+      if (to('slack') && this.slack?.configured() != null) this.slackSend(payload);
+      if (to('matrix') && this.matrix?.configured() != null) this.matrixSend(payload);
+      if (to('smtp') && this.smtp?.configured() != null) this.deliverSend('smtp', payload);
+      if (to('webhook') && this.webhook?.configured() != null) this.deliverSend('webhook', payload);
       if (!to('webpush')) return null;
       return await this.send(this.repos.pushSubscriptions.list(), payload);
     } catch (err) {
@@ -547,6 +589,10 @@ export class PushService {
     if (held.some((h) => this.routed(h.kind as NotifyEvent, 'telegram'))) this.telegramSend(digestMsg);
     if (held.some((h) => this.routed(h.kind as NotifyEvent, 'ntfy'))) this.ntfySend(digestMsg);
     if (held.some((h) => this.routed(h.kind as NotifyEvent, 'discord'))) this.discordSend(digestMsg);
+    if (held.some((h) => this.routed(h.kind as NotifyEvent, 'slack'))) this.slackSend(digestMsg);
+    if (held.some((h) => this.routed(h.kind as NotifyEvent, 'matrix'))) this.matrixSend(digestMsg);
+    if (held.some((h) => this.routed(h.kind as NotifyEvent, 'smtp'))) this.deliverSend('smtp', digestMsg);
+    if (held.some((h) => this.routed(h.kind as NotifyEvent, 'webhook'))) this.deliverSend('webhook', digestMsg);
     if (subs.length === 0) return null;
     return this.send(subs, digestMsg);
   }

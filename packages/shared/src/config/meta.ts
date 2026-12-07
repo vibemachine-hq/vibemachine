@@ -233,7 +233,16 @@ const num = (min?: number, max?: number): SettingControl => ({ kind: 'number', m
 const chips = (options?: readonly string[], labels?: Readonly<Record<string, string>>): SettingControl =>
   options ? { kind: 'chips', options, ...(labels ? { labels } : {}) } : { kind: 'chips' };
 /** Human names of the notification channels (VM-734). */
-const CHANNEL_LABELS = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy', discord: 'Discord' } as const;
+const CHANNEL_LABELS = {
+  webpush: 'Web push',
+  telegram: 'Telegram',
+  ntfy: 'ntfy',
+  discord: 'Discord',
+  slack: 'Slack',
+  matrix: 'Matrix',
+  smtp: 'Email',
+  webhook: 'Webhook',
+} as const;
 const json = { kind: 'json' } as const;
 const text = { kind: 'text' } as const;
 const FORBID_HELP =
@@ -1693,8 +1702,10 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.channels': {
       label: 'Notification channels',
       description:
-        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy or discord ' +
-        '(a channel webhook or bot; no answer buttons). Each channel needs its own setup below.',
+        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy, discord ' +
+        '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token), ' +
+        'matrix (a room), smtp (email) or webhook (a signed POST to your own receiver); the last three have no ' +
+        'answer buttons. Each channel needs its own setup below.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       basic: true,
       effect: 'immediate',
@@ -1768,6 +1779,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       nullLabel: 'not set',
     },
+    'notifications.telegram.controller_chat': {
+      label: 'Chat with the global controller',
+      description:
+        'Messages you write to the bot that answer no item go to the global controller, and its replies come back ' +
+        'to the chat. Approvals and confirmations it asks for are answered in VibeMachine only, never from Telegram.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+    },
     'notifications.discord.secret': {
       label: 'Discord webhook or bot token',
       description:
@@ -1786,6 +1806,143 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'webhook',
+    },
+    'notifications.slack.secret': {
+      label: 'Slack webhook or bot token',
+      description:
+        'Name of the vault secret holding a Slack incoming webhook URL (https://hooks.slack.com/services/…) or a bot ' +
+        'token (xoxb-…, scope chat:write). The value itself never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.slack.channel_id': {
+      label: 'Slack channel id (bot)',
+      description:
+        'Only with a bot token: the id of the channel the bot posts to (C…; channel details › About, at the bottom). ' +
+        'Invite the bot to it. Empty = the secret is a webhook URL.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'webhook',
+    },
+    'notifications.slack.app_token_secret': {
+      label: 'Slack app token (answer buttons)',
+      description:
+        'Name of the vault secret holding an app-level token (xapp-…, scope connections:write) of the same Slack app ' +
+        'with Socket Mode and Interactivity on. With it messages get answer buttons and presses reach VibeMachine ' +
+        'over Slack’s WebSocket, without a public address. Empty = no buttons, answer in VibeMachine.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'no buttons',
+    },
+    'notifications.matrix.homeserver': {
+      label: 'Matrix homeserver',
+      description: 'Client-server API address of the homeserver, e.g. https://matrix.example.com.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.matrix.token_secret': {
+      label: 'Matrix access token',
+      description:
+        'Name of the vault secret holding the access token of the account that posts (best a dedicated bot ' +
+        'account). The token itself never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.matrix.room': {
+      label: 'Matrix room',
+      description:
+        'The room the account has joined, as a room id (!abc:example.com) or an alias (#vibemachine:example.com).',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.server': {
+      label: 'Email server',
+      description:
+        'SMTP server as smtp://host[:port] (STARTTLS, port 587 by default) or smtps://host[:port] (TLS from the ' +
+        'start, port 465).',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.security': {
+      label: 'Email connection security',
+      description:
+        'Overrides what the server address implies: starttls, tls, or none (only for a relay on the same machine or ' +
+        'network; the login and messages travel unencrypted).',
+      control: { kind: 'select', options: ['starttls', 'tls', 'none'] },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'from the address',
+    },
+    'notifications.smtp.username': {
+      label: 'Email login',
+      description: 'User name for the SMTP login. Empty = no login (a relay that accepts the sender as is).',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'no login',
+    },
+    'notifications.smtp.password_secret': {
+      label: 'Email password',
+      description:
+        'Name of the vault secret holding the SMTP password (often an app password). It never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.from': {
+      label: 'Email sender',
+      description: 'Sender address; the server must accept it for the login.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.to': {
+      label: 'Email recipients',
+      description: 'Addresses every notification is sent to (at most 20).',
+      control: chips(),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'notifications.smtp.allow_self_signed': {
+      label: 'Accept a self-signed server certificate',
+      description:
+        'On = the server certificate is not verified (your own relay with a self-signed certificate). Anyone between ' +
+        'VibeMachine and the server could then read the login.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'notifications.webhook.url': {
+      label: 'Webhook receiver',
+      description: 'URL every routed notification is POSTed to as signed JSON.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.webhook.secret': {
+      label: 'Webhook signing secret',
+      description:
+        'Name of the vault secret (at least 16 characters) that signs each delivery: X-VibeMachine-Signature: ' +
+        'sha256=HMAC-SHA256(secret, "<X-VibeMachine-Timestamp>.<body>").',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
     },
     'notifications.ntfy.server': {
       label: 'ntfy server',

@@ -1,0 +1,91 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "conduit (scripts/it-services.mjs, matrixconduit/matrix-conduit:v0.9.0)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/versions",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"versions\":[\"r0.5.0\",\"r0.6.0\",\"v1.1\",\"v1.2\",\"v1.3\",\"v1.4\",\"v1.5\"],\"unstable_features\":{\"org.matrix.e2e_cross_signing\":true,\"org.matrix.msc3916.stable\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/account/whoami",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"errcode\":\"M_UNKNOWN_TOKEN\",\"error\":\"M_UNKNOWN_TOKEN: Unknown access token.\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/versions",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"versions\":[\"r0.5.0\",\"r0.6.0\",\"v1.1\",\"v1.2\",\"v1.3\",\"v1.4\",\"v1.5\"],\"unstable_features\":{\"org.matrix.e2e_cross_signing\":true,\"org.matrix.msc3916.stable\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/account/whoami",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"errcode\":\"M_UNKNOWN_TOKEN\",\"error\":\"M_UNKNOWN_TOKEN: Unknown access token.\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/versions",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"versions\":[\"r0.5.0\",\"r0.6.0\",\"v1.1\",\"v1.2\",\"v1.3\",\"v1.4\",\"v1.5\"],\"unstable_features\":{\"org.matrix.e2e_cross_signing\":true,\"org.matrix.msc3916.stable\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/account/whoami",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"errcode\":\"M_UNKNOWN_TOKEN\",\"error\":\"M_UNKNOWN_TOKEN: Unknown access token.\"}"
+      }
+    }
+  ]
+}

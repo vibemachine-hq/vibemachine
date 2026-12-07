@@ -22,6 +22,10 @@ import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
+import { MatrixIntegrationAdapter } from './integrations/notify-matrix.js';
+import { SlackIntegrationAdapter } from './integrations/notify-slack.js';
+import { SmtpIntegrationAdapter } from './integrations/notify-smtp.js';
+import { WebhookIntegrationAdapter } from './integrations/notify-webhook.js';
 import { NtfyIntegrationAdapter } from './integrations/notify-ntfy.js';
 import { TelegramIntegrationAdapter } from './integrations/notify-telegram.js';
 import { WebpushIntegrationAdapter, type WebpushDeps } from './integrations/notify-webpush.js';
@@ -89,6 +93,10 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new NtfyIntegrationAdapter());
   registry.registerBuiltin('adapter', new TelegramIntegrationAdapter());
   registry.registerBuiltin('adapter', new DiscordIntegrationAdapter());
+  registry.registerBuiltin('adapter', new SlackIntegrationAdapter());
+  registry.registerBuiltin('adapter', new MatrixIntegrationAdapter());
+  registry.registerBuiltin('adapter', new SmtpIntegrationAdapter());
+  registry.registerBuiltin('adapter', new WebhookIntegrationAdapter());
   registry.registerBuiltin('adapter', new WebpushIntegrationAdapter(() => webpush?.()));
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {

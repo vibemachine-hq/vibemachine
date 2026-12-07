@@ -88,6 +88,11 @@ export interface InboxServiceOptions {
    * its run id. Without it owner checks cannot be taken (503).
    */
   takeWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
+  /**
+   * Why a controller may not answer this approval right now, or null (task VM-842: the global controller answers no
+   * approval during a turn a Telegram message started, whatever `controllers.allow_approvals` says).
+   */
+  approvalHold?: (item: InboxItem, who: TaskActor) => string | null;
 }
 
 /** Thread note of a taken owner check (task VM-460); the controller's answer must carry evidence. */
@@ -791,6 +796,8 @@ export class InboxService {
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
     }
+    const hold = item.type === 'approval' && who.kind !== 'owner' ? this.opts.approvalHold?.(item, who) : null;
+    if (hold) throw new HttpError(403, 'forbidden', hold);
     // Owner checks answered by a controller (task VM-460): only with the evidence — what was run and what it showed.
     // The controller never answers an owner check it did not actually run; the skill `owner-checks` says how.
     if (

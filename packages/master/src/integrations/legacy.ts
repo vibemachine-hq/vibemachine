@@ -409,6 +409,78 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
         source: 'migrated',
       });
     }
+    // Slack and Matrix (VM-840): same pattern; Slack's app token (Socket Mode buttons) is the extra `app_token`.
+    if (usedChannels.has('slack') || n.slack.secret) {
+      derived.push({
+        table: 'config',
+        key: 'notifications.slack',
+        name: 'slack',
+        provider: 'slack',
+        kinds: ['notify'],
+        url: null,
+        auth: n.slack.secret
+          ? auth('token', n.slack.secret, n.slack.app_token_secret ? { app_token: n.slack.app_token_secret } : {})
+          : auth('none'),
+        settings: n.slack.channel_id ? { channel_id: n.slack.channel_id } : {},
+        allowed_projects: [],
+        enabled: true,
+        source: 'migrated',
+      });
+    }
+    if (usedChannels.has('matrix') || n.matrix.token_secret) {
+      derived.push({
+        table: 'config',
+        key: 'notifications.matrix',
+        name: 'matrix',
+        provider: 'matrix',
+        kinds: ['notify'],
+        url: n.matrix.homeserver?.replace(/\/+$/, '') ?? null,
+        auth: n.matrix.token_secret ? auth('token', n.matrix.token_secret) : auth('none'),
+        settings: n.matrix.room ? { room: n.matrix.room } : {},
+        allowed_projects: [],
+        enabled: true,
+        source: 'migrated',
+      });
+    }
+    // Email and the signed webhook (VM-841).
+    if (usedChannels.has('smtp') || n.smtp.server) {
+      derived.push({
+        table: 'config',
+        key: 'notifications.smtp',
+        name: 'smtp',
+        provider: 'smtp',
+        kinds: ['notify'],
+        url: n.smtp.server?.replace(/\/+$/, '') ?? null,
+        auth:
+          n.smtp.username && n.smtp.password_secret
+            ? { method: 'basic', secret: n.smtp.password_secret, username: n.smtp.username, extra: {} }
+            : auth('none'),
+        settings: {
+          ...(n.smtp.from ? { from: n.smtp.from } : {}),
+          ...(n.smtp.to.length ? { to: [...n.smtp.to] } : {}),
+          ...(n.smtp.security ? { security: n.smtp.security } : {}),
+          ...(n.smtp.allow_self_signed ? { allow_self_signed: true } : {}),
+        },
+        allowed_projects: [],
+        enabled: true,
+        source: 'migrated',
+      });
+    }
+    if (usedChannels.has('webhook') || n.webhook.url) {
+      derived.push({
+        table: 'config',
+        key: 'notifications.webhook',
+        name: 'webhook',
+        provider: 'webhook',
+        kinds: ['notify'],
+        url: n.webhook.url,
+        auth: n.webhook.secret ? auth('token', n.webhook.secret) : auth('none'),
+        settings: {},
+        allowed_projects: [],
+        enabled: true,
+        source: 'migrated',
+      });
+    }
   }
 
   for (const a of repos.accounts.list()) {

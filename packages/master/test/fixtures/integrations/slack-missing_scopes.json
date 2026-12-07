@@ -1,0 +1,94 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic (test/fake-chat-apis.ts fakeSlack); live suites check",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://slack.com/api/auth.test",
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-oauth-scopes": "chat:write,channels:read"
+        },
+        "body": "{\"ok\":true,\"url\":\"https://vibem-contract.slack.com/\",\"team\":\"VibeMachine Contract\",\"user\":\"vibem-contract\",\"team_id\":\"T0CONTRACT\",\"user_id\":\"U0CONTRACT\",\"bot_id\":\"B0CONTRACT\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://slack.com/api/conversations.info?channel=C0ELSEWHER",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":true,\"channel\":{\"id\":\"C0ELSEWHER\",\"name\":\"elsewhere\",\"is_member\":false,\"is_archived\":false}}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://slack.com/api/auth.test",
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-oauth-scopes": "chat:write,channels:read"
+        },
+        "body": "{\"ok\":true,\"url\":\"https://vibem-contract.slack.com/\",\"team\":\"VibeMachine Contract\",\"user\":\"vibem-contract\",\"team_id\":\"T0CONTRACT\",\"user_id\":\"U0CONTRACT\",\"bot_id\":\"B0CONTRACT\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://slack.com/api/conversations.info?channel=C0ELSEWHER",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":true,\"channel\":{\"id\":\"C0ELSEWHER\",\"name\":\"elsewhere\",\"is_member\":false,\"is_archived\":false}}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://slack.com/api/auth.test",
+        "body": ""
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-oauth-scopes": "chat:write,channels:read"
+        },
+        "body": "{\"ok\":true,\"url\":\"https://vibem-contract.slack.com/\",\"team\":\"VibeMachine Contract\",\"user\":\"vibem-contract\",\"team_id\":\"T0CONTRACT\",\"user_id\":\"U0CONTRACT\",\"bot_id\":\"B0CONTRACT\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://slack.com/api/conversations.info?channel=C0ELSEWHER",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":true,\"channel\":{\"id\":\"C0ELSEWHER\",\"name\":\"elsewhere\",\"is_member\":false,\"is_archived\":false}}"
+      }
+    }
+  ]
+}

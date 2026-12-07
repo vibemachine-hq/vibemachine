@@ -245,10 +245,17 @@ import { SshTarget, type SshTargetOptions } from './pipelines/targets/ssh.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
-import { TelegramChannel, type TelegramApi } from './push/telegram.js';
+import { GLOBAL_CONTROLLER_ACTOR, TelegramChannel, type TelegramApi } from './push/telegram.js';
 import { AnswerLinks } from './push/answer-links.js';
 import { DiscordChannel } from './push/discord.js';
 import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
+import { MatrixChannel } from './push/matrix.js';
+import { MatrixIntegrationAdapter } from './integrations/notify-matrix.js';
+import { SlackChannel, type SlackConnect } from './push/slack.js';
+import { SlackIntegrationAdapter } from './integrations/notify-slack.js';
+import { DeliverChannel, SMTP_CHANNEL, WEBHOOK_CHANNEL } from './push/deliver-channel.js';
+import { SmtpIntegrationAdapter, type SmtpTransport } from './integrations/notify-smtp.js';
+import { WebhookIntegrationAdapter } from './integrations/notify-webhook.js';
 import type { FetchLike } from './git/fetch.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
@@ -264,7 +271,7 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
-import type { Config, ExtensionRegistry, MergeBranchResult } from '@vibem/shared';
+import type { Config, ExtensionRegistry, IntegrationAdapter, MergeBranchResult } from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
@@ -318,7 +325,7 @@ import {
   type Correlation,
 } from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
-import { TaskService } from './tasks/index.js';
+import { TaskService, type TaskActor } from './tasks/index.js';
 import { unclaimedReview } from './tasks/test-scope.js';
 import {
   InlineSecrets,
@@ -506,6 +513,14 @@ export interface AppDeps {
   ntfyTransport?: NtfyTransport;
   /** The Discord channel's HTTP (task VM-839); fetch by default, a fake Discord in tests. */
   discordFetch?: FetchLike;
+  /** Slack's HTTP and Socket Mode WebSocket (task VM-840); fetch and `ws` by default, fakes in tests. */
+  slackFetch?: FetchLike;
+  slackConnect?: SlackConnect;
+  /** The Matrix homeserver's HTTP (task VM-840); fetch by default, a fake homeserver in tests. */
+  matrixFetch?: FetchLike;
+  /** Email's SMTP and the webhook's HTTP (task VM-841); the real ones by default, fakes in tests. */
+  smtpTransport?: SmtpTransport;
+  webhookFetch?: FetchLike;
   /**
    * The internal TLS of the node channel (task 260): the server also speaks TLS on its port with the CA's certificate
    * (`polyglot.ts`), serves the CA at `GET /nodes/ca` and puts its fingerprint on join tokens.
@@ -602,6 +617,11 @@ export async function buildApp({
   telegramApi,
   ntfyTransport,
   discordFetch,
+  slackFetch,
+  slackConnect,
+  matrixFetch,
+  smtpTransport,
+  webhookFetch,
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
   dbMaintenanceDir,
@@ -1429,6 +1449,8 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  // The Telegram channel (task VM-842): the inbox asks it whether a chat turn from Telegram runs.
+  let telegramRef: TelegramChannel | undefined;
   // Tasks filed by the mirror scan's "Fix and retry" (task VM-869); set once the task service exists below.
   let mirrorTaskService: TaskService | undefined;
   // SSH remotes (task 323): project deploy keys in the vault, host keys pinned on first connect.
@@ -3554,6 +3576,12 @@ export async function buildApp({
                   const run = await globalController.say(message, actor);
                   return { run_id: run.id };
                 },
+                // A turn a Telegram message started (task VM-842): the global controller approves nothing in it.
+                approvalHold: (_item: InboxItem, who: TaskActor) =>
+                  who.actor === GLOBAL_CONTROLLER_ACTOR && telegramRef?.chatTurnOpen()
+                    ? 'the global controller answers no approval during a turn started from Telegram: the owner ' +
+                      'approves it in VibeMachine'
+                    : null,
               }
             : {}),
         });
@@ -4087,7 +4115,25 @@ export async function buildApp({
           // Sends through the telegram integration adapter's notify facet (VM-838).
           ...(registry.get('adapter', 'telegram') ? { adapter: registry.get('adapter', 'telegram')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'telegram'),
+          // Two-way chat with the global controller (task VM-842).
+          ...(globalController
+            ? {
+                controller: {
+                  say: (text: string) => globalController.say(text, 'owner', [], { meta: { via: 'telegram' } }),
+                  actor: () => GLOBAL_CONTROLLER_ACTOR,
+                },
+              }
+            : {}),
+          ...(bus
+            ? {
+                events: bus,
+                audit: (summary: string, data: JsonObject) =>
+                  bus.publish({ type: 'telegram.ignored', actor: 'system', summary, data }),
+              }
+            : {}),
         });
+        telegramRef = telegram;
+        app.addHook('onClose', async () => telegram.close());
         push.telegram = telegram;
         // Signed one-time answer links (tasks 289, 488): ntfy buttons and web push actions.
         const links = new AnswerLinks({
@@ -4119,6 +4165,45 @@ export async function buildApp({
               ? { adapter: registry.get('adapter', 'discord')! }
               : {}),
         });
+        // Slack (task VM-840): posts through the slack adapter's notify facet; with the app token, answer buttons
+        // arrive over Socket Mode and answer as the owner.
+        const slack = new SlackChannel({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(slackFetch
+            ? { fetch: slackFetch, adapter: new SlackIntegrationAdapter({ fetch: slackFetch }) }
+            : registry.get('adapter', 'slack')
+              ? { adapter: registry.get('adapter', 'slack')! }
+              : {}),
+          ...(slackConnect ? { connect: slackConnect } : {}),
+          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'slack'),
+        });
+        push.slack = slack;
+        // Matrix (task VM-840): posts into one room through the matrix adapter's notify facet.
+        push.matrix = new MatrixChannel({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(matrixFetch
+            ? { adapter: new MatrixIntegrationAdapter({ fetch: matrixFetch }) }
+            : registry.get('adapter', 'matrix')
+              ? { adapter: registry.get('adapter', 'matrix')! }
+              : {}),
+        });
+        // Email and the signed webhook (task VM-841): deliver-only channels over their adapters' notify facets.
+        const adapterOf = (name: string, injected: IntegrationAdapter | null) =>
+          injected ?? registry.get('adapter', name) ?? null;
+        const smtpAdapter = adapterOf(
+          'smtp',
+          smtpTransport ? new SmtpIntegrationAdapter({ transport: smtpTransport }) : null,
+        );
+        const webhookAdapter = adapterOf(
+          'webhook',
+          webhookFetch ? new WebhookIntegrationAdapter({ fetch: webhookFetch, sleep: () => Promise.resolve() }) : null,
+        );
+        const channelDeps = { repos: db.repos, ...(secretVault ? { vault: secretVault } : {}) };
+        if (smtpAdapter) push.smtp = new DeliverChannel({ ...channelDeps, adapter: smtpAdapter }, SMTP_CHANNEL);
+        if (webhookAdapter)
+          push.webhook = new DeliverChannel({ ...channelDeps, adapter: webhookAdapter }, WEBHOOK_CHANNEL);
         // The webpush integration adapter's notify facet sends through this push service (VM-838).
         webpushDeps = {
           sendAll: (payload) => push.send(db.repos.pushSubscriptions.list(), payload),
@@ -4188,6 +4273,7 @@ export async function buildApp({
           const telegramLoop = new AbortController();
           app.addHook('onReady', async () => {
             telegram.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'telegram poll failed'));
+            slack.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'slack socket failed'));
             digestTimer = setInterval(() => {
               morning.tick();
               void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed'));

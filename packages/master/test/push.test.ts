@@ -13,9 +13,20 @@ import { loadEnv } from '../src/env.js';
 import { deviceLabel, VAPID_SECRET } from '../src/push/service.js';
 import type { PushTransport } from '../src/push/webpush.js';
 import { memoryDb } from './db.js';
-import { fakeDiscord, type FakeDiscord } from './fake-chat-apis.js';
+import {
+  fakeDiscord,
+  fakeMatrix,
+  fakeSlack,
+  type FakeDiscord,
+  type FakeMatrix,
+  type FakeSlack,
+} from './fake-chat-apis.js';
 
 const DISCORD_TOKEN = 'push-test-webhook-token-not-real-0123456789'; // secret-scan: allow (fake)
+const SLACK_BOT = 'xoxb-1-push-test-bot-token-not-real'; // secret-scan: allow (fake)
+const MATRIX_TOKEN = 'push-test-matrix-token-not-real-01'; // secret-scan: allow (fake)
+const SMTP_PASSWORD = 'push-test-smtp-password-not-real'; // secret-scan: allow (fake)
+const HOOK_SECRET = 'push-test-webhook-secret-not-real-01'; // secret-scan: allow (fake)
 
 const browserKeys = () => {
   const e = createECDH('prime256v1');
@@ -32,6 +43,10 @@ describe('web push API and notifier (task 86)', () => {
   let status: (url: string) => number;
   let ntfySent: Record<string, unknown>[];
   let discord: FakeDiscord;
+  let slack: FakeSlack;
+  let matrix: FakeMatrix;
+  let mails: { options: Record<string, unknown>; to: readonly string[]; message: string }[];
+  let hooks: { url: string; headers: Headers; body: Record<string, unknown> }[];
 
   beforeEach(async () => {
     db = memoryDb();
@@ -41,6 +56,15 @@ describe('web push API and notifier (task 86)', () => {
       webhook: { id: '1300000000000000077', token: DISCORD_TOKEN, channel: '1300000000000000010' },
       bot: { token: 'bot-not-real', channel: '1300000000000000020' },
     });
+    slack = fakeSlack({ webhook: 'PushTestWebhookNotReal01', bot: { token: SLACK_BOT, channel: 'C0VIBEMACH' } });
+    matrix = fakeMatrix({
+      url: 'https://matrix.example.com',
+      token: MATRIX_TOKEN,
+      room: '!room1:matrix.example.com',
+      alias: '#vibem:matrix.example.com',
+    });
+    mails = [];
+    hooks = [];
     status = () => 201;
     const transport: PushTransport = {
       post: async (url, headers) => {
@@ -61,6 +85,23 @@ describe('web push API and notifier (task 86)', () => {
       tokens,
       pushTransport: transport,
       discordFetch: (url, init) => discord.fetch(url, init),
+      slackFetch: (url, init) => slack.fetch(url, init),
+      matrixFetch: (url, init) => matrix.fetch(url, init),
+      smtpTransport: {
+        send: async (options, env, build) => {
+          mails.push({ options: { ...options }, to: env.to, message: build('<m1@mail.example.com>') });
+          return { accepted: [...env.to], rejected: [], messageId: '<m1@mail.example.com>' };
+        },
+        verify: async () => ({ from: null, rcpt: [] }),
+      },
+      webhookFetch: async (url, init) => {
+        hooks.push({
+          url,
+          headers: new Headers(init.headers),
+          body: JSON.parse(String(init.body)) as Record<string, unknown>,
+        });
+        return new Response(null, { status: 204 });
+      },
       ntfyTransport: {
         publish: async (_server, body) => {
           ntfySent.push(body);
@@ -221,6 +262,131 @@ describe('web push API and notifier (task 86)', () => {
     await call('POST', '/inbox', { type: 'question', title: 'Another', options: [{ key: 'a', label: 'A' }] });
     await settle();
     expect(discord.sent).toHaveLength(2);
+  });
+
+  it('Slack and Matrix (VM-840): routed items are posted with their options and link, test posts, secrets never leave', async () => {
+    for (const ch of ['slack', 'matrix']) {
+      expect((await call('POST', `/notifications/${ch}/test`)).body).toMatchObject({
+        ok: false,
+        error: expect.stringMatching(/not set up/),
+      });
+    }
+    const patch = await call('PATCH', '/config', {
+      notifications: {
+        channels: ['webpush', 'slack', 'matrix'],
+        slack: { secret: { value: SLACK_BOT }, channel_id: 'C0VIBEMACH' },
+        matrix: {
+          homeserver: 'https://matrix.example.com',
+          token_secret: { value: MATRIX_TOKEN },
+          room: '#vibem:matrix.example.com',
+        },
+        ui_url: 'http://vibem.lan:3100',
+        routes: { inbox_question: ['slack', 'matrix'] },
+      },
+    });
+    expect(patch.status, JSON.stringify(patch.body)).toBe(200);
+    const cfg = JSON.stringify((await call('GET', '/config')).body);
+    expect(cfg).not.toContain(SLACK_BOT);
+    expect(cfg).not.toContain(MATRIX_TOKEN);
+    expect((await call('POST', '/notifications/slack/test')).body).toEqual({ ok: true, error: null });
+    expect((await call('POST', '/notifications/matrix/test')).body).toEqual({ ok: true, error: null });
+    expect((await call('POST', '/notifications/slack/test', undefined, controller)).status).toBe(403);
+    expect((await call('POST', '/notifications/matrix/test', undefined, controller)).status).toBe(403);
+    const item = await call('POST', '/inbox', {
+      type: 'question',
+      title: 'Pick a cache',
+      options: [
+        { key: 'a', label: 'Redis' },
+        { key: 'b', label: 'Memory' },
+      ],
+    });
+    await settle();
+    expect(slack.sent).toHaveLength(2);
+    const blocks = JSON.stringify(slack.sent[1]!.body.blocks);
+    expect(blocks).toContain(`<http://vibem.lan:3100/inbox?item=${String(item.body.id)}|Pick a cache>`);
+    expect(blocks).toContain('Options: Redis · Memory'); // no app token: no buttons
+    expect(blocks).not.toContain('"actions"');
+    expect(matrix.sent).toHaveLength(2);
+    expect(matrix.sent[1]).toMatchObject({
+      room: '!room1:matrix.example.com',
+      content: { msgtype: 'm.notice', body: expect.stringContaining('Options: Redis · Memory') },
+    });
+    expect(String(matrix.sent[1]!.content.formatted_body)).toContain(
+      `<a href="http://vibem.lan:3100/inbox?item=${String(item.body.id)}">`,
+    );
+    // Off → nothing more is posted.
+    await call('PATCH', '/config', { notifications: { channels: ['webpush'] } });
+    await call('POST', '/inbox', { type: 'question', title: 'Another', options: [{ key: 'a', label: 'A' }] });
+    await settle();
+    expect(slack.sent).toHaveLength(2);
+    expect(matrix.sent).toHaveLength(2);
+  });
+
+  it('Email and webhook (VM-841): routed items are delivered with options and link, tests send, secrets never leave', async () => {
+    for (const ch of ['smtp', 'webhook']) {
+      expect((await call('POST', `/notifications/${ch}/test`)).body).toMatchObject({
+        ok: false,
+        error: expect.stringMatching(/not set up/),
+      });
+    }
+    const patch = await call('PATCH', '/config', {
+      notifications: {
+        channels: ['webpush', 'smtp', 'webhook'],
+        smtp: {
+          server: 'smtp://mail.example.com:2525',
+          username: 'mailer',
+          password_secret: { value: SMTP_PASSWORD },
+          from: 'vibem@mail.example.com',
+          to: ['owner@mail.example.com'],
+        },
+        webhook: { url: 'https://hooks.example.com/vibem', secret: { value: HOOK_SECRET } },
+        ui_url: 'http://vibem.lan:3100',
+        routes: { inbox_question: ['smtp', 'webhook'] },
+      },
+    });
+    expect(patch.status, JSON.stringify(patch.body)).toBe(200);
+    const cfg = JSON.stringify((await call('GET', '/config')).body);
+    expect(cfg).not.toContain(SMTP_PASSWORD);
+    expect(cfg).not.toContain(HOOK_SECRET);
+    expect((await call('POST', '/notifications/smtp/test')).body).toEqual({ ok: true, error: null });
+    expect((await call('POST', '/notifications/webhook/test')).body).toEqual({ ok: true, error: null });
+    expect((await call('POST', '/notifications/smtp/test', undefined, controller)).status).toBe(403);
+    expect(mails[0]!.options).toMatchObject({
+      host: 'mail.example.com',
+      port: 2525,
+      security: 'starttls',
+      username: 'mailer',
+      password: SMTP_PASSWORD,
+    });
+    const item = await call('POST', '/inbox', {
+      type: 'question',
+      title: 'Pick a cache',
+      options: [
+        { key: 'a', label: 'Redis' },
+        { key: 'b', label: 'Memory' },
+      ],
+    });
+    await settle();
+    expect(mails).toHaveLength(2);
+    expect(mails[1]!.to).toEqual(['owner@mail.example.com']);
+    expect(mails[1]!.message).toMatch(/^Subject: Pick a cache$/m);
+    expect(hooks).toHaveLength(2);
+    expect(hooks[1]!.url).toBe('https://hooks.example.com/vibem');
+    expect(hooks[1]!.headers.get('x-vibemachine-signature')).toMatch(/^sha256=[0-9a-f]{64}$/);
+    expect(hooks[1]!.body).toMatchObject({
+      event: 'notification',
+      title: expect.stringContaining('Pick a cache'),
+      url: `http://vibem.lan:3100/inbox?item=${String(item.body.id)}`,
+      options: [
+        { id: 'a', label: 'Redis' },
+        { id: 'b', label: 'Memory' },
+      ],
+    });
+    await call('PATCH', '/config', { notifications: { channels: ['webpush'] } });
+    await call('POST', '/inbox', { type: 'question', title: 'Another', options: [{ key: 'a', label: 'A' }] });
+    await settle();
+    expect(mails).toHaveLength(2);
+    expect(hooks).toHaveLength(2);
   });
 
   it('labels devices from their user agent', () => {

@@ -1,0 +1,175 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "conduit (scripts/it-services.mjs, matrixconduit/matrix-conduit:v0.9.0)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/versions",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"versions\":[\"r0.5.0\",\"r0.6.0\",\"v1.1\",\"v1.2\",\"v1.3\",\"v1.4\",\"v1.5\"],\"unstable_features\":{\"org.matrix.e2e_cross_signing\":true,\"org.matrix.msc3916.stable\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/account/whoami",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"user_id\":\"@vibem-bot:conduit.example.com\",\"device_id\":\"IO0iYvz4CN\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/directory/room/%23vibem-elsewhere%3Aconduit.example.com",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"room_id\":\"!6vcmtiD21HSj4OH7LF:conduit.example.com\",\"servers\":[\"conduit.example.com\"]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/joined_rooms",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"joined_rooms\":[\"!RsxozUMTwkYwqRBzH6:conduit.example.com\",\"!enFb7DG3j0Z0GZUEDY:conduit.example.com\"]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/versions",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"versions\":[\"r0.5.0\",\"r0.6.0\",\"v1.1\",\"v1.2\",\"v1.3\",\"v1.4\",\"v1.5\"],\"unstable_features\":{\"org.matrix.e2e_cross_signing\":true,\"org.matrix.msc3916.stable\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/account/whoami",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"user_id\":\"@vibem-bot:conduit.example.com\",\"device_id\":\"IO0iYvz4CN\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/directory/room/%23vibem-elsewhere%3Aconduit.example.com",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"room_id\":\"!6vcmtiD21HSj4OH7LF:conduit.example.com\",\"servers\":[\"conduit.example.com\"]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/joined_rooms",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"joined_rooms\":[\"!RsxozUMTwkYwqRBzH6:conduit.example.com\",\"!enFb7DG3j0Z0GZUEDY:conduit.example.com\"]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/versions",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"versions\":[\"r0.5.0\",\"r0.6.0\",\"v1.1\",\"v1.2\",\"v1.3\",\"v1.4\",\"v1.5\"],\"unstable_features\":{\"org.matrix.e2e_cross_signing\":true,\"org.matrix.msc3916.stable\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/account/whoami",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"user_id\":\"@vibem-bot:conduit.example.com\",\"device_id\":\"IO0iYvz4CN\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/directory/room/%23vibem-elsewhere%3Aconduit.example.com",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"room_id\":\"!6vcmtiD21HSj4OH7LF:conduit.example.com\",\"servers\":[\"conduit.example.com\"]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/_matrix/client/v3/joined_rooms",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"joined_rooms\":[\"!RsxozUMTwkYwqRBzH6:conduit.example.com\",\"!enFb7DG3j0Z0GZUEDY:conduit.example.com\"]}"
+      }
+    }
+  ]
+}

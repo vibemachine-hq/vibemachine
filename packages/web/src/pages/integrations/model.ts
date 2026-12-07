@@ -205,6 +205,7 @@ const NO_URL = new Set([
   'openrouter',
   'telegram',
   'discord',
+  'slack',
   'dockerhub',
   'ghcr',
 ]);
