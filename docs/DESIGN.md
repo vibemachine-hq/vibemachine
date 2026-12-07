@@ -284,6 +284,9 @@ palette still jumps to Activity, Jobs and History by name.
   milestone bar), "+ New" in the header, bottom tab bar ("More" leads to Jobs/Settings).
 - **Milestones** (`Milestones`): legend + "+ Milestone"; `MilestoneCard` per milestone, current one with orange
   border; acceptance and "checked by test run #…" meta; "tasks →" links to the Board filtered by milestone.
+  VM-1016: a `Segmented` "By progress" (default: open milestones by share of done tasks, highest first) · "Plan
+  order" (`?sort=order`, the only view with the move up/down arrows) and a "Hide finished (n)" switch remembered per
+  browser; finished milestones are always listed last, and hidden ones leave a "n finished hidden · Show" line.
 - **Chats** (`Chats`): left `ChatList` with "New chat" popover (provider Claude/Codex, model, effort, node; note
   that with an active run the chat gets its own worktree `vibem/chat-<n>`); right: chat header (title, provider ·
   model pill, branch pill, node · tokens, Open in Workbench, Merge changes), transcript with collapsed tool calls,
