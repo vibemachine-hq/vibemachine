@@ -222,3 +222,68 @@ describe('vibem chat follow-up (VM-1002)', () => {
     });
   });
 });
+
+describe('vibem chat table|chart (VM-1003)', () => {
+  it('shows CSV or JSON rows as a table and a dataset as a chart; refuses neither or both', async () => {
+    const project = m.db.repos.projects.create({ slug: 'chatdata', name: 'Chat data' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
+    const table = await vibem(
+      ['chat', 'table', 'Run costs', '--rows', 'run,cost,note\ndev,1.5,\ntest,0.25,slow', '--sort', 'cost:asc'],
+      env,
+    );
+    expect(table.code, table.err.join('\n')).toBe(0);
+    expect(table.out[0]).toMatch(/^\S{26} shown in the chat \(shown: 2 rows\)$/);
+    const chart = await vibem(
+      [
+        'chat',
+        'chart',
+        'Runs by mode',
+        '--dataset',
+        'run_stats',
+        '--group-by',
+        'mode',
+        '--range',
+        '24h',
+        '--type',
+        'bar',
+      ],
+      env,
+    );
+    expect(chart.code, chart.err.join('\n')).toBe(0);
+    const json = await vibem(
+      ['chat', 'chart', 'Points', '--rows', '[{"x":"a","y":1}]', '--series', 'y', '-m', 'Two **points**'],
+      env,
+    );
+    expect(json.code, json.err.join('\n')).toBe(0);
+    const [t, c, j] = m.db.repos.chatRequests.listByRun(run.id);
+    expect(t).toMatchObject({
+      kind: 'table',
+      state: 'answered',
+      spec: {
+        rows: [
+          { run: 'dev', cost: 1.5, note: null },
+          { run: 'test', cost: 0.25, note: 'slow' },
+        ],
+        sort: { key: 'cost', dir: 'asc' },
+      },
+    });
+    expect(c).toMatchObject({
+      kind: 'chart',
+      spec: { type: 'bar', dataset: { name: 'run_stats', group_by: 'mode', range: '24h', project: 'chatdata' } },
+    });
+    expect(j).toMatchObject({ spec: { series: ['y'], text: 'Two **points**' } });
+    const neither = await vibem(['chat', 'table', 'x'], env);
+    expect(neither.code).not.toBe(0);
+    expect(neither.err.join('\n')).toMatch(/either --rows or --dataset/);
+    const bad = await vibem(['chat', 'chart', 'x', '--dataset', 'nope'], env);
+    expect(bad.err.join('\n')).toMatch(/--dataset: one of account_usage/);
+  });
+});
