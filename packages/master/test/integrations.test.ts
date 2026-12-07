@@ -174,10 +174,16 @@ describe('integrations API (VM-817)', () => {
       needs_url: true,
       presets: [{ id: 'codeberg', label: 'Codeberg', url: 'https://codeberg.org', settings: {} }],
     });
-    expect(items.find((i) => i.provider === 'harbor')).toMatchObject({
+    expect(items.find((i) => i.provider === 'dockerhub')).toMatchObject({
       adapter: false,
       auth_methods: [],
       needs_url: null,
+    });
+    expect(items.find((i) => i.provider === 'harbor')).toMatchObject({
+      kinds: ['registry'],
+      adapter: true,
+      auth_methods: ['basic', 'token'],
+      needs_url: true,
     });
     expect(items.map((i) => i.provider)).toEqual([...items.map((i) => i.provider)].sort());
   });
