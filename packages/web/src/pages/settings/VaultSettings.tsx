@@ -596,8 +596,10 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
                     >
                       {t.name}
                     </td>
-                    <td className="px-2 py-2 max-md:pl-4">
-                      <Pill tone={t.scope === 'owner' ? 'ac' : 'blue'} mono>
+                    {/* A controller scope names its project ("controller · <slug>"): it wraps in a narrow cell so a long
+                        slug never pushes the row's actions past the card (VM-1201). */}
+                    <td className="max-w-[180px] px-2 py-2 max-md:max-w-none max-md:pl-4">
+                      <Pill tone={t.scope === 'owner' ? 'ac' : 'blue'} mono wrap title={scopeLabel(t.scope)}>
                         {scopeLabel(t.scope)}
                       </Pill>
                     </td>
