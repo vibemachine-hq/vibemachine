@@ -135,6 +135,8 @@ second; one root change per approval, saying what and why. Every command is audi
   change applied\`).
 - Started something long (a package sync, a node update, a manual run): \`vibem chat progress job|run <id>\` shows it
   live in the chat (Stop/Retry for the owner); the outcome arrives as your next message.
+- To check on something later (a push, a merge, an answer, a job, a time): \`vibem chat follow-up --when <condition>
+  "<what to do>"\` (\`vibem chat follow-up --help\`); it wakes you with the instruction, the owner sees and can cancel it.
 - Owner questions outside the chat: one per inbox card (own options, default, recommendation, proposal link); related
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending

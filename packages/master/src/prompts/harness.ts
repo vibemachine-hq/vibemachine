@@ -47,6 +47,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   applies). Away from the chat: one question per inbox card; related ones share a group.
 - Long work you started (package sync, node update, manual run): \`vibem chat progress job|run <id>\` shows it live;
   the outcome is your next message.
+- Check back later yourself: \`vibem chat follow-up --when merged:<KEY>|in:2h|… "<what to do>"\` wakes you with it.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why. On approval the master runs exactly
@@ -247,6 +248,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '464fdcd0d2248805d3804d5f668ba19d0b8da404fa423bcc4b79fbfe5655685a', // merge VM-1106 (chat windows + approved calls run by the master + credentials)
     'd20f6588b7996c3e01cf035381a6493e4af9ddaa48a299079a8da3da6f980446', // task VM-1001 (progress cards)
     '8c443160df8b7563540a9c3c26788dfa3906266fdf593d20f1cc8127188f365e', // merge VM-1107 (VM-1106 controller rules + progress cards)
+    '6ab70766467da08450a8f8d366170d999be6820a0231ce3ce0c63f525a03da84', // task VM-1002 (follow-ups)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)
