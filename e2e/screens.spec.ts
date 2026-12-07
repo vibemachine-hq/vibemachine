@@ -13843,7 +13843,7 @@ test('usage: the Tokens tile sub line adds up to its value, cache included (VM-3
     const m = /([\d.]+)([kM]?)/.exec(t)!;
     return Number(m[1]) * (m[2] === 'M' ? 1e6 : m[2] === 'k' ? 1e3 : 1);
   };
-  const value = num((await tile.locator('.font-mono').innerText()).trim());
+  const value = num((await tile.locator('.font-mono:not([data-delta])').innerText()).trim());
   const sub = (await tile.locator('.line-clamp-2').innerText()).replace(/\s+/g, ' ');
   const parts = sub.split(' · ');
   expect(parts.map((p) => p.replace(/^[\d.]+[kM]? /, ''))).toEqual(['in', 'out', 'cache']);
@@ -18579,8 +18579,8 @@ test('usage period switcher: every section follows the period, deltas vs the pre
     await page.getByRole('button', { name: 'Custom', exact: true }).click();
     const from = day(Date.now() - 3 * 86_400_000);
     const to = day(Date.now() - 86_400_000);
-    await page.getByLabel('From').fill(from);
-    await page.getByLabel('To').fill(to);
+    await page.getByLabel('From', { exact: true }).fill(from);
+    await page.getByLabel('To', { exact: true }).fill(to);
     await settle(page);
     expect(page.url()).toContain(`from=${from}`);
     expect(page.url()).toContain(`to=${to}`);
