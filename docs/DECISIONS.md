@@ -4040,3 +4040,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   not on legacy-backed rows (accounts, git providers), whose records keep plain vault names until their migration; a
   secrets integration's own credential stays local (no chains, no loops). AppRole's role id goes in `auth.username`
   (not a secret by Vault's design), the secret id in the vault.
+- **2026-12-07 — A stdio "MCP for agents" server is one shared sidecar per integration on one node, reached over the
+  node channel (task VM-1058).** The master cannot run containers itself, so the sidecar lives on a node and every
+  JSON-RPC message travels as `mcp.sidecar` (protocol 43) answered by `command.result`, like `mcp.check`; no new tunnel
+  or port. A stdio server is a single MCP session, so the sidecar initializes it once, answers each caller's
+  `initialize` from that result and maps request ids, instead of one container per run (memory) or per MCP session (the
+  proxy is stateless). It runs the run image only: the credential reaches the process through the image entrypoint's
+  session-secret line, never Docker `Env`; a custom image would need that entrypoint. Node choice is sticky to the last
+  node while it stays connected (one warm sidecar), with an optional `node` on the toggle; a credential needs a secure
+  channel, like secrets. Idle sidecars stop after 10 minutes and the master stops them after integration writes that
+  switch the form off; a master restart forgets where they run, so those idle out.

@@ -4200,7 +4200,7 @@ full backups and `vibem-master restore` are in §15.
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
-  `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|image_build|job)`,
+  `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
   `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
   `vibem.node` (ULID of the creating node; task 232). Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
@@ -6219,8 +6219,13 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
 `vibem issue ls|show|comment` call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
 to the repo host until tracker adapters exist), with `repo` defaulting to the project's only repo on that integration,
-else its workspace repo. Not yet: MCP tools generated from the op catalog in vibem-mcp, the stdio sidecar, per-run
-tokens and the toggle on the card (follow-up tasks of VM-821).
+else its workspace repo. The stdio form (VM-1058): `mcp.server {transport: stdio, command, args, env, credential_env,
+memory_mb, node}` runs the server in the run image in a sidecar container on a node (kind `mcp_sidecar`, memory-capped,
+default 256 MB, removed when idle for 10 minutes, when the toggle goes off and when the node restarts) with the
+credential in `credential_env` as a session secret; the master forwards each message over the node channel (protocol 43
+`mcp.sidecar`) to the toggle's node or a connected one on a secure channel, and the sidecar holds one MCP session for
+every caller. Not yet: MCP tools generated from the op catalog in vibem-mcp and per-run tokens (follow-up tasks of
+VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
   `ci.status`, `ci.logs`, `registry.tags`, `deploy.status`, `deploy.logs`, … with a JSON schema for args and result.
