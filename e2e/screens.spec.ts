@@ -1751,6 +1751,94 @@ test('apply as owner (VM-998): what, why, risk and a diff preview; Reject needs 
   await check(page, w, info, 'vm998-owner-action-applied', { keepLayout: true });
 });
 
+test('plan window (VM-999): untick and edit items, Apply selected; the per-item results show afterwards', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const task = (id: string, title: string, priority: number) => ({
+    id,
+    kind: 'task',
+    title,
+    checked: true,
+    fields: [
+      { key: 'type', value: 'feature', options: ['feature', 'bug', 'chore'] },
+      { key: 'priority', value: priority },
+      { key: 'acceptance', value: 'Pages of 50 with a cursor; the last page says so', multiline: true },
+    ],
+  });
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2P', 'plan', {
+    title: 'Paging for the runs list',
+    text: 'Three tasks and a decision; untick what you do not want.',
+    items: [
+      task('api', 'Cursor paging for GET /runs', 1),
+      task('ui', 'Load more button on the runs page (довга назва, щоб перевірити перенос рядка на телефоні)', 2),
+      task('cli', 'vibem run ls --cursor', 3),
+      { id: 'mem', kind: 'memory', title: 'Decision: cursor paging everywhere', checked: false, fields: [] },
+    ],
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    Object.assign(request, {
+      state: 'answered',
+      answer: {
+        approved: [
+          {
+            id: 'api',
+            kind: 'task',
+            title: 'Cursor paging for GET /runs and /tasks',
+            fields: {},
+            edited: ['title', 'priority'],
+          },
+          { id: 'cli', kind: 'task', title: 'vibem run ls --cursor', fields: {}, edited: [] },
+        ],
+        declined: ['ui', 'mem'],
+        results: [
+          { item: 'api', status: 'applied', ref: 'SHOP-90' },
+          { item: 'cli', status: 'failed', note: 'duplicate of SHOP-12' },
+        ],
+      },
+      summary: '2 of 4 approved (1 edited) · 1 applied, 1 failed',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'plan');
+  await expect(card).toContainText('3 of 4 selected');
+  await card.getByRole('checkbox', { name: /^Include: Load more button/ }).uncheck();
+  await card.getByRole('button', { name: 'Edit Cursor paging for GET /runs' }).click();
+  await card
+    .getByRole('textbox', { name: 'Title of Cursor paging for GET /runs' })
+    .fill('Cursor paging for GET /runs and /tasks');
+  await card.locator('[data-item="api"]').getByRole('spinbutton', { name: 'priority' }).fill('0');
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm999-plan-pending', { keepLayout: true });
+  await card.getByRole('button', { name: 'Apply selected (2)' }).click();
+  await expect
+    .poll(() => answers)
+    .toEqual([
+      {
+        answer: {
+          items: [
+            { id: 'api', approved: true, title: 'Cursor paging for GET /runs and /tasks', fields: { priority: 0 } },
+            { id: 'ui', approved: false },
+            { id: 'cli', approved: true },
+            { id: 'mem', approved: false },
+          ],
+        },
+      },
+    ]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  const items = card.getByRole('list', { name: 'Plan items' });
+  await expect(items).toContainText('created SHOP-90');
+  await expect(items).toContainText('failed: duplicate of SHOP-12');
+  await check(page, w, info, 'vm999-plan-answered', { keepLayout: true });
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');

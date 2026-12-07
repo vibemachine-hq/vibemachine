@@ -1,10 +1,11 @@
-import { ChatRequestFormSpec, ChatRequestQuestionsSpec, type ChatRequest } from '@vibem/shared';
+import { ChatRequestFormSpec, ChatRequestPlanSpec, ChatRequestQuestionsSpec, type ChatRequest } from '@vibem/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
 import { formAnswerBody, initialForm, missingFields } from './FormRequestCard.js';
 import { previewDiff } from './OwnerActionRequestCard.js';
+import { initialPlan, invalidItems, planAnswerBody } from './PlanRequestCard.js';
 import { initialQuestions, missingQuestions, questionsAnswerBody } from './QuestionsRequestCard.js';
 
 const questions = ChatRequestQuestionsSpec.parse({
@@ -208,5 +209,79 @@ describe('owner action window (VM-998)', () => {
     ]);
     const unified = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n';
     expect(previewDiff(unified, '/config')[0]).toMatchObject({ path: 'x', add: 1, del: 1 });
+  });
+});
+
+describe('plan window (VM-999)', () => {
+  const plan = ChatRequestPlanSpec.parse({
+    title: 'Paging for the runs list',
+    items: [
+      {
+        id: 'api',
+        kind: 'task',
+        title: 'Cursor paging for GET /runs',
+        fields: [
+          { key: 'type', value: 'feature', options: ['feature', 'bug'] },
+          { key: 'priority', value: 1 },
+          { key: 'milestone', value: 'M5', readonly: true },
+        ],
+      },
+      { id: 'lane', kind: 'lane', title: 'Open lane W "Paging"', checked: false },
+      { id: 'mem', kind: 'memory', title: 'Decision: cursor paging everywhere', details: 'Same for **tasks**.' },
+    ],
+  });
+
+  it('lists the items with checkboxes, kinds and fields; Apply selected counts them', () => {
+    const html = render(req({ kind: 'plan', spec: plan }));
+    expect(html).toContain('data-kind="plan"');
+    expect(html).toContain('aria-label="Include: Cursor paging for GET /runs"');
+    expect(html).toContain('>Lane<');
+    expect(html).toContain('priority: <span class="text-tx2">1<');
+    expect(html).toContain('2 of 3 selected');
+    expect(html).toContain('Apply selected (2)');
+  });
+
+  it('sends every item, edits only where changed; a number field without a number blocks it', () => {
+    const state = initialPlan(plan);
+    state.api = {
+      ...state.api!,
+      title: 'Cursor paging for GET /runs and /tasks',
+      fields: { ...state.api!.fields, priority: '0' },
+    };
+    state.lane = { ...state.lane!, checked: true };
+    state.mem = { ...state.mem!, checked: false };
+    expect(invalidItems(plan, state)).toEqual([]);
+    expect(planAnswerBody(plan, state)).toEqual({
+      items: [
+        { id: 'api', approved: true, title: 'Cursor paging for GET /runs and /tasks', fields: { priority: 0 } },
+        { id: 'lane', approved: true },
+        { id: 'mem', approved: false },
+      ],
+    });
+    state.api = { ...state.api!, fields: { ...state.api!.fields, priority: 'high' } };
+    expect(invalidItems(plan, state)).toEqual(['api']);
+  });
+
+  it('afterwards: approved items with their results, declined ones struck through', () => {
+    const html = render(
+      req({
+        kind: 'plan',
+        spec: plan,
+        state: 'answered',
+        answer: {
+          approved: [
+            { id: 'api', kind: 'task', title: 'Cursor paging', fields: {}, edited: ['title'] },
+            { id: 'mem', kind: 'memory', title: 'Decision: cursor paging everywhere', fields: {}, edited: [] },
+          ],
+          declined: ['lane'],
+          results: [{ item: 'api', status: 'applied', ref: 'VM-1200' }],
+        },
+        summary: '2 of 3 approved (1 edited) · 1 applied',
+      }),
+    );
+    expect(html).toContain('created VM-1200');
+    expect(html).toContain('edited title');
+    expect(html).toContain('waiting for the session');
+    expect(html).toContain('line-through');
   });
 });
