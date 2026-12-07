@@ -8,6 +8,7 @@
 import type { MilestoneCreate, MilestonePatch, MilestoneView, Task, TaskStatus } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 import type { Tone } from '../../ui/kit.js';
+import { sortRows, statusRank, type Sort, type SortColumns } from '../../ui/sort.js';
 
 export type MilestoneClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -35,20 +36,50 @@ export function isFinished(m: Pick<MilestoneView, 'status'>): boolean {
 /**
  * How the Milestones page lists them (VM-1016): `progress` (default) = open ones by share of done tasks, highest
  * first, then plan order; `order` = plan order (the order the move arrows change). Finished ones always come last, in
- * plan order.
+ * plan order. VM-1129: any field of the sort row (`?sort=`, `-` = descending): key, title, status (by the VM-1015
+ * order: open before done, so finished ones last only then follow the direction) and task count; finished ones stay
+ * last for every field but status.
  */
 export type MilestoneListSort = 'progress' | 'order';
 
-export function listMilestones(ms: readonly MilestoneView[], sort: MilestoneListSort): MilestoneView[] {
-  const planned = sortMilestones(ms);
-  const open = planned.filter((m) => !isFinished(m));
-  const share = (m: MilestoneView) => {
-    const { done, total } = progressOf(m);
-    return total ? done / total : 0;
+export const MILESTONE_SORT_FALLBACK: Sort = { key: 'progress', dir: 'desc' };
+
+export const MILESTONE_SORT_FIELDS = [
+  { k: 'progress', label: 'Progress' },
+  { k: 'order', label: 'Plan order' },
+  { k: 'key', label: 'Key' },
+  { k: 'title', label: 'Title' },
+  { k: 'status', label: 'Status' },
+  { k: 'tasks', label: 'Tasks' },
+] as const;
+
+function shareOf(m: MilestoneView): number {
+  const { done, total } = progressOf(m);
+  return total ? done / total : 0;
+}
+
+/** Sort columns over `planned` (the plan order: `order` sorts by the position in it). */
+export function milestoneSortColumns(planned: readonly MilestoneView[] = []): SortColumns<MilestoneView> {
+  const at = new Map(planned.map((m, i) => [m.id, i]));
+  return {
+    progress: { value: shareOf, first: 'desc' },
+    order: { value: (m) => at.get(m.id) ?? m.order },
+    key: { value: (m) => milestoneNumber(m.key) },
+    title: { value: (m) => m.title.toLowerCase() },
+    status: { value: (m) => statusRank(m.status) },
+    tasks: { value: (m) => progressOf(m).total, first: 'desc' },
   };
-  // Array sort is stable: equal shares keep plan order.
-  if (sort === 'progress') open.sort((a, b) => share(b) - share(a));
-  return [...open, ...planned.filter(isFinished)];
+}
+
+export function listMilestones(ms: readonly MilestoneView[], sort: MilestoneListSort | Sort): MilestoneView[] {
+  const s: Sort =
+    typeof sort === 'string' ? (sort === 'order' ? { key: 'order', dir: 'asc' } : MILESTONE_SORT_FALLBACK) : sort;
+  const planned = sortMilestones(ms);
+  // Stable: equal values keep plan order.
+  const rows = sortRows(planned, s, milestoneSortColumns(planned));
+  if (s.key === 'status') return rows;
+  const finished = s.key === 'progress' ? planned : rows;
+  return [...rows.filter((m) => !isFinished(m)), ...finished.filter(isFinished)];
 }
 
 /** The milestone being worked on: the first one in order that is not done. */

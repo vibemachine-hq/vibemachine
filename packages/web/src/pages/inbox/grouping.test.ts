@@ -58,6 +58,8 @@ describe('filters', () => {
     expect(parseShow('archive')).toBe('all');
     expect(parseSort('oldest')).toBe('oldest');
     expect(parseSort('x')).toBe('urgent');
+    expect(parseSort('status')).toBe('status');
+    expect(parseSort('toString')).toBe('urgent');
   });
 });
 
@@ -73,6 +75,14 @@ describe('order', () => {
     expect(sorted.map((i) => i.id)).toEqual([urgent, blocking, auto, autoLater, old, fyiAuto].map((i) => i.id));
     expect([auto, old].sort(compareItems('oldest'))[0]).toBe(old);
     expect([old, auto].sort(compareItems('newest'))[0]).toBe(auto);
+    // VM-1129: status by the VM-1015 order (open, expired, resolved), newest first within; type; title.
+    const resolved = item({ status: 'resolved' });
+    const expired = item({ status: 'expired' });
+    expect([resolved, old, expired, auto].sort(compareItems('status'))).toEqual([auto, old, expired, resolved]);
+    const notice = item({ type: 'notice', title: 'a' });
+    const approval = item({ type: 'approval', title: 'B' });
+    expect([notice, approval].sort(compareItems('type'))[0]).toBe(approval);
+    expect([approval, notice].sort(compareItems('title'))[0]).toBe(notice);
   });
 });
 

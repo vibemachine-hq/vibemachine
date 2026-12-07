@@ -2,7 +2,8 @@
  * Jobs (task 375, mockups `Jobs.dc.html` / `JobsPhone.dc.html`, SPEC §17.20): background jobs (image builds, MCP and
  * tool installs, prunes, gc, exports, …) newest first with status and kind chips, a table on desktop and cards on the
  * phone; a job opens a drawer with progress, error, attempts, its log (per attempt, polled while it runs) and
- * Cancel / Retry / Download log.
+ * Cancel / Retry / Download log. VM-1129: the table's headers sort it (`?sort=`, default newest start first, status
+ * live work first); phone cards get the same sort as a row of fields above them.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
@@ -14,6 +15,7 @@ import { ago, fullTime } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
+import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
 import { Button } from './controls.js';
 import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
@@ -71,6 +73,26 @@ export function sortJobs<J extends Pick<Job, 'status' | 'created_at' | 'started_
   return [...jobs].sort((a, b) => rank(a) - rank(b) || (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
 }
 
+/** Sort columns of the jobs list (VM-1129); the time is the start, else the queueing. */
+export function jobSortColumns(projects: Project[], nodes: Node[]): SortColumns<Job> {
+  return {
+    job: { value: (j) => j.kind },
+    scope: { value: (j) => target(j, projects, nodes) },
+    status: { value: (j) => statusRank(j.status) },
+    progress: { value: (j) => (j.status === 'succeeded' ? 100 : j.progress.percent), first: 'desc' },
+    attempts: { value: (j) => j.attempts, first: 'desc' },
+    time: { value: (j) => j.started_at ?? j.created_at, first: 'desc' },
+  };
+}
+
+const JOB_SORT_FIELDS = [
+  { k: 'time', label: 'Started' },
+  { k: 'status', label: 'Status' },
+  { k: 'job', label: 'Job' },
+  { k: 'scope', label: 'Scope' },
+  { k: 'progress', label: 'Progress' },
+] as const;
+
 export function useJobs() {
   return useQuery({
     queryKey: JOBS_KEY,
@@ -91,6 +113,8 @@ export function JobsPage() {
   const q = useJobs();
   const projects = useProjects().data ?? [];
   const nodes = useNodeList().data ?? [];
+  const table = useTableSort(jobSortColumns(projects, nodes));
+  const sortProps = { sort: table.sort, onSort: table.toggle };
   const set = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
     if (v === null) next.delete(k);
@@ -101,7 +125,8 @@ export function JobsPage() {
   if (!q.data) return <Note>Loading…</Note>;
   const jobs = q.data;
   const kinds = [...new Set(jobs.map((j) => j.kind))].sort();
-  const shown = sortJobs(jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind)));
+  // Ties keep the live-first order of `sortJobs` (task 392).
+  const shown = table.sorted(sortJobs(jobs.filter((j) => matchesStatus(j, status) && (!kind || j.kind === kind))));
   const selected = open ? (jobs.find((j) => j.id === open) ?? null) : null;
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
@@ -150,18 +175,19 @@ export function JobsPage() {
             <thead>
               {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
               <tr className="border-b border-bd text-left text-[12px] text-tx3">
-                <th className="px-4 py-2 font-normal">Job</th>
-                <th className="px-2 py-2 font-normal">Scope</th>
-                <th className="px-2 py-2 font-normal">Status</th>
-                <th className="px-2 py-2 font-normal">Progress</th>
-                <th className="px-2 py-2 font-normal">Attempts</th>
-                <th className="px-4 py-2 text-right font-normal">Started</th>
+                <SortTh className="px-4 py-2 font-normal" label="Job" k="job" {...sortProps} />
+                <SortTh className="px-2 py-2 font-normal" label="Scope" k="scope" {...sortProps} />
+                <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />
+                <SortTh className="px-2 py-2 font-normal" label="Progress" k="progress" {...sortProps} />
+                <SortTh className="px-2 py-2 font-normal" label="Attempts" k="attempts" {...sortProps} />
+                <SortTh className="px-4 py-2 text-right font-normal" label="Started" k="time" right {...sortProps} />
               </tr>
             </thead>
             <tbody>
               {shown.map((j) => (
                 <tr
                   key={j.id}
+                  data-status={j.status}
                   {...rowProps()}
                   className={`${ROW} border-b border-bd last:border-0 ${open === j.id ? 'bg-s2' : ''}`}
                 >
@@ -194,9 +220,10 @@ export function JobsPage() {
               ))}
             </tbody>
           </table>
+          <SortBar className="border-b border-bd px-3 py-1 md:hidden" fields={JOB_SORT_FIELDS} {...sortProps} />
           <ul className="divide-y divide-bd md:hidden">
             {shown.map((j) => (
-              <li key={j.id} className="flex flex-col">
+              <li key={j.id} data-status={j.status} className="flex flex-col">
                 <button
                   type="button"
                   onClick={() => set('job', j.id)}

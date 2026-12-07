@@ -2,7 +2,8 @@
  * History & undo (task 381, artboard History; SPEC §17.18, API.md "Global" /history): pick an entity (global config,
  * project settings, a task or a milestone), see every stored version newest first, the field diff of the selected
  * version against the one before it, and revert to that earlier version (applied as a new version). Below: undo by
- * actor and time range — a dry-run preview of `POST /history/undo`, then apply.
+ * actor and time range — a dry-run preview of `POST /history/undo`, then apply. VM-1129: a sort row over the versions
+ * (`?sort=`: time newest first by default, actor, change).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Automation, HistoryEntry, HistoryUndoResult, Milestone, Task } from '@vibem/shared';
@@ -12,6 +13,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { boardKey, loadBoard } from './board/model.js';
 import { Button, Dialog } from './controls.js';
 
@@ -287,6 +289,18 @@ export function HistoryPage() {
   );
 }
 
+/** Sort of the version list (VM-1129); the time is the version number (versions only grow). */
+export const VERSION_SORT_COLUMNS: SortColumns<HistoryEntry> = {
+  time: { value: (h) => h.version, first: 'desc' },
+  actor: { value: (h) => h.actor },
+  change: { value: (h) => h.op },
+};
+const VERSION_SORT_FIELDS = [
+  { k: 'time', label: 'Time' },
+  { k: 'actor', label: 'Actor' },
+  { k: 'change', label: 'Change' },
+] as const;
+
 function Versions({
   kind,
   entityId,
@@ -307,6 +321,7 @@ function Versions({
       (await api.ops.listHistory({ query: { entity: kind, id: entityId, limit: 100 } })).items as HistoryEntry[],
   });
   const [confirm, setConfirm] = useState(false);
+  const table = useTableSort(VERSION_SORT_COLUMNS);
   const revert = useMutation({
     mutationFn: (version: number) =>
       api.ops.revertHistory({ body: { entity: kind, id: entityId, version } }) as Promise<HistoryEntry>,
@@ -347,8 +362,11 @@ function Versions({
             {title}
           </span>
         </span>
+        {list.length > 1 ? (
+          <SortBar className="px-1.5 pb-1" fields={VERSION_SORT_FIELDS} sort={table.sort} onSort={table.toggle} />
+        ) : null}
         <ul aria-label="Versions" className="flex max-h-[520px] flex-col gap-0.5 overflow-y-auto">
-          {list.map((h) => {
+          {table.sorted(list).map((h) => {
             const on = h.version === current.version;
             return (
               <li key={h.seq}>

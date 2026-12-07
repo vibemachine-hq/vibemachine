@@ -5,6 +5,7 @@
  * "Export now" writes the docs into the workspace repo. Phones show the list, then the entry with a back button.
  * Filters and the selection live in the URL (`kinds`, `q`, `superseded`, `entry`). VM-1018: the page opens with the
  * project state, decisions and facts; run summaries and notes appear when their chip is on, a search covers every kind.
+ * VM-1129: a sort row orders the list (`?sort=`: created, newest first by default; title; kind; a search's best match).
  */
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,6 +17,7 @@ import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
@@ -29,6 +31,9 @@ import {
   listedKinds,
   memoryListKey,
   memoryListQuery,
+  memorySortColumns,
+  memorySortFallback,
+  memorySortFields,
   parseMemoryFilter,
   parseTags,
   patchOf,
@@ -102,7 +107,9 @@ export function MemoryPage({ project }: { project: Project }) {
   }, [q]);
   // The current state entry is the pinned "Project state" row; State alone lists its history.
   const listed = listedKinds(filter) as string[];
-  const items = (list.data?.pages.flatMap((p) => p.items) ?? []).filter((m) => listed.includes(m.kind));
+  const loaded = (list.data?.pages.flatMap((p) => p.items) ?? []).filter((m) => listed.includes(m.kind));
+  const table = useTableSort(memorySortColumns(loaded, filter.q), { fallback: memorySortFallback(filter.q) });
+  const items = table.sorted(loaded);
   const selected = entryId && entryId !== 'state' ? items.find((m) => m.id === entryId) : undefined;
   const showState = !filter.q.trim() && filter.kinds.includes('state');
   const hidden = hiddenKinds(filter);
@@ -153,6 +160,9 @@ export function MemoryPage({ project }: { project: Project }) {
             New
           </Button>
         </div>
+        {loaded.length > 1 ? (
+          <SortBar fields={memorySortFields(filter.q)} sort={table.sort} onSort={table.toggle} />
+        ) : null}
         <ul className="flex flex-col gap-1.5">
           {showState ? (
             <li>

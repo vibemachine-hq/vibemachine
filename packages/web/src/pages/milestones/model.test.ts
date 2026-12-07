@@ -70,6 +70,14 @@ describe('milestone list model (task 64)', () => {
     // M3: 2 of 2 counted = 100 %; M2 and M5 25 % (plan order); M4 none.
     expect(listMilestones(list, 'progress').map((m) => m.key)).toEqual(['M3', 'M2', 'M5', 'M4', 'M6', 'M1']);
     expect(listMilestones(list, 'order').map((m) => m.key)).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M1']);
+    // VM-1129: the same with the sort row's values, and the other fields; finished last except by status.
+    const keys = (key: string, dir: 'asc' | 'desc') => listMilestones(list, { key, dir }).map((m) => m.key);
+    expect(keys('progress', 'desc')).toEqual(['M3', 'M2', 'M5', 'M4', 'M6', 'M1']);
+    expect(keys('order', 'desc')).toEqual(['M5', 'M4', 'M3', 'M2', 'M1', 'M6']);
+    expect(keys('key', 'desc')).toEqual(['M5', 'M4', 'M3', 'M2', 'M6', 'M1']);
+    expect(keys('tasks', 'desc')).toEqual(['M5', 'M2', 'M3', 'M4', 'M1', 'M6']);
+    expect(keys('status', 'asc')).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M1']);
+    expect(keys('status', 'desc')).toEqual(['M6', 'M1', 'M2', 'M3', 'M4', 'M5']);
   });
 
   it('sorts by order then key number; the current milestone is the first not done', () => {

@@ -5,7 +5,17 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { JOBS_KEY, JobsPage, jobDuration, jobLogsKey, jobsSummary, matchesStatus, sortJobs } from './JobsPage.js';
+import { sortRows } from '../ui/sort.js';
+import {
+  JOBS_KEY,
+  JobsPage,
+  jobDuration,
+  jobLogsKey,
+  jobSortColumns,
+  jobsSummary,
+  matchesStatus,
+  sortJobs,
+} from './JobsPage.js';
 import { NODES_KEYS } from './NodesPage.js';
 
 const now = new Date().toISOString();
@@ -126,5 +136,44 @@ describe('jobs order (task 392)', () => {
       j('q-new', 'queued', '2026-11-27T05:05:00Z'),
     ];
     expect(sortJobs(jobs).map((x) => x.id)).toEqual(['run', 'q-new', 'q-old', 'new-failed', 'old-done']);
+  });
+});
+
+describe('jobs sort (VM-1129)', () => {
+  const j = (id: string, status: string, created: string, started: string | null = null, kind = 'gc') =>
+    ({ id, kind, status, created_at: created, started_at: started, progress: { percent: 0 } }) as unknown as Job;
+  const jobs = [
+    j('old-done', 'succeeded', '2026-11-27T01:00:00Z', '2026-11-27T01:00:05Z', 'prune'),
+    j('q', 'queued', '2026-11-27T05:00:00Z', null, 'export'),
+    j('failed', 'failed', '2026-11-27T04:00:00Z', '2026-11-27T04:00:01Z', 'image_build'),
+    j('run', 'running', '2026-11-27T03:00:00Z', '2026-11-27T03:00:01Z', 'mcp_install'),
+  ];
+  const cols = jobSortColumns([], []);
+  it('default newest first (start, else queueing); status live work first; by job kind', () => {
+    expect(sortRows(jobs, { key: 'time', dir: 'desc' }, cols).map((x) => x.id)).toEqual([
+      'q',
+      'failed',
+      'run',
+      'old-done',
+    ]);
+    expect(sortRows(jobs, { key: 'status', dir: 'asc' }, cols).map((x) => x.id)).toEqual([
+      'run',
+      'q',
+      'failed',
+      'old-done',
+    ]);
+    expect(sortRows(jobs, { key: 'job', dir: 'asc' }, cols).map((x) => x.kind)).toEqual([
+      'export',
+      'image_build',
+      'mcp_install',
+      'prune',
+    ]);
+  });
+
+  it('the table headers sort with aria-sort and the phone cards get a sort row; the URL picks the sort', () => {
+    expect(render('/activity/jobs')).toMatch(/aria-sort="descending"><button[^>]*>Started/);
+    const html = render('/activity/jobs?sort=status');
+    expect(html).toMatch(/aria-sort="ascending"><button[^>]*>Status/);
+    expect(html).toContain('aria-label="Sort by"');
   });
 });

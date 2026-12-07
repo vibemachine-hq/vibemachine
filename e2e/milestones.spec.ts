@@ -1,7 +1,8 @@
 /**
  * Task VM-1016: the Milestones page lists open milestones by share of done tasks (highest first), finished ones always
  * last; "Plan order" (`?sort=order`) brings back the move arrows; "Hide finished" hides the finished ones and is
- * remembered in this browser across reloads. At 1280 px and 390 px.
+ * remembered in this browser across reloads. VM-1129: the sort row (key, status, …) with the sort in `?sort=`. At
+ * 1280 px and 390 px.
  */
 import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
@@ -66,18 +67,31 @@ test('milestones: by progress, finished last, plan order with arrows, Hide finis
   await page.goto(url);
   await expect(page.getByRole('list', { name: 'Milestones' }).locator('article')).toHaveCount(4);
   expect(await order()).toEqual(['M3', 'M2', 'M4', 'M1']);
-  await expect(page.getByRole('radio', { name: 'By progress' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-sort="desc"]', { hasText: 'Progress' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Move M2 up' })).toHaveCount(0);
   await shot(page, info, 'milestones1016-progress');
 
   // Plan order: the arrows are back and stop at the finished one.
-  await page.getByRole('radio', { name: 'Plan order' }).click();
+  await page.getByRole('button', { name: 'Plan order', exact: true }).click();
   await expect(page).toHaveURL(/[?&]sort=order/);
   await expect.poll(order).toEqual(['M2', 'M3', 'M4', 'M1']);
   await expect(page.getByRole('button', { name: 'Move M4 down' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Move M3 up' })).toBeEnabled();
-  await page.getByRole('radio', { name: 'By progress' }).click();
-  await expect(page).not.toHaveURL(/sort=order/);
+  // VM-1129: Key sorts by number, a second click reverses (finished ones stay last); Progress brings the default back.
+  await page.getByRole('button', { name: 'Key', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]sort=key(&|$)/);
+  await expect.poll(order).toEqual(['M2', 'M3', 'M4', 'M1']);
+  await page.getByRole('button', { name: /^Key/ }).click();
+  await expect(page).toHaveURL(/[?&]sort=-key(&|$)/);
+  await expect.poll(order).toEqual(['M4', 'M3', 'M2', 'M1']);
+  // Status (the VM-1015 order): open ones first, the finished one last.
+  await page.getByRole('button', { name: 'Status', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
+  expect((await order()).at(-1)).toBe('M1');
+  await shot(page, info, 'milestones1129-status');
+  await page.getByRole('button', { name: 'Progress', exact: true }).click();
+  await expect(page).not.toHaveURL(/sort=/);
+  await expect.poll(order).toEqual(['M3', 'M2', 'M4', 'M1']);
 
   // Hide finished: gone with a Show link, still hidden after a reload, Show brings it back.
   const hide = page.getByRole('switch', { name: 'Hide finished milestones' });

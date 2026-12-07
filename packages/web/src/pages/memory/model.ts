@@ -5,6 +5,7 @@
  * kind; run summaries and notes appear when their chip is on.
  */
 import type { Memory } from '@vibem/shared';
+import { DEFAULT_SORT, type Sort, type SortColumns } from '../../ui/sort.js';
 
 export type MemoryKindKey = 'state' | 'decision' | 'fact' | 'run_summary' | 'note';
 
@@ -134,4 +135,32 @@ export function patchOf(m: Memory, f: EntryForm): Record<string, unknown> {
   const tags = parseTags(f.tags);
   if (tags.join(',') !== m.tags.join(',')) out['tags'] = tags;
   return out;
+}
+
+/**
+ * Sort of the entry list (VM-1129, `?sort=`): newest first by default, a search keeps the server's best-match order
+ * (`match`) unless a field is picked. Sorts the loaded pages; "Load more" adds older entries.
+ */
+export function memorySortFallback(q: string): Sort {
+  return q.trim() ? { key: 'match', dir: 'asc' } : DEFAULT_SORT;
+}
+
+export function memorySortFields(q: string): { k: string; label: string }[] {
+  return [
+    ...(q.trim() ? [{ k: 'match', label: 'Best match' }] : []),
+    { k: 'time', label: 'Created' },
+    { k: 'title', label: 'Title' },
+    { k: 'kind', label: 'Kind' },
+  ];
+}
+
+/** `listed` = the entries in the server's order (the search rank with a query). */
+export function memorySortColumns(listed: readonly Pick<Memory, 'id'>[], q: string): SortColumns<Memory> {
+  const at = new Map(listed.map((m, i) => [m.id, i]));
+  return {
+    ...(q.trim() ? { match: { value: (m: Memory) => at.get(m.id) } } : {}),
+    time: { value: (m) => m.created_at, first: 'desc' },
+    title: { value: (m) => m.title.toLowerCase() },
+    kind: { value: (m) => KIND_LABEL[m.kind as MemoryKindKey] ?? m.kind },
+  };
 }

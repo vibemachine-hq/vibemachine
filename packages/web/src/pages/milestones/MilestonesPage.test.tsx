@@ -101,7 +101,7 @@ describe('milestones screen (task 64)', () => {
 
   it('plan order keeps the arrows; they never cross from open to finished (VM-1016)', () => {
     const html = render('/projects/shop/milestones?sort=order');
-    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Plan order/);
+    expect(html).toMatch(/data-sort="asc"><button[^>]*>Plan order/);
     expect(html.indexOf('Оплата')).toBeLessThan(html.indexOf('Launch'));
     expect(html.indexOf('Launch')).toBeLessThan(html.indexOf('Catalogue'));
     expect(html).toMatch(/aria-label="Move M2 up"[^>]*disabled=""/);

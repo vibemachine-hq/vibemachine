@@ -6,6 +6,7 @@
  * its tasks (each opens the Board's task drawer, `?task=KEY`), edit and delete. Every write carries If-Match.
  * VM-1016: open milestones sort by share of done tasks (highest first; `?sort=order` = plan order, where the move
  * arrows are), finished ones always last and hidden by a "Hide finished" switch remembered in this browser.
+ * VM-1129: a sort row (`SortBar`) — progress, plan order, key, title, status, tasks — with the sort in `?sort=`.
  * VM-1023: each open card shows its pace, tasks left and expected finish range (`forecast.ts`); `?view=graph` swaps
  * the cards for the dependency graph (`MilestoneGraph`).
  */
@@ -18,6 +19,7 @@ import { ApiError, errorMessage } from '../../lib/api.js';
 import { actorLabel, ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
+import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented, Toggle } from '../controls.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
@@ -37,6 +39,9 @@ import {
   findMilestone,
   isFinished,
   listMilestones,
+  MILESTONE_SORT_FALLBACK,
+  MILESTONE_SORT_FIELDS,
+  milestoneSortColumns,
   milestoneFormOf,
   moveMilestone,
   progressOf,
@@ -48,7 +53,6 @@ import {
   validateMilestoneForm,
   type Breakdown,
   type MilestoneForm,
-  type MilestoneListSort,
 } from './model.js';
 
 /** "Hide finished" on the Milestones page (VM-1016), remembered per browser like the Board's view settings. */
@@ -85,13 +89,9 @@ export function MilestonesPage({ project }: { project: Project }) {
 
   const ms = sortMilestones(milestones.data ?? []);
   const empty = Boolean(milestones.data) && ms.length === 0;
-  const sort: MilestoneListSort = params.get('sort') === 'order' ? 'order' : 'progress';
-  const setSort = (v: MilestoneListSort) => {
-    const next = new URLSearchParams(params);
-    if (v === 'order') next.set('sort', 'order');
-    else next.delete('sort');
-    setParams(next, { replace: true });
-  };
+  const table = useTableSort(milestoneSortColumns(), { fallback: MILESTONE_SORT_FALLBACK });
+  const sort = table.sort;
+  const planOrder = sort.key === 'order' && sort.dir === 'asc';
   const view: 'cards' | 'graph' = params.get('view') === 'graph' ? 'graph' : 'cards';
   const setView = (v: 'cards' | 'graph') => {
     const next = new URLSearchParams(params);
@@ -153,13 +153,7 @@ export function MilestonesPage({ project }: { project: Project }) {
           />
           {view === 'cards' ? (
             <>
-              <Segmented<MilestoneListSort>
-                label="Sort milestones"
-                value={sort}
-                options={['progress', 'order']}
-                labels={{ progress: 'By progress', order: 'Plan order' }}
-                onChange={setSort}
-              />
+              <SortBar fields={MILESTONE_SORT_FIELDS} sort={sort} onSort={table.toggle} />
               <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-tx2">
                 <Toggle on={hideFinished} label="Hide finished milestones" onChange={setHideFinished} />
                 {`Hide finished${finished ? ` (${finished})` : ''}`}
@@ -209,7 +203,7 @@ export function MilestonesPage({ project }: { project: Project }) {
                       current={m.id === current?.id}
                       first={!prev || isFinished(prev) !== isFinished(m)}
                       last={!next || isFinished(next) !== isFinished(m)}
-                      movable={sort === 'order'}
+                      movable={planOrder}
                       busy={reorder.isPending}
                       onOpen={() => setOpen(m.key)}
                       onMove={(dir) => reorder.mutate({ id: m.id, dir })}

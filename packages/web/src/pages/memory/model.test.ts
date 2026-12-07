@@ -1,5 +1,6 @@
 import type { Memory } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
+import { sortRows } from '../../ui/sort.js';
 import {
   ALL_KINDS,
   allKinds,
@@ -8,6 +9,9 @@ import {
   hiddenKinds,
   listedKinds,
   memoryListQuery,
+  memorySortColumns,
+  memorySortFallback,
+  memorySortFields,
   parseMemoryFilter,
   parseTags,
   patchOf,
@@ -87,5 +91,28 @@ describe('memory model (task 69)', () => {
       tags: ['db'],
     });
     expect(formOf({ ...m, kind: 'run_summary' } as Memory).kind).toBe('decision');
+  });
+});
+
+describe('memory sort (VM-1129)', () => {
+  const e = (id: string, title: string, kind: string, created_at: string) =>
+    ({ ...m, id, title, kind, created_at }) as unknown as Memory;
+  const list = [
+    e('a', 'beta', 'fact', '2026-12-01T00:00:00Z'),
+    e('b', 'Alpha', 'decision', '2026-12-03T00:00:00Z'),
+    e('c', 'gamma', 'note', '2026-12-02T00:00:00Z'),
+  ];
+  it('newest first by default; a search keeps the best match unless a field is picked', () => {
+    expect(memorySortFallback('')).toEqual({ key: 'time', dir: 'desc' });
+    expect(memorySortFallback(' q ')).toEqual({ key: 'match', dir: 'asc' });
+    expect(memorySortFields('').map((f) => f.k)).toEqual(['time', 'title', 'kind']);
+    expect(memorySortFields('x')[0]!.k).toBe('match');
+    const ids = (s: { key: string; dir: 'asc' | 'desc' }, q = '') =>
+      sortRows(list, s, memorySortColumns(list, q)).map((x) => x.id);
+    expect(ids({ key: 'time', dir: 'desc' })).toEqual(['b', 'c', 'a']);
+    expect(ids({ key: 'title', dir: 'asc' })).toEqual(['b', 'a', 'c']);
+    expect(ids({ key: 'kind', dir: 'asc' })).toEqual(['b', 'a', 'c']);
+    expect(ids({ key: 'match', dir: 'asc' }, 'x')).toEqual(['a', 'b', 'c']);
+    expect(ids({ key: 'match', dir: 'desc' }, 'x')).toEqual(['c', 'b', 'a']);
   });
 });

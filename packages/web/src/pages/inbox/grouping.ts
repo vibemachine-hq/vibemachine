@@ -2,9 +2,11 @@
  * Inbox grouping, filters and order (task VM-929, design VM-928): pure helpers, unit-tested. Items group by project
  * (global items under *Platform*), then by their first linked task (*Not tied to a task* without one). A card ranks
  * urgent → blocking → soonest auto-answer → oldest; a task group by its best card, a project group by its best task
- * group. *Needs me* vs *FYI* splits the item types.
+ * group. *Needs me* vs *FYI* splits the item types. VM-1129: also by status (the VM-1015 order: open first, then
+ * expired, resolved), type or title, newest first within each.
  */
 import type { InboxItem, InboxProjectRef, InboxTaskRef, InboxType } from '@vibem/shared';
+import { statusRank } from '../../ui/sort.js';
 
 /** Types that need the owner's answer (questions, decisions, approvals, owner checks, proposals, blocked, limits). */
 export const NEEDS_ME_TYPES = [
@@ -27,11 +29,14 @@ export const FYI_TYPES = [
 ] as const satisfies readonly InboxType[];
 
 export type InboxShow = 'all' | 'needs' | 'fyi';
-export type InboxSort = 'urgent' | 'oldest' | 'newest';
+export type InboxSort = 'urgent' | 'oldest' | 'newest' | 'status' | 'type' | 'title';
 export const INBOX_SORTS: Record<InboxSort, string> = {
   urgent: 'Most urgent first',
   oldest: 'Oldest first',
   newest: 'Newest first',
+  status: 'By status',
+  type: 'By type',
+  title: 'By title',
 };
 
 export function isFyi(type: InboxType): boolean {
@@ -44,7 +49,7 @@ export function parseShow(v: string | null): InboxShow {
   return v === 'needs' || v === 'fyi' ? v : 'all';
 }
 export function parseSort(v: string | null): InboxSort {
-  return v === 'oldest' || v === 'newest' ? v : 'urgent';
+  return v !== null && v !== 'urgent' && Object.hasOwn(INBOX_SORTS, v) ? (v as InboxSort) : 'urgent';
 }
 /** The type chips of a view: both sets in All (with a divider between), one set otherwise. */
 export function typesOf(show: InboxShow): readonly InboxType[][] {
@@ -53,7 +58,8 @@ export function typesOf(show: InboxShow): readonly InboxType[][] {
   return [[...NEEDS_ME_TYPES], [...FYI_TYPES]];
 }
 
-type Rankable = Pick<InboxItem, 'id' | 'type' | 'urgency' | 'blocking' | 'status' | 'auto_resolve_at' | 'created_at'>;
+type Rankable = Pick<InboxItem, 'id' | 'type' | 'urgency' | 'blocking' | 'status' | 'auto_resolve_at' | 'created_at'> &
+  Partial<Pick<InboxItem, 'title'>>;
 
 /** When an open item that needs the owner answers itself (agent decisions confirm themselves: not an auto-answer). */
 export function autoAnswerAt(item: Pick<InboxItem, 'type' | 'status' | 'auto_resolve_at'>): string | null {
@@ -65,6 +71,12 @@ export function compareItems(sort: InboxSort): (a: Rankable, b: Rankable) => num
   const age = (a: Rankable, b: Rankable) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
   if (sort === 'oldest') return age;
   if (sort === 'newest') return (a, b) => -age(a, b);
+  if (sort === 'status') return (a, b) => statusRank(a.status) - statusRank(b.status) || -age(a, b);
+  if (sort === 'type') return (a, b) => a.type.localeCompare(b.type) || -age(a, b);
+  if (sort === 'title') {
+    return (a, b) =>
+      (a.title ?? '').localeCompare(b.title ?? '', undefined, { numeric: true, sensitivity: 'base' }) || -age(a, b);
+  }
   return (a, b) => {
     const open = (i: Rankable) => i.status === 'open';
     const urgent = (i: Rankable) => open(i) && i.urgency === 'urgent';

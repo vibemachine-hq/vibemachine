@@ -16291,6 +16291,66 @@ test('tables sort by a click on a column header, the direction toggles and the s
   await check(page, w, info, 'vm1015-artifacts-by-size');
 });
 
+test('card lists sort too: jobs by status (live first) in the table and the phone cards, memory by title; the sort stays in the URL (VM-1129)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const rank = (s: string) =>
+    s === 'running' ? 0 : s === 'queued' ? 1 : ['failed', 'cancelled'].includes(s) ? 4 : s === 'succeeded' ? 5 : 3;
+
+  // Jobs: newest start first by default; Status puts running before queued, failed/cancelled, succeeded last.
+  await page.goto(`${base()}/activity/jobs`);
+  await settle(page);
+  const statuses = async () =>
+    (
+      await page
+        .locator(phone ? 'li[data-status]' : 'tbody tr[data-status]')
+        .evaluateAll((els) => els.filter((e) => e.getClientRects().length).map((e) => e.getAttribute('data-status')!))
+    ).map(rank);
+  if (phone) {
+    const bar = page.getByRole('group', { name: 'Sort by' });
+    await expect(bar.locator('[data-sort="desc"]', { hasText: 'Started' })).toBeVisible();
+    await bar.getByRole('button', { name: 'Status', exact: true }).click();
+  } else {
+    const table = page.locator('table').first();
+    await expect(table.getByRole('columnheader', { name: 'Started' })).toHaveAttribute('aria-sort', 'descending');
+    await table.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+    await expect(table.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'ascending');
+  }
+  await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
+  const asc = await statuses();
+  expect(asc.length).toBeGreaterThan(2);
+  expect(asc).toEqual([...asc].sort((a, b) => a - b));
+  await check(page, w, info, 'vm1129-jobs-by-status');
+  await page.reload();
+  await settle(page);
+  expect(await statuses()).toEqual(asc);
+
+  // Memory: a sort row above the entries; Title sorts A→Z, a second click Z→A; Created brings the default back.
+  await page.goto(`${base()}/projects/shop/memory`);
+  await settle(page);
+  const entries = page.getByRole('region', { name: 'Entries' });
+  const bar = entries.getByRole('group', { name: 'Sort by' });
+  await expect(bar.locator('[data-sort="desc"]', { hasText: 'Created' })).toBeVisible();
+  const titles = async () =>
+    (await entries.locator('li button span.flex-1.font-semibold').allInnerTexts())
+      .map((t) => t.trim())
+      .filter((t) => t !== 'Project state');
+  await bar.getByRole('button', { name: 'Title', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]sort=title(&|$)/);
+  const az = await titles();
+  expect(az.length).toBeGreaterThan(1);
+  expect(az).toEqual([...az].sort((a, b) => a.localeCompare(b)));
+  await check(page, w, info, 'vm1129-memory-by-title');
+  await bar.getByRole('button', { name: /^Title/ }).click();
+  await expect(page).toHaveURL(/[?&]sort=-title(&|$)/);
+  expect(await titles()).toEqual([...az].reverse());
+  await bar.getByRole('button', { name: 'Created', exact: true }).click();
+  await expect(page).not.toHaveURL(/sort=/);
+});
+
 test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({
   page,
 }, info) => {

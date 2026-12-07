@@ -159,6 +159,37 @@ export function SortCell({
   );
 }
 
+/**
+ * The sort control of a card list (VM-1129: lists without a header row — Memory, Milestones, History versions, Jobs
+ * cards on phones): "Sort" and one `SortCell` per field in a wrapping row; the same URL state and toggling as a header.
+ */
+export function SortBar({
+  fields,
+  sort,
+  onSort,
+  className = '',
+  label = 'Sort',
+}: {
+  fields: readonly { k: string; label: string }[];
+  sort: Sort;
+  onSort: (key: string) => void;
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`${label} by`}
+      className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3 max-md:[&_button]:min-h-11 ${className}`}
+    >
+      <span aria-hidden="true">{label}</span>
+      {fields.map((f) => (
+        <SortCell key={f.k} label={f.label} k={f.k} sort={sort} onSort={onSort} />
+      ))}
+    </div>
+  );
+}
+
 function SortButton({
   label,
   active,

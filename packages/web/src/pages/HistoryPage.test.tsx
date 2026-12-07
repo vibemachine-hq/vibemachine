@@ -5,9 +5,11 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { sortRows } from '../ui/sort.js';
 import { boardKey } from './board/model.js';
 import {
   HistoryPage,
+  VERSION_SORT_COLUMNS,
   actorLabel,
   diffLines,
   diffValueText,
@@ -136,5 +138,21 @@ describe('task picker over every task (VM-698)', () => {
     expect(html).toContain('SHO-999 (not found)');
     expect(html).not.toContain('task · SHO-1 ');
     expect(html).not.toContain('Revert');
+  });
+});
+
+describe('history version sort (VM-1129)', () => {
+  it('newest version first by default; by actor and by change', () => {
+    const list = [
+      { ...entry(3, {}), actor: 'run:B' },
+      { ...entry(2, {}, 'update'), actor: 'owner' },
+      { ...entry(1, {}, 'create'), actor: 'run:A' },
+    ] as HistoryEntry[];
+    const v = (key: string, dir: 'asc' | 'desc') =>
+      sortRows(list, { key, dir }, VERSION_SORT_COLUMNS).map((h) => h.version);
+    expect(v('time', 'desc')).toEqual([3, 2, 1]);
+    expect(v('time', 'asc')).toEqual([1, 2, 3]);
+    expect(v('actor', 'asc')).toEqual([2, 1, 3]);
+    expect(v('change', 'asc')).toEqual([1, 3, 2]);
   });
 });
