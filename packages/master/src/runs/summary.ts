@@ -112,6 +112,12 @@ export function needsYouSection(text: string): string | null {
 
 export const runTag = (runId: string) => `run:${runId.toLowerCase()}`;
 
+/**
+ * The mode tag of a run's summary: a pipeline agent step's run (VM-1190) is tagged `pipeline`, so its summary is never
+ * the next work run's "Last <mode> run summary".
+ */
+const modeTag = (run: Pick<Run, 'mode' | 'pipeline_step'>) => (run.pipeline_step ? 'pipeline' : run.mode);
+
 /** Title prefix of the inbox items the post-run "Needs you" check files (task VM-245). */
 export const NEEDS_YOU_TITLE = 'Needs you (from';
 
@@ -131,7 +137,7 @@ export class RunSummaries {
         kind: 'run_summary',
         title: summaryTitle(run, text),
         body: text,
-        tags: [runTag(run.id), run.mode, ...this.extra(run)],
+        tags: [runTag(run.id), modeTag(run), ...this.extra(run)],
         task_ids: run.task_ids,
         ...(previous ? { supersedes: previous.id } : {}),
       },
@@ -142,7 +148,8 @@ export class RunSummaries {
   /** The continuation nudge of a test run that writes its summary too early (task VM-511), or null. */
   continuation(run: Run): TestContinuation | null {
     const testBacklog = this.opts.tasks.testBacklog?.bind(this.opts.tasks);
-    if (!testBacklog) return null;
+    // A pipeline agent step's run (VM-1190) has no review queue to go on with.
+    if (!testBacklog || run.pipeline_step) return null;
     return testContinuation(
       { repos: this.opts.repos, tasks: { testBacklog }, ...(this.opts.events ? { events: this.opts.events } : {}) },
       run,
@@ -339,7 +346,7 @@ export class RunSummaries {
         kind: 'run_summary',
         title: summaryTitle(run, output ?? run.reason ?? run.status),
         body,
-        tags: [runTag(run.id), run.mode, 'generated', ...this.extra(run)],
+        tags: [runTag(run.id), modeTag(run), 'generated', ...this.extra(run)],
         task_ids: run.task_ids,
       },
       SYSTEM,
@@ -420,7 +427,7 @@ export class RunSummaries {
         kind: 'run_summary',
         title: controllerSummaryTitle(run.id, reason, why),
         body: lines.join('\n'),
-        tags: [runTag(run.id), run.mode, ...(why === 'refresh' ? ['refresh'] : ['ended', 'generated'])],
+        tags: [runTag(run.id), modeTag(run), ...(why === 'refresh' ? ['refresh'] : ['ended', 'generated'])],
         task_ids: run.task_ids,
         ...(previous ? { supersedes: previous.id } : {}),
       },

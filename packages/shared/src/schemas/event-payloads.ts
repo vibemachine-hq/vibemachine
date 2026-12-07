@@ -456,6 +456,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.takeover', loose({ taken: z.boolean() })))
   .define(v1('run.released', loose({ taken: z.boolean() })))
   .define(v1('run.refreshed', loose({ reason: z.string(), context_tokens: z.number().int() })))
+  /** A pipeline agent step's run gave its verdict (task VM-1190). */
+  .define(v1('run.verdict', loose({ result: z.enum(['pass', 'fail']), pipeline_run_id: z.string(), step: z.string() })))
   /** A resume found no conversation; the message went to a fresh session, or that start failed (task VM-252). */
   .define(v1('run.resume_lost', loose({ mode: z.string() })))
   .define(v1('run.merged', RepoMerge))

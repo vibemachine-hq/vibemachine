@@ -3984,3 +3984,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   older version cannot read a database a newer one migrated. The template is global and has approval on (an update
   of the platform is the owner's call); it is a file to edit (`docs/pipelines/self-update.yaml`), not a built-in
   pipeline, because hosts, users and image sources are installation-specific.
+- **2026-12-07 — An agent step is a work run with the step instead of the task loop; its verdict is an explicit call
+  (task VM-1190).** The run is a normal `research`/`test` run of the project (its mode's config, resources, network and
+  credentials; placement and limits as any run) marked with `run.pipeline_step`, which replaces the harness and the
+  task loop by the instruction and the inputs' values; it does not reuse chat sessions (they stay open after a turn and
+  have no mode config). The result is never read from prose: `vibem verdict pass|fail -m <why>` stores `run.verdict`,
+  and the step waits for the run to end and passes on `pass` only (no verdict = fail). The step's input values are in
+  the run's record and prompt, so only vars and outputs, never secrets, can be inputs (already enforced at save).
+  Chat mode, the `account` field and global pipelines are refused at save for now (a run belongs to a project;
+  account choice is the model policy's); the token cap and headroom skip follow in VM-1191, the editor in VM-1192.

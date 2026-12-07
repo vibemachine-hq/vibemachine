@@ -44,6 +44,7 @@ describe('route capabilities (VM-898)', () => {
       'requestController',
       'raiseRunGuard',
       'writeRunSummary',
+      'writeRunVerdict',
       'addAssumption',
       'startTask',
       'reviewTask',

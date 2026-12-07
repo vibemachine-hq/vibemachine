@@ -99,6 +99,14 @@ export function registerTaskRoutes(
     let runId: string | undefined;
     if (grant?.kind === 'run') {
       const run = deps.repos.runs.get(grant.run);
+      // A pipeline agent step's run (VM-1190) works on its instruction, never on tasks.
+      if (run?.pipeline_step) {
+        return {
+          task: null,
+          answers: [],
+          reason: `this run is the agent step ${run.pipeline_step.step} of pipeline ${run.pipeline_step.pipeline}: do its instruction and give a verdict (\`vibem verdict pass|fail -m <why>\`), take no tasks`,
+        };
+      }
       const own =
         run?.mode === 'test' || run?.mode === 'merge' || run?.mode === 'research' || run?.mode === 'design'
           ? run.mode

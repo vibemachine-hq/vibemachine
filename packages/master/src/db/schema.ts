@@ -55,10 +55,12 @@ import type {
   RunControlState,
   RunResources,
   RunResourcesUsed,
+  RunPipelineStep,
   RunPushedTip,
   GpuInfo,
   GpuShare,
   RunStamps,
+  RunVerdict,
   AccountKind,
   ArtifactKind,
   McpInstall,
@@ -542,6 +544,10 @@ export const runs = sqliteTable(
     resources_used: json<RunResourcesUsed>('resources_used'),
     /** repo name → the run branch tip its remote has (task VM-944); null = no push recorded. */
     pushed: json<Record<string, RunPushedTip>>('pushed'),
+    /** The pipeline step of an `agent` step's run (task VM-1190); null for every other run. */
+    pipeline_step: json<RunPipelineStep>('pipeline_step'),
+    /** That run's verdict (`vibem verdict`); null until given. */
+    verdict: json<RunVerdict>('verdict'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

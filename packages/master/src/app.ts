@@ -239,6 +239,7 @@ import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
 import { DockerTarget } from './pipelines/targets/docker.js';
+import { AgentTarget } from './pipelines/targets/agent.js';
 import { HttpTarget } from './pipelines/targets/http.js';
 import { NodeTarget } from './pipelines/targets/node.js';
 import { SshTarget, type SshTargetOptions } from './pipelines/targets/ssh.js';
@@ -499,6 +500,8 @@ export interface AppDeps {
     minuteMs?: number;
     abortGraceMs?: number;
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+    /** How often an agent step reads its run's state (VM-1190; default 2000 ms). */
+    agentPollMs?: number;
   };
   /** The Telegram Bot API (task 88); fetch by default, a fake in tests. */
   telegramApi?: TelegramApi;
@@ -3968,13 +3971,36 @@ export async function buildApp({
               : {}),
           };
         };
-        stepTargets = pipelineTargets ?? {
-          ssh: new SshTarget({
-            ...pipelineSsh,
-            pins: hostKeyPins,
+        // Agent steps (VM-1190): a run of the project with the step's instruction; its verdict is the result. Tests'
+        // fake targets keep the real one unless they pass their own.
+        const agentTarget = runService
+          ? {
+              agent: new AgentTarget({
+                start: (projectId, mode, step) => {
+                  const project = db.repos.projects.get(projectId);
+                  if (!project) throw new Error("the pipeline's project no longer exists");
+                  return runService.start(project, { mode }, 'pipeline', { pipelineStep: step });
+                },
+                get: (id) => db.repos.runs.get(id),
+                stop: async (id, why) => {
+                  const run = db.repos.runs.get(id);
+                  if (run) await runService.stop(run, 'pipeline', why);
+                },
+                summary: (run) => runSummaries?.find(run)?.body ?? null,
+                ...(pipelineTiming?.agentPollMs !== undefined ? { pollMs: pipelineTiming.agentPollMs } : {}),
+              }),
+            }
+          : {};
+        stepTargets = {
+          ...agentTarget,
+          ...(pipelineTargets ?? {
+            ssh: new SshTarget({
+              ...pipelineSsh,
+              pins: hostKeyPins,
+            }),
+            http: new HttpTarget(),
+            ...(nodeScripts ? nodeTargets(nodeScripts) : {}),
           }),
-          http: new HttpTarget(),
-          ...(nodeScripts ? nodeTargets(nodeScripts) : {}),
         };
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({

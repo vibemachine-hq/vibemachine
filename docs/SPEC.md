@@ -6398,6 +6398,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   timeout_minutes, token_cap, account?}` starts a run of the project with the instruction and the inputs; the step
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
+  *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
+  pipelines are refused at save; `token_cap` and the headroom skip are VM-1191.
 
 *Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
 (problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small
@@ -6595,6 +6597,21 @@ and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). No
 `packages/master/test/pipeline-self-update.test.ts` (a throwaway master restarted by every compose up: healthy
 update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
 images; runs inside runs).
+
+#### 17.45.10 Agent steps (VM-1190)
+An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor
+`pipeline`) that carries `run.pipeline_step {pipeline_run_id, pipeline, step, instruction, inputs}`: the inputs are the
+values of the named vars (the run's vars over the pipeline's) and earlier steps' outputs (`step.key`), never secrets.
+Its prompt replaces the mode's harness and task loop with the step (`pipelines/agent-prompt.ts`: do only the
+instruction, take no tasks, give a verdict, write a summary): no task, no review queue, no test role, no last-summary
+of the mode; `tasks/next` answers such a run no task with the reason; its summary is tagged `pipeline` instead of
+the mode, and a test summary's "go on" nudge never applies. The run reports `vibem verdict pass|fail -m <why>`
+(`POST /runs/:id/verdict`, its own token only, 409 for any other run or an ended one; stored as `run.verdict
+{result, message, at}`, a later one replaces it; event `run.verdict`). The target polls the run until it ends and
+passes on `pass` only: `fail`, no verdict and a stopped or failed run fail the step. The step log gets the run id, how
+it ended, its summary (`vibem summary` or the generated one) and the verdict; outputs `run_id` and `verdict`
+(`pass|fail|none`). Timeout, cancel and shutdown stop the run. Scenario:
+`packages/master/test/scenarios-pipeline-agent.e2e.test.ts`.
 
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):

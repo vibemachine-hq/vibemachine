@@ -52,6 +52,7 @@ import { runNodeMounts } from '../nodes/mounts.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
+import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
@@ -1541,12 +1542,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     hostAdmin: string | null = null,
   ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
-    const work =
-      run.mode === 'test' ||
-      run.mode === 'merge' ||
-      run.mode === 'dev' ||
-      run.mode === 'research' ||
-      run.mode === 'design'
+    // A pipeline `agent` step's run (VM-1190): the step's instruction instead of the mode's task loop.
+    const step = run.pipeline_step ?? null;
+    const work = step
+      ? null
+      : run.mode === 'test' ||
+          run.mode === 'merge' ||
+          run.mode === 'dev' ||
+          run.mode === 'research' ||
+          run.mode === 'design'
         ? run.mode
         : null;
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
@@ -1580,14 +1584,16 @@ export class NodeRunDispatcher implements RunDispatcher {
             run.mode === 'chat'
             ? HARNESS_DEFAULTS.chat
             : null));
-    const harnessText = hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness;
+    const stepHarness = step ? pipelineStepHarness(step, run.mode) : null;
+    const harnessText =
+      stepHarness ?? (hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness);
     // Merge runs follow the project's agent-editable merge rules (task 52).
     const mergeRules =
       run.mode === 'merge' ? repos.prompts?.list(project.id).find((p) => p.name === MERGE_RULES_PROMPT)?.body : null;
     let task: Task | null = null;
     let answers: InboxItem[] = [];
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
-    else if (run.task_ids[0]) task = repos.tasks.get(run.task_ids[0]) ?? null;
+    else if (run.task_ids[0] && !step) task = repos.tasks.get(run.task_ids[0]) ?? null;
     if (task && run.mode === 'merge' && task.status === 'ready' && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);
@@ -1610,7 +1616,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // Designs waiting for their review item are the reviewer's (VM-218).
     const designReview = run.mode === 'test' ? awaitingDesignReview(repos, project.id) : null;
     const queue =
-      run.mode === 'test'
+      run.mode === 'test' && !step
         ? repos.tasks
             .list(project.id, { status: 'review' })
             .filter(
@@ -1683,9 +1689,11 @@ export class NodeRunDispatcher implements RunDispatcher {
           }
         : {}),
       memory,
-      lastSummary:
-        memory.find((m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id))) ??
-        null,
+      lastSummary: step
+        ? null
+        : (memory.find(
+            (m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id)),
+          ) ?? null),
       // Workshop chats start with the last few chats' summaries (task 440).
       ...(run.mode === 'chat' && project.kind === 'workshop'
         ? {

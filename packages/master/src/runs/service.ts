@@ -22,6 +22,8 @@ import {
   type Project,
   type Provider,
   type Run,
+  type RunPipelineStep,
+  type RunVerdictRequest,
   type RunInputList,
   type RunInputRecord,
   type RunControlAction,
@@ -496,6 +498,11 @@ export class RunService {
         effort?: Effort | undefined;
         accounts: readonly string[];
       };
+      /**
+       * A pipeline `agent` step's run (task VM-1190): its prompt carries the step's instruction and inputs instead of
+       * the task loop (no task, no queue, no test role), and it ends with a verdict (`vibem verdict`).
+       */
+      pipelineStep?: RunPipelineStep;
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
@@ -749,7 +756,7 @@ export class RunService {
     const run = this.atomic(() => {
       // Parallel test sessions (VM-657): one gate session per pass runs the full quality gate.
       const testRole =
-        runMode === 'test' && config.parallel.max_test_sessions > 1
+        runMode === 'test' && !opts.pipelineStep && config.parallel.max_test_sessions > 1
           ? testRoleFor(this.opts.repos.runs.list({ project_id: project.id, mode: 'test' }) as Run[])
           : null;
       const created = this.opts.repos.runs.create({
@@ -763,6 +770,7 @@ export class RunService {
         effort: profile.effort,
         task_ids: taskIds,
         lane_id: lane?.id ?? null,
+        ...(opts.pipelineStep ? { pipeline_step: opts.pipelineStep } : {}),
         as_root: asRoot,
         full_access: fullAccess,
         runtime,
@@ -2011,6 +2019,32 @@ export class RunService {
         },
       },
     );
+  }
+
+  /**
+   * `POST /runs/:id/verdict` (task VM-1190): a pipeline agent step's run records its verdict (a later one replaces it);
+   * 409 for any other run and for a run that ended.
+   */
+  verdict(run: Run, body: RunVerdictRequest): Run {
+    const step = run.pipeline_step;
+    if (!step) {
+      throw HttpError.conflict('only the run of a pipeline agent step gives a verdict', {
+        reason: 'not_pipeline_step',
+      });
+    }
+    if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} is ${run.status}`);
+    const verdict = { result: body.result, message: body.message, at: new Date(this.now()).toISOString() };
+    const updated = this.opts.repos.runs.update(run.id, { verdict }) ?? run;
+    this.opts.events?.publish({
+      type: 'run.verdict',
+      actor: `run:${run.id}`,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: verdict ${body.result} for step ${step.step} of pipeline ${step.pipeline}`,
+      data: { result: body.result, pipeline_run_id: step.pipeline_run_id, step: step.step },
+    });
+    return updated;
   }
 
   /**
