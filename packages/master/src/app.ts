@@ -1673,7 +1673,19 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
-  if (accountService) modeAccountProblems = (config) => accountService.modeAccountProblems(config);
+  if (accountService) {
+    modeAccountProblems = (config) => accountService.modeAccountProblems(config);
+    // Usage window counters summed again from the usage buckets at start (VM-1163): heals a counter that lost usage.
+    app.addHook('onReady', async () => {
+      try {
+        const changed = accountService.resyncWindows();
+        if (changed.length)
+          app.log.info({ accounts: changed }, 'account usage windows summed again from usage buckets');
+      } catch (err) {
+        app.log.warn({ err }, 'account usage window resync failed');
+      }
+    });
+  }
   // Claude, Codex and Gemini accounts as AI integrations (VM-824, VM-1155): Test and health report on the account.
   if (db) {
     for (const provider of ['claude', 'codex', 'gemini'] as const) {

@@ -199,3 +199,67 @@ describe('rankAccounts: plans without a measured capacity (VM-970)', () => {
     expect(runs.max! / runs.pro!).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe('rankAccounts: implausible capacity estimates (VM-1163)', () => {
+  const planned = (
+    name: string,
+    u5: number,
+    u7: number,
+    cost5: number,
+    cost7: number,
+    plan: string | null = 'max_20x',
+  ) => ({
+    ...acct(name, u5, u7, { cost5, cost7, weekResetH: 144 }),
+    provider: 'claude' as const,
+    plan,
+  });
+
+  it('the trofa case: $2.14 counted at 42 % weekly does not make it unpickable next to bio at 47 %/63 %', () => {
+    // trofa's counter lost its week ($2.14 left → $5.10 per week); bio's is right ($517 at 47 % → $1100 per week).
+    const trofa = planned('claude-trofa', 0.1, 0.42, 0.5, 2.14);
+    const bio = planned('claude-bio', 0.63, 0.47, 50, 517);
+    const r = rankAccounts([bio, trofa], 'balanced', NOW, 7.1);
+    expect(names(r.ordered)).toEqual(['claude-trofa', 'claude-bio']);
+    const t = r.scores.find((s) => s.name === 'claude-trofa')!;
+    expect(t.weekly).toMatchObject({ capacity_usd: 1100, discarded_usd: 5.1, discarded_for: 'peers' });
+    expect(t.score).toBeLessThan(0.5);
+    const why = explainChoice('balanced', r.scores, 7.1);
+    expect(why).toContain('claude-trofa 0.43 (5h 10% +');
+    expect(why).toContain('7d 42% +1% [capacity $5.10 discarded, $1100 of peers]');
+    // Pace picks it too: further below its weekly pace with a plausible run share.
+    expect(names(rankAccounts([bio, trofa], 'pace', NOW, 7.1).ordered)[0]).toBe('claude-trofa');
+  });
+
+  it('peers of another plan count per plan unit; a plausible smaller estimate is kept', () => {
+    // Max 5x measured at $300/week (= $60 per unit); a Max 20x at $400 is 1/3 of its $1200 reference: kept.
+    const five = planned('five', 0.1, 0.5, 1, 150, 'max_5x');
+    const twenty = planned('twenty', 0.1, 0.5, 1, 200, 'max_20x');
+    const r = rankAccounts([five, twenty], 'balanced', NOW, 1);
+    expect(r.scores.find((s) => s.name === 'twenty')!.weekly).toMatchObject({ capacity_usd: 400 });
+    expect(r.scores.find((s) => s.name === 'twenty')!.weekly.discarded_usd).toBeUndefined();
+    // At $100 per week (< $1200 / 5) it is discarded for $1200.
+    const low = planned('twenty', 0.1, 0.5, 1, 50, 'max_20x');
+    const r2 = rankAccounts([five, low], 'balanced', NOW, 1);
+    expect(r2.scores.find((s) => s.name === 'twenty')!.weekly).toMatchObject({
+      capacity_usd: 1200,
+      discarded_usd: 100,
+    });
+  });
+
+  it('no peers: the plan nominal is the reference; no plan and no peers: the estimate is used', () => {
+    const alone = planned('alone', 0.1, 0.42, 0.5, 2.14, 'max_5x'); // nominal Max 5x week = $500
+    const r = rankAccounts([alone], 'balanced', NOW, 1);
+    expect(r.scores[0]!.weekly).toMatchObject({ capacity_usd: 500, discarded_usd: 5.1, discarded_for: 'plan' });
+    expect(explainChoice('balanced', r.scores, 1)).toContain('[capacity $5.10 discarded, $500 of plan nominal]');
+    const unknown = planned('unknown', 0.1, 0.42, 0.5, 2.14, null);
+    expect(rankAccounts([unknown], 'balanced', NOW, 1).scores[0]!.weekly).toMatchObject({ capacity_usd: 5.1 });
+    expect(rankAccounts([unknown], 'balanced', NOW, 1).scores[0]!.weekly.discarded_usd).toBeUndefined();
+  });
+
+  it('accounts of another provider are no peers', () => {
+    const trofa = planned('claude-trofa', 0.1, 0.42, 0.5, 2.14, null);
+    const codex = { ...planned('codex-a', 0.1, 0.5, 50, 500, null), provider: 'codex' as const };
+    const r = rankAccounts([codex, trofa], 'balanced', NOW, 1);
+    expect(r.scores.find((s) => s.name === 'claude-trofa')!.weekly.discarded_usd).toBeUndefined();
+  });
+});

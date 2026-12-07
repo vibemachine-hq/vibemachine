@@ -1122,3 +1122,142 @@ describe('usage windows aligned to the provider (VM-969)', () => {
     expect(windowCapacity(codex, 'five_hour', NOW)).toBe(4);
   });
 });
+
+describe('usage windows never lose counted usage (VM-1163)', () => {
+  const H = 3_600_000;
+  const iso = (t: number) => new Date(t).toISOString();
+  const bucket = (accountId: string, at: number, cost: number) =>
+    mdb.repos.usage.add({
+      at: iso(at),
+      project_id: project.id,
+      account_id: accountId,
+      provider: 'claude',
+      model: 'm',
+      input: 100,
+      output: 10,
+      cache_read: 1000,
+      cache_write: 0,
+      reasoning: 0,
+      requests: 1,
+      cost_usd: cost,
+      unpriced: 0,
+    });
+  const win = (start: number, cost: number, runs = 0) => ({
+    window_start: iso(start),
+    input: 100,
+    output: 10,
+    cache_read: 1000,
+    cache_write: 0,
+    cost_usd: cost,
+    runs,
+  });
+  const weekStart = NOW - 26 * H; // the provider's seven_day began 26 h ago (trofa: 12-06 09:00 → 12-07 11:00)
+  const limits = (fiveStart: number) => [
+    { name: 'five_hour', utilization: 0.1, resetsAt: iso(fiveStart + 5 * H) },
+    { name: 'seven_day', utilization: 0.42, resetsAt: iso(weekStart + 168 * H) },
+  ];
+
+  it('the trofa case: a wiped weekly counter is summed again from the usage buckets (at start and on reports)', () => {
+    const trofa = vaultAccount('claude-trofa');
+    // $319 + $205 spent in the provider's week; the counter only holds the $2.84 since the 5 h window began.
+    bucket(trofa.id, weekStart + 2 * H, 319);
+    bucket(trofa.id, NOW - 3 * H, 202.16);
+    bucket(trofa.id, NOW - 20 * 60_000, 2.84);
+    for (let i = 0; i < 3; i++) {
+      const r = runOf(trofa.id);
+      mdb.repos.runs.update(r.id, { status: 'succeeded', ended_at: iso(NOW - (i + 1) * H) } as never);
+    }
+    mdb.repos.accounts.update(trofa.id, {
+      provider_limits: {
+        windows: limits(NOW - H).map((w) => ({
+          name: w.name,
+          utilization: w.utilization,
+          resets_at: w.resetsAt,
+          status: null,
+          window_minutes: null,
+        })),
+        updated_at: iso(NOW),
+      },
+      usage_windows: { five_hour: win(NOW - H, 2.84), weekly: win(weekStart, 2.84) },
+    });
+    expect(windowCapacity(svc.load(trofa.id), 'weekly', NOW)).toBeCloseTo(6.76, 2);
+    // The master's start: every account's windows are summed again.
+    expect(svc.resyncWindows()).toEqual(['claude-trofa']);
+    const w = svc.load(trofa.id).usage_windows;
+    expect(w.weekly).toEqual({
+      window_start: iso(weekStart),
+      input: 300,
+      output: 30,
+      cache_read: 3000,
+      cache_write: 0,
+      cost_usd: 524,
+      runs: 3,
+    });
+    expect(w.five_hour).toMatchObject({ window_start: iso(NOW - H), cost_usd: 2.84, runs: 1 });
+    expect(windowCapacity(svc.load(trofa.id), 'weekly', NOW)).toBeCloseTo(1247.6, 1);
+    // Nothing to fix: no change.
+    expect(svc.resyncWindows()).toEqual([]);
+    // A provider report sums again too, at most every 10 minutes per account.
+    mdb.repos.accounts.update(trofa.id, { usage_windows: { five_hour: w.five_hour, weekly: win(weekStart, 1) } });
+    clock = NOW + 11 * 60_000;
+    svc.recordProviderLimits(trofa.id, limits(NOW - H));
+    expect(svc.load(trofa.id).usage_windows.weekly.cost_usd).toBe(524);
+    mdb.repos.accounts.update(trofa.id, { usage_windows: { five_hour: w.five_hour, weekly: win(weekStart, 1) } });
+    clock = NOW + 15 * 60_000;
+    svc.recordProviderLimits(trofa.id, limits(NOW - H));
+    expect(svc.load(trofa.id).usage_windows.weekly.cost_usd).toBe(1);
+  });
+
+  it('a usage event never empties a window of ours that began before the provider window but runs into it', () => {
+    const acc = vaultAccount('claude-a');
+    // Ours began 30 h ago (4 h before the provider's): $10 before the provider's start, $40 after it.
+    bucket(acc.id, weekStart - 2 * H, 10);
+    bucket(acc.id, weekStart + H, 40);
+    mdb.repos.accounts.update(acc.id, {
+      provider_limits: {
+        windows: limits(NOW - H).map((w) => ({
+          name: w.name,
+          utilization: w.utilization,
+          resets_at: w.resetsAt,
+          status: null,
+          window_minutes: null,
+        })),
+        updated_at: iso(NOW),
+      },
+      usage_windows: { five_hour: win(NOW - H, 0), weekly: win(weekStart - 4 * H, 50) },
+    });
+    // The usage service writes the bucket first, then the windows.
+    bucket(acc.id, NOW, 3);
+    svc.recordUsage(acc.id, iso(NOW), { input: 100, output: 10, cache_read: 1000, cache_write: 0, cost_usd: 3 });
+    // Before VM-1163: { window_start: weekStart, cost_usd: 3 } — the $40 of the provider's week were gone.
+    expect(svc.load(acc.id).usage_windows.weekly).toMatchObject({ window_start: iso(weekStart), cost_usd: 43 });
+  });
+
+  it('without the usage repository a re-cut keeps the counts; only a window that fully elapsed before starts empty', () => {
+    const bare = new AccountService({
+      db: mdb,
+      repos: {
+        accounts: mdb.repos.accounts,
+        projects: mdb.repos.projects,
+        runs: mdb.repos.runs,
+        inbox: mdb.repos.inbox,
+      },
+      vault,
+      now: () => clock,
+    });
+    const acc = vaultAccount('claude-a');
+    mdb.repos.accounts.update(acc.id, {
+      usage_windows: { five_hour: win(NOW - 9 * H, 7), weekly: win(weekStart - 4 * H, 50, 4) },
+    });
+    bare.recordProviderLimits(acc.id, limits(NOW - H));
+    const w = bare.load(acc.id).usage_windows;
+    // Weekly: ours ran into the provider's window → kept with the provider's start (was: empty).
+    expect(w.weekly).toEqual({ ...win(weekStart, 50, 4) });
+    // 5 h: ours ended 4 h ago, before the provider's began 1 h ago → a new window, empty.
+    expect(w.five_hour).toMatchObject({ window_start: iso(NOW - H), cost_usd: 0, runs: 0 });
+    // A usage event in the same situation adds to the kept counts.
+    mdb.repos.accounts.update(acc.id, { usage_windows: { ...w, weekly: win(weekStart - 4 * H, 50, 4) } });
+    bare.recordUsage(acc.id, iso(NOW), { input: 1, output: 1, cache_read: 0, cache_write: 0, cost_usd: 2 });
+    expect(bare.load(acc.id).usage_windows.weekly).toMatchObject({ window_start: iso(weekStart), cost_usd: 52 });
+  });
+});

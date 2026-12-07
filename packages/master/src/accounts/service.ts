@@ -64,6 +64,35 @@ const EMPTY_WINDOW: UsageWindow = {
   runs: 0,
 };
 
+/** Least time between two re-sums of one account's windows from the usage buckets on provider reports (VM-1163). */
+export const WINDOW_RESYNC_MS = 10 * 60_000;
+
+/** A usage window plus a delta, never below zero. */
+function addTo(base: UsageWindow, delta: Omit<UsageWindow, 'window_start'>): UsageWindow {
+  return {
+    window_start: base.window_start,
+    // Never below zero: provisional usage taken back at a turn's result (VM-938) may span a window restart.
+    input: Math.max(0, base.input + delta.input),
+    output: Math.max(0, base.output + delta.output),
+    cache_read: Math.max(0, base.cache_read + delta.cache_read),
+    cache_write: Math.max(0, base.cache_write + delta.cache_write),
+    cost_usd: Math.max(0, Math.round((base.cost_usd + delta.cost_usd) * 1e6) / 1e6),
+    runs: base.runs + delta.runs,
+  };
+}
+
+/** Two windows count the same (cost to the cent). */
+function sameCounts(a: UsageWindow, b: UsageWindow): boolean {
+  return (
+    a.input === b.input &&
+    a.output === b.output &&
+    a.cache_read === b.cache_read &&
+    a.cache_write === b.cache_write &&
+    a.runs === b.runs &&
+    Math.abs(a.cost_usd - b.cost_usd) < 0.01
+  );
+}
+
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
@@ -898,21 +927,18 @@ export class AccountService {
       let start = at;
       if (providerStart !== null && providerStart <= t) {
         start = new Date(providerStart).toISOString();
-        fresh = !w.window_start || Date.parse(w.window_start) < providerStart - WINDOW_ALIGN_TOLERANCE_MS;
+        const oursStart = w.window_start ? Date.parse(w.window_start) : null;
+        fresh = oursStart === null || oursStart < providerStart - WINDOW_ALIGN_TOLERANCE_MS;
+        // Ours began before the provider's window but still runs into it (VM-1163): the provider's window is not new,
+        // only our cut differs. Never start it empty: re-cut it to the provider's start, which keeps what was counted
+        // in it (the usage buckets already hold this event: the usage service writes them first).
+        if (fresh && oursStart !== null && oursStart + spanMs > providerStart)
+          return this.recut(account, w, providerStart, delta);
       } else {
         fresh = !w.window_start || t - Date.parse(w.window_start) >= spanMs;
       }
       const base = fresh ? { ...EMPTY_WINDOW, window_start: start } : w;
-      return {
-        window_start: base.window_start,
-        // Never below zero: provisional usage taken back at a turn's result (VM-938) may span a window restart.
-        input: Math.max(0, base.input + delta.input),
-        output: Math.max(0, base.output + delta.output),
-        cache_read: Math.max(0, base.cache_read + delta.cache_read),
-        cache_write: Math.max(0, base.cache_write + delta.cache_write),
-        cost_usd: Math.max(0, Math.round((base.cost_usd + delta.cost_usd) * 1e6) / 1e6),
-        runs: base.runs + delta.runs,
-      };
+      return addTo(base, delta);
     };
     this.opts.repos.accounts.update(accountId, {
       usage_windows: {
@@ -921,6 +947,88 @@ export class AccountService {
       },
     });
   }
+
+  /**
+   * One of our windows re-cut to start at `start` (VM-969, VM-1163) without losing counted usage: summed again from the
+   * usage buckets and the account's ended runs since `start` (they already hold `delta`); without the usage repository
+   * the counts are kept as they are plus `delta` (a few counts from before the start beat an empty window).
+   */
+  private recut(
+    account: Account,
+    ours: UsageWindow,
+    start: number,
+    delta?: Omit<UsageWindow, 'window_start'>,
+  ): UsageWindow {
+    const summed = this.summedWindow(account.id, start);
+    if (summed) return summed;
+    const kept = { ...ours, window_start: new Date(start).toISOString() };
+    return delta ? addTo(kept, delta) : kept;
+  }
+
+  /**
+   * The window starting at `start` summed from the source of truth (VM-1163): token and cost counters from the
+   * account's usage buckets, runs from its runs that ended since. Null without the usage repository.
+   */
+  private summedWindow(accountId: string, start: number): UsageWindow | null {
+    const usage = this.opts.repos.usage;
+    if (!usage) return null;
+    const now = this.now();
+    const since = new Date(start).toISOString();
+    const rows = usage.series({
+      since,
+      until: new Date(Math.max(now, start) + 60_000).toISOString(),
+      by: 'day',
+      account_id: accountId,
+    });
+    const sum = (k: 'input' | 'output' | 'cache_read' | 'cache_write' | 'cost_usd') =>
+      rows.reduce((n, r) => n + (r[k] ?? 0), 0);
+    const runs = this.opts.repos.runs
+      .list({ since: new Date(start - USAGE_WINDOWS.weekly.spanMs).toISOString(), limit: 5000 })
+      .filter((r) => r.account_id === accountId && r.ended_at && Date.parse(r.ended_at) >= start).length;
+    return {
+      window_start: since,
+      input: Math.max(0, sum('input')),
+      output: Math.max(0, sum('output')),
+      cache_read: Math.max(0, sum('cache_read')),
+      cache_write: Math.max(0, sum('cache_write')),
+      cost_usd: Math.max(0, Math.round(sum('cost_usd') * 1e6) / 1e6),
+      runs,
+    };
+  }
+
+  /**
+   * Our usage windows summed again from the usage buckets (VM-1163): the counters are a running sum that a lost or
+   * misapplied update leaves wrong for the rest of the window (claude-trofa's weekly counter lost $520 and made its
+   * capacity estimate look like $5). Every account at the master's start (`resyncWindows()`), and one account at most
+   * every {@link WINDOW_RESYNC_MS} when the provider reports its limits. Returns the accounts whose counters changed.
+   */
+  resyncWindows(accountId?: string): string[] {
+    const changed: string[] = [];
+    const accounts = accountId
+      ? [this.opts.repos.accounts.get(accountId)].filter((a): a is Account => !!a)
+      : this.opts.repos.accounts.list();
+    for (const account of accounts) {
+      this.resynced.set(account.id, this.now());
+      const next = { ...account.usage_windows };
+      let moved = false;
+      for (const key of Object.keys(USAGE_WINDOWS) as UsageWindowKey[]) {
+        const ours = account.usage_windows[key];
+        if (!ours.window_start) continue;
+        const summed = this.summedWindow(account.id, Date.parse(ours.window_start));
+        if (!summed || sameCounts(summed, ours)) continue;
+        next[key] = { ...summed, window_start: ours.window_start };
+        moved = true;
+      }
+      if (moved) {
+        this.opts.repos.accounts.update(account.id, { usage_windows: next });
+        changed.push(account.name);
+      }
+    }
+    return changed;
+  }
+
+  /** When each account's windows were last summed again (VM-1163). */
+  private readonly resynced = new Map<string, number>();
 
   /**
    * Session env of the run's account (a `SessionSecretSource`, task 214): the vault credential under the provider's
@@ -1031,6 +1139,8 @@ export class AccountService {
       provider_limits: providerLimits,
       ...this.realignedWindows(account, providerLimits),
     });
+    // Reports come with every provider event: the counters are checked against the buckets now and then (VM-1163).
+    if (this.now() - (this.resynced.get(accountId) ?? 0) >= WINDOW_RESYNC_MS) this.resyncWindows(accountId);
     // A used-up 5 h / weekly window is a limit even without a limit event (VM-738): limited until its reset.
     const until = updated ? providerLimitUntil(updated.provider_limits, this.now()) : null;
     if (until && (updated!.state === 'ok' || updated!.state === 'limited')) {
@@ -1041,8 +1151,9 @@ export class AccountService {
   /**
    * Our usage windows re-cut to the provider's (VM-969) when a report shows a window that starts elsewhere than ours
    * (more than a minute apart): the counters are summed again from the usage buckets since the provider's start, and
-   * the runs counted from the account's runs that ended since. Without the usage repository a window that started
-   * before the provider's starts empty; one that started inside it keeps its counts. `{}` when nothing moves.
+   * the runs counted from the account's runs that ended since. Never empty while the provider's window overlaps ours
+   * (VM-1163): without the usage repository the counts are kept; only a window of ours that had fully elapsed before
+   * the provider's began starts empty. `{}` when nothing moves.
    */
   private realignedWindows(
     account: Account,
@@ -1057,37 +1168,11 @@ export class AccountService {
       if (start === null) continue;
       const oursStart = ours.window_start ? Date.parse(ours.window_start) : null;
       if (oursStart !== null && Math.abs(oursStart - start) <= WINDOW_ALIGN_TOLERANCE_MS) continue;
-      const since = new Date(start).toISOString();
-      const usage = this.opts.repos.usage;
-      let window: UsageWindow;
-      if (usage) {
-        const rows = usage.series({
-          since,
-          until: new Date(now + 60_000).toISOString(),
-          by: 'day',
-          account_id: account.id,
-        });
-        const sum = (k: 'input' | 'output' | 'cache_read' | 'cache_write' | 'cost_usd') =>
-          rows.reduce((n, r) => n + (r[k] ?? 0), 0);
-        const runs = this.opts.repos.runs
-          .list({ since: new Date(start - USAGE_WINDOWS.weekly.spanMs).toISOString(), limit: 2000 })
-          .filter((r) => r.account_id === account.id && r.ended_at && Date.parse(r.ended_at) >= start).length;
-        window = {
-          window_start: since,
-          input: sum('input'),
-          output: sum('output'),
-          cache_read: sum('cache_read'),
-          cache_write: sum('cache_write'),
-          cost_usd: Math.round(sum('cost_usd') * 1e6) / 1e6,
-          runs,
-        };
-      } else {
-        window =
-          oursStart !== null && oursStart > start
-            ? { ...ours, window_start: since }
-            : { ...EMPTY_WINDOW, window_start: since };
-      }
-      next[key] = window;
+      const overlaps = oursStart !== null && oursStart + USAGE_WINDOWS[key].spanMs > start;
+      next[key] =
+        overlaps || this.opts.repos.usage
+          ? this.recut(account, ours, start)
+          : { ...EMPTY_WINDOW, window_start: new Date(start).toISOString() };
       moved = true;
     }
     return moved ? { usage_windows: next } : {};

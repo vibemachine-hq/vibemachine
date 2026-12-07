@@ -3887,3 +3887,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   headers; under 10 % left polling stops until the reset and a health item opens, so merges and pull requests keep the
   rest. (4) Poll state and the budget stay in memory, not in the integration row: they change every pass and would
   bump its version and history; a restart starts with a baseline pass.
+- **2026-12-07 — Account usage windows are re-summed from the usage buckets; implausible capacities are discarded
+  (task VM-1163).** claude-trofa's weekly counter held $2.84 of a $524 week (start = the provider's, counts since a 5 h
+  restart), so its capacity looked like $5 and `balanced` never picked it. (1) The running counters are no longer
+  trusted alone: a re-cut to the provider's window sums again from `usage_buckets` (a usage event no longer empties a
+  window of ours that ran into the provider's; without the usage repository the counts are kept), and every account's
+  windows are summed again at the master's start and, per account, at most every 10 minutes on a provider report — so a
+  counter that lost usage for any reason heals by itself (the exact path of the wipe could not be read back from
+  production; both emptying paths are closed). (2) The strategy discards a measured capacity below 1/5 of its
+  reference (same-provider peers per plan unit, else the plan's nominal) and uses the reference; the reason says so.
+  Larger estimates are not capped: a broken peer would otherwise drag a healthy account down.
