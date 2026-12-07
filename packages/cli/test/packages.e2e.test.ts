@@ -134,6 +134,7 @@ describe('vibem pkg', () => {
     const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
     expect(await main(['pkg', 'search', 'rip'], io)).toBe(0);
     expect(io.stderr.join('\n')).toMatch(/indexing nixpkgs for search/);
+    expect(io.stderr.join('\n')).toContain(`nixpkgs ${REV.slice(0, 12)} (the cluster revision)`);
     expect(io.stdout).toEqual(['ripgrep  15.1.0  the ripgrep tool', 'ripgrep-all  0.10.9  the ripgrep-all tool']);
     expect((await vibem(['pkg', 'search', 'zzz'])).out).toEqual([
       `no nixpkgs package matches "zzz" (nixpkgs ${REV.slice(0, 12)})`,
