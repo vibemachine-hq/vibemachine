@@ -1,0 +1,714 @@
+/**
+ * Polling fallback of cloud git integrations (SPEC §17.44.3 "Events", task VM-859). A master on a LAN gets no webhooks
+ * from github.com, gitlab.com, Bitbucket Cloud or Codeberg, so per integration (`settings.events`):
+ * - `webhook`: never polls (deliveries reach the master);
+ * - `poll`: always polls;
+ * - `auto` (default): polls each project of the integration that got no authenticated webhook delivery in the last
+ *   24 h (since the master started) — a working webhook switches polling off by itself, a dead one back on.
+ * Every `settings.poll_seconds` (default: global `integrations.poll_seconds`, 300; 0 = off) one pass per integration
+ * looks at the repos of the projects that use it as their git provider:
+ * - the branch list, with `If-None-Match` per page (a 304 costs no GitHub rate limit): heads that moved, appeared or
+ *   vanished become `repo.pushed` like a push webhook — run branches, VibeMachine's own recent merges and pushes a
+ *   webhook already reported are skipped; the first pass after a start only records the heads;
+ * - the most recently updated issue / pull request (conditional too): a change asks the provider sync for a pass soon,
+ *   as an issue or pull request webhook does.
+ * Every answer's rate-limit headers (`X-RateLimit-*`, GitLab's `RateLimit-*`, Bitbucket's `X-RateLimit-NearLimit`) are
+ * the integration's budget, shown on its card. Under 10 % left the integration raises a `health` inbox item (key
+ * `integration-budget:<id>`) and polls nothing until the budget resets, so the rest is left for merges and pull
+ * requests; a 429 (or a 403 with nothing left) waits for `Retry-After` / the reset. A failed pass doubles the interval
+ * (at most 1 h) until one succeeds.
+ */
+import {
+  INTEGRATION_EVENT_MODES,
+  POLL_SECONDS_MAX,
+  POLL_SECONDS_MIN,
+  POLLED_PROVIDERS,
+  type IntegrationConfig,
+  type IntegrationEventMode,
+  type IntegrationEvents,
+  type IntegrationRateLimit,
+  type Repo,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { IntegrationRow } from '../db/repositories/integrations.js';
+import type { EventBus } from '../events/index.js';
+import { BITBUCKET_API } from '../git/bitbucket.js';
+import { fetchFailure, type FetchLike } from '../git/fetch.js';
+import { githubApiBase } from '../git/github-adapter.js';
+import { gitlabApiBase } from '../git/gitlab-adapter.js';
+import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
+import type { ProviderSync } from '../git/provider-sync.js';
+import { HealthItems } from '../inbox/health.js';
+
+/** A project counts as reached by webhooks for this long after its last authenticated delivery. */
+export const WEBHOOK_FRESH_MS = 24 * 3600_000;
+/** Under this share of the limit left the budget is low: a health item, no polls until the reset. */
+export const LOW_BUDGET_SHARE = 0.1;
+/** Longest wait after failed passes. */
+const MAX_BACKOFF_MS = 3600_000;
+/** Branch list pages read per repo at most. */
+const MAX_PAGES = 10;
+const TIMEOUT_MS = 20_000;
+const UA = 'VibeMachine';
+
+/** Health item key of an integration whose rate-limit budget runs low. */
+export const budgetHealthKey = (id: string) => `integration-budget:${id}`;
+
+/** Problems of the polling settings an integration may carry (any provider; checked by the integration service). */
+export function eventSettingProblems(settings: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const mode = settings.events;
+  if (mode !== undefined && !(INTEGRATION_EVENT_MODES as readonly unknown[]).includes(mode)) {
+    out.push(`settings.events: one of ${INTEGRATION_EVENT_MODES.join(', ')}`);
+  }
+  const s = settings.poll_seconds;
+  if (
+    s !== undefined &&
+    (typeof s !== 'number' || !Number.isInteger(s) || s < POLL_SECONDS_MIN || s > POLL_SECONDS_MAX)
+  ) {
+    out.push(`settings.poll_seconds: an integer from ${POLL_SECONDS_MIN} to ${POLL_SECONDS_MAX}`);
+  }
+  return out;
+}
+
+/** The mode and interval (seconds, 0 = off) of an integration. */
+export function eventSettings(
+  settings: Readonly<Record<string, unknown>>,
+  defaultSeconds: number,
+): { mode: IntegrationEventMode; intervalS: number } {
+  const mode = (INTEGRATION_EVENT_MODES as readonly unknown[]).includes(settings.events)
+    ? (settings.events as IntegrationEventMode)
+    : 'auto';
+  const own = settings.poll_seconds;
+  const intervalS = typeof own === 'number' && own >= POLL_SECONDS_MIN ? own : defaultSeconds;
+  return { mode, intervalS };
+}
+
+/** What an answer's headers say about the rate limit. */
+export interface RateObservation {
+  limit: number | null;
+  remaining: number | null;
+  resetMs: number | null;
+  /** Bitbucket's `X-RateLimit-NearLimit: true` (under 20 % left; it sends no count). */
+  near: boolean;
+}
+
+const headerNumber = (h: Headers, name: string): number | null => {
+  const v = h.get(name);
+  if (v === null || v.trim() === '') return null;
+  const n = Number(v.split(/[,;]/)[0]!.trim());
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/**
+ * The rate limit an answer reports: `X-RateLimit-Limit/Remaining/Reset` (GitHub, Gitea/Forgejo deployments, Bitbucket's
+ * limit), `RateLimit-Limit/Remaining/Reset` (GitLab, the IETF draft), `X-RateLimit-NearLimit` (Bitbucket). A reset above
+ * 10^9 is an epoch in seconds, else seconds from now. Null when the answer names none.
+ */
+export function rateLimitOf(h: Headers, now: number): RateObservation | null {
+  const limit = headerNumber(h, 'x-ratelimit-limit') ?? headerNumber(h, 'ratelimit-limit');
+  const remaining = headerNumber(h, 'x-ratelimit-remaining') ?? headerNumber(h, 'ratelimit-remaining');
+  const reset = headerNumber(h, 'x-ratelimit-reset') ?? headerNumber(h, 'ratelimit-reset');
+  const near = (h.get('x-ratelimit-nearlimit') ?? '').toLowerCase() === 'true';
+  if (limit === null && remaining === null && !near) return null;
+  const resetMs = reset === null ? null : reset > 1e9 ? reset * 1000 : now + reset * 1000;
+  return {
+    limit: limit === null ? null : Math.floor(limit),
+    remaining: remaining === null ? null : Math.floor(remaining),
+    resetMs,
+    near,
+  };
+}
+
+/** `Retry-After` in ms from now (seconds or an HTTP date), or null. */
+export function retryAfterMs(h: Headers, now: number): number | null {
+  const v = h.get('retry-after');
+  if (!v) return null;
+  const s = Number(v);
+  if (Number.isFinite(s)) return Math.max(0, s * 1000);
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? Math.max(0, at - now) : null;
+}
+
+/** Whether an observation is under the warning threshold. */
+export function budgetLow(o: Pick<RateObservation, 'limit' | 'remaining' | 'near'>): boolean {
+  if (o.remaining !== null && o.limit) return o.remaining < o.limit * LOW_BUDGET_SHARE;
+  if (o.remaining === 0) return true;
+  return o.near;
+}
+
+/** One activity check: the URL to read and the signature of what it answered (a change asks for a sync pass). */
+interface ActivityWatch {
+  key: string;
+  url(since: string | null): string;
+  /** Since-mode (Gitea issues have no sort): any item updated after the previous check is a change. */
+  since?: boolean;
+  sig(body: unknown): string;
+}
+
+/** How to watch one repo of a provider. */
+interface WatchPlan {
+  headers: Record<string, string>;
+  branches: string;
+  heads(body: unknown): RemoteHeads;
+  next(body: unknown, headers: Headers): string | null;
+  activity: ActivityWatch[];
+}
+
+const arr = (v: unknown): Record<string, unknown>[] =>
+  Array.isArray(v) ? (v as Record<string, unknown>[]).filter((x) => x && typeof x === 'object') : [];
+const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+const firstSig = (items: Record<string, unknown>[], updated: string) =>
+  items[0] ? `${str(items[0].id)}:${str(items[0][updated])}` : '';
+
+/** The `rel="next"` URL of a `Link` header (GitHub, GitLab, Gitea). */
+export function linkNext(h: Headers): string | null {
+  const link = h.get('link');
+  if (!link) return null;
+  for (const part of link.split(',')) {
+    const m = /<([^>]+)>\s*;\s*rel="?next"?/.exec(part);
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
+/** The repo's path at the provider (`owner/name`, GitLab `group/sub/name`) from its http(s) remote. */
+export function remotePath(repo: Pick<Repo, 'remote'>): string | null {
+  try {
+    const path = new URL(repo.remote).pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
+    return path.includes('/') ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The watch plan of a repo, or null when the provider cannot be polled. */
+export function watchPlan(cfg: IntegrationConfig, path: string): WatchPlan | null {
+  const secret = cfg.auth.secret ?? '';
+  const linkOnly = (_b: unknown, h: Headers) => linkNext(h);
+  switch (cfg.provider) {
+    case 'github': {
+      const base = `${githubApiBase(cfg.url)}/repos/${path}`;
+      return {
+        headers: {
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+          'user-agent': UA,
+          ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+        },
+        branches: `${base}/branches?per_page=100`,
+        heads: (b) =>
+          Object.fromEntries(arr(b).map((x) => [str(x.name), str((x.commit as { sha?: unknown } | undefined)?.sha)])),
+        next: linkOnly,
+        // Issues include pull requests; a comment or review updates `updated_at`.
+        activity: [
+          {
+            key: 'issues',
+            url: () => `${base}/issues?state=all&sort=updated&direction=desc&per_page=1`,
+            sig: (b) => firstSig(arr(b), 'updated_at'),
+          },
+        ],
+      };
+    }
+    case 'gitlab': {
+      const base = `${gitlabApiBase(cfg.url)}/projects/${encodeURIComponent(path)}`;
+      const recent = '?order_by=updated_at&sort=desc&per_page=1&scope=all';
+      return {
+        headers: { accept: 'application/json', 'user-agent': UA, ...(secret ? { 'private-token': secret } : {}) },
+        branches: `${base}/repository/branches?per_page=100`,
+        heads: (b) =>
+          Object.fromEntries(arr(b).map((x) => [str(x.name), str((x.commit as { id?: unknown } | undefined)?.id)])),
+        next: linkOnly,
+        activity: [
+          { key: 'issues', url: () => `${base}/issues${recent}`, sig: (b) => firstSig(arr(b), 'updated_at') },
+          {
+            key: 'merge_requests',
+            url: () => `${base}/merge_requests${recent}`,
+            sig: (b) => firstSig(arr(b), 'updated_at'),
+          },
+        ],
+      };
+    }
+    case 'bitbucket': {
+      const base = `${BITBUCKET_API}/repositories/${path}`;
+      const authorization =
+        cfg.auth.method === 'basic'
+          ? `Basic ${Buffer.from(`${cfg.auth.username ?? ''}:${secret}`).toString('base64')}`
+          : `Bearer ${secret}`;
+      const values = (b: unknown) => arr((b as { values?: unknown } | undefined)?.values);
+      return {
+        headers: { accept: 'application/json', 'user-agent': UA, ...(secret ? { authorization } : {}) },
+        branches: `${base}/refs/branches?pagelen=100`,
+        heads: (b) =>
+          Object.fromEntries(
+            values(b).map((x) => [str(x.name), str((x.target as { hash?: unknown } | undefined)?.hash)]),
+          ),
+        next: (b) => {
+          const n = (b as { next?: unknown } | undefined)?.next;
+          return typeof n === 'string' && n.startsWith(`${BITBUCKET_API}/`) ? n : null;
+        },
+        activity: [
+          {
+            key: 'pullrequests',
+            url: () => `${base}/pullrequests?state=OPEN&state=MERGED&state=DECLINED&sort=-updated_on&pagelen=1`,
+            sig: (b) => firstSig(values(b), 'updated_on'),
+          },
+        ],
+      };
+    }
+    case 'gitea':
+    case 'forgejo': {
+      if (!cfg.url) return null;
+      const base = `${cfg.url.replace(/\/+$/, '')}/api/v1/repos/${path}`;
+      return {
+        headers: {
+          accept: 'application/json',
+          'user-agent': UA,
+          ...(secret ? { authorization: `token ${secret}` } : {}),
+        },
+        branches: `${base}/branches?limit=50`,
+        heads: (b) =>
+          Object.fromEntries(arr(b).map((x) => [str(x.name), str((x.commit as { id?: unknown } | undefined)?.id)])),
+        next: linkOnly,
+        activity: [
+          {
+            key: 'pulls',
+            url: () => `${base}/pulls?state=all&sort=recentupdate&limit=1`,
+            sig: (b) => firstSig(arr(b), 'updated_at'),
+          },
+          {
+            // The issue list has no sort: anything updated since the previous check (server time) is a change.
+            key: 'issues',
+            since: true,
+            url: (since) =>
+              `${base}/issues?state=all&type=issues&limit=1${since ? `&since=${encodeURIComponent(since)}` : ''}`,
+            sig: (b) => (arr(b).length ? 'changed' : ''),
+          },
+        ],
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+class RateLimited extends Error {
+  constructor(readonly untilMs: number) {
+    super('rate limit reached');
+  }
+}
+
+/** Per-integration poll state (in memory: a restart starts with a baseline pass). */
+interface PollState {
+  nextAt: number;
+  lastPollAt: number | null;
+  lastError: string | null;
+  failures: number;
+  rate: (RateObservation & { observedAt: number; low: boolean }) | null;
+  busy: boolean;
+}
+
+/** Per-repo watch state. */
+interface RepoState {
+  remote: string;
+  heads: RemoteHeads | undefined;
+  /** Conditional request cache: URL → ETag / Last-Modified and the parsed answer it stands for. */
+  pages: Map<string, { etag: string | null; modified: string | null; body: unknown; headers: Headers }>;
+  sigs: Map<string, string>;
+  since: Map<string, string>;
+}
+
+export interface IntegrationPollerOptions {
+  repos: Pick<Repositories, 'projects' | 'repos' | 'events' | 'inbox'>;
+  /** Integration rows and their resolved configs (credentials read per pass, so rotations apply). */
+  integrations: { rows(): IntegrationRow[]; adapterConfig(row: IntegrationRow): IntegrationConfig };
+  sync?: Pick<ProviderSync, 'soon'>;
+  events?: EventBus;
+  fetch?: FetchLike;
+  now?: () => number;
+  /** Global `integrations.poll_seconds` (0 = off). */
+  defaultSeconds?: () => number;
+  /** How often due passes are looked for (default 15 s). */
+  tickMs?: number;
+  /** Removes credentials from error text (the master's redactor). */
+  redact?: (text: string) => string;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
+}
+
+export class IntegrationPoller {
+  private readonly state = new Map<string, PollState>();
+  private readonly repoState = new Map<string, RepoState>();
+  /** Project id → last authenticated webhook delivery (ms). */
+  private readonly webhooks = new Map<string, number>();
+  private timer: NodeJS.Timeout | undefined;
+  private ticking: Promise<void> | undefined;
+
+  constructor(private readonly opts: IntegrationPollerOptions) {}
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.tick(), this.opts.tickMs ?? 15_000);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  /** An authenticated webhook delivery for a project (from the webhook routes). */
+  noteWebhook(projectId: string): void {
+    this.webhooks.set(projectId, this.now());
+  }
+
+  private defaultSeconds(): number {
+    return this.opts.defaultSeconds?.() ?? 300;
+  }
+
+  /** Integrations the poller looks after: enabled, a pollable provider, a git or tracker role. */
+  private candidates(): IntegrationRow[] {
+    return this.opts.integrations
+      .rows()
+      .filter(
+        (r) =>
+          r.enabled &&
+          (POLLED_PROVIDERS as readonly string[]).includes(r.provider) &&
+          (r.kinds.includes('git') || r.kinds.includes('tracker')),
+      );
+  }
+
+  /** Projects whose git provider is this integration (by name, or the legacy provider it was migrated from). */
+  private projectsOf(row: IntegrationRow): string[] {
+    const names = new Set([row.name.toLowerCase()]);
+    if (row.migrated_table === 'git_providers' && row.migrated_key) names.add(row.migrated_key.toLowerCase());
+    return this.opts.repos.projects
+      .list()
+      .filter((p) => p.git_provider && names.has(p.git_provider.toLowerCase()))
+      .map((p) => p.id);
+  }
+
+  private webhookFresh(projectId: string, now: number): boolean {
+    const at = this.webhooks.get(projectId);
+    return at !== undefined && now - at < WEBHOOK_FRESH_MS;
+  }
+
+  /** The projects a pass polls now (empty: webhooks cover them, polling is off or the mode is `webhook`). */
+  private polledProjects(
+    row: IntegrationRow,
+    now: number,
+  ): { active: IntegrationEvents['active']; projects: string[] } {
+    const { mode, intervalS } = eventSettings(row.settings, this.defaultSeconds());
+    if (mode === 'webhook') return { active: 'webhook', projects: [] };
+    if (intervalS <= 0) return { active: 'off', projects: [] };
+    const projects = this.projectsOf(row);
+    if (mode === 'poll') return { active: 'poll', projects };
+    const quiet = projects.filter((p) => !this.webhookFresh(p, now));
+    if (projects.length > 0 && quiet.length === 0) return { active: 'webhook', projects: [] };
+    return { active: 'poll', projects: quiet };
+  }
+
+  /** Runs every pass that is due (one pass per integration at a time; integrations one after another). */
+  tick(): Promise<void> {
+    if (this.ticking) return this.ticking;
+    const run = (async () => {
+      const now = this.now();
+      const rows = this.candidates();
+      const live = new Set(rows.map((r) => r.id));
+      for (const id of this.state.keys()) if (!live.has(id)) this.state.delete(id);
+      for (const row of rows) {
+        const st = this.stateOf(row.id);
+        if (st.busy || now < st.nextAt) continue;
+        const { projects } = this.polledProjects(row, now);
+        if (!projects.length) continue;
+        await this.pollIntegration(row, projects);
+      }
+    })().finally(() => (this.ticking = undefined));
+    this.ticking = run;
+    return run;
+  }
+
+  private stateOf(id: string): PollState {
+    let st = this.state.get(id);
+    if (!st) {
+      st = { nextAt: 0, lastPollAt: null, lastError: null, failures: 0, rate: null, busy: false };
+      this.state.set(id, st);
+    }
+    return st;
+  }
+
+  /** One pass now over the given projects' repos (tests and `tick`); returns the `repo.pushed` events published. */
+  async pollIntegration(row: IntegrationRow, projectIds?: string[]): Promise<number> {
+    const st = this.stateOf(row.id);
+    if (st.busy) return 0;
+    const start = this.now();
+    // Still low and not reset yet: nothing is spent (the rest is for merges and pull requests).
+    if (st.rate?.low && st.rate.resetMs !== null && st.rate.resetMs > start) {
+      st.nextAt = st.rate.resetMs;
+      return 0;
+    }
+    st.busy = true;
+    const { intervalS } = eventSettings(row.settings, this.defaultSeconds());
+    const intervalMs = Math.max(intervalS, POLL_SECONDS_MIN) * 1000;
+    let published = 0;
+    try {
+      const cfg = this.opts.integrations.adapterConfig(row);
+      const ids = projectIds ?? this.projectsOf(row);
+      for (const projectId of ids) {
+        let changed = false;
+        for (const repo of this.opts.repos.repos.list(projectId)) {
+          if (!repo.provider_access) continue;
+          const path = remotePath(repo);
+          const plan = path ? watchPlan(cfg, path) : null;
+          if (!plan) continue;
+          const r = await this.pollRepo(row, st, repo, plan);
+          published += r.published;
+          changed ||= r.activity;
+          if (st.rate?.low) break;
+        }
+        if (changed && this.opts.sync) {
+          void this.opts.sync
+            .soon(projectId)
+            .catch((err: unknown) =>
+              this.opts.log?.('poll sync failed', { project_id: projectId, error: String(err) }),
+            );
+        }
+        if (st.rate?.low) break;
+      }
+      st.failures = 0;
+      st.lastError = null;
+      st.nextAt = this.now() + intervalMs;
+      if (st.rate?.low && st.rate.resetMs !== null) st.nextAt = Math.max(st.nextAt, st.rate.resetMs);
+    } catch (err) {
+      if (err instanceof RateLimited) {
+        st.lastError = `rate limit reached: polling waits until ${new Date(err.untilMs).toISOString()}`;
+        st.nextAt = Math.max(err.untilMs, this.now() + intervalMs);
+      } else {
+        st.failures++;
+        const msg = err instanceof Error ? err.message : String(err);
+        st.lastError = (this.opts.redact ? this.opts.redact(msg) : msg).slice(0, 500);
+        st.nextAt = this.now() + Math.min(intervalMs * 2 ** st.failures, Math.max(intervalMs, MAX_BACKOFF_MS));
+        this.opts.log?.('integration poll failed', { integration: row.name, error: st.lastError });
+      }
+    } finally {
+      st.lastPollAt = start;
+      st.busy = false;
+      this.budgetHealth(row, st);
+    }
+    return published;
+  }
+
+  private repoStateOf(repo: Repo): RepoState {
+    let rs = this.repoState.get(repo.id);
+    if (!rs || rs.remote !== repo.remote) {
+      rs = { remote: repo.remote, heads: undefined, pages: new Map(), sigs: new Map(), since: new Map() };
+      this.repoState.set(repo.id, rs);
+    }
+    return rs;
+  }
+
+  private async pollRepo(
+    row: IntegrationRow,
+    st: PollState,
+    repo: Repo,
+    plan: WatchPlan,
+  ): Promise<{ published: number; activity: boolean }> {
+    const rs = this.repoStateOf(repo);
+    // Branch heads, page by page, each page conditional.
+    const heads: RemoteHeads = {};
+    let url: string | null = plan.branches;
+    for (let page = 0; url && page < MAX_PAGES; page++) {
+      const ans = await this.get(row, st, rs, url, plan.headers);
+      Object.assign(heads, plan.heads(ans.body));
+      url = plan.next(ans.body, ans.headers);
+    }
+    for (const k of Object.keys(heads)) if (!heads[k]) delete heads[k];
+    const before = rs.heads;
+    rs.heads = heads;
+    const published = before ? this.report(repo, before, heads) : 0;
+    // Activity: issues and pull requests.
+    let activity = false;
+    for (const w of plan.activity) {
+      if (st.rate?.low) break;
+      const since = w.since ? (rs.since.get(w.key) ?? null) : null;
+      const ans = await this.get(row, st, rs, w.url(since), plan.headers, !w.since);
+      const sig = w.sig(ans.body);
+      const prev = rs.sigs.get(w.key);
+      if (w.since) {
+        if (since !== null && sig) activity = true;
+        const date = Date.parse(ans.headers.get('date') ?? '');
+        rs.since.set(
+          w.key,
+          new Date(Number.isFinite(date) ? date : this.now()).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+        );
+      } else if (prev !== undefined && prev !== sig) {
+        activity = true;
+      }
+      rs.sigs.set(w.key, sig);
+    }
+    return { published, activity };
+  }
+
+  /** One GET, conditional when the URL was read before; a 304 answers the cached body. Rate limits are recorded. */
+  private async get(
+    row: IntegrationRow,
+    st: PollState,
+    rs: RepoState,
+    url: string,
+    headers: Record<string, string>,
+    conditional = true,
+  ): Promise<{ body: unknown; headers: Headers }> {
+    const cached = conditional ? rs.pages.get(url) : undefined;
+    const h: Record<string, string> = { ...headers };
+    if (cached?.etag) h['if-none-match'] = cached.etag;
+    if (cached?.modified) h['if-modified-since'] = cached.modified;
+    const now = this.now();
+    let res: Response;
+    try {
+      res = await (this.opts.fetch ?? fetch)(url, {
+        method: 'GET',
+        headers: h,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        redirect: 'error',
+      });
+    } catch (err) {
+      throw new Error(`${row.provider} unreachable (${fetchFailure(err, TIMEOUT_MS)})`, { cause: err });
+    }
+    this.observe(st, res.headers, now);
+    const where = new URL(url).pathname;
+    if (res.status === 304 && cached) {
+      await res.body?.cancel().catch(() => undefined);
+      return { body: cached.body, headers: cached.headers };
+    }
+    const retry = retryAfterMs(res.headers, now);
+    if (res.status === 429 || (res.status === 403 && st.rate?.remaining === 0)) {
+      await res.body?.cancel().catch(() => undefined);
+      const until = retry !== null ? now + retry : (st.rate?.resetMs ?? now + 60_000);
+      throw new RateLimited(Math.max(until, now + 1000));
+    }
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${row.provider} answered ${res.status} on GET ${where}`);
+    let body: unknown;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      throw new Error(`${row.provider} answered no JSON on GET ${where}`);
+    }
+    if (conditional) {
+      const etag = res.headers.get('etag');
+      const modified = res.headers.get('last-modified');
+      if (etag || modified) rs.pages.set(url, { etag, modified, body, headers: res.headers });
+      else rs.pages.delete(url);
+    }
+    return { body, headers: res.headers };
+  }
+
+  private observe(st: PollState, h: Headers, now: number): void {
+    const o = rateLimitOf(h, now);
+    if (!o) return;
+    st.rate = { ...o, observedAt: now, low: budgetLow(o) };
+  }
+
+  /** Raises the budget item when the budget turned low, resolves it once an answer shows enough again. */
+  private budgetHealth(row: IntegrationRow, st: PollState): void {
+    const items = new HealthItems({
+      repos: this.opts.repos,
+      events: this.opts.events,
+      ...(this.opts.now ? { now: this.opts.now } : {}),
+    });
+    const key = budgetHealthKey(row.id);
+    const r = st.rate;
+    if (r?.low) {
+      if (items.open(key)) return;
+      const left =
+        r.remaining !== null && r.limit !== null ? `${r.remaining} of ${r.limit} requests left` : 'near the limit';
+      items.raise({
+        key,
+        title: `Integration ${row.name} is low on API rate limit`,
+        context: [
+          `The ${row.provider} API reports ${left}${r.resetMs !== null ? `; it resets at ${new Date(r.resetMs).toISOString()}` : ''}.`,
+          'Polling waits for the reset so merges and pull requests keep the rest.',
+          `If this repeats, raise its interval (\`vibem integration set ${row.name} --setting poll_seconds=900\`, with its other settings) or let webhooks reach the master (\`--setting events=webhook\`).`,
+        ].join('\n'),
+        urgency: 'normal',
+      });
+    } else if (r && items.open(key)) {
+      items.resolve(key, `integration ${row.name} has API budget again`);
+    }
+  }
+
+  /** Publishes `repo.pushed` for heads that changed (as the push webhook does); returns how many. */
+  private report(repo: Repo, before: RemoteHeads, after: RemoteHeads): number {
+    const now = this.now();
+    const own = ownMergeShas(this.opts.repos, repo, now);
+    const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
+    let n = 0;
+    for (const branch of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      const was = before[branch] ?? null;
+      const is = after[branch] ?? null;
+      if (was === is) continue;
+      if (runPrefix && branch.startsWith(runPrefix)) continue;
+      if (is && own.has(is)) continue;
+      if (this.reported(repo, branch, is, now)) continue;
+      n++;
+      this.opts.events?.publish({
+        type: 'repo.pushed',
+        actor: 'system',
+        project_id: repo.project_id,
+        summary:
+          is === null
+            ? `branch ${branch} of ${repo.name} was deleted on the git server`
+            : `${repo.name}: ${branch} ${was === null ? 'created' : 'moved'} on the git server (${is.slice(0, 12)})`,
+        data: { repo_id: repo.id, repo: repo.name, branch, before: was, after: is, via: 'poll' },
+      });
+    }
+    return n;
+  }
+
+  /** Whether a webhook (or an earlier pass) already reported this head of the branch in the last day. */
+  private reported(repo: Repo, branch: string, after: string | null, now: number): boolean {
+    const since = new Date(now - 24 * 3600_000).toISOString();
+    return this.opts.repos.events.list({ type: 'repo.pushed', project_id: repo.project_id, since }).some((e) => {
+      const d = e.data as { repo_id?: unknown; branch?: unknown; after?: unknown } | null;
+      return d?.repo_id === repo.id && d.branch === branch && (d.after ?? null) === after;
+    });
+  }
+
+  /** The card's view of an integration (null for providers that cannot be polled). */
+  view(row: IntegrationRow): IntegrationEvents | null {
+    if (!(POLLED_PROVIDERS as readonly string[]).includes(row.provider)) return null;
+    const now = this.now();
+    const { mode, intervalS } = eventSettings(row.settings, this.defaultSeconds());
+    const active = row.enabled ? this.polledProjects(row, now).active : 'off';
+    const st = this.state.get(row.id);
+    const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
+    let lastWebhook: number | null = null;
+    for (const p of this.projectsOf(row)) {
+      const at = this.webhooks.get(p);
+      if (at !== undefined && (lastWebhook === null || at > lastWebhook)) lastWebhook = at;
+    }
+    const rate: IntegrationRateLimit | null = st?.rate
+      ? {
+          limit: st.rate.limit,
+          remaining: st.rate.remaining,
+          reset_at: iso(st.rate.resetMs),
+          observed_at: new Date(st.rate.observedAt).toISOString(),
+          low: st.rate.low,
+        }
+      : null;
+    return {
+      mode,
+      active,
+      interval_s: intervalS,
+      last_poll_at: iso(st?.lastPollAt),
+      next_poll_at: active === 'poll' ? (iso(st?.nextAt) ?? iso(now)) : null,
+      last_webhook_at: iso(lastWebhook),
+      last_error: st?.lastError ?? null,
+      failures: st?.failures ?? 0,
+      rate_limit: rate,
+    };
+  }
+}

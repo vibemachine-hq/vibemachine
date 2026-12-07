@@ -2139,6 +2139,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
+    'integrations.poll_seconds': {
+      label: 'Poll git integrations every',
+      description:
+        'Seconds between polls of git integrations whose webhooks do not reach this master (events auto or poll). ' +
+        'Polls use conditional requests and stay inside the API rate limit; an integration can set its own ' +
+        'poll_seconds. 0 = never poll.',
+      control: num(0, 86400),
+      effect: 'immediate',
+      unit: 's',
+    },
     'integrations.smoke_spend_cap_usd.gemini': {
       label: 'Gemini smoke spend cap',
       description:

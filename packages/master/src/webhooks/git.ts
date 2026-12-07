@@ -106,6 +106,8 @@ export interface GitWebhookOptions {
   /** Branch heads for commit statuses without a branch (Gitea). */
   gitFor?: Pick<ProjectGit, 'forProject'>;
   tasks: Pick<TaskService, 'create' | 'handoff'>;
+  /** An authenticated delivery for a project arrived: webhooks reach the master (integration polling, VM-859). */
+  delivered?: (projectId: string) => void;
   events?: EventBus;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -326,6 +328,7 @@ export class GitWebhooks {
       const what = kind === 'gitlab' ? 'token' : 'signature';
       return { status: 401, body: { error: { code: 'unauthorized', message: `bad or missing ${what}` } } };
     }
+    this.opts.delivered?.(project.id);
     let payload: Record<string, unknown>;
     try {
       payload = JSON.parse(raw) as Record<string, unknown>;

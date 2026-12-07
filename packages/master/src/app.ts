@@ -135,6 +135,7 @@ import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
+import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
 import { StorageMeter } from './storage-meter.js';
 import { registerAccountRoutes } from './api/accounts.js';
@@ -981,6 +982,32 @@ export async function buildApp({
   if (providerSync) {
     app.addHook('onReady', async () => providerSync.start());
     app.addHook('onClose', async () => providerSync.stop());
+  }
+  // Cloud git integrations without inbound webhooks (task VM-859): conditional polls within the API rate limit.
+  const integrationPoller =
+    db && integrationService
+      ? new IntegrationPoller({
+          repos: db.repos,
+          integrations: integrationService,
+          ...(providerSync ? { sync: providerSync } : {}),
+          ...(bus ? { events: bus } : {}),
+          now,
+          defaultSeconds: () => {
+            try {
+              return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
+                .integrations.poll_seconds;
+            } catch {
+              return DEFAULT_CONFIG.integrations.poll_seconds; // invalid global config: the default
+            }
+          },
+          redact: (text) => redactor.redactString(text),
+          log: (msg, data) => app.log.warn(data ?? {}, msg),
+        })
+      : undefined;
+  if (integrationPoller && integrationService) {
+    integrationService.setEventsView((row) => integrationPoller.view(row));
+    app.addHook('onReady', async () => integrationPoller.start());
+    app.addHook('onClose', async () => integrationPoller.stop());
   }
   if (nodeTls && tlsMaterial) {
     // Internal TLS of the node channel (task 260): report the CA, re-issue the server certificate daily when needed.
@@ -3340,6 +3367,7 @@ export async function buildApp({
             ...(providerSync ? { sync: providerSync } : {}),
             gitFor: projectGit,
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+            ...(integrationPoller ? { delivered: (id: string) => integrationPoller.noteWebhook(id) } : {}),
             ...(bus ? { events: bus } : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           }).register(api);
