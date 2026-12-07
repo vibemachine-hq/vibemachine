@@ -2147,6 +2147,104 @@ test('progress card (VM-1001): a job and a run live in the chat with status, log
   expect(calls).toEqual(['cancel job', 'retry PG2']);
 });
 
+test('follow-up card (VM-1002): waiting with its condition and Cancel, fired with its result, the strip of waiting ones', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const fired = new Date(Date.now() - 600_000).toISOString();
+  const request = (id: string, i: number, over: Record<string, unknown>) => ({
+    id: `01M97Z00000000000000000${id}`,
+    project_id: shop.id,
+    run_id: chat.id,
+    kind: 'follow_up',
+    state: 'pending',
+    answer: null,
+    summary: null,
+    resolved_by: null,
+    delivered_to: null,
+    created_by: `run:${chat.id}`,
+    created_at: new Date(Date.now() + 2 * 3600_000 + i * 1000).toISOString(),
+    resolved_at: null,
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+    ...over,
+  });
+  const requests = [
+    request('FU1', 0, {
+      spec: {
+        when: { on: 'task_merged', task: 'SHOP-12', task_id: '01M97Z0000000000000000TASK' },
+        instruction:
+          'Verify the **push** of SHOP-12 on main: run the checkout tests and tell the owner what failed — ' +
+          '日本語の説明も折り返す. Then close the task.',
+      },
+    }),
+    request('FU2', 1, {
+      spec: { when: { on: 'time', at: fired }, title: 'Morning queue check', instruction: 'Look at the review queue.' },
+      state: 'answered',
+      answer: {
+        fired_at: fired,
+        met: true,
+        note: 'it is 09:00 UTC',
+        results: [{ item: 'result', status: 'applied', note: '3 tasks in review, SHOP-9 waits for the owner' }],
+      },
+      summary: 'fired: it is 09:00 UTC · result applied: 3 tasks in review',
+      resolved_by: 'system',
+      delivered_to: chat.id,
+      resolved_at: fired,
+    }),
+    // Of an earlier session: only in the strip.
+    request('FU3', 2, {
+      run_id: '01M97Z0000000000000000RVN9',
+      spec: { when: { on: 'run_ended', run: '01M97Z0000000000000000RVN8' }, instruction: 'Read its handoff.' },
+    }),
+  ];
+  const cancelled: string[] = [];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: requests } }));
+  await page.route('**/api/v1/chat-requests/*/cancel', async (r) => {
+    const id = r.request().url().split('/chat-requests/')[1]!.split('/')[0]!;
+    cancelled.push(id.slice(-3));
+    const req = requests.find((x) => x.id === id)!;
+    Object.assign(req, { state: 'cancelled', summary: 'dismissed by the owner', resolved_by: 'owner' });
+    await r.fulfill({ json: req });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const cards = page.locator('[data-testid="chat-request"][data-kind="follow_up"]');
+  await expect(cards).toHaveCount(2);
+  const waiting = cards.nth(0);
+  await expect(waiting).toHaveAttribute('data-state', 'pending');
+  await expect(waiting).toContainText('Follow-up: SHOP-12 merged');
+  await expect(waiting).toContainText('When: SHOP-12 merged');
+  await expect(waiting).toContainText('Verify the push of SHOP-12 on main');
+  await expect(waiting.getByRole('button', { name: 'Cancel follow-up' })).toBeVisible();
+  const done = cards.nth(1);
+  await expect(done).toHaveAttribute('data-state', 'answered');
+  await expect(done).toContainText('Morning queue check');
+  await expect(done).toContainText('it is 09:00 UTC');
+  await expect(done).toContainText('3 tasks in review, SHOP-9 waits for the owner');
+  await expect(done.getByRole('button', { name: /Cancel/ })).toHaveCount(0);
+  const strip = page.getByTestId('follow-up-strip');
+  await expect(strip).toContainText('2 follow-ups waiting');
+  await strip.locator('summary').click();
+  await expect(strip).toContainText('run 01M97Z0000000000000000RVN8 ended — Read its handoff.');
+  await waiting.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm1002-follow-ups', { keepLayout: true });
+
+  // Cancel from the card and from the strip (an earlier session's follow-up).
+  await waiting.getByRole('button', { name: 'Cancel follow-up' }).click();
+  // Now one line (no card): the follow-up and why it no longer waits.
+  await expect(page.locator('[data-testid="chat-request"][data-state="cancelled"]')).toContainText(
+    'Follow-up: SHOP-12 merged — cancelled: dismissed by the owner',
+  );
+  await expect(cards).toHaveCount(1);
+  await expect(strip).toContainText('1 follow-up waiting');
+  await strip.getByRole('button', { name: 'Cancel' }).click();
+  await expect(strip).toHaveCount(0);
+  expect(cancelled).toEqual(['FU1', 'FU3']);
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
