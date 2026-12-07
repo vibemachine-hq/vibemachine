@@ -174,13 +174,8 @@ import {
 } from '../schemas/dbmaint.js';
 import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
 import { FollowupCreate, FollowupCreated } from '../schemas/followup.js';
-import {
-  DIAGNOSIS_KINDS,
-  DIAGNOSIS_OUTCOMES,
-  DIAGNOSIS_STATUSES,
-  Diagnosis,
-  DiagnosisOutcomeRequest,
-} from '../schemas/diagnosis.js';
+import { DIAGNOSIS_KINDS, DIAGNOSIS_STATUSES, Diagnosis, DiagnosisOutcomeRequest } from '../schemas/diagnosis.js';
+import { DIAGNOSIS_OUTCOMES } from '../constants.js';
 import {
   ControllerRequestCreate,
   ControllerRequestResult,

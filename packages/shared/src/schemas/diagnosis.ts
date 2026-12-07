@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
+import { DIAGNOSIS_OUTCOMES } from '../constants.js';
 
 /**
  * Automatic failure diagnosis (task VM-1022, SPEC §6.4 "Failure diagnosis"): a failed run or a merge problem becomes a diagnosis request
@@ -25,7 +26,6 @@ export type DiagnosisStatus = z.infer<typeof DiagnosisStatus>;
  * `reopen` (a task problem: the task reopened with a note) · `fix` (a config fix proposed to the owner) · `none` (nothing
  * to do, e.g. already handled).
  */
-export const DIAGNOSIS_OUTCOMES = ['retry', 'bug', 'reopen', 'fix', 'none'] as const;
 export const DiagnosisOutcome = named('DiagnosisOutcome', z.enum(DIAGNOSIS_OUTCOMES));
 export type DiagnosisOutcome = z.infer<typeof DiagnosisOutcome>;
 

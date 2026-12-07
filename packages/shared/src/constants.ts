@@ -84,3 +84,9 @@ export const PLACEMENT_REFUSED_PREFIX = 'placement refused on this node: ';
  */
 export const SEARCH_MARK_START = '\uE000';
 export const SEARCH_MARK_END = '\uE001';
+
+/**
+ * Outcomes of a failure diagnosis (task VM-1022), here without zod so the CLI's light entry has them (`vibem diagnosis
+ * done --outcome`).
+ */
+export const DIAGNOSIS_OUTCOMES = ['retry', 'bug', 'reopen', 'fix', 'none'] as const;

@@ -1,6 +1,8 @@
 // Failure diagnoses (task VM-1022, SPEC §6.4 "Failure diagnosis"): failed runs and merge problems the master sent to the controller, and
 // the outcome the controller reports back (`vibem diagnosis done`), which the owner gets as one notice line.
-import { DIAGNOSIS_OUTCOMES, type Diagnosis, type DiagnosisOutcome } from '@vibem/shared';
+import type { Diagnosis, DiagnosisOutcome } from '@vibem/shared';
+// The light entry: the CLI bundle stays zod-free (task 227, VM-985).
+import { DIAGNOSIS_OUTCOMES } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import { detail, line } from '../output.js';
 
