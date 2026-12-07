@@ -2401,8 +2401,8 @@ event's `data.placement`.
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
   answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
-  10 quick picks; answer `{text}`) and `secret` (below); the questions and apply-as-owner widgets are further kinds
-  (VM-996, VM-998).
+  10 quick picks; answer `{text}`), `secret`, `questions` and `form` (below); the apply-as-owner widget is a further
+  kind (VM-998).
 - **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
   secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
   `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller
@@ -2414,6 +2414,22 @@ event's `data.placement`.
   stored request, events, notifications, logs or the session. A generated key pair's private key stays in the vault
   (OpenSSH format) and its public key is in the answer: the answered window shows it with a copy button and where it
   goes. Picking an existing secret writes nothing (one of the project's or a global one). Run tokens reach only their own run's requests, controller tokens their project's.
+- **Questions and forms** (owner 2026-12-06, task VM-996): kind `questions` asks up to 10 questions in one window —
+  each `{id, question, help?, options? (≤ 12, a value or {value, description}), multi? (checkboxes), recommended?
+  (marked and preselected), other? (default on: an "Other: …" free answer), required?}`; a question without options
+  takes a free answer. The owner submits once; unanswered optional questions are left out. The session gets
+  `{answers: {<id>: {selected: [..], other?}}}` and the summary `strategy: blue-green · db: Other: … · 1 unanswered`.
+  Kind `form` has up to 20 typed fields `{id, label, type, help?, required?, placeholder?, default?}`: `text`
+  (`multiline?`), `number` (`min?`, `max?`, `integer?`), `select` (`options`, `multi?`), `toggle`, the pickers `node`,
+  `project`, `repo` (`project?`, default the session's), `integration` and `secret` (an existing vault secret — the
+  name only; a new credential is a `secret` request), and `file` (`accept?`; a file or screenshot, images downscaled
+  like composer attachments). The session gets `{values: {<id>: …}}` with pickers as names (ids are accepted and
+  become names; an unknown name is refused, 400 `invalid_answer` with every issue) and files as `{name, mime, size,
+  attachment}`: the uploads travel with the answer message as its attachments — validated by config `attachments`,
+  saved in the session workspace as `attachments/<date>/<time>-<field id>-<file name>` and stored as artifacts of the
+  run, like files the owner attaches to a message — and the stored request keeps no file content. Controller and chat
+  prompts and the controller skills ask decisions with a questions window (one question per item, VM-927) instead of
+  a list of text questions; questions that wait while the owner is away stay inbox cards.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,
