@@ -106,6 +106,7 @@ import { registerJobRoutes } from './api/jobs.js';
 import { registerWaitRoutes } from './api/wait.js';
 import { BackupService } from './backups/service.js';
 import { DbMaintenance } from './dbmaint/service.js';
+import { DbStatsService } from './dbmaint/stats.js';
 import { registerDbMaintenanceRoutes } from './api/dbmaint.js';
 import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
@@ -336,6 +337,7 @@ import {
 } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
 import { UpdateDigest } from './updates/digest.js';
+import { WhatsNew } from './updates/whats-new.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
@@ -404,6 +406,8 @@ import { HealthWatch } from './doctor/watch.js';
 import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
+import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
+import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
 import { MasterDownItems, watchdogConfig } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
@@ -717,6 +721,21 @@ export async function buildApp({
       }
     });
     app.addHook('onClose', async () => void offDigest());
+  }
+  // What's new after a master update (task VM-1024): the build is recorded at start; an update gets its task list.
+  const whatsNew = db ? new WhatsNew({ repos: db.repos, events: bus }) : undefined;
+  if (whatsNew) {
+    app.addHook('onReady', async () => {
+      try {
+        const { version, commit, built_at } = masterBuildInfo;
+        const entry = whatsNew.record({ version, commit, built_at });
+        if (entry?.from) {
+          app.log.info({ update_id: entry.id, tasks: entry.tasks.length, source: entry.source }, 'master updated');
+        }
+      } catch (err) {
+        app.log.warn({ err }, "what's new");
+      }
+    });
   }
   if (updateDigest) {
     app.addHook('onReady', async () => {
@@ -1175,8 +1194,8 @@ export async function buildApp({
         redact: (text) => redactor.redactString(text),
         ...(bus ? { events: bus } : {}),
         onError: (err, job) => app.log.error({ err, job_id: job.id }, 'job bookkeeping failed'),
-        // Pipeline runs have a queue of their own (VM-988).
-        kinds: { except: [PIPELINE_RUN_JOB] },
+        // Pipeline runs (VM-988) and node updates (VM-1130) have queues of their own.
+        kinds: { except: [PIPELINE_RUN_JOB, NODE_UPDATE_JOB] },
       })
     : undefined;
   // Pipeline runs (SPEC §17.45.5, task VM-988): `pipeline_run` jobs, at most `pipelines.max_parallel` at once.
@@ -1194,6 +1213,20 @@ export async function buildApp({
       })
     : undefined;
   if (jobs && pipelineJobs) jobs.addPeer(pipelineJobs);
+  // Node updates (task VM-1130): a `node.update` waits up to 6 h for the node's runs to drain, 20 min for its update
+  // offer and 10 min for its reconnect, all idle; in the main queue (one slot) gc, backups, image builds and tool jobs
+  // waited behind it. One update at a time, as before.
+  const nodeUpdateJobs = db
+    ? new JobService({
+        db,
+        now,
+        redact: (text) => redactor.redactString(text),
+        ...(bus ? { events: bus } : {}),
+        onError: (err, job) => app.log.error({ err, job_id: job.id }, 'node update job bookkeeping failed'),
+        kinds: { only: [NODE_UPDATE_JOB] },
+      })
+    : undefined;
+  if (jobs && nodeUpdateJobs) jobs.addPeer(nodeUpdateJobs);
   // Node resource history (task VM-310): heartbeats folded into 1m/15m buckets, pruned by the gc job.
   const nodeHistory = db ? new NodeResourceHistory({ repo: db.repos.nodeSamples, now }) : undefined;
   // The master's own memory (task VM-723): sampled every 15 s, also without an in-process node.
@@ -1210,11 +1243,34 @@ export async function buildApp({
     app.addHook('onReady', async () => masterHistory.start());
     app.addHook('onClose', async () => masterHistory.stop());
   }
+  // Database statistics (task VM-1135): file, WAL and pages every minute, table sizes every 15 minutes.
+  const dbStats = db
+    ? new DbStatsService({
+        sqlite: db.sqlite,
+        // The file actually open (an injected test database is in memory whatever VIBEM_DB_PATH says).
+        dbPath: db.sqlite.memory ? ':memory:' : db.sqlite.name,
+        repo: db.repos.dbSamples,
+        config: () => {
+          try {
+            return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config;
+          } catch {
+            return undefined;
+          }
+        },
+        timing: db.timing,
+        now,
+        onError: (err) => app.log.warn({ err }, 'database statistics sample failed'),
+      })
+    : undefined;
+  if (dbStats && sampleMaster) {
+    app.addHook('onReady', async () => dbStats.start());
+    app.addHook('onClose', async () => dbStats.stop());
+  }
   if (jobs && db) {
     jobs.register(
       'gc',
       // Transcript retention is built with the transcript service below; gc runs only after the app is ready.
-      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory, masterHistory),
+      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory, masterHistory, dbStats),
     );
     // Daily gc (retention of history, artifacts and transcripts, task VM-7): an hour after the start, then every day.
     let gcTimer: NodeJS.Timeout | undefined;
@@ -1274,6 +1330,10 @@ export async function buildApp({
     }
     app.addHook('onReady', async () => jobs.start());
     app.addHook('onClose', async () => jobs.stop());
+  }
+  if (nodeUpdateJobs) {
+    app.addHook('onReady', async () => nodeUpdateJobs.start());
+    app.addHook('onClose', async () => nodeUpdateJobs.stop());
   }
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
@@ -1346,6 +1406,53 @@ export async function buildApp({
       });
       const off = bus.subscribe((event) => gateHooks.onEvent(event));
       app.addHook('onClose', async () => void off());
+    }
+    // Periodic dependency vulnerability scan (task VM-1134, `security.vuln_scan`): one job per repo and period.
+    jobs.register(
+      VULN_SCAN_JOB,
+      vulnScanRunner({
+        repos: db.repos,
+        git: gitProvider,
+        gitFor: projectGit,
+        ...(secretVault ? { vault: secretVault } : {}),
+        cacheDir: join(env.dataDir, 'vuln-scan-cache'),
+        trivyCache: join(env.dataDir, 'trivy-cache'),
+        notice: (projectId, text) =>
+          inboxService?.notice(projectId, { text }, { kind: 'controller', actor: 'system' }).id ?? null,
+        fileTask: (projectId, input) => {
+          const open = db.repos.tasks
+            .list(projectId)
+            .find((t) => t.title === input.title && !['done', 'cancelled'].includes(t.status));
+          if (open) return open.key;
+          return (
+            mirrorTaskService?.create(
+              projectId,
+              { ...input, type: 'bug', labels: ['security', 'dependencies'] } as never,
+              { kind: 'controller', actor: 'system' },
+            ).key ?? null
+          );
+        },
+      }),
+    );
+    {
+      let vulnTimer: NodeJS.Timeout | undefined;
+      const vulnTick = () => {
+        try {
+          queueVulnScans({ repos: db.repos, jobs }, now());
+        } catch (err) {
+          app.log.warn({ err }, 'vulnerability scans not queued');
+        }
+      };
+      app.addHook('onReady', async () => {
+        // First check 15 min after the start (not during a deploy's busy minutes), then hourly.
+        vulnTimer = setTimeout(() => {
+          vulnTick();
+          vulnTimer = setInterval(vulnTick, 3_600_000);
+          vulnTimer.unref();
+        }, 15 * 60_000);
+        vulnTimer.unref();
+      });
+      app.addHook('onClose', async () => clearTimeout(vulnTimer));
     }
     // Push-only mirror remotes (task 335): pushes are master jobs; auto pushes after merges go through push_public.
     jobs.register(
@@ -2130,6 +2237,54 @@ export async function buildApp({
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   // The post-run merge queue (task 52); the scheduler asks it whether merges are in flight (VM-183).
   let runMerges: MergeService | undefined;
+  // Secret scan before every platform merge (task VM-1133, `security.secret_scan`).
+  const mergeScan = db
+    ? new MergeSecretScan({
+        repos: db.repos,
+        git: gitProvider,
+        gitFor: projectGit,
+        ...(secretVault ? { vault: secretVault } : {}),
+        cacheDir: join(env.dataDir, 'merge-scan-cache'),
+        // An owner-only item with the actions; created after the merge's own events.
+        block: ({ project_id, title, context }) =>
+          queueMicrotask(() => {
+            try {
+              inboxService?.raiseInternalApproval({
+                projectId: project_id,
+                title,
+                context,
+                actor: 'system',
+                gate: MERGE_SCAN_GATE,
+                options: MERGE_SCAN_OPTIONS,
+                urgency: 'urgent',
+              });
+            } catch (err) {
+              app.log.warn({ err }, 'merge scan item could not be created');
+            }
+          }),
+        warn: ({ project_id, key, title, context }) =>
+          new HealthItems({ repos: db.repos, events: bus, now }).raise({ key, project_id, title, context }),
+        allowFindings: (projectId, fingerprints) => {
+          const project = db.repos.projects.get(projectId);
+          if (!project || !configService) return;
+          const current = securityConfig(db.repos, projectId).secret_scan_allow;
+          const next = [...new Set([...current, ...fingerprints])];
+          configService.patchProject(project, { security: { secret_scan_allow: next } }, 'owner');
+        },
+        mergeAgain: (runId, repo, allow) =>
+          void runMerges
+            ?.mergeAgain(runId, repo, allow)
+            .catch((err: unknown) => app.log.warn({ err, run_id: runId }, 'merge after the secret scan failed')),
+        ...(bus ? { events: bus } : {}),
+        log: (msg) => app.log.warn(msg),
+      })
+    : undefined;
+  if (mergeScan && bus) {
+    const offScan = bus.subscribe((event) => {
+      if (event.type === 'inbox.answered') mergeScan.afterAnswer(event.data as Partial<InboxItem>);
+    });
+    app.addHook('onClose', async () => void offScan());
+  }
   const runDispatcher: NodeRunDispatcher | undefined =
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
@@ -2205,6 +2360,12 @@ export async function buildApp({
               }
             },
             prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
+            ...(mergeScan
+              ? {
+                  secretScan: (run: Run, repo: Repo, branch: string, allow: readonly string[]) =>
+                    mergeScan.check(run, repo, branch, allow),
+                }
+              : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
             ...(laneService
               ? {
@@ -4326,6 +4487,7 @@ export async function buildApp({
             : {}),
           now,
         });
+        // Runs in the node update queue (VM-1130); `jobs` hands the registration and the enqueues to it.
         if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());
         let autoUpdateTimer: NodeJS.Timeout | undefined;
         const autoUpdateTick = () => {
@@ -4476,6 +4638,16 @@ export async function buildApp({
         // The data dir and its size for Settings › About (task VM-26), owner only.
         const storage = new StorageMeter({ dataDir: env.dataDir });
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
+        if (whatsNew)
+          registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
+        if (dbStats) {
+          registerRoute(api, routes.getDbStats, { repos: db.repos }, ({ query }) => dbStats.get(query.range));
+          registerRoute(api, routes.resetDbQueries, { repos: db.repos }, () => {
+            const since = dbStats.resetQueries();
+            if (!since) throw HttpError.conflict('database query timing is off (VIBEM_DB_TIMING=0)');
+            return { since };
+          });
+        }
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);

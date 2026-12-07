@@ -1,0 +1,243 @@
+// Secret scan before every platform merge (task VM-1133): off/warn/block against a real smart-HTTP remote with a
+// planted fake secret on the run branch (gitleaks stand-in), the allowlist, a missing scanner and the owner's answers.
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { InboxItem, Repo, Run } from '@vibem/shared';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startHttpGit, type HttpGitServer } from '../../../node/test/http-git.js';
+import { memoryDb } from '../../test/db.js';
+import { listenOnTestPort } from '../../test/ports.js';
+import type { MasterDatabase } from '../db/index.js';
+import {
+  blockedTitle,
+  MERGE_SCAN_ALLOW_ONCE,
+  MERGE_SCAN_DISMISS,
+  MERGE_SCAN_FALSE_POSITIVE,
+  MERGE_SCAN_GATE,
+  MergeSecretScan,
+  warnKey,
+} from './merge-scan.js';
+import { hostGitleaks, type GitleaksRunner } from './mirror-scan.js';
+
+/** gitleaks stand-in: flags `leak.txt` in any commit of the range. */
+const fakeGitleaks: GitleaksRunner = {
+  version: async () => 'gitleaks v8.30.1',
+  scan: async (dir, range) => {
+    const log = execFileSync('git', ['-C', dir, 'log', '--format=%H', '--name-only', ...range.split(' ')], {
+      encoding: 'utf8',
+    });
+    const out: unknown[] = [];
+    let commit = '';
+    for (const line of log.split('\n')) {
+      if (/^[0-9a-f]{40}$/.test(line)) commit = line;
+      else if (line === 'leak.txt')
+        out.push({
+          RuleID: 'aws-access-token',
+          Secret: 'AKIA-planted-fake-0001',
+          File: line,
+          Commit: commit,
+          StartLine: 1,
+        });
+    }
+    return JSON.stringify(out);
+  },
+};
+const noGitleaks: GitleaksRunner = { version: async () => null, scan: async () => '[]' };
+
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const commit = (work: string, file: string, body: string, msg: string) => {
+  execFileSync('sh', ['-c', `printf %s "$1" > "$2"`, 'sh', body, join(work, file)]);
+  git('-C', work, 'add', file);
+  git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', msg);
+};
+
+let tmp: string;
+let server: HttpGitServer;
+let leakCommit: string;
+const LEAKY = 'vibem/run-leaky';
+/** A realistic fake AWS key for the real gitleaks, built at runtime (no secret shape in the tree). */
+const AWS = ['AKIA', 'IOSFODNN7', 'EXAMPL4'].join('');
+const REAL = 'vibem/run-real';
+const hasGitleaks = (() => {
+  try {
+    execFileSync('gitleaks', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const CLEAN = 'vibem/run-clean';
+
+beforeAll(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'vibem-merge-scan-'));
+  const root = join(tmp, 'remote');
+  await mkdir(root);
+  git('init', '--quiet', '--bare', '-b', 'main', join(root, 'code.git'));
+  const work = join(tmp, 'w');
+  git('init', '--quiet', '-b', 'main', work);
+  // A secret already on main is not this merge's business.
+  commit(work, 'leak.txt', 'old', 'old leak already merged');
+  commit(work, 'README.md', 'hello', 'readme');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), 'main');
+  git('-C', work, 'checkout', '--quiet', '-b', CLEAN);
+  commit(work, 'a.txt', 'a', 'clean work');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), CLEAN);
+  git('-C', work, 'checkout', '--quiet', '-b', LEAKY, 'main');
+  commit(work, 'leak.txt', 'AKIA-planted-fake-0001', 'planted fake secret');
+  leakCommit = git('-C', work, 'rev-parse', 'HEAD');
+  commit(work, 'b.txt', 'b', 'more work');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), LEAKY);
+  git('-C', work, 'checkout', '--quiet', '-b', REAL, 'main');
+  commit(work, 'config.txt', `aws = ${AWS}\n`, 'a realistic fake key');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), REAL);
+  await listenOnTestPort(async (port) => {
+    server = await startHttpGit(root, port, { username: 'u', password: 'pw' });
+  });
+});
+afterAll(async () => {
+  await server?.close();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+let mdb: MasterDatabase;
+let projectId: string;
+let repo: Repo;
+let run: Run;
+let blocks: { project_id: string; title: string; context: string }[];
+let warns: { project_id: string; key: string; title: string; context: string }[];
+let again: { runId: string; repo: string; allow: string[] }[];
+let allowed: string[][];
+
+beforeEach(() => {
+  mdb = memoryDb();
+  projectId = mdb.repos.projects.create({ slug: 'p', name: 'P' }).id;
+  repo = mdb.repos.repos.create({
+    project_id: projectId,
+    name: 'code',
+    remote: `${server.url}/code.git`,
+    credential: 'CODE',
+  } as never) as Repo;
+  run = mdb.repos.runs.create({
+    project_id: projectId,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+  }) as Run;
+  blocks = [];
+  warns = [];
+  again = [];
+  allowed = [];
+});
+afterEach(() => mdb.close());
+
+function scanner(gitleaks: GitleaksRunner = fakeGitleaks) {
+  return new MergeSecretScan({
+    repos: mdb.repos,
+    git: {},
+    vault: { reveal: (name) => (name === 'CODE' ? 'u:pw' : '') },
+    cacheDir: join(tmp, `cache-${Math.random().toString(36).slice(2)}`),
+    gitleaks,
+    block: (i) => blocks.push(i),
+    warn: (i) => warns.push(i),
+    allowFindings: (_p, f) => allowed.push(f),
+    mergeAgain: (runId, r, allow) => again.push({ runId, repo: r, allow }),
+  });
+}
+const setMode = (secret_scan: string, allow: string[] = []) =>
+  mdb.repos.config.put({ security: { secret_scan, secret_scan_allow: allow } });
+
+describe('secret scan before the merge (VM-1133)', () => {
+  it('off: merges without scanning', async () => {
+    setMode('off');
+    expect(await scanner(noGitleaks).check(run, repo, LEAKY)).toEqual({ merge: true });
+  });
+
+  it('warn (the default): a planted secret merges and opens an item with the redacted finding', async () => {
+    const verdict = await scanner().check(run, repo, LEAKY);
+    expect(verdict).toMatchObject({ merge: true });
+    expect(blocks).toEqual([]);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toMatchObject({ project_id: projectId, key: warnKey(run.id, 'code') });
+    expect(warns[0]!.title).toBe(`Secret scan: 1 finding(s) merged from code ${LEAKY}`);
+    expect(warns[0]!.context).toContain(`commit \`${leakCommit.slice(0, 12)}\``);
+    expect(warns[0]!.context).toContain(`fingerprint \`${leakCommit}:leak.txt:aws-access-token:1\``);
+    expect(warns[0]!.context).not.toContain('AKIA-planted-fake-0001');
+  });
+
+  it('block: a planted secret is not merged and the owner gets the item; a clean branch merges', async () => {
+    setMode('block');
+    const verdict = await scanner().check(run, repo, LEAKY);
+    expect(verdict).toEqual({
+      merge: false,
+      message: expect.stringMatching(/^blocked by the secret scan: /),
+      findings: 1,
+    });
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.title).toBe(blockedTitle('code', LEAKY));
+    expect(blocks[0]!.context).toContain(`(run ${run.id})`);
+    expect(await scanner().check(run, repo, CLEAN)).toMatchObject({ merge: true });
+    expect(blocks).toHaveLength(1);
+  });
+
+  it('the allowlist and the one-off allowance accept a finding', async () => {
+    setMode('block', [`*:leak.txt:aws-access-token:1`]);
+    expect(await scanner().check(run, repo, LEAKY)).toMatchObject({ merge: true });
+    setMode('block');
+    expect(await scanner().check(run, repo, LEAKY, [`${leakCommit}:leak.txt:aws-access-token:1`])).toMatchObject({
+      merge: true,
+    });
+    expect(blocks).toEqual([]);
+  });
+
+  it('a scan that cannot run: warn merges with a note, block fails closed', async () => {
+    expect(await scanner(noGitleaks).check(run, repo, LEAKY)).toEqual({
+      merge: true,
+      note: expect.stringContaining('secret scan could not run'),
+    });
+    setMode('block');
+    expect(await scanner(noGitleaks).check(run, repo, LEAKY)).toMatchObject({ merge: false });
+    const ssh = { ...repo, remote: 'git@gitea.example.com:o/code.git' };
+    expect(await scanner().check(run, ssh, LEAKY)).toMatchObject({
+      merge: false,
+      message: expect.stringContaining('only http(s) remotes'),
+    });
+    expect(blocks).toHaveLength(2);
+  });
+
+  it.runIf(hasGitleaks)('block with the real gitleaks: a planted fake AWS key stops the merge', async () => {
+    setMode('block');
+    const verdict = await scanner(hostGitleaks()).check(run, repo, REAL);
+    expect(verdict).toMatchObject({ merge: false, findings: 1 });
+    expect(blocks[0]!.context).toContain('aws-access-token');
+    expect(blocks[0]!.context).toContain('config.txt');
+    expect(blocks[0]!.context).not.toContain(AWS);
+  });
+
+  it("the owner's answers: allow once merges again, false positive also adds to the allowlist, dismiss nothing", async () => {
+    setMode('block');
+    const s = scanner();
+    await s.check(run, repo, LEAKY);
+    const item = (option: string, by = 'owner') =>
+      ({
+        type: 'approval',
+        gate: MERGE_SCAN_GATE,
+        project_id: projectId,
+        title: blocks[0]!.title,
+        context: blocks[0]!.context,
+        answer: { option, by },
+      }) as unknown as Partial<InboxItem>;
+    const fp = `${leakCommit}:leak.txt:aws-access-token:1`;
+    s.afterAnswer(item(MERGE_SCAN_DISMISS));
+    s.afterAnswer(item(MERGE_SCAN_ALLOW_ONCE, 'controller:p'));
+    expect(again).toEqual([]);
+    s.afterAnswer(item(MERGE_SCAN_ALLOW_ONCE));
+    expect(again).toEqual([{ runId: run.id, repo: 'code', allow: [fp] }]);
+    expect(allowed).toEqual([]);
+    s.afterAnswer(item(MERGE_SCAN_FALSE_POSITIVE));
+    expect(allowed).toEqual([[fp]]);
+    expect(again).toHaveLength(2);
+  });
+});

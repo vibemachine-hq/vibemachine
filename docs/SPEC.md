@@ -2076,6 +2076,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 
 ### 6.5 Git and merge
 - One active run per project (v1). Manual chats work on their own `vibem/chat-<id>` branches (task 80).
+- **Secret scan before the merge (task VM-1133):** with `security.secret_scan` (global/project, owner-only; `off`,
+  `warn` (default), `block`), before the master merges a run branch into `merge_to` it fetches both into
+  `<data>/merge-scan-cache/<repo id>.git` and runs gitleaks over `branch --not merge_to` (the mirror pre-push scan's
+  `scanRange`, §17.33, without size or path checks). Accepted: `security.secret_scan_allow` (`<commit|*>:<file>:<rule>[:<line>]`)
+  and the branch tip's `.gitleaksignore`. `warn`: the merge goes ahead, and findings open one owner `health` item per run
+  and repo (`secret-scan:<run>:<repo>`, matches redacted). `block`: the branch stays unmerged (merge status
+  `blocked`, event `run.merge_failed`, run log `failed`) and an owner-only approval "Merge blocked by the secret scan:
+  <repo> <branch>" (gate `merge_scan`, raised by the master only) lists the findings with their fingerprints. **Allow
+  this once** merges that repo of the run again with exactly these findings accepted. **Mark false positive** also adds
+  them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. **Leave unmerged**
+  does nothing. A scan that cannot run (no gitleaks on the master, a non-http(s) remote, a failed fetch) is a run-log
+  note under `warn` and a block under `block` (fail closed). Pull requests (integration `pull_request`) are not scanned.
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
@@ -3436,6 +3448,37 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
   (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
   statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
+- **Database statistics** (task VM-1135, part 1 of VM-1065): what the master's SQLite file looks like and how it
+  grows, read-only and without SQL. Every minute (with the master's own memory history, `server.ts` only) the master
+  samples the file and `-wal` size, `page_size`/`page_count` and `freelist_count` (stat calls and pragmas: about 0.1 ms)
+  into the `1m`/`15m` buckets of `db_samples` (last values, the WAL's highest), the retention of the master history (1
+  minute kept 24 h, 15 minutes kept 30 days, pruned by `gc`, result `db_stats_purged`). Every 15 minutes, and at the first
+  sample, it measures every table: rows (`count(*)`) and, when SQLite has `dbstat`, the bytes of the table with its
+  indexes (a page walk: about 70 ms on a 94 MB database, so not every minute; without dbstat rows only). Each measured
+  sample keeps the sizes (`{table: [rows, bytes]}`), which gives growth per day (from the oldest measurement in the
+  range, after an hour of history). The tables that grow with use are listed with what bounds them: `events`, `jobs`,
+  `job_logs`, `usage_buckets`, `run_usage`, `inbox_items`, `task_notes`, `automation_executions`, `telegram_messages`
+  (none), `run_log` and `pipeline_run_logs` (kept with their run), `entity_history` (`history.retention_days`, per
+  entity), the node/master/database histories (1m 24 h, 15m 30 days), `node_log_lines` (500 lines / 24 h per node),
+  `idempotency_keys` (until expiry). `GET /system/db?range=24h|7d|30d` and `vibem admin db stats [--range] [--json]`;
+  capability `system.db_stats` (both controllers by default; the owner always), unlike the `/admin/db/*` repairs. The
+  report carries the cost of the last sample and table measurement (`cost_ms`).
+  Query timing (task VM-1136): the master's connection is wrapped when it opens (`VIBEM_DB_TIMING=0` turns it off):
+  every statement's `run`/`get`/`all`/`iterate` and every outermost transaction is timed into fixed log-scale
+  histograms (about 0.2 µs per statement on amd64, no allocation per call). A write transaction is an outermost
+  `transaction()` or a writing statement outside one (`readonly` false, so `INSERT … RETURNING` is a write); SQLite holds
+  the write lock for all of it, so its max is the longest writer lock hold. Per bucket: write count, p50/p95/max,
+  read count and p95, lock failures (statements that still failed with SQLITE_BUSY/SQLITE_LOCKED after SQLite's own
+  5 s busy wait, which is not visible apart from the time it adds; there is no retry layer of our own). A 15-minute
+  bucket merges its minutes (a restart starts a bucket's timing afresh). Per normalized statement (string, hex and
+  number literals → `?`, `IN (?, ?)` → `(?…)`, at most 1000 statements, the rest as `(other statements)`): count,
+  total, mean, p95 and max since the start or `POST /system/db/queries/reset` (owner; `vibem admin db reset-queries`);
+  the stats show the 10 with the most total time.
+  UI (task VM-1137): Settings › About › Database, under the master's memory: tiles (size with growth per day, WAL,
+  free pages, the last minute's write p95/max, read p95, lock failures), small multiples of size, highest WAL, write p95
+  and read p95 over 24 h / 7 d / 30 d (one measure per chart on its own scale, a shared crosshair), the 10 biggest
+  tables with growth per day, the tables growing with use with their retention (unbounded ones labelled, a link to
+  the setting), and the slowest statements with Reset.
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,
@@ -3960,6 +4003,26 @@ result, attempts, max_attempts, created_by, started/ended}`. Long operations ret
 ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on the master or are dispatched to
 nodes; retries with backoff; idempotent by key. Details (endpoints, backoff, restart behaviour, events): API.md
 "Jobs". The first job kind on the master is `gc` (`POST /system/gc`); job runners are registered per kind.
+
+*Queues (tasks VM-988, VM-1130):* master jobs run in the main queue, one at a time, except kinds with a queue of their
+own: `pipeline_run` (§17.45.5) and `node.update`, which waits idle for a node's drain (up to 6 h), its update offer
+(20 min) and its reconnect (10 min) and so must not hold gc, backups, image builds or tool jobs behind it (one update at
+a time in its queue). Registering a runner, queueing, cancelling and retrying through the main queue go to the queue
+that takes the kind.
+
+*What's new after a master update (task VM-1024):* at every start the master records its build (version, commit,
+built_at; table `master_updates`). A start on another build than the last recorded one is an update; its entry lists
+the tasks that went in. The platform merge is the only way into a merge branch, so the `run.merged` events of a repo
+(with the merge commit in `result.sha`) are its history in order. When the new build's commit is such a merge, the
+entry takes the merges after the one that produced the old build's commit, up to the new one (`source: merges`). If
+the old commit is no platform merge, it takes the merges into that repo since the old build was built, or first
+started (`time`). If the new commit is no platform merge (an install that does not build itself), there is no list
+(`none`). The tasks are those of the merged runs. A merge run that resolved a conflict brings the tasks of the run
+whose merge conflicted into its merge task; merge tasks themselves are left out. Order: bugs first, then by priority,
+then features and the rest. Each update gets one resolved inbox item of type `update` (key `whats-new:<id>`,
+grouped by milestone, links to the tasks) and the event `master.updated`. The first recorded start is only the
+baseline. `GET /system/updates` lists them (UI: Settings › Updates). A smoke check of key pages after an update is a
+follow-up task.
 
 *Waits (task VM-809):* nothing waits in a shell loop. `vibem run wait <id> [--until ended|running|<status>]`, `vibem
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
@@ -4734,6 +4797,23 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   path-checked (their blobs are size- and gitleaks-checked).
 - **Settings → Git**: list of providers/credentials (builtin, generic remotes, Gitea, …), capability badges per provider,
   "test connection", deploy-key display/copy, known_hosts fingerprints.
+
+#### 17.33.1 Dependency vulnerability scan (task VM-1134)
+`security.vuln_scan` (global/project, owner-only like every `security.*` key): `off` (default), `weekly` or `daily`.
+An hourly check (first run 15 min after the start) queues one `vuln_scan` master job per project repo (not reference
+repos, http(s) remotes only) and period (job key `vuln:<repo id>:<YYYY-MM-DD>` or `…:w<Monday>`). A failed or cancelled
+job waits for the next period. The job fetches `merge_to` shallowly into `<data>/vuln-scan-cache/<repo id>.git`,
+copies the tip's lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `go.mod`, `Cargo.lock`,
+`poetry.lock`, `Pipfile.lock`, `uv.lock`, `composer.lock`, `Gemfile.lock`, `requirements*.txt`; none under
+`node_modules`; at most 200) into a temp dir and runs `trivy fs --scanners vuln --severity <threshold and above>`. The
+vulnerability DB lives in `<data>/trivy-cache`: about 1.8 GB after the first download, which is why the scan is off by
+default. trivy 0.77.0 is pinned in the image (sha256 per arch, `THIRD_PARTY.md`); it is not in the native bundle.
+`VIBEM_TRIVY` points elsewhere, and without trivy the job fails at once. Findings at or above
+`security.vuln_severity` (`low|medium|high|critical`, default `high`) are reported per `security.vuln_report`. `inbox`
+(default) sends one project notice per scan (§4.5 `notice`, nothing to answer): the packages with their IDs and fixed
+versions. `tasks` files one bug task per vulnerable package and lockfile (critical = priority 0, high = 1, medium = 2,
+low = 3; labels `security`, `dependencies`), and an open task with the same title is not filed again. Job result
+`{repo, branch, sha, lockfiles, scanner, findings, by_severity, report, items}`.
 
 ### 17.34 Workshop projects (owner 2026-11-26)
 Project `kind: product | workshop`. **Workshop** = ad-hoc / one-off or rarely revisited work (e.g. debloating a TV over

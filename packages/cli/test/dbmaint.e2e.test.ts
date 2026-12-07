@@ -13,8 +13,8 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[]) {
-  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+async function vibem(argv: string[], token = m.owner) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: token } });
   const code = await main(argv, io);
   return { code, out: io.stdout, err: io.stderr };
 }
@@ -58,5 +58,40 @@ describe('vibem admin db (VM-461)', () => {
     const write = await vibem(['admin', 'db', 'sql', update, '--write']);
     expect(write.out[0]).toBe('1 row(s) changed');
     expect(m.db.repos.nodes.get(n.id)?.status).toBe('cordoned');
+  });
+
+  it('stats (VM-1135): numbers for the owner and both controllers, no SQL; not for a run', async () => {
+    const project = m.db.repos.projects.create({ slug: 'dbs', name: 'DB stats' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    const owner = await vibem(['admin', 'db', 'stats']);
+    expect(owner.code, owner.err.join('\n')).toBe(0);
+    expect(owner.out[0]).toMatch(/^:memory: {2}\d+ (B|KB|MB) {2}WAL 0 B {2}journal memory$/);
+    expect(owner.out).toContain('growing with use (retention):');
+    expect(owner.out.some((l) => /^ {2}events {2}\d+ rows .*activity log; unbounded: none$/.test(l))).toBe(true);
+    expect(owner.out.some((l) => l.includes('[history.retention_days]'))).toBe(true);
+    // Query timing (VM-1136): the statements of this master so far, then a reset.
+    expect(owner.out.some((l) => /^slowest statements by total time since .* \(\d+ distinct\):$/.test(l))).toBe(true);
+    expect(owner.out.some((l) => /^ {2}(read|write) {2}\d+× {2}total /.test(l))).toBe(true);
+    const reset = await vibem(['admin', 'db', 'reset-queries']);
+    expect(reset.code, reset.err.join('\n')).toBe(0);
+    expect(reset.out[0]).toMatch(/^query timing reset at \d{4}-/);
+    for (const scope of ['controller:global', `controller:${project.id}`]) {
+      const token = m.tokens.create({ scope }).secret;
+      const json = await vibem(['admin', 'db', 'stats', '--range', '7d', '--json'], token);
+      expect(json.code, json.err.join('\n')).toBe(0);
+      expect(JSON.parse(json.out.join('\n'))).toMatchObject({ file: ':memory:', history: { range: '7d', by: '15m' } });
+      // Statistics only: the SQL console stays closed to controllers.
+      expect((await vibem(['admin', 'db', 'sql', 'SELECT 1'], token)).code).not.toBe(0);
+      expect((await vibem(['admin', 'db', 'reset-queries'], token)).code).not.toBe(0);
+    }
+    const runToken = m.tokens.create({ scope: `run:${run.id}` }).secret;
+    expect((await vibem(['admin', 'db', 'stats'], runToken)).code).not.toBe(0);
+    expect((await vibem(['admin', 'db', 'stats', '--range', '1y'])).code).toBe(2);
   });
 });

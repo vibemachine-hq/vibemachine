@@ -171,6 +171,8 @@ export const packageCommands: Command[] = [
       const q = (ctx.args.query as string[]).join(' ');
       const res = await searchNixpkgs(ctx, q, ctx.int('limit', { min: 1, max: 200 }) ?? 20);
       if (!res) return 1;
+      // What the results are based on (VM-925), on stderr so the result lines stay parseable.
+      if (!ctx.json && res.items.length) ctx.io.err(`nixpkgs ${res.revision.slice(0, 12)} (the cluster revision)`);
       ctx.print(res, () =>
         res.items.length
           ? res.items.map((p) => line(p.attr, p.version || '-', p.description))

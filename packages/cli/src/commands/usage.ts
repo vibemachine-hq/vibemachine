@@ -1,6 +1,7 @@
 // `vibem usage` (SPEC §17.8, API.md "GET /usage"; task 157): normalised token usage and cost over time; grouped
 // breakdowns, `top` and `efficiency` (SPEC §17.8.1, task VM-1007).
-import { USAGE_GROUPS, type UsageBreakdown, type UsageEfficiency, type UsageReport } from '@vibem/shared';
+import type { UsageBreakdown, UsageEfficiency, UsageReport } from '@vibem/shared';
+import { USAGE_GROUPS } from '@vibem/shared/light';
 import type { Context } from '../context.js';
 import { UsageError, type Command } from '../command.js';
 import { line } from '../output.js';

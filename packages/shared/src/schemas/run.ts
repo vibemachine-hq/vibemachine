@@ -17,6 +17,7 @@ import { PauseState } from './pause-point.js';
 import { MessageAttachments } from './attachment.js';
 import { GPU_VENDORS, GpuRequest } from './device.js';
 import { RunPermissionsStamp } from '../permissions.js';
+import { USAGE_GROUPS } from './usage-groups.js';
 
 /** SPEC §4.6 */
 export const RunMode = named('RunMode', z.enum(RUN_MODES));
@@ -1090,8 +1091,8 @@ export type UsageReport = z.infer<typeof UsageReport>;
 
 // ── Usage insights (SPEC §17.8.1, task VM-1007) ────────────────────────────
 
-export const USAGE_GROUPS = ['project', 'mode', 'lane', 'milestone', 'task', 'account', 'model', 'run'] as const;
-export type UsageGroup = (typeof USAGE_GROUPS)[number];
+// Zod-free, so the CLI's `vibem usage` can import them from `@vibem/shared/light` (task VM-1068).
+export { USAGE_GROUPS, type UsageGroup } from './usage-groups.js';
 /** Run modes of interactive sessions, reported apart from the work of unattended runs. */
 export const INTERACTIVE_MODES = ['controller', 'chat'] as const;
 

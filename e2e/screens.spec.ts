@@ -2231,6 +2231,10 @@ test('follow-up card (VM-1002): waiting with its condition and Cancel, fired wit
   await expect(strip).toContainText('2 follow-ups waiting');
   await strip.locator('summary').click();
   await expect(strip).toContainText('run 01M97Z0000000000000000RVN8 ended — Read its handoff.');
+  // The click scrolled #main up to the strip; the transcript is windowed, so the cards at its end may be unmounted
+  // now, depending on whether it re-pinned to the end (VM-1126). Back to the end, where they are mounted again.
+  await page.locator('#main').evaluate((m) => (m.scrollTop = m.scrollHeight));
+  await expect(cards).toHaveCount(2);
   await waiting.scrollIntoViewIfNeeded();
   await check(page, w, info, 'vm1002-follow-ups', { keepLayout: true });
 
@@ -5481,9 +5485,56 @@ test("settings about: the master's own memory history over 24 h and 30 d (VM-723
     path: join(SHOTS, info.project.name, 'master-history-24h.png'),
   });
   await check(page, w, info, 'master-history-24h');
-  await page.getByRole('radio', { name: '30d' }).click();
+  // The Database card below has a range switch of its own (VM-1137).
+  await page.getByRole('radiogroup', { name: 'History range' }).getByRole('radio', { name: '30d' }).click();
   await expect(page.getByRole('img', { name: /^Master( \+ node agent)? heap use, 30d: latest/ })).toBeVisible();
   await check(page, w, info, 'master-history-30d');
+  expect(w.problems).toEqual([]);
+});
+
+test('settings about: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=about`);
+  const card = page.getByRole('heading', { name: 'Database', exact: true }).locator('xpath=ancestor::section[1]');
+  await expect(card.getByTestId('db-size')).toContainText(/\d+(\.\d)? [KMG]?B/);
+  // The title is never cut at 390 px: the range switch wraps below it.
+  const title = card.getByRole('heading', { name: 'Database', exact: true });
+  expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // The seeded 24 h: four small multiples with lines.
+  for (const name of ['Database size', 'WAL (highest)', 'Write transaction p95', 'Read p95']) {
+    const chart = card.getByRole('img', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}, 24h: latest `) });
+    await expect(chart).toBeVisible();
+    expect(await chart.locator('path').count()).toBeGreaterThan(0);
+  }
+  // Hover the slow spell 6 hours ago: write p95 in the tens of ms.
+  const write = card.getByRole('img', { name: /^Write transaction p95, 24h/ });
+  await write.scrollIntoViewIfNeeded();
+  const box = (await write.boundingBox())!;
+  await write.hover({ position: { x: box.width * (1 - 6.25 / 24), y: box.height / 2 } });
+  await expect(card.getByTestId('db-history-at')).toHaveText(/^\d{1,2}:\d{2}|^yesterday/);
+  await expect(card.getByTestId('db-history-write')).toHaveText(/^\d{2} ms$/);
+  await card.getByRole('region', { name: 'Write transaction p95 history' }).screenshot({
+    path: join(SHOTS, info.project.name, 'db-write-p95.png'),
+  });
+  // Tables, the unbounded ones with their setting link, and the slow statements of this master.
+  await expect(card.getByRole('cell', { name: 'events', exact: true })).toBeVisible();
+  const unbounded = card.getByTestId('db-unbounded');
+  await expect(unbounded).toContainText('activity log');
+  await expect(unbounded.getByRole('link', { name: 'history.retention_days' })).toHaveAttribute(
+    'href',
+    '/settings?setting=history.retention_days',
+  );
+  await expect(card.getByTestId('db-queries').locator('li').first()).toBeVisible();
+  // Nothing in the card is wider than it (long SQL wraps on a phone).
+  expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  await check(page, w, info, 'settings-database-24h');
+  await card.getByRole('radio', { name: '30d' }).click();
+  await expect(card.getByRole('img', { name: /^Database size, 30d: latest / })).toBeVisible();
+  await check(page, w, info, 'settings-database-30d');
+  await card.getByRole('button', { name: 'Reset' }).click();
+  await expect(card.getByText(/distinct statements/)).toBeVisible();
   expect(w.problems).toEqual([]);
 });
 
@@ -5879,11 +5930,23 @@ test('times are 24 h in an en-US browser: Accounts, Dashboard, Automations (VM-3
   ] as const) {
     await page.goto(`${base()}${path}`);
     await settle(page);
-    const text = await page.locator('body').innerText();
-    // Some time is on the page, and none of them is a 12 h one.
-    // The page text in the message (VM-1098: a phone-only flake whose failing check was not recorded).
+    // Some time is on the page, and none of them is a 12 h one. Retried (VM-1126): a section that renders after the
+    // page got quiet (a later query) brings the time; one read right after settle() failed on the phone now and then.
+    let text = '';
+    await expect
+      .poll(
+        async () => {
+          text = await page.locator('body').innerText();
+          return /\b\d{2}:\d{2}\b/.test(text);
+        },
+        { message: `${path}: a clock time` },
+      )
+      .toBe(true)
+      .catch((err: Error) => {
+        // The page text in the message (VM-1098: a phone-only flake whose failing check was not recorded).
+        throw new Error(`${err.message}\n--- page text ---\n${text.slice(0, 3000)}`, { cause: err });
+      });
     const shown = `\n--- page text ---\n${text.slice(0, 3000)}`;
-    expect(text, `${path}: a clock time${shown}`).toMatch(/\b\d{2}:\d{2}\b/);
     expect(text.match(/\b\d{1,2}:\d{2}(:\d{2})?\s?[AP]M\b/g), `${path}: 12 h times${shown}`).toBeNull();
     await check(page, w, info, shot);
   }
@@ -18152,4 +18215,84 @@ test('global schedule runs the live smoke tests; project schedules do not offer 
   ).toHaveCount(0);
   await projectDialog.getByRole('button', { name: 'Cancel' }).click();
   expect(w.problems).toEqual([]);
+});
+
+test("settings what's new: master updates with their tasks by milestone, the baseline, empty (VM-1024)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const ID = (n: number) => `01M97Z${String(n).padStart(20, '0')}`;
+  const at = new Date(Date.now() - 2 * 3600_000).toISOString();
+  const baseline = {
+    id: ID(1),
+    at: new Date(Date.now() - 5 * 86400_000).toISOString(),
+    from: null,
+    to: { version: '0.4.0', commit: 'a1'.repeat(20), built_at: null },
+    source: 'none',
+    project: null,
+    repo: null,
+    merges: 0,
+    tasks: [],
+    inbox_id: null,
+  };
+  const t = (n: number, type: string, title: string, milestone: unknown = null) => ({
+    id: ID(n),
+    key: `SHOP-${n}`,
+    title,
+    type,
+    priority: 2,
+    status: 'review',
+    milestone,
+  });
+  const M = { id: ID(900), key: 'M2', title: 'Checkout and payments with a long milestone name that wraps' };
+  const update = {
+    id: ID(2),
+    at,
+    from: baseline.to,
+    to: { version: '0.4.1', commit: 'b2'.repeat(20), built_at: null },
+    source: 'merges',
+    project: { id: ID(901), slug: 'shop', name: 'Shop' },
+    repo: 'workspace',
+    merges: 4,
+    tasks: [
+      t(
+        31,
+        'bug',
+        'Checkout total ignores the coupon when the cart has 日本語の商品名 and a very long product line',
+        M,
+      ),
+      t(32, 'feature', 'Pay with a saved card', M),
+      t(40, 'bug', 'Inbox badge counts resolved items'),
+      t(41, 'chore', 'Bump dependencies'),
+    ],
+    inbox_id: null,
+  };
+  let items: unknown[] = [update, baseline];
+  await page.route('**/api/v1/system/updates', (r) => r.fulfill({ json: { items } }));
+  await page.goto(`${base()}/settings?section=updates`);
+  await settle(page);
+  const card = page.getByTestId('whats-new');
+  await expect(card.getByTestId('whats-new-update')).toHaveCount(2);
+  await expect(card).toContainText('0.4.0 (a1a1a1a1) → 0.4.1 (b2b2b2b2)');
+  await expect(card).toContainText('4 tasks · 2 fixes · 4 merges');
+  await expect(card.getByRole('link', { name: 'SHOP-31' })).toHaveAttribute(
+    'href',
+    '/projects/shop/board?task=SHOP-31',
+  );
+  await expect(card).toContainText('first recorded start');
+  await check(page, w, info, 'vm1024-whats-new');
+  // Dark too (the theme class of lib/theme.ts), then back.
+  const was = await page.evaluate(() => document.documentElement.className);
+  await page.evaluate(() => {
+    document.documentElement.classList.remove('vm-dark', 'vm-light');
+    document.documentElement.classList.add('vm-dark');
+  });
+  await check(page, w, info, 'vm1024-whats-new-dark');
+  await page.evaluate((c) => (document.documentElement.className = c), was);
+
+  items = [baseline];
+  await page.reload();
+  await settle(page);
+  await expect(page.getByText('No update since this master first started on 0.4.0 (a1a1a1a1)')).toBeVisible();
+  await check(page, w, info, 'vm1024-whats-new-empty');
 });

@@ -309,6 +309,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   system: {
     read: gc('Read the doctor, master history and preview settings', { read: true }),
+    db_stats: ctl('Read database statistics: sizes, growth, unbounded tables (no SQL)', { read: true }),
     manage: gc('Run the doctor and its fixes, GC, updates and machine inspections', { danger: true }),
   },
 };

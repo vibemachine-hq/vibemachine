@@ -213,6 +213,46 @@ db.transaction(() => {
       for (let i = 0; i < 4; i++) r.masterSamples.add(by, new Date(at).toISOString(), master(at + i * 15_000, ago));
     }
   }
+  // Database statistics (tasks VM-1135/1136/1137): a file growing about 2 MB a day from 40 MB, the WAL in a sawtooth
+  // up to a few MB, write p95 mostly under 3 ms with a slow spell 6 hours ago; table sizes every 15 minutes (events
+  // growing). The test master's own samples join the newest bucket.
+  const dbBase = now - 30 * 86_400_000;
+  const dbSample = (ms, ago, withTables) => {
+    const file = Math.round(40 * 1024 ** 2 + ((ms - dbBase) / 86_400_000) * 2 * 1024 ** 2);
+    const wal = Math.round((0.5 + 3 * ((ms / 900_000) % 1)) * 1024 ** 2);
+    const slow = ago > 6 * 3_600_000 && ago < 6.5 * 3_600_000;
+    return {
+      file_bytes: file,
+      wal_bytes: wal,
+      page_count: Math.round(file / 4096),
+      freelist_pages: 120,
+      timing: {
+        write_count: 40,
+        write_p50_ms: 0.4 + 0.1 * jitter(ms),
+        write_p95_ms: slow ? 35 + 10 * jitter(ms) : 1.8 + jitter(ms),
+        write_max_ms: slow ? 180 : 6 + 2 * jitter(ms),
+        read_count: 1200,
+        read_p95_ms: 0.15 + 0.05 * jitter(ms),
+        lock_failures: slow ? 1 : 0,
+      },
+      ...(withTables
+        ? {
+            tables: {
+              events: [30_000 + Math.round((ms - dbBase) / 60_000), Math.round(file * 0.55)],
+              tasks: [1000, 4 * 1024 ** 2],
+            },
+          }
+        : {}),
+    };
+  };
+  for (const [by, step, keep] of [
+    ['15m', 15 * 60_000, 30 * 86_400_000],
+    ['1m', 60_000, 86_400_000],
+  ]) {
+    for (let at = Math.floor((now - keep) / step) * step; at <= now; at += step) {
+      r.dbSamples.add(by, new Date(at).toISOString(), dbSample(at, now - at, by === '15m'));
+    }
+  }
 });
 r.nodes.update(node.id, {
   last_heartbeat: {

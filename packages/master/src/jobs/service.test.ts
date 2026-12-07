@@ -367,3 +367,63 @@ describe('startNow (task VM-347)', () => {
     hang.release();
   });
 });
+
+describe('a queue of its own for node updates (task VM-1130)', () => {
+  it('a node.update waiting for its node takes no slot of the main queue: image builds and gc still start', async () => {
+    const mainTimers: (() => void)[] = [];
+    const peerTimers: (() => void)[] = [];
+    const main = new JobService({
+      db,
+      now: clock,
+      kinds: { except: ['node.update'] },
+      timers: { set: (fn) => mainTimers.push(fn), clear: () => {} },
+    });
+    const updates = new JobService({
+      db,
+      now: clock,
+      kinds: { only: ['node.update'] },
+      timers: { set: (fn) => peerTimers.push(fn), clear: () => {} },
+    });
+    main.addPeer(updates);
+    // The node never picks up its offer: the update waits until aborted.
+    const offer = gate();
+    let waiting = false;
+    main.register('node.update', async ({ signal }) => {
+      waiting = true;
+      await Promise.race([offer.released, new Promise((r) => signal.addEventListener('abort', r))]);
+    });
+    const ran: string[] = [];
+    main.register('node.image_build', async () => void ran.push('node.image_build'));
+    main.register('gc', async () => void ran.push('gc'));
+    expect(main.kinds()).toEqual(['node.image_build', 'gc']);
+    expect(updates.kinds()).toEqual(['node.update']);
+    main.start();
+    updates.start();
+
+    // Queued through the main queue (as the node routes do): the update queue wakes up and runs it.
+    const update = main.enqueue({ kind: 'node.update', scope: 'node', created_by: 'owner' }).job;
+    expect(peerTimers).toHaveLength(1);
+    peerTimers.at(-1)!();
+    expect(get(update.id).status).toBe('running');
+    expect(waiting).toBe(true);
+    expect(main.tick()).toEqual([]);
+
+    const build = main.enqueue({ kind: 'node.image_build', scope: 'node', created_by: 'owner' }).job;
+    mainTimers.at(-1)!();
+    await main.idle();
+    const gc = main.enqueue({ kind: 'gc', scope: 'global', created_by: 'system' }).job;
+    mainTimers.at(-1)!();
+    await main.idle();
+    expect(ran).toEqual(['node.image_build', 'gc']);
+    expect(get(build.id).status).toBe('succeeded');
+    expect(get(gc.id).status).toBe('succeeded');
+    expect(get(update.id).status).toBe('running');
+
+    // Cancel through the main queue reaches the update queue's running attempt.
+    main.cancel(get(update.id), 'owner');
+    await updates.idle();
+    expect(get(update.id).status).toBe('cancelled');
+    await main.stop();
+    await updates.stop();
+  });
+});

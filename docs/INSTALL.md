@@ -150,6 +150,7 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_MASTER_KEY_FILE` | `/data/master.key` | Secrets vault key file (generated on first start); keep a copy when you supply your own. |
 | `VIBEM_SETUP_TOOLS` | `recommended` | Tools every node preinstalls, unless the setup chooses: `recommended`, `none` or a list such as `codex,playwright`. |
 | `VIBEM_SCHEDULER` | `1` | `0` starts a fresh install with the scheduler off (Settings wins afterwards); `VIBEM_SCHEDULER_LOCK=off` keeps it off. |
+| `VIBEM_DB_TIMING` | `1` | `0` turns off the master's database query timing (write/read latency, slow statements in `vibem admin db stats`). |
 | `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER` | — | An existing Gitea for project repos and the owner of the repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
 | `VIBEM_GITEA_ROOT_URL`, `VIBEM_GITEA_PORT` | `http://localhost:3120/`, `3120` | The bundled Gitea's public URL and port (profile `gitea`). |
 | `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |

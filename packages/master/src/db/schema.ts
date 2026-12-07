@@ -22,6 +22,8 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  MasterBuildRef,
+  MasterUpdateTask,
   ControllerRequestCause,
   FollowupFor,
   FollowupKind,
@@ -1222,6 +1224,36 @@ export const masterSamples = sqliteTable(
 );
 
 /**
+ * Database statistics history (task VM-1135): one row per resolution and bucket, the last values sampled in it (every
+ * minute) and the highest WAL size; `tables` (JSON `{name: [rows, bytes|null]}`) when the table sizes were measured
+ * in the bucket (every 15 minutes). Same `1m`/`15m` retention as the master history (the `gc` job).
+ */
+export const dbSamples = sqliteTable(
+  'db_samples',
+  {
+    by: text('by').$type<'1m' | '15m'>().notNull(),
+    /** Bucket start, ISO. */
+    at: text('at').notNull(),
+    samples: integer('samples').notNull().default(0),
+    file_bytes: integer('file_bytes').notNull().default(0),
+    wal_bytes: integer('wal_bytes').notNull().default(0),
+    wal_max: integer('wal_max').notNull().default(0),
+    page_count: integer('page_count').notNull().default(0),
+    freelist_pages: integer('freelist_pages').notNull().default(0),
+    tables: text('tables'),
+    // Query timing of the bucket (task VM-1136); null = not timed (VIBEM_DB_TIMING=0, or before it existed).
+    write_count: integer('write_count'),
+    write_p50: real('write_p50'),
+    write_p95: real('write_p95'),
+    write_max: real('write_max'),
+    read_count: integer('read_count'),
+    read_p95: real('read_p95'),
+    lock_failures: integer('lock_failures'),
+  },
+  (t) => [primaryKey({ columns: [t.by, t.at] })],
+);
+
+/**
  * The node agents' own logs (task VM-470): the last lines each node shipped (on hello and with heartbeats), redacted;
  * the service keeps at most 500 lines / 24 h per node. `(node_id, boot, seq)` is stored once; a deleted node drops
  * its lines.
@@ -1815,3 +1847,26 @@ export const projectTemplates = sqliteTable('project_templates', {
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),
 });
+
+/**
+ * Builds the master started on (task VM-1024): one row per update (and one for the first recorded start), with the
+ * "What's new" list computed at that start. The newest row is the build the master last ran.
+ */
+export const masterUpdates = sqliteTable(
+  'master_updates',
+  {
+    id: text('id').primaryKey(),
+    at: text('at').notNull(),
+    /** `MasterBuildRef` of the build before; null = the first recorded start. */
+    from_build: json<MasterBuildRef>('from_build'),
+    to_build: json<MasterBuildRef>('to_build').notNull(),
+    source: text('source').$type<'merges' | 'time' | 'none'>().notNull(),
+    project_id: text('project_id'),
+    repo: text('repo'),
+    merges: integer('merges').notNull().default(0),
+    /** `MasterUpdateTask[]` as of the update. */
+    tasks: json<MasterUpdateTask[]>('tasks').notNull(),
+    inbox_id: text('inbox_id'),
+  },
+  (t) => [index('master_updates_at_ix').on(t.at)],
+);

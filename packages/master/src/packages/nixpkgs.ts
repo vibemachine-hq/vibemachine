@@ -5,7 +5,9 @@
  * whole document in memory (the master container is capped at 512 MB) — and answers search and version diffs from it.
  *
  * A revision's release is found through the channel (`channels.nixos.org/<channel>/git-revision` redirects to the
- * current release directory) or, for an older commit, the release bucket's directory listing.
+ * current release directory) or, for an older commit, the release bucket's directory listing. The listing comes from
+ * the bucket's S3 endpoint: releases.nixos.org answers a listing query with an HTML browser page, so no older release
+ * was ever found there (task VM-925).
  */
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, rename, rm, stat } from 'node:fs/promises';
@@ -42,6 +44,24 @@ export class NixpkgsError extends Error {
 
 const CHANNELS = 'https://channels.nixos.org';
 const RELEASES = 'https://releases.nixos.org';
+/** The S3 bucket behind releases.nixos.org: its XML listing (`ListBucketResult`). */
+const BUCKET = 'https://nix-releases.s3.amazonaws.com';
+
+/**
+ * Where a channel's releases live in the bucket and the start of their directory names, e.g. `nixos-26.05` →
+ * `nixos/26.05/` + `nixos-26.05.`; unstable channels hold every release since 2013, so their listing starts at the
+ * version of the current release (`nixos-unstable` with current `nixos-27.05pre1133805.c555305170f8` →
+ * `nixos/unstable/` + `nixos-27.05pre`). Null = a channel the bucket has no directory for.
+ */
+export function releasePrefix(channel: string, currentRelease?: string | null): { dir: string; name: string } | null {
+  const stable = /^nixos-(\d+\.\d+(?:-small)?)$/.exec(channel);
+  if (stable) return { dir: `nixos/${stable[1]}/`, name: `nixos-${stable[1]!.replace(/-small$/, '')}.` };
+  const unstable = /^(nixos|nixpkgs)-unstable(-small)?$/.exec(channel);
+  if (!unstable) return null;
+  const dir = unstable[1] === 'nixos' ? `nixos/unstable${unstable[2] ?? ''}/` : 'nixpkgs/';
+  const version = /\/((?:nixos|nixpkgs)-\d+\.\d+pre)\d+\.[0-9a-f]+\/?$/.exec(currentRelease ?? '')?.[1];
+  return { dir, name: version ?? `${unstable[1]}-` };
+}
 
 /** channels.nixos.org + releases.nixos.org (official, no auth). */
 export function nixosSource(f: typeof fetch = fetch): NixpkgsSource {
@@ -61,13 +81,16 @@ export function nixosSource(f: typeof fetch = fetch): NixpkgsSource {
       const cur = await source.current(channel).catch(() => null);
       if (cur?.revision === revision) return cur.release;
       // Older commits: the bucket lists release directories `nixos/26.05/nixos-26.05.<n>.<rev12>/`.
-      const m = /^nixos-(\d+\.\d+)$/.exec(channel);
-      if (!m) return null;
-      const prefix = `nixos/${m[1]}/`;
+      const where = releasePrefix(channel, cur?.release);
+      if (!where) return null;
+      const prefix = `${where.dir}${where.name}`;
       let marker = '';
       for (let page = 0; page < 30; page++) {
-        const url = `${RELEASES}/?delimiter=/&prefix=${encodeURIComponent(prefix)}${marker ? `&marker=${encodeURIComponent(marker)}` : ''}`;
+        const url = `${BUCKET}/?delimiter=/&prefix=${encodeURIComponent(prefix)}${marker ? `&marker=${encodeURIComponent(marker)}` : ''}`;
         const xml = await (await get(url)).text();
+        if (!xml.includes('<ListBucketResult')) {
+          throw new NixpkgsError(`${BUCKET}: the release listing is not an S3 bucket listing`, 'unavailable');
+        }
         const prefixes = [...xml.matchAll(/<Prefix>([^<]+)<\/Prefix>/g)].map((x) => x[1]!).filter((p) => p !== prefix);
         const hit = prefixes.find((p) => p.endsWith(`.${revision.slice(0, 12)}/`));
         if (hit) return `${RELEASES}/${hit.replace(/\/$/, '')}`;
@@ -157,7 +180,8 @@ export class NixpkgsIndex {
     const release = await this.source.release(channel, revision);
     if (!release) {
       throw new NixpkgsError(
-        `no ${channel} release for nixpkgs ${revision.slice(0, 12)} (only channel releases have a package list)`,
+        `no ${channel} release for nixpkgs ${revision.slice(0, 12)}: search needs a channel release's package list ` +
+          `(releases.nixos.org); pick a ${channel} commit with \`vibem pkg update-nixpkgs\``,
         'not_found',
       );
     }

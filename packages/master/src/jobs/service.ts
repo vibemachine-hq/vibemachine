@@ -120,7 +120,10 @@ export class JobService {
     });
   }
 
+  /** Registers the runner of a kind; a kind a peer queue takes is registered there (task VM-1130). */
   register(kind: string, runner: JobRunner): void {
+    const peer = this.takes(kind) ? undefined : this.peers.find((p) => p.takes(kind));
+    if (peer) return peer.register(kind, runner);
     if (this.runners.has(kind)) throw new Error(`job runner ${kind} already registered`);
     this.runners.set(kind, runner);
   }
@@ -129,7 +132,10 @@ export class JobService {
     return [...this.runners.keys()];
   }
 
-  /** Queues of their own (`kinds.only`) that cancel and retry their jobs here go to (task VM-988). */
+  /**
+   * Queues of their own (`kinds.only`) that registering, queueing, cancelling and retrying their kinds here goes to
+   * (tasks VM-988, VM-1130). Add them before registering runners.
+   */
   private readonly peers: JobService[] = [];
 
   addPeer(peer: JobService): void {
@@ -177,7 +183,8 @@ export class JobService {
       this.publish('job.created', job, input.created_by);
       return { job, created: true };
     });
-    if (result.created) this.schedule();
+    // A kind of a peer queue wakes that queue (task VM-1130): callers enqueue through the main one.
+    if (result.created) (this.owner(result.job) ?? this).schedule();
     return result;
   }
 

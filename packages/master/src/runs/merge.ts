@@ -57,7 +57,9 @@ export interface RepoMerge {
     | MergeBranchResult
     | { status: 'error'; message: string }
     /** Integration `pull_request` (task VM-21): the branch went to a pull request. */
-    | { status: 'pr_opened'; number: number; url: string; link: string };
+    | { status: 'pr_opened'; number: number; url: string; link: string }
+    /** The secret scan before the merge (task VM-1133, `security.secret_scan: block`) kept the branch unmerged. */
+    | { status: 'blocked'; message: string; findings: number };
   /** The merge task a conflict created (or the open one for this branch). */
   task?: string;
 }
@@ -89,6 +91,22 @@ export interface MergeServiceOptions {
    * mirror of the run's node and pushes `base` with the remote credential. Without it those repos are not merged.
    */
   nodeMerge?: (run: Run, repo: Repo, input: Omit<MergeBranchInput, 'repo'>) => Promise<MergeBranchResult>;
+  /**
+   * Secret scan before each merge (task VM-1133, `security.secret_scan`): `merge: false` keeps the branch unmerged
+   * (status `blocked`). `allow` = findings the owner allowed for this merge. Not for pull requests.
+   */
+  secretScan?: (
+    run: Run,
+    repo: Repo,
+    branch: string,
+    allow: readonly string[],
+  ) => Promise<{ merge: true; note?: string } | { merge: false; message: string; findings: number }>;
+}
+
+/** Merge again one repo of a run (task VM-1133: after the owner allowed what the secret scan found). */
+interface Again {
+  repo: string;
+  allow: readonly string[];
 }
 
 /** What a workspace terminal pushed when it ended (task 495). */
@@ -141,6 +159,23 @@ export class MergeService {
     return next;
   }
 
+  /**
+   * Merges one repo of an ended run again (task VM-1133: the owner allowed the secret scan's findings), queued with
+   * the project's merges; `allow` = the accepted fingerprints. Resolves with the merge (empty when nothing to do).
+   */
+  mergeAgain(runId: string, repo: string, allow: readonly string[]): Promise<RepoMerge[]> {
+    const run = this.opts.repos.runs.get(runId) as Run | undefined;
+    if (!run) return Promise.resolve([]);
+    const prev = this.queue.get(run.project_id) ?? Promise.resolve();
+    const next = prev.then(() => this.merge(run, { repo, allow }));
+    const settled = next.catch(() => undefined);
+    this.queue.set(run.project_id, settled);
+    void settled.then(() => {
+      if (this.queue.get(run.project_id) === settled) this.queue.delete(run.project_id);
+    });
+    return next;
+  }
+
   /** Whether merges of the project are queued or running (task VM-183: a concurrent test session waits for them). */
   busy(projectId: string): boolean {
     return this.queue.has(projectId);
@@ -151,7 +186,7 @@ export class MergeService {
     await Promise.all([...this.queue.values()]);
   }
 
-  private async merge(run: Run): Promise<RepoMerge[]> {
+  private async merge(run: Run, again?: Again): Promise<RepoMerge[]> {
     const { repos } = this.opts;
     const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
     if (!MERGED_OUTCOMES.has(run.status)) return [];
@@ -164,6 +199,7 @@ export class MergeService {
     if (!project) return [];
     const out: RepoMerge[] = [];
     for (const repo of repos.repos.list(project.id)) {
+      if (again && repo.name !== again.repo) continue;
       const branch = fresh.branches?.[repo.name];
       const commits = (fresh.commits ?? []).filter((c) => c.repo === repo.name);
       if (!branch || commits.length === 0 || repo.readonly || repo.role === 'reference') continue;
@@ -184,6 +220,30 @@ export class MergeService {
       }
       const title = `Merge ${branch} into ${repo.merge_to}${keys.length ? ` (${keys.join(', ')})` : ''}`;
       let result: RepoMerge['result'];
+      // Secret scan first (task VM-1133): a block keeps the branch as it is.
+      const verdict = this.opts.secretScan
+        ? await this.opts
+            .secretScan(fresh, repo, branch, again?.allow ?? [])
+            .catch((err: unknown) => ({ merge: true, note: `secret scan failed: ${String(err)}` }) as const)
+        : null;
+      if (verdict && !verdict.merge) {
+        const merge: RepoMerge = {
+          repo: repo.name,
+          branch,
+          base: repo.merge_to,
+          result: { status: 'blocked', message: verdict.message, findings: verdict.findings },
+        };
+        this.publish(fresh, merge);
+        out.push(merge);
+        continue;
+      }
+      if (verdict?.note && !this.terminals.has(run.id)) {
+        this.opts.runLog?.record(run.id, {
+          step: 'merge',
+          state: 'ok',
+          detail: `${branch} (${repo.name}) ${verdict.note}`,
+        });
+      }
       try {
         const input = { head: branch, base: repo.merge_to, title, deleteHead: true };
         result = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
@@ -550,11 +610,12 @@ export class MergeService {
             : r.status === 'conflict'
               ? `conflicts with ${m.base}: merge task ${m.task}`
               : `could not be merged into ${m.base}: ${'message' in r ? r.message : r.status}`;
+    const failed = r.status === 'error' || r.status === 'missing' || r.status === 'blocked';
     if (r.status === 'error' || r.status === 'missing') this.opts.log?.('run merge failed', { run_id: run.id, ...m });
     if (!this.terminals.has(run.id)) {
       this.opts.runLog?.record(run.id, {
         step: 'merge',
-        state: r.status === 'conflict' ? 'warn' : r.status === 'error' || r.status === 'missing' ? 'failed' : 'ok',
+        state: r.status === 'conflict' ? 'warn' : failed ? 'failed' : 'ok',
         detail: `${m.branch} (${m.repo}) ${what}`,
       });
     }
@@ -564,7 +625,7 @@ export class MergeService {
           ? 'run.pr_opened'
           : r.status === 'conflict'
             ? 'run.merge_conflict'
-            : r.status === 'error' || r.status === 'missing'
+            : failed
               ? 'run.merge_failed'
               : 'run.merged',
       actor: 'system',

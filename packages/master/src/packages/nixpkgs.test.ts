@@ -3,7 +3,15 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { diffRevisions, nixosSource, NixpkgsIndex, writeIndex, type NixpkgsSource } from './nixpkgs.js';
+import {
+  diffRevisions,
+  nixosSource,
+  NixpkgsError,
+  NixpkgsIndex,
+  releasePrefix,
+  writeIndex,
+  type NixpkgsSource,
+} from './nixpkgs.js';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -121,10 +129,14 @@ describe('nixos release lookup (task 304)', () => {
         });
         return res;
       }
-      if (url.includes('marker='))
-        return new Response(page([`nixos/26.05/nixos-26.05.1000.${A.slice(0, 12)}/`], false));
-      if (url.includes('delimiter='))
+      // The listing comes from the bucket's S3 endpoint (VM-925: releases.nixos.org serves an HTML page there).
+      if (url.startsWith('https://releases.nixos.org/?')) return new Response('<!DOCTYPE html><html></html>');
+      if (url.startsWith('https://nix-releases.s3.amazonaws.com/?') && url.includes('nixos%2F26.05%2Fnixos-26.05.')) {
+        if (url.includes('marker='))
+          return new Response(page([`nixos/26.05/nixos-26.05.1000.${A.slice(0, 12)}/`], false));
         return new Response(page(['nixos/26.05/nixos-26.05.1.0123456789ab/'], true, 'm1'));
+      }
+      if (url.startsWith('https://nix-releases.s3.amazonaws.com/?')) return new Response(page([], false));
       return new Response('nope', { status: 404 });
     }) as typeof fetch;
     const src = nixosSource(f);
@@ -140,5 +152,31 @@ describe('nixos release lookup (task 304)', () => {
     );
     expect(calls.some((c) => c.includes('marker=m1'))).toBe(true);
     expect(await src.release('nixpkgs-unstable', A)).toBeNull();
+    expect(await src.release('my-own-channel', A)).toBeNull();
+  });
+
+  it('an HTML page instead of the bucket listing fails as unavailable, not as "no release" (VM-925)', async () => {
+    const f = (async (input: string | URL) =>
+      String(input).includes('git-revision')
+        ? new Response('nope', { status: 503 })
+        : new Response('<!DOCTYPE html><html>Channels for NixOS project(s)</html>')) as typeof fetch;
+    const err = await nixosSource(f)
+      .release('nixos-26.05', A)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NixpkgsError);
+    expect(err).toMatchObject({ code: 'unavailable' });
+  });
+
+  it('maps channels to their bucket directory and release name prefix', () => {
+    expect(releasePrefix('nixos-26.05')).toEqual({ dir: 'nixos/26.05/', name: 'nixos-26.05.' });
+    expect(releasePrefix('nixos-26.05-small')).toEqual({ dir: 'nixos/26.05-small/', name: 'nixos-26.05.' });
+    expect(
+      releasePrefix('nixos-unstable', 'https://releases.nixos.org/nixos/unstable/nixos-27.05pre1133805.c555305170f8'),
+    ).toEqual({ dir: 'nixos/unstable/', name: 'nixos-27.05pre' });
+    expect(
+      releasePrefix('nixpkgs-unstable', 'https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1133931.0239e8531fa8'),
+    ).toEqual({ dir: 'nixpkgs/', name: 'nixpkgs-27.05pre' });
+    expect(releasePrefix('nixpkgs-unstable')).toEqual({ dir: 'nixpkgs/', name: 'nixpkgs-' });
+    expect(releasePrefix('nixos-24.11-darwin')).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Settings (tasks 326, 376; DESIGN §5 `GlobalSettings`, mockup GlobalSettings.dc.html): `SettingsSubNav` in the mockups'
  * order — General (typed cards), Security (password, sessions, Danger zone; task 370), Permissions (roles × capabilities, VM-901), Tools (one tools section: catalog, projects, Advanced (Nix); VM-875 — the former Packages section redirects there), MCP, Skills (task 148), Prompt builder, Templates (VM-776), Notifications, Preview
- * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (backups, Back up now, restore; task VM-579), About — plus
+ * DNS, Secrets (names only; values write-only), API tokens (secret shown once), Updates & backups (What's new after master updates, VM-1024; backups, Back up now, restore; task VM-579), About — plus
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
  * one sticky Save bar (one versioned patch).
  *
@@ -29,6 +29,7 @@ import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
 import { NOTIFICATION_CARD_KEYS, NotificationsSettings } from './NotificationsSettings.js';
 import { AboutSettings } from './AboutSettings.js';
+import { WhatsNewCard } from './WhatsNewCard.js';
 import { BackupsSettings } from './BackupsSettings.js';
 import { DiagnosticsSettings } from './DiagnosticsSettings.js';
 import { configValue, GeneralSettings } from './GeneralSettings.js';
@@ -271,7 +272,10 @@ export function GlobalSettings() {
           ) : section === 'tokens' ? (
             <Tokens creating={creating} onCreating={setCreating} />
           ) : section === 'updates' ? (
-            <BackupsSettings rows={rows} editing={editing} />
+            <>
+              <WhatsNewCard />
+              <BackupsSettings rows={rows} editing={editing} />
+            </>
           ) : section === 'diagnostics' ? (
             <DiagnosticsSettings />
           ) : section === 'about' ? (

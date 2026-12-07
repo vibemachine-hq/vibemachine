@@ -634,3 +634,42 @@ describe('a lost merge run does not leave its lane paused (VM-632)', () => {
     expect(view().stuck).toBeUndefined();
   });
 });
+
+describe('secret scan before the merge (task VM-1133)', () => {
+  it('a block keeps the branch unmerged (merge_failed); merging again with the allowed findings merges it', async () => {
+    const calls: { repo: string; branch: string; allow: readonly string[] }[] = [];
+    const scanned = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      secretScan: async (_run, repo, branch, allow) => {
+        calls.push({ repo: repo.name, branch, allow });
+        return repo.name === 'workspace' && allow.length === 0
+          ? { merge: false, message: 'blocked by the secret scan: 1 finding', findings: 1 }
+          : { merge: true, note: 'clean (2 commits)' };
+      },
+    });
+    const run = endedRun('succeeded', ['workspace', 'lib']);
+    const res = await scanned.afterRun(run);
+    expect(res.map((m) => [m.repo, m.result.status])).toEqual([
+      ['workspace', 'blocked'],
+      ['lib', 'merged'],
+    ]);
+    expect(git.merges.map((m) => m.repo)).toEqual(['p-lib']);
+    expect(mdb.repos.events.list({ type: 'run.merge_failed' })[0]?.summary).toBe(
+      `vibem/run-${run.id} (workspace) could not be merged into main: blocked by the secret scan: 1 finding`,
+    );
+
+    const again = await scanned.mergeAgain(run.id, 'workspace', ['c0:.env:generic-api-key:1']);
+    expect(again.map((m) => [m.repo, m.result.status])).toEqual([['workspace', 'merged']]);
+    expect(git.merges.map((m) => m.repo)).toEqual(['p-lib', 'p-workspace']);
+    expect(calls.at(-1)).toEqual({
+      repo: 'workspace',
+      branch: `vibem/run-${run.id}`,
+      allow: ['c0:.env:generic-api-key:1'],
+    });
+    expect(await scanned.mergeAgain('01M97Z0000000000000000NONE', 'workspace', [])).toEqual([]);
+  });
+});

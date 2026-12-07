@@ -1,6 +1,8 @@
 import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
+import { MasterUpdateList } from '../schemas/master-update.js';
+import { DbQueriesReset, DbStats, DbStatsQuery } from '../schemas/db-stats.js';
 import {
   INTEGRATION_SOURCES,
   Integration,
@@ -3881,6 +3883,38 @@ export const routes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getMasterUpdates: {
+    method: 'GET',
+    path: '/system/updates',
+    summary:
+      "What's new after each master update (task VM-1024): the builds the master started on, newest first, each with " +
+      'the tasks whose runs were merged between the build before and it (notable fixes first)',
+    tags: ['system'],
+    scopes: [O, CG],
+    response: MasterUpdateList,
+  },
+  getDbStats: {
+    method: 'GET',
+    path: '/system/db',
+    summary:
+      "The master database's statistics (task VM-1135): file and WAL size, pages and free pages, the biggest tables " +
+      'with rows, bytes and growth per day, the tables that grow without bound with the retention setting of each, ' +
+      'and the history (sampled every minute; range 24h|7d|30d). The owner and both controllers; no SQL',
+    tags: ['system'],
+    scopes: [O, CG, C],
+    query: DbStatsQuery,
+    response: DbStats,
+  },
+  resetDbQueries: {
+    method: 'POST',
+    path: '/system/db/queries/reset',
+    summary:
+      'Forget the per-statement query timing of `GET /system/db` (task VM-1136): the slow statement list starts again ' +
+      'from now; the per-minute history stays. Owner only',
+    tags: ['system'],
+    scopes: [O],
+    response: DbQueriesReset,
   },
   getGitProxyStats: {
     method: 'GET',
