@@ -1586,6 +1586,30 @@ export const usageBuckets = sqliteTable(
   ],
 );
 
+/**
+ * Usage per run, model and hour (task VM-1007): the same records as `usage_buckets`, keyed by run, so usage can be
+ * grouped by anything a run has (mode, lane, task, milestone). Rows from before it are backfilled from the runs'
+ * totals at the hour they started.
+ */
+export const runUsage = sqliteTable(
+  'run_usage',
+  {
+    /** Start of the hour, `YYYY-MM-DDTHH:00:00.000Z`. */
+    hour: text('hour').notNull(),
+    run_id: text('run_id').notNull(),
+    model: text('model').notNull(),
+    input: integer('input').notNull().default(0),
+    output: integer('output').notNull().default(0),
+    cache_read: integer('cache_read').notNull().default(0),
+    cache_write: integer('cache_write').notNull().default(0),
+    reasoning: integer('reasoning').notNull().default(0),
+    requests: integer('requests').notNull().default(0),
+    cost_usd: real('cost_usd').notNull().default(0),
+    unpriced: integer('unpriced').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.hour, t.run_id, t.model] }), index('run_usage_hour_ix').on(t.hour)],
+);
+
 /** SPEC §17.5 (task 155): run outputs; the content lives in the `ArtifactStore` under `store_ref`. */
 export const artifacts = sqliteTable(
   'artifacts',

@@ -331,6 +331,10 @@ import {
   RunLog,
   RunLogQuery,
   RunTranscriptQuery,
+  UsageBreakdown,
+  UsageBreakdownQuery,
+  UsageEfficiency,
+  UsageEfficiencyQuery,
   UsageQuery,
   UsageReport,
 } from '../schemas/run.js';
@@ -2961,6 +2965,26 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: UsageQuery,
     response: UsageReport,
+  },
+  getUsageBreakdown: {
+    method: 'GET',
+    path: '/usage/breakdown',
+    summary:
+      'Usage of a period grouped by project, mode, lane, milestone, task, account, model or run, most expensive first; work and controller/chat sessions apart (task VM-1007)',
+    tags: ['usage'],
+    scopes: [O, C],
+    query: UsageBreakdownQuery,
+    response: UsageBreakdown,
+  },
+  getUsageEfficiency: {
+    method: 'GET',
+    path: '/usage/efficiency',
+    summary:
+      'Wasted spend, cost per finished task (by type), cache savings and daily throughput of a period (task VM-1007)',
+    tags: ['usage'],
+    scopes: [O, C],
+    query: UsageEfficiencyQuery,
+    response: UsageEfficiency,
   },
 
   // ── Artifacts (SPEC §17.5) ──────────────────────────────────────────────

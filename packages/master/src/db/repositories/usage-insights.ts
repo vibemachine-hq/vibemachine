@@ -1,0 +1,186 @@
+/**
+ * Read side of the usage insights (task VM-1007, SPEC §17.8.1): per-run usage joined with what a run belongs to, task
+ * status transitions from the entity history and merges from the audit log. Aggregation happens in
+ * `usage/insights.ts`.
+ */
+import type { RunMode, RunStatus, TaskType } from '@vibem/shared';
+import { sql } from 'drizzle-orm';
+import type { RepoContext } from './context.js';
+import { hourOf } from './usage.js';
+
+/** One run × model in a period, with the run's attributes (null: the run was deleted). */
+export interface RunUsageJoined {
+  run_id: string;
+  model: string;
+  project_id: string | null;
+  mode: RunMode | null;
+  status: RunStatus | null;
+  lane_id: string | null;
+  account_id: string | null;
+  task_ids: string[];
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning: number;
+  requests: number;
+  cost_usd: number;
+  unpriced: number;
+}
+
+/** A task status change from the entity history. */
+export interface TaskTransition {
+  task_id: string;
+  project_id: string | null;
+  from: string | null;
+  to: string;
+  at: string;
+}
+
+/** The runs that worked on a task: id, mode, task count, end. */
+export interface TaskRun {
+  task_id: string;
+  run_id: string;
+  mode: RunMode;
+  tasks: number;
+  ended_at: string | null;
+  created_at: string;
+}
+
+const parseIds = (v: unknown): string[] => {
+  if (typeof v !== 'string') return [];
+  try {
+    const a: unknown = JSON.parse(v);
+    return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+export function usageInsightsRepository({ db }: RepoContext) {
+  return {
+    /** Usage per run and model in the hours of `[since, until)`, joined with its run. */
+    runUsage(since: string, until: string, projectId?: string): RunUsageJoined[] {
+      const rows = db.all<Omit<RunUsageJoined, 'task_ids'> & { task_ids: string | null }>(sql`
+        SELECT u.run_id, u.model, r.project_id, r.mode, r.status, r.lane_id, r.account_id, r.task_ids,
+          sum(u.input) AS input, sum(u.output) AS output, sum(u.cache_read) AS cache_read,
+          sum(u.cache_write) AS cache_write, sum(u.reasoning) AS reasoning, sum(u.requests) AS requests,
+          sum(u.cost_usd) AS cost_usd, sum(u.unpriced) AS unpriced
+        FROM run_usage u LEFT JOIN runs r ON r.id = u.run_id
+        WHERE u.hour >= ${hourOf(since)} AND u.hour < ${until}
+          ${projectId ? sql`AND r.project_id = ${projectId}` : sql``}
+        GROUP BY u.run_id, u.model`);
+      return rows.map((r) => ({ ...r, task_ids: parseIds(r.task_ids) }));
+    },
+
+    /** All-time cost of each run. */
+    runCosts(runIds: readonly string[]): Map<string, number> {
+      const out = new Map<string, number>();
+      for (let i = 0; i < runIds.length; i += 500) {
+        const ids = runIds.slice(i, i + 500);
+        const rows = db.all<{ run_id: string; cost: number }>(sql`
+          SELECT run_id, sum(cost_usd) AS cost FROM run_usage
+          WHERE run_id IN (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )}) GROUP BY run_id`);
+        for (const r of rows) out.set(r.run_id, r.cost);
+      }
+      return out;
+    },
+
+    /**
+     * Status changes of tasks: every task version whose status differs from the version before it (a created task
+     * has `from` null). `taskIds` narrows to those tasks; `since`/`until` to changes in `[since, until)`.
+     */
+    taskTransitions(q: {
+      since?: string;
+      until?: string;
+      taskIds?: readonly string[];
+      projectId?: string;
+    }): TaskTransition[] {
+      if (q.taskIds && q.taskIds.length === 0) return [];
+      const conds = [sql`entity = 'task'`, sql`op != 'delete'`];
+      if (q.projectId) conds.push(sql`project_id = ${q.projectId}`);
+      if (q.taskIds)
+        conds.push(
+          sql`entity_id IN (${sql.join(
+            q.taskIds.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
+        );
+      const outer = [sql`(prev IS NULL OR prev != status)`];
+      if (q.since) outer.push(sql`at >= ${q.since}`);
+      if (q.until) outer.push(sql`at < ${q.until}`);
+      return db.all<TaskTransition>(sql`
+        SELECT task_id, project_id, prev AS "from", status AS "to", at FROM (
+          SELECT entity_id AS task_id, project_id, at, json_extract(data, '$.status') AS status,
+            lag(json_extract(data, '$.status')) OVER (PARTITION BY entity_id ORDER BY seq) AS prev
+          FROM entity_history WHERE ${sql.join(conds, sql` AND `)}
+        ) WHERE ${sql.join(outer, sql` AND `)} ORDER BY at`);
+    },
+
+    /** The runs that worked on each of `taskIds` (from the runs' `task_ids`). */
+    taskRuns(taskIds: readonly string[]): TaskRun[] {
+      const out: TaskRun[] = [];
+      for (let i = 0; i < taskIds.length; i += 500) {
+        const ids = taskIds.slice(i, i + 500);
+        out.push(
+          ...db.all<TaskRun>(sql`
+            SELECT j.value AS task_id, r.id AS run_id, r.mode, json_array_length(r.task_ids) AS tasks, r.ended_at,
+              r.created_at
+            FROM runs r, json_each(r.task_ids) j
+            WHERE j.value IN (${sql.join(
+              ids.map((id) => sql`${id}`),
+              sql`, `,
+            )})`),
+        );
+      }
+      return out;
+    },
+
+    /** Type, milestone and project of tasks. */
+    tasks(taskIds: readonly string[]): Map<string, { key: string; type: TaskType; milestone_id: string | null }> {
+      const out = new Map<string, { key: string; type: TaskType; milestone_id: string | null }>();
+      for (let i = 0; i < taskIds.length; i += 500) {
+        const ids = taskIds.slice(i, i + 500);
+        const rows = db.all<{ id: string; key: string; type: TaskType; milestone_id: string | null }>(sql`
+          SELECT id, key, type, milestone_id FROM tasks WHERE id IN (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )})`);
+        for (const r of rows) out.set(r.id, { key: r.key, type: r.type, milestone_id: r.milestone_id });
+      }
+      return out;
+    },
+
+    /** Names of lanes, milestones, projects and accounts by id. */
+    labels(kind: 'lanes' | 'milestones' | 'projects' | 'accounts', ids: readonly string[]): Map<string, string> {
+      const out = new Map<string, string>();
+      if (ids.length === 0) return out;
+      const col = { lanes: sql`key`, milestones: sql`key`, projects: sql`slug`, accounts: sql`name` }[kind];
+      for (let i = 0; i < ids.length; i += 500) {
+        const rows = db.all<{ id: string; label: string }>(sql`
+          SELECT id, ${col} AS label FROM ${sql.raw(kind)} WHERE id IN (${sql.join(
+            ids.slice(i, i + 500).map((id) => sql`${id}`),
+            sql`, `,
+          )})`);
+        for (const r of rows) out.set(r.id, r.label);
+      }
+      return out;
+    },
+
+    /** Successful merges per UTC day in `[since, until)`: `run.merged` with result merged or fast_forward. */
+    mergesPerDay(since: string, until: string, projectId?: string): Map<string, number> {
+      const rows = db.all<{ day: string; n: number }>(sql`
+        SELECT substr(ts, 1, 10) AS day, count(*) AS n FROM events
+        WHERE type = 'run.merged' AND ts >= ${since} AND ts < ${until}
+          AND json_extract(data, '$.result.status') IN ('merged', 'fast_forward')
+          ${projectId ? sql`AND project_id = ${projectId}` : sql``}
+        GROUP BY day`);
+      return new Map(rows.map((r) => [r.day, r.n]));
+    },
+  };
+}
+
+export type UsageInsightsRepository = ReturnType<typeof usageInsightsRepository>;

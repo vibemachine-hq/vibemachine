@@ -187,6 +187,7 @@ export class UsageService {
   private addToSeries(run: Run, at: string, model: string, c: Counters, unpriced: boolean, windows = true): void {
     this.opts.repos.usage.add({
       at,
+      run_id: run.id,
       project_id: run.project_id,
       account_id: run.account_id,
       provider: run.provider,
@@ -220,9 +221,7 @@ export class UsageService {
   }
 
   report(q: UsageQuery): UsageReport {
-    const until = q.until ? this.time(q.until, 'until') : new Date(this.now()).toISOString();
-    const since = this.time(q.since ?? '24h', 'since');
-    if (since >= until) throw HttpError.badRequest('since must be before until');
+    const { since, until } = this.period(q);
     const by = q.by ?? 'hour';
     let projectId: string | undefined;
     if (q.project) {
@@ -258,6 +257,14 @@ export class UsageService {
     for (const p of series) for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += p[k];
     totals.cost_usd = Math.round(totals.cost_usd * 1e6) / 1e6;
     return { since, until, by, series, totals };
+  }
+
+  /** The period of a usage query: `since` default 24h back, `until` default now. */
+  period(q: { since?: string | undefined; until?: string | undefined }): { since: string; until: string } {
+    const until = q.until ? this.time(q.until, 'until') : new Date(this.now()).toISOString();
+    const since = this.time(q.since ?? '24h', 'since');
+    if (since >= until) throw HttpError.badRequest('since must be before until');
+    return { since, until };
   }
 
   /** ISO time, or a duration back from now (`90m`, `24h`, `7d`). */

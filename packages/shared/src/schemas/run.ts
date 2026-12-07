@@ -1,5 +1,15 @@
 import { z } from 'zod';
-import { NonEmptyString, Provider, RUN_MODES, SCHEDULED_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
+import {
+  NonEmptyString,
+  Provider,
+  RUN_MODES,
+  SCHEDULED_MODES,
+  TASK_TYPES,
+  Timestamp,
+  Ulid,
+  WorkMode,
+  Version,
+} from './common.js';
 import { listQuery } from '../api/list.js';
 import { EFFORTS } from '../config/enums.js';
 import { named } from './registry.js';
@@ -1077,6 +1087,114 @@ export const UsageReport = named(
   }),
 );
 export type UsageReport = z.infer<typeof UsageReport>;
+
+// ── Usage insights (SPEC §17.8.1, task VM-1007) ────────────────────────────
+
+export const USAGE_GROUPS = ['project', 'mode', 'lane', 'milestone', 'task', 'account', 'model', 'run'] as const;
+export type UsageGroup = (typeof USAGE_GROUPS)[number];
+/** Run modes of interactive sessions, reported apart from the work of unattended runs. */
+export const INTERACTIVE_MODES = ['controller', 'chat'] as const;
+
+/** `GET /usage/breakdown`: usage of a period grouped by what the runs belong to. */
+export const UsageBreakdownQuery = named(
+  'UsageBreakdownQuery',
+  z.object({
+    project: z.string().optional(),
+    /** ISO time or a duration back from now (`24h`, `7d`); default 24h. Whole hours: a start inside an hour counts it. */
+    since: z.string().optional(),
+    until: z.string().optional(),
+    /** Default `project`. `task`: a run on several tasks is split equally among them. */
+    group_by: z.enum(USAGE_GROUPS).optional(),
+    /** `work`: unattended runs only; `sessions`: controller and chat sessions only; default both. */
+    kind: z.enum(['all', 'work', 'sessions']).optional(),
+    /** Most expensive groups returned (default 50, at most 500); the rest are summed in `rest`. */
+    limit: z.coerce.number().int().min(1).max(500).optional(),
+  }),
+);
+export type UsageBreakdownQuery = z.input<typeof UsageBreakdownQuery>;
+
+export const UsageGroupRow = UsageCounters.extend({
+  /** Id (or mode/model name) of the group; null = runs without one (no lane, task, account …, or a deleted run). */
+  key: z.string().nullable(),
+  /** Readable name: project slug, lane/milestone/task key, account name, model; `(none)` for null. */
+  label: z.string(),
+  runs: z.int(),
+  /** Share of the period's cost (0–1). */
+  share: z.number(),
+});
+
+export const UsageBreakdown = named(
+  'UsageBreakdown',
+  z.object({
+    since: Timestamp,
+    until: Timestamp,
+    group_by: z.enum(USAGE_GROUPS),
+    kind: z.enum(['all', 'work', 'sessions']),
+    /** Most expensive first. */
+    groups: z.array(UsageGroupRow),
+    /** Groups beyond `limit`, summed; null when none were left out. */
+    rest: UsageCounters.extend({ groups: z.int() }).nullable(),
+    totals: UsageCounters,
+    /** Unattended runs (dev, test, merge, research, design). */
+    work: UsageCounters,
+    /** Controller and chat sessions. */
+    sessions: UsageCounters,
+  }),
+);
+export type UsageBreakdown = z.infer<typeof UsageBreakdown>;
+
+export const UsageEfficiencyQuery = named(
+  'UsageEfficiencyQuery',
+  z.object({
+    project: z.string().optional(),
+    since: z.string().optional(),
+    until: z.string().optional(),
+  }),
+);
+export type UsageEfficiencyQuery = z.input<typeof UsageEfficiencyQuery>;
+
+const CostStats = z.object({ count: z.int(), total_usd: z.number(), mean_usd: z.number(), median_usd: z.number() });
+
+export const UsageEfficiency = named(
+  'UsageEfficiency',
+  z.object({
+    since: Timestamp,
+    until: Timestamp,
+    /** Cost of the period: unattended runs and controller/chat sessions apart. */
+    cost: z.object({ work_usd: z.number(), sessions_usd: z.number() }),
+    /**
+     * Work spend that produced nothing kept: runs that ended failed, stopped or lost, plus dev runs whose task was
+     * returned (sent back from review to ready, in progress or backlog: the last dev run on it before the return).
+     * Costs are of the period; `share` is of the work cost.
+     */
+    wasted: z.object({
+      cost_usd: z.number(),
+      share: z.number(),
+      failed: z.object({ runs: z.int(), cost_usd: z.number() }),
+      returned: z.object({ runs: z.int(), cost_usd: z.number() }),
+    }),
+    /**
+     * Tasks that reached done in the period and what all runs on them cost, all time (a run on several tasks is split
+     * equally); overall and per task type.
+     */
+    finished_tasks: CostStats.extend({
+      by_type: z.array(CostStats.extend({ type: z.enum(TASK_TYPES) })),
+    }),
+    /**
+     * What prompt caching saved: cache-read tokens priced as fresh input minus their cache price, per model of the
+     * price table; models without a price are listed in `unpriced_models`.
+     */
+    cache: z.object({
+      cache_read: z.int(),
+      savings_usd: z.number(),
+      by_model: z.array(z.object({ model: z.string(), cache_read: z.int(), savings_usd: z.number() })),
+      unpriced_models: z.array(z.string()),
+    }),
+    /** Per UTC day of the period: tasks that reached done and verified, and successful merges. */
+    throughput: z.array(z.object({ day: z.string(), done: z.int(), verified: z.int(), merged: z.int() })),
+  }),
+);
+export type UsageEfficiency = z.infer<typeof UsageEfficiency>;
 
 // ── Live run monitor (SPEC §17.29, task 183) ───────────────────────────────
 

@@ -3782,3 +3782,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   published when a merged branch is cleaned up, so the merge trigger counts only `result.status` merged or
   fast-forward. (6) `repo.tagged` comes from provider push webhooks for now (GitLab also subscribes tag pushes); the
   built-in server and the poller follow in VM-1128.
+- **2026-12-07 — Usage insights: per-run hourly usage and fixed efficiency definitions (task VM-1007).** (1) Usage is
+  also summed per run, model and hour (`run_usage`), so grouping by mode, lane, milestone or task is exact for any
+  period instead of guessing from run start times; existing runs are backfilled at their start hour. (2) Wasted spend
+  counts runs that ended failed, stopped or lost, and for a task returned from review the last dev run created before
+  the return (earlier attempts were already judged). (3) Cost per finished task is all-time (work before the period
+  belongs to the task), split equally among a run's tasks; controller and chat sessions never count as task cost and
+  are always reported apart from work. (4) Throughput days are UTC days.

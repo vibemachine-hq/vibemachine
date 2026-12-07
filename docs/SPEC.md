@@ -3444,7 +3444,18 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   "By account" chip, `?split=account`, stacks it per account from `GET /usage?group=account`, task VM-740), a
   breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. The Accounts page's
   daily token chart (14 days) is stacked per account the same way: account colours (VM-348), a legend with the name
-  and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split. **Node resource
+  and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split.
+  **Usage insights** (task VM-1007): usage is also kept per run, model and hour (table `run_usage`, written with the
+  minute buckets, backfilled from the runs' totals at their start hour). `GET /usage/breakdown` groups a period by
+  project, mode, lane, milestone, task, account, model or run (a run on several tasks or milestones is split equally),
+  most expensive first, with unattended work and controller/chat sessions apart; `GET /usage/efficiency` reports
+  **wasted** spend (period cost of runs that ended failed, stopped or lost, plus the last dev run on a task before the
+  task was sent back from review to ready, in progress or backlog), the **cost per finished task** (tasks that reached
+  done in the period: the all-time cost of every non-session run on them, split equally per run's tasks; mean, median,
+  per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
+  table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with
+  result merged or fast-forward). Periods are whole hours (a start inside an hour counts it). CLI: `vibem usage
+  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`. **Node resource
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes

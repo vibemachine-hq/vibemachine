@@ -13,7 +13,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
-import type { UsageService } from '../usage/index.js';
+import { UsageInsights, type UsageService } from '../usage/index.js';
 import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
@@ -317,6 +317,14 @@ export function registerRunRoutes(
 }
 
 /** `GET /usage` (SPEC §17.8, task 157). */
-export function registerUsageRoutes(api: FastifyInstance, deps: RegisterDeps, usage: UsageService): void {
+export function registerUsageRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps & { repos: Pick<Repositories, 'usageInsights'> },
+  usage: UsageService,
+): void {
   registerRoute(api, routes.getUsage, deps, ({ query }) => usage.report(query));
+  // Usage insights (task VM-1007).
+  const insights = new UsageInsights({ repos: deps.repos, period: (q) => usage.period(q) });
+  registerRoute(api, routes.getUsageBreakdown, deps, ({ query }) => insights.breakdown(query));
+  registerRoute(api, routes.getUsageEfficiency, deps, ({ query }) => insights.efficiency(query));
 }

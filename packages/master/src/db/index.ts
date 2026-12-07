@@ -42,6 +42,7 @@ import { pausePointRepository } from './repositories/pause-points.js';
 import { controllerPendingRepository } from './repositories/controller-pending.js';
 import { chatRequestsRepository } from './repositories/chat-requests.js';
 import { usageRepository } from './repositories/usage.js';
+import { usageInsightsRepository } from './repositories/usage-insights.js';
 import { artifactRepository } from './repositories/artifacts.js';
 import {
   apiTokenRepository,
@@ -157,6 +158,7 @@ export function createRepositories(base: RepoContext) {
     knownHosts: knownHostRepository(ctx),
     jobs: jobRepository(ctx),
     usage: usageRepository(ctx),
+    usageInsights: usageInsightsRepository(ctx),
     artifacts: artifactRepository(ctx),
     runbooks: runbookRepository(ctx),
   };

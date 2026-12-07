@@ -242,6 +242,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   pushRun: { operationId: 'pushRun', method: 'POST', path: '/runs/:id/push', body: false },
   writeRunSummary: { operationId: 'writeRunSummary', method: 'POST', path: '/runs/:id/summary', body: true },
   getUsage: { operationId: 'getUsage', method: 'GET', path: '/usage', body: false },
+  getUsageBreakdown: { operationId: 'getUsageBreakdown', method: 'GET', path: '/usage/breakdown', body: false },
+  getUsageEfficiency: { operationId: 'getUsageEfficiency', method: 'GET', path: '/usage/efficiency', body: false },
   uploadArtifact: { operationId: 'uploadArtifact', method: 'POST', path: '/runs/:id/artifacts', body: false },
   listArtifacts: { operationId: 'listArtifacts', method: 'GET', path: '/artifacts', body: false },
   getArtifact: { operationId: 'getArtifact', method: 'GET', path: '/artifacts/:id', body: false },
