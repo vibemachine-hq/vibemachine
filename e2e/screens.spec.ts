@@ -15004,7 +15004,7 @@ test('prompt builder: the dev Testing group shows and saves verification and all
   // Back to the seeded project layer: the first Revert must be the version before this save, so wait until the
   // list shows the new version and the page has the saved document (no unsaved edits left; VM-1140).
   await expect(entries).toHaveCount(saved + 1);
-  await expect(saveButton).toBeDisabled();
+  await expect(page.getByTestId('save-bar')).toBeHidden();
   await versions.getByRole('button', { name: 'Revert' }).first().click();
   await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
   await expect.poll(async () => (await project()).data.prompt_builder?.dev?.allow_e2e).toBe(before.allow_e2e);
