@@ -3732,3 +3732,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   and costs nothing in other Node processes. Cypress is covered the same way. Host-runtime runs have no entrypoint and
   keep the prompt rule only. Test runs list the specs the dev handoffs name, taken from the whole handoff (the queue
   view clips it).
+- **2026-12-07 — Built-in git and Gitea run on integration adapters; Gitea scopes are detected by probes (task
+  VM-828).** The `vibemachine` and `gitea` adapters are registered next to the git providers. The platform builds
+  every Gitea through the `gitea` adapter's git facet, so its git code path now goes through the integration core.
+  The `GitProvider` interface and the `git_providers` records stay as the facet and the legacy mirror until the M15
+  provider work retires them. The facet is given a config whose secret is a getter over the vault. That keeps the old
+  per-call token read, so a rotated token applies without rebuilding the provider. Gitea has no API that lists a
+  token's scopes. It does check scopes before it looks up the target, so `detect` sends requests that cannot change
+  anything: a hook, an issue or a package delete on the name `vibem~probe` (`~` is invalid in repo and package names),
+  and empty create bodies. A 403 names the missing scope; otherwise the scope is present. This was verified on Gitea
+  1.22 and 1.24. The Gitea adapter keeps the spec's kinds (git, registry, tracker), so project roles are unchanged. The
+  built-in adapter's facet looks the `builtin` provider up on every call, so its token store and merge queue stay a
+  single instance.

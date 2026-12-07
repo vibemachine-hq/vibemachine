@@ -1,0 +1,130 @@
+// The `gitea` integration adapter (task VM-828) on the adapter contract suite (SPEC §17.44.9):
+//  - in the normal gate on fixtures recorded against a real Gitea (fixtures/integrations/gitea-*.json), and
+//  - live against the throwaway Gitea of scripts/gitea-it.sh, which runs this file with gitea.it.test.ts
+//    (VIBEM_IT_GITEA_URL/TOKEN/OWNER/SCOPED_TOKEN); with VIBEM_FIXTURES_RECORD=1 that run re-records the fixtures.
+// Scenarios: ok = the site admin's `all` token with the organisation as owner; missing_scopes = a regular user's
+// `read:repository,read:user` token (no push, no webhooks); unauthorized = a wrong token; unreachable = refused.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { IntegrationConfig } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import type { FetchLike } from '../src/git/fetch.js';
+import { GiteaIntegrationAdapter } from '../src/git/gitea-adapter.js';
+import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
+import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
+
+const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
+const fixture = (scenario: string) => join(FIXTURES, `gitea-${scenario}.json`);
+const RECORDED = ['ok', 'missing_scopes', 'unauthorized'] as const;
+
+const refused: FetchLike = () =>
+  Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
+
+const adapterKinds = { name: 'gitea', kinds: ['git', 'registry', 'tracker'] as const };
+
+function config(url: string, token: string, owner: string | null): IntegrationConfig {
+  return contractConfig(adapterKinds, token, { url, settings: owner ? { owner } : {} });
+}
+
+/** The scenario's missing capability: the scoped token cannot push (write:repository). */
+const MISSING = { capability: 'push', scopes: ['write:repository'] };
+
+// ── replay (normal gate) ───────────────────────────────────────────────────
+
+const REPLAY_URL = 'https://gitea.example.com';
+const REPLAY_OWNER = 'vibem-it';
+const REPLAY_TOKENS: Record<(typeof RECORDED)[number], string> = {
+  ok: 'replay-admin-token-not-real', // secret-scan: allow (fake)
+  missing_scopes: 'replay-scoped-token-not-real', // secret-scan: allow (fake)
+  unauthorized: 'wrong-token-not-real', // secret-scan: allow (fake)
+};
+
+describeIntegrationAdapterContract('gitea on recorded Gitea fixtures', {
+  setup(scenario: ContractScenario) {
+    if (scenario === 'unreachable') {
+      return {
+        adapter: new GiteaIntegrationAdapter({ fetch: refused }),
+        config: config(REPLAY_URL, REPLAY_TOKENS.ok, REPLAY_OWNER),
+      };
+    }
+    const token = REPLAY_TOKENS[scenario];
+    const replay = replayFetch(fixture(scenario), { secrets: { token }, baseUrl: REPLAY_URL });
+    return {
+      adapter: new GiteaIntegrationAdapter({ fetch: replay.fetch }),
+      config: config(REPLAY_URL, token, scenario === 'ok' ? REPLAY_OWNER : null),
+      ...(scenario === 'missing_scopes' ? { missing: MISSING } : {}),
+      done: replay.done,
+    };
+  },
+});
+
+describe('gitea adapter on recorded fixtures (VM-828)', () => {
+  it('the fixtures hold no host, address or credential', () => {
+    for (const s of RECORDED) {
+      const text = readFileSync(fixture(s), 'utf8');
+      expect(text).toContain('{{base}}');
+      expect(text).not.toMatch(/vibem-test-gitea|authorization|set-cookie|\b172\.\d+\.\d+\.\d+/i);
+    }
+  });
+
+  it('ok: the admin token can do everything the platform asks of Gitea', async () => {
+    const token = REPLAY_TOKENS.ok;
+    const replay = replayFetch(fixture('ok'), { secrets: { token }, baseUrl: REPLAY_URL });
+    const adapter = new GiteaIntegrationAdapter({ fetch: replay.fetch });
+    const r = await adapter.test(config(REPLAY_URL, token, REPLAY_OWNER));
+    expect(r.identity).toMatch(/\(site admin\)$/);
+    expect(r.version).toMatch(/^\d+\.\d+/);
+    const notOk = r.capabilities.filter((c) => !c.ok).map((c) => c.name);
+    expect(notOk).toEqual([]);
+  });
+
+  it('missing_scopes: reads work, writes name write:repository, machine accounts need a site admin', async () => {
+    const token = REPLAY_TOKENS.missing_scopes;
+    const replay = replayFetch(fixture('missing_scopes'), { secrets: { token }, baseUrl: REPLAY_URL });
+    const adapter = new GiteaIntegrationAdapter({ fetch: replay.fetch });
+    const r = await adapter.test(config(REPLAY_URL, token, null));
+    const by = new Map(r.capabilities.map((c) => [c.name, c]));
+    expect(by.get('repos.read')?.ok).toBe(true);
+    for (const c of ['push', 'merge', 'branch_protection', 'webhooks', 'pull_requests'])
+      expect(by.get(c)?.missing_scopes).toEqual(['write:repository']);
+    expect(by.get('repos.create')?.missing_scopes).toEqual(['write:user']);
+    expect(by.get('issues.read')?.missing_scopes).toEqual(['read:issue']);
+    expect(by.get('machine_account')).toMatchObject({ ok: false, missing_scopes: [] });
+    expect(by.get('machine_account')?.detail).toMatch(/site-admin/);
+  });
+});
+
+// ── live against the Gitea of scripts/gitea-it.sh ───────────────────────────
+
+const LIVE_URL = process.env.VIBEM_IT_GITEA_URL;
+const LIVE_TOKEN = process.env.VIBEM_IT_GITEA_TOKEN;
+const LIVE_SCOPED = process.env.VIBEM_IT_GITEA_SCOPED_TOKEN;
+if (LIVE_URL && LIVE_TOKEN && LIVE_SCOPED) {
+  const owner = process.env.VIBEM_IT_GITEA_OWNER ?? 'vibem-it';
+  describeIntegrationAdapterContract('gitea live (scripts/gitea-it.sh)', {
+    setup(scenario: ContractScenario) {
+      if (scenario === 'unreachable') {
+        // A closed port on the same host: a real refused connection.
+        return {
+          adapter: new GiteaIntegrationAdapter(),
+          config: config(LIVE_URL.replace(/:\d+$/, ':1'), LIVE_TOKEN, owner),
+        };
+      }
+      const token =
+        scenario === 'ok' ? LIVE_TOKEN : scenario === 'missing_scopes' ? LIVE_SCOPED : 'wrong-token-not-real';
+      const rec = recordingFetch((url, init) => fetch(url, init), {
+        secrets: { token },
+        baseUrl: LIVE_URL,
+        source: `gitea (scripts/gitea-it.sh, ${process.env.VIBEM_TEST_GITEA_IMAGE ?? 'gitea/gitea:1.22'})`,
+      });
+      return {
+        adapter: new GiteaIntegrationAdapter({ fetch: rec.fetch }),
+        config: config(LIVE_URL, token, scenario === 'ok' ? owner : null),
+        ...(scenario === 'missing_scopes' ? { missing: MISSING } : {}),
+        done: () => {
+          if (recording()) rec.save(fixture(scenario));
+        },
+      };
+    },
+  });
+}

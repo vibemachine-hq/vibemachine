@@ -1,6 +1,8 @@
 // Integration test of the Gitea git provider (task 14) against a throwaway Gitea container started by
 // `scripts/gitea-it.sh` (vibem-test-gitea). Skipped unless VIBEM_IT_GITEA_URL is set — never runs against the
-// owner's Gitea (CLAUDE.md rule 6).
+// owner's Gitea (CLAUDE.md rule 6). Every provider here is built the way the master builds them (task VM-828): through
+// the `gitea` integration adapter's git facet with a vault-backed config, so the scenarios (runs, merges, pull
+// requests, webhooks) run on the migrated adapter.
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,8 +13,10 @@ import { pino } from 'pino';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
-import { ExtensionRegistry, NoGitProvider } from '@vibem/shared';
-import { createProjectRemote, GiteaProvider } from '../src/git/index.js';
+import { ExtensionRegistry, NoGitProvider, type GitProvider } from '@vibem/shared';
+import { createProjectRemote } from '../src/git/index.js';
+import { GiteaIntegrationAdapter } from '../src/git/gitea-adapter.js';
+import { vaultBackedConfig } from '../src/extensions.js';
 import { GitProviderService } from '../src/git/providers.js';
 import { RepoService } from '../src/projects/repos.js';
 import { ProjectService } from '../src/projects/service.js';
@@ -41,8 +45,24 @@ const owner = process.env.VIBEM_IT_GITEA_OWNER ?? 'vibem-it';
 const userToken = process.env.VIBEM_IT_GITEA_USER_TOKEN;
 const baseUrl = url ?? 'http://127.0.0.1:1';
 
-describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', () => {
-  const git = new GiteaProvider({ url: baseUrl, owner, token: () => token });
+const giteaAdapter = new GiteaIntegrationAdapter();
+/** A Gitea provider from the adapter's git facet (Gitea implements every optional method); token read per call. */
+function giteaViaAdapter(o: { url: string; owner?: string; token: () => string | undefined }): Required<GitProvider> {
+  return giteaAdapter.facets.git(
+    vaultBackedConfig({
+      name: 'gitea',
+      provider: 'gitea',
+      kinds: ['git'],
+      url: o.url,
+      settings: o.owner ? { owner: o.owner } : {},
+      secretName: 'GITEA_TOKEN',
+      vault: { reveal: () => o.token() ?? '' },
+    }),
+  ) as Required<GitProvider>;
+}
+
+describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a real Gitea (task 14)', () => {
+  const git = giteaViaAdapter({ url: baseUrl, owner, token: () => token });
   const tmp: string[] = [];
 
   afterAll(async () => {
@@ -438,7 +458,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       repos: db.repos,
       registry,
       env: { gitProvider: 'none', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'GITEA_ADMIN_TOKEN' },
-      createGitea: (cfg) => new GiteaProvider({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => token }),
+      createGitea: (cfg) => giteaViaAdapter({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => token }),
     });
     providers.seed();
     providers.create({ name: 'home-gitea', kind: 'gitea', url: baseUrl, owner, token_secret: 'HOME_GITEA' }, 'owner');
@@ -505,7 +525,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       registry,
       env: { gitProvider: 'none', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'GITEA_ADMIN_TOKEN' },
       createGitea: (cfg) =>
-        new GiteaProvider({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => providerToken }),
+        giteaViaAdapter({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => providerToken }),
     });
     providers.seed();
     providers.create(
@@ -591,7 +611,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       try {
         await nodeCloneAndPush(t.ws.remote, t.env, `vibem/run-${t.runId}`);
       } finally {
-        const user = new GiteaProvider({ url: baseUrl, token: () => userToken });
+        const user = giteaViaAdapter({ url: baseUrl, token: () => userToken });
         await user.deleteRepo(`${t.p.slug}-workspace`).catch(() => false);
         t.db.close();
       }
@@ -604,7 +624,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
     async () => {
       const readProxy = new GitReadProxy();
       const t = await addedProviderRun(userToken!, undefined, 'It Proxy Regular', readProxy);
-      const user = new GiteaProvider({ url: baseUrl, token: () => userToken });
+      const user = giteaViaAdapter({ url: baseUrl, token: () => userToken });
       const app = Fastify({ logger: false });
       try {
         // The master's proxy, wired like buildApp does (the grant's run → its project → provider repo + credential).
@@ -945,7 +965,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
   );
 
   it('rejects a wrong admin token', async () => {
-    const bad = new GiteaProvider({ url: baseUrl, owner, token: () => 'not-a-token' });
+    const bad = giteaViaAdapter({ url: baseUrl, owner, token: () => 'not-a-token' });
     await expect(bad.getRepo('x')).rejects.toMatchObject({ code: 'unauthorized' });
   });
 });

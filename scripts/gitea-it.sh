@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Git provider integration test (task 14): starts a throwaway Gitea (container vibem-test-gitea, memory capped,
 # port 3118 by default), creates an admin + token + organisation and a regular (non-admin) user + token, runs
-# packages/master/test/gitea.it.test.ts against it and removes it (no volume: data lives in the container only).
+# packages/master/test/gitea.it.test.ts and the gitea adapter contract (gitea.contract.test.ts, VM-828) against it and
+# removes it (no volume: data lives in the container only).
 # The regular user also covers run access in regular mode end to end: a clone through the master's read proxy (VM-238).
 #
 # Without Docker (run containers, task VM-178): VIBEM_TEST_GITEA_BIN=<path to a gitea binary> runs the binary
@@ -101,6 +102,9 @@ gitea admin user create --username vibem-user --password "$admin_pw" \
   --email user@vibemachine.invalid --must-change-password=false >/dev/null
 user_token=$(gitea admin user generate-access-token --username vibem-user --token-name it --raw \
   --scopes write:repository,write:user,write:issue)
+# A token lacking scopes for the adapter contract's missing_scopes scenario (task VM-828).
+scoped_token=$(gitea admin user generate-access-token --username vibem-user --token-name it-scoped --raw \
+  --scopes read:repository,read:user)
 # Where Gitea delivers webhooks to the test's master (task VM-14): this container's address on the service network
 # in a run, 127.0.0.1 with the binary; empty on the host with Docker (the webhook scenario is skipped there).
 callback=""
@@ -112,5 +116,5 @@ elif [ -n "${it_net:-}" ]; then
 fi
 VIBEM_IT_GITEA_CALLBACK_HOST="$callback" \
 VIBEM_IT_GITEA_URL="$url" VIBEM_IT_GITEA_TOKEN="$token" VIBEM_IT_GITEA_OWNER=vibem-it \
-  VIBEM_IT_GITEA_USER_TOKEN="$user_token" \
-  pnpm vitest run packages/master/test/gitea.it.test.ts "$@"
+  VIBEM_IT_GITEA_USER_TOKEN="$user_token" VIBEM_IT_GITEA_SCOPED_TOKEN="$scoped_token" \
+  pnpm vitest run packages/master/test/gitea.it.test.ts packages/master/test/gitea.contract.test.ts "$@"

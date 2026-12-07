@@ -110,12 +110,21 @@ describe('extension registry in the master', () => {
  * the loop) must go through the interfaces from `@vibem/shared` and the registry.
  */
 const CONCRETE: Record<string, readonly string[]> = {
-  'git/gitea.js': ['git/factory.ts', 'git/index.ts'],
+  'git/gitea.js': ['git/factory.ts', 'git/index.ts', 'git/gitea-adapter.ts'],
+  'git/gitea-adapter.js': ['extensions.ts'],
+  'git/builtin-adapter.js': ['extensions.ts'],
   'git/fake.js': ['git/index.ts'],
   'git/factory.js': ['extensions.ts', 'git/index.ts'],
 };
 const CONCRETE_NAMES = /\b(GiteaProvider|FakeGitProvider|createGitProvider)\b/;
-const NAME_ALLOWED = new Set(['extensions.ts', 'git/index.ts', 'git/factory.ts', 'git/gitea.ts', 'git/fake.ts']);
+const NAME_ALLOWED = new Set([
+  'extensions.ts',
+  'git/index.ts',
+  'git/factory.ts',
+  'git/gitea.ts',
+  'git/gitea-adapter.ts',
+  'git/fake.ts',
+]);
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {

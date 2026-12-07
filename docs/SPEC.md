@@ -5717,6 +5717,15 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `RegistryAdapter` (login, catalog, tags, delete — today's `RegistryCatalog`/manifest code), `tracker` →
   `TrackerSource` (list/get/comment/close issues, webhooks), `deploy` → `DeployTarget`, `secrets` → `SecretBackend`
   (resolve, list, optional write). Every adapter has a fake for unit tests.
+- **Git adapters on the core (M15, task VM-828)**: `vibemachine` (the built-in server; auth `none`; its git facet is
+  the registered `builtin` provider, so tokens and merges stay one instance) and `gitea` (auth `token`, setting
+  `owner`). The master builds the env Gitea and every Gitea the owner adds through the `gitea` adapter's git facet with
+  a vault-backed config (the token is read on every call, rotations apply at once), so runs, per-run credentials,
+  merges, pull requests, branch protection, webhooks and issues behave as before. Gitea `detect` changes nothing:
+  Gitea checks token scopes before it looks up a target, so probes against the impossible name `vibem~probe` (hooks,
+  issues, packages) and empty create bodies (`/user/repos`, `/orgs/<owner>/repos`, `/admin/users`) answer 403 naming
+  the missing scope, else 404/422; machine accounts and per-run tokens need a site admin (`/user` `is_admin`). Both
+  pass the contract suite (§17.44.9): Gitea on fixtures recorded with `scripts/gitea-it.sh` and live there.
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker

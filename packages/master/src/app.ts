@@ -781,9 +781,10 @@ export async function buildApp({
           repos: db.repos,
           registry,
           env,
-          createGitea: giteaFactory(secretVault),
+          createGitea: giteaFactory(secretVault, registry),
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
-          probeGitea: ({ token, ...cfg }) => giteaFactory({ reveal: () => token })({ ...cfg, tokenSecret: 'probe' }),
+          probeGitea: ({ token, ...cfg }) =>
+            giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
           createHosted: hostedFactory(secretVault),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),

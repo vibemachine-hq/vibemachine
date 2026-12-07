@@ -3,11 +3,19 @@
  * own folders that may name concrete implementations; core code asks the registry for an interface by name or
  * capability. Node-side built-ins (runtimes, provider adapters) are registered by the node daemon (M2).
  */
-import { ExtensionRegistry, NoGitProvider, type GitProvider } from '@vibem/shared';
+import {
+  ExtensionRegistry,
+  NoGitProvider,
+  type GitProvider,
+  type IntegrationConfig,
+  type IntegrationKind,
+} from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import type { MasterEnv } from './env.js';
 import { join } from 'node:path';
 import { BuiltinGitProvider } from './git/builtin.js';
+import { BuiltinGitIntegrationAdapter } from './git/builtin-adapter.js';
+import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import type { SecretVault } from './secrets/index.js';
 
@@ -30,7 +38,11 @@ export function fakeIntegrationsEnabled(processEnv: NodeJS.ProcessEnv): boolean 
   return processEnv.VIBEM_TESTING === '1' && processEnv.VIBEM_TEST_FAKE_INTEGRATIONS === '1';
 }
 
-/** Registers the master's built-ins (git: `none`, `builtin` with a data dir, `gitea` when configured). */
+/**
+ * Registers the master's built-ins (git: `none`, `builtin` with a data dir, `gitea` when configured) and the git
+ * integration adapters (task VM-828): `gitea` always (the owner may add Gitea instances) and `vibemachine` with the
+ * built-in server. The env Gitea is built through the `gitea` adapter's git facet, like every added one.
+ */
 export function registerMasterBuiltins({
   env,
   vault,
@@ -38,15 +50,30 @@ export function registerMasterBuiltins({
   processEnv = process.env,
 }: MasterExtensionsInput) {
   registry.registerBuiltin('git', new NoGitProvider());
+  registry.registerBuiltin('adapter', new GiteaIntegrationAdapter());
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(
       'git',
       new BuiltinGitProvider({ root: join(env.dataDir, 'git'), baseUrl: env.gitBaseUrl }),
     );
+    // The adapter wraps the registered provider (a plugin's replacement included): one token store, one merge queue.
+    registry.registerBuiltin('adapter', new BuiltinGitIntegrationAdapter(() => registry.require('git', 'builtin')));
   }
   // Gitea is available whenever its URL is configured; VIBEM_GIT_PROVIDER picks the active one.
-  if (env.giteaUrl) registry.registerBuiltin('git', createGitProvider({ ...env, gitProvider: 'gitea' }, vault));
+  if (env.giteaUrl) {
+    registry.registerBuiltin(
+      'git',
+      giteaFactory(
+        vault,
+        registry,
+      )({
+        url: env.giteaUrl,
+        owner: env.giteaOwner ?? null,
+        tokenSecret: env.giteaTokenSecret,
+      }),
+    );
+  }
   if (fakeIntegrationsEnabled(processEnv)) {
     registry.registerBuiltin('adapter', new FakeIntegrationAdapter('fake', ['git', 'registry', 'notify']));
   }
@@ -58,18 +85,75 @@ export function selectGitProvider(registry: ExtensionRegistry, env: Pick<MasterE
   return registry.require('git', env.gitProvider);
 }
 
-/** Builds a Gitea instance the owner added at runtime (decision 59, task 411); its token is read from the vault. */
-export function giteaFactory(vault: Pick<SecretVault, 'reveal'> | undefined) {
-  return (cfg: { url: string; owner: string | null; tokenSecret: string | null }): GitProvider =>
-    createGitProvider(
-      {
-        gitProvider: 'gitea',
-        giteaUrl: cfg.url,
-        giteaOwner: cfg.owner ?? undefined,
-        giteaTokenSecret: cfg.tokenSecret ?? '',
-      },
-      vault,
+/**
+ * Builds a Gitea instance (the env one, and those the owner adds at runtime: decision 59, task 411) through the
+ * `gitea` integration adapter's git facet (task VM-828); its token is read from the vault on every call, as before.
+ * Without that adapter in `registry` (a plugin replaced it with one lacking a git facet) the provider is built directly.
+ */
+export function giteaFactory(vault: Pick<SecretVault, 'reveal'> | undefined, registry?: ExtensionRegistry) {
+  return (cfg: { url: string; owner: string | null; tokenSecret: string | null }): GitProvider => {
+    const facet = registry?.get('adapter', 'gitea')?.facets?.git;
+    if (!facet) {
+      return createGitProvider(
+        {
+          gitProvider: 'gitea',
+          giteaUrl: cfg.url,
+          giteaOwner: cfg.owner ?? undefined,
+          giteaTokenSecret: cfg.tokenSecret ?? '',
+        },
+        vault,
+      );
+    }
+    if (!cfg.url) return new NoGitProvider();
+    return facet(
+      vaultBackedConfig({
+        name: 'gitea',
+        provider: 'gitea',
+        kinds: ['git'],
+        url: cfg.url,
+        settings: cfg.owner ? { owner: cfg.owner } : {},
+        secretName: cfg.tokenSecret,
+        vault,
+      }),
     );
+  };
+}
+
+/**
+ * An adapter config whose secret is read from the vault on every access (task VM-828): the platform's long-lived
+ * providers see a rotated or newly set token at once, exactly like the providers built before the adapters.
+ */
+export function vaultBackedConfig(input: {
+  name: string;
+  provider: string;
+  kinds: readonly IntegrationKind[];
+  url: string | null;
+  settings: Record<string, unknown>;
+  secretName: string | null;
+  vault: Pick<SecretVault, 'reveal'> | undefined;
+}): IntegrationConfig {
+  const { secretName, vault } = input;
+  return {
+    id: `legacy:${input.name}`,
+    name: input.name,
+    provider: input.provider,
+    kinds: input.kinds,
+    url: input.url,
+    settings: input.settings,
+    auth: {
+      method: secretName ? 'token' : 'none',
+      username: null,
+      get secret(): string | null {
+        if (!vault || !secretName) return null;
+        try {
+          return vault.reveal(secretName) ?? null;
+        } catch {
+          return null;
+        }
+      },
+      extra: {},
+    },
+  };
 }
 
 /** Builds a GitHub or GitLab instance the owner added at runtime (task VM-16); its token is read from the vault. */

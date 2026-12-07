@@ -62,7 +62,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   [--commit sha] [--version ident]`, works in runs too: no published port) and pushes multi-arch manifests to
   `ghcr.io/vibemachine-hq/*` (tags from `scripts/image-release.mjs`).
 - Git provider integration (task 14): `scripts/gitea-it.sh` starts a throwaway `vibem-test-gitea` (512 MB, port 3118),
-  runs `packages/master/test/gitea.it.test.ts` against it (an admin and a regular user; the regular user's run clones
+  runs `packages/master/test/gitea.it.test.ts` and the `gitea` adapter contract (`gitea.contract.test.ts`, VM-828; `VIBEM_FIXTURES_RECORD=1`
+  re-records its fixtures) against it (an admin and a regular user; the regular user's run clones
   through the master's read proxy, VM-238) and removes it. Gitea delivers its webhooks back to the test's master (VM-14: the
   run container's address on the service network, `VIBEM_IT_GITEA_CALLBACK_HOST`; skipped on the host with Docker);
   commit-status webhooks need Gitea ≥ 1.23 (`VIBEM_TEST_GITEA_IMAGE=gitea/gitea:1.24`). Without Docker

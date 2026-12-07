@@ -1,0 +1,261 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "gitea (scripts/gitea-it.sh, gitea/gitea:1.22)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/version",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"version\":\"1.22.6\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/user",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":3,\"login\":\"vibem-user\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"user@example.invalid\",\"avatar_url\":\"{{base}}/avatars/f3db36a0779aeb193461778af6406678\",\"html_url\":\"{{base}}/vibem-user\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"1970-01-01T00:00:00Z\",\"created\":\"2026-12-07T05:05:10Z\",\"restricted\":false,\"active\":true,\"prohibit_login\":false,\"location\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"public\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-user\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/repos/vibem-user/vibem~probe/hooks",
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:repository]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/issues/search?limit=1",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [read:issue]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/repos/vibem-user/vibem~probe/issues",
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:issue]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/api/v1/packages/vibem-user/generic/vibem~probe/0",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:package]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/user/repos",
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:user]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/packages/vibem-user?limit=1",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [read:package]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/user/repos?limit=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "0"
+        },
+        "body": "[]\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/user",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":3,\"login\":\"vibem-user\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"user@example.invalid\",\"avatar_url\":\"{{base}}/avatars/f3db36a0779aeb193461778af6406678\",\"html_url\":\"{{base}}/vibem-user\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"1970-01-01T00:00:00Z\",\"created\":\"2026-12-07T05:05:10Z\",\"restricted\":false,\"active\":true,\"prohibit_login\":false,\"location\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"public\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-user\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/user",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"id\":3,\"login\":\"vibem-user\",\"login_name\":\"\",\"source_id\":0,\"full_name\":\"\",\"email\":\"user@example.invalid\",\"avatar_url\":\"{{base}}/avatars/f3db36a0779aeb193461778af6406678\",\"html_url\":\"{{base}}/vibem-user\",\"language\":\"\",\"is_admin\":false,\"last_login\":\"1970-01-01T00:00:00Z\",\"created\":\"2026-12-07T05:05:10Z\",\"restricted\":false,\"active\":true,\"prohibit_login\":false,\"location\":\"\",\"website\":\"\",\"description\":\"\",\"visibility\":\"public\",\"followers_count\":0,\"following_count\":0,\"starred_repos_count\":0,\"username\":\"vibem-user\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/packages/vibem-user?limit=1",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [read:package]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/repos/vibem-user/vibem~probe/hooks",
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:repository]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/user/repos",
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:user]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/api/v1/repos/vibem-user/vibem~probe/issues",
+        "body": "{}"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:issue]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/api/v1/packages/vibem-user/generic/vibem~probe/0",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [write:package]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/repos/issues/search?limit=1",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"message\":\"token does not have at least one of required scope(s): [read:issue]\",\"url\":\"{{base}}/api/swagger\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/api/v1/user/repos?limit=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8",
+          "x-total-count": "0"
+        },
+        "body": "[]\n"
+      }
+    }
+  ]
+}
