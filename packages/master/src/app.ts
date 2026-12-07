@@ -129,6 +129,7 @@ import { registerIntegrationRoutes } from './api/integrations.js';
 import { IntegrationMcpProxy } from './integrations/mcp-proxy.js';
 import { IntegrationOpsService } from './integrations/ops.js';
 import { LiveSmokeService } from './integrations/live-smoke.js';
+import { AccountIntegrationAdapter } from './integrations/ai-accounts.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
@@ -1615,6 +1616,15 @@ export async function buildApp({
       })
     : undefined;
   if (accountService) modeAccountProblems = (config) => accountService.modeAccountProblems(config);
+  // Claude and Codex accounts as AI integrations (VM-824): Test and health report on the account of the same id.
+  if (db) {
+    for (const provider of ['claude', 'codex'] as const) {
+      registry.registerBuiltin(
+        'adapter',
+        new AccountIntegrationAdapter(provider, { account: (id) => db.repos.accounts.get(id) }),
+      );
+    }
+  }
   // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
   // Budget limits (task 55): per-run and daily budgets checked after every usage event and before scheduling; the
   // inbox and the run service it needs are created further down.

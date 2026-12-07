@@ -25,6 +25,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/fake.js';
 import { GitProviderService } from '../src/git/providers.js';
+import { AccountIntegrationAdapter } from '../src/integrations/ai-accounts.js';
 import { syncLegacyIntegrations } from '../src/integrations/legacy.js';
 import { PushService } from '../src/push/service.js';
 import { RegistryService } from '../src/registry/service.js';
@@ -169,8 +170,10 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
   let dir: string;
   let ids: ReturnType<typeof seedLegacy>;
   const tok: Record<string, string> = {};
+  const modelCalls: string[] = [];
 
   beforeEach(async () => {
+    modelCalls.length = 0;
     db = memoryDb();
     dir = await mkdtemp(join(tmpdir(), 'vibem-vm819-'));
     ids = seedLegacy(db);
@@ -180,6 +183,18 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     tok.owner = tokens.create({ scope: 'owner' }).secret;
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
+    // The claude adapter with a fake model list (tests never call providers); codex comes from the app's own wiring.
+    registry.registerBuiltin(
+      'adapter',
+      new AccountIntegrationAdapter('claude', {
+        account: (id) => db.repos.accounts.get(id),
+        fetch: async (url, init) => {
+          modelCalls.push(url);
+          const ok = init.headers['x-api-key'] === 'value-of-claude_key';
+          return { ok, status: ok ? 200 : 401 };
+        },
+      }),
+    );
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_GIT_PROVIDER: 'builtin' }),
       logger: pino({ level: 'silent' }),
@@ -297,6 +312,30 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(gone.headers.link).toBe(`</api/v1/integrations/${id}>; rel="successor-version"`);
     await tick();
     expect(await integration(id)).toBeUndefined();
+  });
+
+  it('accounts are AI integrations with Test and health (VM-824)', async () => {
+    const list = (await api('GET', '/integrations')).json() as { items: Integration[] };
+    const ai = list.items.filter((i) => i.kinds.includes('ai')).map((i) => [i.name, i.provider, i.adapter]);
+    expect(ai.sort()).toEqual([
+      ['cx', 'codex', true],
+      ['key-b', 'claude', true],
+      ['max-a', 'claude', true],
+    ]);
+    const sub = await api('POST', '/integrations/max-a/test');
+    expect(sub.statusCode, sub.body).toBe(200);
+    expect(sub.json()).toMatchObject({ ok: true, identity: 'subscription' });
+    const cx = await api('POST', '/integrations/cx/test');
+    expect(cx.json()).toMatchObject({ ok: true, capabilities: [{ name: 'runs' }, { name: 'device_login', ok: true }] });
+    const key = await api('POST', '/integrations/key-b/test');
+    expect(key.json()).toMatchObject({
+      ok: true,
+      identity: 'api key',
+      capabilities: [{}, { name: 'models', ok: true }],
+    });
+    expect(modelCalls).toEqual(['https://api.anthropic.com/v1/models?limit=1']);
+    expect(key.body).not.toContain('value-of-claude_key');
+    expect((await integration('key-b'))?.last_test).toMatchObject({ ok: true });
   });
 
   it('writes through /integrations reach accounts and git providers', async () => {

@@ -686,6 +686,13 @@ edits and deletes (change the setting); global roles the owner sets go back to t
 Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations with an adapter): one failed check =
 `degraded`, two in a row or a revoked credential = `failing` with one `health` inbox item `integration:<id>`; the next
 success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too.
+Claude and Codex accounts (task VM-824) are `ai` integrations with the same id and the `claude`/`codex` adapters: Test
+reports the account state (capability `runs`), node logins (`device_login`, a node-login subscription) and, for an API
+key, the provider's model list (`models`; a free authenticated call, never a run); health is the account state only
+(`invalid` = failing at once, no network) and raises no `integration:<id>` item, because the account raises its own
+re-login item. Account CRUD goes through `/integrations` (and `vibem integration add|set|rm`; `--setting
+account_kind=subscription|api_key`); `/accounts` and `vibem account` stay as aliases, login, setup-token and refresh
+stay `vibem account` commands.
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /integrations + list conventions (filters `name`, `provider`, `kinds`, `enabled`, `source`); a project controller sees the ones its project may use | O C | `vibem integration ls` |

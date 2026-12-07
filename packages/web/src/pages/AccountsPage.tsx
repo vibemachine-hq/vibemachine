@@ -30,6 +30,7 @@ import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
+import { AccountIntegration } from './integrations/AccountIntegration.js';
 import { Button, Dialog, Segmented, Toggle } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
@@ -580,6 +581,8 @@ function AccountState({ a, now }: { a: Account; now: number }) {
           {a.state_reason}
         </div>
       )}
+      {/* The account as an AI integration (VM-824): its health and a Test. */}
+      <AccountIntegration id={a.id} name={a.name} />
     </div>
   );
 }

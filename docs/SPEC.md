@@ -5986,7 +5986,9 @@ go back to the default provider, `notifications.channels` and `registry.*`. Alia
 deprecated in this release (no successor does their job yet): `GET|PATCH /accounts…` and `vibem account ls|show|set`
 (state, usage, plan, priority and colour stay in the account table), the git provider, registry and ntfy/Telegram test
 routes and `vibem git provider test` / `vibem registry test` (deprecated when their providers get integration adapters,
-M15–M17).
+M15–M17). VM-824: accounts got the `claude`/`codex` integration adapters (Test: account state, node logins, an API
+key's model list; health: the account state without network calls and without a second inbox item); the AI tab shows
+each account's integration health and Test beside its state.
 Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the

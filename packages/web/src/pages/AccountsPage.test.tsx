@@ -21,6 +21,8 @@ import {
   windowUsage,
   accountKindLabel,
 } from './AccountsPage.js';
+import { accountTestLine } from './integrations/AccountIntegration.js';
+import { INTEGRATIONS_KEY } from './integrations/query.js';
 import { NODES_KEYS } from './NodesPage.js';
 
 const NOW = Date.now();
@@ -207,6 +209,34 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>fallback</);
     expect(html).toContain('dev → codex');
     expect(html).toContain('up to 6 h, then ask');
+  });
+
+  it('each account shows its integration health and a Test (VM-824)', () => {
+    const html = render((c) => {
+      c.setQueryData(PROJECTS_KEY, []);
+      c.setQueryData(NODES_KEYS.list, []);
+      c.setQueryData(ACCOUNTS_KEYS.list, [account({}), account({ id: '01A2', name: 'codex-main', provider: 'codex' })]);
+      c.setQueryData(INTEGRATIONS_KEY, [
+        {
+          id: account({}).id,
+          name: 'claude-main',
+          provider: 'claude',
+          kinds: ['ai'],
+          enabled: true,
+          adapter: true,
+          health: { state: 'failing', error: 'OAuth token expired', checked_at: null, since: null, failures: 1 },
+        },
+      ]);
+    });
+    expect(html).toContain('>health failing<');
+    expect(html).toContain('title="OAuth token expired"');
+    expect(html).toContain('aria-label="Test claude-main"');
+    // An account without its integration row (not mirrored yet) shows no status.
+    expect(html).not.toContain('aria-label="Test codex-main"');
+    expect(accountTestLine({ ok: true, identity: 'subscription · max_5x' } as never)).toBe(
+      'ok · subscription · max_5x',
+    );
+    expect(accountTestLine({ ok: false, reachable: true, error: null } as never)).toBe('test failed');
   });
 
   it('roles (VM-503): the modes listing an account as chips, reserved marked', () => {

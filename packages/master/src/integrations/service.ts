@@ -949,6 +949,8 @@ export class IntegrationService {
       }
     });
     const key = integrationHealthKey(row.id);
+    // An account (VM-824) raises its own re-login item: no second item for the integration that mirrors it.
+    if (row.migrated_table === 'accounts') return next;
     if (next.state === 'failing') {
       this.health().raise({
         key,
