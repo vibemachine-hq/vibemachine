@@ -1,0 +1,222 @@
+// Pipelines page model (task VM-990): drafts, what a save sends, YAML documents, text editors, runs and routes.
+import type { Pipeline, PipelineRun, PipelineRunStep, PipelineStep } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  agentCostText,
+  blankDraft,
+  cleanStep,
+  conditionsText,
+  defaultRerunStep,
+  draftFromDoc,
+  draftOf,
+  headersText,
+  isActiveRun,
+  kvText,
+  moveItem,
+  newStep,
+  parseConditions,
+  parseHeaders,
+  parseKv,
+  problemsOf,
+  rerunnableSteps,
+  runTriggerText,
+  sameDraft,
+  saveBody,
+  stepSummary,
+  triggerText,
+  viewOf,
+  withTargetKind,
+  yamlDoc,
+} from './model.js';
+
+const pipeline: Pipeline = {
+  id: '01M98B0895B7Y725YHGCHNGT2E',
+  version: 3,
+  project_id: '01M98B0895B7Y725YHGCHNGT2F',
+  name: 'deploy-web',
+  description: 'Deploys the web app',
+  enabled: true,
+  triggers: [{ type: 'merge', repo: 'web' }],
+  rules: { concurrency: 'replace' },
+  vars: { APP_URL: 'https://app.example.com' },
+  secrets: [{ env: 'DEPLOY_KEY', secret: 'WEB_DEPLOY_KEY' }],
+  steps: [
+    { name: 'build', target: { node: { repos: ['web'] } }, run: 'scripts/build.sh' },
+    { name: 'check', target: { http: { method: 'GET', url: 'https://app.example.com/health' } } },
+  ],
+  rollback_steps: [],
+  approval: false,
+  runs_may_run: false,
+  created_by: 'owner',
+  created_at: '2026-12-07T10:00:00.000Z',
+  updated_at: '2026-12-07T10:00:00.000Z',
+};
+
+function step(name: string, status: PipelineRunStep['status'], extra: Partial<PipelineRunStep> = {}): PipelineRunStep {
+  return {
+    name,
+    phase: 'main',
+    target: 'node',
+    status,
+    attempts: 1,
+    exit_code: null,
+    started_at: null,
+    ended_at: null,
+    duration_ms: null,
+    outputs: {},
+    error: null,
+    ...extra,
+  };
+}
+
+describe('pipelines page model (VM-990)', () => {
+  it('starts a project pipeline with a node command step and a global one with an ssh step (scripts first)', () => {
+    const p = blankDraft(false);
+    expect(p.triggers).toEqual([{ type: 'manual' }]);
+    expect(p.steps[0]).toMatchObject({ name: 'build', target: { node: {} }, run: '' });
+    expect(p.approval).toBe(false);
+    expect(blankDraft(true).steps[0]!.target).toHaveProperty('ssh');
+    expect(newStep(p.steps, false).name).toBe('step-2');
+  });
+
+  it('sends every definition field, empty optional ones left out', () => {
+    const d = draftOf(pipeline);
+    d.steps = [
+      ...d.steps,
+      { name: 'ship', target: { ssh: { host: '192.0.2.10', user: '', key_secret: '' } }, run: './up.sh', env: {} },
+    ];
+    d.secrets = [...d.secrets, { env: '', secret: '' }];
+    const body = saveBody(d);
+    expect(Object.keys(body).sort()).toEqual(
+      [
+        'approval',
+        'description',
+        'enabled',
+        'name',
+        'rollback_steps',
+        'rules',
+        'runs_may_run',
+        'secrets',
+        'steps',
+        'triggers',
+        'vars',
+      ].sort(),
+    );
+    expect(body.steps[2]).toEqual({ name: 'ship', target: { ssh: { host: '192.0.2.10' } }, run: './up.sh' });
+    expect(body.secrets).toEqual([{ env: 'DEPLOY_KEY', secret: 'WEB_DEPLOY_KEY' }]);
+    // A node target with nothing set stays a node target; an http step never sends a command.
+    expect(cleanStep({ name: 'a', target: { node: {} }, run: 'x' })).toEqual({
+      name: 'a',
+      target: { node: {} },
+      run: 'x',
+    });
+    expect(cleanStep({ name: 'b', target: { http: { url: 'https://x.example.com' } }, run: 'nope' })).toEqual({
+      name: 'b',
+      target: { http: { url: 'https://x.example.com' } },
+    });
+  });
+
+  it('switches a step’s target, keeping the command between command targets', () => {
+    const s: PipelineStep = { name: 'a', target: { node: {} }, run: 'make' };
+    expect(withTargetKind(s, 'ssh')).toEqual({ name: 'a', target: { ssh: { host: '' } }, run: 'make' });
+    expect(withTargetKind(s, 'http')).toEqual({ name: 'a', target: { http: { method: 'GET', url: '' } } });
+    expect(withTargetKind(s, 'node')).toBe(s);
+  });
+
+  it('writes the YAML document without empty fields and reads it back with defaults for missing keys', () => {
+    const d = draftOf(pipeline);
+    const doc = yamlDoc(d);
+    expect(doc).not.toHaveProperty('approval');
+    expect(doc).not.toHaveProperty('rollback_steps');
+    expect(doc.name).toBe('deploy-web');
+    const back = draftFromDoc(JSON.parse(JSON.stringify(doc)), false);
+    expect(sameDraft(back, d)).toBe(true);
+    // A key removed in the YAML is removed on save.
+    const { vars: _vars, ...withoutVars } = doc;
+    expect(draftFromDoc(withoutVars, false).vars).toEqual({});
+    expect(() => draftFromDoc({ name: 'x', stpes: [] }, false)).toThrow('unknown field: stpes');
+    expect(() => draftFromDoc(['x'], false)).toThrow('mapping');
+  });
+
+  it('notices edits', () => {
+    const d = draftOf(pipeline);
+    expect(sameDraft(d, draftOf(pipeline))).toBe(true);
+    expect(sameDraft({ ...d, approval: true }, d)).toBe(false);
+  });
+
+  it('moves steps', () => {
+    expect(moveItem(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a']);
+    expect(moveItem(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b']);
+    expect(moveItem(['a', 'b', 'c'], 1, 9)).toEqual(['a', 'c', 'b']);
+    expect(moveItem(['a', 'b'], 0, 0)).toEqual(['a', 'b']);
+  });
+
+  it('parses key=value, headers with secret references and typed conditions', () => {
+    expect(parseKv('A=1\n\nB=x=y\nnoeq\n=v')).toEqual({ A: '1', B: 'x=y' });
+    expect(kvText({ A: '1', B: 'x=y' })).toBe('A=1\nB=x=y');
+    const h = parseHeaders('Authorization: secret:DEPLOY_TOKEN\nX-Mode: fast: yes');
+    expect(h).toEqual({ Authorization: { secret: 'DEPLOY_TOKEN' }, 'X-Mode': 'fast: yes' });
+    expect(headersText(h)).toBe('Authorization: secret:DEPLOY_TOKEN\nX-Mode: fast: yes');
+    const c = parseConditions('data.to = verified, done\ndata.n = 3\ndata.ok = true\ndata.x = null');
+    expect(c).toEqual({ 'data.to': ['verified', 'done'], 'data.n': 3, 'data.ok': true, 'data.x': null });
+    expect(conditionsText(c)).toBe('data.to = verified, done\ndata.n = 3\ndata.ok = true\ndata.x = null');
+  });
+
+  it('summarises triggers and steps in one line', () => {
+    expect(triggerText({ type: 'merge', repo: 'web' })).toBe('merge into web');
+    expect(triggerText({ type: 'task', to: 'verified', labels: ['deploy'] })).toBe('task verified [deploy]');
+    expect(triggerText({ type: 'tag', pattern: 'v*' })).toBe('tag v*');
+    expect(triggerText({ type: 'schedule', cron: '0 3 * * *' })).toBe('schedule 0 3 * * *');
+    expect(stepSummary(pipeline.steps[0]!)).toBe('any node: scripts/build.sh');
+    expect(stepSummary(pipeline.steps[1]!)).toBe('GET https://app.example.com/health');
+    expect(
+      stepSummary({ name: 'd', target: { ssh: { host: '192.0.2.10', user: 'deploy' } }, run: './up.sh\nmore' }),
+    ).toBe('deploy@192.0.2.10: ./up.sh');
+  });
+
+  it('shows the expected token cost of agent steps only', () => {
+    expect(agentCostText(pipeline.steps[0]!)).toBeNull();
+    expect(
+      agentCostText({ name: 'a', target: { agent: { mode: 'test', instruction: 'check', token_cap: 200000 } } }),
+    ).toContain('up to 200,000 tokens');
+    expect(agentCostText({ name: 'a', target: { agent: { mode: 'test', instruction: 'check' } } })).toContain('no cap');
+  });
+
+  it('offers Rerun from here on steps after which every earlier step succeeded, on ended runs only', () => {
+    const run = {
+      status: 'failed' as const,
+      steps: [step('build', 'succeeded'), step('deploy', 'failed'), step('check', 'skipped')],
+    };
+    expect([...rerunnableSteps(run)]).toEqual(['build', 'deploy']);
+    expect(defaultRerunStep(run)).toBe('deploy');
+    expect(rerunnableSteps({ ...run, status: 'running' }).size).toBe(0);
+    const copied = {
+      status: 'succeeded' as const,
+      steps: [step('build', 'skipped', { error: 'not run: outputs copied from run X' }), step('deploy', 'succeeded')],
+    };
+    expect([...rerunnableSteps(copied)]).toEqual(['build', 'deploy']);
+    expect(defaultRerunStep(copied)).toBeNull();
+    expect(isActiveRun({ status: 'waiting_window' })).toBe(true);
+    expect(isActiveRun({ status: 'cancelled' })).toBe(false);
+  });
+
+  it('describes a run’s trigger', () => {
+    const r = { created_by: 'owner', trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} } };
+    expect(runTriggerText(r as Pick<PipelineRun, 'trigger' | 'created_by'>)).toBe('manual by owner');
+    const m = { ...r, trigger: { type: 'merge', event_seq: 42, ref: 'main', sha: 'abcdef1234', data: {} } };
+    expect(runTriggerText(m as Pick<PipelineRun, 'trigger' | 'created_by'>)).toBe('merge main @ abcdef1 (event 42)');
+  });
+
+  it('maps paths below the page to views', () => {
+    expect(viewOf('')).toEqual({ kind: 'list' });
+    expect(viewOf('_new')).toEqual({ kind: 'new' });
+    expect(viewOf('deploy-web')).toEqual({ kind: 'pipeline', name: 'deploy-web', tab: 'editor' });
+    expect(viewOf('deploy-web/runs')).toEqual({ kind: 'pipeline', name: 'deploy-web', tab: 'runs' });
+    expect(viewOf('deploy-web/runs/01ABC')).toEqual({ kind: 'run', name: 'deploy-web', runId: '01ABC' });
+  });
+
+  it('reads the problems of a 400', () => {
+    expect(problemsOf({ details: { problems: ['steps.0.run: required', 'name: taken'] } })).toHaveLength(2);
+    expect(problemsOf(new Error('x'))).toBeNull();
+  });
+});

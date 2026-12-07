@@ -21,6 +21,7 @@ import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
 import { ChatsPage } from './chats/ChatsPage.js';
 import { EnvironmentsSection } from './environments/EnvironmentsSection.js';
+import { PipelinesPage } from './pipelines/PipelinesPage.js';
 import { AutomationsPanel } from './automations/AutomationsPanel.js';
 import { SchedulesSection } from './automations/SchedulesSection.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
@@ -55,6 +56,12 @@ export const PROJECT_TABS = [
   { path: 'containers', label: 'Containers', task: 182, what: 'Containers, images and volumes of this project.' },
   { path: 'memory', label: 'Memory', task: 69, what: 'Decisions, facts, state and run summaries.' },
   { path: 'repos', label: 'Repos', task: 339, what: 'Repositories with their roles and branches.' },
+  {
+    path: 'pipelines',
+    label: 'Pipelines',
+    task: 990,
+    what: 'Commands on nodes, servers and integrations, on triggers.',
+  },
   { path: 'automations', label: 'Automations', task: 357, what: 'Rules that react to events.' },
   { path: 'runbooks', label: 'Runbooks', task: 331, what: 'Saved procedures, run on demand or on a schedule.' },
   { path: 'settings', label: 'Settings', task: 70, what: 'Config overrides, prompts, MCP and the danger zone.' },
@@ -86,7 +93,7 @@ const tabOf = (path: ProjectTab['path']) => PROJECT_TABS.find((t) => t.path === 
  * Product projects (VM-1144): the setup tabs sit behind "More" like a workshop's product tabs, so the row of the other
  * ten (with their counts) fits at 1280 px; the row opens by itself while one of them is current.
  */
-const PRODUCT_MORE: readonly ProjectTab['path'][] = ['containers', 'repos', 'automations', 'runbooks'];
+const PRODUCT_MORE: readonly ProjectTab['path'][] = ['containers', 'repos', 'pipelines', 'automations', 'runbooks'];
 
 export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
   if (kind !== 'workshop') {
@@ -245,6 +252,8 @@ function ProjectView({
           <SchedulesSection project={project} />
           <EnvironmentsSection project={project} />
         </div>
+      ) : tab.path === 'pipelines' ? (
+        <PipelinesPage project={project} sub={rest.split('/').slice(1).join('/')} />
       ) : tab.path === 'inbox' ? (
         <InboxPage scope={project} />
       ) : tab.path === 'runbooks' ? (

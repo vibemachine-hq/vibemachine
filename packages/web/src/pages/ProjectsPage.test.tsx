@@ -135,7 +135,7 @@ describe('ProjectPage frame (task 62)', () => {
     expect(html).toContain('Pause');
     expect(html).toContain('Run now');
     // The setup tabs sit behind More (VM-1144): closed on Board, open on one of them.
-    const more = ['containers', 'repos', 'automations', 'runbooks'];
+    const more = ['containers', 'repos', 'pipelines', 'automations', 'runbooks'];
     for (const t of PROJECT_TABS) {
       if (more.includes(t.path)) expect(html).not.toContain(`href="/projects/shop/${t.path}"`);
       else expect(html).toContain(`href="/projects/shop/${t.path}"`);

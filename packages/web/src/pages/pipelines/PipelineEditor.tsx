@@ -1,0 +1,1213 @@
+/**
+ * Pipeline editor (task VM-990, SPEC §17.45.7): general settings with the owner-only approval and runs_may_run
+ * switches, triggers, rules (conditions, concurrency, windows, loop guard), variables and secrets (picked by name from
+ * the vault, never a value), the steps (drag or ↑/↓ to reorder; a target picker from nodes and integrations, a command
+ * editor, env, timeout, retries, on failure) and rollback steps; or the whole definition as YAML. The draft is held
+ * by the caller; this component only edits it.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { Integration, Node, PipelineStep, PipelineTrigger, Secret } from '@vibem/shared';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { usePointerDrag } from '../../ui/dnd.js';
+import { Pill } from '../../ui/kit.js';
+import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
+import {
+  COMMAND_KINDS,
+  TARGET_KINDS,
+  TARGET_LABELS,
+  TRIGGER_LABELS,
+  TRIGGER_TYPES,
+  agentCostText,
+  conditionsText,
+  draftFromDoc,
+  headersText,
+  kvText,
+  moveItem,
+  newStep,
+  newTrigger,
+  parseConditions,
+  parseHeaders,
+  parseKv,
+  parseList,
+  stepSummary,
+  targetKind,
+  targetSettings,
+  withTargetKind,
+  yamlDoc,
+  type Draft,
+  type TargetKind,
+  type TriggerType,
+} from './model.js';
+
+const SELECT = `${INPUT} pr-7`;
+const MONO_AREA = `${AREA} font-mono text-[12px]`;
+
+/** Pickers' data: nodes, integrations and vault secrets (names only). */
+export function usePickers() {
+  const nodes = useQuery({
+    queryKey: ['pipelines', 'pickers', 'nodes'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
+    staleTime: 30_000,
+  });
+  const integrations = useQuery({
+    queryKey: ['pipelines', 'pickers', 'integrations'],
+    queryFn: async () => (await api.ops.listIntegrations({ query: { limit: 200 } as never })).items as Integration[],
+    staleTime: 30_000,
+  });
+  const secrets = useQuery({
+    queryKey: ['pipelines', 'pickers', 'secrets'],
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    staleTime: 30_000,
+  });
+  return { nodes: nodes.data ?? [], integrations: integrations.data ?? [], secrets: secrets.data ?? [] };
+}
+type Pickers = ReturnType<typeof usePickers>;
+
+/** Secret names a pipeline may use: global (no project list) ones and those allowed for its project. */
+export function usableSecrets(secrets: readonly Secret[], projectId: string | null): string[] {
+  return secrets
+    .filter((s) => (projectId ? s.project_ids.length === 0 || s.project_ids.includes(projectId) : true))
+    .map((s) => s.name)
+    .sort();
+}
+
+export function PipelineEditor({
+  draft,
+  onChange,
+  projectId,
+  onInvalid,
+}: {
+  draft: Draft;
+  onChange: (d: Draft) => void;
+  projectId: string | null;
+  /** The YAML view holds text that does not parse (Save waits for it). */
+  onInvalid?: (invalid: boolean) => void;
+}) {
+  const [view, setView] = useState<'form' | 'yaml'>('form');
+  const [yamlText, setYamlText] = useState<string | null>(null);
+  const [yamlError, setYamlError] = useState<string | null>(null);
+  const pickers = usePickers();
+  const secretList = usableSecrets(pickers.secrets, projectId);
+  const listId = useId();
+  const global = projectId === null;
+  // Leaving the YAML view parses it into the draft; a parse error keeps it open with the message.
+  const switchTo = async (next: 'form' | 'yaml') => {
+    if (next === 'yaml') {
+      const { stringify } = await import('yaml');
+      setYamlText(stringify(yamlDoc(draft), { lineWidth: 0 }));
+      setYamlError(null);
+      setView('yaml');
+      return;
+    }
+    if (yamlText !== null && !(await applyYaml(yamlText))) return;
+    setView('form');
+  };
+  const applyYaml = async (text: string): Promise<boolean> => {
+    try {
+      const { parse } = await import('yaml');
+      onChange(draftFromDoc(parse(text), global));
+      setYamlError(null);
+      onInvalid?.(false);
+      return true;
+    } catch (e) {
+      setYamlError(errorMessage(e));
+      onInvalid?.(true);
+      return false;
+    }
+  };
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => onChange({ ...draft, [k]: v });
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <datalist id={listId}>
+        {secretList.map((n) => (
+          <option key={n} value={n} />
+        ))}
+      </datalist>
+      <Segmented
+        label="Editor view"
+        value={view}
+        options={['form', 'yaml'] as const}
+        labels={{ form: 'Form', yaml: 'YAML' }}
+        onChange={(v) => void switchTo(v)}
+      />
+      {view === 'yaml' ? (
+        <section aria-label="YAML" className="flex min-w-0 flex-col gap-2">
+          <p className="text-[12px] text-tx3">
+            The whole definition, as <code className="font-mono">vibem pipeline add -f</code> reads it. Edits apply when
+            you switch back to the form or save.
+          </p>
+          <textarea
+            aria-label="Pipeline YAML"
+            spellCheck={false}
+            value={yamlText ?? ''}
+            onChange={(e) => {
+              setYamlText(e.target.value);
+              void applyYaml(e.target.value);
+            }}
+            rows={Math.min(40, Math.max(12, (yamlText ?? '').split('\n').length + 2))}
+            className={MONO_AREA}
+          />
+          {yamlError ? (
+            <p role="alert" className="text-[12px] break-words text-red">
+              {yamlError}
+            </p>
+          ) : null}
+        </section>
+      ) : (
+        <>
+          <Section title="General">
+            <Row label="Name">
+              <input
+                aria-label="Name"
+                value={draft.name}
+                onChange={(e) => set('name', e.target.value)}
+                placeholder="deploy-web"
+                className={`${INPUT} font-mono`}
+              />
+            </Row>
+            <Row label="Description">
+              <textarea
+                aria-label="Description"
+                value={draft.description}
+                onChange={(e) => set('description', e.target.value)}
+                rows={2}
+                placeholder="What it does and when"
+                className={AREA}
+              />
+            </Row>
+            <Switch
+              label="Enabled"
+              on={draft.enabled}
+              onChange={(v) => set('enabled', v)}
+              help="Off: triggers start nothing (manual runs still work)."
+            />
+            <Switch
+              label="Approval"
+              on={draft.approval}
+              onChange={(v) => set('approval', v)}
+              help="Each run waits for your approval in the inbox first. Only the owner can turn it off."
+            />
+            {global ? null : (
+              <Switch
+                label="Runs may run it"
+                on={draft.runs_may_run}
+                onChange={(v) => set('runs_may_run', v)}
+                help="Agent runs of the project may start it manually. Only the owner can turn it on."
+              />
+            )}
+          </Section>
+          <TriggersSection triggers={draft.triggers} onChange={(t) => set('triggers', t)} secretsList={listId} />
+          <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
+          <Section title="Variables and secrets">
+            <Row label="Variables" help="KEY=value per line; steps get them as environment variables.">
+              <TextLines
+                label="Variables"
+                value={kvText(draft.vars)}
+                parse={(t) => set('vars', parseKv(t))}
+                placeholder={'APP_URL=https://app.example.com'}
+              />
+            </Row>
+            <Row label="Secrets" help="A vault secret by name, as an environment variable. Values never show here.">
+              <SecretRefs
+                refs={draft.secrets}
+                onChange={(s) => set('secrets', s)}
+                listId={listId}
+                empty={secretList.length === 0}
+              />
+            </Row>
+          </Section>
+          <StepsSection
+            title="Steps"
+            zone="main"
+            steps={draft.steps}
+            onChange={(s) => set('steps', s)}
+            pickers={pickers}
+            listId={listId}
+            global={global}
+          />
+          <StepsSection
+            title="Rollback steps"
+            zone="rollback"
+            help="Run after a step that fails with “on failure: rollback”."
+            steps={draft.rollback_steps}
+            onChange={(s) => set('rollback_steps', s)}
+            pickers={pickers}
+            listId={listId}
+            global={global}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Section({ title, help, children }: { title: string; help?: string; children: ReactNode }) {
+  return (
+    <section
+      aria-label={title}
+      className="flex min-w-0 flex-col gap-3 rounded-lg border border-bd bg-s1 px-4 py-3 max-md:px-3"
+    >
+      <header>
+        <h3 className="text-[14px] font-[650]">{title}</h3>
+        {help ? <p className="text-[12px] text-tx3">{help}</p> : null}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Row({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
+  return (
+    <div className="grid min-w-0 grid-cols-[140px_minmax(0,1fr)] items-start gap-3 text-[13px] max-md:grid-cols-1 max-md:gap-1">
+      <span className="pt-2 text-tx2 max-md:pt-0">{label}</span>
+      <div className="flex min-w-0 flex-col gap-1">
+        {children}
+        {help ? <span className="text-[12px] text-tx3">{help}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+function Switch({
+  label,
+  on,
+  onChange,
+  help,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (v: boolean) => void;
+  help: string;
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-3 text-[13px]">
+      <Toggle on={on} label={label} onChange={onChange} />
+      <div className="min-w-0 pt-1.5 max-md:pt-3">
+        <span className="font-medium">{label}</span>
+        <p className="text-[12px] text-tx3">{help}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A textarea whose text is parsed on every change; it keeps its own text (a half-typed `KEY=` line stays) and takes a
+ * new value from outside only when it differs from what its text parses to.
+ */
+function TextLines({
+  label,
+  value,
+  parse,
+  placeholder,
+  rows = 2,
+  mono = true,
+}: {
+  label: string;
+  value: string;
+  parse: (text: string) => void;
+  placeholder?: string;
+  rows?: number;
+  mono?: boolean;
+}) {
+  const [text, setText] = useState(value);
+  const [seen, setSeen] = useState(value);
+  useEffect(() => {
+    if (value !== seen) {
+      setText(value);
+      setSeen(value);
+    }
+  }, [value, seen]);
+  return (
+    <textarea
+      aria-label={label}
+      value={text}
+      spellCheck={false}
+      onChange={(e) => {
+        setText(e.target.value);
+        parse(e.target.value);
+      }}
+      onBlur={() => setSeen(value)}
+      rows={Math.max(rows, text.split('\n').length)}
+      placeholder={placeholder}
+      className={mono ? MONO_AREA : AREA}
+    />
+  );
+}
+
+/** A text input that edits a list (`a, b`) and keeps what is typed. */
+function ListInput({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: readonly string[] | undefined;
+  onChange: (v: string[]) => void;
+  placeholder?: string;
+}) {
+  const joined = (value ?? []).join(', ');
+  const [text, setText] = useState(joined);
+  useEffect(() => {
+    if (parseList(text).join(', ') !== joined) setText(joined);
+    // Only an outside change resets the text.
+  }, [joined]);
+  return (
+    <input
+      aria-label={label}
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseList(e.target.value));
+      }}
+      className={`${INPUT} font-mono`}
+    />
+  );
+}
+
+function SecretRefs({
+  refs,
+  onChange,
+  listId,
+  empty,
+}: {
+  refs: Draft['secrets'];
+  onChange: (r: Draft['secrets']) => void;
+  listId: string;
+  empty: boolean;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {refs.map((r, i) => (
+        <div key={i} className="flex min-w-0 items-center gap-2 max-md:flex-wrap">
+          <input
+            aria-label={`Secret ${i + 1} variable`}
+            value={r.env}
+            placeholder="DEPLOY_KEY"
+            onChange={(e) => onChange(refs.map((x, j) => (j === i ? { ...x, env: e.target.value } : x)))}
+            className={`${INPUT} font-mono md:w-48`}
+          />
+          <span className="text-tx3">←</span>
+          <input
+            aria-label={`Secret ${i + 1} name`}
+            list={listId}
+            value={r.secret}
+            placeholder="vault secret"
+            onChange={(e) => onChange(refs.map((x, j) => (j === i ? { ...x, secret: e.target.value } : x)))}
+            className={`${INPUT} min-w-0 flex-1 font-mono`}
+          />
+          <Button
+            square
+            label={`Remove secret ${r.env || i + 1}`}
+            onClick={() => onChange(refs.filter((_, j) => j !== i))}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+          </Button>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button onClick={() => onChange([...refs, { env: '', secret: '' }])}>
+          <Plus size={13} aria-hidden="true" /> Secret
+        </Button>
+        {empty ? (
+          <span className="text-[12px] text-tx3">No secret is usable here yet (Settings › Secrets).</span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+// ── triggers and rules ──────────────────────────────────────────────────────
+
+function TriggersSection({
+  triggers,
+  onChange,
+  secretsList,
+}: {
+  triggers: PipelineTrigger[];
+  onChange: (t: PipelineTrigger[]) => void;
+  secretsList: string;
+}) {
+  const put = (i: number, t: PipelineTrigger) => onChange(triggers.map((x, j) => (j === i ? t : x)));
+  return (
+    <Section
+      title="Triggers"
+      help="When it runs. Each trigger fires once per event; events of pipelines never trigger."
+    >
+      {triggers.length === 0 ? <p className="text-[12px] text-tx3">No trigger: it never starts on its own.</p> : null}
+      <ul className="flex min-w-0 flex-col gap-2" aria-label="Triggers">
+        {triggers.map((t, i) => (
+          <li key={i} className="flex min-w-0 flex-wrap items-start gap-2 rounded-md border border-bd bg-s2 p-2">
+            <select
+              aria-label={`Trigger ${i + 1} type`}
+              value={t.type}
+              onChange={(e) => put(i, newTrigger(e.target.value as TriggerType))}
+              className={`${SELECT} md:w-44`}
+            >
+              {TRIGGER_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {TRIGGER_LABELS[type]}
+                </option>
+              ))}
+            </select>
+            <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+              <TriggerFields t={t} i={i} onChange={(x) => put(i, x)} secretsList={secretsList} />
+            </div>
+            <Button
+              square
+              label={`Remove trigger ${i + 1}`}
+              onClick={() => onChange(triggers.filter((_, j) => j !== i))}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <div>
+        <Button onClick={() => onChange([...triggers, newTrigger(triggers.length ? 'merge' : 'manual')])}>
+          <Plus size={13} aria-hidden="true" /> Trigger
+        </Button>
+      </div>
+    </Section>
+  );
+}
+
+function TriggerFields({
+  t,
+  i,
+  onChange,
+  secretsList,
+}: {
+  t: PipelineTrigger;
+  i: number;
+  onChange: (t: PipelineTrigger) => void;
+  secretsList: string;
+}) {
+  const field = (key: string, placeholder: string, opts: { list?: string; width?: string } = {}) => (
+    <input
+      aria-label={`Trigger ${i + 1} ${key}`}
+      value={String((t as Record<string, unknown>)[key] ?? '')}
+      placeholder={placeholder}
+      list={opts.list}
+      onChange={(e) => onChange({ ...t, [key]: e.target.value } as PipelineTrigger)}
+      className={`${INPUT} font-mono ${opts.width ?? 'md:w-40'} max-md:flex-1`}
+    />
+  );
+  switch (t.type) {
+    case 'manual':
+      return <span className="pt-2 text-[12px] text-tx3">The Run button, the CLI or the controller.</span>;
+    case 'task':
+      return (
+        <>
+          <select
+            aria-label={`Trigger ${i + 1} status`}
+            value={t.to}
+            onChange={(e) => onChange({ ...t, to: e.target.value as 'verified' | 'done' })}
+            className={`${SELECT} md:w-32`}
+          >
+            <option value="verified">verified</option>
+            <option value="done">done</option>
+          </select>
+          {field('milestone', 'milestone (any)')}
+          {field('task_type', 'type (any)')}
+          <ListInput
+            label={`Trigger ${i + 1} labels`}
+            value={t.labels}
+            onChange={(labels) => onChange({ ...t, labels })}
+            placeholder="labels (any)"
+          />
+        </>
+      );
+    case 'milestone_done':
+      return field('milestone', 'milestone (any)');
+    case 'merge':
+      return (
+        <>
+          {field('repo', 'repo (any)')}
+          {field('branch', 'branch (merge_to)')}
+        </>
+      );
+    case 'tag':
+      return (
+        <>
+          {field('repo', 'repo (any)')}
+          {field('pattern', 'pattern, e.g. v*')}
+        </>
+      );
+    case 'schedule':
+      return field('cron', '0 3 * * *', { width: 'md:w-56' });
+    case 'webhook':
+      return field('secret', 'signing secret', { list: secretsList, width: 'md:w-56' });
+  }
+}
+
+function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r: Draft['rules']) => void }) {
+  const r = rules ?? {};
+  const windows = r.windows ?? [];
+  const setWin = (w: typeof windows) => onChange({ ...r, windows: w });
+  return (
+    <Section title="Rules">
+      <Row label="Conditions" help="path = value per line on the trigger's event data; a, b = one of several values.">
+        <TextLines
+          label="Conditions"
+          value={conditionsText(r.if)}
+          parse={(t) => onChange({ ...r, if: parseConditions(t) as NonNullable<typeof r.if> })}
+          placeholder="data.labels = deploy"
+        />
+      </Row>
+      <Row label="Concurrency" help="queue: one at a time · replace: a new trigger cancels the current run · skip">
+        <Segmented
+          label="Concurrency"
+          value={r.concurrency ?? 'queue'}
+          options={['queue', 'replace', 'skip'] as const}
+          onChange={(v) => onChange({ ...r, concurrency: v })}
+        />
+      </Row>
+      <Row label="Windows" help="Days (mon-fri, sat,sun, daily) and hours in the owner's timezone.">
+        <ul className="flex min-w-0 flex-col gap-2" aria-label="Windows">
+          {windows.map((w, i) => (
+            <li key={i} className="flex min-w-0 flex-wrap items-center gap-2">
+              <input
+                aria-label={`Window ${i + 1} days`}
+                value={w.days}
+                onChange={(e) => setWin(windows.map((x, j) => (j === i ? { ...x, days: e.target.value } : x)))}
+                className={`${INPUT} font-mono md:w-36 max-md:flex-1`}
+              />
+              <input
+                aria-label={`Window ${i + 1} from`}
+                type="time"
+                value={w.from}
+                onChange={(e) => setWin(windows.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))}
+                className={`${INPUT} w-28`}
+              />
+              <span className="text-tx3">–</span>
+              <input
+                aria-label={`Window ${i + 1} to`}
+                type="time"
+                value={w.to}
+                onChange={(e) => setWin(windows.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))}
+                className={`${INPUT} w-28`}
+              />
+              <Button square label={`Remove window ${i + 1}`} onClick={() => setWin(windows.filter((_, j) => j !== i))}>
+                <Trash2 size={13} aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={() => setWin([...windows, { days: 'mon-fri', from: '08:00', to: '20:00' }])}>
+            <Plus size={13} aria-hidden="true" /> Window
+          </Button>
+          {windows.length ? (
+            <Segmented
+              label="Outside the windows"
+              value={r.window_policy ?? 'wait'}
+              options={['wait', 'skip'] as const}
+              labels={{ wait: 'wait for the next', skip: 'skip' }}
+              onChange={(v) => onChange({ ...r, window_policy: v })}
+            />
+          ) : null}
+        </div>
+      </Row>
+      <Row label="At most per hour" help="Loop guard: more triggers in an hour are skipped (default 10).">
+        <NumberInput
+          label="At most per hour"
+          value={r.max_per_hour}
+          onChange={(v) => onChange({ ...r, max_per_hour: v })}
+          placeholder="10"
+        />
+      </Row>
+    </Section>
+  );
+}
+
+function NumberInput({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: number | undefined;
+  onChange: (v: number | undefined) => void;
+  placeholder?: string;
+}) {
+  return (
+    <input
+      aria-label={label}
+      type="number"
+      inputMode="numeric"
+      value={value ?? ''}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
+      className={`${INPUT} w-28`}
+    />
+  );
+}
+
+// ── steps ───────────────────────────────────────────────────────────────────
+
+function StepsSection({
+  title,
+  help,
+  zone,
+  steps,
+  onChange,
+  pickers,
+  listId,
+  global,
+}: {
+  title: string;
+  help?: string;
+  zone: string;
+  steps: PipelineStep[];
+  onChange: (s: PipelineStep[]) => void;
+  pickers: Pickers;
+  listId: string;
+  global: boolean;
+}) {
+  // Steps open for editing by index; a new step opens itself.
+  const [open, setOpen] = useState<Set<number>>(() => new Set(steps.length === 1 ? [0] : []));
+  const dropZone = `pipeline-steps-${zone}`;
+  const dnd = usePointerDrag<number>((from, hit) => {
+    if (hit.zone !== dropZone) return;
+    move(from, hit.index);
+  });
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= steps.length || from === to) return;
+    onChange(moveItem(steps, from, to));
+    setOpen((o) => {
+      const shifted = new Set<number>();
+      const order = moveItem(
+        steps.map((_, i) => i),
+        from,
+        to,
+      );
+      order.forEach((old, now) => o.has(old) && shifted.add(now));
+      return shifted;
+    });
+  };
+  const dragging = dnd.drag?.item ?? null;
+  const slot = dragging !== null && dnd.drag?.hit?.zone === dropZone ? dnd.drag.hit.index : null;
+  const toggle = (i: number) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (n.has(i)) n.delete(i);
+      else n.add(i);
+      return n;
+    });
+  let seen = 0;
+  return (
+    <Section title={title} {...(help ? { help } : {})}>
+      <ol data-drop-zone={dropZone} aria-label={title} className="flex min-w-0 flex-col gap-2">
+        {steps.map((s, i) => {
+          if (i === dragging) return null;
+          const gap =
+            slot === seen ? (
+              <li aria-hidden="true" className="h-10 list-none rounded-md border border-dashed border-ac/60 bg-s2" />
+            ) : null;
+          seen++;
+          const isOpen = open.has(i);
+          return [
+            gap,
+            <li
+              key={`${i}-${s.name}`}
+              data-drag-item={String(i)}
+              aria-label={`Step ${s.name}`}
+              className="flex min-w-0 flex-col rounded-md border border-bd bg-s2"
+              onKeyDown={(e) => {
+                if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                e.preventDefault();
+                move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
+              }}
+            >
+              <div {...dnd.bind(i, String(i))} className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 max-md:py-0.5">
+                <span
+                  title="Drag to reorder (or Alt+↑/↓)"
+                  className="flex cursor-grab touch-none items-center self-stretch text-tx3"
+                >
+                  <GripVertical size={14} aria-hidden="true" />
+                </span>
+                <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{i + 1}.</span>
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => toggle(i)}
+                  className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left max-md:min-h-11"
+                >
+                  {isOpen ? (
+                    <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={14} className="shrink-0 text-tx3" aria-hidden="true" />
+                  )}
+                  <span className="shrink-0 font-mono text-[13px] font-semibold">{s.name || '(unnamed)'}</span>
+                  <Pill mono tone={targetKind(s.target) === 'agent' ? 'yellow' : 'tx2'}>
+                    {targetKind(s.target)}
+                  </Pill>
+                  <span className="min-w-0 truncate font-mono text-[12px] text-tx3 max-md:hidden">
+                    {stepSummary(s)}
+                  </span>
+                </button>
+                <span className="flex shrink-0 gap-1">
+                  <Button square label={`Move ${s.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}>
+                    <ArrowUp size={13} aria-hidden="true" />
+                  </Button>
+                  <Button
+                    square
+                    label={`Move ${s.name} down`}
+                    disabled={i === steps.length - 1}
+                    onClick={() => move(i, i + 1)}
+                  >
+                    <ArrowDown size={13} aria-hidden="true" />
+                  </Button>
+                  <Button
+                    square
+                    label={`Remove step ${s.name}`}
+                    onClick={() => {
+                      onChange(steps.filter((_, j) => j !== i));
+                      setOpen(new Set([...open].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))));
+                    }}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </Button>
+                </span>
+              </div>
+              {isOpen ? (
+                <StepForm
+                  step={s}
+                  onChange={(x) => onChange(steps.map((y, j) => (j === i ? x : y)))}
+                  pickers={pickers}
+                  listId={listId}
+                  global={global}
+                />
+              ) : null}
+            </li>,
+          ];
+        })}
+        {slot !== null && slot >= seen ? (
+          <li aria-hidden="true" className="h-10 list-none rounded-md border border-dashed border-ac/60 bg-s2" />
+        ) : null}
+      </ol>
+      <div>
+        <Button
+          onClick={() => {
+            onChange([...steps, newStep(steps, global)]);
+            setOpen(new Set([...open, steps.length]));
+          }}
+        >
+          <Plus size={13} aria-hidden="true" /> Step
+        </Button>
+      </div>
+      {dnd.drag ? (
+        <div
+          ref={dnd.previewRef}
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 left-0 z-50 flex items-center gap-1.5 rounded-md bg-s1 px-2 py-1.5 text-[13px] shadow-2xl ring-1 ring-ac/60 will-change-transform"
+          style={{ width: dnd.drag.width }}
+        >
+          <GripVertical size={14} className="shrink-0 text-tx3" aria-hidden="true" />
+          <span className="font-mono font-semibold">{steps[dnd.drag.item]?.name}</span>
+        </div>
+      ) : null}
+    </Section>
+  );
+}
+
+function StepForm({
+  step,
+  onChange,
+  pickers,
+  listId,
+  global,
+}: {
+  step: PipelineStep;
+  onChange: (s: PipelineStep) => void;
+  pickers: Pickers;
+  listId: string;
+  global: boolean;
+}) {
+  const kind = targetKind(step.target);
+  const t = targetSettings(step.target);
+  const setT = (patch: Record<string, unknown>) =>
+    onChange({ ...step, target: { [kind]: { ...t, ...patch } } as PipelineStep['target'] });
+  const cost = agentCostText(step);
+  const kinds = TARGET_KINDS.filter((k) => !(global && k === 'node'));
+  return (
+    <div className="flex min-w-0 flex-col gap-3 border-t border-bd px-3 py-3 max-md:px-2">
+      <Row label="Name">
+        <input
+          aria-label="Step name"
+          value={step.name}
+          onChange={(e) => onChange({ ...step, name: e.target.value })}
+          className={`${INPUT} font-mono md:w-60`}
+        />
+      </Row>
+      <Row label="Target">
+        <select
+          aria-label="Target"
+          value={kind}
+          onChange={(e) => onChange(withTargetKind(step, e.target.value as TargetKind))}
+          className={`${SELECT} md:w-60`}
+        >
+          {kinds.map((k) => (
+            <option key={k} value={k}>
+              {TARGET_LABELS[k]}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <TargetFields kind={kind} t={t} setT={setT} pickers={pickers} listId={listId} />
+      {COMMAND_KINDS.includes(kind) ? (
+        <Row label="Command" help="Run with sh -c. Values arrive as environment variables ($APP_URL), never pasted in.">
+          <textarea
+            aria-label="Command"
+            value={step.run ?? ''}
+            spellCheck={false}
+            onChange={(e) => onChange({ ...step, run: e.target.value })}
+            rows={Math.max(3, (step.run ?? '').split('\n').length)}
+            placeholder="scripts/deploy.sh"
+            className={MONO_AREA}
+          />
+        </Row>
+      ) : null}
+      {cost ? (
+        <p className="rounded-md bg-s3 px-3 py-2 text-[12px] text-tx2" role="note">
+          {cost}
+        </p>
+      ) : null}
+      <Row label="Env" help="KEY=value per line, for this step only.">
+        <TextLines
+          label="Step env"
+          value={kvText(step.env)}
+          parse={(text) => onChange({ ...step, env: parseKv(text) })}
+        />
+      </Row>
+      <Row label="Limits">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-tx3">
+          <label className="flex items-center gap-1.5">
+            timeout
+            <NumberInput
+              label="Timeout minutes"
+              value={step.timeout_minutes}
+              onChange={(v) => onChange({ ...step, timeout_minutes: v })}
+              placeholder="15"
+            />
+            min
+          </label>
+          <label className="flex items-center gap-1.5">
+            retries
+            <NumberInput
+              label="Retries"
+              value={step.retries}
+              onChange={(v) => onChange({ ...step, retries: v })}
+              placeholder="0"
+            />
+          </label>
+          {step.retries ? (
+            <label className="flex items-center gap-1.5">
+              every
+              <NumberInput
+                label="Retry delay seconds"
+                value={step.retry_delay_seconds}
+                onChange={(v) => onChange({ ...step, retry_delay_seconds: v })}
+                placeholder="30"
+              />
+              s
+            </label>
+          ) : null}
+        </div>
+      </Row>
+      <Row label="On failure">
+        <Segmented
+          label="On failure"
+          value={step.on_failure ?? 'stop'}
+          options={['stop', 'continue', 'rollback'] as const}
+          onChange={(v) => onChange({ ...step, on_failure: v })}
+        />
+      </Row>
+    </div>
+  );
+}
+
+function TargetFields({
+  kind,
+  t,
+  setT,
+  pickers,
+  listId,
+}: {
+  kind: TargetKind;
+  t: Record<string, unknown>;
+  setT: (patch: Record<string, unknown>) => void;
+  pickers: Pickers;
+  listId: string;
+}) {
+  const text = (key: string, label: string, placeholder = '', opts: { list?: string; mono?: boolean } = {}) => (
+    <Row label={label}>
+      <input
+        aria-label={label}
+        value={t[key] === undefined || t[key] === null ? '' : String(t[key])}
+        placeholder={placeholder}
+        list={opts.list}
+        onChange={(e) => setT({ [key]: e.target.value })}
+        className={`${INPUT} ${opts.mono === false ? '' : 'font-mono'}`}
+      />
+    </Row>
+  );
+  const secret = (key: string, label: string) => text(key, label, 'vault secret', { list: listId });
+  const integrationPick = (provider: string) => {
+    const list = pickers.integrations.filter((i) => i.provider === provider);
+    return (
+      <Row
+        label="Integration"
+        help={list.length ? undefined : `No ${provider} integration yet (Integrations › Deploy).`}
+      >
+        <select
+          aria-label="Integration"
+          value={String(t.integration ?? '')}
+          onChange={(e) => setT({ integration: e.target.value })}
+          className={SELECT}
+        >
+          <option value="">Choose…</option>
+          {list.map((i) => (
+            <option key={i.id} value={i.name}>
+              {i.name}
+              {i.enabled ? '' : ' (disabled)'}
+            </option>
+          ))}
+          {t.integration && !list.some((i) => i.name === t.integration) ? (
+            <option value={String(t.integration)}>{String(t.integration)}</option>
+          ) : null}
+        </select>
+      </Row>
+    );
+  };
+  switch (kind) {
+    case 'node': {
+      const node = pickers.nodes.find((n) => n.name === t.node);
+      const targets = node?.deploy_targets?.names ?? [
+        ...new Set(pickers.nodes.flatMap((n) => n.deploy_targets?.names ?? [])),
+      ];
+      return (
+        <>
+          <Row label="Node">
+            <select
+              aria-label="Node"
+              value={String(t.node ?? '')}
+              onChange={(e) => setT({ node: e.target.value })}
+              className={SELECT}
+            >
+              <option value="">Any ready node</option>
+              {pickers.nodes.map((n) => (
+                <option key={n.id} value={n.name}>
+                  {n.name} ({n.status})
+                </option>
+              ))}
+            </select>
+          </Row>
+          <Row label="Repos" help="Checked out fresh at the trigger's commits; empty = all of the project's.">
+            <ListInput
+              label="Repos"
+              value={t.repos as string[] | undefined}
+              onChange={(v) => setT({ repos: v })}
+              placeholder="web, api"
+            />
+          </Row>
+          <Row label="Docker target" help="A deploy target the owner declared on the node; empty = no Docker access.">
+            <select
+              aria-label="Docker target"
+              value={String(t.docker_target ?? '')}
+              onChange={(e) => setT({ docker_target: e.target.value })}
+              className={SELECT}
+            >
+              <option value="">None</option>
+              {targets.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+              {t.docker_target && !targets.includes(String(t.docker_target)) ? (
+                <option value={String(t.docker_target)}>{String(t.docker_target)}</option>
+              ) : null}
+            </select>
+          </Row>
+        </>
+      );
+    }
+    case 'ssh':
+      return (
+        <>
+          {text('host', 'Host', '192.0.2.10')}
+          {text('user', 'User', 'deploy')}
+          <Row label="Port">
+            <NumberInput
+              label="Port"
+              value={t.port as number | undefined}
+              onChange={(v) => setT({ port: v })}
+              placeholder="22"
+            />
+          </Row>
+          {secret('key_secret', 'Key secret')}
+          {secret('password_secret', 'Password secret')}
+          <HostKey value={t.host_key as string | null | undefined} onClear={() => setT({ host_key: undefined })} />
+        </>
+      );
+    case 'docker':
+      return (
+        <>
+          {text('url', 'Engine URL', 'tcp://192.0.2.10:2376 or ssh://deploy@192.0.2.10')}
+          {secret('ca_secret', 'CA secret')}
+          {secret('cert_secret', 'Cert secret')}
+          {secret('key_secret', 'Key secret')}
+          <HostKey value={t.host_key as string | null | undefined} onClear={() => setT({ host_key: undefined })} />
+        </>
+      );
+    case 'portainer':
+      return (
+        <>
+          {integrationPick('portainer')}
+          {text('endpoint', 'Environment', 'id or name')}
+          {text('stack', 'Stack', 'web')}
+          {text('file', 'Compose file', 'docker-compose.yml')}
+        </>
+      );
+    case 'kubernetes': {
+      const helm = (t.helm ?? {}) as Record<string, string>;
+      const setHelm = (k: string, v: string) => setT({ helm: { ...helm, [k]: v } });
+      return (
+        <>
+          {integrationPick('kubernetes')}
+          {text('namespace', 'Namespace', 'default')}
+          <Row label="Manifests" help="Files or directories of the checkout; or a Helm chart below.">
+            <ListInput
+              label="Manifests"
+              value={t.manifests as string[] | undefined}
+              onChange={(v) => setT({ manifests: v })}
+              placeholder="k8s/"
+            />
+          </Row>
+          <Row label="Helm chart">
+            <div className="grid min-w-0 grid-cols-3 gap-2 max-md:grid-cols-1">
+              {(['chart', 'release', 'values'] as const).map((k) => (
+                <input
+                  key={k}
+                  aria-label={`Helm ${k}`}
+                  value={helm[k] ?? ''}
+                  placeholder={k}
+                  onChange={(e) => setHelm(k, e.target.value)}
+                  className={`${INPUT} font-mono`}
+                />
+              ))}
+            </div>
+          </Row>
+        </>
+      );
+    }
+    case 'http':
+      return (
+        <>
+          <Row label="Request">
+            <div className="flex min-w-0 gap-2">
+              <select
+                aria-label="Method"
+                value={String(t.method ?? 'GET')}
+                onChange={(e) => setT({ method: e.target.value })}
+                className={`${SELECT} w-28 shrink-0`}
+              >
+                {['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+              <input
+                aria-label="URL"
+                value={String(t.url ?? '')}
+                placeholder="https://app.example.com/health"
+                onChange={(e) => setT({ url: e.target.value })}
+                className={`${INPUT} min-w-0 flex-1 font-mono`}
+              />
+            </div>
+          </Row>
+          <Row label="Headers" help="Name: value per line; secret:NAME sends a vault secret.">
+            <TextLines
+              label="Headers"
+              value={headersText(t.headers as Record<string, string | { secret: string }> | undefined)}
+              parse={(x) => setT({ headers: parseHeaders(x) })}
+              placeholder="Authorization: secret:DEPLOY_TOKEN"
+            />
+          </Row>
+          {t.method && !['GET', 'HEAD'].includes(String(t.method)) ? (
+            <Row label="Body">
+              <TextLines
+                label="Body"
+                value={typeof t.body === 'string' ? t.body : t.body ? JSON.stringify(t.body, null, 2) : ''}
+                parse={(x) => setT({ body: x })}
+              />
+            </Row>
+          ) : null}
+          <Row label="Expect status">
+            <ListInput
+              label="Expect status"
+              value={(t.expect_status as number[] | undefined)?.map(String)}
+              onChange={(v) => setT({ expect_status: v.map(Number).filter((n) => Number.isInteger(n)) })}
+              placeholder="200"
+            />
+          </Row>
+        </>
+      );
+    case 'agent':
+      return (
+        <>
+          <Row label="Mode">
+            <Segmented
+              label="Agent mode"
+              value={String(t.mode ?? 'test') as 'research' | 'test' | 'chat'}
+              options={['test', 'research', 'chat'] as const}
+              onChange={(v) => setT({ mode: v })}
+            />
+          </Row>
+          <Row label="Instruction">
+            <textarea
+              aria-label="Instruction"
+              value={String(t.instruction ?? '')}
+              onChange={(e) => setT({ instruction: e.target.value })}
+              rows={3}
+              placeholder="Check that the release notes match the merged tasks."
+              className={AREA}
+            />
+          </Row>
+          <Row label="Inputs" help="Names of variables or outputs (build.image) handed to the run.">
+            <ListInput label="Inputs" value={t.inputs as string[] | undefined} onChange={(v) => setT({ inputs: v })} />
+          </Row>
+          <Row label="Token cap">
+            <NumberInput
+              label="Token cap"
+              value={t.token_cap as number | undefined}
+              onChange={(v) => setT({ token_cap: v })}
+              placeholder="200000"
+            />
+          </Row>
+        </>
+      );
+  }
+}
+
+/** The pinned host key (set on the first connection or dry-run); clearing it pins anew next time. */
+function HostKey({ value, onClear }: { value: string | null | undefined; onClear: () => void }) {
+  return (
+    <Row label="Host key" help={value ? undefined : 'Pinned on the first connection or dry-run.'}>
+      {value ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <code className="min-w-0 truncate font-mono text-[12px] text-tx2" title={value}>
+            {value}
+          </code>
+          <Button onClick={onClear}>Unpin</Button>
+        </div>
+      ) : (
+        <span className="pt-2 text-[12px] text-tx3">not pinned yet</span>
+      )}
+    </Row>
+  );
+}

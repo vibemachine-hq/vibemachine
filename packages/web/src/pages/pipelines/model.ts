@@ -1,0 +1,499 @@
+/**
+ * Pipelines page model (task VM-990, SPEC §17.45.7): the editor's draft, what a save sends, one-line summaries of
+ * triggers, targets and runs, and which steps of a run may be rerun. Pure functions, unit-tested in `model.test.ts`.
+ */
+import type {
+  Pipeline,
+  PipelineRun,
+  PipelineRunStep,
+  PipelineStep,
+  PipelineTarget,
+  PipelineTrigger,
+} from '@vibem/shared';
+
+export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'agent'] as const;
+export type TargetKind = (typeof TARGET_KINDS)[number];
+/** Targets whose steps take a shell command (`run`). */
+export const COMMAND_KINDS: readonly TargetKind[] = ['node', 'ssh', 'docker'];
+
+export const TARGET_LABELS: Record<TargetKind, string> = {
+  node: 'Node container',
+  ssh: 'SSH host',
+  docker: 'Docker host',
+  portainer: 'Portainer stack',
+  kubernetes: 'Kubernetes',
+  http: 'HTTP request',
+  agent: 'Agent check',
+};
+
+export const TRIGGER_TYPES = ['manual', 'task', 'milestone_done', 'merge', 'tag', 'schedule', 'webhook'] as const;
+export type TriggerType = (typeof TRIGGER_TYPES)[number];
+export const TRIGGER_LABELS: Record<TriggerType, string> = {
+  manual: 'Manual',
+  task: 'Task status',
+  milestone_done: 'Milestone done',
+  merge: 'Merge',
+  tag: 'Tag',
+  schedule: 'Schedule',
+  webhook: 'Webhook',
+};
+
+export const RUN_TERMINAL = ['succeeded', 'failed', 'cancelled', 'rejected', 'skipped'] as const;
+
+/** What the editor holds: the definition fields of a pipeline (no id, version or timestamps). */
+export interface Draft {
+  name: string;
+  description: string;
+  enabled: boolean;
+  triggers: PipelineTrigger[];
+  rules: Pipeline['rules'];
+  vars: Record<string, string>;
+  secrets: { env: string; secret: string }[];
+  steps: PipelineStep[];
+  rollback_steps: PipelineStep[];
+  approval: boolean;
+  runs_may_run: boolean;
+}
+
+/** Defaults of a new step on a target: scripts first (a command step), §17.45 owner principle. */
+export function defaultTarget(kind: TargetKind): PipelineTarget {
+  switch (kind) {
+    case 'node':
+      return { node: {} };
+    case 'ssh':
+      return { ssh: { host: '' } } as PipelineTarget;
+    case 'docker':
+      return { docker: { url: '' } };
+    case 'portainer':
+      return { portainer: { integration: '', endpoint: '', stack: '' } } as PipelineTarget;
+    case 'kubernetes':
+      return { kubernetes: { integration: '', namespace: 'default' } };
+    case 'http':
+      return { http: { method: 'GET', url: '' } };
+    case 'agent':
+      return { agent: { mode: 'test', instruction: '' } };
+  }
+}
+
+export function targetKind(t: PipelineTarget | undefined): TargetKind {
+  if (!t) return 'node';
+  return TARGET_KINDS.find((k) => (t as Record<string, unknown>)[k] !== undefined) ?? 'node';
+}
+
+/** The target's settings object (`t.ssh` for an ssh target). */
+export function targetSettings(t: PipelineTarget): Record<string, unknown> {
+  return ((t as Record<string, unknown>)[targetKind(t)] ?? {}) as Record<string, unknown>;
+}
+
+/** A step moved to another target kind: the command stays when both take one. */
+export function withTargetKind(step: PipelineStep, kind: TargetKind): PipelineStep {
+  if (targetKind(step.target) === kind) return step;
+  const next: PipelineStep = { ...step, target: defaultTarget(kind) };
+  if (!COMMAND_KINDS.includes(kind)) delete next.run;
+  return next;
+}
+
+/** A free step name (`step-3`) for a new step. */
+export function freeStepName(steps: readonly PipelineStep[], base = 'step'): string {
+  const taken = new Set(steps.map((s) => s.name));
+  for (let i = steps.length + 1; ; i++) {
+    const name = `${base}-${i}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+export function newStep(steps: readonly PipelineStep[], global: boolean): PipelineStep {
+  // A global pipeline has no repos, so no node steps (§17.45.2): an SSH command is the script-first default there.
+  const kind: TargetKind = global ? 'ssh' : 'node';
+  return { name: freeStepName(steps), target: defaultTarget(kind), run: '' };
+}
+
+export function blankDraft(global: boolean): Draft {
+  return {
+    name: '',
+    description: '',
+    enabled: true,
+    triggers: [{ type: 'manual' }],
+    rules: {},
+    vars: {},
+    secrets: [],
+    steps: [{ ...newStep([], global), name: global ? 'deploy' : 'build' }],
+    rollback_steps: [],
+    approval: false,
+    runs_may_run: false,
+  };
+}
+
+export function draftOf(p: Pipeline): Draft {
+  return {
+    name: p.name,
+    description: p.description,
+    enabled: p.enabled,
+    triggers: p.triggers,
+    rules: p.rules,
+    vars: p.vars,
+    secrets: p.secrets,
+    steps: p.steps,
+    rollback_steps: p.rollback_steps,
+    approval: p.approval,
+    runs_may_run: p.runs_may_run,
+  };
+}
+
+/**
+ * A parsed YAML document as a draft: missing keys take the defaults (so a key removed in the YAML view is removed on
+ * save); anything else is passed through and checked by the master.
+ */
+export function draftFromDoc(doc: unknown, global: boolean): Draft {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('the YAML must be a mapping of fields');
+  const d = doc as Record<string, unknown>;
+  const base = blankDraft(global);
+  const known = new Set(Object.keys(base));
+  const unknown = Object.keys(d).filter((k) => !known.has(k));
+  if (unknown.length) throw new Error(`unknown field${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`);
+  const pick = <K extends keyof Draft>(k: K, fallback: Draft[K]): Draft[K] =>
+    d[k] === undefined || d[k] === null ? fallback : (d[k] as Draft[K]);
+  return {
+    name: String(pick('name', '')),
+    description: String(pick('description', '')),
+    enabled: pick('enabled', true),
+    triggers: pick('triggers', []),
+    rules: pick('rules', {}),
+    vars: pick('vars', {}),
+    secrets: pick('secrets', []),
+    steps: pick('steps', []),
+    rollback_steps: pick('rollback_steps', []),
+    approval: pick('approval', false),
+    runs_may_run: pick('runs_may_run', false),
+  };
+}
+
+/** Drops empty strings, undefined, empty arrays and empty objects (recursively) from editor values. */
+export function clean<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v) => clean(v)).filter((v) => !isEmpty(v)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      const c = clean(v);
+      if (!isEmpty(c)) out[k] = c;
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function isEmpty(v: unknown): boolean {
+  if (v === undefined || v === '') return true;
+  if (Array.isArray(v)) return v.length === 0;
+  if (v && typeof v === 'object') return Object.keys(v).length === 0;
+  return false;
+}
+
+/** A step as sent: empty optional fields left out; a target keeps its (possibly empty) settings object. */
+export function cleanStep(s: PipelineStep): PipelineStep {
+  const kind = targetKind(s.target);
+  const settings = clean(targetSettings(s.target));
+  const { target: _target, ...rest } = s;
+  const out = { ...clean(rest), target: { [kind]: settings } as PipelineTarget } as PipelineStep;
+  if (!COMMAND_KINDS.includes(kind)) delete out.run;
+  return out;
+}
+
+/** The body of a create or patch: every definition field, so removing something in the editor removes it. */
+export function saveBody(d: Draft) {
+  return {
+    name: d.name.trim(),
+    description: d.description,
+    enabled: d.enabled,
+    triggers: d.triggers.map((t) => clean(t)),
+    rules: clean(d.rules ?? {}),
+    vars: d.vars,
+    secrets: d.secrets.filter((s) => s.env || s.secret),
+    steps: d.steps.map(cleanStep),
+    rollback_steps: d.rollback_steps.map(cleanStep),
+    approval: d.approval,
+    runs_may_run: d.runs_may_run,
+  };
+}
+
+/** The definition as the YAML view and `vibem pipeline add -f` show it (empty fields left out). */
+export function yamlDoc(d: Draft): Record<string, unknown> {
+  const b = saveBody(d);
+  const doc: Record<string, unknown> = { name: b.name };
+  if (b.description) doc.description = b.description;
+  if (!b.enabled) doc.enabled = false;
+  doc.triggers = b.triggers;
+  if (Object.keys(b.rules).length) doc.rules = b.rules;
+  if (b.approval) doc.approval = true;
+  if (b.runs_may_run) doc.runs_may_run = true;
+  if (Object.keys(b.vars).length) doc.vars = b.vars;
+  if (b.secrets.length) doc.secrets = b.secrets;
+  doc.steps = b.steps;
+  if (b.rollback_steps.length) doc.rollback_steps = b.rollback_steps;
+  return doc;
+}
+
+/** Whether two drafts send the same definition. */
+export function sameDraft(a: Draft, b: Draft): boolean {
+  return JSON.stringify(saveBody(a)) === JSON.stringify(saveBody(b));
+}
+
+/** Moves `steps[from]` to index `to` (clamped); the same list when nothing moves. */
+export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
+  const dest = Math.max(0, Math.min(items.length - 1, to));
+  if (from === dest || from < 0 || from >= items.length) return [...items];
+  const next = [...items];
+  const [it] = next.splice(from, 1);
+  next.splice(dest, 0, it!);
+  return next;
+}
+
+// ── key=value text ───────────────────────────────────────────────────────────
+
+/** `KEY=value` lines → a record (blank lines and lines without `=` are skipped; the first `=` splits). */
+export function parseKv(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const i = line.indexOf('=');
+    if (i <= 0) continue;
+    const k = line.slice(0, i).trim();
+    if (k) out[k] = line.slice(i + 1);
+  }
+  return out;
+}
+
+export function kvText(rec: Record<string, string> | undefined): string {
+  return Object.entries(rec ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+}
+
+/** Comma- or newline-separated list → trimmed, non-empty items. */
+export function parseList(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** HTTP headers as `Name: value` lines; `secret:NAME` stands for a vault secret reference. */
+export function parseHeaders(text: string): Record<string, string | { secret: string }> {
+  const out: Record<string, string | { secret: string }> = {};
+  for (const line of text.split('\n')) {
+    const i = line.indexOf(':');
+    if (i <= 0) continue;
+    const k = line.slice(0, i).trim();
+    const v = line.slice(i + 1).trim();
+    if (!k) continue;
+    const m = /^secret:([A-Za-z0-9_.-]+)$/.exec(v);
+    out[k] = m ? { secret: m[1]! } : v;
+  }
+  return out;
+}
+
+export function headersText(h: Record<string, string | { secret: string }> | undefined): string {
+  return Object.entries(h ?? {})
+    .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : `secret:${v.secret}`}`)
+    .join('\n');
+}
+
+/** Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. */
+export function parseConditions(text: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const scalar = (s: string): unknown =>
+    s === 'true' ? true : s === 'false' ? false : s === 'null' ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s;
+  for (const line of text.split('\n')) {
+    const i = line.indexOf('=');
+    if (i <= 0) continue;
+    const k = line.slice(0, i).trim();
+    const raw = line.slice(i + 1).trim();
+    if (!k) continue;
+    const parts = raw.split(',').map((s) => s.trim());
+    out[k] = parts.length > 1 ? parts.filter(Boolean).map(scalar) : scalar(raw);
+  }
+  return out;
+}
+
+export function conditionsText(rec: Record<string, unknown> | undefined): string {
+  const show = (v: unknown) => (v === null ? 'null' : String(v));
+  return Object.entries(rec ?? {})
+    .map(([k, v]) => `${k} = ${Array.isArray(v) ? v.map(show).join(', ') : show(v)}`)
+    .join('\n');
+}
+
+// ── summaries ────────────────────────────────────────────────────────────────
+
+export function triggerText(t: PipelineTrigger): string {
+  switch (t.type) {
+    case 'manual':
+      return 'manual';
+    case 'task':
+      return `task ${t.to}${t.milestone ? ` in ${t.milestone}` : ''}${t.labels?.length ? ` [${t.labels.join(', ')}]` : ''}${t.task_type ? ` (${t.task_type})` : ''}`;
+    case 'milestone_done':
+      return `milestone ${t.milestone ?? 'any'} done`;
+    case 'merge':
+      return `merge${t.repo ? ` into ${t.repo}` : ''}${t.branch ? `@${t.branch}` : ''}`;
+    case 'tag':
+      return `tag ${t.pattern ?? '*'}${t.repo ? ` in ${t.repo}` : ''}`;
+    case 'schedule':
+      return `schedule ${t.cron}`;
+    case 'webhook':
+      return 'webhook';
+  }
+}
+
+/** A trigger of the given type with its required fields. */
+export function newTrigger(type: TriggerType): PipelineTrigger {
+  switch (type) {
+    case 'task':
+      return { type, to: 'verified' };
+    case 'schedule':
+      return { type, cron: '0 3 * * *' };
+    case 'webhook':
+      return { type, secret: '' };
+    default:
+      return { type } as PipelineTrigger;
+  }
+}
+
+/** One line: where a step runs and what it does. */
+export function stepSummary(s: PipelineStep): string {
+  const kind = targetKind(s.target);
+  const t = targetSettings(s.target);
+  const str = (k: string) => (typeof t[k] === 'string' || typeof t[k] === 'number' ? String(t[k]) : '');
+  const cmd = s.run?.trim().split('\n')[0] ?? '';
+  switch (kind) {
+    case 'node':
+      return `${str('node') || 'any node'}${str('docker_target') ? ` → ${str('docker_target')}` : ''}${cmd ? `: ${cmd}` : ''}`;
+    case 'ssh':
+      return `${str('user') ? `${str('user')}@` : ''}${str('host') || '?'}${cmd ? `: ${cmd}` : ''}`;
+    case 'docker':
+      return `${str('url') || str('integration') || '?'}${cmd ? `: ${cmd}` : ''}`;
+    case 'portainer':
+      return `${str('integration') || '?'} · stack ${str('stack') || '?'}`;
+    case 'kubernetes':
+      return `${str('integration') || '?'} · ${str('namespace') || '?'}`;
+    case 'http':
+      return `${str('method') || 'GET'} ${str('url') || '?'}`;
+    case 'agent':
+      return `${str('mode')} run${t.token_cap ? ` · ≤ ${Number(t.token_cap).toLocaleString('en-US')} tokens` : ''}`;
+  }
+}
+
+/**
+ * The expected token cost of an agent step (VM-993: the editor shows it): its cap when one is set, else it is
+ * bounded only by the run's own limits.
+ */
+export function agentCostText(s: PipelineStep): string | null {
+  if (targetKind(s.target) !== 'agent') return null;
+  const cap = targetSettings(s.target).token_cap;
+  return typeof cap === 'number'
+    ? `Expected cost: up to ${cap.toLocaleString('en-US')} tokens (the step's cap); skipped when the account has less headroom.`
+    : 'Expected cost: a whole run (no cap set). Set a token cap; prefer a script step when one can do the check.';
+}
+
+export function isActiveRun(r: Pick<PipelineRun, 'status'>): boolean {
+  return !(RUN_TERMINAL as readonly string[]).includes(r.status);
+}
+
+export function runStatusTone(status: string): 'blue' | 'green' | 'red' | 'yellow' | 'tx2' | 'gray' {
+  switch (status) {
+    case 'running':
+      return 'blue';
+    case 'succeeded':
+      return 'green';
+    case 'failed':
+    case 'rejected':
+      return 'red';
+    case 'waiting_approval':
+    case 'waiting_window':
+      return 'yellow';
+    case 'queued':
+    case 'pending':
+      return 'tx2';
+    default:
+      return 'gray';
+  }
+}
+
+export function statusLabel(status: string): string {
+  return status.replace(/_/g, ' ');
+}
+
+/**
+ * Steps "Rerun from here" is offered on (the master's rule, §17.45.5): main steps of an ended run whose earlier main
+ * steps all succeeded or were skipped (outputs copied).
+ */
+export function rerunnableSteps(run: Pick<PipelineRun, 'status' | 'steps'>): Set<string> {
+  const out = new Set<string>();
+  if (isActiveRun(run)) return out;
+  for (const s of run.steps.filter((x) => x.phase === 'main')) {
+    out.add(s.name);
+    if (s.status !== 'succeeded' && s.status !== 'skipped') break;
+  }
+  return out;
+}
+
+/** The step the plain Rerun starts from: the first main step that did not succeed (null = all succeeded). */
+export function defaultRerunStep(run: Pick<PipelineRun, 'steps'>): string | null {
+  const s = run.steps.find(
+    (x) =>
+      x.phase === 'main' && x.status !== 'succeeded' && !(x.status === 'skipped' && x.error?.startsWith('not run')),
+  );
+  return s?.name ?? null;
+}
+
+export function durationText(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return '';
+  if (ms < 1000) return `${ms} ms`;
+  const s = Math.round(ms / 1000);
+  if (s < 90) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 90) return `${m} min ${s % 60} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** Duration of a step: recorded, or running since `started_at`. */
+export function stepDuration(s: PipelineRunStep, now = Date.now()): string {
+  if (s.duration_ms !== null) return durationText(s.duration_ms);
+  if (s.started_at && s.status === 'running') return durationText(now - Date.parse(s.started_at));
+  return '';
+}
+
+/** "manual by owner", "merge web@abc1234". */
+export function runTriggerText(r: Pick<PipelineRun, 'trigger' | 'created_by'>): string {
+  const t = r.trigger;
+  if (t.type === 'manual') return `manual by ${r.created_by}`;
+  const where = [t.ref, t.sha?.slice(0, 7)].filter(Boolean).join(' @ ');
+  return `${t.type.replace(/_/g, ' ')}${where ? ` ${where}` : ''}${t.event_seq ? ` (event ${t.event_seq})` : ''}`;
+}
+
+/** Path of the pipelines page in a project (`/projects/web/pipelines`) or the global one (`/pipelines`). */
+export function pipelinesBase(slug: string | null): string {
+  return slug ? `/projects/${slug}/pipelines` : '/pipelines';
+}
+
+/** The path segment of a new pipeline: `_new` is no valid pipeline name, so it never shadows one. */
+export const NEW_SEGMENT = '_new';
+
+export type PipelinesView =
+  | { kind: 'list' }
+  | { kind: 'new' }
+  | { kind: 'pipeline'; name: string; tab: 'editor' | 'runs' }
+  | { kind: 'run'; name: string; runId: string };
+
+/** The view a path below the pipelines page shows (`deploy-web/runs/<id>`). */
+export function viewOf(sub: string): PipelinesView {
+  const [name, tab, runId] = sub.split('/').filter(Boolean);
+  if (!name) return { kind: 'list' };
+  if (name === NEW_SEGMENT) return { kind: 'new' };
+  if (tab === 'runs' && runId) return { kind: 'run', name, runId };
+  return { kind: 'pipeline', name, tab: tab === 'runs' ? 'runs' : 'editor' };
+}
+
+/** `problems[]` of a 400 from the master (one per line), else null. */
+export function problemsOf(err: unknown): string[] | null {
+  const details = (err as { details?: unknown } | null)?.details;
+  const p = (details as { problems?: unknown } | undefined)?.problems;
+  return Array.isArray(p) && p.every((x) => typeof x === 'string') ? (p as string[]) : null;
+}

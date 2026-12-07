@@ -78,6 +78,7 @@ describe('workshop UI (task 331)', () => {
     expect(product.filter((t) => t.more).map((t) => t.label)).toEqual([
       'Containers',
       'Repos',
+      'Pipelines',
       'Automations',
       'Runbooks',
     ]);
