@@ -25,7 +25,8 @@ type ActionRoute = (typeof routes)[
   | 'blockTask'
   | 'reopenTask'
   | 'unreadyTask'
-  | 'cancelTask'];
+  | 'cancelTask'
+  | 'releaseTask'];
 
 /** Tasks API (API.md "Tasks and milestones"): CRUD, status actions per role, handoff, assumptions, bulk. */
 export function registerTaskRoutes(
@@ -192,6 +193,7 @@ export function registerTaskRoutes(
   action(routes.reopenTask, 'reopen');
   action(routes.unreadyTask, 'unready');
   action(routes.cancelTask, 'cancel');
+  action(routes.releaseTask, 'release');
   registerRoute(api, routes.waitOwner, deps, async ({ params, body, principal, expectVersion }) => {
     const actor = who(principal);
     const task = service.waitOwner(expectVersion(service.load(params.id)), body, actor);

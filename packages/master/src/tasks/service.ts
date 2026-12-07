@@ -6,6 +6,7 @@ import {
   type GpuRequest,
   type InboxItem,
   type JsonObject,
+  type Run,
   type RunMode,
   type ScheduledMode,
   type Task,
@@ -23,6 +24,12 @@ import {
   TASK_LOOKUP_MAX,
 } from '@vibem/shared';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
+import {
+  DUPLICATE_NOTICE_KEEP,
+  DUPLICATE_NOTICE_PREFIX,
+  DUPLICATE_NOTICE_REOPEN,
+  isDuplicateNotice,
+} from './duplicate-notice.js';
 import { DEFAULT_DUPLICATE_SETTINGS, findDuplicates, repeatedCreate, type DuplicateSettings } from './duplicates.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
@@ -138,8 +145,8 @@ export type TaskActor =
 
 /** Actions a run may take, by run mode (API.md footnote 1). Owner/controller: all. */
 const RUN_ACTIONS: Record<'dev' | 'test', readonly TaskAction[]> = {
-  dev: ['start', 'review', 'block'],
-  test: ['verify', 'done', 'reject'],
+  dev: ['start', 'review', 'block', 'release'],
+  test: ['verify', 'done', 'reject', 'release'],
 };
 
 /** The capability (`permissions.<role>`, task VM-898) behind each action. */
@@ -153,6 +160,7 @@ const ACTION_CAPABILITY: Record<TaskAction, string> = {
   reopen: 'tasks.set_status',
   unready: 'tasks.set_status',
   cancel: 'tasks.cancel',
+  release: 'tasks.release',
 };
 
 /** Task fields with a capability of their own (VM-898); the other run-locked fields stay owner/controller-only. */
@@ -174,7 +182,14 @@ const FROM: Record<TaskAction, readonly TaskStatus[]> = {
   reopen: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
   unready: ['ready'],
   cancel: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'],
+  release: ['in_progress'],
 };
+
+/** What a run may cancel as a duplicate (task VM-885): work nobody has started. */
+const DUPLICATE_CANCEL_FROM: readonly TaskStatus[] = ['backlog', 'ready'];
+
+/** The notice resolves itself as "keep cancelled" after a week. */
+const DUPLICATE_NOTICE_TTL_MS = 7 * 86_400_000;
 
 const TEXT_MAX = 65_536;
 
@@ -1667,20 +1682,47 @@ export class TaskService {
     if (run && !run.task_ids.includes(taskId)) this.repos.runs.update(runId, { task_ids: [...run.task_ids, taskId] });
   }
 
+  private unclaimForRun(runId: string, taskId: string): void {
+    const run = this.repos.runs.get(runId);
+    if (run?.task_ids.includes(taskId)) {
+      this.repos.runs.update(runId, { task_ids: run.task_ids.filter((id) => id !== taskId) });
+    }
+  }
+
   /**
-   * A run's `cancel` (task VM-243): allowed only for a task created by a run of the same project, with a reason and the
-   * task it duplicates (another task of the project). Returns that task.
+   * A run's `cancel` (tasks VM-243, VM-885, SPEC §12.1 `tasks.cancel_duplicate`): a `backlog` or `ready` task, whoever
+   * filed it, that no other active run holds, with a reason and the task it duplicates (another task of the project
+   * that is open or done). Returns that task.
    */
-  private checkRunCancel(task: Task, who: TaskActor, note: string | undefined, duplicateOf: string | undefined): Task {
-    const creator = /^run:([0-9A-HJKMNP-TV-Z]{26})$/i.exec(task.created_by)?.[1];
-    const creatorRun = creator ? this.repos.runs.get(creator.toUpperCase()) : undefined;
-    if (!creatorRun || creatorRun.project_id !== task.project_id) {
+  private checkRunCancel(
+    task: Task,
+    who: Extract<TaskActor, { kind: 'run' }>,
+    note: string | undefined,
+    duplicateOf: string | undefined,
+  ): Task {
+    if (!FROM.cancel.includes(task.status)) {
+      throw new HttpError(409, 'invalid_transition', `cannot cancel a task that is ${task.status}`, {
+        from: task.status,
+        action: 'cancel',
+      });
+    }
+    if (!DUPLICATE_CANCEL_FROM.includes(task.status)) {
       throw new HttpError(
         403,
         'forbidden',
-        `a run can cancel only tasks a run of this project created (duplicates); ${task.key} was created by ` +
-          `${task.created_by} — ask the project controller`,
-        { action: 'cancel', mode: who.kind === 'run' ? who.mode : undefined },
+        `a run cancels only backlog or ready duplicates; ${task.key} is ${task.status} — write a note ` +
+          `(vibem task note ${task.key}) or ask the project controller`,
+        { action: 'cancel', mode: who.mode, from: task.status },
+      );
+    }
+    const holder = this.activeHolders(task).find((r) => r.id !== who.runId);
+    if (holder) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `${task.key} is held by ${holder.mode} run ${holder.id}; a run cancels only duplicates no other run holds — ` +
+          `write a note (vibem task note ${task.key}) or ask the project controller`,
+        { action: 'cancel', mode: who.mode, run_id: holder.id },
       );
     }
     if (!note?.trim()) throw HttpError.badRequest('cancelling a duplicate needs a reason (-m/--message)');
@@ -1691,13 +1733,57 @@ export class TaskService {
         field: 'duplicate_of',
       });
     }
-    if (!FROM.cancel.includes(task.status)) {
-      throw new HttpError(409, 'invalid_transition', `cannot cancel a task that is ${task.status}`, {
-        from: task.status,
-        action: 'cancel',
-      });
+    if (original.status === 'cancelled') {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `duplicate_of ${original.key} is cancelled; name the open or done task this one duplicates`,
+        { field: 'duplicate_of' },
+      );
     }
     return original;
+  }
+
+  /** Active runs (any mode but controller) that hold the task in their `task_ids`. */
+  private activeHolders(task: Pick<Task, 'id' | 'project_id'>): Run[] {
+    return ACTIVE_RUN.flatMap((status) => this.repos.runs.list({ project_id: task.project_id, status })).filter(
+      (r) => r.mode !== 'controller' && r.task_ids.includes(task.id),
+    );
+  }
+
+  /**
+   * A merge, research or design run starts only what the scheduler would give its mode (task VM-885, SPEC §12.1
+   * `tasks.start`): merge runs merge tasks, side runs their mode's task types; a task already in the run's `task_ids`
+   * (a run started for it) always. Dev and chat runs are not limited; an explicit `tasks.start: allow` lifts it.
+   */
+  private checkModeStart(task: Task, who: Extract<TaskActor, { kind: 'run' }>): void {
+    const mode = who.mode;
+    if (mode !== 'merge' && !isSideMode(mode)) return;
+    if (this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return;
+    const types: readonly string[] =
+      mode === 'merge' ? ['merge'] : (this.sideModesOf(task.project_id).find((r) => r.mode === mode)?.types ?? [mode]);
+    if (types.includes(task.type)) return;
+    if (this.granted(who, 'tasks.start', task.project_id)) return;
+    throw new HttpError(
+      403,
+      'forbidden',
+      `a ${mode} run starts only ${types.join('/')} tasks; ${task.key} is a ${task.type} task — take your work with ` +
+        '`vibem next`',
+      { action: 'start', mode, types: [...types] },
+    );
+  }
+
+  /** A run releases only a task it holds (task VM-885, SPEC §12.1 `tasks.release`). */
+  private checkRunRelease(task: Task, who: Extract<TaskActor, { kind: 'run' }>): void {
+    if (this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return;
+    const holder = this.activeHolders(task)[0];
+    throw new HttpError(
+      403,
+      'forbidden',
+      `a run releases only a task it holds; ${task.key} is ${holder ? `held by ${holder.mode} run ${holder.id}` : 'not yours'}` +
+        ` — write a note (vibem task note ${task.key}) or ask the project controller`,
+      { action: 'release', mode: who.mode, ...(holder ? { run_id: holder.id } : {}) },
+    );
   }
 
   private checkAction(task: Task, action: TaskAction, who: TaskActor): void {
@@ -1713,6 +1799,8 @@ export class TaskService {
     if (!legal.includes(from)) {
       throw new HttpError(409, 'invalid_transition', `cannot ${action} a task that is ${from}`, { from, action });
     }
+    if (who.kind === 'run' && action === 'start') this.checkModeStart(task, who);
+    if (who.kind === 'run' && action === 'release') this.checkRunRelease(task, who);
     if (action === 'done' && !privileged && (from === 'verified' || task.owner_review)) {
       throw new HttpError(409, 'invalid_transition', `${task.key} needs owner review: use verify`, { from, action });
     }
@@ -1831,17 +1919,29 @@ export class TaskService {
     /** `force`: the system completing a parent (task VM-108) — no role or source-status check. */
     opts: { blockedBy?: InboxItem; force?: boolean; duplicateOf?: string } = {},
   ): Task {
-    // A run cancels only a duplicate a run of the project created (task VM-243); the note records what it duplicates.
+    // A run cancels only a backlog/ready duplicate no other run holds (tasks VM-243, VM-885); the note records what it
+    // duplicates and the owner gets a notice with Reopen.
+    let duplicate: Task | undefined;
     if (
       !opts.force &&
       who.kind === 'run' &&
       action === 'cancel' &&
       !this.granted(who, 'tasks.cancel', task.project_id)
     ) {
-      this.permitted(who, 'tasks.cancel_duplicate', task.project_id, true);
-      const original = this.checkRunCancel(task, who, note, opts.duplicateOf);
-      note = `Duplicate of ${original.key}: ${note!.trim()}`;
+      if (!this.permitted(who, 'tasks.cancel_duplicate', task.project_id, true)) {
+        throw new HttpError(403, 'forbidden', `a ${who.mode} run cannot cancel a task`, {
+          action,
+          mode: who.mode,
+          capability: 'tasks.cancel_duplicate',
+        });
+      }
+      duplicate = this.checkRunCancel(task, who, note, opts.duplicateOf);
+      note = `Duplicate of ${duplicate.key}: ${note!.trim()}`;
     } else if (!opts.force) this.checkAction(task, action, who);
+    // Giving a task back says why (task VM-885): the next run reads it.
+    if (action === 'release' && !note?.trim()) {
+      throw HttpError.badRequest(`releasing ${task.key} needs a reason (-m/--message)`);
+    }
     if (!opts.force && who.kind === 'run') this.checkTestClaim(task, who.runId);
     const from = task.status;
 
@@ -1852,8 +1952,11 @@ export class TaskService {
       this.opts.db.transaction(() => {
         const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy);
         // A task a run acts on is the run's task (task 301): summaries, memory links, handoff enforcement and
-        // `vibem next` of that run follow `run.task_ids`.
-        if (who.kind === 'run') this.claimForRun(who.runId, task.id);
+        // `vibem next` of that run follow `run.task_ids`. A released task leaves them (task VM-885).
+        if (who.kind === 'run' && action === 'release') this.unclaimForRun(who.runId, task.id);
+        else if (who.kind === 'run') this.claimForRun(who.runId, task.id);
+        if (duplicate && next && who.kind === 'run')
+          created.push(this.duplicateNotice(next, duplicate, from, note!, who));
         resolved.push(...this.resolveStaleItems(task, next?.status ?? task.status, created, action === 'block'));
         return next;
       }) ?? task;
@@ -1861,12 +1964,29 @@ export class TaskService {
 
     // A verify without a browser check names its reason in the summary the Activity page shows (task VM-161).
     const reason = note?.startsWith(NO_BROWSER_PREFIX) ? ` — ${note.slice(0, 200)}` : '';
+    const notice = duplicate ? created.find(isDuplicateNotice) : undefined;
     this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})${reason}`, {
       action,
       from,
       to: updated.status,
       ...(note ? { note } : {}),
+      // Audit of a run's duplicate cancel (task VM-885): what it duplicates and the owner's notice.
+      ...(duplicate ? { duplicate_of: duplicate.key, notice_id: notice?.id ?? null } : {}),
     });
+    if (action === 'release' && from !== updated.status) {
+      this.opts.events?.publish({
+        type: 'task.released',
+        project_id: task.project_id,
+        actor: who.actor,
+        summary: `${task.key} released by ${who.actor}: ${note!.trim().slice(0, 200)}`,
+        task_id: task.id,
+        data: { task: updated, note: note!.trim() },
+      });
+      // The owner or a controller released it: the runs holding it leave it (VM-344's steer path).
+      if (who.kind !== 'run') {
+        this.steerHolders(updated, from, updated.status, note!.trim(), who.kind === 'owner' ? 'owner' : 'controller');
+      }
+    }
     if (
       task.type === 'request' &&
       from !== updated.status &&
@@ -2019,7 +2139,67 @@ export class TaskService {
         return repos.tasks.update(task.id, { status: 'backlog' });
       case 'cancel':
         return repos.tasks.update(task.id, { status: 'cancelled', waiting_on: null });
+      case 'release': {
+        // The note goes into the handoff (task VM-885), so the next run starts from why it was given back.
+        const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.kind;
+        const line = `Released by ${by}: ${note!.trim()}`;
+        const handoff = task.handoff?.trim() ? `${task.handoff.trimEnd()}\n\n${line}` : line;
+        return repos.tasks.update(task.id, { status: 'ready', waiting_on: null, handoff: handoff.slice(-TEXT_MAX) });
+      }
     }
+  }
+
+  /**
+   * The owner's notice about a duplicate a run cancelled (task VM-885): low urgency, nobody has to answer; Reopen
+   * puts the task back to the status it had, Keep (the default after a week) leaves it cancelled.
+   */
+  private duplicateNotice(
+    task: Task,
+    original: Task,
+    from: TaskStatus,
+    note: string,
+    who: Extract<TaskActor, { kind: 'run' }>,
+  ): InboxItem {
+    return this.repos.inbox.create({
+      project_id: task.project_id,
+      type: 'proposal',
+      title: `${task.key} cancelled as a duplicate of ${original.key}`.slice(0, 200),
+      context:
+        `${who.mode} run ${who.runId} cancelled ${task.key} (${from}, filed by ${task.created_by}): ${task.title}\n\n` +
+        `${note}\n\nReopen puts it back to ${from}; nothing to do if the run is right.`,
+      options: [
+        { key: DUPLICATE_NOTICE_KEEP, label: 'Keep cancelled' },
+        { key: DUPLICATE_NOTICE_REOPEN, label: `Reopen ${task.key}`, description: `Back to ${from}` },
+      ],
+      default_option: DUPLICATE_NOTICE_KEEP,
+      urgency: 'low',
+      blocking: false,
+      task_ids: [task.id, original.id],
+      run_id: who.runId,
+      dedup_key: `${DUPLICATE_NOTICE_PREFIX}${from}:${task.id}`,
+      auto_resolve_at: new Date(this.now() + DUPLICATE_NOTICE_TTL_MS).toISOString(),
+      created_by: who.actor,
+    });
+  }
+
+  /**
+   * The owner's Reopen on a duplicate notice (task VM-885): a task still cancelled goes back to the status it had
+   * (backlog or ready). Returns the task, unchanged when it already moved on.
+   */
+  reopenCancelledDuplicate(item: InboxItem, who: TaskActor): Task | undefined {
+    const m = /^cancelled-duplicate:(backlog|ready):(.+)$/.exec(item.dedup_key ?? '');
+    const task = m ? this.repos.tasks.get(m[2]!) : undefined;
+    if (!m || !task || task.status !== 'cancelled') return task;
+    const to = m[1] as 'backlog' | 'ready';
+    const updated = this.repos.tasks.update(task.id, { status: to, done_at: null, waiting_on: null }) ?? task;
+    this.publish('task.updated', updated, who, `${task.key}: cancelled → ${to} (reopened from the duplicate notice)`, {
+      action: 'reopen',
+      from: 'cancelled',
+      to,
+      note: `Reopened from inbox ${item.id}`,
+    });
+    if (updated.parent_id) this.reopenParent(updated.parent_id, updated);
+    return updated;
   }
 
   handoff(task: Task, text: string, who: TaskActor): Task {

@@ -111,13 +111,16 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     depends_on: all('Change task dependencies (runs: related tasks)'),
     handoff: all("Write task handoffs (runs: replace their own, append to another's)"),
     revert_own: all('Undo its own last write on a task'),
-    start: all('Start a ready task', { roles: { test: D, parallel_test: D } }),
-    release: ctl('Put an in-progress task back to ready', {
-      unenforced: 'in progress → ready is a status change, decided by tasks.set_status',
+    // Merge runs: merge tasks; research/design runs: their mode's task types (VM-885; its own tasks always).
+    start: all("Start a ready task (merge, research and design runs: their mode's tasks)", {
+      roles: { test: D, parallel_test: D },
     }),
+    // Every role since VM-885: a run gives back a task it holds (in progress → ready, note required).
+    release: all('Give back an in-progress task it holds (back to ready, with a note)'),
     review: all('Send own tasks to review or block them', { roles: { test: D, parallel_test: D } }),
     verify: ctl('Verify, complete or reject tasks in review', { roles: TEST_ROLES }),
-    cancel_duplicate: all('Cancel a task filed by runs as a duplicate'),
+    // VM-885: any backlog/ready task not held by another run, whoever filed it; the owner gets a notice with reopen.
+    cancel_duplicate: all('Cancel a backlog or ready task as a duplicate (the owner gets a notice)'),
     cancel: ctl('Cancel any task'),
     delete: ctl('Delete tasks'),
     wait_owner: all('Send a task to an owner check (wait-owner)'),

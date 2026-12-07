@@ -1453,11 +1453,23 @@ export const routes = defineRoutes({
   cancelTask: {
     method: 'POST',
     path: '/tasks/:id/cancel',
-    summary: 'Cancel a task (runs: only a duplicate a run filed, with note and duplicate_of; task VM-243)',
+    summary:
+      'Cancel a task (runs: only a backlog/ready duplicate not held by another run, with note and duplicate_of; the owner gets a notice with reopen; tasks VM-243, VM-885)',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskCancelBody,
+    response: Task,
+  },
+  releaseTask: {
+    method: 'POST',
+    path: '/tasks/:id/release',
+    summary:
+      'Give a task back: in_progress → ready with a required note; a run releases only a task it holds, which leaves its task_ids (task VM-885)',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: TaskParams,
+    body: TaskActionBody,
     response: Task,
   },
   waitOwner: {

@@ -30,14 +30,16 @@ describe('capability catalog', () => {
 
   it('shipped defaults are today’s rights (VM-803 §2.2)', () => {
     const d = (role: (typeof PERMISSION_ROLES)[number], id: string) => value({}, role, id);
-    // Runs: no other runs, no bulk filing, no release; controllers do.
-    for (const id of ['tasks.create_bulk', 'tasks.release', 'runs.read', 'activity.search']) {
+    // Runs: no other runs, no bulk filing; controllers do.
+    for (const id of ['tasks.create_bulk', 'runs.read', 'activity.search']) {
       expect(d('dev', id), id).toBe('deny');
       expect(d('research', id), id).toBe('deny');
       expect(d('project_controller', id), id).toBe('allow');
     }
     // Notes on any task of the project: every role (VM-879, SPEC §12.1).
     for (const role of PERMISSION_ROLES) expect(d(role, 'tasks.note'), role).toBe('allow');
+    // Giving back an own in-progress task: every role (VM-885).
+    for (const role of PERMISSION_ROLES) expect(d(role, 'tasks.release'), role).toBe('allow');
     // Verify/reject only for test runs (and controllers); review/block own for every non-test run.
     expect(d('test', 'tasks.verify')).toBe('allow');
     expect(d('parallel_test', 'tasks.verify')).toBe('allow');

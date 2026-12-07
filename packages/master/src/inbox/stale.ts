@@ -11,6 +11,7 @@
  * `inbox.stale: auto` it resolves them with a note after `inbox.stale_resolve_minutes`.
  */
 import type { InboxItem, Run, Task } from '@vibem/shared';
+import { isDuplicateNotice } from '../tasks/duplicate-notice.js';
 
 /** Item types that can go stale (raised by agents and owner flows, not by system checks). */
 export const STALE_TYPES = new Set<InboxItem['type']>([
@@ -41,6 +42,8 @@ const isRequest = (item: InboxItem) =>
 /** Why the open item is stale, or null (pure apart from the lookups). */
 export function staleReason(item: InboxItem, look: StaleLookups): string | null {
   if (item.status !== 'open' || !STALE_TYPES.has(item.type)) return null;
+  // A duplicate notice (VM-885) is about a cancelled task by design.
+  if (isDuplicateNotice(item)) return null;
   const tasks = item.task_ids.map((id) => look.task(id)).filter((t) => t !== undefined);
   if (tasks.length > 0) {
     if (!tasks.every((t) => CLOSED_TASK.has(t.status))) return null;

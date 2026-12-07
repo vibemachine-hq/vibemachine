@@ -2704,8 +2704,8 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   way: the guard runs the approved repeat in a request context that the service checks. The shipped default keeps the existing check, and
   a unit test proves that default ⇔ route scope for every mapped route and role; the rights test (§12.1) asserts the
   same matrix before and after. The finer rules resolve their capability in the services: task actions
-  (`tasks.start`, `tasks.review` for review/block, `tasks.verify` for verify/done/reject, `tasks.set_status` for
-  reopen/unready and a status patch, `tasks.cancel` vs `tasks.cancel_duplicate`), task fields (`tasks.allow_tasks`,
+  (`tasks.start`, `tasks.review` for review/block, `tasks.verify` for verify/done/reject, `tasks.release` for release,
+  `tasks.set_status` for reopen/unready and a status patch, `tasks.cancel` vs `tasks.cancel_duplicate`), task fields (`tasks.allow_tasks`,
   `tasks.priority`, `tasks.depends_on`; the other run-locked fields stay owner/controller-only), the inbox
   (`inbox.read_project` widens a run's view to every item of its project, `inbox.approve` lets a role answer gated
   approvals — confirmations of destructive calls and blocked mirror pushes stay the owner's), sibling runs
@@ -2722,8 +2722,7 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   `allow_all`-opened checks — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields of a new
   project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`); there an
   explicit deny closes them under `allow_all` too. Capabilities that no API check can decide carry the reason in the
-  catalog (`unenforced`, shown in Settings › Permissions): `tasks.release`
-  (a status change), `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
+  catalog (`unenforced`, shown in Settings › Permissions): `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
   `accounts.use` and `secrets.use` (given to the session at start), `secrets.read_value` (no API returns a value) and
   `safety.gate_approve` (decided by `inbox.approve`).
   **Dangerous grants, audit, expiry, run snapshot** (task VM-900). A patch that makes a dangerous capability (catalog
@@ -2779,15 +2778,22 @@ target b (the task that changes it in the reason). Columns: D dev · T test (a p
 | `tasks.depends_on` | related | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a run may make its own task wait, not change someone else's plan. |
 | `tasks.handoff` (replace) | own (or empty); appends a signed section to anyone else's | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a test run overwrote a dev handoff (Run request #45). |
 | `tasks.revert_own` (undo its own last write on a task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (any) | ✓ (any) | VM-886 (done): the run could have undone its own mistake (`vibem task revert`). |
-| `tasks.start` | proj → its mode's tasks | ✗ | proj → merge tasks | proj → its types | proj → its types | proj | ✓ | ✓ | VM-885: a merge, research or design run must not claim dev work. |
+| `tasks.start` | proj | ✗ | merge tasks | its types | its types | proj | ✓ | ✓ | VM-885 (done): a merge, research or design run must not claim dev work (`modes.<mode>.task_types`; a task in its `task_ids` always; others 403 with `details {mode, types}`; an explicit `allow` lifts it). |
 | `tasks.review` (review / block own) | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (a task the dev run filed counts as its own for the review gate, VM-881) |
 | `tasks.verify` (verify / done / reject) | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
-| `tasks.release` (own `in_progress` → `ready`, with a note) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-885: today only the run's end releases its tasks (VM-128). |
-| `tasks.cancel_duplicate` | run-filed → backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (owner question Q1): extends VM-243; `duplicate_of` open or done; an owner notice with one-click reopen. |
+| `tasks.release` (own `in_progress` → `ready`, with a note) | own | own | own | own | own | own | ✓ (any) | ✓ (any) | VM-885 (done): before, only the run's end released its tasks (VM-128). `vibem task release <KEY> -m <why>`: the note is appended to the handoff, the task leaves `run.task_ids`, event `task.released`; another's task 403. Released by the owner or a controller, holders are steered off it as on a status patch. |
+| `tasks.cancel_duplicate` | backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (done, owner question Q1): extends VM-243 to tasks anyone filed; `duplicate_of` open or done; started tasks and tasks another active run holds 403. The owner gets a notice (below). |
 | `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` widens rights (VM-225). |
 | `tasks.create` | ✓ | ✓ | ✓ | own types (others with `allow_tasks`) → any type, always `backlog` | same as R | ✓ | ✓ | ✓ | VM-880: `backlog` is the real protection (VM-225); requiring `allow_tasks` first adds a round-trip and no safety. |
 | `tasks.create_bulk` (creates only, counted by `tasks_created`) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-880: the same per-task checks, one call. |
 | `tasks.history_revert` (others' writes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
+
+**Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not
+blocking — titled `<KEY> cancelled as a duplicate of <ORIG>`, linked to both tasks, with the run's
+note, options **Keep cancelled** (the default) and **Reopen <KEY>** (`dedup_key` `cancelled-duplicate:<status>:<task
+id>`). Reopen puts the task back to the status it had (backlog or ready); after 7 days the item resolves itself as
+Keep. It never goes stale although its task is cancelled. The cancel's `task.updated` event carries `duplicate_of` and
+`notice_id` (audit). Until non-blocking notices (VM-882) exist this is the notice; it moves to that kind with them.
 
 **Runs, scheduler, lanes, search**
 
@@ -3253,8 +3259,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   transcript shows edited), the gate state as far as the transcript tells (the last command running a `gate` script:
   still running in the background, its completion status and exit code, or run in the foreground), the previous
   handoff and the agent's last 5 messages.
-- A request never lives only in prose (task VM-158, owner 2026-11-30): runs cancel only duplicates a run of the project
-  filed (`vibem task cancel <KEY> -m <why> --duplicate-of <KEY>`, VM-243); after a dev/test/merge/research run the
+- A request never lives only in prose (task VM-158, owner 2026-11-30): runs cancel only backlog/ready duplicates no
+  other run holds (`vibem task cancel <KEY> -m <why> --duplicate-of <KEY>`, VM-243, VM-885: the owner gets a notice
+  with Reopen, §12.1); after a dev/test/merge/research run the
   master looks for a "Needs you" / "Needs the owner" / "Needs the controller" section in the run's own summary and in
   handoffs it wrote, and when the run filed no inbox item (question, decision, approval, blocked, owner task) and no
   request task, it files that section as one `owner_task` inbox item linked to the run and its tasks (scripted, no

@@ -287,6 +287,7 @@ const ACTION_OPS = {
   reopen: 'reopenTask',
   unready: 'unreadyTask',
   cancel: 'cancelTask',
+  release: 'releaseTask',
 } as const satisfies Record<TaskAction, string>;
 const ACTION_SUMMARY: Record<TaskAction, string> = {
   start: 'ready → in_progress',
@@ -297,7 +298,9 @@ const ACTION_SUMMARY: Record<TaskAction, string> = {
   block: 'block the task (the note becomes the inbox context)',
   reopen: 'back to ready',
   unready: 'ready → backlog (not picked until ready again)',
-  cancel: 'cancel the task (runs: only a duplicate a run created, with -m <why> and --duplicate-of <KEY>)',
+  cancel:
+    'cancel the task (runs: a backlog/ready duplicate no other run holds, with -m <why> and --duplicate-of <KEY>; the owner gets a notice)',
+  release: 'give back a task you hold: in_progress → ready, -m <why> required (runs: only their own tasks)',
 };
 
 const taskActions = TASK_ACTIONS.map((action): Command => ({
@@ -314,7 +317,7 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           'duplicate-of': {
             type: 'string' as const,
             value: '<KEY>',
-            description: 'the task this one duplicates (required when a run cancels a task, task VM-243)',
+            description: 'the task this one duplicates (required when a run cancels a task, tasks VM-243, VM-885)',
           },
         }
       : {}),
@@ -336,6 +339,7 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
     const duplicateOf = action === 'cancel' ? ctx.str('duplicate-of') : undefined;
     const noBrowser = action === 'verify' && ctx.flag('no-browser');
     if (noBrowser && !note?.trim()) throw new UsageError('--no-browser needs a reason: -m "<why>"', ctx.command);
+    if (action === 'release' && !note?.trim()) throw new UsageError('release needs a reason: -m "<why>"', ctx.command);
     // Every action op shares params, body and response; one member keeps the generic call cheap to type-check.
     const op = ACTION_OPS[action] as 'startTask';
     const t = await ctx.call(op, {

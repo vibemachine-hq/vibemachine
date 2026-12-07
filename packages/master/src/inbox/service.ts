@@ -46,6 +46,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { MIRROR_SCAN_GATE } from '../git/mirrors.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
+import { DUPLICATE_NOTICE_KEEP, DUPLICATE_NOTICE_REOPEN, isDuplicateNotice } from '../tasks/duplicate-notice.js';
 import {
   DESIGN_APPROVE,
   isDesignReview,
@@ -745,6 +746,19 @@ export class InboxService {
           count++;
           return;
         }
+        // A duplicate notice (task VM-885) is information: after a week it stays cancelled, nothing to review.
+        if (item && item.status === 'open' && isDuplicateNotice(item)) {
+          const at = this.iso();
+          const updated =
+            this.repos.inbox.update(item.id, {
+              status: 'resolved',
+              answer: { option: DUPLICATE_NOTICE_KEEP, text: null, by: AUTO_ACTOR, at },
+              thread: [...item.thread, { by: AUTO_ACTOR, text: 'Resolved by itself: the task stays cancelled.', at }],
+            }) ?? item;
+          this.publish('inbox.resolved', updated, AUTO_ACTOR, `${item.title} (stays cancelled)`);
+          count++;
+          return;
+        }
         // Re-checked inside the transaction: answered in the meantime → nothing to do.
         if (!item || item.status !== 'open' || !item.default_option || item.type === 'approval') return;
         const answer = { option: item.default_option, text: null, by: AUTO_ACTOR, at: this.iso() };
@@ -823,6 +837,11 @@ export class InboxService {
         this.opts.tasks.act(t, approve ? 'done' : 'reject', system, text ?? undefined);
       }
       updated = this.resolveSilently(updated, who.actor, 'approval decided');
+    } else if (item.type === 'proposal' && isDuplicateNotice(item)) {
+      // A run cancelled a duplicate (task VM-885): Reopen puts the task back, anything else keeps it cancelled.
+      const reopen = answer.option === DUPLICATE_NOTICE_REOPEN;
+      if (reopen) this.opts.tasks.reopenCancelledDuplicate(item, system);
+      updated = this.resolveSilently(updated, who.actor, reopen ? 'duplicate reopened' : 'duplicate stays cancelled');
     } else if (item.type === 'owner_task') {
       // An owner check of a task (task VM-113): Done → done, Failed (or anything else) → back to ready with the note.
       const ok = answer.option === 'done';

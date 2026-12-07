@@ -272,7 +272,9 @@ describe('task status machine (task 19)', () => {
       expect(r.status, `${action} from ${from}`).toBe(409);
       expect(r.body.error?.code).toBe('invalid_transition');
     }
-    expect((await act(t.key, 'start', merge)).body.status).toBe('in_progress');
+    // A merge run starts only merge tasks (VM-885); the owner starts it.
+    expect((await act(t.key, 'start', merge)).status).toBe(403);
+    expect((await act(t.key, 'start')).body.status).toBe('in_progress');
     expect((await act(t.key, 'start', dev)).status).toBe(409);
     for (const action of ['verify', 'done', 'reject', 'reopen', 'cancel']) {
       expect((await act(t.key, action, dev)).status, action).toBe(403);
@@ -411,8 +413,8 @@ describe('POST /tasks/bulk (task 19)', () => {
   });
 });
 
-describe('runs cancel duplicates a run created (task VM-243)', () => {
-  it('a run cancels a run-created task with a reason and duplicate_of; owner/controller tasks and bare cancels are refused', async () => {
+describe('runs cancel duplicates (tasks VM-243, VM-885)', () => {
+  it('a run cancels a run-created task with a reason and duplicate_of; bare cancels are refused', async () => {
     const dev = runToken('dev');
     const otherRun = runToken('dev');
     const original = await add({ title: 'Background tasks in the UI' });
@@ -426,11 +428,7 @@ describe('runs cancel duplicates a run created (task VM-243)', () => {
     expect((await cancel(dup.key, { note: 'same thing' })).status).toBe(400);
     expect((await cancel(dup.key, { note: 'same thing', duplicate_of: dup.key })).status).toBe(400);
     expect((await cancel(dup.key, { note: 'same thing', duplicate_of: 'NOPE-9' })).status).toBe(400);
-    // The owner's task stays the owner's: 403 with a pointer to the controller.
-    const refused = await cancel(original.key, { note: 'dup', duplicate_of: dup.key });
-    expect(refused.status).toBe(403);
-    expect(refused.body.error?.message).toMatch(/only tasks a run of this project created.*ask the project controller/);
-    // A task of another project created by a run there: refused too (and invisible to this run's project anyway).
+    // Owner-filed duplicates too since VM-885 (packages/master/test/task-actions.test.ts).
     const done = await cancel(dup.key, { note: 'VM covers it fully', duplicate_of: original.key });
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     expect(done.body.status).toBe('cancelled');

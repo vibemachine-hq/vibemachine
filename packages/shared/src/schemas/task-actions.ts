@@ -10,4 +10,6 @@ export const TASK_ACTIONS = [
   'reopen',
   'unready',
   'cancel',
+  /** A run gives back a task it holds (`in_progress` → `ready`, note required; task VM-885). */
+  'release',
 ] as const;

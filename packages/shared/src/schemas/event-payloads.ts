@@ -137,6 +137,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  /** A task given back by a run (task VM-885): in_progress → ready, with the run's note. */
+  .define(v1('task.released', loose({ task: Task, note: z.string() })))
   .define(v1('inbox.created', InboxItem))
   .define(v1('inbox.resolved', InboxItem))
   .define(v1('inbox.answered', InboxItem))
