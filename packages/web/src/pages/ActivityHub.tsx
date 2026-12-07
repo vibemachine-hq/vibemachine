@@ -21,10 +21,12 @@ export const ACTIVITY_HUB_LABEL = 'Activity · Jobs · History';
 
 export function ActivityHub({ tab }: { tab: ActivityTab }) {
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    // A block, not a flex column: the tab pages centre themselves with `mx-auto`, which in a flex column turns off
+    // stretching and sizes them to their content — wide tables and chip rows then scroll the whole page sideways.
+    <div className="mx-auto max-w-[1240px] min-w-0">
       <nav
         aria-label="Activity, jobs and history"
-        className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}
+        className={`mb-3 flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}
       >
         {ACTIVITY_TABS.map((t) => {
           const on = t.key === tab;
