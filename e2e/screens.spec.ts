@@ -14683,6 +14683,39 @@ test('settings: research runs — provider, model and effort rows; research in t
   await check(page, w, info, 'project-skills-research');
 });
 
+test('prompt builder: the dev Testing group shows and saves verification and allow e2e (VM-1123)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type Doc = { data: { prompt_builder?: { dev?: { verification?: string; allow_e2e?: boolean } } } };
+  const project = async () => (await (await page.request.get(`${base()}/api/v1/projects/shop/config`)).json()) as Doc;
+  const before = (await project()).data.prompt_builder?.dev ?? {};
+  await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+  await settle(page);
+  await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'dev' }).click();
+  const verification = page.getByRole('combobox', { name: 'What the run verifies' });
+  const e2e = page.getByRole('switch', { name: /^Allow e2e tests/ });
+  await expect(verification).toBeVisible();
+  await expect(e2e).toHaveAttribute('aria-checked', 'false');
+  await verification.selectOption('full');
+  await e2e.click();
+  await verification.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'prompts-dev-testing');
+  await page.getByRole('button', { name: 'Save new version' }).click();
+  await expect
+    .poll(async () => (await project()).data.prompt_builder?.dev)
+    .toMatchObject({
+      verification: 'full',
+      allow_e2e: true,
+    });
+  // Back to the seeded project layer.
+  const versions = page.getByRole('list', { name: 'Prompt builder versions' });
+  await versions.getByRole('button', { name: 'Revert' }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
+  await expect.poll(async () => (await project()).data.prompt_builder?.dev?.allow_e2e).toBe(before.allow_e2e);
+  expect(w.problems).toEqual([]);
+});
+
 test('settings: review-queue gate switch next to the test threshold, default on (VM-305)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/settings?setting=alternation.review_gate`);

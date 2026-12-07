@@ -1,4 +1,4 @@
-import { SCHEDULED_MODES, type HistoryEntry } from '@vibem/shared';
+import { DEV_VERIFICATION, SCHEDULED_MODES, type HistoryEntry } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   BUILDER_MODES,
@@ -88,6 +88,28 @@ describe('builder modes (VM-262)', () => {
     for (const m of BUILDER_MODES) expect(OPTION_GROUPS[m].length).toBeGreaterThan(0);
     expect(OPTION_GROUPS.research.flatMap((g) => g.options.map((o) => o.key))).toEqual(['forbid']);
     expect(withValue({}, 'research', 'extra', 'Cite sources.')).toEqual({ research: { extra: 'Cite sources.' } });
+  });
+});
+
+describe('dev testing options (VM-1123)', () => {
+  it('the Testing group offers verification and allow_e2e and saves them in the dev layer', () => {
+    const testing = OPTION_GROUPS.dev.find((g) => g.title === 'Testing')!;
+    expect(testing.options.map((o) => o.key)).toEqual([
+      'targeted_tests',
+      'verification',
+      'allow_e2e',
+      'full_gate',
+      'ui_checks',
+    ]);
+    const verification = testing.options.find((o) => o.key === 'verification')!;
+    expect(verification.kind === 'enum' && verification.choices.map(([v]) => v)).toEqual([...DEV_VERIFICATION]);
+    expect(testing.options.find((o) => o.key === 'allow_e2e')?.kind).toBe('bool');
+    let d = withValue({}, 'dev', 'verification', 'full');
+    d = withValue(d, 'dev', 'allow_e2e', true);
+    expect(d).toEqual({ dev: { verification: 'full', allow_e2e: true } });
+    expect(mergePatch({ dev: { verification: 'targeted' } }, d)).toEqual({
+      dev: { verification: 'full', allow_e2e: true },
+    });
   });
 });
 

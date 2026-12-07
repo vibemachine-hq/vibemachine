@@ -47,6 +47,17 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
       title: 'Testing',
       options: [
         { key: 'targeted_tests', label: 'Run the covering tests before each commit', kind: 'bool' },
+        // VM-1031 settings, on this page too (VM-1123).
+        {
+          key: 'verification',
+          label: 'What the run verifies',
+          kind: 'enum',
+          choices: [
+            ['targeted', 'Touched code only'],
+            ['full', 'Full unit suite too'],
+          ],
+        },
+        { key: 'allow_e2e', label: 'Allow e2e tests (off: test runs run them)', kind: 'bool' },
         {
           key: 'full_gate',
           label: 'Full quality gate at session end',
