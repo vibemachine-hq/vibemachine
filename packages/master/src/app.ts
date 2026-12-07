@@ -225,7 +225,9 @@ import {
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
 import { registerPipelineRoutes } from './api/pipelines.js';
+import { PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineService } from './pipelines/service.js';
+import type { PipelineTargets } from './pipelines/targets.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
@@ -469,6 +471,14 @@ export interface AppDeps {
   remoteInfo?: typeof gitRemoteInfo;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
+  /** Runners of pipeline step targets (VM-988; the real ones come with VM-848 and later); fakes in tests. */
+  pipelineTargets?: PipelineTargets;
+  /** Shorter timeout minutes, retry waits and abort grace for pipeline tests. */
+  pipelineTiming?: {
+    minuteMs?: number;
+    abortGraceMs?: number;
+    sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  };
   /** The Telegram Bot API (task 88); fetch by default, a fake in tests. */
   telegramApi?: TelegramApi;
   /** ntfy publishing (task 289); fetch by default, a fake in tests. */
@@ -561,6 +571,8 @@ export async function buildApp({
   lsRemote,
   remoteInfo,
   pushTransport,
+  pipelineTargets,
+  pipelineTiming,
   telegramApi,
   ntfyTransport,
   nodeTls,
@@ -1161,8 +1173,25 @@ export async function buildApp({
         redact: (text) => redactor.redactString(text),
         ...(bus ? { events: bus } : {}),
         onError: (err, job) => app.log.error({ err, job_id: job.id }, 'job bookkeeping failed'),
+        // Pipeline runs have a queue of their own (VM-988).
+        kinds: { except: [PIPELINE_RUN_JOB] },
       })
     : undefined;
+  // Pipeline runs (SPEC §17.45.5, task VM-988): `pipeline_run` jobs, at most `pipelines.max_parallel` at once.
+  const pipelineJobs = db
+    ? new JobService({
+        db,
+        now,
+        redact: (text) => redactor.redactString(text),
+        ...(bus ? { events: bus } : {}),
+        onError: (err, job) => app.log.error({ err, job_id: job.id }, 'pipeline job bookkeeping failed'),
+        kinds: { only: [PIPELINE_RUN_JOB] },
+        concurrency: () =>
+          resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.pipelines
+            .max_parallel,
+      })
+    : undefined;
+  if (jobs && pipelineJobs) jobs.addPeer(pipelineJobs);
   // Node resource history (task VM-310): heartbeats folded into 1m/15m buckets, pruned by the gc job.
   const nodeHistory = db ? new NodeResourceHistory({ repo: db.repos.nodeSamples, now }) : undefined;
   // The master's own memory (task VM-723): sampled every 15 s, also without an in-process node.
@@ -3359,10 +3388,15 @@ export async function buildApp({
               setImmediate(() => confirmations.onAnswered(item));
             } else if (event.type === 'job.finished') {
               const job = (event.data as { job?: Job }).job;
-              if (job) setImmediate(() => confirmations.onJobFinished(job));
+              // Not after close: a job a shutdown ended must not reach a closed database.
+              if (job) setImmediate(() => !closed && confirmations.onJobFinished(job));
             }
           });
-          app.addHook('onClose', async () => void off());
+          let closed = false;
+          app.addHook('onClose', async () => {
+            closed = true;
+            off();
+          });
         }
         // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
         runService?.setControllerNotes((actor) => confirmations.takeNotes(actor));
@@ -3679,7 +3713,27 @@ export async function buildApp({
               }
             : {}),
         });
-        registerPipelineRoutes(api, { repos: db.repos }, pipelines);
+        const pipelineRuns = pipelineJobs
+          ? new PipelineRunService({
+              repos: db.repos,
+              pipelines,
+              jobs: pipelineJobs,
+              targets: pipelineTargets ?? {},
+              ...(secretVault ? { secrets: secretVault } : {}),
+              redact: (text) => redactor.redactString(text),
+              ...(bus ? { events: bus } : {}),
+              now,
+              ...(pipelineTiming ?? {}),
+            })
+          : undefined;
+        if (pipelineRuns && pipelineJobs) {
+          app.addHook('onReady', async () => {
+            pipelineJobs.start();
+            pipelineRuns.recover();
+          });
+          app.addHook('onClose', async () => pipelineJobs.stop());
+        }
+        registerPipelineRoutes(api, { repos: db.repos }, pipelines, pipelineRuns);
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,

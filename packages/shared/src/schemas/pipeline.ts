@@ -400,3 +400,123 @@ export const PipelinePlan = named(
   }),
 );
 export type PipelinePlan = z.infer<typeof PipelinePlan>;
+
+// ── runs (SPEC §17.45.5, task VM-988) ─────────────────────────────────────────
+
+export const PIPELINE_RUN_STATUSES = [
+  'queued',
+  'waiting_window',
+  'waiting_approval',
+  'running',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'rejected',
+  'skipped',
+] as const;
+export type PipelineRunStatus = (typeof PIPELINE_RUN_STATUSES)[number];
+/** Statuses a run never leaves. */
+export const PIPELINE_RUN_TERMINAL: readonly PipelineRunStatus[] = [
+  'succeeded',
+  'failed',
+  'cancelled',
+  'rejected',
+  'skipped',
+];
+
+export const PIPELINE_STEP_STATUSES = ['pending', 'running', 'succeeded', 'failed', 'skipped', 'cancelled'] as const;
+export type PipelineStepStatus = (typeof PIPELINE_STEP_STATUSES)[number];
+
+/** Step outputs (`key=value` lines of `$VIBEM_OUTPUT`): at most 64 keys of 4 KiB each. */
+export const PIPELINE_OUTPUT_MAX_KEYS = 64;
+export const PIPELINE_OUTPUT_MAX_BYTES = 4096;
+/** Tail of a step's log that is kept (§17.45.5). */
+export const PIPELINE_STEP_LOG_MAX_BYTES = 256 * 1024;
+
+export const PipelineRunStep = named(
+  'PipelineRunStep',
+  z.object({
+    name: z.string(),
+    /** `main` steps, or `rollback` steps (run after a step failed with `on_failure: rollback`). */
+    phase: z.enum(['main', 'rollback']),
+    target: z.enum(PIPELINE_TARGET_KINDS),
+    status: z.enum(PIPELINE_STEP_STATUSES),
+    attempts: z.int(),
+    exit_code: z.int().nullable(),
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+    duration_ms: z.int().nullable(),
+    /** What the step wrote to `$VIBEM_OUTPUT` (later steps get `VIBEM_STEP_<STEP>_<KEY>`). */
+    outputs: z.record(z.string(), z.string()),
+    /** Why it failed or was skipped (`timed out after 15 min`, `copied from run …`). */
+    error: z.string().nullable(),
+  }),
+);
+export type PipelineRunStep = z.infer<typeof PipelineRunStep>;
+
+export const PipelineRunTrigger = z.object({
+  type: z.string(),
+  event_seq: z.int().nullable(),
+  /** Git ref and commit the trigger names (merge, tag), else null. */
+  ref: z.string().nullable(),
+  sha: z.string().nullable(),
+  /** The event's data (or the webhook body); reaches steps only as `VIBEM_TRIGGER_JSON`. */
+  data: z.record(z.string(), z.unknown()),
+});
+export type PipelineRunTrigger = z.infer<typeof PipelineRunTrigger>;
+
+export const PipelineRun = named(
+  'PipelineRun',
+  z.object({
+    id: Ulid,
+    version: Version,
+    pipeline_id: Ulid,
+    pipeline_name: z.string(),
+    /** The definition version the run uses (a rerun keeps it). */
+    pipeline_version: z.int(),
+    project_id: Ulid.nullable(),
+    trigger: PipelineRunTrigger,
+    /** Variables given for this run (`--var`), on top of the pipeline's. */
+    vars: z.record(z.string(), z.string()),
+    status: z.enum(PIPELINE_RUN_STATUSES),
+    steps: z.array(PipelineRunStep),
+    /** The run this one reruns (`/rerun`), and the step it started from. */
+    rerun_of: Ulid.nullable(),
+    from_step: z.string().nullable(),
+    /** The `pipeline_run` job (§17.20) once the run got its turn. */
+    job_id: Ulid.nullable(),
+    error: z.string().nullable(),
+    created_by: z.string(),
+    created_at: Timestamp,
+    started_at: Timestamp.nullable(),
+    ended_at: Timestamp.nullable(),
+  }),
+  'A run of a pipeline (SPEC §17.45.5): its trigger, status and steps',
+);
+export type PipelineRun = z.infer<typeof PipelineRun>;
+
+/** `GET /pipeline-runs/:id`: the run with every step's log (redacted tail). */
+export const PipelineRunDetail = named(
+  'PipelineRunDetail',
+  PipelineRun.extend({ logs: z.record(z.string(), z.string()) }),
+);
+export type PipelineRunDetail = z.infer<typeof PipelineRunDetail>;
+
+/** `POST /pipelines/:id/run`: a manual run. */
+export const PipelineRunRequest = named(
+  'PipelineRunRequest',
+  z.strictObject({
+    /** Variables for this run, on top of the pipeline's (the run records them; a rerun reuses them). */
+    vars: PipelineVars.optional(),
+    /** Start at this step (name or 1-based number); earlier steps are skipped. */
+    from_step: z.union([PipelineName, z.int().min(1)]).optional(),
+  }),
+);
+export type PipelineRunRequest = z.infer<typeof PipelineRunRequest>;
+
+/** `POST /pipeline-runs/:id/rerun`: the same version, trigger, commits and vars, from a step (default the failed one). */
+export const PipelineRerunRequest = named(
+  'PipelineRerunRequest',
+  z.strictObject({ from_step: z.union([PipelineName, z.int().min(1)]).optional() }),
+);
+export type PipelineRerunRequest = z.infer<typeof PipelineRerunRequest>;

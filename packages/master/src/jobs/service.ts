@@ -6,7 +6,7 @@
  */
 import { JOB_TERMINAL, type Job, type JobStatus, type JsonObject } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import type { JobInput, JobUpdate } from '../db/repositories/jobs.js';
+import type { JobInput, JobKindFilter, JobUpdate } from '../db/repositories/jobs.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 
@@ -36,7 +36,7 @@ export interface JobServiceOptions {
   /** Clock in ms (tests). */
   now?: () => number;
   /** Master jobs running at once (default 1: the Pi is not a server). */
-  concurrency?: number;
+  concurrency?: number | (() => number);
   /** Delay before retry n is `base_ms * 2^(n-1)`, capped at `max_ms`. */
   backoff?: { base_ms: number; max_ms: number };
   /** Redacts secrets in log lines. */
@@ -44,6 +44,11 @@ export interface JobServiceOptions {
   /** Timer functions (tests can stub them). */
   timers?: { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
   onError?: (err: unknown, job: Job) => void;
+  /**
+   * The kinds this queue takes (task VM-988): a queue of its own for some kinds (`only`), the main queue leaves them
+   * out (`except`). Absent = every kind.
+   */
+  kinds?: JobKindFilter;
 }
 
 export const JOB_LOG_LIMIT = 2000;
@@ -68,7 +73,7 @@ export class JobService {
   private readonly runners = new Map<string, JobRunner>();
   private readonly active = new Map<string, Active>();
   private readonly now: () => number;
-  private readonly concurrency: number;
+  private readonly limit: () => number;
   private readonly backoff: { base_ms: number; max_ms: number };
   private readonly timers: NonNullable<JobServiceOptions['timers']>;
   private started = false;
@@ -76,7 +81,8 @@ export class JobService {
 
   constructor(private readonly opts: JobServiceOptions) {
     this.now = opts.now ?? Date.now;
-    this.concurrency = Math.max(1, opts.concurrency ?? 1);
+    const c = opts.concurrency ?? 1;
+    this.limit = () => Math.max(1, typeof c === 'function' ? c() : c);
     this.backoff = opts.backoff ?? { base_ms: 2000, max_ms: 5 * 60_000 };
     this.timers = opts.timers ?? {
       set: (fn, ms) => {
@@ -121,6 +127,23 @@ export class JobService {
 
   kinds(): string[] {
     return [...this.runners.keys()];
+  }
+
+  /** Queues of their own (`kinds.only`) that cancel and retry their jobs here go to (task VM-988). */
+  private readonly peers: JobService[] = [];
+
+  addPeer(peer: JobService): void {
+    this.peers.push(peer);
+  }
+
+  private owner(job: Job): JobService | undefined {
+    return this.takes(job.kind) ? undefined : this.peers.find((p) => p.takes(job.kind));
+  }
+
+  /** Whether this queue takes jobs of `kind` (its kind filter). */
+  takes(kind: string): boolean {
+    const k = this.opts.kinds;
+    return (!k?.only || k.only.includes(kind)) && !k?.except?.includes(kind);
   }
 
   /**
@@ -185,6 +208,8 @@ export class JobService {
 
   /** Cancels a queued job at once; a running one is aborted and ends `cancelled` when its runner returns. */
   cancel(job: Job, actor: string): Job {
+    const peer = this.owner(job);
+    if (peer) return peer.cancel(job, actor);
     if (JOB_TERMINAL.includes(job.status)) {
       throw new HttpError(409, 'invalid_transition', `cannot cancel a job that is ${job.status}`, {
         from: job.status,
@@ -223,6 +248,8 @@ export class JobService {
 
   /** Queues a failed or cancelled job again with a fresh attempt budget. */
   retry(job: Job, actor: string): Job {
+    const peer = this.owner(job);
+    if (peer) return peer.retry(job, actor);
     const requeued = this.atomic(() => {
       const j = this.repo.transition(job.id, ['failed', 'cancelled'], {
         status: 'queued',
@@ -265,7 +292,7 @@ export class JobService {
     if (this.started) return;
     this.started = true;
     for (const job of this.repo.byStatus('running')) {
-      if (job.runs_on !== 'master' || this.active.has(job.id)) continue;
+      if (job.runs_on !== 'master' || this.active.has(job.id) || !this.takes(job.kind)) continue;
       this.atomic(() => {
         const exhausted = job.attempts >= job.max_attempts;
         const j = this.repo.transition(job.id, ['running'], {
@@ -298,10 +325,10 @@ export class JobService {
 
   /** Starts runnable jobs up to the concurrency limit (does not wait for them). Returns the started job ids. */
   tick(): string[] {
-    const free = this.concurrency - this.counted();
+    const free = this.limit() - this.counted();
     if (free <= 0) return [];
     const ids: string[] = [];
-    for (const job of this.repo.runnable(this.iso(), free + this.active.size)) {
+    for (const job of this.repo.runnable(this.iso(), free + this.active.size, this.opts.kinds)) {
       if (ids.length >= free) break;
       if (this.active.has(job.id)) continue;
       if (this.execute(job)) ids.push(job.id);
@@ -335,7 +362,7 @@ export class JobService {
     if (!this.started) return;
     if (this.timer !== undefined) this.timers.clear(this.timer);
     this.timer = undefined;
-    if (this.counted() < this.concurrency && this.repo.runnable(this.iso(), 1).length > 0) {
+    if (this.counted() < this.limit() && this.repo.runnable(this.iso(), 1, this.opts.kinds).length > 0) {
       this.timer = this.timers.set(() => {
         this.timer = undefined;
         this.tick();
@@ -343,7 +370,7 @@ export class JobService {
       }, 0);
       return;
     }
-    const next = this.repo.nextWakeup();
+    const next = this.repo.nextWakeup(this.opts.kinds);
     if (next !== null) {
       const delay = Math.max(0, Date.parse(next) - this.now());
       this.timer = this.timers.set(

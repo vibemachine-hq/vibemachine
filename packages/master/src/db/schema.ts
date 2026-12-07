@@ -38,6 +38,9 @@ import type {
   PausePointTrigger,
   DeployAction,
   PipelineRules,
+  PipelineRunStatus,
+  PipelineRunStep,
+  PipelineRunTrigger,
   PipelineStep,
   PipelineTrigger,
   DeploymentStatus,
@@ -1367,6 +1370,50 @@ export const pipelines = sqliteTable(
     updated_at: text('updated_at').notNull(),
   },
   (t) => [uniqueIndex('pipelines_project_name_uq').on(t.project_id, t.name)],
+);
+
+/** Runs of a pipeline (SPEC §17.45.5, task VM-988): trigger, status and steps; the work is a `pipeline_run` job. */
+export const pipelineRuns = sqliteTable(
+  'pipeline_runs',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    pipeline_id: text('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    pipeline_name: text('pipeline_name').notNull(),
+    pipeline_version: integer('pipeline_version').notNull(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    trigger: json<PipelineRunTrigger>('trigger').notNull(),
+    vars: json<Record<string, string>>('vars').notNull(),
+    status: text('status').$type<PipelineRunStatus>().notNull(),
+    steps: json<PipelineRunStep[]>('steps').notNull(),
+    rerun_of: text('rerun_of'),
+    from_step: text('from_step'),
+    job_id: text('job_id'),
+    error: text('error'),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    started_at: text('started_at'),
+    ended_at: text('ended_at'),
+  },
+  (t) => [
+    index('pipeline_runs_pipeline_idx').on(t.pipeline_id, t.created_at),
+    index('pipeline_runs_status_idx').on(t.status),
+  ],
+);
+
+/** A pipeline run step's log (the redacted tail, §17.45.5): one row per step. */
+export const pipelineRunLogs = sqliteTable(
+  'pipeline_run_logs',
+  {
+    run_id: text('run_id')
+      .notNull()
+      .references(() => pipelineRuns.id, { onDelete: 'cascade' }),
+    step: text('step').notNull(),
+    text: text('text').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.run_id, t.step] })],
 );
 
 /** Deployments of an environment (task 160): status, the commit per repo, the job that ran it. */

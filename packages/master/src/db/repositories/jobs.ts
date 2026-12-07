@@ -1,5 +1,5 @@
 import type { Job, JobLogLine, JobScope, JobStatus, JsonObject } from '@vibem/shared';
-import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import { jobLogs, jobs } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
@@ -16,6 +16,18 @@ export interface JobInput {
 }
 
 export type JobUpdate = Partial<Omit<Job, 'id' | 'version' | 'kind' | 'created_at' | 'created_by'>>;
+
+/** Which job kinds a queue takes (task VM-988: pipeline runs have a queue of their own). */
+export interface JobKindFilter {
+  only?: readonly string[];
+  except?: readonly string[];
+}
+
+const kindWhere = (k: JobKindFilter | undefined) =>
+  and(
+    k?.only ? inArray(jobs.kind, [...k.only]) : undefined,
+    k?.except?.length ? notInArray(jobs.kind, [...k.except]) : undefined,
+  );
 
 export interface JobListFilter {
   project_id?: string;
@@ -87,12 +99,13 @@ export function jobRepository({ db, newId, now }: RepoContext) {
     },
 
     /** Queued master jobs whose backoff has elapsed, oldest first. */
-    runnable(at: string, limit: number): Job[] {
+    runnable(at: string, limit: number, kinds?: JobKindFilter): Job[] {
       return db
         .select()
         .from(jobs)
         .where(
           and(
+            kindWhere(kinds),
             eq(jobs.status, 'queued'),
             eq(jobs.runs_on, 'master'),
             or(isNull(jobs.next_attempt_at), lte(jobs.next_attempt_at, at)),
@@ -104,11 +117,11 @@ export function jobRepository({ db, newId, now }: RepoContext) {
     },
 
     /** Earliest `next_attempt_at` of queued master jobs waiting for their backoff (null when none). */
-    nextWakeup(): string | null {
+    nextWakeup(kinds?: JobKindFilter): string | null {
       const row = db
         .select({ at: sql<string | null>`min(${jobs.next_attempt_at})` })
         .from(jobs)
-        .where(and(eq(jobs.status, 'queued'), eq(jobs.runs_on, 'master')))
+        .where(and(kindWhere(kinds), eq(jobs.status, 'queued'), eq(jobs.runs_on, 'master')))
         .get();
       return row?.at ?? null;
     },

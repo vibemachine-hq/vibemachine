@@ -1368,6 +1368,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'runs',
     },
+    'pipelines.max_parallel': {
+      label: 'Parallel pipeline runs',
+      description:
+        'Most pipeline runs going at once on the master, across all pipelines (one run per pipeline at a time). ' +
+        'They have a queue of their own, so they never wait behind other master jobs.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      effect: 'immediate',
+      unit: 'runs',
+    },
     'cluster.slice_hours': {
       label: 'Fair share slice',
       description:

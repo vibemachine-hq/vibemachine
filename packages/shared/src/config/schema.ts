@@ -1109,6 +1109,8 @@ function build() {
        */
       placement_wait_minutes: z.number().int().min(1).max(1440),
     }),
+    /** Pipeline runs (SPEC §17.45.5, task VM-988): at most this many at once on the master, a queue of their own. */
+    pipelines: obj({ max_parallel: z.number().int().min(1).max(8) }),
     guards: obj({
       /** Work runs by mode. */
       run: byMode(runGuardLimits),
@@ -1583,6 +1585,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
+  pipelines: { max_parallel: 2 },
   guards: {
     run: {
       dev: {
