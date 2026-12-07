@@ -181,6 +181,7 @@ export function Button({
   type = 'button',
   label,
   square = false,
+  className = '',
 }: {
   kind?: keyof typeof BTN;
   children: ReactNode;
@@ -191,6 +192,8 @@ export function Button({
   label?: string;
   /** Icon-only: a 32 px square on desktop (tables with several row actions, task 396); 44 px tall on phones. */
   square?: boolean;
+  /** Extra classes (e.g. `max-w-full` for a button with a long label in a wrapping row, VM-1083). */
+  className?: string;
 }) {
   return (
     <button
@@ -199,7 +202,7 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={label}
-      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-[12px] disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 ${square ? 'w-8 px-0 max-md:w-11' : 'px-3'} ${BTN[kind]}`}
+      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-[12px] disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 ${square ? 'w-8 px-0 max-md:w-11' : 'px-3'} ${BTN[kind]} ${className}`}
     >
       {children}
     </button>

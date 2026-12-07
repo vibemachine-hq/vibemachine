@@ -45,6 +45,8 @@ describe('chat request card (task VM-994)', () => {
     expect(html).toContain('Or write your own answer…');
     expect(html).toContain('Send answer');
     expect(html).toContain('Dismiss');
+    // VM-1083: a quick answer is never wider than the card; the full text is its tooltip.
+    expect(html).toMatch(/<button[^>]*title="eu-west"[^>]*class="[^"]*max-w-full/);
   });
 
   it('afterwards one line: the answer, or why there is none', () => {

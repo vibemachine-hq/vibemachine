@@ -49,8 +49,9 @@ function PendingRequest({ request, spec }: { request: ChatRequest; spec: ChatReq
       {spec.options?.length ? (
         <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Quick answers">
           {spec.options.map((o) => (
-            <Button key={o} disabled={busy} onClick={() => answer.mutate(o)}>
-              <span className="max-w-[40ch] truncate">{o}</span>
+            // Never wider than the card (VM-1083: a long option stuck out past it on a phone).
+            <Button key={o} className="max-w-full" title={o} disabled={busy} onClick={() => answer.mutate(o)}>
+              <span className="max-w-[40ch] min-w-0 truncate">{o}</span>
             </Button>
           ))}
         </div>
