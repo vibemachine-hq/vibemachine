@@ -12071,6 +12071,86 @@ test('chat attachments: paste a PNG and drop a log into the controller composer,
   await check(page, w, info, 'chat-attachments-sent');
 });
 
+test('chat attachments: annotate a pasted screenshot (rectangle, arrow, text, blur) and send it; the blur is burned in (VM-1004)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'paste is a desktop gesture; the editor itself is the same on phones');
+  const w = watch(page);
+  const ctl = await interceptController(page);
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  await page.locator('textarea[aria-label="Message"]').click();
+  await pastePng(page, 640, 400);
+  const tray = page.getByLabel('Attachments');
+  await expect(page.getByTestId('attachment-thumb')).toHaveCount(1);
+  await tray.getByTestId('attachment-annotate').click();
+  const dialog = page.getByRole('dialog', { name: /^Annotate pasted-/ });
+  const canvas = dialog.getByTestId('annotate-canvas');
+  await expect(canvas).toBeVisible();
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  const drag = async (fx1: number, fy1: number, fx2: number, fy2: number) => {
+    const b = (await canvas.boundingBox())!;
+    await page.mouse.move(b.x + b.width * fx1, b.y + b.height * fy1);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * fx2, b.y + b.height * fy2, { steps: 4 });
+    await page.mouse.up();
+  };
+  // Rectangle is the default tool.
+  await drag(0.1, 0.05, 0.45, 0.3);
+  await dialog.getByRole('radio', { name: 'Arrow' }).click();
+  await drag(0.9, 0.95, 0.7, 0.7);
+  await dialog.getByRole('radio', { name: 'Text' }).click();
+  await dialog.getByLabel('Text', { exact: true }).fill('500 here');
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.08);
+  // Blur over the "Checkout error 500" line (drawn at half height).
+  await dialog.getByRole('radio', { name: 'Blur' }).click();
+  await drag(0.05, 0.38, 0.6, 0.58);
+  await expect(canvas).toHaveAttribute('aria-label', /with 4 marks$/);
+  await check(page, w, info, 'chat-annotate');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(tray.getByText(/-annotated\.png$/)).toBeVisible();
+  await expect(tray.locator('li').first()).toContainText('annotated');
+  await page.locator('textarea[aria-label="Message"]').fill('The error is marked');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => ctl.sent()).not.toBeNull();
+  const a = ctl.sent()!.attachments![0]!;
+  expect(a.mime).toBe('image/png');
+  expect(a.name).toMatch(/^pasted-\d{4}-\d{2}-\d{2}-\d{6}-annotated\.png$/);
+  // The pixels that were sent: inside the blurred band every run of one colour is whole 8 px blocks (no text edges).
+  const rows = await page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const g = c.getContext('2d')!;
+    g.drawImage(img, 0, 0);
+    const out: number[][] = [];
+    for (let y = 176; y < 220; y += 3) {
+      const d = g.getImageData(64, y, 256, 1).data;
+      const runs: number[] = [];
+      let len = 1;
+      for (let x = 1; x < 256; x++) {
+        const same = d[x * 4] === d[x * 4 - 4] && d[x * 4 + 1] === d[x * 4 - 3] && d[x * 4 + 2] === d[x * 4 - 2];
+        if (same) len++;
+        else {
+          runs.push(len);
+          len = 1;
+        }
+      }
+      runs.push(len);
+      out.push(runs);
+    }
+    return out;
+  }, a.data);
+  expect(rows.some((r) => r.length >= 3)).toBe(true);
+  for (const r of rows) for (const len of r.slice(1, -1)) expect(len % 8).toBe(0);
+});
+
 test('chat attachments: an oversized image is downscaled in the browser before sending (task 537)', async ({
   page,
 }, info) => {

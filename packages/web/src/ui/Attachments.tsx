@@ -5,7 +5,7 @@
  * Prepared attachments show as thumbnails/chips with a remove button until the message is sent.
  */
 import type { MessageAttachment } from '@vibem/shared';
-import { FileText, ImagePlus, Paperclip, X } from 'lucide-react';
+import { FileText, ImagePlus, Paperclip, PenLine, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import {
   DEFAULT_ATTACHMENT_LIMITS,
@@ -17,6 +17,7 @@ import {
   type AttachmentDraft,
   type AttachmentLimits,
 } from './attachments.js';
+import { AnnotateDialog } from './AnnotateDialog.js';
 import { idbStore, type DraftAttachmentStore } from './drafts.js';
 import { useGlobalEffectiveConfig } from './slots.js';
 
@@ -31,6 +32,11 @@ export interface ComposerAttachments {
   problem: string | null;
   add(files: readonly File[], pasted?: boolean): Promise<void>;
   remove(id: string): void;
+  /**
+   * Replaces an image with its annotated version (VM-1004): the PNG goes through the same preparation (limits,
+   * downscaling) and takes the original's place; a rejection carries the message.
+   */
+  replace(id: string, file: File): Promise<void>;
   clear(): void;
   payload(): MessageAttachment[];
   /** For the composer's textarea/input: pasted files become attachments, pasted text stays text. */
@@ -129,6 +135,11 @@ export function useComposerAttachments(
     problem: draftsProblem(drafts, limits),
     add,
     remove: (id) => setDrafts((prev) => prev.filter((d) => d.id !== id)),
+    replace: async (id, file) => {
+      const next = await prepareFile(file, limits);
+      const annotated = { ...next, note: next.note ? `annotated · ${next.note}` : 'annotated' };
+      setDrafts((prev) => prev.map((d) => (d.id === id ? annotated : d)));
+    },
     clear: () => {
       setDrafts([]);
       setError(null);
@@ -242,10 +253,18 @@ export function AttachButtons({
 
 /** Thumbnails (images) and chips (files) with remove buttons, plus problems; nothing while empty. */
 export function AttachmentTray({ att }: { att: ComposerAttachments }) {
+  const [annotating, setAnnotating] = useState<AttachmentDraft | null>(null);
   const note = att.problem ?? att.error;
   if (att.drafts.length === 0 && !att.busy && !note) return null;
   return (
     <div className="flex flex-col gap-1.5" aria-label="Attachments">
+      {annotating ? (
+        <AnnotateDialog
+          draft={annotating}
+          onSave={(file) => att.replace(annotating.id, file)}
+          onClose={() => setAnnotating(null)}
+        />
+      ) : null}
       {att.drafts.length || att.busy ? (
         <ul className="flex flex-wrap items-end gap-2">
           {att.drafts.map((d) => (
@@ -271,6 +290,18 @@ export function AttachmentTray({ att }: { att: ComposerAttachments }) {
                   {d.note ? ` · ${d.note}` : ''}
                 </span>
               </span>
+              {d.kind === 'image' && d.preview ? (
+                <button
+                  type="button"
+                  onClick={() => setAnnotating(d)}
+                  aria-label={`Annotate ${d.name}`}
+                  title="Mark the problem: rectangle, arrow, text, blur"
+                  data-testid="attachment-annotate"
+                  className="absolute right-0.5 bottom-0.5 inline-flex h-6 w-6 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-tx max-md:h-8 max-md:w-8"
+                >
+                  <PenLine size={13} aria-hidden="true" />
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => att.remove(d.id)}
