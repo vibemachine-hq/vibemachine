@@ -62,11 +62,14 @@ export function RequestShell({
   title,
   icon,
   state = 'pending',
+  lead = 'Request from',
   children,
 }: {
   request: ChatRequest;
   title: string;
   icon?: ReactNode;
+  /** The words before the sender: a table or chart (VM-1003) is `Shown by`. */
+  lead?: string;
   /** A live card that stays open after it was answered (VM-1001 progress) passes its state. */
   state?: ChatRequest['state'];
   children: ReactNode;
@@ -83,7 +86,7 @@ export function RequestShell({
     >
       <p className="flex items-center gap-1.5 text-[11px] text-tx3">
         {icon ?? <MessageSquareMore size={13} className="shrink-0 text-ac" aria-hidden="true" />}
-        <span>{`Request from ${senderOf(request.created_by)} · `}</span>
+        <span>{`${lead} ${senderOf(request.created_by)} · `}</span>
         <time dateTime={request.created_at} title={messageFullTime(request.created_at)}>
           {messageTime(request.created_at)}
         </time>

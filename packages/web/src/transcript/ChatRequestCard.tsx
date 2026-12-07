@@ -3,13 +3,14 @@
 // answer. The answer reaches the session as a message (and wakes a sleeping one). Widgets of other kinds (secret,
 // questions, apply as owner) render here too as they arrive (VM-995: SecretRequestCard; VM-996: QuestionsRequestCard,
 // FormRequestCard; VM-998: OwnerActionRequestCard; VM-999: PlanRequestCard; VM-1000: DiffRequestCard; VM-1001:
-// ProgressRequestCard; VM-1002: FollowUpRequestCard).
+// ProgressRequestCard; VM-1002: FollowUpRequestCard; VM-1003: DataRequestCard for tables and charts).
 import type { ChatRequest, ChatRequestTextSpec } from '@vibem/shared';
 import { useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { AREA, Button } from '../pages/controls.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
+import { DataRequestCard } from './DataRequestCard.js';
 import { DiffRequestCard } from './DiffRequestCard.js';
 import { FollowUpRequestCard } from './FollowUpRequestCard.js';
 import { FormRequestCard } from './FormRequestCard.js';
@@ -30,6 +31,7 @@ export function ChatRequestCard({ request }: { request: ChatRequest }) {
   if (request.kind === 'diff') return <DiffRequestCard request={request} />;
   if (request.kind === 'progress') return <ProgressRequestCard request={request} />;
   if (request.kind === 'follow_up') return <FollowUpRequestCard request={request} />;
+  if (request.kind === 'table' || request.kind === 'chart') return <DataRequestCard request={request} />;
   const spec = request.spec as ChatRequestTextSpec;
   if (request.state !== 'pending') return <ChatRequestDone request={request} title={spec.title} />;
   return <PendingRequest request={request} spec={spec} />;
