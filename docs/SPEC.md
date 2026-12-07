@@ -2689,7 +2689,11 @@ event's `data.placement`.
   steer, takeover (and so Discuss from the Inbox, which opens the controller chat) — takes images and files: paste
   (Ctrl+V of a screenshot or copied files), drag & drop onto the composer, the file picker (paperclip) and the
   photo picker (`accept="image/*"`: camera or gallery on a phone). They show as thumbnails/chips with a remove button
-  until sent; a message may be attachments only. The browser downscales images of `attachments.image_types` to
+  until sent; a message may be attachments only. An image's **Annotate** button (task VM-1004) opens an editor with
+  Rectangle, Arrow, Text and Blur (Undo, Clear): the canvas shows exactly what is sent, and Save renders a new PNG
+  (`<name>-annotated.png`, note `annotated`) that replaces the attachment — marks are burned in, and Blur pixelates the
+  region's own pixels (blocks of ~1/80 of the long side) before the other marks are drawn, so nothing under it
+  survives in the sent image or the stored artifact; the original stays in the browser. The browser downscales images of `attachments.image_types` to
   `image_max_px` on the long side and re-encodes them until they fit `image_max_mb` (a GIF within the limits is sent as
   it is). The message routes (`POST /runs/:id/input`, `/runs/:id/steer`, `/projects/:id/controller`, `/controller`,
   `/projects/:id/chats`) take `attachments: [{name, mime?, data (base64)}]` (≤ 20, body limit ~34 MB). The master
