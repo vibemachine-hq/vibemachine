@@ -3,11 +3,11 @@
 //    scripted from Bitbucket Cloud's documented REST API 2.0 answers, since no test workspace was available — and run
 //    through the same recorder and scrubber as real recordings;
 //  - live against Bitbucket Cloud with a test account (never the gate):
-//      VIBEM_IT_BITBUCKET_USER=<account name> VIBEM_IT_BITBUCKET_TOKEN=<app password with every repo/PR scope> \
+//      VIBEM_IT_BITBUCKET_USER=<account name> VIBEM_IT_BITBUCKET_TOKEN=<app password, every repo/PR/webhook scope> \
 //      VIBEM_IT_BITBUCKET_SCOPED_TOKEN=<app password with repository read only> VIBEM_IT_BITBUCKET_WORKSPACE=<ws> \
 //      [VIBEM_FIXTURES_RECORD=1] pnpm vitest run packages/master/test/bitbucket.contract.test.ts
 //    which re-records the fixtures with VIBEM_FIXTURES_RECORD=1.
-// Scenarios: ok = a user credential with repository:admin/delete/write and pullrequest:write; missing_scopes = one
+// Scenarios: ok = a user credential with repository:admin/delete/write, pullrequest:write and webhook; missing_scopes = one
 // with `repository` (read) only; unauthorized = a wrong token; unreachable = refused. Plus a workspace access token
 // (Bearer, no account) outside the shared suite.
 import { readFileSync } from 'node:fs';
@@ -84,16 +84,11 @@ describe('bitbucket adapter on fixtures (VM-1160)', () => {
     }
   });
 
-  it('ok: repos, push, pull requests, branch restrictions and merges; never per-run tokens or webhooks yet', async () => {
+  it('ok: repos, push, pull requests, branch restrictions, merges and webhooks; never per-run tokens', async () => {
     const { adapter, token } = replayed('ok');
     const r = await adapter.test(config(token, REPLAY_WS, REPLAY_USER));
     expect(r).toMatchObject({ ok: true, reachable: true, identity: REPLAY_USER, version: null });
-    expect(r.capabilities.filter((c) => !c.ok).map((c) => c.name)).toEqual([
-      'scoped_tokens',
-      'webhooks',
-      'push_events',
-      'machine_account',
-    ]);
+    expect(r.capabilities.filter((c) => !c.ok).map((c) => c.name)).toEqual(['scoped_tokens', 'machine_account']);
   });
 
   it('missing_scopes: a read-only credential reads repos and names the scopes of the rest', async () => {
@@ -108,6 +103,8 @@ describe('bitbucket adapter on fixtures (VM-1160)', () => {
     expect(by.get('pull_requests')?.missing_scopes).toEqual(['pullrequest:write']);
     expect(by.get('branch_protection')?.missing_scopes).toEqual(['repository:admin']);
     expect(by.get('merge')?.missing_scopes).toEqual(['repository:write']);
+    expect(by.get('webhooks')?.missing_scopes).toEqual(['webhook']);
+    expect(by.get('push_events')?.missing_scopes).toEqual(['webhook']);
   });
 
   it('unauthorized: Bitbucket rejected the credential, health marks it revoked', async () => {

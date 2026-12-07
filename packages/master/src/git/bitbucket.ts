@@ -9,8 +9,8 @@
  *
  * Files are committed through `POST /src` (one commit, also into an empty repo). Like GitHub, no per-run tokens are
  * minted (`scopedTokens` false). Branch restrictions (no force push, no deletion, pushes only by the credential's
- * account) and server-side merges through a pull request (VM-1161). Webhooks (VM-1162) come later: until then pull
- * requests and pushes are polled.
+ * account) and server-side merges through a pull request (VM-1161). Repo webhooks to the master signed with the
+ * project's secret (`X-Hub-Signature`, VM-1162).
  */
 import type { FetchLike } from './fetch.js';
 import { fetchFailure } from './fetch.js';
@@ -34,6 +34,7 @@ import {
   type CreateRepoInput,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
+  type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
   type ListPullRequestsOptions,
@@ -74,7 +75,6 @@ export interface BitbucketProviderOptions {
 /** What Bitbucket Cloud cannot do (yet) here, shown by `check()`. */
 export const BITBUCKET_DEGRADED = [
   "No per-run tokens: nodes clone and push with this credential; runs fetch through the master's read-only git proxy.",
-  'No webhooks yet (VM-1162): pull requests are polled every git.poll_minutes.',
 ];
 
 /** Added for an access token: it has no account to restrict pushes to. */
@@ -590,6 +590,30 @@ export class BitbucketProvider implements GitProvider {
       }
       await sleep(500);
     }
+  }
+
+  // ── webhooks (VM-1162) ───────────────────────────────────────────────────
+
+  /**
+   * The repo's webhook to the master: one hook per URL with the events and the secret (Bitbucket signs each delivery,
+   * `X-Hub-Signature: sha256=…`); an existing hook with the same URL is updated (events, secret, active).
+   */
+  async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
+    const base = `${this.repoPath(input.repo)}/hooks`;
+    const existing = (await this.pages<{ uuid?: string; url?: string }>(base)).find((h) => h.url === input.url);
+    const body = {
+      description: 'VibeMachine',
+      url: input.url,
+      active: true,
+      secret: input.secret,
+      events: input.events,
+    };
+    const r = existing?.uuid
+      ? await this.request('PUT', `${base}/${enc(existing.uuid)}`, { body, allow: [400] })
+      : await this.request('POST', base, { body, allow: [400] });
+    if (r.status >= 300)
+      throw new GitProviderError('invalid', `Bitbucket refused the webhook${serverMessage(r.body)}`, r.status);
+    return { status: existing?.uuid ? 'updated' : 'created', events: [...input.events] };
   }
 
   // ── plumbing ───────────────────────────────────────────────────────────────

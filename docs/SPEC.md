@@ -5974,8 +5974,12 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   into `base` (an open one is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
   when that is refused a `merge_commit`; a merge Bitbucket finishes in the background (202) is polled; a missing
   `base` is created at `head`; a conflict declines the pull request the merge opened and changes nothing.
-  `deleteMergedBranch` deletes only a branch that `merge-base` shows is contained in `base`. Webhooks (VM-1162) are
-  not supported yet — pull requests are polled; per-run tokens and machine accounts never.
+  `deleteMergedBranch` deletes only a branch that `merge-base` shows is contained in `base`. Webhooks (VM-1162;
+  scope `webhook`): `ensureWebhook` keeps one repo hook per URL (events `repo:push`, `repo:commit_status_*`,
+  `pullrequest:*`, `issue:*`, the project's secret); the master's `/webhooks/bitbucket/:project` checks
+  `X-Hub-Signature` (HMAC-SHA256) and maps the event key onto the same handling as the other kinds (a sync pass for
+  pull requests and issues, `repo.pushed`/`repo.tagged` per change of a `repo:push`, a FAILED commit status → note
+  or CI bug task). Per-run tokens and machine accounts never.
   Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
   (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,

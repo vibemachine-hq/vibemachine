@@ -410,6 +410,44 @@ describe('BitbucketProvider (VM-1160)', () => {
     });
   });
 
+  it('ensureWebhook creates one hook per URL with the secret and events, else updates it (VM-1162)', async () => {
+    let hooks: { uuid: string; url: string }[] = [];
+    const s = scripted({
+      [`GET ${R}/hooks`]: () => [200, { values: hooks }],
+      [`POST ${R}/hooks`]: () => [201, {}],
+      [`PUT ${R}/hooks/%7Bh1%7D`]: () => [200, {}],
+    });
+    const p = provider(s.fetchFn);
+    const input = {
+      repo: 'app',
+      url: 'https://vm.example.com/api/v1/webhooks/bitbucket/shop',
+      secret: 'x',
+      events: ['repo:push'],
+    };
+    expect(await p.ensureWebhook(input)).toEqual({ status: 'created', events: ['repo:push'] });
+    expect(JSON.parse(String(s.calls.at(-1)!.body))).toEqual({
+      description: 'VibeMachine',
+      url: input.url,
+      active: true,
+      secret: 'x',
+      events: ['repo:push'],
+    });
+    hooks = [
+      { uuid: '{h0}', url: 'https://elsewhere.example.com/hook' },
+      { uuid: '{h1}', url: input.url },
+    ];
+    expect(await p.ensureWebhook(input)).toEqual({ status: 'updated', events: ['repo:push'] });
+    expect(s.calls.at(-1)).toMatchObject({ method: 'PUT', path: `${R}/hooks/%7Bh1%7D` });
+    const refused = scripted({
+      [`GET ${R}/hooks`]: () => [200, { values: [] }],
+      [`POST ${R}/hooks`]: () => [400, { type: 'error', error: { message: 'Invalid URL' } }],
+    });
+    await expect(provider(refused.fetchFn).ensureWebhook(input)).rejects.toMatchObject({
+      code: 'invalid',
+      message: expect.stringMatching(/Invalid URL/),
+    });
+  });
+
   it('mints no per-run tokens and never sends a request without a token', async () => {
     const p = provider(scripted({}).fetchFn);
     await expect(p.issueScopedToken()).rejects.toMatchObject({ code: 'unauthorized' });
