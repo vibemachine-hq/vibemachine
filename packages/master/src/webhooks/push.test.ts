@@ -216,3 +216,26 @@ describe('push webhooks (task VM-784)', () => {
     ).toEqual({ branch: 'x', before: sha('a'), after: null });
   });
 });
+
+describe('deliveries tell the integration poller that webhooks reach the master (VM-859)', () => {
+  it('only authenticated deliveries count, whatever the event', async () => {
+    const delivered: string[] = [];
+    const h = new GitWebhooks({
+      repos: mdb.repos,
+      vault: { get: (n) => (n === webhookSecretName(projectId) ? {} : undefined), reveal: () => SECRET },
+      tasks: { create: vi.fn(), handoff: vi.fn() } as never,
+      events,
+      pushSettleMs: 0,
+      delivered: (id) => delivered.push(id),
+    });
+    await deliver(h, 'github', 'ping', { zen: 'hi' });
+    expect(delivered).toEqual([projectId]);
+    const raw = JSON.stringify({ zen: 'forged' });
+    expect(
+      await h.receive('shop', raw, { event: 'ping', signature: 'ab'.repeat(32), delivery: null }, 'github'),
+    ).toMatchObject({
+      status: 401,
+    });
+    expect(delivered).toEqual([projectId]);
+  });
+});
