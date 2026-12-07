@@ -13368,8 +13368,10 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   });
   await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
   await settle(page);
-  await expect(page.getByText(/^confirms itself/)).toBeVisible();
-  await expect(page.getByText(/An agent decided this on its own/)).toBeVisible();
+  // In the opened item: list cards and bundle rows say "confirms itself in …" too (VM-1200, other tests' items).
+  const opened = page.getByTestId('inbox-expanded');
+  await expect(opened.getByText(/^confirms itself/)).toBeVisible();
+  await expect(opened.getByText(/An agent decided this on its own/)).toBeVisible();
   await check(page, w, info, 'inbox-agent-decision-detail');
   // Change needs a text first (phones too: picking Change never answers on its own).
   await page.getByRole('button', { name: /^B\s*Change/ }).click();
