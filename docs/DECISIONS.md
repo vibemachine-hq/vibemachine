@@ -3550,3 +3550,43 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   request time (no sign-in, tokens, secret values, danger switches, shells), same replay with the owner's
   credentials and the same audit. The diff is computed in the browser from before/after (the transcript's line diff),
   so the session only sends the two texts it already has.
+- **2026-12-07 — Task actions for runs: release, start by mode, cancel any unstarted duplicate (task VM-885).** Per the
+  VM-803 proposal (T-actions) and the owner's answer to its Q1. (1) `release` is a new status action (`POST
+  /tasks/:id/release`, `tasks.release`, every role): a run gives back an `in_progress` task it holds with a required
+  note; the note is appended to the handoff, the task leaves `run.task_ids`, and `task.released` is emitted besides the
+  usual `task.updated` (the board and lanes keep following `task.updated`). Owner and controllers may release too; the
+  holders are then steered off it like on a status patch. (2) `start` by a merge, research or design run is limited to
+  what the scheduler routes to its mode (`merge`; `modes.<mode>.task_types`, or the mode's own type when the mode is
+  off). A task already in the run's `task_ids` is always startable (a run started for it), and an explicit
+  `tasks.start: allow` lifts the limit, like VM-886's scope rules. Dev and chat stay unrestricted. (3) A run's
+  duplicate cancel now takes any `backlog`/`ready` task, whoever filed it, unless another active run holds it; run-filed
+  tasks in later statuses (allowed by VM-243) are no longer cancellable by runs — started work is planning. The
+  original must be open or done. Checks run status/holder first (403/409) and then the inputs (400). (4) The owner's
+  notice is a low-urgency, non-blocking `proposal` item with Keep (default) / Reopen, identified by `dedup_key`
+  `cancelled-duplicate:<status>:<task id>`, because non-blocking notices (VM-882) do not exist yet; it is excluded from
+  stale detection (its task is cancelled by design) and resolves itself as Keep after 7 days instead of staying
+  `expired` for review. Reopen restores the status the task had rather than `ready`, so a backlog idea stays in the
+  backlog. (VM-882 kept it a `proposal`: it has a real choice, Reopen, which a notice does not.)
+- **2026-12-07 — Notices are an inbox type of their own (task VM-882).** The VM-803 proposal allowed either a new kind
+  or a `proposal` with a single OK. A new type `notice` was chosen: the web inbox can list it as FYI (never "Needs
+  you"), push can skip it, and the post-run "Needs you" check does not mistake it for the run having asked — a
+  `proposal` is all three. Notices come only through `POST /projects/:id/notices` (`vibem notice`), never `POST
+  /inbox`, so the type always means "nobody answers". They resolve themselves after a fixed 7 days (resolved, not
+  `expired`: nothing to review) rather than a config key, and a lane notice lives in the inbox item's `dedup_key`
+  (`notice-lane:<lane id>`) instead of a new column. "Until the lane's next merge" = until a `run.merged` event of a
+  run of that lane newer than the notice. The duplicate-cancel notice of VM-885 stays a `proposal` because it offers
+  Reopen. The run protocol names `vibem notice` and `vibem task release`; the dev/test/merge harness token budgets grew
+  by 40/15/15 for it.
+- **2026-12-07 — Deferred follow-ups: a backlog task plus a trigger row; "merged" = done, "deployed" by time (task
+  VM-887).** A follow-up is an ordinary task in `backlog` (so the scheduler never offers it and the board shows it)
+  with a row in a new `followups` table (migration `0106_followups`) holding the trigger. "Merged" is the task being
+  `done`: a task is only verified after its work is on the merge branch (VM-529), so no git check is needed in the
+  master. "Deployed" compares times instead of commit ancestry, which the master cannot check without git: a
+  succeeded deployment that started after the task was done deployed the merge branch with it (deployments start
+  from the `merge_to` heads unless a source is given). For the platform itself, `@master` means the running master's
+  build time (`build-info.json`) is after the task was done; a master from sources (no build time) never fires it.
+  Triggers are checked at creation, on every stored event of the project (cheap: only projects with waiting rows) and
+  by a 5-minute sweep. A controller follow-up does not make its task ready (that would hand controller work to a dev
+  run); it sends the controller a message and leaves the task in the backlog for the controller to close. Research
+  and design runs may file follow-ups of any type, because the task is always backlog (VM-880's rule for them). The
+  dev/test/merge harness budgets grew by 35/30/35 tokens for the protocol line.

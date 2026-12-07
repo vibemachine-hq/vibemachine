@@ -45,6 +45,12 @@ export const INBOX_TYPES = [
    * or when the next digest arrives.
    */
   'digest',
+  /**
+   * A non-blocking notice (task VM-882): a heads-up or information from a run or controller that nobody has to answer
+   * (`vibem notice`). Low urgency, one option `ok`; never sent into a controller session, no push, not a "Needs you"
+   * item; resolves itself after `NOTICE_TTL_DAYS`.
+   */
+  'notice',
 ] as const;
 export const InboxType = named('InboxType', z.enum(INBOX_TYPES));
 export type InboxType = z.infer<typeof InboxType>;
@@ -226,6 +232,23 @@ export const InboxGroupKey = named(
 );
 
 /** `POST /inbox` (`vibem ask`, `vibem propose`, `vibem approve-request`). */
+/** A notice resolves itself after this many days (task VM-882). */
+export const NOTICE_TTL_DAYS = 7;
+
+/** `POST /projects/:id/notices` (task VM-882): a heads-up or information; nobody answers it. */
+export const NoticeCreate = named(
+  'NoticeCreate',
+  z.object({
+    /** The notice (markdown); its first line is the title. */
+    text: z.string().trim().min(1).max(4000),
+    /** An open lane (key or ULID): the notice is shown in the run context of the lane's dev runs until its next merge. */
+    lane: z.string().min(1).max(64).optional(),
+    /** Tasks (keys or ids) of the project: linked, and the notice is added to each as a task note. */
+    tasks: z.array(z.string().min(1).max(64)).max(20).optional(),
+  }),
+);
+export type NoticeCreate = z.input<typeof NoticeCreate>;
+
 export const InboxCreate = named(
   'InboxCreate',
   z

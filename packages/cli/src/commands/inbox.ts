@@ -659,6 +659,85 @@ export const inboxCommands: Command[] = [
     },
   },
   {
+    path: ['followup'],
+    summary:
+      'file a deferred follow-up: a backlog task that fires when a task merges, is deployed or an item is answered ' +
+      '(task VM-887) — not a controller request',
+    args: [{ name: 'what', required: true }],
+    options: {
+      project: projectOpt,
+      description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'details (markdown)' },
+      when: {
+        type: 'string',
+        value: '<trigger>',
+        description: 'merged:<KEY> | deployed:<KEY>[@<env>] (@master = the master itself) | answered:<inbox id>',
+      },
+      for: {
+        type: 'string',
+        value: 'dev|controller',
+        description: 'dev (default): becomes ready; controller: a message',
+      },
+    },
+    async run(ctx) {
+      const when = ctx.str('when');
+      if (!when)
+        throw new UsageError('--when is required: merged:<KEY>, deployed:<KEY>[@<env>] or answered:<id>', ctx.command);
+      const target = ctx.str('for');
+      if (target !== undefined && target !== 'dev' && target !== 'controller') {
+        throw new UsageError('--for must be dev or controller', ctx.command);
+      }
+      const description = await textArg(ctx, ctx.str('description'));
+      const r = await ctx.call('addFollowup', {
+        params: { id: ctx.project() },
+        body: {
+          title: ctx.arg('what') as string,
+          when,
+          ...(description !== undefined ? { description } : {}),
+          ...(target ? { for: target } : {}),
+        },
+      });
+      ctx.print(r, () => [
+        `follow-up ${r.task.key} ${r.followup.status} (${r.followup.when}, for ${r.followup.for}): ${r.task.title}`,
+      ]);
+    },
+  },
+  {
+    path: ['notice'],
+    summary:
+      'post a heads-up or information nobody has to answer (no controller turn, no push; task VM-882) — not a question',
+    args: [{ name: 'text', required: true }],
+    options: {
+      project: projectOpt,
+      lane: {
+        type: 'string',
+        value: '<lane>',
+        description: "an open lane (key): shown in the run context of the lane's dev runs until its next merge",
+      },
+      task: {
+        type: 'string',
+        short: 't',
+        multiple: true,
+        value: '<KEY>',
+        description: 'a task it concerns (repeatable): linked, and added to the task as a note',
+      },
+    },
+    async run(ctx) {
+      const text = (await textArg(ctx, ctx.arg('text') as string)) ?? '';
+      if (!text.trim()) throw new UsageError('the notice is empty', ctx.command);
+      const tasks = ctx
+        .strs('task')
+        .flatMap((t) => t.split(','))
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const lane = ctx.str('lane');
+      const item = await ctx.call('addNotice', {
+        params: { id: ctx.project() },
+        body: { text, ...(lane ? { lane } : {}), ...(tasks.length ? { tasks } : {}) },
+      });
+      ctx.print(item, () => [`posted ${inboxLine(item)}`]);
+    },
+  },
+  {
     path: ['propose'],
     summary: 'propose something to the owner (a proposal inbox item)',
     args: [{ name: 'title', required: true }],

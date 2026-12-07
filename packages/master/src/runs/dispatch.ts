@@ -43,13 +43,14 @@ import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems, toolInstallKey } from '../inbox/health.js';
+import { NOTICE_LANE_PREFIX } from '../inbox/notice.js';
 import type { NodeService } from '../nodes/index.js';
 import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
 import { applyNodeCeilings } from './node-ceilings.js';
 import { runNodeMounts } from '../nodes/mounts.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
-import { assembleContext, taskTerms, type AssembledContext } from './context.js';
+import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
@@ -85,7 +86,9 @@ import {
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
-    Partial<Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes' | 'environments'>>;
+    Partial<
+      Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes' | 'environments' | 'events'>
+    >;
   /**
    * The task a run works on, like `vibem next` with the run's id (its own task first; TaskService.next), with the
    * answered inbox items linked to it (task 46). Without it only the run's own first task goes into the prompt.
@@ -1657,6 +1660,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       // The approved designs a dev task depends on (VM-218): its run matches them.
       ...(task && run.mode === 'dev' ? { designs: approvedDesigns(repos, task) } : {}),
       ...(queue.length ? { queue, queueAnswers: answersByTask(repos, project.id, queue) } : {}),
+      // Heads-ups other runs posted to the lane since its last merge (task VM-882).
+      ...(run.mode === 'dev' && run.lane_id ? laneNotices(repos, run.project_id, run.lane_id) : {}),
       // Project controllers see the open tasks nobody gave a milestone (VM-340).
       ...(run.mode === 'controller' && !project.internal
         ? {
@@ -1810,4 +1815,33 @@ export function dockerInRunBudget(
   const mem = Math.max(memLimitMb, Math.ceil(services?.memory_mb ?? 0));
   const pids = Math.ceil(services?.pids ?? 0);
   return { mem_limit_mb: mem, ...(pids > DOCKER_IN_RUN_PIDS ? { max_pids: pids } : {}) };
+}
+
+/**
+ * The notices posted to a lane (task VM-882, `vibem notice --lane`) that no merge of the lane has passed yet: created
+ * after the newest `run.merged` of a run of that lane. Oldest first; none → nothing.
+ */
+export function laneNotices(
+  repos: Pick<Repositories, 'runs'> & Partial<Pick<Repositories, 'inbox' | 'lanes' | 'events'>>,
+  projectId: string,
+  laneId: string,
+): { notices: NonNullable<ContextInput['notices']> } | Record<string, never> {
+  const key = `${NOTICE_LANE_PREFIX}${laneId}`;
+  const items = (repos.inbox?.list({ project_id: projectId, type: 'notice' }) ?? []).filter((i) => i.dedup_key === key);
+  if (!items.length) return {};
+  const oldest = items.reduce((a, i) => (i.created_at < a ? i.created_at : a), items[0]!.created_at);
+  const lastMerge = (repos.events?.list({ type: 'run.merged', project_id: projectId, since: oldest }) ?? [])
+    .filter((e) => e.run_id && repos.runs.get(e.run_id)?.lane_id === laneId)
+    .reduce<string | null>((a, e) => (a === null || e.ts > a ? e.ts : a), null);
+  const shown = items
+    .filter((i) => lastMerge === null || i.created_at > lastMerge)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  if (!shown.length) return {};
+  const lane = repos.lanes?.get(laneId);
+  return {
+    notices: {
+      lane: lane?.key ?? laneId,
+      items: shown.map((i) => ({ id: i.id, by: i.created_by, at: i.created_at, text: i.context || i.title })),
+    },
+  };
 }

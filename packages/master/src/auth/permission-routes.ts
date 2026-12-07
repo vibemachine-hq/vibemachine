@@ -49,6 +49,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   dismissInboxSuggestion: 'inbox.answer',
   getInboxSecret: 'inbox.secret_answer',
   createRequest: 'controller.request',
+  addNotice: 'notice.create',
+  addFollowup: 'followup.create',
   // Runs and jobs
   getRun: 'runs.read_own',
   getRunGit: 'runs.read_own',

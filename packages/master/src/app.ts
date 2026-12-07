@@ -73,6 +73,7 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
+import { FollowupService } from './tasks/followups.js';
 import Fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -487,6 +488,8 @@ declare module 'fastify' {
     jobs: JobService | undefined;
     /** Inbox service (auto-resolve sweep, SPEC §17.24); undefined without a database. */
     inbox: InboxService | undefined;
+    /** Deferred follow-ups (task VM-887); absent without a database. */
+    followups?: FollowupService;
     /** Provisioning probes (task 503): the provisioning/diagnostic sessions open sessions and run commands here. */
     probes: ProbeService | undefined;
     /** Provisioning sessions (task 509); undefined without node TLS / a database. */
@@ -3358,7 +3361,23 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void offMerged());
         }
-        registerTaskRoutes(api, { repos: db.repos, now }, taskService, inbox, ownerCheckBuilds);
+        // Deferred follow-ups (task VM-887): a backlog task that fires when its trigger holds.
+        const followups = new FollowupService({
+          db,
+          tasks: taskService,
+          ...(bus ? { events: bus } : {}),
+          masterBuiltAt: () => masterBuildInfo.built_at,
+          ...(runService
+            ? {
+                sendController: (project: Project, text: string) => runService.controllerSend(project, text, 'system'),
+              }
+            : {}),
+          onError: (err) => app.log.warn({ err }, 'follow-up check failed'),
+        });
+        app.addHook('onReady', async () => followups.start());
+        app.addHook('onClose', async () => followups.stop());
+        app.decorate('followups', followups);
+        registerTaskRoutes(api, { repos: db.repos, now }, taskService, inbox, ownerCheckBuilds, followups);
         // Environments and deployments (SPEC §17.12, task 160): deploy actions run like automation scripts.
         const deployments = jobs
           ? new DeploymentService({

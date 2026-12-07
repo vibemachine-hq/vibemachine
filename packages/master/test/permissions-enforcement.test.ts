@@ -229,9 +229,10 @@ describe('service rules follow permissions.<role>', () => {
     expect((await call('PATCH', `/tasks/${t.id}`, pctl, { priority: 1 })).status).toBe(403);
   });
 
-  it('cancel: a run cancels an owner-filed task only with tasks.cancel; denied duplicates are refused', async () => {
+  it('cancel: a run cancels a started task only with tasks.cancel; denied duplicates are refused', async () => {
     const dev = newRun(project, 'dev');
-    const t = newTask(project, { status: 'ready' });
+    // In progress: beyond tasks.cancel_duplicate (backlog/ready only since VM-885).
+    const t = newTask(project, { status: 'in_progress' });
     const original = newTask(project, { status: 'ready' });
     const body = { note: 'same as the other one', duplicate_of: original.key };
     expect((await call('POST', `/tasks/${t.id}/cancel`, dev.token, body)).status).toBe(403);

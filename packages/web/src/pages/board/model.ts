@@ -43,6 +43,8 @@ export const ACTION_FROM: Record<TaskAction, readonly TaskStatus[]> = {
   reopen: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
   unready: ['ready'],
   cancel: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'],
+  // A run gives back its task (VM-885); the board offers reopen for the same move instead.
+  release: ['in_progress'],
 };
 
 export const ACTION_LABEL: Record<TaskAction, string> = {
@@ -55,6 +57,7 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   reopen: 'Reopen',
   unready: 'Back to backlog',
   cancel: 'Cancel task',
+  release: 'Release',
 };
 
 /** Actions whose note matters: block (the inbox item's context) and reject (becomes the handoff). */
@@ -736,6 +739,7 @@ const ACTION_OP = {
   reopen: 'reopenTask',
   unready: 'unreadyTask',
   cancel: 'cancelTask',
+  release: 'releaseTask',
 } as const satisfies Record<TaskAction, string>;
 
 /** Runs a status action with If-Match. */

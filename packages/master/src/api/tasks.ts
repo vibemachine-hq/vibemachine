@@ -4,6 +4,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
 import type { TaskService } from '../tasks/index.js';
+import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
@@ -25,7 +26,8 @@ type ActionRoute = (typeof routes)[
   | 'blockTask'
   | 'reopenTask'
   | 'unreadyTask'
-  | 'cancelTask'];
+  | 'cancelTask'
+  | 'releaseTask'];
 
 /** Tasks API (API.md "Tasks and milestones"): CRUD, status actions per role, handoff, assumptions, bulk. */
 export function registerTaskRoutes(
@@ -37,6 +39,7 @@ export function registerTaskRoutes(
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
   builds?: Pick<OwnerCheckBuilds, 'afterWaitOwner'>,
+  followups?: Pick<FollowupService, 'create'>,
 ): void {
   const now = deps.now ?? Date.now;
   const project = (ref: string) => {
@@ -130,6 +133,11 @@ export function registerTaskRoutes(
   registerRoute(api, routes.createRequest, deps, ({ params, body, principal }) =>
     service.request(project(params.id).id, body, who(principal)),
   );
+  // Deferred follow-ups (task VM-887).
+  registerRoute(api, routes.addFollowup, deps, ({ params, body, principal }) => {
+    if (!followups) throw new HttpError(503, 'unavailable', 'follow-ups are not available');
+    return followups.create(project(params.id).id, body, who(principal));
+  });
   registerRoute(api, routes.lookupTasks, deps, ({ query }) => ({ items: service.previews(query.keys) }));
   registerRoute(api, routes.getTask, deps, ({ params }) => service.load(params.id));
   // Writes honour `If-Match` (SPEC §17.1): `expectVersion` throws 409 version_conflict on a stale version.
@@ -192,6 +200,7 @@ export function registerTaskRoutes(
   action(routes.reopenTask, 'reopen');
   action(routes.unreadyTask, 'unready');
   action(routes.cancelTask, 'cancel');
+  action(routes.releaseTask, 'release');
   registerRoute(api, routes.waitOwner, deps, async ({ params, body, principal, expectVersion }) => {
     const actor = who(principal);
     const task = service.waitOwner(expectVersion(service.load(params.id)), body, actor);

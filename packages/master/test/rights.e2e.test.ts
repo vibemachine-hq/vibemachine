@@ -62,6 +62,12 @@ interface Fixture {
   filed: Task;
   /** A dev run of the role's project that the stop/steer/read calls aim at. */
   target: string;
+  /** VM-885: an owner-filed ready duplicate nobody holds, one an active peer run holds, an in-progress task the role
+   * holds (to release) and one the peer holds. */
+  ownerDup: Task;
+  heldDup: Task;
+  toRelease: Task;
+  heldElse: Task;
 }
 const fx = {} as Record<Role, Fixture>;
 let foreignRun = '';
@@ -140,6 +146,11 @@ beforeAll(async () => {
     const original = task(p, `original for ${role}`, { status: 'ready' });
     const peer = devRun(p);
     const runDup = task(p, `duplicate filed by a run near ${role}`, { status: 'ready', created_by: `run:${peer.id}` });
+    const ownerDup = task(p, `owner-filed duplicate near ${role}`, { status: 'backlog' });
+    const heldDup = task(p, `duplicate held by a peer near ${role}`, { status: 'ready' });
+    const toRelease = task(p, `to release by ${role}`, { status: 'in_progress' });
+    const heldElse = task(p, `held by a peer near ${role}`, { status: 'in_progress' });
+    db.repos.runs.update(peer.id, { status: 'running', task_ids: [heldDup.id, heldElse.id] });
     const isRun = (RUN_ROLES as readonly string[]).includes(role);
     const run = db.repos.runs.create({
       project_id: role === 'gctl' ? internal.id : p.id,
@@ -147,7 +158,7 @@ beforeAll(async () => {
       provider: 'claude',
       model: 'm',
       effort: 'low',
-      task_ids: [own.id, ownReady.id, ...(role === 'test' || role === 'ptest' ? [review.id] : [])],
+      task_ids: [own.id, ownReady.id, toRelease.id, ...(role === 'test' || role === 'ptest' ? [review.id] : [])],
     });
     const filed = task(p, `filed by ${role}`, {
       status: 'backlog',
@@ -167,6 +178,10 @@ beforeAll(async () => {
       parent,
       filed,
       target: targets[p.id]!,
+      ownerDup,
+      heldDup,
+      toRelease,
+      heldElse,
     };
   }
   // The scopes are the dispatcher's: run-scoped, project controller, global controller.
@@ -330,8 +345,9 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         call: (f) => ['POST', `/tasks/${f.own.id}/review`, {}],
       },
       {
+        // VM-885: merge runs start only merge tasks, research/design runs only their types (this one is a feature).
         row: 'tasks.start: a ready task it does not hold',
-        expect: 'ok 403 403 ok ok ok ok ok ok',
+        expect: 'ok 403 403 403 403 403 ok ok ok',
         call: (f) => ['POST', `/tasks/${f.original.id}/start`, {}],
       },
       {
@@ -349,13 +365,34 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         ],
       },
       {
-        row: 'tasks.cancel: an owner-filed duplicate',
+        // VM-885: any backlog/ready duplicate, whoever filed it (was controllers only); the owner gets a notice.
+        row: 'tasks.cancel_duplicate: an owner-filed duplicate',
+        expect: ALL_OK,
+        call: (f) => [
+          'POST',
+          `/tasks/${f.ownerDup.id}/cancel`,
+          { note: 'same as original', duplicate_of: f.original.key },
+        ],
+      },
+      {
+        row: 'tasks.cancel_duplicate: a duplicate another run holds',
         expect: CTL_ONLY,
         call: (f) => [
           'POST',
-          `/tasks/${f.ownerTask.id}/cancel`,
+          `/tasks/${f.heldDup.id}/cancel`,
           { note: 'same as original', duplicate_of: f.original.key },
         ],
+      },
+      {
+        // VM-885: every role gives back a task it holds (was nobody but controllers through reopen).
+        row: 'tasks.release: own in_progress task',
+        expect: ALL_OK,
+        call: (f, r) => ['POST', `/tasks/${f.toRelease.id}/release`, { note: `released by ${r}` }],
+      },
+      {
+        row: 'tasks.release: a task another run holds',
+        expect: CTL_ONLY,
+        call: (f, r) => ['POST', `/tasks/${f.heldElse.id}/release`, { note: `released by ${r}` }],
       },
       {
         row: 'tasks.set_status: reopen',
@@ -462,6 +499,22 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         row: 'controller.request: from its own run',
         expect: RUNS_ONLY,
         call: (f, r) => ['POST', `/runs/${f.run}/controller-request`, { summary: `rights test from ${r}` }],
+      },
+      {
+        // VM-882: every role posts notices (no answer, no controller turn).
+        row: 'notice.create: a heads-up',
+        expect: ALL_OK,
+        call: (f, r) => ['POST', `/projects/${f.project.id}/notices`, { text: `heads-up from ${r}` }],
+      },
+      {
+        // VM-887: every role files deferred follow-ups (a backlog task with a trigger).
+        row: 'followup.create: when its task merges',
+        expect: ALL_OK,
+        call: (f, r) => [
+          'POST',
+          `/projects/${f.project.id}/followups`,
+          { title: `follow-up by ${r}`, when: `merged:${f.original.key}` },
+        ],
       },
     ]);
   });

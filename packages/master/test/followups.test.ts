@@ -1,0 +1,315 @@
+// Deferred follow-ups (task VM-887, VM-803 T-followups, SPEC §4.3 "Follow-ups"): `vibem followup --when
+// merged:|deployed:|answered:` files a backlog task nobody is asked about before its trigger; then it becomes ready,
+// or a message to the project controller with --for controller. Event followup.fired.
+import type { ActivityEvent, FollowupCreated, Project, RunMode, Task } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/bus.js';
+import { FollowupService } from '../src/tasks/followups.js';
+import { TaskService, type TaskActor } from '../src/tasks/service.js';
+import { memoryDb } from './db.js';
+
+describe('follow-ups through the API', () => {
+  let mdb: MasterDatabase;
+  let app: FastifyInstance;
+  let tokens: TokenService;
+  let owner: string;
+  let project: Project;
+
+  beforeEach(async () => {
+    mdb = memoryDb();
+    tokens = new TokenService({ repos: mdb.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+    });
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    mdb.close();
+  });
+
+  type Err = { error?: { code: string; message: string } };
+  async function call<T = FollowupCreated>(method: string, url: string, payload?: object, bearer = owner) {
+    const res = await app.inject({
+      method: method as 'POST',
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${bearer}` },
+      ...(payload ? { payload } : {}),
+    });
+    return { status: res.statusCode, body: res.json() as T & Err };
+  }
+  function runToken(mode: RunMode = 'dev') {
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    return { id: run.id, token: tokens.create({ scope: `run:${run.id}` }).secret };
+  }
+  const events = (type: string) =>
+    (mdb.repos.events.list({ order: 'asc' }) as ActivityEvent[]).filter((e) => e.type === type);
+
+  it('merged: waits in the backlog, offered to nobody; when the task is done it becomes ready (followup.fired)', async () => {
+    const base = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Schema change',
+      created_by: 'owner',
+      status: 'review',
+    });
+    const dev = runToken('dev');
+    const res = await call(
+      'POST',
+      `/projects/${project.id}/followups`,
+      { title: 'Drop the old column', description: 'after the schema change', when: `merged:${base.key}` },
+      dev.token,
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const { followup, task } = res.body;
+    expect(followup).toMatchObject({
+      kind: 'merged',
+      ref_id: base.id,
+      for: 'dev',
+      status: 'waiting',
+      when: `merged:${base.key}`,
+    });
+    expect(task).toMatchObject({ status: 'backlog', labels: ['followup'], created_by: `run:${dev.id}` });
+    expect(task.description).toContain(`waits in the backlog until ${base.key} is merged (done)`);
+    // Nobody gets it before the trigger: not a dev run's next task.
+    const other = runToken('dev');
+    const next = await call<{ task: Task | null }>(
+      'GET',
+      `/projects/${project.id}/tasks/next?mode=dev`,
+      undefined,
+      other.token,
+    );
+    expect(next.body.task?.id ?? null).not.toBe(task.id);
+    expect(events('followup.fired')).toEqual([]);
+
+    expect((await call<Task>('POST', `/tasks/${base.key}/done`, {})).body.status).toBe('done');
+    const after = mdb.repos.tasks.get(task.id)!;
+    expect(after.status).toBe('ready');
+    expect(mdb.repos.followups.get(followup.id)!.status).toBe('fired');
+    const fired = events('followup.fired');
+    expect(fired).toHaveLength(1);
+    expect(fired[0]).toMatchObject({ task_id: task.id });
+    expect(fired[0]!.summary).toContain(`${base.key} is merged (done)`);
+  });
+
+  it('a trigger that already holds fires at once; bad triggers are 400; answered: puts the answer in a note', async () => {
+    const done = mdb.repos.tasks.create({ project_id: project.id, title: 'Done', created_by: 'owner', status: 'done' });
+    mdb.repos.tasks.update(done.id, { done_at: new Date().toISOString() });
+    const now = await call('POST', `/projects/${project.id}/followups`, { title: 'Now', when: `merged:${done.key}` });
+    expect(now.status).toBe(201);
+    expect(now.body.followup.status).toBe('fired');
+    expect(now.body.task.status).toBe('ready');
+
+    for (const when of [
+      'merged:NOPE-1',
+      'soon:SH-1',
+      `answered:${done.id}`,
+      `merged:${done.key}@prod`,
+      `deployed:${done.key}@nowhere`,
+    ]) {
+      expect((await call('POST', `/projects/${project.id}/followups`, { title: 'x', when })).status, when).toBe(400);
+    }
+
+    const q = await call<{ id: string }>('POST', '/inbox', {
+      type: 'question',
+      project_id: project.id,
+      title: 'Which region?',
+      options: [
+        { key: 'eu', label: 'EU' },
+        { key: 'us', label: 'US' },
+      ],
+    });
+    const fu = await call('POST', `/projects/${project.id}/followups`, {
+      title: 'Set the region',
+      when: `answered:${q.body.id}`,
+    });
+    expect(fu.body.followup.status).toBe('waiting');
+    expect((await call('POST', `/inbox/${q.body.id}/answer`, { option: 'eu', text: 'closest to users' })).status).toBe(
+      200,
+    );
+    expect(mdb.repos.followups.get(fu.body.followup.id)!.status).toBe('fired');
+    expect(mdb.repos.tasks.get(fu.body.task.id)!.status).toBe('ready');
+    const notes = mdb.repos.taskNotes!.list(fu.body.task.id).map((n) => n.text);
+    expect(notes.some((t) => t.includes('eu: closest to users'))).toBe(true);
+  });
+
+  it('every role may file one; a config layer can deny followup.create', async () => {
+    const base = mdb.repos.tasks.create({ project_id: project.id, title: 'B', created_by: 'owner', status: 'ready' });
+    const research = runToken('research');
+    // A research run files only its own types as tasks, but a follow-up (always backlog) of any type.
+    const ok = await call(
+      'POST',
+      `/projects/${project.id}/followups`,
+      { title: 'R', when: `merged:${base.key}` },
+      research.token,
+    );
+    expect(ok.status).toBe(201);
+    await call(
+      'PATCH',
+      `/projects/${project.id}/config`,
+      { permissions: { research: { followup: { create: 'deny' } } } },
+      owner,
+    );
+    const denied = await call(
+      'POST',
+      `/projects/${project.id}/followups`,
+      { title: 'R', when: `merged:${base.key}` },
+      research.token,
+    );
+    expect(denied.status).toBe(403);
+  });
+});
+
+describe('FollowupService triggers', () => {
+  let mdb: MasterDatabase;
+  let tasks: TaskService;
+  let projectId: string;
+  let builtAt: string | null;
+  let sent: { project: string; text: string }[];
+  let service: FollowupService;
+  const who: TaskActor = { kind: 'controller', actor: 'controller:test' };
+
+  beforeEach(() => {
+    mdb = memoryDb();
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    tasks = new TaskService({ db: mdb, events });
+    projectId = mdb.repos.projects.create({ slug: 'p', name: 'P' }).id;
+    builtAt = null;
+    sent = [];
+    service = new FollowupService({
+      db: mdb,
+      tasks,
+      events,
+      masterBuiltAt: () => builtAt,
+      sendController: (project, text) => {
+        sent.push({ project: project.id, text });
+        return Promise.resolve();
+      },
+    });
+  });
+  afterEach(() => {
+    service.stop();
+    mdb.close();
+  });
+
+  const doneTask = (doneAt: string) => {
+    const t = mdb.repos.tasks.create({ project_id: projectId, title: 'Base', created_by: 'owner', status: 'done' });
+    return mdb.repos.tasks.update(t.id, { done_at: doneAt })!;
+  };
+
+  it('deployed:<KEY>@<env>: only a succeeded deployment of that environment started after the task was done', () => {
+    const base = doneTask('2026-12-07T10:00:00.000Z');
+    const prod = mdb.repos.environments.create({
+      project_id: projectId,
+      name: 'prod',
+      deploy: { kind: 'script', command: 'true' },
+    });
+    const stage = mdb.repos.environments.create({
+      project_id: projectId,
+      name: 'stage',
+      deploy: { kind: 'script', command: 'true' },
+    });
+    const deploy = (envId: string, env: string, startedAt: string, status: 'succeeded' | 'failed' = 'succeeded') => {
+      const d = mdb.repos.environments.createDeployment({
+        project_id: projectId,
+        environment_id: envId,
+        environment: env,
+        status: 'queued',
+        triggered_by: 'owner',
+      });
+      mdb.repos.environments.updateDeployment(d.id, { status, started_at: startedAt } as never);
+    };
+    const { followup } = service.create(
+      projectId,
+      { title: 'Turn the flag on', when: `deployed:${base.key}@prod` },
+      who,
+    );
+    expect(followup.status).toBe('waiting');
+    deploy(prod.id, 'prod', '2026-12-07T09:00:00.000Z'); // before the task was done
+    deploy(stage.id, 'stage', '2026-12-07T11:00:00.000Z'); // another environment
+    deploy(prod.id, 'prod', '2026-12-07T11:00:00.000Z', 'failed');
+    expect(service.check(projectId)).toEqual([]);
+    deploy(prod.id, 'prod', '2026-12-07T12:00:00.000Z');
+    expect(service.check(projectId).map((f) => f.id)).toEqual([followup.id]);
+    expect(mdb.repos.tasks.get(followup.task_id)!.status).toBe('ready');
+  });
+
+  it('deployed:<KEY>@master waits for a master built after the task was done (the platform itself)', () => {
+    const base = doneTask('2026-12-07T10:00:00.000Z');
+    const { followup } = service.create(
+      projectId,
+      { title: 'Remove the override', when: `deployed:${base.key}@master` },
+      who,
+    );
+    expect(service.check()).toEqual([]);
+    builtAt = '2026-12-07T09:59:00.000Z';
+    expect(service.check()).toEqual([]);
+    builtAt = '2026-12-07T10:30:00.000Z';
+    expect(service.check().map((f) => f.id)).toEqual([followup.id]);
+  });
+
+  it('--for controller: the project controller gets a message; the task stays in the backlog with a note', async () => {
+    const base = mdb.repos.tasks.create({
+      project_id: projectId,
+      title: 'Base',
+      created_by: 'owner',
+      status: 'review',
+    });
+    const { followup, task } = service.create(
+      projectId,
+      {
+        title: 'Remove the pids override',
+        description: 'vibem config unset resources.limits.pids',
+        when: `merged:${base.key}`,
+        for: 'controller',
+      },
+      who,
+    );
+    expect(sent).toEqual([]);
+    tasks.act(mdb.repos.tasks.get(base.id)!, 'done', who);
+    service.start(); // the start check fires what holds
+    await Promise.resolve();
+    expect(mdb.repos.followups.get(followup.id)!.status).toBe('fired');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain(`Follow-up ${task.key} fired: ${base.key} is merged (done)`);
+    expect(sent[0]!.text).toContain('vibem config unset resources.limits.pids');
+    const after = mdb.repos.tasks.get(task.id)!;
+    expect(after.status).toBe('backlog');
+    expect(mdb.repos.taskNotes!.list(task.id).map((n) => n.text)).toContain(
+      `Follow-up fired: ${base.key} is merged (done).`,
+    );
+    // Fired once: later checks change nothing.
+    expect(service.check()).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('fires from the event stream without a sweep', () => {
+    const base = mdb.repos.tasks.create({
+      project_id: projectId,
+      title: 'Base',
+      created_by: 'owner',
+      status: 'review',
+    });
+    const { followup } = service.create(projectId, { title: 'Next', when: `merged:${base.key}` }, who);
+    service.start();
+    tasks.act(mdb.repos.tasks.get(base.id)!, 'done', who);
+    expect(mdb.repos.followups.get(followup.id)!.status).toBe('fired');
+  });
+});

@@ -52,6 +52,7 @@ describe('route capabilities (VM-898)', () => {
       'completeTask',
       'rejectTask',
       'cancelTask',
+      'releaseTask',
       'putPrompt',
       'getPermissions',
       'getProject',
@@ -119,6 +120,7 @@ describe('route capabilities (VM-898)', () => {
       'tasks.review',
       'tasks.verify',
       'tasks.cancel_duplicate',
+      'tasks.release',
       'tasks.cancel',
       'tasks.allow_tasks',
       'inbox.read_project',
@@ -143,7 +145,6 @@ describe('route capabilities (VM-898)', () => {
       'safety.gate_approve',
       'secrets.read_value',
       'secrets.use',
-      'tasks.release',
     ]);
     const missing = CAPABILITIES.map((c) => c.id).filter(
       (id) => !mapped.has(id) && !service.has(id) && !unenforced.has(id),

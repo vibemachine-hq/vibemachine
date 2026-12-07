@@ -41,6 +41,12 @@ export function registerInboxRoutes(
     inbox.checkOneQuestion(body);
     return inbox.create(body, grantOf(principal), who(principal));
   });
+  // Task VM-882: a heads-up or information nobody answers; never a controller turn.
+  registerRoute(api, routes.addNotice, deps, ({ params, body, principal }) => {
+    const project = deps.repos.projects.resolve(params.id);
+    if (!project) throw HttpError.notFound('project not found');
+    return inbox.notice(project.id, body, who(principal));
+  });
   if (requests) {
     // Task VM-244: a run asks the project controller for an action it cannot do; run tokens: their own run.
     registerRoute(api, routes.requestController, deps, async ({ params, body, principal }) => {

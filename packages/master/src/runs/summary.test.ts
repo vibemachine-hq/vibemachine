@@ -447,6 +447,24 @@ describe('post-run "Needs you" check (task VM-245)', () => {
     s.write(run3, 'Needs you: answer the question in the inbox.', as(run3));
     s.afterRun(mdb.repos.runs.update(run3.id, { status: 'succeeded' } as never) as Run);
     expect(mdb.repos.inbox.list({ project_id: projectId }).filter((i) => i.run_id === run3.id)).toHaveLength(1);
+    // 3b. A notice (VM-882) is no answer to a "Needs you" point: the item is still filed.
+    const run3b = mkRun({ task_ids: [], started_at: at, status: 'running' });
+    mdb.repos.inbox.create({
+      project_id: projectId,
+      type: 'notice',
+      title: 'FYI: the gate is slow',
+      run_id: run3b.id,
+      created_by: `run:${run3b.id}`,
+    });
+    s.write(run3b, 'Needs you: approve the deploy.', as(run3b));
+    s.afterRun(mdb.repos.runs.update(run3b.id, { status: 'succeeded' } as never) as Run);
+    expect(
+      mdb.repos.inbox
+        .list({ project_id: projectId })
+        .filter((i) => i.run_id === run3b.id)
+        .map((i) => i.type)
+        .sort(),
+    ).toEqual(['notice', 'owner_task']);
     // 4. A handoff another run wrote does not count for this run; chats are not checked.
     const t4 = mdb.repos.tasks.create({ project_id: projectId, title: 'T4', status: 'ready' } as never);
     const other = mkRun({ started_at: at, status: 'running' });

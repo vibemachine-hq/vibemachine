@@ -1,6 +1,7 @@
 import type { InboxItem } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  isFyi,
   compareItems,
   fyiAck,
   groupInbox,
@@ -123,6 +124,13 @@ describe('helpers', () => {
     expect(fyiAck(item({ type: 'health' }))).toEqual({ kind: 'acknowledge' });
     expect(fyiAck(item({ type: 'node' }))).toEqual({ kind: 'resolve' });
     expect(fyiAck(item({ type: 'question' }))).toBeNull();
+    // Notices (VM-882): FYI, never "Needs you"; OK all reads them.
+    expect(isFyi('notice')).toBe(true);
+    expect(matchesShow('notice', 'needs')).toBe(false);
+    expect(fyiAck(item({ type: 'notice', options: [{ key: 'ok', label: 'OK' }] }))).toEqual({
+      kind: 'answer',
+      option: 'ok',
+    });
     expect(fyiAck(item({ type: 'health', status: 'resolved' }))).toBeNull();
   });
 });
