@@ -16072,6 +16072,70 @@ test('board lanes: an expanded lane collapses on an outside click; the counter o
   }
 });
 
+test('tables sort by a click on a column header, the direction toggles and the sort stays in the URL; status puts live runs first (VM-1015)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  test.skip(phone, 'header sorting is a desktop table; phones show the same order as cards');
+  const rank = (s: string) =>
+    ['running', 'starting', 'waiting'].includes(s) ? 0 : s === 'queued' ? 1 : s === 'succeeded' ? 5 : 3;
+
+  // Runs: default newest first; Status sorts live runs first and succeeded ones last; a second click reverses.
+  await page.goto(`${base()}/projects/sync-music/runs`);
+  await settle(page);
+  const runsTable = page.locator('table').first();
+  await expect(runsTable.getByRole('columnheader', { name: 'Started' })).toHaveAttribute('aria-sort', 'descending');
+  await runsTable.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
+  await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'ascending');
+  const statuses = async () =>
+    (await runsTable.locator('tbody tr[data-run-id] td:nth-child(2)').allInnerTexts()).map(
+      (t) => t.trim().split(/\s/)[0]!,
+    );
+  const asc = await statuses();
+  expect(asc.length).toBeGreaterThan(2);
+  expect(asc.map(rank)).toEqual([...asc.map(rank)].sort((a, b) => a - b));
+  expect(rank(asc[0]!)).toBeLessThanOrEqual(rank(asc.at(-1)!));
+  await check(page, w, info, 'vm1015-runs-by-status');
+  await runsTable.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]sort=-status(&|$)/);
+  expect((await statuses()).map(rank)).toEqual([...asc.map(rank)].sort((a, b) => b - a));
+  // Kept on reload.
+  await page.reload();
+  await settle(page);
+  await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'descending');
+  // Cost: most expensive first on the first click.
+  await runsTable.getByRole('columnheader', { name: 'Cost' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]sort=-cost(&|$)/);
+
+  // Board list: Updated newest first by default; Prio sorts and toggles, in the URL.
+  await page.goto(`${base()}/projects/sync-music/board?view=list`);
+  await settle(page);
+  await expect(page.locator('[data-sort="desc"]', { hasText: 'Updated' })).toBeVisible();
+  await page.getByRole('button', { name: 'Prio', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]sort=prio(&|$)/);
+  await expect(page.locator('[data-sort="asc"]', { hasText: 'Prio' })).toBeVisible();
+  await page.getByRole('button', { name: /^Prio/ }).click();
+  await expect(page).toHaveURL(/[?&]sort=-prio(&|$)/);
+  await check(page, w, info, 'vm1015-board-list-by-prio');
+
+  // Run artifacts: Size sorts largest first, then smallest first.
+  const music = await api<Item>(page, '/projects/sync-music');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${music.id}&limit=50`)).items;
+  const failed = runs.find((r) => r.mode === 'test' && r.status === 'failed')!;
+  await page.goto(`${base()}/projects/sync-music/runs/${failed.id}?tab=artifacts`);
+  await settle(page);
+  const artifacts = page.locator('table', { has: page.getByRole('columnheader', { name: 'Artifact' }) });
+  await artifacts.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]asort=-size(&|$)/);
+  await expect(artifacts.getByRole('columnheader', { name: 'Size' })).toHaveAttribute('aria-sort', 'descending');
+  await artifacts.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]asort=size(&|$)/);
+  await check(page, w, info, 'vm1015-artifacts-by-size');
+});
+
 test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({
   page,
 }, info) => {

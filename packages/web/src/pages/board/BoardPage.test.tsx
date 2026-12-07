@@ -264,12 +264,16 @@ describe('task board (task 63)', () => {
     expect(review).toContain('>verified<');
   });
 
-  it('list view: rows in status order with status pill, priority and milestone', () => {
+  it('list view: sortable headers (newest update first by default, VM-1015), status pill, priority and milestone', () => {
     const html = render('/projects/shop/board?view=list');
     expect(html).not.toContain('data-column=');
     expect(html).toContain('Updated');
-    expect(html.indexOf('Idea: gift cards')).toBeLessThan(html.indexOf('Checkout: apply VAT'));
-    expect(html.indexOf('Checkout: apply VAT')).toBeLessThan(html.indexOf('Product schema'));
+    expect(html).toMatch(/data-sort="desc"><button[^>]*>Updated/);
+    // ?sort=status: live work first, done last (VM-1015).
+    const byStatus = render('/projects/shop/board?view=list&sort=status');
+    expect(byStatus).toMatch(/data-sort="asc"><button[^>]*>Status/);
+    expect(byStatus.indexOf('Checkout: apply VAT')).toBeLessThan(byStatus.indexOf('Idea: gift cards'));
+    expect(byStatus.indexOf('Idea: gift cards')).toBeLessThan(byStatus.indexOf('Product schema'));
     expect(render('/projects/shop/board?view=list&mode=test')).toContain('No task matches');
   });
 

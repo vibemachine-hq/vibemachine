@@ -10,6 +10,7 @@ import { Columns2, ExternalLink, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
+import { SortTh, useTableSort } from '../../ui/sort.js';
 import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { fileSize } from '../workbench/model.js';
@@ -248,7 +249,20 @@ export function TestReport({ report: r }: { report: JunitReport }) {
   );
 }
 
-function ArtifactsTable({ items }: { items: readonly Artifact[] }) {
+function ArtifactsTable({ items: all }: { items: readonly Artifact[] }) {
+  // Sortable headers (VM-1015); default newest first.
+  const table = useTableSort<Artifact>(
+    {
+      name: { value: (a) => a.name },
+      kind: { value: (a) => kindLabel(a.kind) },
+      size: { value: (a) => a.size, first: 'desc' },
+      retention: { value: (a) => a.expires_at, first: 'desc' },
+      time: { value: (a) => a.created_at, first: 'desc' },
+    },
+    { param: 'asort' },
+  );
+  const sortProps = { sort: table.sort, onSort: table.toggle };
+  const items = table.sorted(all);
   const open = (a: Artifact) => (
     <a
       href={contentUrl(a.id)}
@@ -274,10 +288,10 @@ function ArtifactsTable({ items }: { items: readonly Artifact[] }) {
         </colgroup>
         <thead>
           <tr className="border-b border-bd text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase">
-            <th className="py-1.5 pr-2 pl-4">Artifact</th>
-            <th className="px-2">Kind</th>
-            <th className="px-2 text-right">Size</th>
-            <th className="px-2 text-right">Retention</th>
+            <SortTh className="py-1.5 pr-2 pl-4" label="Artifact" k="name" {...sortProps} />
+            <SortTh className="px-2" label="Kind" k="kind" {...sortProps} />
+            <SortTh className="px-2 text-right" label="Size" k="size" right {...sortProps} />
+            <SortTh className="px-2 text-right" label="Retention" k="retention" right {...sortProps} />
             <th className="relative pr-4 pl-2 text-right">
               <span className="sr-only">Open</span>
             </th>

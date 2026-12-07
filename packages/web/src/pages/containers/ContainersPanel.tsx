@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
+import { SortTh, statusRank, useTableSort } from '../../ui/sort.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
@@ -359,7 +360,19 @@ function ContainerTable({
   scope: Scope;
   onLogs: (c: CContainer) => void;
 }) {
-  const groups = groupContainers(data.containers);
+  // Sortable headers (VM-1015): within each group; default newest container first.
+  const table = useTableSort<CContainer>(
+    {
+      name: { value: (c) => c.name },
+      node: { value: (c) => c.node_name },
+      image: { value: (c) => c.image },
+      state: { value: (c) => statusRank(c.state) },
+      time: { value: (c) => c.created_at, first: 'desc' },
+    },
+    { param: 'csort' },
+  );
+  const sortProps = { sort: table.sort, onSort: table.toggle };
+  const groups = groupContainers(data.containers).map((g) => ({ ...g, items: table.sorted(g.items) }));
   // A narrow card (node page main column ≈ 630 px at 1280) folds Ports and By into the Image cell so the Name column
   // keeps ≥ 200 px and its pills stay inside it (task 365).
   const [wrapRef, compact] = useNarrow<HTMLDivElement>(COMPACT_TABLE_PX);
@@ -389,10 +402,10 @@ function ContainerTable({
               </colgroup>
               <thead>
                 <tr className="border-b border-bd">
-                  <th className={`${th} pl-4`}>Name</th>
-                  {scope.project ? <th className={th}>Node</th> : null}
-                  <th className={th}>{compact ? 'Image · ports' : 'Image'}</th>
-                  <th className={th}>State</th>
+                  <SortTh className={`${th} pl-4`} label="Name" k="name" {...sortProps} />
+                  {scope.project ? <SortTh className={th} label="Node" k="node" {...sortProps} /> : null}
+                  <SortTh className={th} label={compact ? 'Image · ports' : 'Image'} k="image" {...sortProps} />
+                  <SortTh className={th} label="State" k="state" {...sortProps} />
                   {compact ? null : <th className={th}>Ports</th>}
                   {compact ? null : <th className={th}>By</th>}
                   {/* relative: the sr-only span is absolutely positioned; without a positioned ancestor it escaped to
