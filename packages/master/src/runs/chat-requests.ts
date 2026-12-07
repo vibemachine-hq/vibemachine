@@ -18,6 +18,8 @@ import {
   type ChatRequestCreate,
   type ChatRequestFormInput,
   type ChatRequestFormSpec,
+  type ChatRequestOwnerActionInput,
+  type ChatRequestOwnerActionSpec,
   type ChatRequestQuestionsAnswer,
   type ChatRequestQuestionsSpec,
   type ChatRequestSecretInput,
@@ -34,6 +36,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ChatForms } from './chat-forms.js';
+import type { ChatOwnerActions, OwnerCall } from './chat-owner-actions.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
 export interface ChatRequestDeps {
@@ -49,6 +52,10 @@ export interface ChatRequestDeps {
   secrets?: Pick<ChatSecrets, 'checkSpec' | 'prepare'>;
   /** Questions and forms (VM-996): answer checks and pickers; without it `form` requests are refused. */
   forms?: Pick<ChatForms, 'checkFormSpec' | 'checkQuestions' | 'prepareForm'>;
+  /** Apply as owner (VM-998); without it `owner_action` requests are refused. */
+  ownerActions?: Pick<ChatOwnerActions, 'checkSpec' | 'apply'>;
+  /** Where a delivery that failed after an applied action is reported. */
+  log?: (msg: string, data: Record<string, unknown>) => void;
   now?: () => number;
 }
 
@@ -56,6 +63,8 @@ const OPEN: ReadonlySet<string> = new Set(['running', 'idle', 'starting', 'queue
 
 export class ChatRequests {
   private readonly now: () => number;
+  /** Owner actions being applied right now (one apply per request). */
+  private readonly applying = new Set<string>();
 
   constructor(private readonly deps: ChatRequestDeps) {
     this.now = deps.now ?? Date.now;
@@ -81,6 +90,9 @@ export class ChatRequests {
     let specData = spec.data as Record<string, unknown>;
     if (body.kind === 'secret') specData = this.secrets().checkSpec(specData as ChatRequestSecretSpec, run);
     if (body.kind === 'form') specData = this.forms().checkFormSpec(specData as ChatRequestFormSpec, run);
+    if (body.kind === 'owner_action') {
+      specData = this.ownerActions().checkSpec(specData as ChatRequestOwnerActionSpec) as Record<string, unknown>;
+    }
     const expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     const req = this.deps.repos.chatRequests.create({
       project_id: run.project_id,
@@ -110,8 +122,16 @@ export class ChatRequests {
     return this.settle(req, run);
   }
 
-  /** `POST /chat-requests/:id/answer` (owner): the answer goes to the session first, then the request is answered. */
-  async answer(id: string, answer: Record<string, unknown>, actor: string): Promise<ChatRequest> {
+  /**
+   * `POST /chat-requests/:id/answer` (owner): the answer goes to the session first, then the request is answered.
+   * `ownerCall`: the answering owner's own API access, for applying an `owner_action` (VM-998).
+   */
+  async answer(
+    id: string,
+    answer: Record<string, unknown>,
+    actor: string,
+    opts: { ownerCall?: OwnerCall } = {},
+  ): Promise<ChatRequest> {
     const { req: stored, run } = this.load(id, { kind: 'owner' });
     const req = this.pending(this.settle(stored, run));
     const rules = CHAT_REQUEST_KIND_RULES[req.kind];
@@ -120,7 +140,13 @@ export class ChatRequests {
       // Issues name paths and messages only, never the submitted values (a secret's value must not echo back).
       throw HttpError.badRequest(`invalid answer: ${issues(parsed.error)}`, { reason: 'invalid_answer' });
     }
+    if (req.kind === 'owner_action' && (parsed.data as ChatRequestOwnerActionInput).decision === 'apply') {
+      return this.applyOwnerAction(req, run, actor, opts.ownerCall);
+    }
     let value = parsed.data as Record<string, unknown>;
+    if (req.kind === 'owner_action') {
+      value = { decision: 'rejected', reason: (parsed.data as { reason: string }).reason };
+    }
     let store: (() => void) | undefined;
     let attachments: MessageAttachment[] = [];
     if (req.kind === 'questions') {
@@ -159,6 +185,70 @@ export class ChatRequests {
     if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
     this.publish(done, run, actor, `answered: ${done.summary}`);
     return done;
+  }
+
+  /**
+   * Apply as owner (VM-998): the call runs with the owner's credentials first; the request is answered with its result
+   * right after — before the session hears of it, so a failed delivery can never make the call run twice — and then
+   * the result is delivered. One apply at a time per request.
+   */
+  private async applyOwnerAction(
+    req: ChatRequest,
+    run: Run,
+    actor: string,
+    ownerCall: OwnerCall | undefined,
+  ): Promise<ChatRequest> {
+    if (!ownerCall) throw HttpError.conflict('this call cannot apply actions', { reason: 'not_supported' });
+    const actions = this.ownerActions();
+    if (this.applying.has(req.id)) {
+      throw HttpError.conflict(`chat request ${req.id} is being applied`, { reason: 'not_pending' });
+    }
+    this.applying.add(req.id);
+    try {
+      const spec = req.spec as ChatRequestOwnerActionSpec;
+      const value = (await actions.apply(req.id, spec, ownerCall)) as Record<string, unknown>;
+      const summary = oneLine(CHAT_REQUEST_KIND_RULES.owner_action.summary(value, spec));
+      const done = this.deps.repos.chatRequests.resolve(req.id, {
+        state: 'answered',
+        answer: value,
+        summary,
+        resolved_by: actor,
+        delivered_to: null,
+      });
+      if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+      // The audit line names the owner and the proposal; the call's own events carry request id chat-request.<id>.
+      this.deps.events?.publish({
+        type: 'run.chat_request',
+        actor,
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `${actor} via controller proposal ${req.id}: ${summary}`.slice(0, 200),
+        data: {
+          request_id: req.id,
+          kind: req.kind,
+          state: done.state,
+          via: 'owner_action',
+          method: spec.method,
+          path: spec.path,
+          status: (value.status as number | undefined) ?? null,
+          proposed_by: req.created_by,
+        } as JsonObject,
+      });
+      try {
+        const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor);
+        return this.deps.repos.chatRequests.delivered(req.id, to.id) ?? done;
+      } catch (err) {
+        // Applied is applied: the request keeps the result (the session can read it with vibem chat requests).
+        this.deps.log?.('applied owner action not delivered', {
+          request_id: req.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return done;
+      }
+    } finally {
+      this.applying.delete(req.id);
+    }
   }
 
   /**
@@ -220,6 +310,13 @@ export class ChatRequests {
       throw HttpError.conflict('this master has no secrets vault', { reason: 'not_supported' });
     }
     return this.deps.secrets;
+  }
+
+  private ownerActions(): NonNullable<ChatRequestDeps['ownerActions']> {
+    if (!this.deps.ownerActions) {
+      throw HttpError.conflict('this master cannot apply owner actions', { reason: 'not_supported' });
+    }
+    return this.deps.ownerActions;
   }
 
   private forms(): NonNullable<ChatRequestDeps['forms']> {

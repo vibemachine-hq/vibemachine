@@ -393,3 +393,145 @@ describe('questions and forms (VM-996)', () => {
     },
   );
 });
+
+describe('apply as owner (VM-998)', () => {
+  it(
+    'a controller proposes an owner-only call; the owner applies it with their rights and the result returns; a reject sends the reason',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [{ steps: ['Hello.'] }, { steps: ['A: {{prompt}}'] }, { steps: ['R: {{prompt}}'] }],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Raise the push limit.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      // The controller cannot make the call itself.
+      const change = { git: { push_max_mb: 321 } };
+      const direct = await w.api('PATCH', '/projects/demo/config', change, token);
+      expect(direct.status, JSON.stringify(direct.body)).toBe(403);
+
+      // Proposals of refused or unknown calls are turned away.
+      const refused = await w.api<{ error: { message: string } }>(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { kind: 'owner_action', spec: { title: 'Token', method: 'POST', path: '/tokens', body: {}, what: 'x' } },
+        token,
+      );
+      expect(refused.status).toBe(400);
+      expect(refused.body.error.message).toContain('createToken cannot be applied from a chat');
+      const unknown = await w.api(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { kind: 'owner_action', spec: { title: 'X', method: 'POST', path: '/nope', what: 'x' } },
+        token,
+      );
+      expect(unknown.status).toBe(400);
+
+      const proposal = {
+        kind: 'owner_action',
+        spec: {
+          title: 'Raise the push limit to 321 MB',
+          method: 'PATCH',
+          path: '/api/v1/projects/demo/config',
+          body: change,
+          what: 'Sets `git.push_max_mb` of **demo** to 321.',
+          why: 'Release bundles are larger than the default.',
+          risk: 'low',
+          diff: '- git.push_max_mb: (default)\n+ git.push_max_mb: 321',
+        },
+      };
+      const made = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, proposal, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body.spec).toMatchObject({ path: '/projects/demo/config', risk: 'low' });
+
+      // Only the owner applies: the session's token can neither answer nor replay it.
+      const self = await w.api(
+        'POST',
+        `/chat-requests/${made.body.id}/answer`,
+        { answer: { decision: 'apply' } },
+        token,
+      );
+      expect(self.status).toBe(403);
+
+      const applied = await w.api<ChatRequest>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: { decision: 'apply' },
+      });
+      expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+      expect(applied.body).toMatchObject({
+        state: 'answered',
+        delivered_to: id,
+        summary: 'applied: PATCH /projects/demo/config → 200',
+        answer: { decision: 'applied', status: 200 },
+      });
+      const config = await w.api<{ git?: { push_max_mb?: number } }>('GET', '/projects/demo/config');
+      expect(JSON.stringify(config.body)).toContain('"push_max_mb":321');
+      const again = await w.api<{ error: { details: { reason: string } } }>(
+        'POST',
+        `/chat-requests/${made.body.id}/answer`,
+        { answer: { decision: 'apply' } },
+      );
+      expect(again.status).toBe(409);
+      expect(again.body.error.details.reason).toBe('not_pending');
+
+      // The audit names the owner and the proposal: the call's own events carry its request id.
+      const events = w.db.sqlite
+        .prepare('SELECT type, actor, request_id, summary FROM events WHERE request_id = ? OR summary LIKE ?')
+        .all(`chat-request.${made.body.id}`, `%proposal ${made.body.id}%`) as {
+        type: string;
+        actor: string;
+        request_id: string | null;
+        summary: string;
+      }[];
+      expect(events.some((e) => e.request_id === `chat-request.${made.body.id}` && e.actor === 'owner')).toBe(true);
+      expect(
+        events.some(
+          (e) => e.actor === 'owner' && e.summary.startsWith(`owner via controller proposal ${made.body.id}: applied`),
+        ),
+      ).toBe(true);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some(
+            (t) => t.includes(`A: [chat request ${made.body.id} answered]`) && t.includes('"decision": "applied"'),
+          ),
+        30_000,
+        'the result as the next turn',
+      );
+
+      // Reject: the session gets the reason; nothing runs.
+      const second = await w.api<ChatRequest>(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { ...proposal, spec: { ...proposal.spec, title: 'Raise it to 999', body: { git: { push_max_mb: 999 } } } },
+        token,
+      );
+      const rejected = await w.api<ChatRequest>('POST', `/chat-requests/${second.body.id}/answer`, {
+        answer: { decision: 'reject', reason: 'too large for the node' },
+      });
+      expect(rejected.body).toMatchObject({
+        state: 'answered',
+        summary: 'rejected: too large for the node',
+        answer: { decision: 'rejected', reason: 'too large for the node' },
+      });
+      expect(JSON.stringify((await w.api('GET', '/projects/demo/config')).body)).not.toContain('999');
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('R: ') && t.includes('too large for the node')),
+        30_000,
+        'the reason as the next turn',
+      );
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});

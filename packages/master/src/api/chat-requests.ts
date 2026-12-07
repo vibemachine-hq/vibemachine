@@ -1,8 +1,45 @@
-import { routes } from '@vibem/shared';
-import type { FastifyInstance } from 'fastify';
+import { API_PREFIX, routes } from '@vibem/shared';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { OwnerCall } from '../runs/chat-owner-actions.js';
 import type { ChatRequests } from '../runs/chat-requests.js';
 import { actorOf } from './actor.js';
 import { registerRoute, type RegisterDeps } from './register.js';
+
+/** Headers an applied owner action carries over: the owner's credentials, origin and address (like vibem-mcp). */
+const FORWARD = ['authorization', 'cookie', 'origin', 'host', 'x-forwarded-for', 'x-forwarded-proto'] as const;
+
+/**
+ * The answering owner's own API access (task VM-998): an `owner_action` is replayed through the API with exactly the
+ * credentials of the request that applies it, so it gets the owner's rights and nothing more, and the API's
+ * authorization, guards, confirmations and audit apply as if the owner made the call. `requestId` marks its events.
+ */
+export function ownerCallFor(api: FastifyInstance, request: FastifyRequest): OwnerCall {
+  const headers: Record<string, string> = { 'user-agent': 'vibem-owner-action' };
+  for (const h of FORWARD) {
+    const v = request.headers[h];
+    if (typeof v === 'string') headers[h] = v;
+  }
+  return async (call, requestId) => {
+    const res = await api.inject({
+      method: call.method as 'POST',
+      url: `${API_PREFIX}${call.url}`,
+      headers: {
+        ...headers,
+        'x-request-id': requestId,
+        ...(call.body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      remoteAddress: request.ip,
+      ...(call.body !== undefined ? { payload: JSON.stringify(call.body) } : {}),
+    });
+    let body: unknown = res.body;
+    try {
+      body = res.body ? JSON.parse(res.body) : undefined;
+    } catch {
+      // not JSON: kept as text
+    }
+    return { status: res.statusCode, body };
+  };
+}
 
 /** Chat requests of controller and chat sessions (task VM-994, API.md "Runs"). */
 export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDeps, requests: ChatRequests): void {
@@ -13,8 +50,8 @@ export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDe
     requests.list(params.id, principal?.grant, query.state),
   );
   registerRoute(api, routes.getChatRequest, deps, ({ params, principal }) => requests.get(params.id, principal?.grant));
-  registerRoute(api, routes.answerChatRequest, deps, ({ params, body, principal }) =>
-    requests.answer(params.id, body.answer, actorOf(principal)),
+  registerRoute(api, routes.answerChatRequest, deps, ({ params, body, principal, request }) =>
+    requests.answer(params.id, body.answer, actorOf(principal), { ownerCall: ownerCallFor(api, request) }),
   );
   registerRoute(api, routes.cancelChatRequest, deps, ({ params, body, principal }) =>
     requests.cancel(params.id, body.reason, principal?.grant, actorOf(principal)),

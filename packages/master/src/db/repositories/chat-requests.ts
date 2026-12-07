@@ -72,5 +72,11 @@ export function chatRequestsRepository({ db, newId, now }: RepoContext) {
         .get();
       return r ? row(r) : undefined;
     },
+
+    /** Records where an answer went once it was delivered after the request was resolved (VM-998 applied actions). */
+    delivered(id: string, to: string): ChatRequest | undefined {
+      const r = db.update(chatRequests).set({ delivered_to: to }).where(eq(chatRequests.id, id)).returning().get();
+      return r ? row(r) : undefined;
+    },
   };
 }

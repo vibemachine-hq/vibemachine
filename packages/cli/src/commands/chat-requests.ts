@@ -86,7 +86,10 @@ export const chatRequestCommands: Command[] = [
       'recommended?, other?, required?}]} for decisions (one question per item, options plus an Other answer, all ' +
       'answered at once) → {answers: {<id>: {selected, other?}}}; kind form = {title, text?, fields: [{id, label, ' +
       'type: text|number|select|toggle|node|project|repo|integration|secret|file, required?, options?, default?, …}]} ' +
-      '→ {values: {<id>: …}}, pickers give names, files arrive as attachments of the answer message; the answer ' +
+      '→ {values: {<id>: …}}, pickers give names, files arrive as attachments of the answer message; kind ' +
+      'owner_action = {title, method: POST|PUT|PATCH|DELETE, path (/api/v1/…), body?, what, why?, risk?: ' +
+      'low|medium|high, diff?} for an owner-only change: the owner applies it with their rights (or rejects it with a ' +
+      'reason) → {decision: applied|failed|rejected, status?, result?, error?, reason?}; the answer ' +
       'arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
@@ -134,7 +137,8 @@ export const chatRequestCommands: Command[] = [
     path: ['chat', 'answer'],
     summary:
       'answer a pending chat request (owner): the answer as JSON, e.g. {"text": "eu-west"} for a text request, ' +
-      '{"answers": {"db": {"selected": ["postgres"]}}} for questions, {"values": {"host": "web-1"}} for a form',
+      '{"answers": {"db": {"selected": ["postgres"]}}} for questions, {"values": {"host": "web-1"}} for a form, ' +
+      '{"decision": "apply"} or {"decision": "reject", "reason": "…"} for an owner action',
     args: [
       { name: 'id', required: true },
       { name: 'answer', required: true },
