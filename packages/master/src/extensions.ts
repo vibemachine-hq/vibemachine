@@ -17,6 +17,7 @@ import { BuiltinGitProvider } from './git/builtin.js';
 import { BuiltinGitIntegrationAdapter } from './git/builtin-adapter.js';
 import { ForgejoIntegrationAdapter } from './git/forgejo-adapter.js';
 import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
+import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import type { SecretVault } from './secrets/index.js';
 
@@ -41,8 +42,8 @@ export function fakeIntegrationsEnabled(processEnv: NodeJS.ProcessEnv): boolean 
 
 /**
  * Registers the master's built-ins (git: `none`, `builtin` with a data dir, `gitea` when configured) and the git
- * integration adapters (task VM-828): `gitea` and `forgejo` (VM-829) always (the owner may add instances) and
- * `vibemachine` with the built-in server. The env Gitea is built through the `gitea` adapter's git facet, like every added one.
+ * integration adapters (task VM-828): `gitea`, `forgejo` (VM-829) and `github` (VM-830) always (the owner may add
+ * instances) and `vibemachine` with the built-in server. The env Gitea is built through the `gitea` adapter's git facet, like every added one.
  */
 export function registerMasterBuiltins({
   env,
@@ -54,6 +55,8 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new GiteaIntegrationAdapter());
   // Forgejo (+ the Codeberg preset, VM-829): Gitea's API and provider code, its own server check.
   registry.registerBuiltin('adapter', new ForgejoIntegrationAdapter());
+  // GitHub (VM-830): added GitHub hosts are built through its git facet (hostedFactory).
+  registry.registerBuiltin('adapter', new GitHubIntegrationAdapter());
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(
@@ -159,7 +162,25 @@ export function vaultBackedConfig(input: {
   };
 }
 
-/** Builds a GitHub or GitLab instance the owner added at runtime (task VM-16); its token is read from the vault. */
-export function hostedFactory(vault: Pick<SecretVault, 'reveal'> | undefined) {
-  return (cfg: HostedProviderConfig): GitProvider => createHostedProvider(cfg, vault);
+/**
+ * Builds a GitHub or GitLab instance the owner added at runtime (task VM-16); its token is read from the vault on every
+ * call. GitHub goes through the `github` integration adapter's git facet (task VM-830), like Gitea; without that
+ * adapter (a plugin replaced it with one lacking a facet) and for GitLab the provider is built directly.
+ */
+export function hostedFactory(vault: Pick<SecretVault, 'reveal'> | undefined, registry?: ExtensionRegistry) {
+  return (cfg: HostedProviderConfig): GitProvider => {
+    const facet = cfg.kind === 'github' ? registry?.get('adapter', 'github')?.facets?.git : undefined;
+    if (!facet) return createHostedProvider(cfg, vault);
+    return facet(
+      vaultBackedConfig({
+        name: 'github',
+        provider: 'github',
+        kinds: ['git'],
+        url: cfg.url,
+        settings: cfg.owner ? { owner: cfg.owner } : {},
+        secretName: cfg.tokenSecret,
+        vault,
+      }),
+    );
+  };
 }

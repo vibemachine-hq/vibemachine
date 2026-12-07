@@ -1,0 +1,63 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic: scripted from GitHub REST answers (docs.github.com, API 2022-11-28) without a test token (VM-830); re-record with VIBEM_FIXTURES_RECORD=1 and VIBEM_IT_GITHUB_TOKEN/SCOPED_TOKEN/OWNER",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/meta",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"verifiable_password_authentication\":false,\"ssh_key_fingerprints\":{\"SHA256_ED25519\":\"+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU\"},\"domains\":{\"website\":[\"*.github.com\",\"*.github.dev\",\"*.github.io\"]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"message\":\"Bad credentials\",\"documentation_url\":\"https://docs.github.com/rest\",\"status\":\"401\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"message\":\"Bad credentials\",\"documentation_url\":\"https://docs.github.com/rest\",\"status\":\"401\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"message\":\"Bad credentials\",\"documentation_url\":\"https://docs.github.com/rest\",\"status\":\"401\"}"
+      }
+    }
+  ]
+}

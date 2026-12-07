@@ -5839,6 +5839,18 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   the contract suite on fixtures recorded against Forgejo 9 and live against Forgejo 9 and 11
   (`node scripts/it-services.mjs run forgejo -- pnpm vitest run packages/master/test/forgejo.contract.test.ts`), and
   the Gitea provider IT passes against Forgejo 11.
+- **GitHub (task VM-830)**: the `github` adapter (kinds git, registry, tracker; URL optional = github.com, a GitHub
+  Enterprise Server URL uses `<url>/api/v3`; setting `owner`; preset `github.com`). **Auth: a personal access token**
+  (classic or fine-grained), decided over a GitHub App for now: it covers users and organisations without a public
+  callback URL or key management; an `app` auth method (installation tokens, which would also give per-run tokens,
+  §17.44.6) is a later addition. Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
+  webhooks, issues), and added GitHub hosts are built through it. `detect` makes no changing call: a classic token's
+  `X-OAuth-Scopes` on `/user` decide the capabilities (`repo` → repos, push, merge, pull requests, rulesets, deploy
+  keys, issues; `delete_repo`; `repo` or `admin:repo_hook` → webhooks; `read|write|delete:packages` → GHCR); a
+  fine-grained token has no such header and GitHub cannot list its permissions, so `repos.read` is probed and the
+  rest is reported available with a note that GitHub checks them per repo. `scoped_tokens` and `machine_account` are
+  never available with a personal token. Test also refuses an owner that does not exist or is another user. Contract
+  suite on fixtures (synthetic until re-recorded with a test account: `packages/master/test/github.contract.test.ts`).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker

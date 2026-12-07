@@ -3805,3 +3805,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the adapter (`GET /integration-providers`), used by the web add dialog and `vibem integration add --preset`. Feature
   checks that depend on the Gitea version use the Gitea version Forgejo names (commit-status webhooks: ≥ 1.23).
   Projects still pick their repo host from the git providers until the git code reads `integrations.roles` (M15).
+- **2026-12-07 — GitHub integration authenticates with a personal access token; a GitHub App comes later (task
+  VM-830).** The task left PAT vs GitHub App to the spec. A personal token (classic or fine-grained) is what the GitHub
+  provider (VM-16) already uses, works for a user or an organisation and needs no public callback URL, app
+  registration or private key in the vault. Its limits stay visible as capabilities: no per-run tokens, no machine
+  accounts, fine-grained permissions not listable. A GitHub App (auth method `app`: installation tokens, per-run
+  tokens) is a follow-up. The fixtures in the tree are synthetic (GitHub's documented answers through the real
+  recorder) until the owner's test account re-records them.
