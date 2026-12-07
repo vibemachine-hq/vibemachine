@@ -548,6 +548,7 @@ function run(project, mode, status, minAgo, task, usage) {
   r.usage.add({
     at: iso(Math.max(1, minAgo - 5)),
     project_id: project.id,
+    run_id: created.id, // run_usage for the usage breakdown (VM-1007)
     account_id: claude.id,
     provider: 'claude',
     model: 'claude-opus-5-5',
