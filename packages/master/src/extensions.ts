@@ -21,6 +21,7 @@ import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
 import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
+import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
 import { NtfyIntegrationAdapter } from './integrations/notify-ntfy.js';
 import { TelegramIntegrationAdapter } from './integrations/notify-telegram.js';
 import { WebpushIntegrationAdapter, type WebpushDeps } from './integrations/notify-webpush.js';
@@ -87,6 +88,7 @@ export function registerMasterBuiltins({
   // Notification channels (VM-838): the push service sends through their notify facets.
   registry.registerBuiltin('adapter', new NtfyIntegrationAdapter());
   registry.registerBuiltin('adapter', new TelegramIntegrationAdapter());
+  registry.registerBuiltin('adapter', new DiscordIntegrationAdapter());
   registry.registerBuiltin('adapter', new WebpushIntegrationAdapter(() => webpush?.()));
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {

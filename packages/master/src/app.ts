@@ -248,6 +248,9 @@ import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
 import { TelegramChannel, type TelegramApi } from './push/telegram.js';
 import { AnswerLinks } from './push/answer-links.js';
+import { DiscordChannel } from './push/discord.js';
+import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
+import type { FetchLike } from './git/fetch.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
@@ -503,6 +506,8 @@ export interface AppDeps {
   telegramApi?: TelegramApi;
   /** ntfy publishing (task 289); fetch by default, a fake in tests. */
   ntfyTransport?: NtfyTransport;
+  /** The Discord channel's HTTP (task VM-839); fetch by default, a fake Discord in tests. */
+  discordFetch?: FetchLike;
   /**
    * The internal TLS of the node channel (task 260): the server also speaks TLS on its port with the CA's certificate
    * (`polyglot.ts`), serves the CA at `GET /nodes/ca` and puts its fingerprint on join tokens.
@@ -598,6 +603,7 @@ export async function buildApp({
   pipelineSsh,
   telegramApi,
   ntfyTransport,
+  discordFetch,
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
   dbMaintenanceDir,
@@ -4178,6 +4184,16 @@ export async function buildApp({
           // Publishes through the ntfy integration adapter's notify facet (VM-838).
           ...(registry.get('adapter', 'ntfy') ? { adapter: registry.get('adapter', 'ntfy')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),
+        });
+        // Discord (task VM-839): posts through the discord integration adapter's notify facet.
+        push.discord = new DiscordChannel({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(discordFetch
+            ? { adapter: new DiscordIntegrationAdapter({ fetch: discordFetch }) }
+            : registry.get('adapter', 'discord')
+              ? { adapter: registry.get('adapter', 'discord')! }
+              : {}),
         });
         // The webpush integration adapter's notify facet sends through this push service (VM-838).
         webpushDeps = {

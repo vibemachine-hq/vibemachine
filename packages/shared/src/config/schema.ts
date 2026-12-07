@@ -19,7 +19,9 @@ export const DEV_VERIFICATION = ['targeted', 'full'] as const;
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
 export const ACCOUNT_STRATEGIES = ['order', 'balanced', 'pace'] as const;
-export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
+export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy', 'discord'] as const;
+/** Channels with answer buttons (approvals may be answered there; Discord has none, task VM-839). */
+export const ANSWERING_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
 /**
  * What can notify (task 86, SPEC §11 routing): inbox items by kind — `inbox.blocking` (blocking questions and
  * `blocked` items, plus every urgent item), `inbox.approval` (gated actions), `inbox.question` (non-blocking),
@@ -807,7 +809,7 @@ function build() {
         webpush: z.boolean().nullable(),
         ntfy: z.boolean().nullable(),
         telegram: z.boolean().nullable(),
-      } satisfies Record<(typeof NOTIFICATION_CHANNELS)[number], z.ZodType>),
+      } satisfies Record<(typeof ANSWERING_CHANNELS)[number], z.ZodType>),
       /**
        * Time of the morning digest (owner timezone): notifications held during quiet hours go out as one push, and the
        * digest inbox item is created. Null = when the quiet hours end (no quiet hours: no digest item).
@@ -842,6 +844,20 @@ function build() {
         token_secret: z
           .string()
           .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+          .nullable(),
+      }),
+      /**
+       * Discord (task VM-839): the vault secret holding a channel webhook's URL — or a bot token, then with the
+       * channel id the bot posts to. Messages link to the item in VibeMachine; Discord has no answer buttons.
+       */
+      discord: obj({
+        secret: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+          .nullable(),
+        channel_id: z
+          .string()
+          .regex(/^\d{5,25}$/, 'a numeric channel id')
           .nullable(),
       }),
       /**
@@ -1552,6 +1568,7 @@ export const DEFAULT_CONFIG: Config = {
     digest_inbox: true,
     telegram: { bot_token_secret: null, chat_id: null },
     ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
+    discord: { secret: null, channel_id: null },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {

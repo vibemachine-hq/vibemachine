@@ -37,6 +37,7 @@ export const NOTIFICATION_CARD_KEYS = [
   'notifications.allow_approvals_channels',
   'notifications.telegram',
   'notifications.ntfy',
+  'notifications.discord',
   'notifications.ui_url',
 ] as const;
 
@@ -246,9 +247,11 @@ function WebPushCard() {
   );
 }
 
+const ROUTE_NAMES = { webpush: 'web push', telegram: 'Telegram', ntfy: 'ntfy', discord: 'Discord' } as const;
+
 function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
-  const pushOn = channels.includes('webpush') || channels.includes('telegram');
+  const pushOn = channels.length > 0;
   return (
     <Card>
       <CardHeader title="Routing · what notifies" />
@@ -270,6 +273,9 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
             <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
               ntfy
             </th>
+            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
+              Discord
+            </th>
           </tr>
         </thead>
         <tbody className="divide-y divide-bd">
@@ -282,9 +288,9 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
                   <span className="block">{NOTIFY_LABELS[e].label}</span>
                   <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
                 </td>
-                {(['webpush', 'telegram', 'ntfy'] as const).map((ch) => {
+                {(['webpush', 'telegram', 'ntfy', 'discord'] as const).map((ch) => {
                   const on = value.includes(ch);
-                  const name = ch === 'webpush' ? 'web push' : ch === 'telegram' ? 'Telegram' : 'ntfy';
+                  const name = ROUTE_NAMES[ch];
                   return (
                     <td key={ch} className="px-2 py-2 text-center max-md:px-0.5 max-md:py-0">
                       {/* A 44 px label around the checkbox on phones (VM-367): the whole cell toggles it. */}
@@ -622,16 +628,101 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
   );
 }
 
+const DC = 'notifications.discord';
+
+/** Discord (task VM-839): channel switch, webhook URL or bot token (+ channel id), test. No answer buttons. */
+function DiscordCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
+  const on = channels.includes('discord');
+  const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
+  const test = useMutation({
+    mutationFn: () => api.ops.testDiscord({}) as Promise<{ ok: boolean; error: string | null }>,
+  });
+  const pending = [...editing.pending.keys()].some(
+    (k) => k.startsWith(DC) || k === 'notifications.channels' || k === 'notifications.ui_url',
+  );
+  return (
+    <Card>
+      <CardHeader
+        title="Discord"
+        right={
+          <span className="flex items-center gap-2">
+            {on ? <Pill tone="green">on</Pill> : <Pill tone="tx3">off</Pill>}
+            <Button
+              onClick={() => test.mutate()}
+              disabled={test.isPending || pending}
+              title={pending ? 'Save first' : undefined}
+            >
+              <Send size={14} aria-hidden="true" /> Send test
+            </Button>
+          </span>
+        }
+      />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        {test.data ? (
+          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
+            {test.data.ok ? 'Test notification posted.' : test.data.error}
+          </p>
+        ) : test.error ? (
+          <p className="text-red">{errorMessage(test.error)}</p>
+        ) : null}
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={on}
+            onChange={() =>
+              stageValue(
+                rows,
+                editing,
+                'notifications.channels',
+                on ? channels.filter((c) => c !== 'discord') : [...channels, 'discord'],
+              )
+            }
+          />
+          Send notifications to Discord
+        </label>
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${DC}.secret`}
+            label="Webhook URL or bot token (Discord)"
+            placeholder="https://discord.com/api/webhooks/…"
+          />
+          <label className="flex min-w-0 flex-col gap-1">
+            Channel id (bot only)
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${DC}.channel_id`}
+              label="Discord channel id"
+              placeholder="empty = webhook"
+              pattern={/^\d{5,25}$/}
+              error="A numeric channel id."
+            />
+          </label>
+        </div>
+        <p className="text-tx3">
+          Easiest: a channel webhook (Channel settings › Integrations › Webhooks › Copy Webhook URL). With a bot, give
+          its token and the id of a channel it can post to. Discord has no answer buttons: messages list the options and
+          link to the item at the address under Links in messages{uiUrl ? '' : ' (set it, or messages have no link)'}.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
 /**
  * Settings › Notifications (task VM-1038): global behaviour only — routing, approvals from notifications and the link
- * target. The channels themselves (web push devices, Telegram, ntfy) are under Integrations › Notifications.
+ * target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
  */
 export function NotificationsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Card>
         <p className="px-4 py-3 text-[13px] text-tx2">
-          Channels (web push devices, Telegram, ntfy) are set up under{' '}
+          Channels (web push devices, Telegram, ntfy, Discord) are set up under{' '}
           <Link to="/integrations/notifications" className="text-blue hover:underline">
             Integrations › Notifications
           </Link>
@@ -645,13 +736,14 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
   );
 }
 
-/** Integrations › Notifications (task VM-1038): the delivery channels — web push devices, Telegram and ntfy. */
+/** Integrations › Notifications (task VM-1038): the delivery channels — web push devices, Telegram, ntfy, Discord. */
 export function NotificationChannels({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <WebPushCard />
       <TelegramCard rows={rows} editing={editing} />
       <NtfyCard rows={rows} editing={editing} />
+      <DiscordCard rows={rows} editing={editing} />
     </div>
   );
 }

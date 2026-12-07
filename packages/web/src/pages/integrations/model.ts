@@ -131,7 +131,17 @@ const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth'> & { auth?: re
 ];
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
-const NO_URL = new Set(['webpush', 'claude', 'codex', 'gemini', 'openrouter', 'telegram', 'dockerhub', 'ghcr']);
+const NO_URL = new Set([
+  'webpush',
+  'claude',
+  'codex',
+  'gemini',
+  'openrouter',
+  'telegram',
+  'discord',
+  'dockerhub',
+  'ghcr',
+]);
 /** Providers whose usual address is fixed. */
 const DEFAULT_URL: Readonly<Record<string, string>> = {
   github: 'https://github.com',

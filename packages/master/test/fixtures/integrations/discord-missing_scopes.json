@@ -1,0 +1,91 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic (test/fake-chat-apis.ts); live suites check",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discord.com/api/v10/users/@me",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":\"1200000000000000001\",\"username\":\"vibem-contract\",\"bot\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discord.com/api/v10/channels/1300000000000000099",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"message\":\"Missing Access\",\"code\":50001}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discord.com/api/v10/users/@me",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":\"1200000000000000001\",\"username\":\"vibem-contract\",\"bot\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discord.com/api/v10/channels/1300000000000000099",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"message\":\"Missing Access\",\"code\":50001}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discord.com/api/v10/users/@me",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":\"1200000000000000001\",\"username\":\"vibem-contract\",\"bot\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discord.com/api/v10/channels/1300000000000000099",
+        "body": null
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"message\":\"Missing Access\",\"code\":50001}"
+      }
+    }
+  ]
+}

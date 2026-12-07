@@ -6,8 +6,7 @@
 //    (VIBEM_IT_NTFY_URL/TOKEN/READER/READER_PASSWORD; with VIBEM_FIXTURES_RECORD=1 that run re-records the fixtures).
 //    Scenarios: ok = the writer's access token; missing_scopes = the read-only user (Basic); unauthorized = a wrong
 //    token; unreachable = refused.
-//  - Telegram on a fake Bot API (the real one needs the owner's bot; its live smoke is `vibem integration smoke`):
-//    missing_scopes = a chat the bot is not in.
+//  - Telegram and Discord: notify-chat.contract.test.ts (VM-839).
 //  - Web push on a fake push service (devices are browsers): unreachable = no push service on the master.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +14,6 @@ import type { IntegrationConfig } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import type { FetchLike } from '../src/git/fetch.js';
 import { NtfyIntegrationAdapter, ntfyAuth } from '../src/integrations/notify-ntfy.js';
-import { TelegramIntegrationAdapter } from '../src/integrations/notify-telegram.js';
 import {
   WebpushIntegrationAdapter,
   type WebpushDeps,
@@ -184,123 +182,6 @@ if (LIVE_URL && LIVE_TOKEN && LIVE_READER && LIVE_READER_PASSWORD) {
     });
   });
 }
-
-// ── Telegram (fake Bot API) ─────────────────────────────────────────────────
-
-const BOT_TOKEN = '123456:fake-bot-token-not-real'; // secret-scan: allow (fake)
-const CHAT = '-1001234';
-
-/** A fake Bot API at api.telegram.org: getMe, getChat (the bot is in {@link CHAT} only), sendMessage. */
-function fakeBotApi() {
-  const sent: { text: string; reply_markup?: { inline_keyboard: { text: string }[][] } }[] = [];
-  const answer = (status: number, body: object) =>
-    Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
-  const fetchFn: FetchLike = (url, init = {}) => {
-    const m = /^https:\/\/api\.telegram\.org\/bot([^/]+)\/(\w+)$/.exec(url);
-    if (!m) return Promise.reject(new TypeError('fetch failed'));
-    if (m[1] !== BOT_TOKEN) return answer(401, { ok: false, error_code: 401, description: 'Unauthorized' });
-    const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
-    const notInChat = () => answer(400, { ok: false, error_code: 400, description: 'Bad Request: chat not found' });
-    switch (m[2]) {
-      case 'getMe':
-        return answer(200, { ok: true, result: { id: 123456, is_bot: true, username: 'vibem_contract_bot' } });
-      case 'getChat':
-        return String(body.chat_id) === CHAT ? answer(200, { ok: true, result: { id: Number(CHAT) } }) : notInChat();
-      case 'sendMessage':
-        if (String(body.chat_id) !== CHAT) return notInChat();
-        sent.push(body as (typeof sent)[number]);
-        return answer(200, { ok: true, result: { message_id: sent.length } });
-      default:
-        return answer(404, { ok: false, error_code: 404, description: 'Not Found' });
-    }
-  };
-  const received = (): Promise<ReceivedNotification[]> =>
-    Promise.resolve(
-      sent.map((s) => {
-        const [first = '', ...rest] = s.text.split('\n');
-        const unhtml = (t: string) =>
-          t
-            .replace(/<[^>]+>/g, '')
-            .replace(/&lt;/g, '<')
-            .replace(/&gt;/g, '>')
-            .replace(/&amp;/g, '&');
-        return {
-          title: unhtml(first),
-          body: unhtml(rest.join('\n')),
-          actions: (s.reply_markup?.inline_keyboard ?? []).flat().map((b) => b.text),
-        };
-      }),
-    );
-  return { fetch: fetchFn, sent, received };
-}
-
-const tgConfig = (token: string, chat = CHAT) =>
-  contractConfig({ name: 'telegram', kinds: ['notify'] }, token, { url: null, settings: { chat_id: chat } });
-
-describeIntegrationAdapterContract('telegram on a fake Bot API', {
-  setup(scenario: ContractScenario) {
-    const api = fakeBotApi();
-    switch (scenario) {
-      case 'ok':
-        return { adapter: new TelegramIntegrationAdapter({ fetch: api.fetch }), config: tgConfig(BOT_TOKEN) };
-      case 'missing_scopes':
-        return {
-          adapter: new TelegramIntegrationAdapter({ fetch: api.fetch }),
-          config: tgConfig(BOT_TOKEN, '-1009999'),
-          missing: { capability: 'send', scopes: ['member:-1009999'] },
-        };
-      case 'unauthorized':
-        return {
-          adapter: new TelegramIntegrationAdapter({ fetch: api.fetch }),
-          config: tgConfig('999:revoked-not-real'),
-        };
-      case 'unreachable':
-        return { adapter: new TelegramIntegrationAdapter({ fetch: refused }), config: tgConfig(BOT_TOKEN) };
-    }
-  },
-});
-
-describeNotifyFacetContract('telegram on a fake Bot API', () => {
-  const api = fakeBotApi();
-  const adapter = new TelegramIntegrationAdapter({ fetch: api.fetch });
-  return {
-    channel: adapter.facets.notify(tgConfig(BOT_TOKEN)),
-    rejected: adapter.facets.notify(tgConfig('999:revoked-not-real')),
-    received: api.received,
-    secrets: [BOT_TOKEN, '999:revoked-not-real'],
-  };
-});
-
-describe('telegram notify facet (VM-838)', () => {
-  it('HTML with escaped text, notes, the link and one button per action; refs = the message id', async () => {
-    const api = fakeBotApi();
-    const channel = new TelegramIntegrationAdapter({ fetch: api.fetch }).facets.notify(tgConfig(BOT_TOKEN));
-    const r = await channel.send({
-      key: 'k',
-      title: 'A <b> title',
-      body: 'x & y',
-      urgency: 'normal',
-      url: 'https://vibemachine.example.com/inbox/k',
-      notes: ['Tap an option to answer.'],
-      actions: [{ id: 'answer:k:0', label: 'Yes' }],
-    });
-    expect(r).toEqual({ delivered: 1, failed: 0, refs: ['1'] });
-    expect(api.sent[0]!.text).toBe(
-      '<b>A &lt;b&gt; title</b>\nx &amp; y\n<i>Tap an option to answer.</i>\n<a href="https://vibemachine.example.com/inbox/k">Open in VibeMachine</a>',
-    );
-    expect(api.sent[0]!.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Yes', callback_data: 'answer:k:0' }]] });
-  });
-
-  it('a Bot API error never carries the token', async () => {
-    const api = fakeBotApi();
-    const channel = new TelegramIntegrationAdapter({ fetch: api.fetch }).facets.notify(
-      tgConfig('999:revoked-not-real'),
-    );
-    const err = await channel.send({ key: 'k', title: 't', body: '', urgency: 'low' }).catch((e: Error) => e);
-    expect(String(err)).toMatch(/Telegram sendMessage: Unauthorized/);
-    expect(String(err)).not.toContain('revoked-not-real');
-  });
-});
 
 // ── Web push (fake push service) ────────────────────────────────────────────
 

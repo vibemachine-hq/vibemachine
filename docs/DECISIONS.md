@@ -3928,3 +3928,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   bot is not in is reported as `send` missing `member:<chat>`. The legacy notification settings stay the source of
   truth (like registries in VM-834): the push service sends through the adapters' `notify` facet with a config built
   from them, so routing, digests and answers do not move.
+
+- **2026-12-07 — Discord notifies without answer buttons (task VM-839).** Discord link buttons only open a URL (a GET)
+  and the signed answer links are POST-only. Interactive buttons need a public interactions endpoint with Ed25519
+  verification, or a gateway bot. Discord therefore delivers only: messages list the options and link to the item,
+  and the Telegram bot stays the two-way chat channel. A webhook URL is the easy setup and a bot token with a channel
+  id is the alternative; both are one vault secret (`notifications.discord.secret`). Telegram and Discord contract
+  fixtures are synthetic, recorded from fakes of their APIs: live answers carry the owner's chat and guild ids, so
+  the live suites check and do not record. Discord stays out of the master-down watchdog for now.

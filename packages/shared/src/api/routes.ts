@@ -5325,6 +5325,14 @@ export const routes = defineRoutes({
     scopes: [O],
     response: TelegramTestResult,
   },
+  testDiscord: {
+    method: 'POST',
+    path: '/notifications/discord/test',
+    summary: 'Post a test notification to the Discord channel (task VM-839): `{ok, error}`',
+    tags: ['push'],
+    scopes: [O],
+    response: TelegramTestResult,
+  },
   answerByLink: {
     method: 'POST',
     path: '/notifications/answer/:token',

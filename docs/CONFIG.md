@@ -385,7 +385,7 @@ Channels (web push, Telegram, ntfy), which events notify where, and the morning 
 
 | Key | Setting | Default | Applies | Description |
 | --- | --- | --- | --- | --- |
-| `notifications.channels` | Notification channels | `["webpush"]` | at once | **Basic**, **careful**. Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot) or ntfy. Each channel needs its own setup below. |
+| `notifications.channels` | Notification channels | `["webpush"]` | at once | **Basic**, **careful**. Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy or discord (a channel webhook or bot; no answer buttons). Each channel needs its own setup below. |
 | `notifications.urgent_bypass_quiet` | Urgent items bypass quiet hours | `true` | at once | **careful**. On = urgent inbox items, urgent system health items, invalid logins and offline nodes notify you even during quiet hours. |
 | `notifications.allow_approvals` | Approve from notifications | `true` | at once | **dangerous**. Approval items get Approve/Reject buttons in notifications. Convenient, but anyone who can read a channel (a hijacked Telegram account, a guessable ntfy topic) could approve deploys or package installs. |
 | `notifications.allow_approvals_channels.webpush` | Approve from webpush | none (follow the general setting) | at once | **dangerous**. Overrides “Approve from notifications” for the webpush channel: on or off for this channel only. Empty = follow the general setting. |
@@ -398,6 +398,8 @@ Channels (web push, Telegram, ntfy), which events notify where, and the morning 
 | `notifications.ntfy.server` | ntfy server | `https://ntfy.sh` | at once | **careful**. ntfy server URL: the public https://ntfy.sh or your own self-hosted server. |
 | `notifications.ntfy.topic` | ntfy topic | none (not set) | at once | **careful**. The ntfy topic to publish to. On a public server anyone who knows the topic can read it, so pick a long random name. |
 | `notifications.ntfy.token_secret` | ntfy access token | none (none) | at once | **careful**. Name of the vault secret with an ntfy access token, for protected topics. Empty = no token. |
+| `notifications.discord.secret` | Discord webhook or bot token | none (not set) | at once | **careful**. Name of the vault secret holding a Discord channel webhook URL (Channel settings › Integrations › Webhooks › Copy Webhook URL) or a bot token. The value itself never goes in config. |
+| `notifications.discord.channel_id` | Discord channel id (bot) | none (webhook) | at once | **careful**. Only with a bot token: the numeric id of the channel the bot posts to. Empty = the secret is a webhook URL. |
 | `notifications.ui_url` | VibeMachine address | none (no links) | at once | **careful**. Where you open VibeMachine, e.g. http://10.0.1.140:3100: used for Open links in Telegram and ntfy and for ntfy answer buttons. Empty = no links or buttons. |
 | `notifications.watchdog.enabled` | Alert from nodes when the master is down | `true` | at once | **careful**. Nodes keep the enabled channels (ntfy, Telegram, web push) and notify you themselves when they cannot reach the master; the outage becomes a system health item once it is back. Credentials only go to nodes connected over TLS or on the same machine. |
 | `notifications.watchdog.after_minutes` | Master down alert after (min) | `3` | at once | **careful**. How long a node must fail to reach the master before it alerts you. |

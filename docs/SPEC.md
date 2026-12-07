@@ -1483,7 +1483,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -2794,8 +2794,8 @@ event's `data.placement`.
   their attachments too, e.g. after a takeover (task 552).
 
 ## 11. Inbox, activity, notifications
-Notification channels send through the `notify` facet of their integration adapter (§17.44.3, task VM-838; `webpush`,
-`ntfy`, `telegram`); the settings below stay their source of truth and routing stays in Settings.
+Notification channels send through the `notify` facet of their integration adapter (§17.44.3, tasks VM-838/839;
+`webpush`, `ntfy`, `telegram`, `discord`); the settings below stay their source of truth and routing stays in Settings.
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
@@ -2839,6 +2839,13 @@ Notification channels send through the `notify` facet of their integration adapt
   with a key the master generates into the vault (`VIBEM_ANSWER_KEY`); it answers once as the owner (the item is no
   longer open afterwards); approvals only while that channel may answer them (above). Settings › Notifications offers "Generate a private topic" (public topics are readable by name). Compose
   profile `ntfy` runs a self-hosted server (64 MB) for LAN/VPN-only push.
+  *Discord (task VM-839):* `notifications.discord {secret, channel_id}`, channel `discord`: `secret` names the vault
+  secret holding a channel webhook URL (or a bot token, then `channel_id` is the channel the bot posts to). One
+  message with an embed (title, body, emphasised notes, a colour per urgency, the item's link in `notifications.ui_url`
+  as the embed URL), no mentions. Discord has no answer buttons (its link buttons only open a URL; our answer links
+  are POST-only, and interactive buttons need a public interactions endpoint): inbox items list their options and
+  are answered in VibeMachine, so `discord` has no approvals override. Routed like the others (routes, quiet hours,
+  digest); `POST /notifications/discord/test` posts a test message. Not part of the master-down watchdog yet.
 
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
@@ -6048,6 +6055,14 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   read-write default access, a writer with an access token and a read-only user) and live
   (`node scripts/it-services.mjs run ntfy -- pnpm vitest run packages/master/test/notify.contract.test.ts`), Telegram
   on a fake Bot API, web push on a fake push service.
+  `discord` (VM-839; auth `token`; the secret is a channel webhook URL — or its token with setting `webhook_id` — or
+  a bot token with setting `channel_id`; one embed per message, `refs` = the message id; no answer buttons, capability
+  `actions` not ok). Test delivers nothing: a webhook is read (`GET /webhooks/<id>/<token>`: 401/404 = deleted or wrong:
+  revoked), a bot calls `/users/@me` (401 = revoked) and `/channels/<id>` (403/404 → `send` missing
+  `view_channel:<id>`). Errors never carry the webhook URL. Telegram and Discord pass both contracts on synthetic
+  fixtures recorded from fakes of their APIs (`packages/master/test/fake-chat-apis.ts`,
+  `notify-chat.contract.test.ts`); their live suites (`VIBEM_IT_TELEGRAM_TOKEN/CHAT`, `VIBEM_IT_DISCORD_WEBHOOK_URL`
+  [`/BOT_TOKEN/CHANNEL`]) are an owner check and do not record (live answers carry chat and guild ids).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
@@ -6244,7 +6259,7 @@ decision.
   registry settings/auth); `external` → a new integration `registry` (provider guessed from the host: `ghcr`,
   `dockerhub`, `harbor`, else `oci`) with url, username, secret and `pull_secret`; `none` → null. A project override of
   `registry.*` becomes a project role override (an external one creates `registry-<slug>` allowed to that project).
-- **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy` and `telegram`
+- **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy`, `telegram` and `discord` (VM-839)
   integrations with the same names, so `notifications.routes` and `allow_approvals_channels` keep their values;
   `notifications.channels` → global role `notify`. Answer tokens and the Telegram poller keep working.
 - **Accounts** → integrations kind `ai` with the **same id** and name (provider `claude`/`codex`, `auth` from
