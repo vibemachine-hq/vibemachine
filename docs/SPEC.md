@@ -5973,14 +5973,17 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   pair); setting `project` (the images' namespace; `namespace` is accepted, as an external setting on a host named
   `harbor…` migrates with it); a read-only robot for joining machines = setting `pull_robot` + `auth.extra.pull_secret`.
   Test checks the server (`/api/v2.0/systeminfo`: `harbor_version`), the project (a missing project or no access is
-  the Test error; it is not created) and reads the login's rights from Harbor's permission API
-  (`/users/current/permissions?scope=/project/<id>&relative=true`: `repository` `pull`, `push`, `delete`, `list` →
-  `registry.pull|push|delete|catalog`, a missing one named `repository:<action>`); a Harbor that refuses that call
+  the Test error; it is not created; a robot without `project` `read` — as Harbor's UI creates them — is refused
+  `/projects/<name>` and found by the exact name match of `/projects?name=`, VM-1181) and reads the login's rights
+  from Harbor's permission API (`/users/current/permissions?scope=/project/<id>&relative=true`: `repository:pull` →
+  `registry.pull`, `repository:push` → `registry.push`, `artifact:delete` → `registry.delete`, `repository:list` (or
+  `pull`) + `artifact:list` + `artifact:read` → `registry.catalog` — the Harbor API's artifact calls check the
+  `artifact` resource, VM-1181 —, a missing one named `<resource>:<action>`); a Harbor that refuses that call
   falls back to listing the project (push assumed, delete unknown). A tag retention policy on the project
   (`metadata.retention_id`) is named on `registry.delete`: Harbor deletes images by it too. The registry facet's
   catalog and the cleanup use the Harbor API, not `/v2/_catalog` (robots cannot list it): repositories of the
   project, artifacts with tags (`extra_attrs.created`; Harbor's artifact size counts the manifest too), delete by
-  digest (403 = `unsupported`, naming the delete permission). Contract suites against a fake Harbor over the real
+  digest (403 = `unsupported`, naming the artifact delete permission). Contract suites against a fake Harbor over the real
   built-in registry (`packages/master/test/fake-harbor.ts`) in the gate and live against a real Harbor when
   `VIBEM_IT_HARBOR_*` is set (wiring Harbor into the test kit: VM-1177).
 - **GHCR and Docker Hub (task VM-836)**: `ghcr` (github.com only; auth a **classic** GitHub token — fine-grained

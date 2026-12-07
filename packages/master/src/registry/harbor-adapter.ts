@@ -7,10 +7,12 @@
  *
  * Harbor's `/v2/_catalog` needs a system admin, so the catalog and the cleanup go through the Harbor API instead:
  * repositories of the project, artifacts with their tags (`extra_attrs.created` = the image config's `created`) and
- * delete by digest. Test checks the server (`/api/v2.0/systeminfo`), the project (missing, no access) and reads what
- * the login may do from Harbor's permission API (`/users/current/permissions?scope=/project/<id>`): `repository`
- * `pull`, `push`, `delete`, `list`; a Harbor that refuses that call falls back to listing the project's repositories
- * (push assumed, delete unknown). A tag retention policy on the project is named, as Harbor deletes images itself then.
+ * delete by digest. Test checks the server (`/api/v2.0/systeminfo`), the project (missing, no access; a robot without
+ * `project` `read` — what Harbor's UI creates — is refused `/projects/<name>` but finds it by `/projects?name=`, VM-1181)
+ * and reads what the login may do from Harbor's permission API (`/users/current/permissions?scope=/project/<id>`):
+ * `repository` `pull`, `push`, `list` and `artifact` `read`, `list`, `delete` (the Harbor API's artifact calls check the
+ * artifact resource, VM-1181); a Harbor that refuses that call falls back to listing the project's repositories (push
+ * assumed, delete unknown). A tag retention policy on the project is named, as Harbor deletes images itself then.
  */
 import type {
   IntegrationAdapter,
@@ -132,7 +134,7 @@ export function harborCatalog(opts: { fetch?: FetchLike; timeoutMs?: number } = 
           await res.body?.cancel();
           return out;
         }
-        if (!res.ok) await fail(res, `listing the tags of ${name}`);
+        if (!res.ok) await fail(res, `listing the tags of ${name} (needs artifact list)`);
         const list = ((await res.json().catch(() => [])) as Artifact[]) ?? [];
         for (const a of list) for (const tag of a.tags ?? []) if (typeof tag.name === 'string') out.push(tag.name);
         if (list.length < PAGE) break;
@@ -163,7 +165,7 @@ export function harborCatalog(opts: { fetch?: FetchLike; timeoutMs?: number } = 
       if (res.status === 403) {
         throw new CatalogError(
           'unsupported',
-          'the Harbor login may not delete artifacts (give the robot account the repository delete permission)',
+          'the Harbor login may not delete artifacts (give the robot account the artifact delete permission)',
         );
       }
       throw new CatalogError('failed', `deleting ${name}@${digest}: Harbor answered ${res.status}`);
@@ -246,6 +248,19 @@ export class HarborRegistryAdapter implements IntegrationAdapter {
     return { status: res.status, body };
   }
 
+  /**
+   * The project by name. A robot whose permissions hold no `project` `read` (Harbor's UI creates robots so) is refused
+   * `/projects/<name>` (403) but sees the project in the listing: the exact name match of `/projects?name=` stands in.
+   */
+  private async project(cfg: IntegrationConfig, name: string): Promise<Answer> {
+    const p = await this.api(cfg, `/projects/${encodeURIComponent(name)}`, { 'x-is-resource-name': 'true' });
+    if ('error' in p || p.status !== 403) return p;
+    const list = await this.api(cfg, `/projects?name=${encodeURIComponent(name)}&page=1&page_size=${PAGE}`);
+    if ('error' in list || list.status !== 200 || !Array.isArray(list.body)) return p;
+    const hit = (list.body as { name?: unknown }[]).find((x) => x.name === name);
+    return hit ? { status: 200, body: hit } : p;
+  }
+
   private async probe(cfg: IntegrationConfig): Promise<Probe> {
     const sys = await this.api(cfg, '/systeminfo');
     if ('error' in sys) return { ok: false, reachable: false, revoked: false, error: sys.error };
@@ -277,7 +292,7 @@ export class HarborRegistryAdapter implements IntegrationAdapter {
         error: 'no Harbor login: set a robot account and its secret',
       };
     }
-    const p = await this.api(cfg, `/projects/${encodeURIComponent(name)}`, { 'x-is-resource-name': 'true' });
+    const p = await this.project(cfg, name);
     if ('error' in p) return { ok: false, reachable: false, revoked: false, error: p.error };
     if (p.status === 401) {
       return {
@@ -297,7 +312,7 @@ export class HarborRegistryAdapter implements IntegrationAdapter {
         error:
           p.status === 404
             ? `Harbor has no project ${name} (create it in Harbor, or set settings.project)`
-            : `the login has no access to the Harbor project ${name} (403)`,
+            : `the login has no access to the Harbor project ${name} (403: give it project read or repository permissions there)`,
       };
     }
     const body = p.body as { project_id?: unknown; metadata?: { retention_id?: unknown } } | undefined;
@@ -330,25 +345,33 @@ export class HarborRegistryAdapter implements IntegrationAdapter {
     if (!('error' in perms) && perms.status === 200 && Array.isArray(perms.body)) {
       const has = new Set(
         (perms.body as { resource?: unknown; action?: unknown }[])
-          .filter((x) => x.resource === 'repository')
-          .map((x) => String(x.action)),
+          .filter((x) => x.resource === 'repository' || x.resource === 'artifact')
+          .map((x) => `${String(x.resource)}:${String(x.action)}`),
       );
-      const cap = (capName: string, action: string, detail: string | null = null): IntegrationCapability =>
-        has.has(action)
+      const who = isRobot(cfg.auth.username) ? 'robot account' : 'user';
+      /** A capability needing every scope of `need` (`resource:action`); the missing ones are named. */
+      const cap = (capName: string, need: string[], detail: string | null = null): IntegrationCapability => {
+        const missing = need.filter((n) => !has.has(n));
+        return missing.length === 0
           ? { name: capName, ok: true, missing_scopes: [], detail }
           : {
               name: capName,
               ok: false,
-              missing_scopes: [`repository:${action}`],
-              detail: `the ${isRobot(cfg.auth.username) ? 'robot account' : 'user'} lacks repository ${action} in ${name}`,
+              missing_scopes: missing,
+              detail: `the ${who} lacks ${missing.map((m) => m.replace(':', ' ')).join(', ')} in ${name}`,
             };
+      };
       return [
-        cap('registry.pull', 'pull'),
-        cap('registry.push', 'push'),
-        cap('registry.delete', 'delete', retention),
-        has.has('list') || has.has('pull')
-          ? cap('registry.catalog', has.has('list') ? 'list' : 'pull')
-          : cap('registry.catalog', 'list'),
+        cap('registry.pull', ['repository:pull']),
+        cap('registry.push', ['repository:push']),
+        // The cleanup deletes through the Harbor API, which checks artifact delete (VM-1181).
+        cap('registry.delete', ['artifact:delete'], retention),
+        // Repositories (list, or pull as older Harbors grant it), then their artifacts with tags (list, read).
+        cap('registry.catalog', [
+          has.has('repository:list') || !has.has('repository:pull') ? 'repository:list' : 'repository:pull',
+          'artifact:list',
+          'artifact:read',
+        ]),
       ];
     }
     // No permission API for this login: what a listing shows.
@@ -398,7 +421,7 @@ export class HarborRegistryAdapter implements IntegrationAdapter {
   async health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome> {
     const name = harborProject(cfg);
     if (!name) return { ok: false, error: 'settings.project is not set' };
-    const p = await this.api(cfg, `/projects/${encodeURIComponent(name)}`, { 'x-is-resource-name': 'true' });
+    const p = await this.project(cfg, name);
     if ('error' in p) return { ok: false, error: p.error };
     if (p.status === 401) return { ok: false, error: 'Harbor rejected the login (401)', revoked: true };
     return p.status === 200 ? { ok: true } : { ok: false, error: `Harbor answered ${p.status} for project ${name}` };

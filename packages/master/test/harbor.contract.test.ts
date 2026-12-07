@@ -134,6 +134,47 @@ describe('harbor adapter (VM-835)', () => {
     expect(err).toMatchObject({ reason: 'unsupported', message: expect.stringMatching(/delete permission/) });
   });
 
+  it('a robot as Harbor’s UI creates it (repository permissions only): project found by listing, artifact permissions named (VM-1181)', async () => {
+    const UI = 'robot$vibem+ui';
+    const UI_SECRET = 'fake-ui-secret-not-real'; // secret-scan: allow (fake)
+    const NONE = 'robot$vibem+none';
+    const NONE_SECRET = 'fake-none-secret-not-real'; // secret-scan: allow (fake)
+    const h = await fake({
+      accounts: {
+        [UI]: { secret: UI_SECRET, actions: ALL, permissions: [] },
+        [NONE]: { secret: NONE_SECRET, actions: [], permissions: [] },
+      },
+    });
+    const a = new HarborRegistryAdapter({ fetch: h.fetch });
+    const cfg = config(h.origin, UI, UI_SECRET);
+    const r = await a.test(cfg);
+    expect(r).toMatchObject({ ok: true, error: null });
+    expect(h.seen).toContain('GET /api/v2.0/projects?name=vibem&page=1&page_size=100');
+    const by = new Map(r.capabilities.map((c) => [c.name, c]));
+    expect(by.get('registry.pull')?.ok).toBe(true);
+    expect(by.get('registry.push')?.ok).toBe(true);
+    expect(by.get('registry.delete')).toMatchObject({
+      ok: false,
+      missing_scopes: ['artifact:delete'],
+      detail: 'the robot account lacks artifact delete in vibem',
+    });
+    expect(by.get('registry.catalog')).toMatchObject({
+      ok: false,
+      missing_scopes: ['artifact:list', 'artifact:read'],
+      detail: 'the robot account lacks artifact list, artifact read in vibem',
+    });
+    expect(await a.health(cfg)).toEqual({ ok: true });
+    // What the catalog and the cleanup then say: the permission to add.
+    const facet = a.facets.registry(cfg);
+    const del = await facet.remove('vibem/x', `sha256:${'0'.repeat(64)}`).catch((e: unknown) => e);
+    expect(del).toMatchObject({ reason: 'unsupported', message: expect.stringMatching(/artifact delete permission/) });
+    // A login with no permission in the project: not listed either, the 403 names what to give it.
+    expect(await a.test(config(h.origin, NONE, NONE_SECRET))).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/no access to the Harbor project vibem \(403: give it project read/),
+    });
+  });
+
   it('pull-only logins use the read-only robot (settings.pull_robot + pull_secret), never the write secret', () => {
     const adapter = new HarborRegistryAdapter({ fetch: refused });
     const cfg = config('https://harbor.example.com', ROBOT, SECRET, { pull_robot: READER });
