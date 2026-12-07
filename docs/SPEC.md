@@ -5842,7 +5842,8 @@ with the key; 400/401/403 = refused key); default run modes chat, research, dev;
 `generativelanguage.googleapis.com`; models `gemini-4-hydrogen` (default, `model_policy.providers.gemini`),
 `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite` (opencode's own list; `modelProvider` maps `gemini-*` and
 `google/gemini-*` to gemini); effort is accepted and not passed. Selection, usage windows and cost work as for Claude
-accounts; the cost is opencode's per-step `cost` (the price table has no Gemini entries yet). Gemini runs need nodes
+accounts; a positive per-step `cost` from opencode is kept, else the price table prices the usage (Gemini API paid
+tier as of 2026-12-07, VM-1168; context window 1M for Gemini 4, none listed for Flash-Lite). Gemini runs need nodes
 of protocol ≥ 40 (placement refuses older ones). Not yet: Vertex AI (service-account credentials), chats on gemini
 (opencode takes no live input).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after

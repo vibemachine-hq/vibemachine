@@ -356,6 +356,8 @@ describe('Gemini end to end (VM-1156)', () => {
     expect(run.task_ids).toEqual([task.body.id]);
     // Usage like any account run: two steps of 200 + 1000 cached in, 34 out.
     expect(run.usage).toMatchObject({ input: 400, output: 68, cache_read: 2000 });
+    // Priced by the Gemini table (VM-1168): 400 × 1.5 + 68 × 7.5 + 2000 × 0.075 per 1M.
+    expect(run.usage.cost_usd).toBeCloseTo(0.00126, 8);
     expect(t.db.repos.accounts.get(gem.body.id)!.usage_windows.five_hour).toMatchObject({ output: 68 });
     const transcript = await t.call<{ items: { events: { kind: string }[] }[] }>('GET', `/runs/${id}/transcript`);
     expect(transcript.body.items.flatMap((i) => i.events.map((e) => e.kind))).toEqual(

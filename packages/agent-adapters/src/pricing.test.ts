@@ -16,4 +16,20 @@ describe('estimateCostUsd', () => {
     expect(estimateCostUsd('gpt-5.5', u)).toBeUndefined();
     expect(estimateCostUsd('opusx', u)).toBeUndefined();
   });
+
+  it("gemini (VM-1168): the Gemini API paid tier, with or without opencode's google/ prefix", () => {
+    const u = { input: 1_000_000, output: 100_000, cache_read: 2_000_000, cache_write: 500_000 };
+    // hydrogen: 1.5 + 7.5*0.1 + 0.075*2 + 1.5*0.5 = 3.15
+    expect(estimateCostUsd('gemini-4-hydrogen', u)).toBe(3.15);
+    expect(estimateCostUsd('google/gemini-4-hydrogen', u)).toBe(3.15);
+    expect(priceOf('gemini-4-neon')).toEqual({ input: 3, output: 15, cache_read: 0.15, cache_write: 3 });
+    expect(priceOf('gemini-4-carbon')).toEqual({ input: 4, output: 20, cache_read: 0.2, cache_write: 4 });
+    expect(priceOf('gemini-4-argon')).toEqual(priceOf('gemini-4-carbon'));
+    expect(priceOf('gemini-3.5-flash-lite')).toEqual({ input: 0.3, output: 2.5, cache_read: 0.03, cache_write: 0.3 });
+    // The fixture run of VM-1156: 2 × (200 in, 1000 cached, 34 out) on hydrogen.
+    expect(estimateCostUsd('gemini-4-hydrogen', { input: 400, output: 68, cache_read: 2000, cache_write: 0 })).toBe(
+      0.00126,
+    );
+    expect(estimateCostUsd('gemini-9-unknown', u)).toBeUndefined();
+  });
 });

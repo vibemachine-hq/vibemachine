@@ -3796,3 +3796,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   so placement refuses protocol-39 nodes for gemini runs instead of failing at dispatch. (3) No Gemini prices: current
   per-token prices could not be confirmed, so the run cost is opencode's own per-step `cost`; context windows use the
   default. (4) Vertex AI credentials and gemini chats are left for follow-up tasks.
+- **2026-12-07 — Gemini prices in the price table (task VM-1168).** Follow-up of VM-1155 (3): the Gemini API paid-tier
+  standard prices read on 2026-12-07 from the official pricing page (aistudio.google.com/docs/pricing) are in
+  `PRICES` (`PRICE_TABLE_VERSION` 2026-12-07): Gemini 4 Carbon 4/20, Neon 3/15, Hydrogen 1.5/7.5, Flash-Lite 3.5
+  0.3/2.5 USD per 1M input/output, cache reads 5 % of input (Flash-Lite 10 %); caching is implicit, so cache writes
+  are priced as input; the deprecated Argon as Carbon. Context window 1M for Gemini 4; none for Flash-Lite (not
+  published). Model ids may carry opencode's `google/` prefix.

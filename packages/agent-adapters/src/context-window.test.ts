@@ -7,5 +7,9 @@ describe('contextWindowOf', () => {
     expect(contextWindowOf('claude', 'claude-opus-5-5')).toBe(200_000);
     expect(contextWindowOf('codex', 'gpt-5.5-codex')).toBe(272_000);
     expect(contextWindowOf('fake', 'x')).toBeNull();
+    // Gemini 4 (VM-1168): 1M; Flash-Lite's window is not published, so none.
+    expect(contextWindowOf('gemini', 'gemini-4-neon')).toBe(1_000_000);
+    expect(contextWindowOf('gemini', 'google/gemini-4-hydrogen')).toBe(1_000_000);
+    expect(contextWindowOf('gemini', 'gemini-3.5-flash-lite')).toBeNull();
   });
 });
