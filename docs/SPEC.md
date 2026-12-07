@@ -2116,7 +2116,8 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   that is still `ready` (or `in_progress` held by no active run) goes to `review` with the note "nothing left to
   merge" (task VM-195). The master starts the merge task a merge run's prompt names when it dispatches the run
   (`ready` → `in_progress`, held by the run), so `vibem task review` works without `task start` and no other merge
-  run gets it; the scheduler starts no merge run while merges of the project's ended runs are in flight. **One merge
+  run gets it; the scheduler starts no merge run and no test session while merges of the project's ended runs are in
+  flight (a test session would check out the old `merge_to`, VM-1141). **One merge
   run for all branches (VM-327):** at dispatch the merge run also starts every other `ready` merge task (oldest
   first, at most `prompt_builder.merge.max_tasks`, default 20, in all), so they are its tasks and no second merge run
   is started for them; its run context lists them (branch, base, repo, the `git diff --stat origin/<base>...` command,
@@ -5019,7 +5020,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   sessions already running) — never an empty test run; "unclaimed" = in `review` and held by no active run of the
   project (a test session that took it, a dev or merge run still working on it). Further sessions also start later
   beside running ones, on the same rule, as review tasks arrive. They never start beside a merge run or while a
-  merge of an ended run is in flight (the first one of a pass keeps today's rules). Without `concurrent_test` they
+  merge of an ended run is in flight (the first one neither, with or without `concurrent_test`; VM-1141). Without `concurrent_test` they
   run only on an otherwise idle project — beside each other but never beside dev runs; with it they run beside dev
   like a single session. The review queue is split by **claims**: with `max_test_sessions` > 1 a test run's
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and

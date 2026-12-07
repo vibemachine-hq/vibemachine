@@ -375,7 +375,9 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
         ms,
         `run ${id} to end`,
       );
-      // After-run work (summaries, stall check, merge) runs right after the end; give the merge queue a moment.
+      // After-run work (summaries, stall check) runs right after the end; the merge is queued in the same step, so
+      // wait for the queue (a fixed pause was too short under load: the next tick saw merges in flight, VM-1141).
+      await app.runMerges?.settled();
       await new Promise((r) => setTimeout(r, 300));
       return db.repos.runs.get(id) as Run;
     };

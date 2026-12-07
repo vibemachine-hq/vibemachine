@@ -3789,3 +3789,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the return (earlier attempts were already judged). (3) Cost per finished task is all-time (work before the period
   belongs to the task), split equally among a run's tasks; controller and chat sessions never count as task cost and
   are always reported apart from work. (4) Throughput days are UTC days.
+- **2026-12-07 — Test sessions wait for in-flight merges in the one-stream loop too (task VM-1141).** Before, only
+  `parallel.concurrent_test` held a due test session back while a merge of an ended run was in flight; the one-stream
+  loop started it at once, so right after a dev run it checked out the old `merge_to` and rejected the work it was
+  meant to verify (seen as flaky scenario tests under load). Now no test session starts while merges of the project's
+  ended runs are in flight, in every mode; the scheduler status already said "test waits: merges of ended runs are in
+  flight".
