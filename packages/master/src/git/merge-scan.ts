@@ -1,0 +1,268 @@
+/**
+ * Secret scan before every platform merge (task VM-1133, SPEC §6.5): with `security.secret_scan` on, the master
+ * fetches the repo's merge branch and the run branch into a master-side cache (`<data>/merge-scan-cache/<repo id>.git`)
+ * and runs gitleaks over the branch's commits the merge branch lacks (`scanRange` of the mirror pre-push scan,
+ * VM-869; no size or path checks here). Accepted: `security.secret_scan_allow` and a `.gitleaksignore` at the branch tip.
+ *
+ * - `warn`: the merge goes ahead; findings open an owner inbox item (type `health`, one per run and repo) listing them
+ *   with redacted matches.
+ * - `block`: the branch is not merged (merge status `blocked`, `run.merge_failed`) and an owner-only approval (gate
+ *   {@link MERGE_SCAN_GATE}) lists the findings: **Allow this once** merges with exactly these findings accepted,
+ *   **Mark false positive** adds them to the project's `security.secret_scan_allow` and merges, **Leave unmerged**
+ *   keeps the branch as it is.
+ * - The scan cannot run (no gitleaks on the master, an SSH remote, a failed fetch): `warn` merges with a note in the
+ *   run log, `block` fails closed like a finding.
+ */
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  resolveConfig,
+  type Config,
+  type ConfigOverrides,
+  type GitProvider,
+  type InboxItem,
+  type Repo,
+  type Run,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+import {
+  hostGitleaks,
+  RULE_GITLEAKS_UNAVAILABLE,
+  scanRange,
+  scanSummary,
+  type GitleaksRunner,
+  type MirrorScan,
+  type ScanFinding,
+} from './mirror-scan.js';
+import { credentialArgs, hostGitExec, type Creds, type GitExec } from './mirrors.js';
+import type { ProjectGit } from './providers.js';
+import { parseCredential } from './remote-creds.js';
+
+/** Gate of the "merge blocked by the secret scan" items: raised by the master only, answered by the owner only. */
+export const MERGE_SCAN_GATE = 'merge_scan';
+export const MERGE_SCAN_ALLOW_ONCE = 'allow_once';
+export const MERGE_SCAN_FALSE_POSITIVE = 'false_positive';
+export const MERGE_SCAN_DISMISS = 'dismiss';
+export const MERGE_SCAN_OPTIONS = [
+  {
+    key: MERGE_SCAN_ALLOW_ONCE,
+    label: 'Allow this once',
+    description: 'Merge now with exactly these findings accepted (recorded in the activity log).',
+  },
+  {
+    key: MERGE_SCAN_FALSE_POSITIVE,
+    label: 'Mark false positive',
+    description: "Add these findings to the project's security.secret_scan_allow and merge.",
+  },
+  { key: MERGE_SCAN_DISMISS, label: 'Leave unmerged', description: 'Do nothing; the branch stays unmerged.' },
+];
+
+/** Largest blob the scan's size check passes: effectively off (gitleaks only here). */
+const NO_SIZE_LIMIT = 2 ** 50;
+
+export const blockedTitle = (repo: string, branch: string) => `Merge blocked by the secret scan: ${repo} ${branch}`;
+const BLOCKED_TITLE = /^Merge blocked by the secret scan: (\S+) (\S+)$/;
+const RUN_MARKER = /\(run ([0-9A-HJKMNP-TV-Z]{26})\)/;
+const FINGERPRINT = /\(fingerprint `([^`]+)`\)/g;
+/** Key of the warn item of a run's repo. */
+export const warnKey = (runId: string, repo: string) => `secret-scan:${runId}:${repo}`;
+
+/** What the merge does after the scan. */
+export type MergeScanVerdict = { merge: true; note?: string } | { merge: false; message: string; findings: number };
+
+export interface MergeSecretScanOptions {
+  repos: Pick<Repositories, 'projects' | 'config' | 'inbox'>;
+  git: Pick<GitProvider, 'gitCredential'>;
+  gitFor?: Pick<ProjectGit, 'forProject'>;
+  vault?: { reveal(name: string): string };
+  /** `<data>/merge-scan-cache`. */
+  cacheDir: string;
+  exec?: GitExec;
+  gitleaks?: GitleaksRunner;
+  /** Opens the owner-only approval (gate {@link MERGE_SCAN_GATE}, {@link MERGE_SCAN_OPTIONS}). */
+  block: (input: { project_id: string; title: string; context: string }) => void;
+  /** Opens (or updates) the warn item: an owner `health` item with this dedup key. */
+  warn: (input: { project_id: string; key: string; title: string; context: string }) => void;
+  /** "Mark false positive": adds fingerprints to the project's `security.secret_scan_allow` (as the owner). */
+  allowFindings?: (projectId: string, fingerprints: string[]) => void;
+  /** Merges the repo of the run again with these findings accepted (MergeService.mergeAgain). */
+  mergeAgain?: (runId: string, repo: string, allow: string[]) => void;
+  events?: Pick<EventBus, 'publish'>;
+  log?: (msg: string) => void;
+}
+
+/** The project's `security` settings; defaults when the stored config is invalid. */
+export function securityConfig(
+  repos: Pick<Repositories, 'projects' | 'config'>,
+  projectId: string,
+): Config['security'] {
+  const project = repos.projects.get(projectId);
+  try {
+    return resolveConfig({
+      global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
+      ...(project ? { project: project.config_overrides as ConfigOverrides } : {}),
+    }).config.security;
+  } catch {
+    return resolveConfig({}).config.security;
+  }
+}
+
+/** One finding as a list line with its fingerprint (parsed back by the answer). */
+function findingRow(f: ScanFinding): string {
+  return (
+    `- **${f.rule}** in ${f.file ? `\`${f.file}\`${f.line ? ` line ${f.line}` : ''}` : 'the repo'}, commit ` +
+    `\`${f.commit.slice(0, 12)}\`: ${f.match} (fingerprint \`${f.fingerprint}\`)`
+  );
+}
+
+export class MergeSecretScan {
+  private readonly exec: GitExec;
+  private readonly gitleaks: GitleaksRunner;
+
+  constructor(private readonly opts: MergeSecretScanOptions) {
+    this.exec = opts.exec ?? hostGitExec;
+    this.gitleaks = opts.gitleaks ?? hostGitleaks();
+  }
+
+  /**
+   * Scans `branch` of `repo` against its merge branch before the merge. `allowOnce` = fingerprints the owner allowed
+   * for this merge. Never throws: a scan that cannot run is a note (warn) or a block.
+   */
+  async check(run: Run, repo: Repo, branch: string, allowOnce: readonly string[] = []): Promise<MergeScanVerdict> {
+    const settings = securityConfig(this.opts.repos, repo.project_id);
+    if (settings.secret_scan === 'off') return { merge: true };
+    const block = settings.secret_scan === 'block';
+    let scan: MirrorScan;
+    try {
+      scan = await this.scan(repo, branch, [...settings.secret_scan_allow, ...allowOnce]);
+    } catch (err) {
+      const why = `secret scan could not run: ${err instanceof Error ? err.message : String(err)}`.slice(0, 500);
+      this.opts.log?.(`${repo.name} ${branch}: ${why}`);
+      return block ? this.blocked(run, repo, branch, null, why) : { merge: true, note: why };
+    }
+    if (scan.status === 'clean') return { merge: true, note: scanSummary(scan) };
+    const unavailable = scan.findings.every((f) => f.rule === RULE_GITLEAKS_UNAVAILABLE);
+    if (!block) {
+      if (unavailable) return { merge: true, note: `secret scan could not run: ${scan.findings[0]?.match ?? ''}` };
+      this.warned(run, repo, branch, scan);
+      return { merge: true, note: scanSummary(scan) };
+    }
+    return this.blocked(run, repo, branch, scan, scanSummary(scan));
+  }
+
+  /** Fetches the merge branch and the run branch and scans `branch --not merge_to`. */
+  private async scan(repo: Repo, branch: string, allow: readonly string[]): Promise<MirrorScan> {
+    if (!/^https?:\/\//i.test(repo.remote)) throw new Error('only http(s) remotes are scanned before merges');
+    const valid = (b: string) => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/.test(b) && !b.includes('..');
+    if (!valid(branch) || !valid(repo.merge_to)) throw new Error(`invalid branch ${branch} or ${repo.merge_to}`);
+    const source: Creds = repo.credential
+      ? this.reveal(repo.credential)
+      : ((await (this.opts.gitFor?.forProject(repo.project_id) ?? this.opts.git).gitCredential?.()) ?? null);
+    await mkdir(this.opts.cacheDir, { recursive: true });
+    const cache = join(this.opts.cacheDir, `${repo.id}.git`);
+    await this.exec(['init', '--quiet', '--bare', cache]).catch(() => '');
+    const src = credentialArgs(source);
+    await this.exec(
+      [
+        ...src.args,
+        '-C',
+        cache,
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        repo.remote,
+        `+refs/heads/${repo.merge_to}:refs/heads/${repo.merge_to}`,
+        `+refs/heads/${branch}:refs/heads/${branch}`,
+      ],
+      src.env,
+    );
+    const rev = async (ref: string) => (await this.exec(['-C', cache, 'rev-parse', `refs/heads/${ref}`])).trim();
+    return scanRange({
+      exec: this.exec,
+      gitleaks: this.gitleaks,
+      repoDir: cache,
+      tip: await rev(branch),
+      exclude: [await rev(repo.merge_to)],
+      maxBlobBytes: NO_SIZE_LIMIT,
+      deniedPaths: [],
+      allow,
+    });
+  }
+
+  private reveal(name: string): Creds {
+    if (!this.opts.vault) throw new Error('the secrets vault is not available');
+    return parseCredential(this.opts.vault.reveal(name));
+  }
+
+  private warned(run: Run, repo: Repo, branch: string, scan: MirrorScan): void {
+    const rows = scan.findings.slice(0, 50).map(findingRow);
+    this.opts.warn({
+      project_id: repo.project_id,
+      key: warnKey(run.id, repo.name),
+      title: `Secret scan: ${scan.findings.length} finding(s) merged from ${repo.name} ${branch}`.slice(0, 200),
+      context:
+        `The secret scan before the merge of \`${repo.name}\` \`${branch}\` into \`${repo.merge_to}\` (run ${run.id}) ` +
+        `found: **${scanSummary(scan)}**. \`security.secret_scan\` is \`warn\`, so the branch was merged.\n\n` +
+        'Findings (matches redacted):\n\n' +
+        rows.join('\n') +
+        (scan.findings.length > rows.length ? `\n\n… ${scan.findings.length - rows.length} more.` : '') +
+        '\n\nA real secret must be revoked and rotated. A false positive goes into `security.secret_scan_allow` ' +
+        "(project settings) or the repo's `.gitleaksignore`. Set `security.secret_scan` to `block` to stop such " +
+        'merges.',
+    });
+  }
+
+  private blocked(run: Run, repo: Repo, branch: string, scan: MirrorScan | null, summary: string): MergeScanVerdict {
+    const rows = scan ? scan.findings.slice(0, 50).map(findingRow) : [];
+    this.opts.block({
+      project_id: repo.project_id,
+      title: blockedTitle(repo.name, branch),
+      context:
+        `The secret scan stopped the merge of \`${repo.name}\` \`${branch}\` into \`${repo.merge_to}\` ` +
+        `(run ${run.id}): **${summary}**.\n\n` +
+        (rows.length
+          ? 'Findings (matches redacted):\n\n' +
+            rows.join('\n') +
+            (scan!.findings.length > rows.length ? `\n\n… ${scan!.findings.length - rows.length} more.` : '') +
+            '\n\n'
+          : '') +
+        'A real secret must be revoked, and the commits that carry it must leave the branch before it is merged ' +
+        '(a new commit that deletes it is not enough). **Allow this once** merges now with exactly these findings ' +
+        'accepted; **Mark false positive** adds them to `security.secret_scan_allow` and merges; **Leave unmerged** ' +
+        'keeps the branch as it is.',
+    });
+    return { merge: false, message: `blocked by the secret scan: ${summary}`, findings: scan?.findings.length ?? 0 };
+  }
+
+  /** Answers of a "merge blocked" item (owner only: the inbox refuses anyone else on this gate). */
+  afterAnswer(item: Partial<InboxItem>): void {
+    if (item.type !== 'approval' || item.gate !== MERGE_SCAN_GATE || typeof item.project_id !== 'string') return;
+    const option = item.answer?.option;
+    if (item.answer?.by !== 'owner' || !option || option === MERGE_SCAN_DISMISS) return;
+    const m = BLOCKED_TITLE.exec(item.title ?? '');
+    const runId = RUN_MARKER.exec(item.context ?? '')?.[1];
+    if (!m || !runId) {
+      this.opts.log?.(`merge scan item ${item.title ?? ''}: no repo or run in it`);
+      return;
+    }
+    const repo = m[1]!;
+    const fingerprints = [...(item.context ?? '').matchAll(FINGERPRINT)].map((x) => x[1]!);
+    if (option === MERGE_SCAN_FALSE_POSITIVE && fingerprints.length) {
+      this.opts.allowFindings?.(item.project_id, fingerprints);
+    }
+    if (option === MERGE_SCAN_ALLOW_ONCE || option === MERGE_SCAN_FALSE_POSITIVE) {
+      this.opts.events?.publish({
+        type: 'run.merge_scan_allowed',
+        actor: 'owner',
+        project_id: item.project_id,
+        run_id: runId,
+        summary:
+          `owner ${option === MERGE_SCAN_ALLOW_ONCE ? 'allowed once' : 'marked as false positives'} ` +
+          `${fingerprints.length} secret scan finding(s) of ${repo} ${m[2]!}`,
+        data: { repo, branch: m[2]!, fingerprints, option },
+      });
+      this.opts.mergeAgain?.(runId, repo, fingerprints);
+    }
+  }
+}

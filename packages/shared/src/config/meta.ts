@@ -2245,6 +2245,26 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'dangerous',
     },
+    'security.secret_scan': {
+      label: 'Secret scan before merges',
+      description:
+        'Before a run branch is merged into its merge branch, gitleaks scans its new commits. warn merges and ' +
+        'opens an inbox item with the findings; block leaves the branch unmerged until you allow the findings or ' +
+        'mark them false positives; off skips the scan.',
+      control: sel(['off', 'warn', 'block']),
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
+    'security.secret_scan_allow': {
+      label: 'Accepted secret scan findings',
+      description:
+        'Findings of the merge secret scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
+        'adds them): <commit>:<file>:<rule>[:<line>], the commit may be * for any commit. A .gitleaksignore in the ' +
+        'repo works too.',
+      control: chips(),
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
     'config_sync.enabled': {
       label: 'Config as code',
       description:

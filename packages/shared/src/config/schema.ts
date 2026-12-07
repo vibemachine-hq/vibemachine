@@ -45,6 +45,8 @@ export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 export const NETWORK_POLICIES = ['full', 'allowlist', 'none'] as const;
 /** Tool update policies (SPEC §17.30, task 279): install new versions, ask the owner, or leave it to them. */
 export const TOOL_POLICIES = ['auto', 'notify', 'manual'] as const;
+/** Secret scan before every platform merge (task VM-1133): off, warn (merge and tell), block (no merge). */
+export const SECRET_SCAN_MODES = ['off', 'warn', 'block'] as const;
 /** Who may add Nix packages without the owner (SPEC §17.32): catalog packages only, nobody, everybody. */
 export const PACKAGE_AGENT_POLICIES = ['catalog', 'ask', 'allow'] as const;
 /** nixpkgs attribute path (`ripgrep`, `python3Packages.requests`). */
@@ -973,6 +975,16 @@ function build() {
       scan_allow: z.array(z.string().min(1).max(1200)).max(2000),
     }),
     /**
+     * Security checks of merged code (task VM-1026). `secret_scan` (VM-1133): before the master merges a run branch
+     * into its merge branch, gitleaks scans the branch's new commits; `warn` merges and opens an inbox item, `block`
+     * leaves the branch unmerged until the owner decides. Owner-only.
+     */
+    security: obj({
+      secret_scan: z.enum(SECRET_SCAN_MODES),
+      /** Findings accepted as false positives: `<commit|*>:<file>:<rule>[:<line>]` (gitleaks fingerprints). */
+      secret_scan_allow: z.array(z.string().min(1).max(1200)).max(2000),
+    }),
+    /**
      * Config as code (SPEC §17.25, task VM-24): two-way sync of the project's config, automations, environments
      * (and milestones with `milestones`) with `.vibemachine/project.yaml` in the workspace repo. Never synced itself.
      */
@@ -1550,6 +1562,7 @@ export const DEFAULT_CONFIG: Config = {
     denied_paths: ['core', 'core.[0-9]*', '*.pem', '*.p12', '*.pfx', 'id_rsa', 'id_ecdsa', 'id_ed25519', '.env'],
     scan_allow: [],
   },
+  security: { secret_scan: 'warn', secret_scan_allow: [] },
   config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   runs: { background_hold_minutes: 10, leftover_grace_minutes: 5 },

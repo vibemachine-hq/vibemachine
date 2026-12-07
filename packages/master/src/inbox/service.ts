@@ -47,6 +47,7 @@ import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { MERGE_SCAN_GATE } from '../git/merge-scan.js';
 import { MIRROR_SCAN_GATE } from '../git/mirrors.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
 import { DUPLICATE_NOTICE_KEEP, DUPLICATE_NOTICE_REOPEN, isDuplicateNotice } from '../tasks/duplicate-notice.js';
@@ -100,12 +101,12 @@ export const CONFIRM_GATE = 'confirm';
 export const PIPELINE_GATE = 'pipeline';
 
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
-const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE, MIRROR_SCAN_GATE, PIPELINE_GATE]);
+const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE, MIRROR_SCAN_GATE, MERGE_SCAN_GATE, PIPELINE_GATE]);
 /**
  * Gates only the owner answers, whatever danger switch is on: confirmations, blocked mirror pushes (VM-869) and
  * pipeline runs (VM-989).
  */
-const OWNER_ONLY_GATES = new Set([CONFIRM_GATE, MIRROR_SCAN_GATE, PIPELINE_GATE]);
+const OWNER_ONLY_GATES = new Set([CONFIRM_GATE, MIRROR_SCAN_GATE, MERGE_SCAN_GATE, PIPELINE_GATE]);
 
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';

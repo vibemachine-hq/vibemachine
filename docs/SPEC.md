@@ -2069,6 +2069,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 
 ### 6.5 Git and merge
 - One active run per project (v1). Manual chats work on their own `vibem/chat-<id>` branches (task 80).
+- **Secret scan before the merge (task VM-1133):** with `security.secret_scan` (global/project, owner-only; `off`,
+  `warn` (default), `block`), before the master merges a run branch into `merge_to` it fetches both into
+  `<data>/merge-scan-cache/<repo id>.git` and runs gitleaks over `branch --not merge_to` (the mirror pre-push scan's
+  `scanRange`, §17.33, without size or path checks). Accepted: `security.secret_scan_allow` (`<commit|*>:<file>:<rule>[:<line>]`)
+  and the branch tip's `.gitleaksignore`. `warn`: the merge goes ahead, and findings open one owner `health` item per run
+  and repo (`secret-scan:<run>:<repo>`, matches redacted). `block`: the branch stays unmerged (merge status
+  `blocked`, event `run.merge_failed`, run log `failed`) and an owner-only approval "Merge blocked by the secret scan:
+  <repo> <branch>" (gate `merge_scan`, raised by the master only) lists the findings with their fingerprints. **Allow
+  this once** merges that repo of the run again with exactly these findings accepted. **Mark false positive** also adds
+  them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. **Leave unmerged**
+  does nothing. A scan that cannot run (no gitleaks on the master, a non-http(s) remote, a failed fetch) is a run-log
+  note under `warn` and a block under `block` (fail closed). Pull requests (integration `pull_request`) are not scanned.
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request

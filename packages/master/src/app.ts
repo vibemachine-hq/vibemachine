@@ -405,6 +405,7 @@ import { HealthWatch } from './doctor/watch.js';
 import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
+import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
 import { MasterDownItems, watchdogConfig } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
@@ -2164,6 +2165,54 @@ export async function buildApp({
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   // The post-run merge queue (task 52); the scheduler asks it whether merges are in flight (VM-183).
   let runMerges: MergeService | undefined;
+  // Secret scan before every platform merge (task VM-1133, `security.secret_scan`).
+  const mergeScan = db
+    ? new MergeSecretScan({
+        repos: db.repos,
+        git: gitProvider,
+        gitFor: projectGit,
+        ...(secretVault ? { vault: secretVault } : {}),
+        cacheDir: join(env.dataDir, 'merge-scan-cache'),
+        // An owner-only item with the actions; created after the merge's own events.
+        block: ({ project_id, title, context }) =>
+          queueMicrotask(() => {
+            try {
+              inboxService?.raiseInternalApproval({
+                projectId: project_id,
+                title,
+                context,
+                actor: 'system',
+                gate: MERGE_SCAN_GATE,
+                options: MERGE_SCAN_OPTIONS,
+                urgency: 'urgent',
+              });
+            } catch (err) {
+              app.log.warn({ err }, 'merge scan item could not be created');
+            }
+          }),
+        warn: ({ project_id, key, title, context }) =>
+          new HealthItems({ repos: db.repos, events: bus, now }).raise({ key, project_id, title, context }),
+        allowFindings: (projectId, fingerprints) => {
+          const project = db.repos.projects.get(projectId);
+          if (!project || !configService) return;
+          const current = securityConfig(db.repos, projectId).secret_scan_allow;
+          const next = [...new Set([...current, ...fingerprints])];
+          configService.patchProject(project, { security: { secret_scan_allow: next } }, 'owner');
+        },
+        mergeAgain: (runId, repo, allow) =>
+          void runMerges
+            ?.mergeAgain(runId, repo, allow)
+            .catch((err: unknown) => app.log.warn({ err, run_id: runId }, 'merge after the secret scan failed')),
+        ...(bus ? { events: bus } : {}),
+        log: (msg) => app.log.warn(msg),
+      })
+    : undefined;
+  if (mergeScan && bus) {
+    const offScan = bus.subscribe((event) => {
+      if (event.type === 'inbox.answered') mergeScan.afterAnswer(event.data as Partial<InboxItem>);
+    });
+    app.addHook('onClose', async () => void offScan());
+  }
   const runDispatcher: NodeRunDispatcher | undefined =
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
@@ -2239,6 +2288,12 @@ export async function buildApp({
               }
             },
             prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
+            ...(mergeScan
+              ? {
+                  secretScan: (run: Run, repo: Repo, branch: string, allow: readonly string[]) =>
+                    mergeScan.check(run, repo, branch, allow),
+                }
+              : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
             ...(laneService
               ? {

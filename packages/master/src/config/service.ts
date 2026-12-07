@@ -208,6 +208,8 @@ const STRICT_OWNER_PATHS = [
   'permissions_until',
   // Public mirror pre-push scan (task VM-869): limits and accepted findings decide what becomes public.
   'mirrors',
+  // Secret scan before merges (task VM-1133): an agent must not turn off or widen the check of its own work.
+  'security',
   // Limits of agent pushes through the git proxy (task VM-806): an agent must not raise its own.
   'git.push_max_blob_mb',
   'git.push_max_mb',
