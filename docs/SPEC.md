@@ -6060,8 +6060,8 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    Conduit, Mailpit, Vault dev, Portainer CE and sshd in runs; docker-in-docker and kind need a privileged container,
    so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Harbor and Plane are multi-container and not wired
    yet). Ollama was dropped from the plan (owner 2026-12-06).
-3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Bitbucket, Docker Hub, Jira Cloud, Slack,
-   Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
+3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Codeberg (VM-829), Bitbucket, Docker Hub, Jira
+   Cloud, Slack, Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
    spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,
    secret names, spend cap and what runs). On demand or nightly; a missing token skips with one owner-check item.
    Paid APIs (Gemini, OpenRouter) run only below `integrations.smoke_spend_cap_usd.<provider>` (default 1 USD): the
