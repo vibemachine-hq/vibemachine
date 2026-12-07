@@ -1832,7 +1832,7 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
 Order (stable → dynamic, so prompt caching hits):
 1. **Harness** (global prompt, per mode): run protocol, `vibem` usage, commit discipline, test rules, UI testing rules,
    background-process rules, safety gates. Condensed from an earlier file-based session harness (task 44:
-   `packages/master/src/prompts/harness.ts`, ≈ 930 tokens dev, 940 test, 720 merge, 880 controller (incl. its "What you can and cannot do" constraints, VM-75, and the command reference, VM-814); a test checks
+   `packages/master/src/prompts/harness.ts`, ≈ 930 tokens dev, 940 test, 720 merge, 990 controller (incl. its "What you can and cannot do" constraints, VM-75, and the command reference, VM-814); a test checks
    that every `vibem` command and option they teach exists and that §16 is covered; global prompts still equal to an
    earlier default are upgraded on master start, owner edits never).
 2. **Project rules** (workspace `CLAUDE.md` / `AGENTS.md`, generated from one source `.vibemachine/rules.md`).

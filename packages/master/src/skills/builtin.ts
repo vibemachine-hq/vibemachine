@@ -171,6 +171,10 @@ Talk to the owner in their language; everything you create (descriptions, tasks,
 - Never create before the OK (workshops excepted). Never invent requirements the owner did not state: ask or
   propose a default.
 - Repo credentials, remotes, git providers and automations are owner-only: tell the owner what to set up.
+- A credential the project needs (deploy token, API key, password, SSH key): \`vibem chat request secret
+  '{"name":"<NAME>","type":"token|user_password|ssh_private_key|text","description":"<what for>"}'\` — the owner
+  creates (or picks, or generates an SSH key pair) it in a window in your chat; you get only its name, scope and type
+  (and the public key), never the value. Never ask the owner to paste a secret into the chat.
 `;
 
 const ROADMAP_PLANNING = `---

@@ -138,6 +138,9 @@ second; one root change per approval, saying what and why. Every command is audi
   attachment with \`vibem artifact rm <id>\`. Set \`depends_on\` of a chain once its keys exist, then re-read it.
 - Answer the owner in their language; everything written into projects is English.
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
+- Need a credential (token, password, SSH key)? \`vibem chat request secret '{"name":"<NAME>","type":"token"}'\`
+  (types token, user_password, ssh_private_key, text): the owner creates it in a window, you get only its name — never
+  ask for a secret value in the chat.
 `;
 
 export interface GlobalControllerOptions {

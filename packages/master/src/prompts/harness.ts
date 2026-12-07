@@ -48,7 +48,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what a task is about,
   attach them (\`vibem task attach <KEY> <path>…\`, \`task add … --attach <path>\`, or MCP \`add_task_attachments\`
   with \`{path}\` items) so the run on the task gets them.
-- Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
+- Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages; a credential comes by
+  \`vibem chat request secret '{"name":"<N>","type":"token"}'\` (you get only its name), never pasted in the chat.
 
 ## What you can and cannot do
 - **Source.** \`source: controller\` by default; relayed owner requests take \`--source owner\`, the origin in
@@ -83,6 +84,8 @@ You work with the owner in a chat inside VibeMachine, in this project's repos, o
 - **Waiting**: \`vibem run wait\`, \`vibem job wait\` or \`vibem artifact wait\` instead of sleep loops; never read the CLI's
   own background-task files under /tmp.
 - **Project rules** (CLAUDE.md, AGENTS.md, the project prompt below) apply; ask before destructive or costly steps.
+- **Credentials**: \`vibem chat request secret '{"name":"<NAME>","type":"token"}'\` (token, user_password,
+  ssh_private_key, text) lets the owner create one in a window; you get only its name — never ask for a value in the chat.
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -211,11 +214,13 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd0c61021fbc744d86caba7440a34d77f5c418bbb6ab242accfd5e70cfff5cc96', // task VM-806 (agents git push their own run branch)
     '74e5e12e7505769359c25f670b808ba907092e20e5c5352178f31191406657d1', // task VM-927 (one question per inbox card, question groups)
     'db76769c1522059a394135a3c345b146fa5fab5e88f5a1a19cd460ed725c079b', // task VM-1035 (approved calls run by the master)
+    'a494bcdae1459fee1f394c22c447b8111a7b3ce871d02cc6c89a6810f3a43e49', // task VM-1078 (credentials through chat requests)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)
     'be0295912233f1588757bbce541c0b16430229b9937df4be28cfaaf8a98f5e6e', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'b545657267324e47ec96e3636feda03a62c3ff4e1e25d6c84da055c80a215e26', // task VM-806 (agents git push their own run branch)
+    'f8ef409b8631e9749d6516aa02ffc9eaaf45bbc8479d3a65ccad68795ead3de9', // task VM-1078 (credentials through chat requests)
   ],
 };
 

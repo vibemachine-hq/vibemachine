@@ -6,6 +6,7 @@ import { COMMANDS } from '../../../cli/src/commands/index.js';
 import { optionsOf } from '../../../cli/src/command.js';
 import { memoryDb } from '../../test/db.js';
 import { GLOBAL_CONTROLLER_HARNESS } from '../runs/global-controller.js';
+import { BUILTIN_SKILLS } from '../skills/builtin.js';
 import { HARNESS_DEFAULTS, HARNESS_PREVIOUS, estimateTokens, harnessHash } from './harness.js';
 import { PromptService } from './service.js';
 
@@ -30,6 +31,21 @@ function resolve(words: string[]) {
 }
 
 describe('harness prompts (task 44)', () => {
+  it('interactive sessions ask for credentials through a chat request, never in plain text (VM-1078)', () => {
+    const setup = BUILTIN_SKILLS.find((sk) => sk.name === 'project-setup')!.content;
+    for (const [name, text] of [
+      ['controller', HARNESS_DEFAULTS.controller],
+      ['global controller', GLOBAL_CONTROLLER_HARNESS],
+      ['chat', HARNESS_DEFAULTS.chat],
+      ['project-setup skill', setup],
+    ] as const) {
+      const flat = text.replace(/\s+/g, ' ');
+      expect(flat, name).toContain(`vibem chat request secret '{"name":`);
+      expect(flat, name).toMatch(/only (?:its|the) name/);
+      expect(flat, name).toMatch(/never (?:ask|pasted)[^.]* chat/i);
+    }
+  });
+
   it('teach only vibem commands and options that exist', () => {
     const seen = new Set<string>();
     const prompts: [string, string][] = [
@@ -180,7 +196,7 @@ describe('harness prompts (task 44)', () => {
     expect(tokens.dev).toBeLessThanOrEqual(1750); // VM-927: one question per ask; VM-879: task notes line
     expect(tokens.test).toBeLessThanOrEqual(1675); // VM-879: task notes line
     expect(tokens.merge).toBeLessThanOrEqual(1380); // VM-879: task notes line
-    expect(tokens.controller).toBeLessThanOrEqual(960); // VM-927: one question per inbox card
+    expect(tokens.controller).toBeLessThanOrEqual(1000); // VM-927: one question per inbox card; VM-1078: credentials
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {
