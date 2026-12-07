@@ -6,6 +6,8 @@
  * its tasks (each opens the Board's task drawer, `?task=KEY`), edit and delete. Every write carries If-Match.
  * VM-1016: open milestones sort by share of done tasks (highest first; `?sort=order` = plan order, where the move
  * arrows are), finished ones always last and hidden by a "Hide finished" switch remembered in this browser.
+ * VM-1023: each open card shows its pace, tasks left and expected finish range (`forecast.ts`); `?view=graph` swaps
+ * the cards for the dependency graph (`MilestoneGraph`).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
@@ -20,6 +22,8 @@ import { Button, Dialog, Segmented, Toggle } from '../controls.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
+import { forecastMilestone, forecastText } from './forecast.js';
+import { MilestoneGraph } from './MilestoneGraph.js';
 import { priorityTone } from '../board/model.js';
 import {
   breakdownByMilestone,
@@ -88,6 +92,14 @@ export function MilestonesPage({ project }: { project: Project }) {
     else next.delete('sort');
     setParams(next, { replace: true });
   };
+  const view: 'cards' | 'graph' = params.get('view') === 'graph' ? 'graph' : 'cards';
+  const setView = (v: 'cards' | 'graph') => {
+    const next = new URLSearchParams(params);
+    if (v === 'graph') next.set('view', 'graph');
+    else next.delete('view');
+    setParams(next, { replace: true });
+  };
+  const [now] = useState(() => Date.now());
   const [hideFinished, setHideFinished] = useHideFinished();
   const finished = ms.filter(isFinished).length;
   const listed = listMilestones(ms, sort).filter((m) => !hideFinished || !isFinished(m));
@@ -132,17 +144,28 @@ export function MilestonesPage({ project }: { project: Project }) {
       </div>
       {ms.length ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Segmented<MilestoneListSort>
-            label="Sort milestones"
-            value={sort}
-            options={['progress', 'order']}
-            labels={{ progress: 'By progress', order: 'Plan order' }}
-            onChange={setSort}
+          <Segmented<'cards' | 'graph'>
+            label="Milestones view"
+            value={view}
+            options={['cards', 'graph']}
+            labels={{ cards: 'Milestones', graph: 'Dependency graph' }}
+            onChange={setView}
           />
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-tx2">
-            <Toggle on={hideFinished} label="Hide finished milestones" onChange={setHideFinished} />
-            {`Hide finished${finished ? ` (${finished})` : ''}`}
-          </label>
+          {view === 'cards' ? (
+            <>
+              <Segmented<MilestoneListSort>
+                label="Sort milestones"
+                value={sort}
+                options={['progress', 'order']}
+                labels={{ progress: 'By progress', order: 'Plan order' }}
+                onChange={setSort}
+              />
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-tx2">
+                <Toggle on={hideFinished} label="Hide finished milestones" onChange={setHideFinished} />
+                {`Hide finished${finished ? ` (${finished})` : ''}`}
+              </label>
+            </>
+          ) : null}
         </div>
       ) : null}
       {reorder.error ? (
@@ -164,6 +187,8 @@ export function MilestonesPage({ project }: { project: Project }) {
             </Button>
           </div>
         </EmptyState>
+      ) : view === 'graph' ? (
+        <MilestoneGraph project={project} tasks={tasks.data} milestones={ms} />
       ) : (
         <>
           {listed.length ? (
@@ -178,6 +203,9 @@ export function MilestonesPage({ project }: { project: Project }) {
                       project={project}
                       m={m}
                       breakdown={breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined}
+                      forecast={
+                        tasks.data && !isFinished(m) ? forecastText(forecastMilestone(m, tasks.data, now)) : undefined
+                      }
                       current={m.id === current?.id}
                       first={!prev || isFinished(prev) !== isFinished(m)}
                       last={!next || isFinished(next) !== isFinished(m)}
@@ -322,6 +350,7 @@ function MilestoneCard({
   project,
   m,
   breakdown,
+  forecast,
   current,
   first,
   last,
@@ -334,6 +363,8 @@ function MilestoneCard({
   m: MilestoneView;
   /** Undefined while the tasks load (the bar then shows the master's done / to-do counts). */
   breakdown: Breakdown | undefined;
+  /** VM-1023: pace · left · expected finish; open milestones once the tasks loaded. */
+  forecast?: string | undefined;
   current: boolean;
   first: boolean;
   last: boolean;
@@ -381,6 +412,11 @@ function MilestoneCard({
           </span>
         </div>
         {rest ? <p className="mt-1 text-[12px] text-tx3">{rest}</p> : null}
+        {forecast ? (
+          <p className="mt-1 text-[12px] text-tx2" data-testid="milestone-forecast">
+            {forecast}
+          </p>
+        ) : null}
         {m.acceptance.length ? (
           <p className="mt-2 line-clamp-2 text-[13px] break-words text-tx2">
             <span className="text-tx3">Acceptance: </span>

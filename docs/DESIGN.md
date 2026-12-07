@@ -287,6 +287,13 @@ palette still jumps to Activity, Jobs and History by name.
   VM-1016: a `Segmented` "By progress" (default: open milestones by share of done tasks, highest first) · "Plan
   order" (`?sort=order`, the only view with the move up/down arrows) and a "Hide finished (n)" switch remembered per
   browser; finished milestones are always listed last, and hidden ones leave a "n finished hidden · Show" line.
+  VM-1023: each open card has a forecast line "Pace 0.5/day (14 d) · 7 left · done ≈ Dec 21 (Dec 20 – Dec 29)" (the
+  milestone's own pace over 14 days, else the project's, marked "project"; the range from the 7- and 28-day paces;
+  "no forecast yet" without a task done in 14 days). A `Segmented` "Milestones · Dependency graph" (`?view=graph`)
+  swaps the cards for `DependencyGraph`: tasks with dependencies in columns by depth, arrows dependency → dependent,
+  critical path (longest chain of unfinished tasks) with orange borders and thick arrows, blocked chains (a blocked or
+  waiting task and what waits on it) red; milestone select, "Show done" switch, a node opens the task drawer; the
+  graph scrolls sideways in its own box on phones.
 - **Chats** (`Chats`): left `ChatList` with "New chat" popover (provider Claude/Codex, model, effort, node; note
   that with an active run the chat gets its own worktree `vibem/chat-<n>`); right: chat header (title, provider ·
   model pill, branch pill, node · tokens, Open in Workbench, Merge changes), transcript with collapsed tool calls,
