@@ -4,7 +4,8 @@
  * PNG with the marks burned in and it replaces the attachment; the original never leaves the browser.
  */
 import { ArrowUpRight, Droplets, Square, Type, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type SyntheticEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Dialog, INPUT, Segmented } from '../pages/controls.js';
 import {
   ANNOTATE_TOOL_LABELS,
@@ -116,99 +117,107 @@ export function AnnotateDialog({
     }
   };
 
-  return (
-    <Dialog
-      title={`Annotate ${draft.name}`}
-      wide
-      onClose={onClose}
-      actions={
-        <>
-          {saveError ? (
-            <span role="alert" className="mr-auto min-w-0 text-[12px] text-red [overflow-wrap:anywhere]">
-              {saveError}
-            </span>
-          ) : null}
-          <Button onClick={onClose} disabled={saving}>
-            Cancel
-          </Button>
-          <Button kind="primary" onClick={() => void save()} disabled={!img || saving || marks.length === 0}>
-            {saving ? 'Saving…' : 'Save'}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex min-w-0 flex-col gap-2" data-testid="annotate">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Segmented
-            label="Tool"
-            value={tool}
-            options={ANNOTATE_TOOLS}
-            labels={Object.fromEntries(
-              ANNOTATE_TOOLS.map((t) => {
-                const Icon = ICONS[t];
-                return [
-                  t,
-                  <span key={t} className="inline-flex items-center gap-1">
-                    <Icon size={13} aria-hidden="true" />
-                    {ANNOTATE_TOOL_LABELS[t]}
-                  </span>,
-                ];
-              }),
-            )}
-            onChange={setTool}
-            disabled={saving}
-            fill
-          />
-          <Button
-            onClick={() => setMarks((m) => m.slice(0, -1))}
-            disabled={saving || marks.length === 0}
-            title="Undo the last mark"
-          >
-            <Undo2 size={13} aria-hidden="true" />
-            Undo
-          </Button>
-          <Button onClick={() => setMarks([])} disabled={saving || marks.length === 0}>
-            Clear
-          </Button>
-        </div>
-        {tool === 'text' ? (
-          <label className="flex min-w-0 items-center gap-2 text-[12px] text-tx2">
-            Text
-            <input
-              className={INPUT}
-              value={text}
-              maxLength={120}
-              placeholder="Type, then click where it goes"
-              onChange={(e) => setText(e.target.value)}
+  // Rendered on document.body (VM-1004 rejection): inside the composer it sat in the page's stacking context, so the
+  // sticky project head and the transcript toolbar painted over the dialog and caught its clicks. React events still
+  // bubble through the component tree, so the composer's paste/drop/key handlers must not see the dialog's own.
+  if (typeof document === 'undefined') return null;
+  const isolate = (e: SyntheticEvent) => e.stopPropagation();
+  return createPortal(
+    <div className="contents" onPaste={isolate} onDrop={isolate} onDragOver={isolate} onKeyDown={isolate}>
+      <Dialog
+        title={`Annotate ${draft.name}`}
+        wide
+        onClose={onClose}
+        actions={
+          <>
+            {saveError ? (
+              <span role="alert" className="mr-auto min-w-0 text-[12px] text-red [overflow-wrap:anywhere]">
+                {saveError}
+              </span>
+            ) : null}
+            <Button onClick={onClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button kind="primary" onClick={() => void save()} disabled={!img || saving || marks.length === 0}>
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-2" data-testid="annotate">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Segmented
+              label="Tool"
+              value={tool}
+              options={ANNOTATE_TOOLS}
+              labels={Object.fromEntries(
+                ANNOTATE_TOOLS.map((t) => {
+                  const Icon = ICONS[t];
+                  return [
+                    t,
+                    <span key={t} className="inline-flex items-center gap-1">
+                      <Icon size={13} aria-hidden="true" />
+                      {ANNOTATE_TOOL_LABELS[t]}
+                    </span>,
+                  ];
+                }),
+              )}
+              onChange={setTool}
+              disabled={saving}
+              fill
             />
-          </label>
-        ) : (
-          <p className="text-[12px] text-tx3">
-            {tool === 'blur'
-              ? 'Drag over what must not be seen: it is pixelated in the image that is sent.'
-              : 'Drag on the image to draw.'}
-          </p>
-        )}
-        {loadError ? (
-          <p role="alert" className="text-[12px] text-red">
-            {loadError}
-          </p>
-        ) : (
-          <div className="flex min-w-0 justify-center overflow-auto rounded-md border border-bd bg-s2 p-1">
-            <canvas
-              ref={canvas}
-              data-testid="annotate-canvas"
-              aria-label={`${draft.name} with ${marks.length} mark${marks.length === 1 ? '' : 's'}`}
-              className="max-h-[60vh] max-w-full cursor-crosshair touch-none object-contain"
-              style={{ height: 'auto' }}
-              onPointerDown={onDown}
-              onPointerMove={onMove}
-              onPointerUp={onUp}
-              onPointerCancel={() => setDrawing(null)}
-            />
+            <Button
+              onClick={() => setMarks((m) => m.slice(0, -1))}
+              disabled={saving || marks.length === 0}
+              title="Undo the last mark"
+            >
+              <Undo2 size={13} aria-hidden="true" />
+              Undo
+            </Button>
+            <Button onClick={() => setMarks([])} disabled={saving || marks.length === 0}>
+              Clear
+            </Button>
           </div>
-        )}
-      </div>
-    </Dialog>
+          {tool === 'text' ? (
+            <label className="flex min-w-0 items-center gap-2 text-[12px] text-tx2">
+              Text
+              <input
+                className={INPUT}
+                value={text}
+                maxLength={120}
+                placeholder="Type, then click where it goes"
+                onChange={(e) => setText(e.target.value)}
+              />
+            </label>
+          ) : (
+            <p className="text-[12px] text-tx3">
+              {tool === 'blur'
+                ? 'Drag over what must not be seen: it is pixelated in the image that is sent.'
+                : 'Drag on the image to draw.'}
+            </p>
+          )}
+          {loadError ? (
+            <p role="alert" className="text-[12px] text-red">
+              {loadError}
+            </p>
+          ) : (
+            <div className="flex min-w-0 justify-center overflow-auto rounded-md border border-bd bg-s2 p-1">
+              <canvas
+                ref={canvas}
+                data-testid="annotate-canvas"
+                aria-label={`${draft.name} with ${marks.length} mark${marks.length === 1 ? '' : 's'}`}
+                className="max-h-[60vh] max-w-full cursor-crosshair touch-none select-none object-contain"
+                style={{ height: 'auto' }}
+                onPointerDown={onDown}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={() => setDrawing(null)}
+              />
+            </div>
+          )}
+        </div>
+      </Dialog>
+    </div>,
+    document.body,
   );
 }
