@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
 import { formAnswerBody, initialForm, missingFields } from './FormRequestCard.js';
+import { previewDiff } from './OwnerActionRequestCard.js';
 import { initialQuestions, missingQuestions, questionsAnswerBody } from './QuestionsRequestCard.js';
 
 const questions = ChatRequestQuestionsSpec.parse({
@@ -149,5 +150,63 @@ describe('form window (VM-996)', () => {
     expect(html).toContain('Host: </span>');
     expect(html).toContain('id.pem (2 KB, attached)');
     expect(html).toContain('>no<');
+  });
+});
+
+describe('owner action window (VM-998)', () => {
+  const action = {
+    title: 'Remove push_public from gates',
+    method: 'PATCH',
+    path: '/projects/shop/config',
+    body: { gates: { push_public: null } },
+    what: 'Deletes the **push_public** gate.',
+    why: 'Pushes to the mirror need no approval any more.',
+    risk: 'high',
+    diff: ' gates:\n-  push_public: owner\n+  (none)',
+  };
+
+  it('shows what, why, the risk, a diff preview and the exact call; Apply and Reject', () => {
+    const html = render(req({ kind: 'owner_action', spec: action }));
+    expect(html).toContain('data-kind="owner_action"');
+    expect(html).toContain('high risk');
+    expect(html).toContain('push_public');
+    expect(html).toContain('Pushes to the mirror need no approval');
+    expect(html).toContain('PATCH /api/v1/projects/shop/config');
+    expect(html).toContain('+1');
+    expect(html).toContain('Apply');
+    expect(html).toContain('Reject…');
+  });
+
+  it('afterwards one line; a failed call shows its error', () => {
+    const html = render(
+      req({
+        kind: 'owner_action',
+        spec: action,
+        state: 'answered',
+        answer: { decision: 'failed', status: 409, error: { code: 'conflict', message: 'version mismatch' } },
+        summary: 'failed: PATCH /projects/shop/config → 409 conflict: version mismatch',
+      }),
+    );
+    expect(html).toContain('answered: failed: PATCH');
+    expect(html).toContain('version mismatch');
+    expect(html).not.toContain('Reject…');
+  });
+
+  it('previews unified diffs as they are and other text line by line', () => {
+    expect(previewDiff('a\n+b\n-c\n', '/config')).toEqual([
+      {
+        path: '/config',
+        status: 'M',
+        lines: [
+          { k: 'ctx', s: 'a' },
+          { k: 'add', s: 'b' },
+          { k: 'del', s: 'c' },
+        ],
+        add: 1,
+        del: 1,
+      },
+    ]);
+    const unified = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n';
+    expect(previewDiff(unified, '/config')[0]).toMatchObject({ path: 'x', add: 1, del: 1 });
   });
 });

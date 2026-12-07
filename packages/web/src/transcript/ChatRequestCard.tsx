@@ -2,7 +2,7 @@
 // asked. Pending: a small window the owner answers (quick picks, a free answer, Dismiss); afterwards one line with the
 // answer. The answer reaches the session as a message (and wakes a sleeping one). Widgets of other kinds (secret,
 // questions, apply as owner) render here too as they arrive (VM-995: SecretRequestCard; VM-996: QuestionsRequestCard,
-// FormRequestCard; VM-998).
+// FormRequestCard; VM-998: OwnerActionRequestCard).
 import type { ChatRequest, ChatRequestTextSpec } from '@vibem/shared';
 import { useState } from 'react';
 import { errorMessage } from '../lib/api.js';
@@ -10,6 +10,7 @@ import { AREA, Button } from '../pages/controls.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
 import { FormRequestCard } from './FormRequestCard.js';
+import { OwnerActionRequestCard } from './OwnerActionRequestCard.js';
 import { QuestionsRequestCard } from './QuestionsRequestCard.js';
 import { SecretRequestCard } from './SecretRequestCard.js';
 
@@ -19,6 +20,7 @@ export function ChatRequestCard({ request }: { request: ChatRequest }) {
   if (request.kind === 'secret') return <SecretRequestCard request={request} />;
   if (request.kind === 'questions') return <QuestionsRequestCard request={request} />;
   if (request.kind === 'form') return <FormRequestCard request={request} />;
+  if (request.kind === 'owner_action') return <OwnerActionRequestCard request={request} />;
   const spec = request.spec as ChatRequestTextSpec;
   if (request.state !== 'pending') return <ChatRequestDone request={request} title={spec.title} />;
   return <PendingRequest request={request} spec={spec} />;

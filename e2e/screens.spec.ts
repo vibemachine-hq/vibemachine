@@ -1702,6 +1702,55 @@ test('form window (VM-996): typed fields, a node picker and a file upload, submi
   await check(page, w, info, 'vm996-form-answered', { keepLayout: true });
 });
 
+test('apply as owner (VM-998): what, why, risk and a diff preview; Reject needs a reason, Apply sends the call', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2O', 'owner_action', {
+    title: 'Remove push_public from the gates of shop',
+    method: 'PATCH',
+    path: '/projects/shop/config',
+    body: { gates: { push_public: null } },
+    what: 'Deletes the **push_public** gate of shop: pushes to the public mirror no longer wait for approval.',
+    why: 'The mirror is private now (зеркало закрыто).',
+    risk: 'high',
+    diff: ' gates:\n-  push_public: owner\n+  (no gate)',
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    const body = r.request().postDataJSON() as { answer: { decision: string; reason?: string } };
+    answers.push(body);
+    const rejected = body.answer.decision === 'reject';
+    Object.assign(request, {
+      state: 'answered',
+      answer: rejected ? { decision: 'rejected', reason: body.answer.reason } : { decision: 'applied', status: 200 },
+      summary: rejected ? `rejected: ${body.answer.reason}` : 'applied: PATCH /projects/shop/config → 200',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'owner_action');
+  await expect(card).toContainText('high risk');
+  await expect(card).toContainText('The mirror is private now');
+  await expect(card.getByText('PATCH /api/v1/projects/shop/config')).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm998-owner-action-pending', { keepLayout: true });
+  // Reject asks for a reason first; Back returns to Apply.
+  await card.getByRole('button', { name: 'Reject…' }).click();
+  const reject = card.getByRole('button', { name: 'Reject', exact: true });
+  await expect(reject).toBeDisabled();
+  await card.getByRole('button', { name: 'Back' }).click();
+  await card.getByRole('button', { name: 'Apply' }).click();
+  await expect.poll(() => answers).toEqual([{ answer: { decision: 'apply' } }]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  await expect(card).toContainText('applied: PATCH /projects/shop/config');
+  await check(page, w, info, 'vm998-owner-action-applied', { keepLayout: true });
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
