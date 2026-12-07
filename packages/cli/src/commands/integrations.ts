@@ -256,6 +256,22 @@ export const integrationCommands: Command[] = [
           ],
           ['health', `${i.health.state}${i.health.checked_at ? ` (checked ${i.health.checked_at})` : ''}`],
           ['error', i.health.error ? oneLine(i.health.error, 300) : undefined],
+          // Webhooks or polling and the API budget (VM-859); switch with --setting events=auto|webhook|poll.
+          [
+            'events',
+            i.events
+              ? i.events.active === 'poll'
+                ? `polling every ${i.events.interval_s} s (mode ${i.events.mode}${i.events.next_poll_at ? `, next ${i.events.next_poll_at}` : ''})`
+                : `${i.events.active === 'webhook' ? 'webhooks' : 'polling off'} (mode ${i.events.mode})`
+              : undefined,
+          ],
+          ['poll error', i.events?.last_error ? oneLine(i.events.last_error, 300) : undefined],
+          [
+            'api budget',
+            i.events?.rate_limit
+              ? `${i.events.rate_limit.remaining ?? '?'} of ${i.events.rate_limit.limit ?? '?'} left${i.events.rate_limit.reset_at ? `, resets ${i.events.rate_limit.reset_at}` : ''}${i.events.rate_limit.low ? ' (LOW: polling waits for the reset)' : ''}`
+              : undefined,
+          ],
           [
             'capabilities',
             i.capabilities.items.length

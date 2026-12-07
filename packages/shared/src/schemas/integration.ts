@@ -242,6 +242,50 @@ export const IntegrationHealth = named(
 );
 export type IntegrationHealth = z.infer<typeof IntegrationHealth>;
 
+/** How a git or tracker integration learns about changes (task VM-859): `auto` = webhooks while they arrive, else polls. */
+export const INTEGRATION_EVENT_MODES = ['auto', 'webhook', 'poll'] as const;
+export type IntegrationEventMode = (typeof INTEGRATION_EVENT_MODES)[number];
+/** Providers whose changes the master can poll (conditional requests, rate-limit budget; VM-859). */
+export const POLLED_PROVIDERS = ['github', 'gitlab', 'bitbucket', 'gitea', 'forgejo'] as const;
+/** Bounds of `settings.poll_seconds` (and of the global `integrations.poll_seconds`, where 0 = never poll). */
+export const POLL_SECONDS_MIN = 30;
+export const POLL_SECONDS_MAX = 86_400;
+
+/** The provider's API rate-limit budget as its last answer reported it (VM-859); null fields = not reported. */
+export const IntegrationRateLimit = named(
+  'IntegrationRateLimit',
+  z.object({
+    limit: z.int().min(0).nullable(),
+    remaining: z.int().min(0).nullable(),
+    /** When the budget refills (from the provider's reset header). */
+    reset_at: z.string().nullable(),
+    observed_at: z.string(),
+    /** Under the warning threshold (10 % left, or the provider says it is near the limit): a health item is open. */
+    low: z.boolean(),
+  }),
+);
+export type IntegrationRateLimit = z.infer<typeof IntegrationRateLimit>;
+
+/** How the integration gets its changes now (VM-859): the configured mode, what is active and the poll state. */
+export const IntegrationEvents = named(
+  'IntegrationEvents',
+  z.object({
+    mode: z.enum(INTEGRATION_EVENT_MODES),
+    /** `webhook`: deliveries reach the master; `poll`: the master polls; `off`: neither (polling off, no webhooks). */
+    active: z.enum(['webhook', 'poll', 'off']),
+    interval_s: z.int().min(0),
+    last_poll_at: z.string().nullable(),
+    next_poll_at: z.string().nullable(),
+    /** Last authenticated webhook delivery for a project of this integration (since the master started). */
+    last_webhook_at: z.string().nullable(),
+    last_error: z.string().nullable(),
+    /** Failed polls in a row (the interval doubles with each, at most 1 h). */
+    failures: z.int().min(0),
+    rate_limit: IntegrationRateLimit.nullable(),
+  }),
+);
+export type IntegrationEvents = z.infer<typeof IntegrationEvents>;
+
 /** `POST /integrations/:ref/test` and `POST /integrations/test` (§17.44.3): never carries a credential. */
 export const IntegrationTestResult = named(
   'IntegrationTestResult',
@@ -308,6 +352,8 @@ export const Integration = named(
     /** ai integrations: the run modes it serves now (`run_modes` or the default, `aiRunModes`); null for other kinds. */
     allowed_modes: z.array(z.enum(RUN_MODES)).nullable(),
     health: IntegrationHealth,
+    /** Webhooks or polling and the API rate-limit budget (git providers that can be polled, VM-859). */
+    events: IntegrationEvents.nullable().optional(),
     source: z.enum(INTEGRATION_SOURCES),
     migrated_from: z.object({ table: z.string(), key: z.string() }).nullable(),
     /** This master has an adapter for the provider (Test and health need one). */

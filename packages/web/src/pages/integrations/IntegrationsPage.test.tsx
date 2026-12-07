@@ -9,8 +9,14 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { INTEGRATIONS_KEY, IntegrationsPage } from './IntegrationsPage.js';
 import {
   allowedText,
+  budgetText,
+  budgetTone,
   cardsFor,
   generatedFrom,
+  eventsText,
+  intervalText,
+  pollSecondsProblem,
+  pollSettings,
   globalRoles,
   headerProblem,
   integrationMcpName,
@@ -351,5 +357,76 @@ describe('MCP for agents on the card (VM-1057)', () => {
     expect(tabFor(mcpRow)?.path).toBe('trackers');
     // gitea-lab is mirrored: hidden on Git (a panel tab), shown on Trackers.
     expect(tabFor(base)?.path).toBe('trackers');
+  });
+});
+
+describe('webhooks or polling and the API budget (VM-859)', () => {
+  const events = {
+    mode: 'auto' as const,
+    active: 'poll' as const,
+    interval_s: 300,
+    last_poll_at: now,
+    next_poll_at: now,
+    last_webhook_at: null,
+    last_error: null,
+    failures: 0,
+    rate_limit: {
+      limit: 5000,
+      remaining: 400,
+      reset_at: '2026-12-07T14:05:00Z',
+      observed_at: now,
+      low: true,
+    },
+  };
+
+  it('a card shows how changes arrive and the budget; mirrored git rows get the Webhooks and polling list', () => {
+    const cloud: Integration = {
+      ...base,
+      id: '01JINT00000000000000000009',
+      name: 'github-cloud',
+      provider: 'github',
+      kinds: ['git', 'tracker'],
+      url: 'https://github.com',
+      source: 'owner',
+      migrated_from: null,
+      events,
+    };
+    const mirrored: Integration = { ...base, events: { ...events, active: 'webhook', rate_limit: null } };
+    const html = render('/integrations/git', [cloud, mirrored]);
+    expect(html).toContain('aria-label="Test github-cloud"');
+    expect(html).toContain('polling every 5 min');
+    expect(html).toContain('400 of 5,000 requests left · resets ');
+    expect(html).toContain('polling waits for the reset');
+    expect(html).toContain('aria-label="Webhooks and polling"');
+    expect(html).toContain('webhooks (they arrive, no polling)');
+  });
+
+  it('texts, the Poll every check and the settings sent', () => {
+    expect(intervalText(45)).toBe('45 s');
+    expect(intervalText(300)).toBe('5 min');
+    expect(intervalText(5400)).toBe('1 h 30 min');
+    expect(eventsText({ ...events, mode: 'poll', failures: 2 })).toBe(
+      'polling every 5 min (always) · backing off after 2 failed',
+    );
+    expect(eventsText({ ...events, mode: 'webhook', active: 'webhook' })).toBe('webhooks only');
+    expect(eventsText({ ...events, active: 'off' })).toBe('polling off (interval 0)');
+    const hhmm = (iso: string) => iso.slice(11, 16);
+    expect(budgetText(events.rate_limit, hhmm)).toBe('400 of 5,000 requests left · resets 14:05');
+    expect(budgetText({ ...events.rate_limit, remaining: null, limit: null, reset_at: null }, hhmm)).toBe(
+      'near the limit',
+    );
+    expect(budgetText(null, hhmm)).toBeNull();
+    expect(budgetTone(events.rate_limit)).toBe('yellow');
+    expect(budgetTone({ ...events.rate_limit, remaining: 0 })).toBe('red');
+    expect(budgetTone({ ...events.rate_limit, low: false })).toBe('tx2');
+    expect(pollSecondsProblem('')).toBeNull();
+    expect(pollSecondsProblem('60')).toBeNull();
+    expect(pollSecondsProblem('10')).toMatch(/from 30/);
+    expect(pollSecondsProblem('1.5')).toMatch(/whole number/);
+    // Other settings stay; auto and a blank interval are the defaults (absent keys); unchanged = nothing sent.
+    expect(pollSettings({ owner: 'acme' }, 'poll', 120)).toEqual({ owner: 'acme', events: 'poll', poll_seconds: 120 });
+    expect(pollSettings({ owner: 'acme', events: 'poll', poll_seconds: 120 }, 'auto', null)).toEqual({ owner: 'acme' });
+    expect(pollSettings({ owner: 'acme', events: 'webhook' }, 'webhook', 90)).toBeNull();
+    expect(pollSettings({ owner: 'acme' }, 'auto', null)).toBeNull();
   });
 });

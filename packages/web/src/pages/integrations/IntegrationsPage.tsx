@@ -14,6 +14,7 @@ import type {
   ConfigDocument,
   Integration,
   IntegrationCreate,
+  IntegrationEvents,
   IntegrationPatch,
   IntegrationProviderInfo,
   IntegrationTestResult,
@@ -21,11 +22,12 @@ import type {
   ProjectIntegrations,
   SecretInput,
 } from '@vibem/shared';
+import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { ago, fullTime } from '../../ui/format.js';
+import { ago, clock, fullTime } from '../../ui/format.js';
 import { Card, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { SecretField } from '../../ui/SecretField.js';
@@ -36,7 +38,14 @@ import { McpForAgents } from './McpForAgents.js';
 import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
   allowedText,
+  EVENT_MODE_HINT,
+  EVENT_MODE_LABEL,
+  pollSecondsProblem,
+  pollSettings,
+  budgetText,
+  budgetTone,
   cardsFor,
+  eventsText,
   globalRoles,
   HEALTH_TONE,
   healthText,
@@ -121,6 +130,11 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
         </Button>
       </div>
       {panel ? <LegacyPanel tab={tab.path} /> : null}
+      {tab.kind === 'git' && q.data ? (
+        <MirroredEvents
+          rows={all.filter((i) => i.events && i.enabled && i.migrated_from !== null && i.kinds.includes('git'))}
+        />
+      ) : null}
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
@@ -304,6 +318,7 @@ function IntegrationCard({
                   ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
                 ].join(' · ')}
           </dd>
+          {i.events ? <EventsRows events={i.events} /> : null}
           {i.last_test ? (
             <>
               <dt className="text-tx3">Last test</dt>
@@ -465,6 +480,17 @@ function IntegrationDialog({
   const [username, setUsername] = useState(entry?.auth.username ?? '');
   const [secret, setSecret] = useState<SecretInput | null>(null);
   const [allowed, setAllowed] = useState<string[]>(entry?.allowed_projects ?? []);
+  // Webhooks or polling (VM-859): the mode and an own interval (blank = the global integrations.poll_seconds).
+  const [eventMode, setEventMode] = useState<IntegrationEventMode>(
+    (INTEGRATION_EVENT_MODES as readonly unknown[]).includes(entry?.settings.events)
+      ? (entry!.settings.events as IntegrationEventMode)
+      : 'auto',
+  );
+  const [pollSeconds, setPollSeconds] = useState(
+    typeof entry?.settings.poll_seconds === 'number' ? String(entry.settings.poll_seconds) : '',
+  );
+  const pollable = (POLLED_PROVIDERS as readonly string[]).includes(choice?.provider ?? entry?.provider ?? '');
+  const pollErr = pollSecondsProblem(pollSeconds.trim());
   const pick = (id: string) => {
     const next = choices.find((c) => c.id === id);
     if (!next) return;
@@ -483,9 +509,13 @@ function IntegrationDialog({
               ...(secret ? { secret } : {}),
               ...(method === 'basic' ? { username: username.trim() || null } : {}),
             };
+      const events = pollable
+        ? pollSettings(entry?.settings ?? {}, eventMode, pollSeconds.trim() ? Number(pollSeconds) : null)
+        : null;
       if (entry) {
         const body: IntegrationPatch = {
           ...(name !== entry.name ? { name } : {}),
+          ...(events ? { settings: events } : {}),
           url: url.trim() || null,
           allowed_projects: allowed,
           ...(secret || method !== entry.auth.method || (method === 'basic' && username !== (entry.auth.username ?? ''))
@@ -499,6 +529,7 @@ function IntegrationDialog({
         provider: choice!.provider,
         ...(url.trim() ? { url: url.trim() } : {}),
         auth: auth as IntegrationCreate['auth'],
+        ...(events ? { settings: events } : {}),
         ...(allowed.length ? { allowed_projects: allowed } : {}),
       };
       const created = (await api.ops.createIntegration({ body })) as Integration;
@@ -516,7 +547,7 @@ function IntegrationDialog({
   const nameErr = nameProblem(name, taken, entry?.name);
   const urlErr = urlProblem(url.trim(), needsUrl);
   const needsSecret = !entry && method !== 'none' && secret === null;
-  const ok = choice !== undefined && nameErr === null && urlErr === null && !needsSecret;
+  const ok = choice !== undefined && nameErr === null && urlErr === null && !needsSecret && !(pollable && pollErr);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
@@ -619,6 +650,44 @@ function IntegrationDialog({
               hint="Stored in the vault; the integration keeps only the secret's name."
             />
           ) : null}
+          {pollable ? (
+            <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
+              <legend className="mb-1">Changes (pushes, issues, pull requests)</legend>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Changes">
+                {INTEGRATION_EVENT_MODES.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={eventMode === m}
+                    onClick={() => setEventMode(m)}
+                    className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
+                      eventMode === m
+                        ? 'border-ac bg-s2 font-[650] text-tx'
+                        : 'border-bd bg-s1 text-tx2 hover:border-tx3'
+                    }`}
+                  >
+                    {EVENT_MODE_LABEL[m]}
+                  </button>
+                ))}
+              </div>
+              <span className="text-tx3">{EVENT_MODE_HINT[eventMode]}</span>
+              {eventMode !== 'webhook' ? (
+                <label className="mt-1 flex flex-col gap-1">
+                  Poll every (seconds)
+                  <input
+                    className={field}
+                    inputMode="numeric"
+                    placeholder="default (Settings: integrations.poll_seconds)"
+                    value={pollSeconds}
+                    onChange={(e) => setPollSeconds(e.target.value)}
+                    aria-invalid={pollErr ? true : undefined}
+                  />
+                  {pollErr ? <span className="text-red">{pollErr}</span> : null}
+                </label>
+              ) : null}
+            </fieldset>
+          ) : null}
           <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
             <legend className="mb-1">Projects</legend>
             <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
@@ -649,5 +718,69 @@ function IntegrationDialog({
         </form>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * How a git integration gets its changes and its API budget (VM-859): two rows of a card's `<dl>` (webhooks or the
+ * poll interval with the last poll, and the remaining rate limit, yellow when low), plus the last poll error.
+ */
+function EventsRows({ events: e }: { events: IntegrationEvents }) {
+  const budget = budgetText(e.rate_limit, clock);
+  const tip = [
+    e.last_poll_at ? `last poll ${fullTime(e.last_poll_at)}` : null,
+    e.next_poll_at ? `next ${fullTime(e.next_poll_at)}` : null,
+    e.last_webhook_at ? `last webhook ${fullTime(e.last_webhook_at)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <>
+      <dt className="text-tx3">Events</dt>
+      <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]" title={tip || undefined}>
+        {eventsText(e)}
+        {e.last_error ? <span className="block text-yellow">{e.last_error}</span> : null}
+      </dd>
+      {budget && e.rate_limit ? (
+        <>
+          <dt className="text-tx3">API budget</dt>
+          <dd
+            className={`min-w-0 [overflow-wrap:anywhere] ${TONE_TEXT[budgetTone(e.rate_limit)]}`}
+            title={`reported ${fullTime(e.rate_limit.observed_at)}`}
+          >
+            {budget}
+            {e.rate_limit.low ? ' · polling waits for the reset' : ''}
+          </dd>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+const TONE_TEXT: Partial<Record<string, string>> = { red: 'text-red', yellow: 'text-yellow', tx2: 'text-tx2' };
+
+/**
+ * Webhooks or polling of the git integrations the Git panel lists (rows mirrored from git providers have no card,
+ * VM-1038), so their API budget shows too (VM-859).
+ */
+function MirroredEvents({ rows }: { rows: readonly Integration[] }) {
+  if (!rows.length) return null;
+  return (
+    <Card>
+      <h2 className="border-b border-bd px-4 py-2 text-[13px] font-[650]">Webhooks and polling</h2>
+      <ul className="divide-y divide-bd" aria-label="Webhooks and polling">
+        {rows.map((i) => (
+          <li key={i.id} className="min-w-0 px-4 py-2">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+              <dt className="text-tx3">Provider</dt>
+              <dd className="min-w-0 truncate font-mono text-tx2" title={i.name}>
+                {i.name}
+              </dd>
+              <EventsRows events={i.events!} />
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }

@@ -947,6 +947,16 @@ function build() {
       /** Minutes between health checks of enabled integrations (§17.44.3); 0 = off. Owner-only. */
       health_minutes: z.number().int().min(0).max(1440),
       /**
+       * Seconds between polls of git integrations that get no webhooks (task VM-859: cloud providers that cannot reach
+       * a LAN master); an integration's `settings.poll_seconds` overrides it. 0 = never poll. Owner-only.
+       */
+      poll_seconds: z
+        .number()
+        .int()
+        .min(0)
+        .max(86_400)
+        .refine((v) => v === 0 || v >= 30, 'at least 30 s (0 = never poll)'),
+      /**
        * Spend caps (USD) of the paid APIs' live smoke test accounts (task VM-861, SPEC §17.44.9): a smoke run skips the
        * provider as `capped` once its test account has spent this much (the provider's own meter, else the master's
        * ledger of smoke costs this month). 0 = never call it. Owner-only.
@@ -1585,6 +1595,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   integrations: {
     health_minutes: 15,
+    poll_seconds: 300,
     smoke_spend_cap_usd: { gemini: 1, openrouter: 1 },
     roles: { repo_host: null, registry: null, issue_sources: [], notify: [], ai: [], deploy: null },
   },

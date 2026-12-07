@@ -14,6 +14,7 @@ import {
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_ROLE_NAMES,
   INTEGRATION_ROLES,
+  POLLED_PROVIDERS,
   type IntegrationRole,
   type JsonObject,
   type ProjectIntegrationRole,
@@ -27,6 +28,7 @@ import {
   type IntegrationCapability,
   type IntegrationConfig,
   type IntegrationCreate,
+  type IntegrationEvents,
   type IntegrationHealth,
   type IntegrationHealthOutcome,
   type IntegrationKind,
@@ -47,6 +49,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { looksSecret } from '../mcp/service.js';
+import { eventSettingProblems } from './git-poll.js';
 import type { LegacyBridge } from './legacy-bridge.js';
 import { secretInputName, secretNameFrom, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 
@@ -153,6 +156,8 @@ export class IntegrationService {
   private readonly checking = new Set<string>();
   /** Writes on legacy-backed integrations go through the legacy records (VM-819); set once the services exist. */
   private legacy: LegacyBridge | undefined;
+  /** Webhooks or polling and the rate-limit budget of an integration (the poller, VM-859). */
+  private eventsView: ((row: IntegrationRow) => IntegrationEvents | null) | undefined;
 
   constructor(private readonly deps: IntegrationServiceDeps) {}
 
@@ -170,6 +175,10 @@ export class IntegrationService {
 
   setLegacyBridge(bridge: LegacyBridge): void {
     this.legacy = bridge;
+  }
+
+  setEventsView(view: (row: IntegrationRow) => IntegrationEvents | null): void {
+    this.eventsView = view;
   }
 
   adapter(provider: string): IntegrationAdapter | undefined {
@@ -274,6 +283,7 @@ export class IntegrationService {
       run_modes: row.run_modes ?? null,
       allowed_modes: row.kinds.includes('ai') ? aiRunModes(row.provider, row.run_modes) : null,
       health: row.health,
+      ...(this.eventsView ? { events: this.eventsView(row) } : {}),
       source: row.source,
       migrated_from:
         row.migrated_table && row.migrated_key ? { table: row.migrated_table, key: row.migrated_key } : null,
@@ -422,6 +432,7 @@ export class IntegrationService {
       }
     };
     walk(settings, '', '');
+    if ((POLLED_PROVIDERS as readonly string[]).includes(provider)) problems.push(...eventSettingProblems(settings));
     if (problems.length) throw HttpError.badRequest(problems.join('; '), { problems });
     const schema = this.adapter(provider)?.settingsSchema;
     if (!schema) return settings;

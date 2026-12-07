@@ -5980,6 +5980,25 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   command, the projects and roles affected) and pushes as `health`; the next success resolves it (`integration.health`
   events on every state change). A provider answer that reveals a revoked or expired credential goes to `failing` at
   once. Accounts keep their own `state` (limited/exhausted/invalid, §9) beside `health`.
+- **Events: webhooks or polling (task VM-859, owner 2026-12-06)**. A master on a LAN gets no webhooks from github.com,
+  gitlab.com, Bitbucket Cloud or Codeberg, and the owner wants no tunnel. Git integrations of `github`, `gitlab`,
+  `bitbucket`, `gitea` and `forgejo` therefore have setting `events`: `webhook` (deliveries only), `poll` (always
+  poll) or `auto` (default: webhooks while they arrive — a project whose last authenticated delivery is older than
+  24 h, or that has none since the master started, is polled). Every `settings.poll_seconds` (30–86400; default the
+  global `integrations.poll_seconds`, 300; 0 = never) the master makes one pass per integration over the repos of the
+  projects whose git provider it is: the branch list (paged, at most 10 pages) and the most recently updated
+  issue/pull request (GitHub issues; GitLab issues and merge requests; Bitbucket pull requests; Gitea/Forgejo pull
+  requests and issues `since` the last check), each a **conditional request** (`If-None-Match`/`If-Modified-Since`; a
+  304 answers the cached body and costs no GitHub rate limit). Moved, new or deleted branches become `repo.pushed`
+  (`data.via: poll`) like a push webhook — run branches, VibeMachine's own recent merges and a head a webhook already
+  reported are skipped; the first pass after a start only records the heads. A changed issue or pull request asks the
+  provider sync (§17.13) for a pass soon, as an issue webhook does. Every answer's rate-limit headers (`X-RateLimit-*`,
+  `RateLimit-*`, Bitbucket's `X-RateLimit-NearLimit`) are the integration's **budget**, shown on its card and in
+  `vibem integration show`; under 10 % left it raises one `health` item `integration-budget:<id>` and polls nothing
+  until the reset, leaving the rest for merges and pull requests. A 429 (or a 403 with nothing left) waits for
+  `Retry-After` or the reset; other failures double the interval (at most 1 h) until a pass succeeds. Poll state and
+  the budget live in memory (a restart begins with a baseline pass). Tracker-only providers (Jira Cloud, M18) join
+  this when their adapters land.
 
 #### 17.44.4 Credentials
 - Credentials are **secret refs**, never values in the integration row, its API answers, events, logs, audit or the
