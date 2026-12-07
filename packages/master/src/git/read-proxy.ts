@@ -345,7 +345,8 @@ async function serve(
     } catch (err) {
       if (err instanceof GitProxyBusyError) {
         request.log.warn({ git_proxy: { run_id: grant.runId, repo, reason: err.reason } }, 'git proxy busy');
-        return busyReply(reply, err.message, isPush ? 'git-receive-pack' : 'git-upload-pack');
+        if (isPush) return busyPushReply(request, reply, err.message, push!.limits(grant.runId).maxBytes);
+        return busyReply(reply, err.message, 'git-upload-pack');
       }
       return; // the client is gone
     } finally {
@@ -379,8 +380,8 @@ async function serve(
 
 /**
  * The busy answer. A ref advertisement gets 503 with a plain-text body, which git prints as `remote: …`. A pack
- * request (`service`) gets git's own error packet (`ERR …`, HTTP 200 like a push refusal): git prints that as
- * `remote error: …`, while for a failed POST it only says "RPC failed; HTTP 503".
+ * request (`service`) gets git's own error packet (`ERR …`, HTTP 200): a fetch prints that as `remote error: …`,
+ * while for a failed POST it only says "RPC failed; HTTP 503". A push gets {@link busyPushReply}.
  */
 function busyReply(reply: FastifyReply, message: string, service?: string): void {
   if (!service) {
@@ -394,6 +395,38 @@ function busyReply(reply: FastifyReply, message: string, service?: string): void
     .header('cache-control', 'no-cache')
     .type(`application/x-${service}-result`)
     .send(pkt);
+}
+
+/**
+ * The busy answer to a push that waited too long (VM-949): git push reads a side-band report, so a bare `ERR` packet
+ * shows as "protocol error: bad band #69". The request's ref commands are read (the push held in memory as for a
+ * checked push, at most `git.push_max_mb`) and every ref is refused with the message in report-status, like a refused
+ * push (VM-806): git prints `remote: vibem: VibeMachine git proxy is busy …` and `! [remote rejected] … (…busy…)`.
+ * A request it cannot read gets the `ERR` packet.
+ */
+async function busyPushReply(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  message: string,
+  maxBytes: number,
+): Promise<void> {
+  let req: ReceivePackRequest | undefined;
+  try {
+    const raw = await readBody(request, maxBytes);
+    const gzip = String(request.headers['content-encoding'] ?? '') === 'gzip';
+    if (!(raw.over && gzip)) {
+      req = parseReceivePack(gzip ? gunzipSync(raw.body, { maxOutputLength: maxBytes + 1 }) : raw.body);
+    }
+  } catch {
+    req = undefined;
+  }
+  if (!req?.commands.length) return busyReply(reply, message, 'git-receive-pack');
+  void reply
+    .code(200)
+    .header('retry-after', '60')
+    .header('cache-control', 'no-cache')
+    .type('application/x-git-receive-pack-result')
+    .send(refusalResponse(req, new Map(req.commands.map((c) => [c.ref, message]))));
 }
 
 /**

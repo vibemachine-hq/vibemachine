@@ -386,4 +386,65 @@ describe('git proxy limit with real git (VM-857)', () => {
     expect(await clone('busy3', '-c', 'protocol.version=0')).toContain('remote error: VibeMachine git proxy is busy');
     held.release();
   });
+
+  it('git push prints the busy message too (receive-pack: full queue and a too long wait, VM-949)', async () => {
+    const root = join(tmp, 'git');
+    const seeder = new BuiltinGitProvider({ root, baseUrl: 'http://127.0.0.1/' });
+    await seeder.createRepo({ name: 'code' });
+    await seeder.seedFiles({ repo: 'code', files: [{ path: 'README.md', content: '# code\n' }], message: 'seed' });
+    const upPort = await listenFastify(() => {
+      const app = Fastify();
+      registerGitHttp(app, new BuiltinGitProvider({ root, baseUrl: 'http://127.0.0.1/' }), (s) =>
+        s === SECRET ? { kind: 'owner' } : undefined,
+      );
+      return app;
+    });
+    proxy = new GitReadProxy();
+    token = proxy.issue(RUN, 'project', { branch: 'vibem/run-x' }).token;
+    const port = await listenFastify(() => {
+      const app = Fastify();
+      registerGitReadProxy(
+        app,
+        proxy,
+        {
+          resolve: async ({ repo }) => ({
+            url: `http://127.0.0.1:${upPort}/git/${repo}.git`,
+            project: 'shop',
+            authorization: `Basic ${Buffer.from(`owner:${SECRET}`).toString('base64')}`,
+          }),
+        },
+        undefined,
+        undefined,
+        { mayPush: () => true, limits: () => ({ maxBlobBytes: 1 << 20, maxBytes: 8 << 20 }) },
+        limiter,
+      );
+      return app;
+    });
+    const url = `http://vibem-run:${token}@127.0.0.1:${port}/git-proxy/code.git`;
+    const work = join(tmp, 'work');
+    await run('git', ['clone', '-q', url, work], { env: gitEnv });
+    const git = (...args: string[]) => run('git', ['-C', work, ...args], { env: gitEnv });
+    await git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x');
+    const push = () =>
+      git('push', '-q', 'origin', 'HEAD:refs/heads/vibem/run-x').then(
+        () => '',
+        (err: { stderr?: string }) => err.stderr ?? '',
+      );
+
+    const held = await limiter.acquire({ run_id: 'other', project: 'shop', repo: 'code', service: 'receive-pack' });
+    // A full queue: the ref advertisement's plain-text 503.
+    limits.maxQueued = 0;
+    expect(await push()).toContain('remote: VibeMachine git proxy is busy: 1 git operation running');
+    // A too long wait on the pack request: report-status with every ref refused, not a bare ERR packet (which git
+    // push printed as "send-pack: protocol error: bad band #69").
+    limits.maxQueued = 5;
+    limits.queueWaitMs = 200;
+    const waited = await push();
+    expect(waited).not.toContain('bad band');
+    expect(waited).toContain('remote: vibem: VibeMachine git proxy is busy: waited 0 s');
+    expect(waited).toMatch(/! \[remote rejected\] HEAD -> vibem\/run-x \(VibeMachine git proxy is busy/);
+    held.release();
+    // Free again: the push goes through.
+    expect(await push()).toBe('');
+  });
 });

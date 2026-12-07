@@ -607,8 +607,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   global layer, owner-only, applied to the next operation. Beyond the queue, or after the wait, the proxy refuses with
   "VibeMachine git proxy is busy: N git operations running (…), M waiting (…). Try again in a minute."
   (`Retry-After: 60`): a ref advertisement while the queue is full as 503 `text/plain` (git prints `remote: …`), a
-  pack request as git's error packet `ERR …` with HTTP 200 (git prints `remote error: …`; for a failed POST it would
-  only say "RPC failed; HTTP 503"). `GET /system/git-proxy` (Settings › Diagnostics › Git proxy) shows running and waiting operations
+  fetch's pack request as git's error packet `ERR …` with HTTP 200 (git prints `remote error: …`; for a failed POST it
+  would only say "RPC failed; HTTP 503"), a push's as a refused push (VM-949: report-status, every ref `ng <ref>
+  <message>`, side-band `remote: vibem: …`; git push reads a bare `ERR` as "protocol error: bad band"). `GET /system/git-proxy` (Settings › Diagnostics › Git proxy) shows running and waiting operations
   (run, project, repo, clone/fetch or push, time, bytes), peaks, counters and bytes since the master started;
   `scripts/git-proxy-load.mjs` measures N parallel clones. The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
   the run, which only an admin token can mint; the dispatcher leaves it out of such runs (not installed, not given to
