@@ -6,8 +6,16 @@
  * task 488; checked again when a button is pressed); an approval is answered by a button only, never by a text reply.
  * With approvals off for Telegram their message links to the UI, so a hijacked account cannot grant a gated action.
  *
- * Config `notifications.telegram {bot_token_secret, chat_id}` (links: `notifications.ui_url`); the channel is on while `telegram` is in
- * `notifications.channels` and both the secret and the chat id are set.
+ * Two-way chat (task VM-842, `notifications.telegram.controller_chat`): a message from the configured chat that
+ * answers no item goes to the global controller; the text of its turn comes back when the turn ends. Approvals the
+ * global controller creates (its confirmations of destructive calls and gated actions) are never answered from
+ * Telegram while the chat is on — no buttons, no answer — and while a turn started from Telegram runs, the global
+ * controller cannot answer approvals itself (`chatTurnOpen`, checked by the inbox): what a Telegram message asks
+ * for is granted in VibeMachine only, so a stolen Telegram session cannot approve it. Messages and button presses
+ * from other chats are ignored and audited (`telegram.ignored`).
+ *
+ * Config `notifications.telegram {bot_token_secret, chat_id, controller_chat}` (links: `notifications.ui_url`); the
+ * channel is on while `telegram` is in `notifications.channels` and both the secret and the chat id are set.
  */
 import {
   approvalsAllowed,
@@ -16,7 +24,9 @@ import {
   type ConfigOverrides,
   type InboxAnswerRequest,
   type InboxItem,
+  type EventEnvelope,
   type IntegrationAdapter,
+  type JsonObject,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { fetchTelegramApi, telegramChannel, type TelegramApi } from '../integrations/notify-telegram.js';
@@ -33,7 +43,22 @@ export interface TelegramDeps {
   answer: (item: InboxItem, input: InboxAnswerRequest) => InboxItem;
   /** The `telegram` integration adapter (task VM-838) whose `notify` facet sends; default one over `api`. */
   adapter?: IntegrationAdapter;
+  /** The global controller (task VM-842): `say` delivers a chat message; `actor` = its audit actor. */
+  controller?: { say(text: string): Promise<{ id: string }>; actor(): string | null };
+  /** The event bus: the controller's `run.event`s carry its reply. */
+  events?: { subscribe(listener: (event: EventEnvelope) => void): () => void };
+  /** Audit log entry (an activity event) for ignored updates. */
+  audit?: (summary: string, data: JsonObject) => void;
+  now?: () => number;
 }
+
+/** The audit actor of the global controller (its token scope `controller:global`). */
+export const GLOBAL_CONTROLLER_ACTOR = 'controller:global';
+
+/** Longest a chat turn is waited for (its approvals stay blocked meanwhile); then the reply is dropped. */
+export const CHAT_TURN_MS = 30 * 60_000;
+/** Telegram's message limit (4096) with room for the "…". */
+const TG_TEXT_MAX = 4000;
 
 interface TgMessage {
   message_id: number;
@@ -53,9 +78,73 @@ export const callbackData = (itemId: string, index: number) => `a:${itemId}:${in
 export class TelegramChannel {
   private readonly api: TelegramApi;
   private offset = 0;
+  /** Chat turns waiting for the controller's reply, by run id: its text so far and when the wait ends. */
+  private readonly turns = new Map<string, { texts: string[]; until: number }>();
+  private unsubscribe: (() => void) | null = null;
 
   constructor(private readonly deps: TelegramDeps) {
     this.api = deps.api ?? fetchTelegramApi;
+    this.unsubscribe = deps.events?.subscribe((e) => this.onEvent(e)) ?? null;
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Stops listening for the controller's replies. */
+  close(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+  }
+
+  /** Whether the two-way chat is on (channel configured or not). */
+  chatOn(): boolean {
+    return this.settings().telegram.controller_chat && !!this.deps.controller;
+  }
+
+  /** A chat turn started from Telegram is still running: the global controller answers no approval meanwhile. */
+  chatTurnOpen(): boolean {
+    const now = this.now();
+    for (const [id, t] of this.turns) if (t.until <= now) this.turns.delete(id);
+    return this.turns.size > 0;
+  }
+
+  /** An approval the global controller asked for while the chat is on: answered in VibeMachine only. */
+  private controllerApproval(item: InboxItem | undefined): boolean {
+    if (item?.type !== 'approval' || !this.chatOn()) return false;
+    const actor = this.deps.controller?.actor();
+    return !!actor && item.created_by === actor;
+  }
+
+  private onEvent(e: EventEnvelope): void {
+    if (e.type !== 'run.event' || this.turns.size === 0) return;
+    const data = e.data as { run_id?: string; entries?: { events?: { kind: string; text?: unknown }[] }[] } | null;
+    const turn = data?.run_id ? this.turns.get(data.run_id) : undefined;
+    if (!turn) return;
+    for (const ev of (data!.entries ?? []).flatMap((x) => x.events ?? [])) {
+      if (ev.kind === 'text' && typeof ev.text === 'string' && ev.text.trim()) turn.texts.push(ev.text.trim());
+      else if (ev.kind === 'result') {
+        this.turns.delete(data!.run_id!);
+        void this.reply(turn.texts.join('\n\n')).catch(() => undefined);
+        return;
+      }
+    }
+  }
+
+  /** Sends the controller's reply to the chat, cut to Telegram's limit. */
+  private async reply(text: string): Promise<void> {
+    const c = this.configured();
+    if (!c) return;
+    const body = text.trim() || '(The global controller finished without a reply.)';
+    await this.api.call(c.token, 'sendMessage', {
+      chat_id: c.chatId,
+      text: body.length > TG_TEXT_MAX ? `${body.slice(0, TG_TEXT_MAX)}…` : body,
+    });
+  }
+
+  /** An update from a chat other than the configured one: ignored, with an audit entry. */
+  private ignored(kind: 'message' | 'button', chatId: unknown): void {
+    this.deps.audit?.(`Telegram ${kind} from another chat ignored`, { kind, chat_id: String(chatId ?? '') });
   }
 
   private settings() {
@@ -89,7 +178,7 @@ export class TelegramChannel {
     const c = this.configured();
     if (!c) return;
     const link = this.link(c.uiUrl, n.url);
-    const answerable = canAnswer(this.deps.repos, item, 'telegram');
+    const answerable = canAnswer(this.deps.repos, item, 'telegram') && !this.controllerApproval(item);
     const notes: string[] = [];
     if (item?.type === 'approval' && !answerable) notes.push('Approvals are answered in VibeMachine.');
     else if (item?.type === 'approval') notes.push('Tap an option to answer.');
@@ -164,7 +253,10 @@ export class TelegramChannel {
     const q = u.callback_query;
     if (q) {
       const reply = (text: string) => this.api.call(c.token, 'answerCallbackQuery', { callback_query_id: q.id, text });
-      if (String(q.message?.chat.id) !== c.chatId) return void (await reply('Not this chat.'));
+      if (String(q.message?.chat.id) !== c.chatId) {
+        this.ignored('button', q.message?.chat.id);
+        return void (await reply('Not this chat.'));
+      }
       const m = /^a:([0-9A-Z]{26}):(\d+)$/.exec(q.data ?? '');
       const item = m ? this.deps.repos.inbox.get(m[1]!) : undefined;
       const option = item?.options[Number(m?.[2])];
@@ -188,10 +280,14 @@ export class TelegramChannel {
       return;
     }
     const msg = u.message;
-    if (!msg || String(msg.chat.id) !== c.chatId || !msg.reply_to_message || !msg.text?.trim()) return;
-    const itemId = this.deps.repos.telegramMessages.itemOf(c.chatId, msg.reply_to_message.message_id);
+    if (!msg) return;
+    if (String(msg.chat.id) !== c.chatId) return this.ignored('message', msg.chat.id);
+    if (!msg.text?.trim()) return;
+    const itemId = msg.reply_to_message
+      ? this.deps.repos.telegramMessages.itemOf(c.chatId, msg.reply_to_message.message_id)
+      : undefined;
     const item = itemId ? this.deps.repos.inbox.get(itemId) : undefined;
-    if (!item) return;
+    if (!item) return this.chat(c, msg);
     const result = this.tryAnswer(item, { text: msg.text.trim().slice(0, 20_000) });
     await this.api.call(c.token, 'sendMessage', {
       chat_id: c.chatId,
@@ -200,8 +296,27 @@ export class TelegramChannel {
     });
   }
 
+  /** A chat message to the global controller (task VM-842); its reply comes back when the turn ends. */
+  private async chat(c: { token: string; chatId: string }, msg: TgMessage): Promise<void> {
+    if (!this.chatOn()) return;
+    try {
+      const run = await this.deps.controller!.say(msg.text!.trim().slice(0, 20_000));
+      const turn = this.turns.get(run.id);
+      if (turn) turn.until = this.now() + CHAT_TURN_MS;
+      else this.turns.set(run.id, { texts: [], until: this.now() + CHAT_TURN_MS });
+      await this.api.call(c.token, 'sendChatAction', { chat_id: c.chatId, action: 'typing' });
+    } catch (err) {
+      await this.api.call(c.token, 'sendMessage', {
+        chat_id: c.chatId,
+        text: `Not delivered: ${(err as Error).message.slice(0, 180)}`,
+        reply_to_message_id: msg.message_id,
+      });
+    }
+  }
+
   /** Answers as the owner; returns why it did not (null = answered). */
   private tryAnswer(item: InboxItem, input: InboxAnswerRequest): string | null {
+    if (this.controllerApproval(item)) return 'Approve this in VibeMachine: the global controller asked for it.';
     if (item.type === 'approval') {
       if (!approvalsAllowed(notificationSettings(this.deps.repos), 'telegram'))
         return 'Approvals are answered in VibeMachine.';

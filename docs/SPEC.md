@@ -1484,7 +1484,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, slack: { secret: null, channel_id: null, app_token_secret: null }, matrix: { homeserver: null, token_secret: null, room: null }, smtp: { server: null, security: null, username: null, password_secret: null, from: null, to: [], allow_self_signed: false }, webhook: { url: null, secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null, controller_chat: false }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, slack: { secret: null, channel_id: null, app_token_secret: null }, matrix: { homeserver: null, token_secret: null, room: null }, smtp: { server: null, security: null, username: null, password_secret: null, from: null, to: [], allow_self_signed: false }, webhook: { url: null, secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -2822,11 +2822,20 @@ routing stays in Settings.
   to `/inbox?item=<id>` instead of the inbox list and goes to every channel that `notifications.routes.digest` (default
   `[webpush]`) or a held kind's route names; with nothing held the item is announced by its own title (route `digest`).
   The tick creates the item first, so the same held notifications never go out twice.
-  *Telegram (task 88):* the owner's own bot (`notifications.telegram {bot_token_secret, chat_id}`, links via `notifications.ui_url`, channel
+  *Telegram (task 88):* the owner's own bot (`notifications.telegram {bot_token_secret, chat_id, controller_chat}`, links via `notifications.ui_url`, channel
   `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
   with one inline button per option and an "Open in VibeMachine" link (`notifications.ui_url`); the master long-polls `getUpdates`
   (no inbound webhook needed on a LAN): a button press answers the item with that option, a text reply to the item's
   message answers it with the text — both as the owner, only from the configured chat.
+  *Chat with the global controller (task VM-842, decision of 2026-12-07):* with `notifications.telegram.controller_chat`
+  (default off) a message from the configured chat that answers no item goes to the global controller (as the owner,
+  message meta `via: telegram`; the bot shows "typing"); the text of its turn comes back as one message (cut at 4000
+  characters) when the turn ends. Approvals the global controller creates (confirmations of destructive calls, gated
+  approvals) are answered in VibeMachine only while the chat is on — no buttons, a pressed or forged button and a reply
+  are refused — and while a turn started from Telegram runs (until its result, at most 30 minutes) the global
+  controller cannot answer any approval itself, even with `controllers.allow_approvals` on. So a stolen Telegram
+  session can talk to the controller but never grant what it asks for. Messages and button presses from other chats
+  are ignored and recorded as activity `telegram.ignored {kind: message|button, chat_id}`.
   *Approvals from notifications (decision 66, task 488):* `notifications.allow_approvals` (default **on**) with
   per-channel overrides `notifications.allow_approvals_channels.{webpush,ntfy,telegram}` (null = follow it): approval
   items get their option buttons in every allowed channel — Telegram inline buttons (a text reply never answers an

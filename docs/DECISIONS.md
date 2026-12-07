@@ -3988,3 +3988,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   webhook signs `"<timestamp>.<body>"` (HMAC-SHA256, like Stripe/Slack) so a receiver can refuse replays; retries keep
   the delivery id for deduplication, and Test posts a `ping` event since a generic receiver can only be checked by a
   request. Channels are named after their providers (`smtp`, `webhook`) like the others, labelled Email and Webhook.
+- **2026-12-07 — Telegram chat with the global controller; what it asks for is approved in VibeMachine (task VM-842).**
+  `notifications.telegram.controller_chat` (off by default): a message from the configured chat that answers no item
+  goes to the global controller (`say` as the owner, meta `via: telegram`) and the text of its turn comes back when the
+  turn's `result` arrives. A Telegram account is weaker than the owner's VibeMachine login, so the chat must not reach
+  further than reading and asking: approvals the global controller creates (its confirmations and gated approvals,
+  `created_by` its actor) get no buttons and are never answered from Telegram while the chat is on, whatever
+  `notifications.allow_approvals` says; and while a Telegram turn runs (until its result, 30 min at most) the global
+  controller answers no approval itself, whatever `controllers.allow_approvals` says. Messages and button presses from
+  other chats are ignored and recorded as `telegram.ignored` activity (chat id only, no text).

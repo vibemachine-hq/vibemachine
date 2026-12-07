@@ -162,7 +162,7 @@ describe('defaults', () => {
       allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
       digest: '08:30',
       digest_inbox: true,
-      telegram: { bot_token_secret: null, chat_id: null },
+      telegram: { bot_token_secret: null, chat_id: null, controller_chat: false },
       ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
       discord: { secret: null, channel_id: null },
       slack: { secret: null, channel_id: null, app_token_secret: null },

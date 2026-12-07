@@ -426,6 +426,7 @@ const TG = 'notifications.telegram';
 function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
   const on = channels.includes('telegram');
+  const chat = configValue(rows, editing, `${TG}.controller_chat`) === true;
   const test = useMutation({
     mutationFn: () => api.ops.testTelegram({}) as Promise<{ ok: boolean; error: string | null }>,
   });
@@ -495,6 +496,22 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
             />
           </label>
         </div>
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={chat}
+            onChange={() => stageValue(rows, editing, `${TG}.controller_chat`, !chat)}
+          />
+          Chat with the global controller
+        </label>
+        {chat ? (
+          <p className="text-tx3">
+            Messages that answer no item go to the global controller; its replies come back here. Approvals and
+            confirmations it asks for are answered in VibeMachine only. Messages from other chats are ignored and logged
+            in Activity.
+          </p>
+        ) : null}
         <p className="text-tx3">
           Create a bot with @BotFather, paste its token above, send your bot a message, and put your chat id here
           (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with text.

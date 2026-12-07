@@ -1779,6 +1779,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       nullLabel: 'not set',
     },
+    'notifications.telegram.controller_chat': {
+      label: 'Chat with the global controller',
+      description:
+        'Messages you write to the bot that answer no item go to the global controller, and its replies come back ' +
+        'to the chat. Approvals and confirmations it asks for are answered in VibeMachine only, never from Telegram.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+    },
     'notifications.discord.secret': {
       label: 'Discord webhook or bot token',
       description:

@@ -245,7 +245,7 @@ import { SshTarget, type SshTargetOptions } from './pipelines/targets/ssh.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
-import { TelegramChannel, type TelegramApi } from './push/telegram.js';
+import { GLOBAL_CONTROLLER_ACTOR, TelegramChannel, type TelegramApi } from './push/telegram.js';
 import { AnswerLinks } from './push/answer-links.js';
 import { DiscordChannel } from './push/discord.js';
 import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
@@ -325,7 +325,7 @@ import {
   type Correlation,
 } from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
-import { TaskService } from './tasks/index.js';
+import { TaskService, type TaskActor } from './tasks/index.js';
 import { unclaimedReview } from './tasks/test-scope.js';
 import {
   InlineSecrets,
@@ -1449,6 +1449,8 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  // The Telegram channel (task VM-842): the inbox asks it whether a chat turn from Telegram runs.
+  let telegramRef: TelegramChannel | undefined;
   // Tasks filed by the mirror scan's "Fix and retry" (task VM-869); set once the task service exists below.
   let mirrorTaskService: TaskService | undefined;
   // SSH remotes (task 323): project deploy keys in the vault, host keys pinned on first connect.
@@ -3574,6 +3576,12 @@ export async function buildApp({
                   const run = await globalController.say(message, actor);
                   return { run_id: run.id };
                 },
+                // A turn a Telegram message started (task VM-842): the global controller approves nothing in it.
+                approvalHold: (_item: InboxItem, who: TaskActor) =>
+                  who.actor === GLOBAL_CONTROLLER_ACTOR && telegramRef?.chatTurnOpen()
+                    ? 'the global controller answers no approval during a turn started from Telegram: the owner ' +
+                      'approves it in VibeMachine'
+                    : null,
               }
             : {}),
         });
@@ -4107,7 +4115,25 @@ export async function buildApp({
           // Sends through the telegram integration adapter's notify facet (VM-838).
           ...(registry.get('adapter', 'telegram') ? { adapter: registry.get('adapter', 'telegram')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'telegram'),
+          // Two-way chat with the global controller (task VM-842).
+          ...(globalController
+            ? {
+                controller: {
+                  say: (text: string) => globalController.say(text, 'owner', [], { meta: { via: 'telegram' } }),
+                  actor: () => GLOBAL_CONTROLLER_ACTOR,
+                },
+              }
+            : {}),
+          ...(bus
+            ? {
+                events: bus,
+                audit: (summary: string, data: JsonObject) =>
+                  bus.publish({ type: 'telegram.ignored', actor: 'system', summary, data }),
+              }
+            : {}),
         });
+        telegramRef = telegram;
+        app.addHook('onClose', async () => telegram.close());
         push.telegram = telegram;
         // Signed one-time answer links (tasks 289, 488): ntfy buttons and web push actions.
         const links = new AnswerLinks({

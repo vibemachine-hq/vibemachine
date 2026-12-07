@@ -843,6 +843,11 @@ function build() {
           .string()
           .regex(/^-?\d{1,20}$/, 'a numeric chat id')
           .nullable(),
+        /**
+         * Two-way chat with the global controller (task VM-842): messages in the chat that answer no item go to the
+         * global controller and its replies come back. Approvals it asks for are answered in VibeMachine only.
+         */
+        controller_chat: z.boolean(),
       }),
       /**
        * ntfy (task 289, decision 48): server (public ntfy.sh or self-hosted), topic, optional access token secret.
@@ -1653,7 +1658,7 @@ export const DEFAULT_CONFIG: Config = {
     allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
     digest: '08:30',
     digest_inbox: true,
-    telegram: { bot_token_secret: null, chat_id: null },
+    telegram: { bot_token_secret: null, chat_id: null, controller_chat: false },
     ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
     discord: { secret: null, channel_id: null },
     slack: { secret: null, channel_id: null, app_token_secret: null },
