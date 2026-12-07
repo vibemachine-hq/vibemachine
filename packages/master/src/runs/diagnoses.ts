@@ -24,6 +24,7 @@ import {
   type DiagnosisTarget,
   type EventEnvelope,
   type InboxItem,
+  type Job,
   type JsonObject,
   type Project,
   type Run,
@@ -52,7 +53,10 @@ export const OUTCOME_LABELS: Record<NonNullable<Diagnosis['outcome']>, string> =
 };
 
 export interface DiagnosisServiceOptions {
-  repos: Pick<Repositories, 'diagnoses' | 'runs' | 'runLog' | 'tasks' | 'projects' | 'config' | 'inbox' | 'nodes'>;
+  repos: Pick<
+    Repositories,
+    'diagnoses' | 'runs' | 'runLog' | 'tasks' | 'projects' | 'config' | 'inbox' | 'nodes' | 'jobs'
+  >;
   events?: EventBus;
   /** A notice to the owner (`InboxService.notice`). */
   notice: (projectId: string, text: string, taskIds: string[]) => InboxItem;
@@ -117,7 +121,45 @@ export class DiagnosisService {
     if (type === 'run.merge_conflict' || type === 'run.merge_failed') {
       return this.mergeFailure(type, row.project_id ?? null, row.run_id ?? null, row.data as MergeData);
     }
+    if (type === 'job.finished') return this.jobFailure((row.data as { job?: Job } | undefined)?.job);
     return null;
+  }
+
+  /**
+   * A job that ended failed while the job of its kind and owner before it failed the same way (task VM-1122): one
+   * failure is left to the job's own retries and the owner; a second in a row is a pattern. A success in between
+   * resets it; cancelled jobs do not count. A project's job goes to its controller, any other (global, node, internal
+   * project) to the global controller under the internal project.
+   */
+  private jobFailure(job: Job | undefined): Failure | null {
+    if (!job || job.status !== 'failed') return null;
+    const previous = this.repos.jobs.previousEnded(job);
+    if (!previous || previous.status !== 'failed') return null;
+    const reason = clip(job.error ?? 'no error recorded');
+    const sameCause = (j: Job) => normalizedReason(clip(j.error ?? 'no error recorded')) === normalizedReason(reason);
+    if (!sameCause(previous)) return null;
+    const own = job.project_id ? (this.repos.projects.get(job.project_id) as Project | undefined) : undefined;
+    if (own?.status === 'deleted') return null;
+    const project =
+      own && !own.internal ? own : (this.repos.projects.list().find((p) => p.internal) as Project | undefined);
+    if (!project) return null;
+    const node = job.node_id ? (this.repos.nodes.get(job.node_id)?.name ?? job.node_id) : null;
+    return {
+      project,
+      kind: 'job_failed',
+      target: project.internal ? 'global' : 'project',
+      facts: {
+        run_id: null,
+        mode: null,
+        status: job.status,
+        reason,
+        task_keys: [],
+        node,
+        log: this.repos.jobs.logTail(job.id, LOG_LINES).map((l) => clip(l.line)),
+        merge: null,
+        job: { id: job.id, kind: job.kind, exit_code: exitCodeOf(job), previous_id: previous.id },
+      },
+    };
   }
 
   private runFailure(data: { run?: Run; oom_retry?: { retry?: boolean } } | undefined): Failure | null {
@@ -345,7 +387,19 @@ const clip = (text: string, max = LINE_MAX) => (text.length <= max ? text : `${t
  * one cause stripped (ULIDs, hashes, task keys, numbers, paths of runs).
  */
 export function causeOf(f: Pick<Failure, 'kind' | 'facts'>): string {
-  const reason = f.facts.reason
+  const reason = normalizedReason(f.facts.reason);
+  const where =
+    f.kind === 'run_failed'
+      ? (f.facts.mode ?? '')
+      : f.kind === 'job_failed'
+        ? (f.facts.job?.kind ?? '')
+        : (f.facts.merge?.repo ?? '');
+  return `${f.kind}:${where}:${reason}`;
+}
+
+/** A failure reason with what differs between repeats of one cause stripped. */
+function normalizedReason(reason: string): string {
+  return reason
     .toLowerCase()
     .replace(/\b[0-9a-hjkmnp-tv-z]{26}\b/g, '<id>')
     .replace(/\bvibem\/(?:run|chat)-[^\s:]+/g, '<branch>')
@@ -355,14 +409,22 @@ export function causeOf(f: Pick<Failure, 'kind' | 'facts'>): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 200);
-  const where = f.kind === 'run_failed' ? (f.facts.mode ?? '') : (f.facts.merge?.repo ?? '');
-  return `${f.kind}:${where}:${reason}`;
+}
+
+/** The exit code a failed job reports: `result.exit_code`, else `exit code N` / `exited with N` in its error. */
+function exitCodeOf(job: Job): number | null {
+  const code = job.result?.['exit_code'];
+  if (typeof code === 'number' && Number.isInteger(code)) return code;
+  const m = /\bexit(?:ed)?(?: with)?(?: code)?[: ]+(-?\d+)\b/i.exec(job.error ?? '');
+  return m ? Number(m[1]) : null;
 }
 
 function titleOf(f: Failure): string {
   const run = f.facts.run_id ? ` ${f.facts.run_id.slice(-6)}` : '';
   if (f.kind === 'run_failed')
     return clip(`${f.facts.mode ?? 'run'} run${run} ${f.facts.status}: ${f.facts.reason}`, 200);
+  if (f.kind === 'job_failed')
+    return clip(`job ${f.facts.job?.kind ?? ''} failed twice in a row: ${f.facts.reason}`, 200);
   return clip(`merge of run${run}: ${f.facts.reason}`, 200);
 }
 
@@ -376,13 +438,20 @@ function factLines(d: Diagnosis): string[] {
   const f = d.facts;
   const lines = [
     f.run_id ? `- run: ${f.run_id}${f.mode ? ` (${f.mode})` : ''}${f.node ? ` on node ${f.node}` : ''}` : null,
+    f.job
+      ? `- job: ${f.job.id} (${f.job.kind})${f.node ? ` on node ${f.node}` : ''}${
+          f.job.exit_code !== null ? `, exit code ${f.job.exit_code}` : ''
+        }; the job before it${f.job.previous_id ? ` (${f.job.previous_id})` : ''} failed the same way`
+      : null,
     `- status: ${f.status}`,
     `- reason: ${f.reason}`,
     f.task_keys.length ? `- tasks: ${f.task_keys.join(', ')}` : null,
     f.merge
       ? `- merge: ${f.merge.branch} (${f.merge.repo}) into ${f.merge.base}${f.merge.task ? `, merge task ${f.merge.task}` : ''}`
       : null,
-    f.log.length ? `- system log (last steps):\n${f.log.map((l) => `    ${l}`).join('\n')}` : null,
+    f.log.length
+      ? `- ${f.job ? 'job log (last lines)' : 'system log (last steps)'}:\n${f.log.map((l) => `    ${l}`).join('\n')}`
+      : null,
   ];
   return lines.filter((l): l is string => l !== null);
 }
@@ -395,7 +464,9 @@ export function requestMessage(d: Diagnosis, project: Project): string {
     '',
     ...factLines(d),
     '',
-    'Diagnose it: read the run (`vibem run show <run>`, `vibem run log <run>`, its tasks) and classify the cause:',
+    d.kind === 'job_failed'
+      ? 'Diagnose it: read the job (`vibem job show <job>`, `vibem job logs <job>`, the one before it) and classify the cause:'
+      : 'Diagnose it: read the run (`vibem run show <run>`, `vibem run log <run>`, its tasks) and classify the cause:',
     '- flaky or transient (a test that passes alone, a lost connection, a busy node) → retry it once;',
     '- a platform or code bug → file it (`vibem task add "<title>" --type bug -d "<steps, run, log>"`);',
     "- the task's own problem (unclear acceptance, wrong approach) → reopen the task with a note;",

@@ -9,7 +9,8 @@ import { DIAGNOSIS_OUTCOMES } from '../constants.js';
  * classifies it, acts, and reports the outcome, which reaches the owner as one notice line. Repeats of the same cause
  * are grouped into one diagnosis.
  */
-export const DIAGNOSIS_KINDS = ['run_failed', 'merge_conflict', 'merge_failed'] as const;
+/** `job_failed`: a job that ended failed twice in a row with the same cause (task VM-1122). */
+export const DIAGNOSIS_KINDS = ['run_failed', 'merge_conflict', 'merge_failed', 'job_failed'] as const;
 export const DiagnosisKind = named('DiagnosisKind', z.enum(DIAGNOSIS_KINDS));
 export type DiagnosisKind = z.infer<typeof DiagnosisKind>;
 
@@ -46,6 +47,19 @@ export const DiagnosisFacts = z.object({
   log: z.array(z.string()),
   /** The merge (merge problems): branch, repo and base. */
   merge: z.object({ branch: z.string(), repo: z.string(), base: z.string(), task: z.string().nullable() }).nullable(),
+  /**
+   * The failed job (`job_failed`, task VM-1122): id, kind, the exit code when it reports one, and the job before it
+   * that failed the same way. Absent on other kinds.
+   */
+  job: z
+    .object({
+      id: Ulid,
+      kind: z.string(),
+      exit_code: z.int().nullable(),
+      previous_id: Ulid.nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type DiagnosisFacts = z.infer<typeof DiagnosisFacts>;
 

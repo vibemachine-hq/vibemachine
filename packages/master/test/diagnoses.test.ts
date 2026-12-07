@@ -343,3 +343,91 @@ describe('API access', () => {
 it('is decorated on the app', () => {
   expect((app.diagnoses as DiagnosisService | undefined)?.list(project.id)).toEqual([]);
 });
+
+describe('jobs that fail repeatedly (VM-1122)', () => {
+  /** A job of `kind` that ended `status` with `error`, a log line and its `job.finished` event. */
+  function endJob(
+    kind: string,
+    status: 'failed' | 'succeeded' | 'cancelled',
+    error: string | null,
+    opts: { projectId?: string | null; result?: Record<string, unknown> } = {},
+  ) {
+    clock += 60_000;
+    const projectId = opts.projectId === undefined ? project.id : opts.projectId;
+    const created = mdb.repos.jobs.create({
+      kind,
+      scope: projectId ? 'project' : 'global',
+      project_id: projectId,
+      created_by: 'system',
+    });
+    mdb.repos.jobs.appendLog(created.id, 1, `attempt 1 failed: ${error ?? ''}`);
+    const job = mdb.repos.jobs.update(created.id, {
+      status,
+      error,
+      ended_at: new Date(clock).toISOString(),
+      ...(opts.result ? { result: opts.result as never } : {}),
+    })!;
+    bus.publish({
+      type: 'job.finished',
+      actor: 'system',
+      project_id: job.project_id,
+      summary: `job ${kind} ${status}`,
+      data: { job } as never,
+    });
+    return job;
+  }
+
+  it('a job failing twice in a row with the same cause opens one job_failed diagnosis', async () => {
+    const first = endJob('automation.run', 'failed', 'script exited with code 2 after 13 s');
+    expect(await list()).toEqual([]);
+    expect(sent).toEqual([]);
+    const second = endJob('automation.run', 'failed', 'script exited with code 2 after 41 s');
+    const [d] = await list();
+    expect(d).toMatchObject({
+      kind: 'job_failed',
+      status: 'sent',
+      target: 'project',
+      count: 1,
+      facts: {
+        run_id: null,
+        status: 'failed',
+        reason: 'script exited with code 2 after 41 s',
+        job: { id: second.id, kind: 'automation.run', exit_code: 2, previous_id: first.id },
+      },
+    });
+    expect(d!.facts.log).toEqual(['attempt 1 failed: script exited with code 2 after 41 s']);
+    expect(d!.cause).toMatch(/^job_failed:automation\.run:/);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe('project');
+    expect(sent[0]!.text).toContain(
+      `- job: ${second.id} (automation.run), exit code 2; the job before it (${first.id})`,
+    );
+    expect(sent[0]!.text).toContain('vibem job show <job>');
+    // A third in a row joins it, never sent again.
+    endJob('automation.run', 'failed', 'script exited with code 2 after 7 s');
+    expect((await list()).map((x) => x.count)).toEqual([2]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('a success in between, another cause or another kind is not a repeat; cancelled jobs do not count', async () => {
+    endJob('deploy', 'failed', 'ssh: connection refused');
+    endJob('deploy', 'succeeded', null);
+    endJob('deploy', 'failed', 'ssh: connection refused');
+    endJob('deploy', 'failed', 'disk full');
+    endJob('runbook', 'failed', 'disk full');
+    expect(await list()).toEqual([]);
+    endJob('runbook', 'cancelled', null);
+    endJob('runbook', 'failed', 'disk full');
+    expect((await list()).map((d) => d.facts.job?.kind)).toEqual(['runbook']);
+  });
+
+  it("a global job's repeated failure goes to the global controller under the internal project", async () => {
+    const internal = mdb.repos.projects.create({ slug: 'vibemachine', name: 'VibeMachine', internal: true } as never);
+    endJob('gc', 'failed', 'exit code 137', { projectId: null });
+    endJob('gc', 'failed', 'exit code 137', { projectId: null });
+    const [d] = mdb.repos.diagnoses.list(internal.id);
+    expect(d).toMatchObject({ kind: 'job_failed', target: 'global', facts: { job: { kind: 'gc', exit_code: 137 } } });
+    expect(sent.map((s) => s.to)).toEqual(['global']);
+    expect(await list()).toEqual([]);
+  });
+});

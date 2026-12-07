@@ -98,6 +98,29 @@ export function jobRepository({ db, newId, now }: RepoContext) {
         .all() as Job[];
     },
 
+    /**
+     * The job of the same kind and owner (project, node) that ended (succeeded or failed) last before `job`, if any;
+     * cancelled jobs are skipped (task VM-1122: a job failing twice in a row).
+     */
+    previousEnded(job: Pick<Job, 'id' | 'kind' | 'project_id' | 'node_id' | 'ended_at'>): Job | undefined {
+      return db
+        .select()
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.kind, job.kind),
+            job.project_id ? eq(jobs.project_id, job.project_id) : isNull(jobs.project_id),
+            job.node_id ? eq(jobs.node_id, job.node_id) : isNull(jobs.node_id),
+            inArray(jobs.status, ['succeeded', 'failed']),
+            sql`${jobs.id} <> ${job.id}`,
+            job.ended_at ? lte(jobs.ended_at, job.ended_at) : undefined,
+          ),
+        )
+        .orderBy(desc(jobs.ended_at), desc(jobs.id))
+        .limit(1)
+        .get() as Job | undefined;
+    },
+
     /** Queued master jobs whose backoff has elapsed, oldest first. */
     runnable(at: string, limit: number, kinds?: JobKindFilter): Job[] {
       return db

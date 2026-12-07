@@ -2063,6 +2063,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
     back to it) are `held`: the owner gets their facts as a notice instead.
   - `notify`: every new cause is `held` (the facts as a notice, no controller turn). `off`: nothing; the morning
     digest still counts failed runs and merge problems.
+  - Jobs (task VM-1122): a job that ends `failed` while the job of the same kind and owner (project, node) that ended
+    before it also failed with the same cause (its error, normalized like a run's reason) is a diagnosis of kind
+    `job_failed`. One failure is left to the job's own retries; a success in between resets it; cancelled jobs do not
+    count. Facts: `job {id, kind, exit_code (from `result.exit_code` or the error) | null, previous_id}`, the reason,
+    the node and the job's last 8 log lines; the cause groups by job kind. A project's job goes to its controller; a
+    global or node job (or one of the internal project) goes to the global controller under the internal project.
+    Same grouping, rate limit and `failures.auto_diagnose`.
   - Events `diagnosis.opened` / `diagnosis.done` `{diagnosis {id, kind, status, outcome, title, count}}`.
     `vibem diagnosis ls` lists a project's diagnoses. Capabilities `diagnosis.read` and `diagnosis.report` belong to
     controllers (runs: deny).
