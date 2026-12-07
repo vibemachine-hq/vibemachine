@@ -164,9 +164,13 @@ export function useHeldAnswers(send: Send = sendAnswer, windowMs = UNDO_MS): Hel
         ref.current = new Map(ref.current).set(a.id, { ...a, state: 'sending' });
       }
     };
+    // `beforeunload` first: a keepalive fetch started only in `pagehide` was sometimes dropped on a navigation
+    // (VM-1055); `pagehide` stays the fallback and finds nothing waiting the second time.
+    window.addEventListener('beforeunload', flush);
     window.addEventListener('pagehide', flush);
     const pending = timers.current;
     return () => {
+      window.removeEventListener('beforeunload', flush);
       window.removeEventListener('pagehide', flush);
       mounted.current = false;
       for (const a of ref.current.values()) {

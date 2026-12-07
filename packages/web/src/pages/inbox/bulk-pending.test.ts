@@ -96,6 +96,8 @@ describe('BulkHolder (VM-1055)', () => {
   it('page hide sends a keepalive request; unmount a plain one; nothing twice', async () => {
     const h = holder();
     h.hold(batch);
+    // before-unload, then page hide (VM-1055): one request.
+    h.pageHide();
     h.pageHide();
     expect(beacons).toHaveLength(1);
     h.unmount();
