@@ -21,6 +21,8 @@ import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
 import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
+import type { BuiltinRegistryDeps } from './registry/facet.js';
+import { OciRegistryAdapter } from './registry/oci-adapter.js';
 import type { SecretVault } from './secrets/index.js';
 
 export interface MasterExtensionsInput {
@@ -31,6 +33,8 @@ export interface MasterExtensionsInput {
   registry?: ExtensionRegistry;
   /** Process environment for test-only switches (default `process.env`). */
   processEnv?: NodeJS.ProcessEnv;
+  /** The master's built-in registry (VM-834), set once the app has one: the `vibemachine` adapter's registry facet. */
+  builtinRegistry?: () => BuiltinRegistryDeps | undefined;
 }
 
 /**
@@ -52,6 +56,7 @@ export function registerMasterBuiltins({
   vault,
   registry = new ExtensionRegistry(),
   processEnv = process.env,
+  builtinRegistry,
 }: MasterExtensionsInput) {
   registry.registerBuiltin('git', new NoGitProvider());
   registry.registerBuiltin('adapter', new GiteaIntegrationAdapter());
@@ -63,6 +68,8 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new GitLabIntegrationAdapter());
   // Bitbucket Cloud (VM-1160): reachable as an integration (ops, Test, health); not a legacy git provider kind.
   registry.registerBuiltin('adapter', new BitbucketIntegrationAdapter());
+  // Any OCI registry (VM-834): an external registry setting whose host has no adapter of its own.
+  registry.registerBuiltin('adapter', new OciRegistryAdapter());
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(
@@ -70,7 +77,13 @@ export function registerMasterBuiltins({
       new BuiltinGitProvider({ root: join(env.dataDir, 'git'), baseUrl: env.gitBaseUrl }),
     );
     // The adapter wraps the registered provider (a plugin's replacement included): one token store, one merge queue.
-    registry.registerBuiltin('adapter', new BuiltinGitIntegrationAdapter(() => registry.require('git', 'builtin')));
+    registry.registerBuiltin(
+      'adapter',
+      new BuiltinGitIntegrationAdapter(
+        () => registry.require('git', 'builtin'),
+        () => builtinRegistry?.(),
+      ),
+    );
   }
   // Gitea is available whenever its URL is configured; VIBEM_GIT_PROVIDER picks the active one.
   if (env.giteaUrl) {

@@ -58,11 +58,61 @@ export interface IntegrationPreset {
   settings?: Readonly<Record<string, unknown>>;
 }
 
-/** One facet per kind, reusing the existing interfaces (registry, tracker, deploy and secrets facets come with M16–M20). */
+/** One image version as the registry lists it (task VM-834; the master's `ManifestInfo`). */
+export interface RegistryManifest {
+  digest: string;
+  /** Config + layers of a single-arch manifest; for an index the sum of its manifests' sizes as listed. */
+  size_bytes: number | null;
+  /** The image config's `created` (ISO), null for an index or when unknown. */
+  created: string | null;
+}
+
+/** What a login is for: who uses it, which repositories (relative to the namespace, `*` globs) and how long. */
+export interface RegistryLoginUse {
+  /** `project:<slug>`, `join`, `test`, … (the built-in registry names its token after it). */
+  sub: string;
+  repos: readonly string[];
+  /** Pull only (a joining machine, a node image pull): the read-only credential, or none = an anonymous pull. */
+  pullOnly?: boolean;
+  ttlMs: number;
+}
+
+/** A Docker login for a node or run; never stored, logged or returned by the API. */
+export interface RegistryLogin {
+  username: string | null;
+  password: string | null;
+}
+
+/**
+ * The `registry` facet (SPEC §17.44.3, task VM-834): where an integration's images live, the credentials nodes and runs
+ * log in with, and the catalog the master reads and cleans up (OCI distribution API: `_catalog`, tags, manifests,
+ * delete by digest). Errors are the master's `CatalogError` (`unauthorized`, `unreachable`, `unsupported`, `failed`),
+ * never with a credential in the message.
+ */
+export interface RegistryFacet {
+  /** `host[:port]` images are named by (`<host>/<namespace>/<name>:<tag>`). */
+  readonly host: string;
+  /** `https://host[:port]` the master reads the catalog from (the built-in registry: its in-process origin). */
+  readonly origin: string;
+  /** Namespace of the platform's images (a Gitea owner, a Harbor project), null when the integration names none. */
+  readonly namespace: string | null;
+  /** Credentials for `use`; `{null, null}` = anonymous. Throws when the integration has no usable credential. */
+  login(use: RegistryLoginUse): RegistryLogin;
+  /** Repository names (`<namespace>/<name>`) starting with `prefix`. */
+  repositories(prefix: string): Promise<string[]>;
+  tags(name: string): Promise<string[]>;
+  /** The tag's manifest, null when it is gone. */
+  manifest(name: string, tag: string): Promise<RegistryManifest | null>;
+  /** Deletes the manifest `digest` with every tag on it; throws `unsupported` when the registry cannot delete. */
+  remove(name: string, digest: string): Promise<void>;
+}
+
+/** One facet per kind, reusing the existing interfaces (tracker, deploy and secrets facets come with M18–M20). */
 export interface IntegrationFacets {
   git?: (cfg: IntegrationConfig) => GitProvider;
   notify?: (cfg: IntegrationConfig) => NotificationChannel;
   ai?: (cfg: IntegrationConfig) => ProviderAdapter;
+  registry?: (cfg: IntegrationConfig) => RegistryFacet;
 }
 
 /** Where an op acts: the master resolves it from the caller's project, never from a raw provider path. */

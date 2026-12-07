@@ -59,7 +59,8 @@ import { NodeImageStatus } from './registry/node-images.js';
 import { NodeImagePrebuild, PREBUILD_FIRST_DELAY_MS, PREBUILD_INTERVAL_MS } from './registry/node-image-prebuild.js';
 import { NodeAutoUpdater } from './nodes/auto-updater.js';
 import { RegistryTokens } from './registry/builtin/auth.js';
-import { inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
+import { BUILTIN_REGISTRY_ORIGIN, inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
+import type { BuiltinRegistryDeps } from './registry/facet.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
 import { NodeImageBootstrapper } from './registry/build-script.js';
@@ -819,7 +820,14 @@ export async function buildApp({
       },
     );
   }
-  const registry = registerMasterBuiltins({ env, vault: secretVault, ...(extensions ? { registry: extensions } : {}) });
+  // The built-in registry's facet deps (VM-834), set below once the master serves its registry.
+  let builtinRegistryFacet: BuiltinRegistryDeps | undefined;
+  const registry = registerMasterBuiltins({
+    env,
+    vault: secretVault,
+    ...(extensions ? { registry: extensions } : {}),
+    builtinRegistry: () => builtinRegistryFacet,
+  });
   if (git) registry.register('git', git, { replace: true });
   // Git providers (decision 59, task 411): several at once, one default for new projects, each project keeps its own.
   // An explicit `git` (tests, embedders) is the only provider.
@@ -1078,6 +1086,15 @@ export async function buildApp({
     () =>
       `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'delete'], catalog: true, ttlMs: 300_000 })}`,
   );
+  if (builtinRegistry) {
+    const reg = builtinRegistry;
+    builtinRegistryFacet = {
+      tokens: reg.tokens,
+      host: () => builtinRegistryHost(env, process.env),
+      catalog: httpRegistryCatalog({ fetch: registryFetch }),
+      origin: BUILTIN_REGISTRY_ORIGIN,
+    };
+  }
   // Multi-arch manifests of node and run images (VM-456): the master writes them itself, so its token may push.
   const registryPushFetch = inProcessFetch(
     () => (builtinRegistry ? app : undefined),
@@ -4331,8 +4348,17 @@ export async function buildApp({
           allowInsecure: env.nodeSecretsInsecure === true,
           now,
           ...(builtinRegistry
-            ? { builtin: { tokens: builtinRegistry.tokens, host: () => builtinRegistryHost(env, process.env) } }
+            ? {
+                builtin: {
+                  tokens: builtinRegistry.tokens,
+                  host: () => builtinRegistryHost(env, process.env),
+                  catalog: httpRegistryCatalog({ fetch: registryFetch }),
+                },
+              }
             : {}),
+          // Every registry operation goes through the registry integration adapters (VM-834).
+          adapters: registry,
+          ...(registryCatalog ? { catalog: registryCatalog } : {}),
         });
         registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
@@ -4355,7 +4381,6 @@ export async function buildApp({
           repos: db.repos,
           registry: registryService,
           ...(secretVault ? { vault: secretVault } : {}),
-          catalog: registryCatalog ?? httpRegistryCatalog({ fetch: registryFetch }),
           now,
           ...(builtinRegistry ? { builtinStore: builtinRegistry.store } : {}),
           // The node image of the master's commit and the previous build per arch are kept (VM-533).

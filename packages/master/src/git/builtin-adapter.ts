@@ -9,8 +9,11 @@ import type {
   IntegrationCapability,
   IntegrationHealthOutcome,
   IntegrationKind,
+  IntegrationConfig,
   IntegrationTestOutcome,
+  RegistryFacet,
 } from '@vibem/shared';
+import { builtinRegistryFacet, type BuiltinRegistryDeps } from '../registry/facet.js';
 import type { GitProvider } from './provider.js';
 
 /** Git capabilities of the built-in server (it opens no pull requests and sends no webhooks: its hooks report pushes). */
@@ -29,30 +32,64 @@ const BUILTIN_CAPABILITIES: readonly [string, boolean, string | null][] = [
   ['machine_account', true, null],
 ];
 
+/** Registry capabilities of the built-in registry (VM-292): the master signs a token for every use. */
+const BUILTIN_REGISTRY_CAPABILITIES: readonly string[] = [
+  'registry.pull',
+  'registry.push',
+  'registry.delete',
+  'registry.catalog',
+];
+
 export class BuiltinGitIntegrationAdapter implements IntegrationAdapter {
   readonly name = 'vibemachine';
-  /** The spec's kinds for the built-in provider (its registry is the built-in registry setting, not this adapter). */
+  /** The spec's kinds for the built-in provider: its git server and (VM-834) the master's own registry. */
   readonly kinds: readonly IntegrationKind[] = ['git', 'registry'];
   readonly authMethods = ['none'] as const;
   readonly capabilities = { dryRun: false };
   readonly needsUrl = false;
-  readonly facets = { git: (): GitProvider => this.git() };
+  readonly facets = {
+    git: (): GitProvider => this.git(),
+    registry: (cfg: IntegrationConfig): RegistryFacet => {
+      const deps = this.registry?.();
+      if (!deps) throw new Error('the built-in registry is not available on this master (no data directory)');
+      return builtinRegistryFacet(cfg, deps);
+    },
+  };
 
   /**
    * `git`: the registered built-in provider, looked up on every call (one instance: its token store and merge queue
-   * are shared; a provider registered in its place later is the one used).
+   * are shared; a provider registered in its place later is the one used). `registry`: the master's built-in registry
+   * (VM-834), undefined while the master has none (no internal TLS, an in-memory test master).
    */
-  constructor(private readonly git: () => GitProvider) {}
+  constructor(
+    private readonly git: () => GitProvider,
+    private readonly registry?: () => BuiltinRegistryDeps | undefined,
+  ) {}
 
-  private capabilityList(): IntegrationCapability[] {
-    return BUILTIN_CAPABILITIES.map(([name, ok, detail]) => ({ name, ok, missing_scopes: [], detail }));
+  private capabilityList(cfg?: Pick<IntegrationConfig, 'kinds'>): IntegrationCapability[] {
+    const has = (k: IntegrationKind) => !cfg || cfg.kinds.length === 0 || cfg.kinds.includes(k);
+    const out: IntegrationCapability[] = has('git')
+      ? BUILTIN_CAPABILITIES.map(([name, ok, detail]) => ({ name, ok, missing_scopes: [], detail }))
+      : [];
+    if (has('registry')) {
+      const up = this.registry?.() !== undefined;
+      for (const name of BUILTIN_REGISTRY_CAPABILITIES) {
+        out.push({
+          name,
+          ok: up,
+          missing_scopes: [],
+          detail: up ? null : 'the built-in registry needs internal TLS and a data directory on the master',
+        });
+      }
+    }
+    return out;
   }
 
-  detect(): Promise<readonly IntegrationCapability[]> {
-    return Promise.resolve(this.capabilityList());
+  detect(cfg?: IntegrationConfig): Promise<readonly IntegrationCapability[]> {
+    return Promise.resolve(this.capabilityList(cfg));
   }
 
-  async test(): Promise<IntegrationTestOutcome> {
+  async test(cfg?: IntegrationConfig): Promise<IntegrationTestOutcome> {
     const s = await this.git().check();
     if (!s.ok) {
       return { ok: false, reachable: false, capabilities: [], error: shortError(s.error) };
@@ -62,7 +99,7 @@ export class BuiltinGitIntegrationAdapter implements IntegrationAdapter {
       reachable: true,
       version: s.version ? `git ${s.version}` : null,
       identity: s.owner ?? null,
-      capabilities: this.capabilityList(),
+      capabilities: this.capabilityList(cfg),
       error: null,
     };
   }

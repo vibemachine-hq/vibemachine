@@ -88,9 +88,8 @@ afterEach(() => db.close());
 const service = () =>
   new RegistryCleanup({
     repos: db.repos,
-    registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault }),
+    registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, catalog: fake }),
     vault,
-    catalog: fake,
     now: () => Date.parse('2026-12-01T12:00:00Z'),
   });
 
@@ -229,10 +228,9 @@ describe('registry cleanup (task VM-317)', () => {
     let collected = 0;
     const svc = new RegistryCleanup({
       repos: db.repos,
-      registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault }),
+      registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, catalog: fake }),
       vault,
-      catalog: fake,
-      now: () => Date.parse('2026-12-01T12:00:00Z'),
+        now: () => Date.parse('2026-12-01T12:00:00Z'),
       builtinStore: {
         usage: () => Promise.resolve({ bytes: 4096, blobs: 3 }),
         collect: () => {
@@ -254,16 +252,16 @@ describe('registry cleanup (task VM-317)', () => {
   });
 
   it('the built-in store in the usage only for the built-in registry, or when it still holds data (VM-388)', async () => {
-    const real = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault });
+    const real = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, catalog: fake });
     const make = (kind: string, bytes: number) =>
       new RegistryCleanup({
         repos: db.repos,
         registry: {
           locate: (p?: Parameters<RegistryService['locate']>[0]) => ({ ...real.locate(p), kind }) as never,
+          facet: (p?: Parameters<RegistryService['facet']>[0]) => real.facet(p),
         },
         vault,
-        catalog: fake,
-        now: () => Date.parse('2026-12-01T12:00:00Z'),
+            now: () => Date.parse('2026-12-01T12:00:00Z'),
         builtinStore: {
           usage: () => Promise.resolve({ bytes, blobs: 0 }),
           collect: () => Promise.resolve({ blobs: 0, bytes: 0 }),
@@ -301,10 +299,9 @@ describe('registry cleanup (task VM-317)', () => {
     add('0.3.9-amd64', 'legacy', 1);
     const svc = new RegistryCleanup({
       repos: db.repos,
-      registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault }),
+      registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, catalog: fake }),
       vault,
-      catalog: fake,
-      now: () => Date.parse('2026-12-01T12:00:00Z'),
+        now: () => Date.parse('2026-12-01T12:00:00Z'),
       build: () => ({ version: '0.4.0', commit: 'cccccccc'.padEnd(40, '1') }),
     });
     const { ctx, logs } = ctxFor({ keep: 2, dry_run: false, project_id: null });
