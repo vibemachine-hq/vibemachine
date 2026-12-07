@@ -23,7 +23,7 @@ import type {
 } from '@vibem/shared';
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, Navigate, useParams } from 'react-router';
+import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
@@ -32,6 +32,8 @@ import { SecretField } from '../../ui/SecretField.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { LegacyPanel } from './LegacyPanels.js';
+import { McpForAgents } from './McpForAgents.js';
+import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
   allowedText,
   cardsFor,
@@ -54,19 +56,11 @@ import {
   type ProviderChoice,
 } from './model.js';
 
-export const INTEGRATIONS_KEY = ['integrations', 'list'] as const;
+export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
-
-export function useIntegrations() {
-  return useQuery({
-    queryKey: INTEGRATIONS_KEY,
-    queryFn: async () => (await api.ops.listIntegrations({ query: { limit: 200 } as never })).items as Integration[],
-    staleTime: 10_000,
-  });
-}
 
 /** The roles of every project (who uses an integration); at most 50 projects are asked. */
 function useProjectRoles(projects: readonly Project[]) {
@@ -105,6 +99,13 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   const withRoles = projects.slice(0, 50).map((p, i) => ({ ...p, roles: roleQueries[i]?.data }));
   const effective = config.data?.effective as { integrations?: { roles?: Record<string, unknown> } } | undefined;
   const roles = effective?.integrations?.roles;
+  // `#integration-<id>` (the MCP tab's generated rows link here): scroll the card into view once the list is in.
+  const { hash } = useLocation();
+  const loaded = q.data !== undefined;
+  useEffect(() => {
+    if (!loaded || !hash.startsWith('#integration-')) return;
+    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [loaded, hash]);
   const providers = useQuery({
     queryKey: PROVIDERS_KEY,
     queryFn: async () => ((await api.ops.getIntegrationProviders({})) as { items: IntegrationProviderInfo[] }).items,
@@ -135,7 +136,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           {panel ? <h2 className="mt-2 text-[13px] font-[650] text-tx2">Other integrations</h2> : null}
           <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
             {shown.map((i) => (
-              <li key={i.id} className="min-w-0">
+              <li key={i.id} id={`integration-${i.id}`} className="min-w-0 scroll-mt-16">
                 <IntegrationCard
                   entry={i}
                   projects={projects}
@@ -273,11 +274,6 @@ function IntegrationCard({
             </Pill>
           ))}
           {i.source !== 'owner' ? <Pill tone="tx3">{i.source}</Pill> : null}
-          {i.mcp.enabled ? (
-            <span title="Agents reach it through the master's MCP gateway">
-              <Pill tone="teal">MCP for agents</Pill>
-            </span>
-          ) : null}
         </div>
         {caps.length > 0 ? (
           <div className="flex min-w-0 flex-wrap gap-1" aria-label="Capabilities">
@@ -317,6 +313,7 @@ function IntegrationCard({
             </>
           ) : null}
         </dl>
+        <McpForAgents entry={i} />
         {i.health.error && i.enabled ? (
           <p className="text-[12px] [overflow-wrap:anywhere] text-red">{i.health.error}</p>
         ) : null}

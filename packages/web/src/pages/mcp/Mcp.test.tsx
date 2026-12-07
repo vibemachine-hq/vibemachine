@@ -30,9 +30,24 @@ const context7 = {
   tool_allowlist: [],
 } as unknown as McpServer;
 
-function render(node: ReactNode) {
+const generated = {
+  ...context7,
+  name: 'integration-linear-team',
+  transport: 'http',
+  install: null,
+  command: null,
+  args: [],
+  url: '${VIBEM_API}/api/v1/integrations/01JINT00000000000000000009/mcp',
+  source: 'integration:Linear Team',
+} as unknown as McpServer;
+
+function render(node: ReactNode, servers: McpServer[] = [context7]) {
   const c = new QueryClient();
-  c.setQueryData(MCP_KEY, [context7]);
+  c.setQueryData(MCP_KEY, servers);
+  c.setQueryData(
+    ['integrations', 'list'],
+    [{ id: '01JINT00000000000000000009', name: 'Linear Team', kinds: ['tracker'], migrated_from: null }],
+  );
   c.setQueryData(mcpChecksKey('context7'), { name: 'context7', checks: [] });
   return renderToString(
     <QueryClientProvider client={c}>
@@ -68,5 +83,16 @@ describe('MCP pages polish (task 347)', () => {
     expect(html).toMatch(
       /<span class="ml-auto flex w-\[34px\] shrink-0 justify-end"><button[^>]*aria-label="Disable context7"/,
     );
+  });
+});
+
+describe('generated integration entries (VM-1057)', () => {
+  it('are read-only: generated pill, locked switch, the row opens the integration card', () => {
+    const html = render(<McpSettings />, [generated]);
+    expect(html).toContain('>generated<');
+    expect(html).toContain('From integration Linear Team');
+    expect(html).toContain('href="/integrations/trackers#integration-01JINT00000000000000000009"');
+    expect(html).not.toContain('aria-label="Edit integration-linear-team"');
+    expect(html).toMatch(/aria-label="integration-linear-team: switched on integration Linear Team" disabled=""/);
   });
 });

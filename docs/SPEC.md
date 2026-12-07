@@ -5963,7 +5963,13 @@ redirect, query kept); Settings › Notifications keeps routing, approvals and t
 settings › Integrations lists every role with its effective integrations (linked to their tab), the source (this
 project / global default / platform default), the warnings, and a picker (single roles: a select, list roles:
 checkboxes) of the integrations of the role's kind that are enabled and allowed for the project; it stages
-`integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override.
+`integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override. VM-1057: each
+card has an "MCP for agents" section — a switch and a configure dialog (server URL, credential header and prefix when
+the integration has a credential, run modes, tool allowlist, write tools), owner-only (others see it read-only) —
+showing the generated entry name `integration-<name>`, the server, modes and tools and that the credential stays on
+the master; switching on without a server opens the dialog first. A legacy row whose toggle maps a catalog entry (the
+built-in `gitea`) shows the switch only. The MCP tab lists generated entries with a `generated` pill, a locked switch
+and a row link to the integration's card (`/integrations/<tab>#integration-<id>`) instead of the edit drawer.
 
 #### 17.44.8 Migration and compatibility
 The safety procedure is implemented in VM-858: data migrations in code (`data_migrations`, `vibem-master migrate

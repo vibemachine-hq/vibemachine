@@ -2,6 +2,8 @@
  * Settings › MCP (task 138, SPEC §13, DESIGN `MCP`): Import / Check all / + Add server over a table of `McpRow`s —
  * name with its kind pill (built-in, preinstalled, custom) and scope, transport, per-node check status, tools exposed,
  * estimated tokens per session coloured by cost, default modes, and the enable switch. A row opens the edit drawer.
+ * Entries generated from an integration's "MCP for agents" toggle (`source: integration:<name>`, task VM-1057) are
+ * read-only here: a `generated` pill, a locked switch, and the row opens the integration's card instead.
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { McpCheckList, McpServer } from '@vibem/shared';
@@ -10,8 +12,10 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Card, CardHeader, EmptyState, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
-import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
+import { ROW, RowButton, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Toggle } from '../controls.js';
+import { generatedFrom, tabFor } from '../integrations/model.js';
+import { useIntegrations } from '../integrations/query.js';
 import { McpDrawer } from './McpDrawer.js';
 import { McpImport } from './McpImport.js';
 import { checkSummary, MCP_KEY, mcpChecksKey, mcpKind, tokensShort, tokenTone } from './model.js';
@@ -41,6 +45,13 @@ export function McpSettings() {
   const checks = useMcpChecks(servers.map((s) => s.name));
   const [editing, setEditing] = useState<McpServer | 'new' | null>(null);
   const [importing, setImporting] = useState(false);
+  const integrations = useIntegrations().data ?? [];
+  /** Where a generated entry is changed: its integration's card. */
+  const cardOf = (name: string): string => {
+    const i = integrations.find((x) => x.name === name);
+    const tab = i ? tabFor(i) : null;
+    return i && tab ? `/integrations/${tab.path}#integration-${i.id}` : '/integrations/mcp';
+  };
   const toggle = useMutation({
     mutationFn: (s: McpServer) =>
       api.ops.patchMcp({ params: { name: s.name }, body: { enabled: !s.enabled } }, { ifVersion: s.version }),
@@ -108,33 +119,52 @@ export function McpSettings() {
               {servers.map((s, i) => {
                 const kind = mcpKind(s);
                 const sum = checkSummary(checks[i]?.data?.checks, s.tool_allowlist);
+                const from = generatedFrom(s.source);
+                const rowClass = 'flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full';
+                const head = (
+                  <>
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="truncate font-mono text-[13px] font-semibold hover:underline">{s.name}</span>
+                      {from ? (
+                        <span title="Generated from an integration: change it on the integration">
+                          <Pill tone="teal">generated</Pill>
+                        </span>
+                      ) : (
+                        <Pill tone={kind.tone}>{kind.label}</Pill>
+                      )}
+                      {s.scope === 'project' ? (
+                        <Pill tone="blue" mono>
+                          {slugOf.get(s.project_id ?? '') ?? 'project'}
+                        </Pill>
+                      ) : null}
+                      <Pill tone="tx3" mono>
+                        {s.transport}
+                      </Pill>
+                    </span>
+                    {from ? (
+                      <span className="line-clamp-1 text-[12px] text-tx3">
+                        {`From integration ${from} · read-only here, the credential stays on the master`}
+                      </span>
+                    ) : s.description ? (
+                      <span className="line-clamp-1 text-[12px] text-tx3">{s.description}</span>
+                    ) : null}
+                  </>
+                );
                 return (
                   <li
                     key={s.name}
                     {...rowProps()}
                     className={`${ROW} flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:flex-wrap ${s.enabled ? '' : 'opacity-60'}`}
                   >
-                    <RowButton
-                      onClick={() => setEditing(s)}
-                      className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full"
-                      aria-label={`Edit ${s.name}`}
-                    >
-                      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="truncate font-mono text-[13px] font-semibold hover:underline">{s.name}</span>
-                        <Pill tone={kind.tone}>{kind.label}</Pill>
-                        {s.scope === 'project' ? (
-                          <Pill tone="blue" mono>
-                            {slugOf.get(s.project_id ?? '') ?? 'project'}
-                          </Pill>
-                        ) : null}
-                        <Pill tone="tx3" mono>
-                          {s.transport}
-                        </Pill>
-                      </span>
-                      {s.description ? (
-                        <span className="line-clamp-1 text-[12px] text-tx3">{s.description}</span>
-                      ) : null}
-                    </RowButton>
+                    {from ? (
+                      <RowLink to={cardOf(from)} className={rowClass} aria-label={`Open integration ${from}`}>
+                        {head}
+                      </RowLink>
+                    ) : (
+                      <RowButton onClick={() => setEditing(s)} className={rowClass} aria-label={`Edit ${s.name}`}>
+                        {head}
+                      </RowButton>
+                    )}
                     <span
                       className="flex shrink-0 items-center gap-1 text-[12px]"
                       title={
@@ -201,8 +231,12 @@ export function McpSettings() {
                     <span className="ml-auto flex w-[34px] shrink-0 justify-end">
                       <Toggle
                         on={s.enabled}
-                        label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`}
-                        disabled={toggle.isPending}
+                        label={
+                          from
+                            ? `${s.name}: switched on integration ${from}`
+                            : `${s.enabled ? 'Disable' : 'Enable'} ${s.name}`
+                        }
+                        disabled={from !== null || toggle.isPending}
                         onChange={() => toggle.mutate(s)}
                       />
                     </span>
