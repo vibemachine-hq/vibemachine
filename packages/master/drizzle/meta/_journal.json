@@ -785,6 +785,13 @@
       "when": 1796624530376,
       "tag": "0111_pipeline_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "6",
+      "when": 1796625616649,
+      "tag": "0112_pipeline_fires",
+      "breakpoints": true
     }
   ]
 }

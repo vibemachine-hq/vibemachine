@@ -1,6 +1,6 @@
 import type { PipelineRun, PipelineRunStatus } from '@vibem/shared';
-import { and, desc, eq, inArray } from 'drizzle-orm';
-import { pipelineRunLogs, pipelineRuns } from '../schema.js';
+import { and, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { pipelineFires, pipelineRunLogs, pipelineRuns } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
 export type PipelineRunInput = Omit<
@@ -76,6 +76,52 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
     logs(runId: string): Record<string, string> {
       const rows = db.select().from(pipelineRunLogs).where(eq(pipelineRunLogs.run_id, runId)).all();
       return Object.fromEntries(rows.map((r) => [r.step, r.text]));
+    },
+
+    /**
+     * Records a trigger fire once (task VM-989): false when the pipeline already fired for `key` (the dedupe key).
+     */
+    fire(pipelineId: string, key: string, outcome: string, at: string): boolean {
+      return (
+        db.insert(pipelineFires).values({ pipeline_id: pipelineId, key, outcome, at }).onConflictDoNothing().run()
+          .changes > 0
+      );
+    },
+
+    /** Links a fire to the run it created. */
+    fireRun(pipelineId: string, key: string, runId: string, outcome = 'run'): void {
+      db.update(pipelineFires)
+        .set({ run_id: runId, outcome })
+        .where(and(eq(pipelineFires.pipeline_id, pipelineId), eq(pipelineFires.key, key)))
+        .run();
+    },
+
+    /** Fires of a pipeline since `at` with one of `outcomes` (the loop guard counts them). */
+    firesSince(pipelineId: string, at: string, outcomes: readonly string[]): number {
+      return (
+        db
+          .select({ n: count() })
+          .from(pipelineFires)
+          .where(
+            and(
+              eq(pipelineFires.pipeline_id, pipelineId),
+              gte(pipelineFires.at, at),
+              inArray(pipelineFires.outcome, [...outcomes]),
+            ),
+          )
+          .get()?.n ?? 0
+      );
+    },
+
+    /** The newest fire whose key starts with `prefix` (schedule triggers: the last slot fired). */
+    lastFire(pipelineId: string, prefix: string): { key: string; at: string } | undefined {
+      return db
+        .select({ key: pipelineFires.key, at: pipelineFires.at })
+        .from(pipelineFires)
+        .where(and(eq(pipelineFires.pipeline_id, pipelineId), sql`${pipelineFires.key} like ${`${prefix}%`}`))
+        .orderBy(desc(pipelineFires.at))
+        .limit(1)
+        .get();
     },
   };
 }

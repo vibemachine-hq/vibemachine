@@ -57,6 +57,8 @@ export const GITHUB_WEBHOOK_EVENTS = [
 /** GitLab hook triggers the installed hooks turn on (the `*_events` flags of the project hook API). */
 export const GITLAB_WEBHOOK_EVENTS = [
   'push_events',
+  // Tags for pipeline `tag` triggers (repo.tagged, task VM-989).
+  'tag_push_events',
   'issues_events',
   'confidential_issues_events',
   'note_events',
@@ -219,6 +221,24 @@ export function branchPushOf(kind: WebhookKind, event: string, payload: Record<s
   return { branch: ref.slice('refs/heads/'.length), before, after };
 }
 
+/**
+ * The new tag a push delivery reports (Gitea, GitHub: `push` of `refs/tags/*`; GitLab: `tag_push`), or null (task
+ * VM-989: `repo.tagged` for pipeline `tag` triggers). Deleted tags are not reported.
+ */
+export function tagPushOf(
+  kind: WebhookKind,
+  event: string,
+  payload: Record<string, unknown>,
+): { tag: string; sha: string } | null {
+  const isPush = kind === 'gitlab' ? payload.object_kind === 'tag_push' : event === 'push';
+  if (!isPush) return null;
+  const ref = typeof payload.ref === 'string' ? payload.ref : '';
+  if (!ref.startsWith('refs/tags/')) return null;
+  const after = typeof payload.after === 'string' && !/^0*$/.test(payload.after) ? payload.after : null;
+  if (!after || payload.deleted === true) return null;
+  return { tag: ref.slice('refs/tags/'.length), sha: after };
+}
+
 /** The repo name a delivery is about: `repository.name` (Gitea, GitHub), the last part of GitLab's project path. */
 export function payloadRepoName(kind: WebhookKind, payload: Record<string, unknown>): string | null {
   if (kind === 'gitlab') {
@@ -352,6 +372,17 @@ export class GitWebhooks {
       if (wait > 0) setTimeout(report, wait).unref();
       else report();
       return { status: 202, body: { accepted: true, action: 'push' } };
+    }
+    const tag = tagPushOf(kind, meta.event, payload);
+    if (tag) {
+      this.opts.events?.publish({
+        type: 'repo.tagged',
+        actor: 'system',
+        project_id: repo.project_id,
+        summary: `${repo.name}: tag ${tag.tag} pushed (${tag.sha.slice(0, 12)})`,
+        data: { repo_id: repo.id, repo: repo.name, tag: tag.tag, sha: tag.sha },
+      });
+      return { status: 202, body: { accepted: true, action: 'tag' } };
     }
     const failure = kind === 'gitlab' ? gitlabCiFailureOf(payload) : ciFailureOf(event, payload);
     if (failure) {

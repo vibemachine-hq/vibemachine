@@ -4,6 +4,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Principal } from '../auth/routes.js';
 import type { PipelineRunService } from '../pipelines/executor.js';
 import type { PipelineCaller, PipelineService } from '../pipelines/service.js';
+import type { PipelineTriggers } from '../pipelines/triggers.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -66,4 +67,34 @@ export function registerPipelineRoutes(
   registerRoute(api, routes.rerunPipelineRun, deps, ({ params, body, principal }) =>
     runs.rerun(params.id, body.from_step, callerOf(principal)),
   );
+}
+
+/**
+ * `POST /pipelines/:id/hooks` (SPEC §17.45.3, task VM-989): public, authenticated by the HMAC-SHA256 signature of
+ * the raw body (`X-VibeMachine-Signature`), so the body is kept as text in a scope of its own.
+ */
+export function registerPipelineHooks(api: FastifyInstance, triggers: PipelineTriggers): void {
+  void api.register(async (scope) => {
+    scope.addContentTypeParser(['application/json', 'text/plain'], { parseAs: 'string' }, (_req, body, done) =>
+      done(null, body),
+    );
+    scope.post<{ Params: { id: string } }>(
+      '/pipelines/:id/hooks',
+      { bodyLimit: 128 * 1024 },
+      async (request, reply) => {
+        const header = (name: string) => {
+          const v = request.headers[name];
+          return Array.isArray(v) ? v[0] : v;
+        };
+        const raw = typeof request.body === 'string' ? request.body : '';
+        const signature = header('x-vibemachine-signature');
+        const delivery = header('x-vibemachine-delivery');
+        const res = triggers.webhook(request.params.id, raw, {
+          ...(signature !== undefined ? { signature } : {}),
+          ...(delivery !== undefined ? { delivery } : {}),
+        });
+        return reply.code(res.status).send(res.body);
+      },
+    );
+  });
 }

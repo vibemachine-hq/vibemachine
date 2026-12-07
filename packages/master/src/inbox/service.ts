@@ -96,10 +96,16 @@ export const OWNER_CHECK_EVIDENCE_MIN = 40;
 /** Gate of the master's confirmations of destructive controller calls (task 147): answered by the owner only. */
 export const CONFIRM_GATE = 'confirm';
 
+/** Gate of a pipeline run's approval card (SPEC §17.45.4, task VM-989): only the owner answers it. */
+export const PIPELINE_GATE = 'pipeline';
+
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
-const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE, MIRROR_SCAN_GATE]);
-/** Gates only the owner answers, whatever danger switch is on: confirmations and blocked mirror pushes (VM-869). */
-const OWNER_ONLY_GATES = new Set([CONFIRM_GATE, MIRROR_SCAN_GATE]);
+const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE, MIRROR_SCAN_GATE, PIPELINE_GATE]);
+/**
+ * Gates only the owner answers, whatever danger switch is on: confirmations, blocked mirror pushes (VM-869) and
+ * pipeline runs (VM-989).
+ */
+const OWNER_ONLY_GATES = new Set([CONFIRM_GATE, MIRROR_SCAN_GATE, PIPELINE_GATE]);
 
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';

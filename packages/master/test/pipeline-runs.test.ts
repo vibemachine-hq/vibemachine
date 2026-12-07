@@ -17,6 +17,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { parseOutputs, RunRedactor, stepEnvName } from '../src/pipelines/executor.js';
+import { webhookSignature } from '../src/pipelines/rules.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
 import { shellTarget, type ShellTarget } from './pipeline-targets.js';
@@ -393,6 +394,57 @@ steps: [{name: ping, target: {http: {url: "https://app.example.com/health"}}, re
     const run = await waitFor((await start('http')).id);
     expect(step(run, 'ping')).toMatchObject({ status: 'failed', attempts: 1 });
     expect(step(run, 'ping').error).toContain('no http target on this master yet');
+  });
+});
+
+describe('triggers through the app (VM-989)', () => {
+  it('an event through the outbox starts the pipeline; the owner approves the card; the run runs', async () => {
+    const p = await addPipeline(`
+name: on-done
+approval: true
+triggers: [{type: task, to: done}]
+steps: [{name: a, target: {node: {}}, run: 'echo "after $VIBEM_TRIGGER_TYPE"'}]
+`);
+    const task = (await call('POST', '/projects/shop/tasks', owner, { title: 'Ship it' })).body as { id: string };
+    expect((await call('POST', `/tasks/${task.id}/done`, owner, {})).status).toBe(200);
+    const deadline = Date.now() + 10_000;
+    while (db.repos.pipelineRuns.list(p.id).length === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const waiting = db.repos.pipelineRuns.list(p.id)[0]!;
+    expect(waiting.status).toBe('waiting_approval');
+    const card = db.repos.inbox.list({ status: 'open', type: 'approval' }).find((i) => i.gate === 'pipeline')!;
+    expect(card.title).toBe('Run pipeline on-done?');
+    // A controller cannot answer it; the owner can.
+    expect((await call('POST', `/inbox/${card.id}/answer`, ctl, { option: 'approve' })).status).toBe(403);
+    const answered = await call('POST', `/inbox/${card.id}/answer`, owner, { option: 'approve' });
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+    const run = await waitFor(waiting.id);
+    expect(run.status).toBe('succeeded');
+    expect(run.logs.a).toContain('after task');
+  });
+
+  it('POST /pipelines/:id/hooks needs the signature and starts a run with the body as VIBEM_TRIGGER_JSON', async () => {
+    const p = await addPipeline(`
+name: hook
+triggers: [{type: webhook, secret: WEB_TOKEN}]
+steps: [{name: a, target: {node: {}}, run: 'echo "got $VIBEM_TRIGGER_JSON"'}]
+`);
+    const body = JSON.stringify({ tag: 'v9' });
+    const post = (headers: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/pipelines/${p.id}/hooks`,
+        headers: { 'content-type': 'application/json', ...headers },
+        payload: body,
+      });
+    expect((await post({})).statusCode).toBe(401);
+    expect((await post({ 'x-vibemachine-signature': webhookSignature(body, 'wrong') })).statusCode).toBe(401);
+    const ok = await post({ 'x-vibemachine-signature': webhookSignature(body, SECRET) });
+    expect(ok.statusCode, ok.body).toBe(202);
+    const run = await waitFor((ok.json() as { run_id: string }).run_id);
+    expect(run.status).toBe('succeeded');
+    expect(run.logs.a).toContain('got {"tag":"v9"}');
   });
 });
 

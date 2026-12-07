@@ -696,7 +696,7 @@ function globMatch(pattern: string, text: string): boolean {
 }
 
 /** One line per step: where it runs and what it does. */
-function summary(s: PipelineStep): string {
+export function summary(s: PipelineStep): string {
   const t = s.target;
   const cmd = s.run ? `: ${s.run.split('\n')[0]!.slice(0, 120)}` : '';
   if (t.node) {

@@ -38,10 +38,13 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import type { JobContext, JobService } from '../jobs/index.js';
-import type { PipelineCaller, PipelineService } from './service.js';
+import { inWindows } from './rules.js';
+import { summary, type PipelineCaller, type PipelineService } from './service.js';
 import type { PipelineTargets } from './targets.js';
 
 export const PIPELINE_RUN_JOB = 'pipeline_run';
+/** Dedup key prefix of a run's approval card: `pipeline-run:<run id>`. */
+export const PIPELINE_APPROVAL_KEY = 'pipeline-run:';
 
 /** The fields of a pipeline a run needs, at one version. */
 export type PipelineDefinition = Pick<
@@ -79,6 +82,16 @@ export interface PipelineRunServiceDeps {
   minuteMs?: number;
   /** Grace after an abort before a target that does not return is left behind (tests shrink it). */
   abortGraceMs?: number;
+  /** The owner's timezone for `rules.windows` (`schedule.timezone`); UTC when absent. */
+  timeZone?: () => string;
+  /** Approval cards (§17.45.4, VM-989): one inbox item per run waiting for the owner. */
+  approvals?: PipelineApprovals;
+}
+
+/** The inbox side of approvals: the card with the planned steps, closed when the run no longer waits. */
+export interface PipelineApprovals {
+  open(run: PipelineRun, plan: string): void;
+  close(run: PipelineRun, note: string): void;
 }
 
 const defaultSleep = (ms: number, signal: AbortSignal) =>
@@ -284,6 +297,10 @@ export class PipelineRunService {
     const p = this.deps.pipelines.get(ref, projectRef, caller);
     this.mayRun(p, caller);
     if (!p.enabled) throw HttpError.conflict(`pipeline ${p.name} is disabled`);
+    // Runs start only pipelines meant to be started by hand (§17.45.3); the owner and controllers start any.
+    if (caller.kind === 'run' && !p.triggers.some((t) => t.type === 'manual')) {
+      throw new HttpError(403, 'forbidden', `pipeline ${p.name} has no manual trigger: runs cannot start it`);
+    }
     for (const k of Object.keys(body.vars ?? {})) {
       if (p.secrets.some((s) => s.env === k)) {
         throw HttpError.badRequest(`--var ${k} would replace a secret of the pipeline`, { field: 'vars' });
@@ -296,6 +313,8 @@ export class PipelineRunService {
       from,
       copied: [],
       actor: caller.actor,
+      // The owner starting a run is the approval; anyone else's start waits for the owner's card.
+      approval: p.approval && caller.kind !== 'owner',
     });
   }
 
@@ -312,10 +331,6 @@ export class PipelineRunService {
       throw new HttpError(403, 'forbidden', 'only the owner, controllers and runs run pipelines');
     if (p.project_id === null && caller.kind !== 'owner') {
       throw new HttpError(403, 'forbidden', 'global pipelines are the owner’s (SPEC §17.45.6)');
-    }
-    // Approval cards come with VM-989; until then only the owner (who approves by starting it) runs such pipelines.
-    if (p.approval && caller.kind !== 'owner') {
-      throw HttpError.conflict(`pipeline ${p.name} needs the owner’s approval for each run: only the owner starts it`);
     }
   }
 
@@ -340,6 +355,8 @@ export class PipelineRunService {
       copied: PipelineRunStep[];
       actor: string;
       rerun_of?: string;
+      /** The run waits for the owner's approval card first. */
+      approval?: boolean;
     },
   ): PipelineRun {
     const active = this.runs.list(def.id, ACTIVE);
@@ -368,12 +385,91 @@ export class PipelineRunService {
       this.publish('pipeline.skipped', run, `pipeline ${def.name} skipped: another run is active`);
       return run;
     }
-    const run = this.runs.create({ ...base, status: 'queued' });
+    const inside = inWindows(this.now(), def.rules.windows, this.tz());
+    if (!inside && !input.approval && def.rules.window_policy === 'skip') {
+      const run = this.runs.create({
+        ...base,
+        status: 'skipped',
+        steps: steps.map((s) => (s.status === 'pending' ? { ...s, status: 'skipped' } : s)),
+        error: `skipped: outside the pipeline's windows (window_policy skip)`,
+        ended_at: this.iso(),
+      });
+      this.publish('pipeline.skipped', run, `pipeline ${def.name} skipped: outside its windows`);
+      return run;
+    }
+    const status: PipelineRunStatus = input.approval ? 'waiting_approval' : inside ? 'queued' : 'waiting_window';
+    const run = this.runs.create({ ...base, status });
     if (concurrency === 'replace') {
       for (const old of active) this.cancelRun(old, input.actor, `replaced by run ${run.id}`);
     }
+    if (status === 'waiting_approval') this.deps.approvals?.open(run, this.planText(def, run));
+    if (status === 'waiting_window') {
+      this.publish('pipeline.waiting', run, `pipeline ${def.name} waits for its window`);
+    }
     this.dispatch(def.id);
     return this.runs.get(run.id) ?? run;
+  }
+
+  private tz(): string {
+    return this.deps.timeZone?.() ?? 'UTC';
+  }
+
+  /** What the approval card shows: trigger, commits, vars and every step's target and command. */
+  planText(def: PipelineDefinition, run: PipelineRun): string {
+    const t = run.trigger;
+    const lines = [
+      `Pipeline **${def.name}** v${def.version}, run ${run.id}, started by ${run.created_by}.`,
+      `Trigger: ${t.type}${t.event_seq !== null ? ` (event ${t.event_seq})` : ''}${t.ref ? `, ref ${t.ref}` : ''}${t.sha ? ` at ${t.sha}` : ''}.`,
+      ...(Object.keys(run.vars).length ? [`Vars for this run: ${Object.keys(run.vars).join(', ')}.`] : []),
+      '',
+      'Steps:',
+      ...def.steps.map(
+        (s, i) =>
+          `${i + 1}. ${s.name}: ${summary(s)}${run.steps[i]?.status === 'skipped' ? ' (skipped: the run starts later)' : ''}`,
+      ),
+      ...(def.rollback_steps.length
+        ? ['', 'On rollback:', ...def.rollback_steps.map((s) => `- ${s.name}: ${summary(s)}`)]
+        : []),
+    ];
+    return lines.join('\n');
+  }
+
+  /** The owner answered a run's approval card: it runs (now or in its window), or ends `rejected`. */
+  decide(runId: string, approved: boolean, by: string): PipelineRun | undefined {
+    const run = this.runs.get(runId);
+    if (!run || run.status !== 'waiting_approval') return run;
+    if (!approved) {
+      const ended = this.runs.update(
+        run.id,
+        {
+          status: 'rejected',
+          error: `not approved by ${by}`,
+          ended_at: this.iso(),
+          steps: run.steps.map((s) => (s.status === 'pending' ? { ...s, status: 'skipped' } : s)),
+        },
+        ['waiting_approval'],
+      );
+      if (ended) this.publish('pipeline.rejected', ended, `pipeline ${ended.pipeline_name} not approved`, by);
+      this.dispatch(run.pipeline_id);
+      return ended;
+    }
+    const def = this.deps.repos.pipelines.get(run.pipeline_id);
+    const inside = inWindows(this.now(), def?.rules.windows, this.tz());
+    const next = this.runs.update(run.id, { status: inside ? 'queued' : 'waiting_window' }, ['waiting_approval']);
+    this.dispatch(run.pipeline_id);
+    return next && this.runs.get(next.id);
+  }
+
+  /** Runs waiting for their window that are inside it now are queued (the schedules tick calls it). */
+  tickWindows(): number {
+    let n = 0;
+    for (const run of this.runs.byStatus(['waiting_window'])) {
+      const def = this.deps.repos.pipelines.get(run.pipeline_id);
+      if (def && !inWindows(this.now(), def.rules.windows, this.tz())) continue;
+      if (this.runs.update(run.id, { status: 'queued' }, ['waiting_window'])) n++;
+      this.dispatch(run.pipeline_id);
+    }
+    return n;
   }
 
   private initialSteps(
@@ -480,6 +576,7 @@ export class PipelineRunService {
       copied: old.steps,
       actor: caller.actor,
       rerun_of: old.id,
+      approval: pipeline.approval && caller.kind !== 'owner',
     });
   }
 
@@ -520,6 +617,7 @@ export class PipelineRunService {
       ACTIVE,
     );
     if (!ended) return this.runs.get(run.id) ?? run;
+    if (run.status === 'waiting_approval') this.deps.approvals?.close(ended, why);
     this.publish('pipeline.cancelled', ended, `pipeline ${ended.pipeline_name} cancelled`, actor);
     this.dispatch(run.pipeline_id);
     return ended;

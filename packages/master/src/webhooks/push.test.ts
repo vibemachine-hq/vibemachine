@@ -8,6 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import {
   branchPushOf,
+  tagPushOf,
   GITEA_WEBHOOK_EVENTS,
   GITHUB_WEBHOOK_EVENTS,
   GITLAB_WEBHOOK_EVENTS,
@@ -71,7 +72,7 @@ describe('push webhooks (task VM-784)', () => {
     expect(GITEA_WEBHOOK_EVENTS).toContain('push');
     expect(GITHUB_WEBHOOK_EVENTS).toContain('push');
     expect(GITLAB_WEBHOOK_EVENTS).toContain('push_events');
-    expect(GITLAB_WEBHOOK_EVENTS).not.toContain('tag_push_events');
+    expect(GITLAB_WEBHOOK_EVENTS).toContain('tag_push_events');
   });
 
   it('Gitea: moved, created and deleted branches publish repo.pushed; run branches and tags do not', async () => {
@@ -86,8 +87,10 @@ describe('push webhooks (task VM-784)', () => {
     expect(await push({ ref: 'refs/heads/vibem/run-01X', before: ZERO, after: sha('d') })).toMatchObject({
       body: { accepted: false, reason: 'run branch' },
     });
+    // A tag is no branch push: it is reported as repo.tagged (pipeline tag triggers, VM-989).
     expect((await push({ ref: 'refs/tags/v1', before: ZERO, after: sha('e') })).body).toMatchObject({
-      accepted: false,
+      accepted: true,
+      action: 'tag',
     });
     expect(pushed()).toEqual([
       expect.objectContaining({ repo_id: repo.id, repo: 'code', branch: 'main', before: sha('a'), after: sha('b') }),
@@ -171,11 +174,30 @@ describe('push webhooks (task VM-784)', () => {
           project: { path_with_namespace: 'group/sub/shop-code' },
         })
       ).body,
-    ).toMatchObject({ accepted: false });
+    ).toMatchObject({ accepted: true, action: 'tag' });
     expect(pushed()).toEqual([
       expect.objectContaining({ branch: 'topic', before: null, after: sha('2') }),
       expect.objectContaining({ branch: 'main', before: sha('3'), after: sha('4') }),
     ]);
+  });
+
+  it('tags: repo.tagged for new tags (Gitea/GitHub push of refs/tags, GitLab tag_push), not for deleted ones', async () => {
+    const h = hooks();
+    await deliver(h, 'gitea', 'push', { repository: { name: 'shop-code' }, ref: 'refs/tags/v2', after: sha('f') });
+    await deliver(h, 'gitlab', 'Tag Push Hook', {
+      object_kind: 'tag_push',
+      project: { path_with_namespace: 'o/shop-code' },
+      ref: 'refs/tags/v3',
+      before: ZERO,
+      after: sha('a'),
+    });
+    expect(mdb.repos.events.list({ type: 'repo.tagged', order: 'asc' }).map((e) => e.data)).toEqual([
+      { repo_id: repo.id, repo: 'code', tag: 'v2', sha: sha('f') },
+      { repo_id: repo.id, repo: 'code', tag: 'v3', sha: sha('a') },
+    ]);
+    expect(tagPushOf('github', 'push', { ref: 'refs/tags/v1', after: ZERO, deleted: true })).toBeNull();
+    expect(tagPushOf('gitea', 'push', { ref: 'refs/heads/main', after: sha('a') })).toBeNull();
+    expect(tagPushOf('gitlab', 'Push Hook', { object_kind: 'push', ref: 'refs/tags/v1', after: sha('a') })).toBeNull();
   });
 
   it('branchPushOf ignores other events, tags and no-op pushes', () => {

@@ -1403,6 +1403,25 @@ export const pipelineRuns = sqliteTable(
   ],
 );
 
+/**
+ * Trigger fires of pipelines (SPEC §17.45.3, task VM-989): one row per pipeline and dedupe key (`event:<seq>:<trigger>`,
+ * `schedule:<trigger>:<slot>`, `webhook:<delivery>`), so a trigger fires once per event; `outcome` says what came of it.
+ */
+export const pipelineFires = sqliteTable(
+  'pipeline_fires',
+  {
+    pipeline_id: text('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    /** `run` (a run was created), `conditions` (they did not hold), `throttled` (max_per_hour). */
+    outcome: text('outcome').notNull(),
+    run_id: text('run_id'),
+    at: text('at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pipeline_id, t.key] }), index('pipeline_fires_at_idx').on(t.pipeline_id, t.at)],
+);
+
 /** A pipeline run step's log (the redacted tail, §17.45.5): one row per step. */
 export const pipelineRunLogs = sqliteTable(
   'pipeline_run_logs',
