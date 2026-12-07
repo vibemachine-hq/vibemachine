@@ -10,7 +10,7 @@
  * tests, so a re-recorded fixture with drift — or a mock change the adapters do not expect — fails CI; after a tool
  * update the node runs one cheap real call per CLI through it (packages/node/src/conformance.ts).
  */
-import type { Provider } from './index.js';
+import type { Harness } from './index.js';
 
 /**
  * JSON type of a field: `string`, `number`, `boolean`, `object`, `array`, `null`, alternatives joined by `|`; a
@@ -38,7 +38,8 @@ export interface NestedSchema {
 }
 
 export interface OutputSchema {
-  provider: Provider;
+  /** The CLI (a provider's harness, VM-1153). */
+  provider: Harness;
   /** Event shapes by `type`; a key may list several types (`item.started|item.completed`). */
   events: Readonly<Record<string, ShapeSchema>>;
 }
@@ -194,9 +195,72 @@ export const CODEX_OUTPUT_SCHEMA: OutputSchema = {
   },
 };
 
-export const OUTPUT_SCHEMAS: Readonly<Record<Provider, OutputSchema>> = {
+/**
+ * opencode 2.4.x `run --format json` (task VM-1153; what `src/opencode.ts` parses), built from the recordings in
+ * `test/fixtures/opencode`. Every event carries `type`, `timestamp` and `sessionID`; step/text/tool events a `part`.
+ */
+export const OPENCODE_OUTPUT_SCHEMA: OutputSchema = {
+  provider: 'opencode',
+  events: {
+    step_start: { fields: { timestamp: 'number', sessionID: 'string', part: 'object', 'part.type': 'string' } },
+    tool_use: {
+      fields: {
+        timestamp: 'number',
+        sessionID: 'string',
+        part: 'object',
+        'part.tool': 'string',
+        'part.state': 'object',
+        'part.state.status': 'string',
+        'part.state.input': '?object',
+      },
+    },
+    text: { fields: { timestamp: 'number', sessionID: 'string', part: 'object', 'part.text': 'string' } },
+    step_finish: {
+      fields: {
+        timestamp: 'number',
+        sessionID: 'string',
+        part: 'object',
+        'part.reason': 'string',
+        'part.cost': '?number',
+        'part.tokens': 'object',
+        'part.tokens.input': 'number',
+        'part.tokens.output': 'number',
+        'part.tokens.reasoning': '?number',
+        'part.tokens.cache': 'object',
+        'part.tokens.cache.read': 'number',
+        'part.tokens.cache.write': 'number',
+      },
+    },
+    retry: {
+      fields: {
+        timestamp: 'number',
+        sessionID: 'string',
+        attempt: 'number',
+        nextRetryAt: '?number',
+        error: 'object',
+        'error.type': 'string',
+        'error.message': 'string',
+        'error.status': '?number',
+        'error.retryAfterMs': '?number',
+      },
+    },
+    error: {
+      fields: {
+        timestamp: 'number',
+        sessionID: '?string',
+        error: 'object',
+        'error.type': 'string',
+        'error.message': 'string',
+        'error.status': '?number',
+      },
+    },
+  },
+};
+
+export const OUTPUT_SCHEMAS: Readonly<Record<Harness, OutputSchema>> = {
   claude: CLAUDE_OUTPUT_SCHEMA,
   codex: CODEX_OUTPUT_SCHEMA,
+  opencode: OPENCODE_OUTPUT_SCHEMA,
 };
 
 export type DriftKind = 'unknown_event' | 'unknown_variant' | 'missing_field' | 'wrong_type' | 'malformed';
@@ -217,7 +281,7 @@ export interface DriftIssue {
 }
 
 export interface ConformanceReport {
-  provider: Provider;
+  provider: Harness;
   ok: boolean;
   /** JSON events checked. */
   events: number;
@@ -230,7 +294,7 @@ export interface ConformanceReport {
 
 /** Compares real CLI output (JSON lines) with the mock's output schema of the provider. */
 export function checkConformance(
-  provider: Provider,
+  provider: Harness,
   lines: string | readonly string[],
   schema: OutputSchema = OUTPUT_SCHEMAS[provider],
 ): ConformanceReport {
