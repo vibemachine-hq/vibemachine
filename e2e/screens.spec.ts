@@ -4744,7 +4744,7 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
     await page.goto(`${base()}/projects/shop/settings?setting=gates`);
     await settle(page);
     const gates = page.locator('[data-setting="gates"]');
-    await expect(gates.getByRole('checkbox')).toHaveCount(5);
+    await expect(gates.getByRole('checkbox')).toHaveCount(4);
     await expect(gates).toContainText('Push to public remotes');
     await expect(gates).toContainText('auto pushes to repo mirrors');
     await expect(gates.getByText('default', { exact: true }).first()).toBeVisible();
@@ -4759,7 +4759,7 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
     await gates.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByTestId('save-bar').getByRole('button', { name: 'Save' }).click();
     await expect(page.getByTestId('save-bar')).toHaveCount(0);
-    expect(await gatesOf()).toEqual(['deploy', 'publish', 'delete_data', 'hardware_write', 'send_email']);
+    expect(await gatesOf()).toEqual(['publish', 'delete_data', 'hardware_write', 'send_email']);
     await expect(gates.getByText('project', { exact: true }).first()).toBeVisible();
     await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
     await page.reload();
@@ -17467,10 +17467,11 @@ test('automations execution log: the whole failure reason is shown, wrapped, and
     await page.reload();
     await settle(page);
     const log = page.getByRole('heading', { name: 'Execution log' }).locator('xpath=ancestor::section[1]');
-    const reason = log.getByText(/answered 502/).first();
+    // The seed's failed execution of "Test after a dev session" (VM-991 replaced the deploy rule and its 502).
+    const reason = log.getByText(/the project is paused: start it again/).first();
     await reason.scrollIntoViewIfNeeded();
     await expect(reason).toBeVisible();
-    await expect(reason).toHaveAttribute('title', /answered 502/);
+    await expect(reason).toHaveAttribute('title', /the project is paused: start it again/);
     // Nothing cut: the text's line boxes stay inside its box.
     const cut = await reason.evaluate((el) => {
       const box = el.getBoundingClientRect();
