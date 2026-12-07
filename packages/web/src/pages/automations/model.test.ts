@@ -11,9 +11,7 @@ const blank = {
   mode: '',
   url: '',
   secret: '',
-  command: '',
   timeout: '',
-  environment: '',
 };
 
 describe('automations UI (task 357)', () => {
@@ -35,7 +33,7 @@ describe('automations UI (task 357)', () => {
   });
 
   it('summarises actions and execution results', () => {
-    expect(actionSummary({ kind: 'deploy', environment: 'dev' })).toBe('deploy dev');
+    expect(actionSummary({ kind: 'start_run', mode: 'test' })).toBe('start a test run');
     expect(actionSummary({ kind: 'start_run' })).toMatch(/scheduler picks/);
     expect(actionSummary({ kind: 'webhook', url: 'https://x.test/h', secret: 'S' })).toBe(
       'webhook https://x.test/h (signed)',
@@ -70,9 +68,8 @@ describe('automations UI (task 357)', () => {
       url: 'https://x.test',
       timeout_seconds: 5,
     });
-    expect(actionOf('deploy', { ...blank, environment: 'Prod' }).problem).toMatch(/environment/);
     expect(actionOf('start_run', { ...blank, mode: 'test' }).action).toEqual({ kind: 'start_run', mode: 'test' });
-    expect(TEMPLATES.map((t) => t.rule.then.kind)).toEqual(['deploy', 'inbox', 'webhook']);
+    expect(TEMPLATES.map((t) => t.rule.then.kind)).toEqual(['inbox', 'webhook']);
   });
 });
 

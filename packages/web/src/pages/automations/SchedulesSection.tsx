@@ -8,7 +8,6 @@ import {
   cronProblem,
   nextCronTimes,
   WORK_MODES,
-  type Environment,
   type Project,
   type Runbook,
   type Schedule,
@@ -21,7 +20,6 @@ import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Note, StatusPill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
-import { envKey } from '../environments/EnvironmentsSection.js';
 
 export const schedulesKey = (projectId: string | null) => ['schedules', projectId ?? 'global'] as const;
 const TZ_KEY = ['config', 'effective', 'timezone'] as const;
@@ -31,14 +29,13 @@ const KIND_LABELS: Record<Kind, string> = {
   create_task: 'Create a task',
   inbox: 'Ask in the inbox',
   start_run: 'Start a run',
-  deploy: 'Deploy',
   runbook: 'Run a runbook (asks first unless the runbook is auto)',
   event: 'Only fire the event (for automation rules)',
   integration_smoke: 'Live smoke tests of cloud integrations',
 };
 /** Kinds only a global schedule may have. */
 const GLOBAL_KINDS: readonly Kind[] = ['integration_smoke'];
-const PROJECT_KINDS: readonly Kind[] = ['create_task', 'start_run', 'deploy', 'runbook'];
+const PROJECT_KINDS: readonly Kind[] = ['create_task', 'start_run', 'runbook'];
 
 /** "start a test run", "create task “Update deps”", "run runbook “Debloat TV”" (with its name when known). */
 export function scheduleActionText(a: ScheduleAction, runbookName?: string): string {
@@ -49,8 +46,6 @@ export function scheduleActionText(a: ScheduleAction, runbookName?: string): str
       return `ask in the inbox “${a.title}”`;
     case 'start_run':
       return a.mode ? `start a ${a.mode} run` : 'start a run (scheduler picks the mode)';
-    case 'deploy':
-      return `deploy ${a.environment}`;
     case 'event':
       return 'fire schedule.fired';
     case 'runbook':
@@ -330,19 +325,11 @@ function ScheduleDialog({
     a?.kind === 'create_task' ? (a.description ?? '') : a?.kind === 'inbox' ? (a.context ?? '') : '',
   );
   const [mode, setMode] = useState(a?.kind === 'start_run' ? (a.mode ?? '') : 'test');
-  const [env, setEnv] = useState(a?.kind === 'deploy' ? a.environment : '');
   const [runbookId, setRunbookId] = useState(a?.kind === 'runbook' ? a.runbook_id : '');
   const [values, setValues] = useState<Record<string, string>>(a?.kind === 'runbook' ? { ...(a.inputs ?? {}) } : {});
   const runbooks = useRunbooks(project, kind === 'runbook');
   const picked = runbooks.data?.find((r) => r.id === runbookId);
   const inputs = runbookInputs(picked, values);
-  const envs = useQuery({
-    queryKey: envKey(project?.id ?? ''),
-    queryFn: async () =>
-      (await api.ops.listEnvironments({ params: { id: project!.id }, query: { limit: 100 } as never }))
-        .items as Environment[],
-    enabled: Boolean(project) && kind === 'deploy',
-  });
   const cronError = cronProblem(cron);
   const preview = cronError ? [] : nextCronTimes(cron, Date.now(), tz, 3);
   const action: ScheduleAction | null =
@@ -356,29 +343,23 @@ function ScheduleDialog({
           : null
         : kind === 'start_run'
           ? { kind, ...(mode ? { mode: mode as 'dev' } : {}) }
-          : kind === 'deploy'
-            ? env
-              ? { kind, environment: env }
+          : kind === 'runbook'
+            ? picked && !inputs.error
+              ? { kind, runbook_id: runbookId, ...(inputs.value ? { inputs: inputs.value } : {}) }
               : null
-            : kind === 'runbook'
-              ? picked && !inputs.error
-                ? { kind, runbook_id: runbookId, ...(inputs.value ? { inputs: inputs.value } : {}) }
-                : null
-              : kind === 'integration_smoke'
-                ? { kind, ...(a?.kind === 'integration_smoke' && a.providers ? { providers: a.providers } : {}) }
-                : { kind: 'event' };
+            : kind === 'integration_smoke'
+              ? { kind, ...(a?.kind === 'integration_smoke' && a.providers ? { providers: a.providers } : {}) }
+              : { kind: 'event' };
   const problem = !name.trim()
     ? 'Give the schedule a name.'
     : cronError
       ? `Cron: ${cronError}.`
       : !action
-        ? kind === 'deploy'
-          ? 'Pick the environment to deploy.'
-          : kind === 'runbook'
-            ? picked
-              ? inputs.error
-              : 'Pick the runbook.'
-            : 'Give it a title.'
+        ? kind === 'runbook'
+          ? picked
+            ? inputs.error
+            : 'Pick the runbook.'
+          : 'Give it a title.'
         : null;
   const save = useMutation({
     mutationFn: async () => {
@@ -469,23 +450,6 @@ function ScheduleDialog({
               <option value="">auto (merge → due test → dev)</option>
               {WORK_MODES.map((m) => (
                 <option key={m}>{m}</option>
-              ))}
-            </select>
-          </label>
-        ) : kind === 'deploy' ? (
-          <label className="flex max-w-[320px] flex-col gap-1">
-            Environment
-            <select
-              value={env}
-              onChange={(e) => setEnv(e.target.value)}
-              disabled={!envs.data?.length}
-              className={`${INPUT} font-mono`}
-            >
-              <option value="">
-                {envs.isPending ? 'Loading…' : envs.data?.length ? 'Pick one' : 'No environments yet'}
-              </option>
-              {(envs.data ?? []).map((e) => (
-                <option key={e.id}>{e.name}</option>
               ))}
             </select>
           </label>

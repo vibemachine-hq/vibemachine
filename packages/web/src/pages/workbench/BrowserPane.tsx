@@ -2,13 +2,13 @@
  * Workbench › Browser (task 166, SPEC §14.1, DESIGN `WbBrowser` / `BrowserFrame`): the project's built-in browser
  * session (task 165) live in the UI. Session select with node · memory · idle line, Open / Close; the agent-activity
  * banner with **Take control** / **Hand back**; page tabs (+ new tab), back / forward / reload, the URL bar, quick
- * links (environment URLs) and Screenshot (an artifact of the running run of the project, else a download). The
+ * and Screenshot (an artifact of the running run of the project, else a download). The
  * live view is a CDP screencast (`Page.startScreencast`) through the master's proxy; while the owner has control,
  * clicks, wheel and keys are forwarded with `Input.dispatch*`. Agents attached to the same browser keep working
  * (they see the owner's changes); the view only watches until the owner takes control.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Artifact, BrowserSession, Environment, Project, Run } from '@vibem/shared';
+import type { Artifact, BrowserSession, Project, Run } from '@vibem/shared';
 import { ArrowLeft, ArrowRight, Camera, Plus, RotateCw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -150,13 +150,6 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
     refetchInterval: 15_000,
   });
   const agents = (live.data ?? []).filter((r) => AGENT_MODES.has(r.mode));
-  const envs = useQuery({
-    queryKey: ['environments', project.id],
-    queryFn: async () =>
-      (await api.ops.listEnvironments({ params: { id: project.id }, query: { limit: 100 } as never }))
-        .items as Environment[],
-  });
-  const links = (envs.data ?? []).filter((e) => e.url).map((e) => ({ label: `env ${e.name}`, url: e.url! }));
 
   const tabOrder = useRef<string[]>([]);
   const loadTargets = useCallback(async () => {
@@ -464,19 +457,6 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
               className={`h-8 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 font-mono text-[12px] max-md:h-11 ${editingUrl ? '' : 'text-tx2'}`}
             />
           </form>
-          {links.length ? (
-            <select
-              aria-label="Quick links"
-              value=""
-              onChange={(e) => e.target.value && navigate(e.target.value)}
-              className="h-8 max-w-[190px] rounded-md border border-bd bg-s1 px-2 text-[12px] max-md:h-11"
-            >
-              <option value="">Quick links</option>
-              {links.map((l) => (
-                <option key={l.url} value={l.url}>{`${l.label} — ${l.url}`}</option>
-              ))}
-            </select>
-          ) : null}
           <Button onClick={() => screenshot.mutate()} disabled={status !== 'live' || screenshot.isPending}>
             <Camera size={14} aria-hidden="true" />
             Screenshot

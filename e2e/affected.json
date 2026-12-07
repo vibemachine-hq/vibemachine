@@ -94,7 +94,6 @@
     },
     { "paths": ["packages/web/src/pages/mcp/"], "grep": "mcp" },
     { "paths": ["packages/web/src/pages/prompts/"], "grep": "prompt builder|research runs|design side mode" },
-    { "paths": ["packages/web/src/pages/environments/"], "grep": "environment" },
     { "paths": ["packages/web/src/pages/automations/"], "grep": "automation|runbook|schedule" },
     { "paths": ["packages/web/src/pages/memory/"], "grep": "memory" },
     { "paths": ["packages/web/src/pages/skills/"], "grep": "skill" },

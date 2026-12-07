@@ -51,7 +51,6 @@ export function bundleSummary(t: Pick<ProjectTemplate, 'bundle'>): string {
     Object.keys(b.config).length ? plural(Object.keys(b.config).length, 'config section') : '',
     b.milestones.length ? plural(b.milestones.length, 'milestone') : '',
     b.automations.length ? plural(b.automations.length, 'automation') : '',
-    b.environments.length ? plural(b.environments.length, 'environment') : '',
     b.skills.length ? plural(b.skills.length, 'skill') : '',
     b.prompts.length ? plural(b.prompts.length, 'prompt') : '',
   ].filter(Boolean);
@@ -158,8 +157,8 @@ export function TemplatesSettings() {
           right={templates.data ? <span>{`${list.length - custom} built-in · ${custom} custom`}</span> : null}
         />
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
-          A new project starts from a template: workspace files, repos, config, milestones, automations, environments,
-          skills and prompts. Save your own from a project's settings (General › Save as template) or with{' '}
+          A new project starts from a template: workspace files, repos, config, milestones, automations, skills and
+          prompts. Save your own from a project's settings (General › Save as template) or with{' '}
           <code className="font-mono text-tx2">vibem template save</code>.
         </p>
         {templates.error ? (
@@ -219,7 +218,7 @@ const LABEL = 'flex flex-col gap-1 text-[12px] text-tx2';
 const PRE =
   'max-h-[240px] overflow-auto rounded-md border border-bd bg-bg p-2 font-mono text-[11px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]';
 
-/** The bundle of one template: files (expandable), repos, milestones, config, automations, environments, skills, prompts. */
+/** The bundle of one template: files (expandable), repos, milestones, config, automations, skills, prompts. */
 export function TemplateDialog({ template: t, onClose }: { template: ProjectTemplate; onClose: () => void }) {
   const b = t.bundle;
   const configKeys = Object.keys(b.config);
@@ -278,9 +277,6 @@ export function TemplateDialog({ template: t, onClose }: { template: ProjectTemp
       </Section>
       <Section title="Automations" count={b.automations.length}>
         <pre className={PRE}>{JSON.stringify(b.automations, null, 2)}</pre>
-      </Section>
-      <Section title="Environments" count={b.environments.length}>
-        <pre className={PRE}>{JSON.stringify(b.environments, null, 2)}</pre>
       </Section>
       <Section title="Skills" count={b.skills.length}>
         <ul className="flex flex-col gap-1">
@@ -349,7 +345,7 @@ function DeleteTemplateDialog({ template, onClose }: { template: ProjectTemplate
   );
 }
 
-/** Project settings › General: Save as template (its config, milestones, automations, environments, skills, prompts). */
+/** Project settings › General: Save as template (its config, milestones, automations, skills, prompts). */
 export function SaveAsTemplateCard({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<ProjectTemplate | null>(null);
@@ -366,7 +362,7 @@ export function SaveAsTemplateCard({ project }: { project: Project }) {
               </Link>
             </>
           ) : (
-            'New projects can start from this one: its config, milestones, automations, environments, skills, prompts and the workspace files (rules, Dockerfile, setup). Secret values are never copied.'
+            'New projects can start from this one: its config, milestones, automations, skills, prompts and the workspace files (rules, Dockerfile, setup). Secret values are never copied.'
           )}
         </p>
         <Button onClick={() => setOpen(true)}>Save as template…</Button>

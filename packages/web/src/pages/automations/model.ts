@@ -10,8 +10,6 @@ export const ACTION_LABELS: Record<ActionKind, string> = {
   inbox: 'Ask in the inbox',
   start_run: 'Start a run',
   webhook: 'Call a webhook',
-  script: 'Run a script',
-  deploy: 'Deploy',
 };
 
 type Scalar = string | number | boolean | null;
@@ -60,7 +58,7 @@ export function formatConditions(cond: Conditions | undefined): string {
     .join('\n');
 }
 
-/** "deploy dev", "create task “Fix {{data.run.id}}”", "webhook https://…". */
+/** "start a test run", "create task “Fix {{data.run.id}}”", "webhook https://…". */
 export function actionSummary(a: AutomationAction): string {
   switch (a.kind) {
     case 'create_task':
@@ -71,10 +69,6 @@ export function actionSummary(a: AutomationAction): string {
       return a.mode ? `start a ${a.mode} run` : 'start a run (scheduler picks the mode)';
     case 'webhook':
       return `webhook ${a.url}${a.secret ? ' (signed)' : ''}`;
-    case 'script':
-      return `script: ${a.command}`;
-    case 'deploy':
-      return `deploy ${a.environment}`;
   }
 }
 
@@ -98,7 +92,6 @@ export function executionResult(e: Pick<AutomationExecution, 'status' | 'result'
   }
   if (str('item_id')) return { text: 'inbox item', link: { to: `/inbox?item=${str('item_id')!}`, label: 'Item' } };
   if (str('task_id')) return { text: 'task created', link: null };
-  if (str('deployment_id')) return { text: `deployment ${str('status') ?? ''}`.trim(), link: null };
   if (typeof r.http_status === 'number') return { text: `HTTP ${r.http_status}`, link: null };
   return { text: e.status, link: null };
 }
@@ -114,15 +107,6 @@ export interface RuleTemplate {
 }
 
 export const TEMPLATES: readonly RuleTemplate[] = [
-  {
-    key: 'redeploy-dev',
-    label: 'Redeploy dev after a successful dev run',
-    rule: {
-      name: 'Redeploy dev after a successful dev run',
-      when: { events: ['run.ended'], if: { 'data.run.mode': 'dev', 'data.run.status': 'succeeded' } },
-      then: { kind: 'deploy', environment: 'dev' },
-    },
-  },
   {
     key: 'failed-run',
     label: 'Ask me when a run fails',

@@ -802,64 +802,6 @@ const reloadChat = controllerSession(
 }
 controllerSession(shop, 'stopped', 'Rename the CLI flag --dry to --dry-run and keep the old one as an alias', 'chat');
 
-// Environments and deployments (task 405): dev deployed fine, prod gated with a deploy waiting for approval.
-const devEnv = r.environments.create({
-  project_id: shop.id,
-  name: 'dev',
-  url: 'http://10.0.1.140:8080',
-  deploy: { kind: 'script', command: 'docker compose -p shop-dev up -d --build' },
-  // A node check beside the master's URL check (VM-258), shown on the card (VM-334).
-  health: {
-    url: 'http://10.0.1.140:8080/healthz',
-    checks: [{ kind: 'command', command: 'docker compose -p shop-dev ps --status running' }],
-  },
-});
-const prodEnv = r.environments.create({
-  project_id: shop.id,
-  name: 'prod',
-  url: 'https://shop.example.com',
-  gate: 'approval',
-  deploy: { kind: 'script', command: './deploy/prod.sh --tag "$(git rev-parse --short HEAD)"', timeout_minutes: 30 },
-});
-let pendingDeploy = null;
-// Sources (VM-316): a long branch name, the merge branch heads, a tag.
-for (const [env, status, by, source] of [
-  [devEnv, 'failed', 'owner', { branch: 'feature/checkout-with-a-really-long-branch-name-for-the-new-payment-flow' }],
-  [devEnv, 'succeeded', 'automation:redeploy-dev', null],
-  [prodEnv, 'pending_approval', 'controller:shop', { tag: 'v1.4.0' }],
-]) {
-  const d = r.environments.createDeployment({
-    project_id: shop.id,
-    environment_id: env.id,
-    environment: env.name,
-    status,
-    triggered_by: by,
-    source,
-  });
-  // Ran deployments have a job (Job log link), the gated one waits on an approval item (task 436).
-  const ran = status !== 'pending_approval';
-  const dj = ran
-    ? job(
-        {
-          kind: 'deployment',
-          scope: 'project',
-          project_id: shop.id,
-          runs_on: 'node',
-          created_by: by,
-          params: { deployment_id: d.id },
-        },
-        { status, attempts: 1, started_at: iso(status === 'failed' ? 90 : 30) },
-        ['$ docker compose -p shop-dev up -d --build', status === 'failed' ? 'health check: 502' : 'health check: 200'],
-      )
-    : null;
-  r.environments.updateDeployment(d.id, {
-    commits: { workspace: 'a3f9c2e81b7d4c0e9f1a2b3c4d5e6f7a8b9c0d1e' },
-    ...(dj ? { job_id: dj.id } : {}),
-    ...(status === 'failed' ? { error: 'health check http://10.0.1.140:8080/healthz answered 502' } : {}),
-  });
-  if (!ran) pendingDeploy = d;
-}
-
 // Schedules (task 104): a nightly test run that ran fine, a weekly task that failed last time, a global review.
 for (const [project, name, cron, action, status, error, enabled] of [
   [shop, 'Nightly full test', '0 3 * * *', { kind: 'start_run', mode: 'test' }, 'succeeded', null, true],
@@ -904,11 +846,11 @@ for (const [project, name, cron, action, status, error, enabled] of [
 }
 
 // Automations (task 357): a project rule with a success and a failure, an off global rule, a skipped execution.
-const redeploy = r.automations.create({
+const testAfter = r.automations.create({
   project_id: shop.id,
-  name: 'Redeploy dev after a session',
+  name: 'Test after a dev session',
   when: { events: ['run.ended'], if: { 'data.run.mode': 'dev', 'data.run.status': 'succeeded' } },
-  then: { kind: 'deploy', environment: 'dev' },
+  then: { kind: 'start_run', mode: 'test' },
 });
 const failedRuns = r.automations.create({
   project_id: null,
@@ -918,8 +860,8 @@ const failedRuns = r.automations.create({
   then: { kind: 'inbox', title: 'Run {{run_id}} failed', context: '{{data.reason}}', urgency: 'normal' },
 });
 for (const [rule, seq, status, result, error] of [
-  [redeploy, 9001, 'failed', null, 'health check http://10.0.1.140:8080/healthz answered 502'],
-  [redeploy, 9002, 'succeeded', { deployment_id: '01M8AAAAAAAAAAAAAAAAAAAAAA', status: 'queued' }, null],
+  [testAfter, 9001, 'failed', null, 'the project is paused: start it again to start runs'],
+  [testAfter, 9002, 'succeeded', { run_id: '01M8AAAAAAAAAAAAAAAAAAAAAA' }, null],
   [failedRuns, 9003, 'skipped', { reason: 'max_per_hour', limit: 20 }, null],
 ]) {
   const x = r.automations.claim({
@@ -932,7 +874,7 @@ for (const [rule, seq, status, result, error] of [
 }
 
 const opts = (...labels) => labels.map((label, i) => ({ key: String.fromCharCode(97 + i), label }));
-const deployApproval = r.inbox.create({
+r.inbox.create({
   project_id: shop.id,
   type: 'approval',
   gate: 'deploy',
@@ -949,7 +891,6 @@ const deployApproval = r.inbox.create({
   run_id: null,
   created_by: 'run:demo',
 });
-if (pendingDeploy) r.environments.updateDeployment(pendingDeploy.id, { inbox_item_id: deployApproval.id });
 r.inbox.create({
   project_id: long.id,
   type: 'question',
