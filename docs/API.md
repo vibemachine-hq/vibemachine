@@ -831,6 +831,19 @@ attach at once; a dropped connection re-attaches with the screen intact.
 | GET | /terminals/:id/history → `{lines[]}`: the commands typed in the terminal's bash (appended to its own history file after each command; last 500; `[]` for host terminals, shells without bash and older nodes; node protocol `terminal.history`, task 497) | O | — |
 | DELETE | /terminals/:id (hangs the shell up) | O | `vibem terminal close <id>` |
 
+## Pipelines (SPEC §17.45, task VM-987)
+
+Definitions with versions (history and revert through `/history?entity=pipeline`), validation and the dry-run; runs,
+logs and rerun come with the executor (VM-988), triggers and rules with VM-989. `:id` is the id or the name (with
+`?project=`, else the caller's project, else the global ones).
+
+| Method | Path | Scope | CLI |
+|---|---|---|---|
+| GET | /pipelines `?project=<id\|slug>` + list conventions (filters `project_id, name, enabled`) · GET /pipelines/:id → `Pipeline {id, version, project_id, name, description, enabled, triggers[], rules, vars, secrets[{env, secret}], steps[], rollback_steps[], approval, runs_may_run, created_by, created_at, updated_at}`; confined callers see their project's only | O C R | `vibem pipeline ls [-p p]` · `vibem pipeline show <name> [-p p \| --global]` |
+| POST | /pipelines `PipelineCreate {project?, name?, description?, enabled?, triggers?, rules?, vars?, secrets?, steps?, rollback_steps?, approval?, runs_may_run?, yaml?}` → 201 `Pipeline` — `yaml` is the whole definition (the master parses it; explicit fields win; `project` stays outside the YAML). Defaults: triggers `[{type: manual}]`, enabled, approval off, runs_may_run off. Every problem comes back in one 400 with `details.problems[]` (unknown target fields, integrations, nodes, repos; secrets missing or not allowed for the project — a global pipeline only global ones; secret-looking literals in vars, env, URLs, headers; credentials in URLs; invalid cron; duplicate step names; a command on an http/agent/portainer/kubernetes step or none on node/ssh/docker; placeholders naming no var or earlier step). 409 when the name is taken in its project (or among the global ones). Global pipelines: owner only; `runs_may_run: true`: owner only. Event `pipeline.created` | O C | `vibem pipeline add -f <file.yaml\|-> [-p p \| --global] [--name n]` |
+| PATCH / DELETE | /pipelines/:id `PipelinePatch {…the same fields, yaml?}` (If-Match; the YAML's keys replace the pipeline's) → `Pipeline`; a controller cannot turn `approval` off or `runs_may_run` on (403). Events `pipeline.updated` / `pipeline.deleted` (the history stays) | O C | `vibem pipeline set <name> [-f file] [--enable\|--disable] [--approval\|--no-approval] [--description t]` · `vibem pipeline rm <name>` |
+| POST | /pipelines/:id/test `PipelineTestRequest {vars?, event?}` → `PipelinePlan {pipeline, version, ok, trigger {type, event_seq, matches, detail}, approval, checks[], steps[{name, target, summary, env[], checks[{check, status ok\|warn\|error, detail}]}], rollback_steps[]}` — the dry-run: definition problems, whether `event` (a seq) matches a trigger and the conditions, a connected node with the step's deploy target, integration health, the SSH host key pin; env lists names only. Nothing runs, nothing is sent, no event is written | O C R | `vibem pipeline test <name> [--event seq] [--var k=v]` (exit 1 when it would fail) |
+
 ## Environments (SPEC §17.12, task 160)
 Deploy targets of a project. `Environment {id, version, project_id, name ([a-z][a-z0-9-]{0,39}), url, gate (none|approval),
 deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024), target?

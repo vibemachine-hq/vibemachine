@@ -224,6 +224,8 @@ import {
   type AutomationActions,
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
+import { registerPipelineRoutes } from './api/pipelines.js';
+import { PipelineService } from './pipelines/service.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
@@ -3661,6 +3663,23 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
         });
         registerScheduleRoutes(api, { repos: db.repos }, schedules);
+        // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
+        const pipelines = new PipelineService({
+          repos: db.repos,
+          ...(secretVault ? { secrets: secretVault } : {}),
+          ...(bus ? { events: bus } : {}),
+          ...(nodeService
+            ? {
+                nodes: () =>
+                  db.repos.nodes.list().map((n) => ({
+                    name: n.name,
+                    connected: nodeService.connected(n.id),
+                    deploy_targets: nodeService.deployTargetsOf(n.id),
+                  })),
+              }
+            : {}),
+        });
+        registerPipelineRoutes(api, { repos: db.repos }, pipelines);
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,

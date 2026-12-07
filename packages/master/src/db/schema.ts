@@ -37,6 +37,9 @@ import type {
   AutomationAction,
   PausePointTrigger,
   DeployAction,
+  PipelineRules,
+  PipelineStep,
+  PipelineTrigger,
   DeploymentStatus,
   DeploymentSource,
   HealthCheckResult,
@@ -1339,6 +1342,31 @@ export const environments = sqliteTable(
     updated_at: text('updated_at').notNull(),
   },
   (t) => [uniqueIndex('environments_project_name_uq').on(t.project_id, t.name)],
+);
+
+/** Pipelines (SPEC §17.45, task VM-987): triggers, rules and ordered steps; project or global (project_id null). */
+export const pipelines = sqliteTable(
+  'pipelines',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    enabled: bool('enabled').notNull().default(true),
+    triggers: json<PipelineTrigger[]>('triggers').notNull(),
+    rules: json<PipelineRules>('rules').notNull(),
+    vars: json<Record<string, string>>('vars').notNull(),
+    secrets: json<{ env: string; secret: string }[]>('secrets').notNull(),
+    steps: json<PipelineStep[]>('steps').notNull(),
+    rollback_steps: json<PipelineStep[]>('rollback_steps').notNull(),
+    approval: bool('approval').notNull().default(false),
+    runs_may_run: bool('runs_may_run').notNull().default(false),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('pipelines_project_name_uq').on(t.project_id, t.name)],
 );
 
 /** Deployments of an environment (task 160): status, the commit per repo, the job that ran it. */

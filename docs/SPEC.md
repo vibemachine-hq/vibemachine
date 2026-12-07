@@ -5991,7 +5991,8 @@ triggers[], rules, vars {k: v}, secrets [{env, secret}], steps[], rollback_steps
 ```yaml
 name: deploy-web
 triggers: [{type: merge, repo: web}]                  # merge into the repo's merge_to
-rules: {concurrency: replace, windows: [{days: mon-fri, from: "08:00", to: "20:00"}], approval: false}
+rules: {concurrency: replace, windows: [{days: mon-fri, from: "08:00", to: "20:00"}]}
+approval: false                                       # on: the owner approves each run first
 vars: {APP_URL: https://app.example.com}
 secrets: [{env: DEPLOY_KEY, secret: WEB_DEPLOY_KEY}]
 steps:

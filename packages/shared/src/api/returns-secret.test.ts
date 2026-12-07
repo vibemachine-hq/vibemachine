@@ -22,6 +22,10 @@ const SECRET_NAMES = new Set([
   'drainNode .env[].secret',
   'addNodeMount .env[].secret',
   'createAccount .secret',
+  // Pipelines (VM-987): vault secret names of the webhook trigger and the step env, never values.
+  'createPipeline .triggers[]|6.secret',
+  'createPipeline .secrets[].secret',
+  'createPipeline .steps[].target.http.headers{}|1.secret',
   // Integrations (VM-817): a vault secret ref, never a value.
   'createIntegration .auth.secret',
   'refreshAccountLimits .account.secret',

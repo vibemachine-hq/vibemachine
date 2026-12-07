@@ -72,6 +72,17 @@ beforeAll(async () => {
     expires_at: '2099-01-01T00:00:00.000Z',
   }).id;
   ids.schedule = r.schedules.create({ project_id: a.id, name: 'n', cron: '@daily', action: { kind: 'event' } }).id;
+  ids.pipeline = r.pipelines.create({
+    project_id: a.id,
+    name: 'p',
+    triggers: [{ type: 'manual' }],
+    rules: {},
+    vars: {},
+    secrets: [],
+    steps: [{ name: 's', target: { http: { url: 'https://example.com/' } } }],
+    rollback_steps: [],
+    created_by: 'owner',
+  }).id;
   ids.diagnosis = r.diagnoses.create({
     project_id: a.id,
     kind: 'run_failed',
@@ -150,6 +161,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   deployments: 'deployment',
   diagnoses: 'diagnosis',
   schedules: 'schedule',
+  pipelines: 'pipeline',
   runbooks: 'runbook',
   'chat-requests': 'chatRequest',
   nodes: 'node',
@@ -184,6 +196,7 @@ function namesProject(route: RouteDef): boolean {
       'environments',
       'deployments',
       'diagnoses',
+      'pipelines',
       'skills',
       'schedules',
       'runbooks',

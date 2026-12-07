@@ -1,0 +1,402 @@
+/**
+ * Pipelines (SPEC §17.45, tasks VM-986/VM-987): triggers + ordered steps (a target and a command or request) + rules.
+ * They replace environments and deployments (§17.12). Definitions hold secret **names** only; values reach steps as
+ * environment variables at run time (VM-988), never in the definition. Zod-checked shape here; the master validates
+ * what needs the database (secrets, integrations, nodes, placeholders) and answers every problem in one 400.
+ */
+import { z } from 'zod';
+import { Timestamp, Ulid, Version } from './common.js';
+import { DeployTargetName } from './environment.js';
+import { SecretName } from './misc.js';
+import { named } from './registry.js';
+
+/** Pipeline and step names: lower-case slugs (`deploy-web`, `build`). */
+export const PipelineName = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,47}$/, 'expected a lower-case name such as deploy-web (letters, digits and -)');
+
+/** Variable names reaching step commands as env vars; `VIBEM_*`, `GIT_*`, `DOCKER_*` are the platform's. */
+export const PipelineVarName = z
+  .string()
+  .regex(/^[A-Z_][A-Z0-9_]{0,63}$/, 'expected an UPPER_CASE variable name')
+  .refine((n) => !/^(VIBEM_|GIT_|DOCKER_)/.test(n), { message: 'VIBEM_*, GIT_* and DOCKER_* are reserved' });
+
+export const PipelineVars = z
+  .record(PipelineVarName, z.string().max(4000))
+  .refine((v) => Object.keys(v).length <= 100, { message: 'at most 100 variables' });
+
+const IntegrationRef = z.string().trim().min(1).max(64);
+const NodeRef = z.string().trim().min(1).max(100);
+const Host = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .regex(/^[A-Za-z0-9.:[\]-]+$/, 'expected a host name or address');
+
+/** `node` (§17.45.2): a container on a node with a fresh checkout of the project's repos. */
+export const PipelineNodeTarget = z.strictObject({
+  /** Node name; absent = the first ready node that has what the step needs. */
+  node: NodeRef.optional(),
+  /** Repos to check out (names); absent = all of the project's repos. */
+  repos: z.array(z.string().min(1).max(100)).max(50).optional(),
+  /** What to check out; absent = the trigger's ref and commit (merge branch heads for manual runs). */
+  ref: z
+    .strictObject({
+      branch: z.string().min(1).max(255).optional(),
+      tag: z.string().min(1).max(255).optional(),
+      commit: z
+        .string()
+        .regex(/^[0-9a-f]{7,64}$/)
+        .optional(),
+    })
+    .refine((r) => Object.keys(r).length === 1, { message: 'ref takes exactly one of branch, tag, commit' })
+    .optional(),
+  /** A node deploy target from the node's `deploy-targets.json` (§17.12): its filtered Docker socket. */
+  docker_target: DeployTargetName.optional(),
+  memory_mb: z.int().min(128).max(16_384).optional(),
+});
+
+/** `ssh`: a command on a host over SSH; the host key is pinned (§17.45.2). */
+export const PipelineSshTarget = z
+  .strictObject({
+    host: Host,
+    port: z.int().min(1).max(65_535).optional(),
+    user: z
+      .string()
+      .regex(/^[a-z_][a-z0-9_.-]{0,31}$/i, 'expected a user name')
+      .optional(),
+    key_secret: SecretName.optional(),
+    password_secret: SecretName.optional(),
+    /** Pinned host key (`SHA256:…`); absent/null = pinned on the first connection or dry-run. */
+    host_key: z
+      .string()
+      .regex(/^SHA256:[A-Za-z0-9+/]{43}=?$/, 'expected an OpenSSH SHA256 fingerprint (SHA256:…)')
+      .nullable()
+      .optional(),
+    via_node: NodeRef.optional(),
+    /** An SSH-host integration instead of the inline fields (§17.44). */
+    integration: IntegrationRef.optional(),
+  })
+  .refine((t) => !(t.key_secret && t.password_secret), {
+    message: 'ssh takes key_secret or password_secret, not both',
+  });
+
+/** `docker`: a remote Docker engine over TLS or SSH (VM-849). */
+export const PipelineDockerTarget = z.strictObject({
+  integration: IntegrationRef.optional(),
+  /** `tcp://host:2376` (TLS) or `ssh://user@host`. */
+  url: z
+    .string()
+    .regex(/^(tcp|ssh):\/\/[^\s]+$/, 'expected tcp://… or ssh://…')
+    .max(500)
+    .optional(),
+  ca_secret: SecretName.optional(),
+  cert_secret: SecretName.optional(),
+  key_secret: SecretName.optional(),
+  host_key: z
+    .string()
+    .regex(/^SHA256:[A-Za-z0-9+/]{43}=?$/)
+    .nullable()
+    .optional(),
+});
+
+/** `portainer`: a stack on a Portainer environment (VM-850). */
+export const PipelinePortainerTarget = z.strictObject({
+  integration: IntegrationRef,
+  endpoint: z.union([z.int().min(1), z.string().min(1).max(100)]),
+  stack: z.string().min(1).max(100),
+  /** Compose file of the stack in the checkout. */
+  file: z.string().min(1).max(500).optional(),
+});
+
+/** `kubernetes`: manifests or a Helm chart in a namespace (VM-851). */
+export const PipelineKubernetesTarget = z.strictObject({
+  integration: IntegrationRef,
+  namespace: z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/, 'expected a Kubernetes namespace'),
+  manifests: z.array(z.string().min(1).max(500)).max(50).optional(),
+  helm: z
+    .strictObject({
+      chart: z.string().min(1).max(500),
+      release: z.string().min(1).max(53),
+      values: z.string().min(1).max(500).optional(),
+    })
+    .optional(),
+});
+
+/** A header value: plain text or a vault secret reference. */
+export const PipelineHeaderValue = z.union([z.string().max(4000), z.strictObject({ secret: SecretName })]);
+
+export const PIPELINE_HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+
+/** `http`: one request from the master (or a node); placeholders allowed, escaped for their position. */
+export const PipelineHttpTarget = z.strictObject({
+  method: z.enum(PIPELINE_HTTP_METHODS).optional(),
+  url: z.string().trim().min(1).max(2000),
+  headers: z.record(z.string().regex(/^[A-Za-z0-9-]{1,100}$/), PipelineHeaderValue).optional(),
+  body: z.union([z.string().max(65_536), z.record(z.string(), z.unknown())]).optional(),
+  expect_status: z.array(z.int().min(100).max(599)).min(1).max(20).optional(),
+  timeout_seconds: z.int().min(1).max(600).optional(),
+  via_node: NodeRef.optional(),
+});
+
+/** `agent` (VM-993, the exception: scripts first): a run with a written instruction; its verdict is the result. */
+export const PipelineAgentTarget = z.strictObject({
+  mode: z.enum(['research', 'test', 'chat']),
+  instruction: z.string().trim().min(1).max(20_000),
+  /** Names of vars or step outputs (`build.image`) handed to the run. */
+  inputs: z.array(z.string().min(1).max(100)).max(20).optional(),
+  token_cap: z.int().min(1000).max(10_000_000).optional(),
+  account: z.string().min(1).max(100).optional(),
+});
+
+export const PIPELINE_TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'agent'] as const;
+export type PipelineTargetKind = (typeof PIPELINE_TARGET_KINDS)[number];
+/** Targets whose steps take a shell command (`run`). */
+export const PIPELINE_COMMAND_TARGETS: readonly PipelineTargetKind[] = ['node', 'ssh', 'docker'];
+
+/** Where a step runs: exactly one target kind, e.g. `{ssh: {host, user, key_secret}}`. */
+export const PipelineTarget = named(
+  'PipelineTarget',
+  z
+    .strictObject({
+      node: PipelineNodeTarget.optional(),
+      ssh: PipelineSshTarget.optional(),
+      docker: PipelineDockerTarget.optional(),
+      portainer: PipelinePortainerTarget.optional(),
+      kubernetes: PipelineKubernetesTarget.optional(),
+      http: PipelineHttpTarget.optional(),
+      agent: PipelineAgentTarget.optional(),
+    })
+    .refine((t) => Object.values(t).filter((v) => v !== undefined).length === 1, {
+      message: `a target names exactly one of ${PIPELINE_TARGET_KINDS.join(', ')}`,
+    }),
+);
+export type PipelineTarget = z.infer<typeof PipelineTarget>;
+
+/** The kind of a (valid) target. */
+export function pipelineTargetKind(t: PipelineTarget): PipelineTargetKind {
+  return PIPELINE_TARGET_KINDS.find((k) => t[k] !== undefined) ?? 'node';
+}
+
+export const PipelineStep = named(
+  'PipelineStep',
+  z.strictObject({
+    name: PipelineName,
+    target: PipelineTarget,
+    /** Shell command (`sh -c`) of node, ssh and docker steps; values come as env vars, never pasted in. */
+    run: z.string().trim().min(1).max(8000).optional(),
+    env: PipelineVars.optional(),
+    /** Default 15. */
+    timeout_minutes: z.int().min(1).max(720).optional(),
+    /** Default 0. */
+    retries: z.int().min(0).max(10).optional(),
+    /** Default 30. */
+    retry_delay_seconds: z.int().min(0).max(3600).optional(),
+    /** Default `stop`. */
+    on_failure: z.enum(['stop', 'continue', 'rollback']).optional(),
+  }),
+);
+export type PipelineStep = z.infer<typeof PipelineStep>;
+
+export const PIPELINE_TRIGGER_TYPES = [
+  'manual',
+  'task',
+  'milestone_done',
+  'merge',
+  'tag',
+  'schedule',
+  'webhook',
+] as const;
+export type PipelineTriggerType = (typeof PIPELINE_TRIGGER_TYPES)[number];
+
+const Labels = z.array(z.string().min(1).max(100)).max(20);
+
+/** When a pipeline runs (§17.45.3); each trigger fires once per event. */
+export const PipelineTrigger = named(
+  'PipelineTrigger',
+  z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('manual') }),
+    z.strictObject({
+      type: z.literal('task'),
+      to: z.enum(['verified', 'done']),
+      labels: Labels.optional(),
+      task_type: z.string().min(1).max(40).optional(),
+      milestone: z.string().min(1).max(100).optional(),
+    }),
+    z.strictObject({ type: z.literal('milestone_done'), milestone: z.string().min(1).max(100).optional() }),
+    z.strictObject({
+      type: z.literal('merge'),
+      repo: z.string().min(1).max(100).optional(),
+      branch: z.string().min(1).max(255).optional(),
+    }),
+    z.strictObject({
+      type: z.literal('tag'),
+      repo: z.string().min(1).max(100).optional(),
+      /** Glob (`v*`); default every tag. */
+      pattern: z.string().min(1).max(255).optional(),
+    }),
+    z.strictObject({ type: z.literal('schedule'), cron: z.string().trim().min(1).max(200) }),
+    /** `POST /pipelines/:id/hooks` signed with HMAC-SHA256 of the body; the key is this vault secret. */
+    z.strictObject({ type: z.literal('webhook'), secret: SecretName }),
+  ]),
+);
+export type PipelineTrigger = z.infer<typeof PipelineTrigger>;
+
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected HH:MM (24 h)');
+
+/** `days`: `mon-fri`, `sat,sun`, `daily`, … */
+export const PipelineWindow = z.strictObject({
+  days: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(
+      /^(daily|(mon|tue|wed|thu|fri|sat|sun)(-(mon|tue|wed|thu|fri|sat|sun))?(,(mon|tue|wed|thu|fri|sat|sun)(-(mon|tue|wed|thu|fri|sat|sun))?)*)$/,
+      'expected daily or days such as mon-fri or sat,sun',
+    ),
+  from: HHMM,
+  to: HHMM,
+});
+
+const ConditionValue = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
+export const PipelineRules = named(
+  'PipelineRules',
+  z.strictObject({
+    /** Conditions on the trigger's event data (`data.to: [verified]`), the automations syntax (§17.11). */
+    if: z.record(z.string().min(1).max(200), z.union([ConditionValue, z.array(ConditionValue).max(50)])).optional(),
+    /** Default `queue`. */
+    concurrency: z.enum(['queue', 'replace', 'skip']).optional(),
+    windows: z.array(PipelineWindow).max(20).optional(),
+    /** Outside the windows: wait for the next one (default) or skip. */
+    window_policy: z.enum(['wait', 'skip']).optional(),
+    /** Loop guard; default 10. */
+    max_per_hour: z.int().min(1).max(1000).optional(),
+  }),
+);
+export type PipelineRules = z.infer<typeof PipelineRules>;
+
+export const PipelineSecretRef = z.strictObject({ env: PipelineVarName, secret: SecretName });
+
+/** The definition: what YAML files and the editor hold. */
+const DefinitionFields = {
+  description: z.string().max(4000).optional(),
+  enabled: z.boolean().optional(),
+  triggers: z.array(PipelineTrigger).max(20).optional(),
+  rules: PipelineRules.optional(),
+  vars: PipelineVars.optional(),
+  secrets: z.array(PipelineSecretRef).max(50).optional(),
+  steps: z.array(PipelineStep).min(1).max(50).optional(),
+  rollback_steps: z.array(PipelineStep).max(50).optional(),
+  /** An approval inbox card before every run (§17.45.4); default false. Turning it off is owner-only. */
+  approval: z.boolean().optional(),
+  /** Runs of the project may start it manually (`vibem pipeline run --wait`); default false; owner-only to turn on. */
+  runs_may_run: z.boolean().optional(),
+};
+
+export const Pipeline = named(
+  'Pipeline',
+  z.object({
+    id: Ulid,
+    version: Version,
+    /** null = a global pipeline (owner-only). */
+    project_id: Ulid.nullable(),
+    name: PipelineName,
+    description: z.string(),
+    enabled: z.boolean(),
+    triggers: z.array(PipelineTrigger),
+    rules: PipelineRules,
+    vars: z.record(z.string(), z.string()),
+    secrets: z.array(PipelineSecretRef),
+    steps: z.array(PipelineStep),
+    rollback_steps: z.array(PipelineStep),
+    approval: z.boolean(),
+    runs_may_run: z.boolean(),
+    /** Who created it (`owner`, `controller:<project>`). */
+    created_by: z.string(),
+    created_at: Timestamp,
+    updated_at: Timestamp,
+  }),
+  'Pipeline (SPEC §17.45): triggers, rules and ordered steps on targets',
+);
+export type Pipeline = z.infer<typeof Pipeline>;
+
+/** YAML text of a definition (`vibem pipeline add|set -f file.yaml`): parsed by the master, fields as below. */
+const YamlText = z.string().min(1).max(200_000);
+
+export const PipelineCreate = named(
+  'PipelineCreate',
+  z.strictObject({
+    /** Project id or slug; omitted = global (owner only). */
+    project: z.string().min(1).max(200).optional(),
+    /** Required unless `yaml` names it. */
+    name: PipelineName.optional(),
+    ...DefinitionFields,
+    /** The whole definition as YAML (other fields given here win over it). */
+    yaml: YamlText.optional(),
+  }),
+);
+export type PipelineCreate = z.infer<typeof PipelineCreate>;
+
+export const PipelinePatch = named(
+  'PipelinePatch',
+  z.strictObject({
+    name: PipelineName.optional(),
+    ...DefinitionFields,
+    /** Fields as YAML (the keys it has replace the pipeline's; other fields given here win over it). */
+    yaml: YamlText.optional(),
+  }),
+);
+export type PipelinePatch = z.infer<typeof PipelinePatch>;
+
+/** `POST /pipelines/:id/test` (dry-run, §17.45.5): optional variables and an event to evaluate the triggers on. */
+export const PipelineTestRequest = named(
+  'PipelineTestRequest',
+  z.strictObject({
+    vars: PipelineVars.optional(),
+    /** Event seq to match the triggers and conditions against; absent = a manual run. */
+    event: z.int().min(1).optional(),
+  }),
+);
+export type PipelineTestRequest = z.infer<typeof PipelineTestRequest>;
+
+export const PipelineCheck = z.object({
+  check: z.string(),
+  /** `ok`, `warn` (runs, but look at it) or `error` (the run would fail here). */
+  status: z.enum(['ok', 'warn', 'error']),
+  detail: z.string(),
+});
+export type PipelineCheck = z.infer<typeof PipelineCheck>;
+
+/** The dry-run's plan: nothing ran and nothing was sent. */
+export const PipelinePlan = named(
+  'PipelinePlan',
+  z.object({
+    pipeline: z.string(),
+    version: Version,
+    /** No `error` check anywhere. */
+    ok: z.boolean(),
+    /** The event (if any) and which triggers it matches, with the conditions' verdict. */
+    trigger: z.object({
+      type: z.string(),
+      event_seq: z.int().nullable(),
+      matches: z.boolean(),
+      detail: z.string(),
+    }),
+    approval: z.boolean(),
+    checks: z.array(PipelineCheck),
+    steps: z.array(
+      z.object({
+        name: z.string(),
+        target: z.enum(PIPELINE_TARGET_KINDS),
+        /** One line: where it runs and what it does (`ssh deploy@192.0.2.10: ./update.sh`). */
+        summary: z.string(),
+        env: z.array(z.string()),
+        checks: z.array(PipelineCheck),
+      }),
+    ),
+    rollback_steps: z.array(z.object({ name: z.string(), target: z.enum(PIPELINE_TARGET_KINDS), summary: z.string() })),
+  }),
+);
+export type PipelinePlan = z.infer<typeof PipelinePlan>;

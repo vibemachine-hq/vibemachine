@@ -5,6 +5,7 @@ import { dbMaintenanceCommands } from './dbmaint.js';
 import { artifactCommands } from './artifacts.js';
 import { automationCommands } from './automations.js';
 import { scheduleCommands } from './schedules.js';
+import { pipelineCommands } from './pipelines.js';
 import { laneCommands } from './lanes.js';
 import { diagnosisCommands } from './diagnoses.js';
 import { permissionCommands } from './permissions.js';
@@ -66,6 +67,7 @@ export const COMMANDS: readonly Command[] = [
   ...artifactCommands,
   ...automationCommands,
   ...scheduleCommands,
+  ...pipelineCommands,
   ...laneCommands,
   ...diagnosisCommands,
   ...runbookCommands,

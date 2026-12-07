@@ -262,6 +262,12 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     read: gc('Read automations', { read: true }),
     edit: gc('Create, change and delete automations'),
   },
+  pipelines: {
+    // SPEC §17.45.6 (VM-987): runs read and dry-run their project's pipelines; controllers write them (turning
+    // approval off and runs_may_run on stay the owner's, checked by the service).
+    read: all('Read and dry-run pipelines', { read: true }),
+    edit: ctl('Create, change and delete pipelines'),
+  },
   schedules: {
     read: ctl('Read schedules and runbooks', { read: true }),
     edit: ctl('Create, change, run and delete schedules and runbooks'),

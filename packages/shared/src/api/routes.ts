@@ -354,6 +354,7 @@ import {
   SecretPut,
   UnusedSecrets,
 } from '../schemas/misc.js';
+import { Pipeline, PipelineCreate, PipelinePatch, PipelinePlan, PipelineTestRequest } from '../schemas/pipeline.js';
 import {
   Health,
   NativeBundle,
@@ -3349,6 +3350,76 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: z.object({ id: Ulid }),
     response: Schedule,
+  },
+  listPipelines: {
+    method: 'GET',
+    path: '/pipelines',
+    summary:
+      'Pipelines (SPEC §17.45, task VM-987): triggers, rules and steps on targets, global or per project (`?project=`); controllers see their project',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    query: listQuery(
+      { project_id: 'string', name: 'string', enabled: 'boolean' },
+      { project: NonEmptyString.optional() },
+    ),
+    response: listOf(Pipeline),
+  },
+  getPipeline: {
+    method: 'GET',
+    path: '/pipelines/:id',
+    summary: 'One pipeline by id, or by name with `?project=` (`:id` = the name)',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    params: z.object({ id: NonEmptyString }),
+    query: z.object({ project: NonEmptyString.optional() }),
+    response: Pipeline,
+  },
+  createPipeline: {
+    method: 'POST',
+    path: '/pipelines',
+    summary:
+      'Add a pipeline: fields or the whole definition as `yaml` (project with `project`; global ones only the owner). ' +
+      'Every problem (unknown target or integration, missing secret, invalid trigger, …) comes back in one 400',
+    tags: ['pipelines'],
+    scopes: [O, C],
+    body: PipelineCreate,
+    response: Pipeline,
+    status: 201,
+  },
+  patchPipeline: {
+    method: 'PATCH',
+    path: '/pipelines/:id',
+    summary:
+      'Change a pipeline (If-Match; a new version in its history). Turning approval off or runs_may_run on is owner-only',
+    tags: ['pipelines'],
+    scopes: [O, C],
+    params: z.object({ id: NonEmptyString }),
+    query: z.object({ project: NonEmptyString.optional() }),
+    body: PipelinePatch,
+    response: Pipeline,
+  },
+  deletePipeline: {
+    method: 'DELETE',
+    path: '/pipelines/:id',
+    summary: 'Remove a pipeline (its history stays)',
+    tags: ['pipelines'],
+    scopes: [O, C],
+    params: z.object({ id: NonEmptyString }),
+    query: z.object({ project: NonEmptyString.optional() }),
+    response: OkResponse,
+  },
+  testPipeline: {
+    method: 'POST',
+    path: '/pipelines/:id/test',
+    summary:
+      'Dry-run (§17.45.5): resolve triggers, conditions, windows, targets, secrets (by name) and placeholders and show ' +
+      'the plan; nothing runs, nothing is sent',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    params: z.object({ id: NonEmptyString }),
+    query: z.object({ project: NonEmptyString.optional() }),
+    body: PipelineTestRequest,
+    response: PipelinePlan,
   },
   listAutomationExecutions: {
     method: 'GET',

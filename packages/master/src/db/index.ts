@@ -3,6 +3,7 @@ import { skillRepository } from './repositories/skills.js';
 import { gitProviderRepository } from './repositories/git-providers.js';
 import { integrationRepository } from './repositories/integrations.js';
 import { environmentRepository } from './repositories/environments.js';
+import { pipelineRepository } from './repositories/pipelines.js';
 import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './database.js';
 import { createIdGenerator, type IdGenerator } from './ids.js';
 import { accountRepository } from './repositories/accounts.js';
@@ -142,6 +143,7 @@ export function createRepositories(base: RepoContext) {
     mcpChecks: mcpCheckRepository(ctx),
     automations: automationRepository(ctx),
     environments: environmentRepository(ctx),
+    pipelines: pipelineRepository(ctx),
     skills: skillRepository(ctx),
     gitProviders: gitProviderRepository(ctx),
     integrations: integrationRepository(ctx),

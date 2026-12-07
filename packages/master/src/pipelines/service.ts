@@ -1,0 +1,725 @@
+/**
+ * Pipelines (SPEC §17.45, task VM-987): definitions with versions, validation and the dry-run. The executor (runs,
+ * steps, logs) is VM-988, triggers and rules VM-989; this service is what they read.
+ *
+ * - **Who** (§17.45.6): the owner manages every pipeline; a project controller its project's; global pipelines are the
+ *   owner's. Turning `approval` off and `runs_may_run` on are owner-only. Runs read and dry-run their project's.
+ * - **Validation** collects every problem into one 400 (`problems[]`): unknown targets, integrations, nodes and repos,
+ *   secrets that do not exist or the pipeline may not use (by name; never values), secret-looking literals in vars,
+ *   env, URLs and headers, invalid triggers (cron), duplicate step names, commands on the wrong targets and
+ *   placeholders/inputs that name no earlier step.
+ * - **Dry-run** (`test`) resolves everything without side effects: no command, connection or request.
+ */
+import {
+  PIPELINE_COMMAND_TARGETS,
+  PipelineCreate as PipelineCreateSchema,
+  parseCron,
+  pipelineTargetKind,
+  type JsonObject,
+  type Pipeline,
+  type PipelineCheck,
+  type PipelineCreate,
+  type PipelinePatch,
+  type PipelinePlan,
+  type PipelineStep,
+  type PipelineTestRequest,
+  type PipelineTrigger,
+} from '@vibem/shared';
+import { parse as parseYaml } from 'yaml';
+import { contextOf, whenMatches, type AutomationContext } from '../automations/service.js';
+import type { Repositories } from '../db/index.js';
+import type { PipelineInput } from '../db/repositories/pipelines.js';
+import { checkVersion, HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import { looksSecret } from '../mcp/service.js';
+
+/** Who calls: the actor for events, the project a token is confined to, and its kind. */
+export interface PipelineCaller {
+  actor: string;
+  /** controller:<project> and run tokens: their project; owner and the global controller: null. */
+  project: string | null;
+  kind: 'owner' | 'controller' | 'run' | 'other';
+}
+
+/** A connected node as the dry-run sees it. */
+export interface PipelineNodeView {
+  name: string;
+  connected: boolean;
+  deploy_targets: readonly string[];
+}
+
+export interface PipelineServiceDeps {
+  repos: Pick<Repositories, 'pipelines' | 'projects' | 'repos' | 'events' | 'nodes' | 'integrations'>;
+  /** Secret metadata by name (never values). */
+  secrets?: { get(name: string): { name: string; project_ids: readonly string[] } | undefined };
+  events?: EventBus;
+  /** Connected nodes with their deploy targets (the node service); absent = nodes are only checked by name. */
+  nodes?: () => readonly PipelineNodeView[];
+}
+
+const forbidden = (message: string) => new HttpError(403, 'forbidden', message);
+
+/** Placeholders of HTTP steps: `{{vars.X}}`, `{{trigger.x}}`, `{{steps.s.outputs.k}}`. */
+const PLACEHOLDER = /\{\{\s*([^}]*?)\s*\}\}/g;
+const DEFINITION_KEYS = new Set([
+  'name',
+  'description',
+  'enabled',
+  'triggers',
+  'rules',
+  'vars',
+  'secrets',
+  'steps',
+  'rollback_steps',
+  'approval',
+  'runs_may_run',
+]);
+
+type Definition = Omit<PipelineCreate, 'project' | 'yaml'>;
+
+export class PipelineService {
+  constructor(private readonly deps: PipelineServiceDeps) {}
+
+  private get repo() {
+    return this.deps.repos.pipelines;
+  }
+
+  // ── reading ────────────────────────────────────────────────────────────────
+
+  /** The project a request names (`?project=`), confined callers get theirs; null = global. */
+  private scope(projectRef: string | undefined, caller: PipelineCaller): string | null {
+    if (projectRef) {
+      const p = this.deps.repos.projects.resolve(projectRef);
+      if (!p || (caller.project !== null && p.id !== caller.project)) {
+        throw HttpError.notFound(`project ${projectRef} not found`);
+      }
+      return p.id;
+    }
+    return caller.project;
+  }
+
+  list(projectRef: string | undefined, caller: PipelineCaller): Pipeline[] {
+    if (projectRef || caller.project !== null) return this.repo.list(this.scope(projectRef, caller));
+    return this.repo.list();
+  }
+
+  /** By id, or by name in `?project=` (else the caller's project, else the global ones). */
+  get(ref: string, projectRef: string | undefined, caller: PipelineCaller): Pipeline {
+    const byId = this.repo.get(ref);
+    const found = byId ?? this.repo.getByName(this.scope(projectRef, caller), ref);
+    if (!found || (caller.project !== null && found.project_id !== caller.project)) {
+      throw HttpError.notFound(`pipeline ${ref} not found`);
+    }
+    return found;
+  }
+
+  // ── writing ────────────────────────────────────────────────────────────────
+
+  private mayWrite(caller: PipelineCaller, projectId: string | null): void {
+    if (caller.kind === 'owner') return;
+    if (caller.kind !== 'controller') throw forbidden('only the owner and controllers change pipelines');
+    if (projectId === null) throw forbidden('global pipelines are the owner’s (SPEC §17.45.6)');
+    if (caller.project !== null && caller.project !== projectId) throw HttpError.notFound('pipeline not found');
+  }
+
+  create(body: PipelineCreate, caller: PipelineCaller): Pipeline {
+    const projectId = body.project ? this.scope(body.project, caller) : caller.project;
+    this.mayWrite(caller, projectId);
+    const def = this.definition(body);
+    if (!def.name)
+      throw HttpError.badRequest('a pipeline needs a name', { field: 'name', problems: ['name: required'] });
+    if (!def.steps?.length) {
+      throw HttpError.badRequest('a pipeline needs at least one step', {
+        field: 'steps',
+        problems: ['steps: required'],
+      });
+    }
+    if (def.runs_may_run && caller.kind !== 'owner') {
+      throw forbidden('only the owner lets runs start a pipeline (runs_may_run)');
+    }
+    if (this.repo.getByName(projectId, def.name)) {
+      throw HttpError.conflict(`pipeline ${def.name} already exists`, { field: 'name' });
+    }
+    const input: PipelineInput = {
+      project_id: projectId,
+      name: def.name,
+      description: def.description ?? '',
+      enabled: def.enabled ?? true,
+      triggers: def.triggers ?? [{ type: 'manual' }],
+      rules: def.rules ?? {},
+      vars: def.vars ?? {},
+      secrets: def.secrets ?? [],
+      steps: def.steps,
+      rollback_steps: def.rollback_steps ?? [],
+      approval: def.approval ?? false,
+      runs_may_run: def.runs_may_run ?? false,
+      created_by: caller.actor,
+    };
+    this.validate(input);
+    const row = this.repo.create(input);
+    this.publish('pipeline.created', row, caller, `pipeline ${row.name} added`);
+    return row;
+  }
+
+  patch(
+    ref: string,
+    body: PipelinePatch,
+    ifMatch: number[] | undefined,
+    projectRef: string | undefined,
+    caller: PipelineCaller,
+  ): Pipeline {
+    const row = this.get(ref, projectRef, caller);
+    this.mayWrite(caller, row.project_id);
+    checkVersion(row, ifMatch);
+    const def = this.definition(body);
+    if (caller.kind !== 'owner') {
+      if (row.approval && def.approval === false) {
+        throw forbidden('only the owner turns a pipeline’s approval off (SPEC §17.45.4)');
+      }
+      if (!row.runs_may_run && def.runs_may_run === true) {
+        throw forbidden('only the owner lets runs start a pipeline (runs_may_run)');
+      }
+    }
+    if (def.name && def.name !== row.name && this.repo.getByName(row.project_id, def.name)) {
+      throw HttpError.conflict(`pipeline ${def.name} already exists`, { field: 'name' });
+    }
+    const next: PipelineInput = {
+      project_id: row.project_id,
+      created_by: row.created_by,
+      name: def.name ?? row.name,
+      description: def.description ?? row.description,
+      enabled: def.enabled ?? row.enabled,
+      triggers: def.triggers ?? row.triggers,
+      rules: def.rules ?? row.rules,
+      vars: def.vars ?? row.vars,
+      secrets: def.secrets ?? row.secrets,
+      steps: def.steps ?? row.steps,
+      rollback_steps: def.rollback_steps ?? row.rollback_steps,
+      approval: def.approval ?? row.approval,
+      runs_may_run: def.runs_may_run ?? row.runs_may_run,
+    };
+    this.validate(next);
+    const { project_id: _p, created_by: _c, ...update } = next;
+    const updated = this.repo.update(row.id, update)!;
+    if (updated.version !== row.version)
+      this.publish('pipeline.updated', updated, caller, `pipeline ${updated.name} changed`);
+    return updated;
+  }
+
+  delete(ref: string, projectRef: string | undefined, caller: PipelineCaller): { ok: true } {
+    const row = this.get(ref, projectRef, caller);
+    this.mayWrite(caller, row.project_id);
+    this.repo.delete(row.id);
+    this.publish('pipeline.deleted', row, caller, `pipeline ${row.name} removed`);
+    return { ok: true };
+  }
+
+  private publish(type: string, row: Pipeline, caller: PipelineCaller, summary: string): void {
+    this.deps.events?.publish({
+      type,
+      actor: caller.actor,
+      ...(row.project_id ? { project_id: row.project_id } : {}),
+      summary,
+      data: { id: row.id, name: row.name, version: row.version },
+    });
+  }
+
+  /** The body's definition: its `yaml` (parsed and checked like the fields) with the explicit fields on top. */
+  private definition(body: PipelineCreate | PipelinePatch): Definition {
+    const { yaml, ...fields } = body as PipelineCreate;
+    delete (fields as { project?: string }).project;
+    if (!yaml) return fields;
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(yaml);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.split('\n')[0] : String(err);
+      throw HttpError.badRequest(`the YAML does not parse: ${msg}`, { field: 'yaml', problems: [`yaml: ${msg}`] });
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw HttpError.badRequest('the YAML must be a mapping of pipeline fields', { field: 'yaml' });
+    }
+    const unknown = Object.keys(parsed).filter((k) => !DEFINITION_KEYS.has(k));
+    if (unknown.length) {
+      const problems = unknown.map((k) =>
+        k === 'project' ? 'yaml.project: give the project with --project, not in the YAML' : `yaml.${k}: unknown field`,
+      );
+      throw HttpError.badRequest(problems.join('; '), { field: 'yaml', problems });
+    }
+    const checked = PipelineCreateSchema.safeParse(parsed);
+    if (!checked.success) {
+      const problems = checked.error.issues.map((i) => `${['yaml', ...i.path].join('.')}: ${i.message}`);
+      throw HttpError.badRequest(problems.join('; '), { field: 'yaml', problems });
+    }
+    const { yaml: _y, project: _p, ...fromYaml } = checked.data;
+    const explicit = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
+    return { ...fromYaml, ...explicit };
+  }
+
+  // ── validation ─────────────────────────────────────────────────────────────
+
+  /** Every problem of a definition, or nothing; throws one 400 with all of them. */
+  validate(p: PipelineInput): void {
+    const problems = this.problems(p);
+    if (problems.length) throw HttpError.badRequest(problems.join('; '), { problems });
+  }
+
+  problems(p: PipelineInput): string[] {
+    const out: string[] = [];
+    const { repos } = this.deps;
+    const projectRepos = p.project_id ? repos.repos.list(p.project_id).map((r) => r.name) : [];
+
+    // Secrets: exist, and usable here (a project's own or a global one; a global pipeline only global ones).
+    const checkSecret = (name: string, where: string) => {
+      if (!this.deps.secrets) return;
+      const s = this.deps.secrets.get(name);
+      if (!s) out.push(`${where}: secret ${name} not found (vibem secret set ${name})`);
+      else if (s.project_ids.length > 0 && (p.project_id === null || !s.project_ids.includes(p.project_id))) {
+        out.push(`${where}: secret ${name} is not allowed for ${p.project_id ? 'this project' : 'global pipelines'}`);
+      }
+    };
+    const checkIntegration = (name: string, where: string, kind?: 'deploy') => {
+      const row = repos.integrations.byName(name);
+      if (!row) out.push(`${where}: integration ${name} not found`);
+      else if (!row.enabled) out.push(`${where}: integration ${name} is disabled`);
+      else if (kind && !row.kinds.includes(kind)) out.push(`${where}: integration ${name} has no ${kind} role`);
+      else if (p.project_id && row.allowed_projects.length > 0 && !row.allowed_projects.includes(p.project_id)) {
+        out.push(`${where}: integration ${name} is not allowed for this project`);
+      }
+    };
+    const checkNode = (name: string, where: string) => {
+      if (!repos.nodes.getByName(name)) out.push(`${where}: node ${name} not found`);
+    };
+    const literal = (key: string, value: string, where: string) => {
+      if (looksSecret(key, value))
+        out.push(`${where} looks like a secret: store it in the vault and list it in secrets`);
+    };
+
+    // Vars and secrets.
+    for (const [k, v] of Object.entries(p.vars)) literal(k, v, `vars.${k}`);
+    const envNames = new Set(Object.keys(p.vars));
+    p.secrets.forEach((s, i) => {
+      checkSecret(s.secret, `secrets[${i}]`);
+      if (envNames.has(s.env)) out.push(`secrets[${i}]: ${s.env} is also a var`);
+      envNames.add(s.env);
+    });
+
+    // Triggers.
+    p.triggers.forEach((t, i) => out.push(...this.triggerProblems(t, `triggers[${i}]`, p, projectRepos, checkSecret)));
+
+    // Steps.
+    const names = new Set<string>();
+    const outputsFrom = new Set<string>();
+    const steps = [
+      ...p.steps.map((s, i) => ({ s, where: `steps[${i}]`, rollback: false })),
+      ...p.rollback_steps.map((s, i) => ({ s, where: `rollback_steps[${i}]`, rollback: true })),
+    ];
+    if (!p.rollback_steps.length && p.steps.some((s) => s.on_failure === 'rollback')) {
+      out.push('a step fails over to rollback, but the pipeline has no rollback_steps');
+    }
+    const mainNames = new Set(p.steps.map((s) => s.name));
+    for (const { s, where, rollback } of steps) {
+      if (names.has(s.name)) out.push(`${where}: step name ${s.name} is used twice`);
+      names.add(s.name);
+      // Rollback steps see every main step's outputs; a main step only earlier ones.
+      const visible = rollback ? new Set([...mainNames, ...outputsFrom]) : new Set(outputsFrom);
+      out.push(
+        ...this.stepProblems(s, where, p, projectRepos, visible, { checkSecret, checkIntegration, checkNode, literal }),
+      );
+      outputsFrom.add(s.name);
+    }
+    return out;
+  }
+
+  private triggerProblems(
+    t: PipelineTrigger,
+    where: string,
+    p: PipelineInput,
+    projectRepos: readonly string[],
+    checkSecret: (name: string, where: string) => void,
+  ): string[] {
+    const out: string[] = [];
+    switch (t.type) {
+      case 'schedule':
+        try {
+          parseCron(t.cron);
+        } catch (err) {
+          out.push(`${where}.cron: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        break;
+      case 'merge':
+      case 'tag':
+        if (t.repo && p.project_id && !projectRepos.includes(t.repo)) {
+          out.push(`${where}.repo: the project has no repo ${t.repo} (it has ${projectRepos.join(', ') || 'none'})`);
+        }
+        break;
+      case 'webhook':
+        checkSecret(t.secret, `${where}.secret`);
+        break;
+      default:
+        break;
+    }
+    return out;
+  }
+
+  private stepProblems(
+    s: PipelineStep,
+    where: string,
+    p: PipelineInput,
+    projectRepos: readonly string[],
+    visible: ReadonlySet<string>,
+    c: {
+      checkSecret: (name: string, where: string) => void;
+      checkIntegration: (name: string, where: string, kind?: 'deploy') => void;
+      checkNode: (name: string, where: string) => void;
+      literal: (key: string, value: string, where: string) => void;
+    },
+  ): string[] {
+    const out: string[] = [];
+    const kind = pipelineTargetKind(s.target);
+    const w = `${where}.target.${kind}`;
+    const takesCommand = PIPELINE_COMMAND_TARGETS.includes(kind);
+    if (takesCommand && !s.run) out.push(`${where}: a ${kind} step needs run (the command)`);
+    if (!takesCommand && s.run) out.push(`${where}: a ${kind} step takes no run command`);
+    for (const [k, v] of Object.entries(s.env ?? {})) c.literal(k, v, `${where}.env.${k}`);
+    if (s.on_failure === 'rollback' && where.startsWith('rollback_steps')) {
+      out.push(`${where}: a rollback step cannot fail over to rollback`);
+    }
+    const t = s.target;
+    if (t.node) {
+      if (t.node.node) c.checkNode(t.node.node, `${w}.node`);
+      if (t.node.repos?.length) {
+        if (!p.project_id) out.push(`${w}.repos: a global pipeline has no repos to check out`);
+        for (const r of t.node.repos) {
+          if (p.project_id && !projectRepos.includes(r)) out.push(`${w}.repos: the project has no repo ${r}`);
+        }
+      }
+    }
+    if (t.ssh) {
+      if (t.ssh.integration) c.checkIntegration(t.ssh.integration, `${w}.integration`);
+      else {
+        if (!t.ssh.user) out.push(`${w}: user is required (or an integration)`);
+        if (!t.ssh.key_secret && !t.ssh.password_secret) {
+          out.push(`${w}: key_secret or password_secret is required (keys only from secrets)`);
+        }
+      }
+      if (t.ssh.key_secret) c.checkSecret(t.ssh.key_secret, `${w}.key_secret`);
+      if (t.ssh.password_secret) c.checkSecret(t.ssh.password_secret, `${w}.password_secret`);
+      if (t.ssh.via_node) c.checkNode(t.ssh.via_node, `${w}.via_node`);
+    }
+    if (t.docker) {
+      if (t.docker.integration) c.checkIntegration(t.docker.integration, `${w}.integration`, 'deploy');
+      else if (!t.docker.url) out.push(`${w}: url or integration is required`);
+      for (const f of ['ca_secret', 'cert_secret', 'key_secret'] as const) {
+        const name = t.docker[f];
+        if (name) c.checkSecret(name, `${w}.${f}`);
+      }
+    }
+    if (t.portainer) c.checkIntegration(t.portainer.integration, `${w}.integration`, 'deploy');
+    if (t.kubernetes) {
+      c.checkIntegration(t.kubernetes.integration, `${w}.integration`, 'deploy');
+      if (!t.kubernetes.manifests?.length && !t.kubernetes.helm) out.push(`${w}: manifests or helm is required`);
+    }
+    if (t.http) {
+      const h = t.http;
+      if (h.via_node) c.checkNode(h.via_node, `${w}.via_node`);
+      const texts: [string, string][] = [[`${w}.url`, h.url]];
+      for (const [k, v] of Object.entries(h.headers ?? {})) {
+        if (typeof v === 'string') {
+          c.literal(k, v, `${w}.headers.${k}`);
+          texts.push([`${w}.headers.${k}`, v]);
+        } else c.checkSecret(v.secret, `${w}.headers.${k}`);
+      }
+      if (typeof h.body === 'string') texts.push([`${w}.body`, h.body]);
+      else if (h.body) texts.push([`${w}.body`, JSON.stringify(h.body)]);
+      // Vars resolve to their values (a URL may start with one); other placeholders to a neutral word.
+      const urlNoPlaceholders = h.url.replace(PLACEHOLDER, (_m, path: string) => {
+        const [root, name] = path.split('.');
+        return root === 'vars' && name !== undefined && name in p.vars ? p.vars[name]! : 'x';
+      });
+      if (!/^https?:\/\/[^\s/]+/.test(urlNoPlaceholders)) out.push(`${w}.url: expected an http(s) URL`);
+      else if (/^https?:\/\/[^/\s]*@/.test(urlNoPlaceholders)) {
+        out.push(`${w}.url: no credentials in URLs (use a header with a secret)`);
+      }
+      for (const [at, text] of texts) out.push(...this.placeholderProblems(text, at, p, visible));
+    }
+    if (t.agent) {
+      for (const input of t.agent.inputs ?? []) {
+        const [step, key] = input.split('.', 2);
+        const ok = key ? visible.has(step!) : input in p.vars;
+        if (!ok) out.push(`${w}.inputs: ${input} is neither a var nor an earlier step's output (step.key)`);
+      }
+    }
+    return out;
+  }
+
+  private placeholderProblems(text: string, where: string, p: PipelineInput, visible: ReadonlySet<string>): string[] {
+    const out: string[] = [];
+    for (const m of text.matchAll(PLACEHOLDER)) {
+      const path = (m[1] ?? '').split('.');
+      const [root] = path;
+      if (root === 'vars') {
+        if (path.length !== 2 || !(path[1]! in p.vars)) out.push(`${where}: {{${m[1]}}} names no var`);
+      } else if (root === 'trigger') {
+        if (path.length !== 2 || !/^[a-z_]+$/.test(path[1]!)) out.push(`${where}: {{${m[1]}}} is not trigger.<field>`);
+      } else if (root === 'steps') {
+        if (path.length !== 4 || path[2] !== 'outputs')
+          out.push(`${where}: {{${m[1]}}} is not steps.<step>.outputs.<key>`);
+        else if (!visible.has(path[1]!)) out.push(`${where}: {{${m[1]}}} names no earlier step`);
+      } else {
+        out.push(`${where}: {{${m[1]}}} is not a placeholder (vars.*, trigger.*, steps.<step>.outputs.*)`);
+      }
+    }
+    return out;
+  }
+
+  // ── dry-run ────────────────────────────────────────────────────────────────
+
+  /** `POST /pipelines/:id/test`: the plan, with every check; nothing runs and nothing is sent. */
+  test(ref: string, body: PipelineTestRequest, projectRef: string | undefined, caller: PipelineCaller): PipelinePlan {
+    const row = this.get(ref, projectRef, caller);
+    const checks: PipelineCheck[] = [];
+    const def: PipelineInput = { ...row };
+    for (const problem of this.problems(def)) checks.push({ check: 'definition', status: 'error', detail: problem });
+    if (!row.enabled)
+      checks.push({ check: 'enabled', status: 'warn', detail: 'the pipeline is disabled: triggers do not start it' });
+    if (row.approval) {
+      checks.push({ check: 'approval', status: 'ok', detail: 'a run first waits for the owner’s approval card' });
+    }
+    if (body.vars) {
+      for (const k of Object.keys(body.vars)) {
+        if (!(k in row.vars))
+          checks.push({ check: 'vars', status: 'warn', detail: `--var ${k} is not a var of the pipeline` });
+      }
+    }
+    const trigger = this.triggerPlan(row, body.event);
+    const nodes = this.deps.nodes?.();
+    const steps = row.steps.map((s) => ({
+      name: s.name,
+      target: pipelineTargetKind(s.target),
+      summary: summary(s),
+      env: this.envOf(row, s),
+      checks: this.stepChecks(s, row, nodes),
+    }));
+    const ok = ![...checks, ...steps.flatMap((s) => s.checks)].some((c) => c.status === 'error');
+    return {
+      pipeline: row.name,
+      version: row.version,
+      ok,
+      trigger,
+      approval: row.approval,
+      checks,
+      steps,
+      rollback_steps: row.rollback_steps.map((s) => ({
+        name: s.name,
+        target: pipelineTargetKind(s.target),
+        summary: summary(s),
+      })),
+    };
+  }
+
+  /** Env var names a step gets (values are never shown). */
+  private envOf(row: Pipeline, s: PipelineStep): string[] {
+    return [
+      ...Object.keys(row.vars),
+      ...row.secrets.map((x) => x.env),
+      ...Object.keys(s.env ?? {}),
+      'VIBEM_PIPELINE',
+      'VIBEM_PIPELINE_RUN',
+      'VIBEM_TRIGGER_TYPE',
+      'VIBEM_TRIGGER_REF',
+      'VIBEM_TRIGGER_SHA',
+      'VIBEM_TRIGGER_JSON',
+      'VIBEM_OUTPUT',
+    ];
+  }
+
+  private stepChecks(s: PipelineStep, row: Pipeline, nodes: readonly PipelineNodeView[] | undefined): PipelineCheck[] {
+    const out: PipelineCheck[] = [];
+    const t = s.target;
+    const integration = (name: string) => {
+      const r = this.deps.repos.integrations.byName(name);
+      if (!r) return;
+      const state = r.health.state;
+      out.push({
+        check: `integration ${name}`,
+        status: state === 'failing' ? 'error' : state === 'ok' ? 'ok' : 'warn',
+        detail: `health ${state}${r.health.error ? `: ${r.health.error}` : ''}`,
+      });
+    };
+    if (t.node && nodes) {
+      const wanted = t.node.node;
+      const fits = nodes.filter(
+        (n) =>
+          n.connected &&
+          (!wanted || n.name === wanted) &&
+          (!t.node!.docker_target || n.deploy_targets.includes(t.node!.docker_target)),
+      );
+      const what = [
+        wanted ? `node ${wanted}` : 'a ready node',
+        t.node.docker_target ? `with deploy target ${t.node.docker_target}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      out.push(
+        fits.length
+          ? { check: 'node', status: 'ok', detail: `${what}: ${fits.map((n) => n.name).join(', ')}` }
+          : { check: 'node', status: 'error', detail: `no connected node fits (${what})` },
+      );
+    }
+    if (t.ssh) {
+      if (t.ssh.integration) integration(t.ssh.integration);
+      out.push(
+        t.ssh.host_key
+          ? { check: 'host key', status: 'ok', detail: `pinned ${t.ssh.host_key}` }
+          : {
+              check: 'host key',
+              status: 'warn',
+              detail: `not pinned yet: the first connection to ${t.ssh.host} records it (a later change fails the step)`,
+            },
+      );
+    }
+    if (t.docker?.integration) integration(t.docker.integration);
+    if (t.portainer) integration(t.portainer.integration);
+    if (t.kubernetes) integration(t.kubernetes.integration);
+    if (t.agent) {
+      out.push({
+        check: 'agent step',
+        status: 'warn',
+        detail: `starts a ${t.agent.mode} run${t.agent.token_cap ? ` (token cap ${t.agent.token_cap})` : ' without a token cap'}: prefer a command step where a script can check it`,
+      });
+    }
+    if (out.length === 0) out.push({ check: 'target', status: 'ok', detail: 'resolved' });
+    void row;
+    return out;
+  }
+
+  /** Which trigger an event would start, with the conditions' verdict; no event = a manual run. */
+  private triggerPlan(row: Pipeline, seq: number | undefined): PipelinePlan['trigger'] {
+    if (seq === undefined) {
+      const manual = row.triggers.some((t) => t.type === 'manual');
+      return {
+        type: 'manual',
+        event_seq: null,
+        matches: true,
+        detail: manual
+          ? 'a manual run'
+          : 'a manual run (the pipeline has no manual trigger: only the owner and controllers start it)',
+      };
+    }
+    const event = this.deps.repos.events.list({ after_seq: seq - 1, order: 'asc', limit: 1 })[0];
+    if (!event || event.seq !== seq) throw HttpError.notFound(`event ${seq} not found`);
+    if (row.project_id && event.project_id !== row.project_id) {
+      return { type: event.type, event_seq: seq, matches: false, detail: `event ${seq} belongs to another project` };
+    }
+    const ctx = contextOf(event);
+    const hit = row.triggers.find((t) => triggerMatches(t, ctx));
+    if (!hit) {
+      return {
+        type: event.type,
+        event_seq: seq,
+        matches: false,
+        detail: `no trigger of the pipeline matches ${event.type}`,
+      };
+    }
+    if (ctx.actor.startsWith('pipeline:')) {
+      return {
+        type: hit.type,
+        event_seq: seq,
+        matches: false,
+        detail: 'events caused by a pipeline never start pipelines',
+      };
+    }
+    const cond = row.rules.if ?? {};
+    const pass = whenMatches({ events: [event.type], if: cond as JsonObject } as never, ctx);
+    return {
+      type: hit.type,
+      event_seq: seq,
+      matches: pass,
+      detail: pass
+        ? `trigger ${hit.type} matches ${event.type}${Object.keys(cond).length ? ' and the conditions hold' : ''}`
+        : `trigger ${hit.type} matches ${event.type}, but the conditions do not hold`,
+    };
+  }
+}
+
+/** Whether an event is one a trigger fires on (§17.45.3; schedules, webhooks and manual runs have no event). */
+export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext): boolean {
+  const data = (ctx.data ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  switch (t.type) {
+    case 'task': {
+      const to = str(data.to) ?? (ctx.type === 'task.done' ? 'done' : undefined);
+      if (!(ctx.type === 'task.updated' || ctx.type === 'task.done') || to !== t.to) return false;
+      const task = (data.task ?? {}) as Record<string, unknown>;
+      if (t.task_type && task.type !== t.task_type) return false;
+      if (t.labels?.length) {
+        const labels = Array.isArray(task.labels) ? task.labels : [];
+        if (!t.labels.every((l) => labels.includes(l))) return false;
+      }
+      return true;
+    }
+    case 'milestone_done':
+      return ctx.type === 'milestone.done' && (!t.milestone || [data.key, data.title, data.id].includes(t.milestone));
+    case 'merge': {
+      if (ctx.type !== 'run.merged' && ctx.type !== 'repo.pushed') return false;
+      if (t.repo && str(data.repo) !== t.repo) return false;
+      if (ctx.type === 'repo.pushed') {
+        const branch = str(data.branch);
+        return (
+          branch !== undefined &&
+          data.after !== null &&
+          (t.branch ? branch === t.branch : branch === str(data.merge_to) || branch === 'main')
+        );
+      }
+      return !t.branch || str(data.branch) === t.branch || str(data.base) === t.branch;
+    }
+    case 'tag':
+      return (
+        ctx.type === 'repo.tagged' &&
+        (!t.repo || str(data.repo) === t.repo) &&
+        (!t.pattern || globMatch(t.pattern, str(data.tag) ?? ''))
+      );
+    default:
+      return false;
+  }
+}
+
+function globMatch(pattern: string, text: string): boolean {
+  const re = new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.')}$`,
+  );
+  return re.test(text);
+}
+
+/** One line per step: where it runs and what it does. */
+function summary(s: PipelineStep): string {
+  const t = s.target;
+  const cmd = s.run ? `: ${s.run.split('\n')[0]!.slice(0, 120)}` : '';
+  if (t.node) {
+    const where = [
+      t.node.node ? `node ${t.node.node}` : 'a ready node',
+      t.node.docker_target ? `deploy target ${t.node.docker_target}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    return `container on ${where}, checkout of ${t.node.repos?.join(', ') ?? 'all repos'}${cmd}`;
+  }
+  if (t.ssh)
+    return `ssh ${t.ssh.integration ?? `${t.ssh.user ?? ''}@${t.ssh.host}${t.ssh.port ? `:${t.ssh.port}` : ''}`}${cmd}`;
+  if (t.docker) return `docker ${t.docker.integration ?? t.docker.url ?? ''}${cmd}`;
+  if (t.portainer)
+    return `portainer ${t.portainer.integration}: stack ${t.portainer.stack} on endpoint ${t.portainer.endpoint}`;
+  if (t.kubernetes) {
+    const what = t.kubernetes.helm
+      ? `helm ${t.kubernetes.helm.release} (${t.kubernetes.helm.chart})`
+      : `apply ${t.kubernetes.manifests?.join(', ')}`;
+    return `kubernetes ${t.kubernetes.integration}/${t.kubernetes.namespace}: ${what}`;
+  }
+  if (t.http) return `${t.http.method ?? 'GET'} ${t.http.url} (expect ${(t.http.expect_status ?? [200]).join('/')})`;
+  if (t.agent) return `agent ${t.agent.mode} run: ${t.agent.instruction.split('\n')[0]!.slice(0, 120)}`;
+  return 'unknown target';
+}
