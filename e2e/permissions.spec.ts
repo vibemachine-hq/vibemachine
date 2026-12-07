@@ -58,7 +58,7 @@ test('Settings › Permissions: matrix, save, dangerous grant, diff, preset, pro
   await expect(page.getByRole('heading', { name: 'Permissions', exact: true })).toBeVisible();
   await expect(page.getByText('owner-only').first()).toBeVisible();
   await expect(page.getByText(/prompt-injected/).first()).toBeVisible();
-  const bulk = page.getByLabel('Dev runs: tasks.create_bulk');
+  const bulk = page.getByLabel('Dev runs: tasks.cancel', { exact: true });
   await expect(bulk).toHaveValue('deny');
   if (!phone) await expect(page.getByLabel('Global controller: system.manage')).toHaveValue('allow');
   else await expect(page.getByLabel('Global controller: system.manage')).toHaveCount(0);
@@ -109,7 +109,7 @@ test('Settings › Permissions: matrix, save, dangerous grant, diff, preset, pro
   // The project layer: the global allow shows as set globally; overridden here, then back to inherit.
   await page.goto(`${base()}/projects/shop/settings?section=permissions`);
   await expect(page.getByRole('heading', { name: 'Permissions of this project' })).toBeVisible();
-  const pbulk = page.getByLabel('Dev runs: tasks.create_bulk');
+  const pbulk = page.getByLabel('Dev runs: tasks.cancel', { exact: true });
   await expect(pbulk).toHaveValue('allow');
   await expect(page.locator('[title="Set globally"]').first()).toBeVisible();
   await pbulk.selectOption('deny');

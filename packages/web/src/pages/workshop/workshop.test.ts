@@ -78,6 +78,7 @@ describe('workshop UI (task 331)', () => {
       'Controller',
       'Board',
       'Runs',
+      'Inbox', // the project Inbox tab (VM-1027)
       'Repos',
       'Automations',
       'Containers',
