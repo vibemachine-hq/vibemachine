@@ -26,7 +26,8 @@ const PipelineName = z
  * `task_merged`: a run of the task was merged into its merge branch after the follow-up was registered, or it is
  * verified or done. `inbox_answered`: the item has an answer. `job_finished`: the job ended. `deployed`: a pipeline run
  * (of `pipeline`, else any pipeline of the project) succeeded after the follow-up was registered (VM-991: pipelines
- * replace environments). A condition that can
+ * replace environments); the project is `project` (VM-1112), else the session's, and for the global controller without
+ * one its global pipelines. A condition that can
  * no longer hold (the task was cancelled, the run or item is gone) fires too, with `met: false`.
  */
 export const FollowUpWhen = named(
@@ -50,7 +51,14 @@ export const FollowUpWhen = named(
     }),
     z.strictObject({ on: z.literal('inbox_answered'), item: Ulid }),
     z.strictObject({ on: z.literal('job_finished'), job: Ulid }),
-    z.strictObject({ on: z.literal('deployed'), pipeline: PipelineName.optional() }),
+    z.strictObject({
+      on: z.literal('deployed'),
+      pipeline: PipelineName.optional(),
+      /** The project whose pipelines count (id or slug; VM-1112): the global controller names any, others their own. */
+      project: z.string().trim().min(1).max(64).optional(),
+      /** Set by the master: the project's id, or null for global pipelines (the global controller without `project`). */
+      project_id: Ulid.nullable().optional(),
+    }),
   ]),
   'When a follow-up fires: a time, a cron match or an event',
 );

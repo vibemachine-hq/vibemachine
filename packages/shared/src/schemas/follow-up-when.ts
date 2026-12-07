@@ -29,7 +29,12 @@ export type FollowUpWhenInput =
   | { on: 'task_review' | 'task_merged' | 'task_verified' | 'task_done'; task: string; task_id?: string | undefined }
   | { on: 'inbox_answered'; item: string }
   | { on: 'job_finished'; job: string }
-  | { on: 'deployed'; pipeline?: string | undefined };
+  | {
+      on: 'deployed';
+      pipeline?: string | undefined;
+      project?: string | undefined;
+      project_id?: string | null | undefined;
+    };
 
 /** The condition in words: `VM-806 merged`, `at 2026-12-07 05:00 UTC`, `cron 0 9 * * *`. */
 export function followUpWhenText(w: FollowUpWhenInput): string {
@@ -54,8 +59,10 @@ export function followUpWhenText(w: FollowUpWhenInput): string {
       return `inbox item ${w.item} answered`;
     case 'job_finished':
       return `job ${w.job} finished`;
-    case 'deployed':
-      return w.pipeline ? `pipeline ${w.pipeline} succeeded` : 'a pipeline run succeeded';
+    case 'deployed': {
+      const of = w.project ? ` of ${w.project}` : '';
+      return w.pipeline ? `pipeline ${w.pipeline}${of} succeeded` : `a pipeline run${of} succeeded`;
+    }
   }
 }
 
@@ -70,10 +77,19 @@ const UNIT_S: Record<string, number> = { s: 1, m: 60, min: 60, h: 3600, d: 86400
 /**
  * `vibem chat follow-up --when` (VM-1002): `in:30m` · `at:<ISO time>` · `cron:<5 fields>[@<tz>]` · `pushed:<run>` ·
  * `ended:<run>` · `review:<KEY>` · `merged:<KEY>` · `verified:<KEY>` · `done:<KEY>` · `answered:<inbox id>` ·
- * `job:<id>` · `deployed[:<pipeline>]`. Throws an Error naming the accepted forms.
+ * `job:<id>` · `deployed[:<pipeline>][@<project>]`. Throws an Error naming the accepted forms.
  */
 export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
   const text = raw.trim();
+  // `deployed[:<pipeline>][@<project>]` (VM-1112): the project after the last @.
+  if (/^deployed(?:[:@]|$)/i.test(text)) {
+    const at = text.lastIndexOf('@');
+    const project = at > 0 ? text.slice(at + 1).trim() : '';
+    if (at > 0 && !project) throw new Error('--when deployed@: needs a project (deployed[:<pipeline>]@<project>)');
+    const head = at > 0 ? text.slice(0, at) : text;
+    const pipeline = head.includes(':') ? head.slice(head.indexOf(':') + 1).trim() : '';
+    return { on: 'deployed', ...(pipeline ? { pipeline } : {}), ...(project ? { project } : {}) };
+  }
   const i = text.indexOf(':');
   const head = (i < 0 ? text : text.slice(0, i)).toLowerCase();
   const rest = i < 0 ? '' : text.slice(i + 1).trim();
@@ -111,12 +127,11 @@ export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
       return { on: 'inbox_answered', item: need('inbox id') };
     case 'job':
       return { on: 'job_finished', job: need('job id') };
-    case 'deployed':
-      return rest ? { on: 'deployed', pipeline: rest } : { on: 'deployed' };
     default:
       throw new Error(
         `--when ${text}: one of in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>], pushed:<run>, ended:<run>, ` +
-          'review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, answered:<inbox id>, job:<id>, deployed[:<pipeline>]',
+          'review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, answered:<inbox id>, job:<id>, ' +
+          'deployed[:<pipeline>][@<project>]',
       );
   }
 }

@@ -252,7 +252,8 @@ export const chatRequestCommands: Command[] = [
       'message "[follow-up <id> fired] <title> → <what happened>" that wakes you, even asleep or after a refresh; the ' +
       'chat shows a card with the condition and Cancel. --when: in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>] ' +
       '(next match, once), pushed:<run>, ended:<run>, review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, ' +
-      'answered:<inbox id>, job:<id>, deployed[:<pipeline>] (a succeeded pipeline run). A condition that can no longer hold (task cancelled) fires ' +
+      'answered:<inbox id>, job:<id>, deployed[:<pipeline>][@<project>] (a succeeded pipeline run of the ' +
+      'project; the global controller names any project, without one its global pipelines). A condition that can no longer hold (task cancelled) fires ' +
       'as "cannot happen"; unfired it expires after 7 days (or an hour after its time). Report what you did with ' +
       'vibem chat follow-up result <id> "<one line>"',
     args: [{ name: 'instruction', required: true }],

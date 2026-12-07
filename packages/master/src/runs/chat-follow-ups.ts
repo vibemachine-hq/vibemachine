@@ -160,9 +160,11 @@ export class ChatFollowUps {
       case 'deployed': {
         // VM-991: a succeeded pipeline run of the project (of `pipeline` when given) counts as deployed.
         if (!r.pipelineRuns || !r.pipelines) return null;
-        const pipelineId = w.pipeline ? r.pipelines.getByName(projectId, w.pipeline)?.id : undefined;
+        // The project named (VM-1112; null: global pipelines), else the session's.
+        const scope = w.project_id !== undefined ? w.project_id : projectId;
+        const pipelineId = w.pipeline ? r.pipelines.getByName(scope, w.pipeline)?.id : undefined;
         if (w.pipeline && !pipelineId) return { met: false, note: `pipeline ${w.pipeline} is gone` };
-        const run = r.pipelineRuns.succeededSince(projectId, createdAt, pipelineId);
+        const run = r.pipelineRuns.succeededSince(scope, createdAt, pipelineId);
         return run ? { met: true, note: `pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
       }
     }
@@ -230,12 +232,24 @@ export class ChatFollowUps {
         if (!job || !mine(job.project_id)) throw bad(`job ${w.job} is not a job of this project`);
         return w;
       }
-      case 'deployed':
+      case 'deployed': {
         if (!r.pipelines) throw HttpError.conflict('this master has no pipelines', { reason: 'not_supported' });
-        if (w.pipeline && !r.pipelines.getByName(session.project_id, w.pipeline)) {
-          throw bad(`no pipeline ${w.pipeline} in this project`);
+        // VM-1112: a named project (the global controller: any; others: their own), else the session's; the global
+        // controller's own (internal) project has no pipelines, so without one it waits for the global pipelines.
+        let scope: string | null = session.project_id;
+        let named = 'this project';
+        if (w.project) {
+          const target = r.projects.resolve(w.project);
+          if (!target || !mine(target.id)) throw bad(`project ${w.project} is not this session's project`);
+          scope = target.id;
+          named = `project ${target.slug}`;
+        } else if (project.internal === true) {
+          scope = null;
+          named = 'the global pipelines';
         }
-        return w;
+        if (w.pipeline && !r.pipelines.getByName(scope, w.pipeline)) throw bad(`no pipeline ${w.pipeline} in ${named}`);
+        return scope === session.project_id && !w.project ? w : { ...w, project_id: scope };
+      }
     }
   }
 }

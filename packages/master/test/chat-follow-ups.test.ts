@@ -375,8 +375,83 @@ describe('vibem chat follow-up --when (VM-1002)', () => {
     });
     expect(parseFollowUpWhen('deployed', now)).toEqual({ on: 'deployed' });
     expect(parseFollowUpWhen('deployed:prod', now)).toEqual({ on: 'deployed', pipeline: 'prod' });
+    // VM-1112: a project after @.
+    expect(parseFollowUpWhen('deployed:prod@shop', now)).toEqual({ on: 'deployed', pipeline: 'prod', project: 'shop' });
+    expect(parseFollowUpWhen('deployed@shop', now)).toEqual({ on: 'deployed', project: 'shop' });
+    expect(() => parseFollowUpWhen('deployed:prod@', now)).toThrow('needs a project');
     expect(() => parseFollowUpWhen('soon', now)).toThrow(/one of in:/);
     expect(() => parseFollowUpWhen('in:soon', now)).toThrow(/a duration/);
     expect(() => parseFollowUpWhen('merged:', now)).toThrow(/needs task/);
+  });
+});
+
+describe('follow-ups: deployed in another project (VM-1112)', () => {
+  const pipeline = (projectId: string | null, name: string) =>
+    mdb.repos.pipelines.create({
+      project_id: projectId,
+      name,
+      triggers: [{ type: 'manual' }],
+      rules: {},
+      vars: {},
+      secrets: [],
+      steps: [{ name: 's', target: { http: { url: 'https://example.com/' } } }],
+      rollback_steps: [],
+      created_by: 'owner',
+    });
+  const succeeded = (p: { id: string; name: string; project_id: string | null }) =>
+    mdb.repos.pipelineRuns.create({
+      pipeline_id: p.id,
+      pipeline_name: p.name,
+      pipeline_version: 1,
+      project_id: p.project_id,
+      trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
+      vars: {},
+      status: 'succeeded',
+      steps: [],
+      rerun_of: null,
+      from_step: null,
+      created_by: 'owner',
+      started_at: new Date(clock).toISOString(),
+    });
+  const when = (r: ChatRequest) => (r.spec as { when: Record<string, unknown> }).when;
+
+  it('the global controller names a project; without one it waits for the global pipelines', async () => {
+    const internal = mdb.repos.projects.create({ name: 'Internal', slug: 'internal-ctl', internal: true } as never);
+    const svc = service();
+    const ctl = session('controller', 'running', internal.id);
+    const prod = pipeline(project.id, 'prod');
+    const deploy = pipeline(null, 'prod-deploy');
+    const named = followUp(svc, ctl, { on: 'deployed', pipeline: 'prod', project: 'follow' });
+    expect(when(named)).toEqual({ on: 'deployed', pipeline: 'prod', project: 'follow', project_id: project.id });
+    const global = followUp(svc, ctl, { on: 'deployed', pipeline: 'prod-deploy' });
+    expect(when(global).project_id).toBeNull();
+    clock += 60_000;
+    succeeded(prod);
+    await svc.sweepFollowUps();
+    expect(svc.get(named.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+    expect(svc.get(global.id, undefined).state).toBe('pending');
+    succeeded(deploy);
+    await svc.sweepFollowUps();
+    expect(svc.get(global.id, undefined)).toMatchObject({
+      state: 'answered',
+      answer: { met: true, note: expect.stringContaining('pipeline prod-deploy succeeded') },
+    });
+    // Unknown project or pipeline: refused at request time.
+    expect(() => followUp(svc, ctl, { on: 'deployed', project: 'nope' })).toThrow('project nope');
+    expect(() => followUp(svc, ctl, { on: 'deployed', pipeline: 'prod', project: 'other' })).toThrow(
+      'no pipeline prod in project other',
+    );
+  });
+
+  it('a project session names only its own project', () => {
+    const svc = service();
+    const chat = session();
+    pipeline(other.id, 'prod');
+    expect(() => followUp(svc, chat, { on: 'deployed', project: 'other' })).toThrow(
+      "project other is not this session's project",
+    );
+    expect(when(followUp(svc, chat, { on: 'deployed', project: 'follow' })).project_id).toBe(project.id);
+    // Without a project: the session's own, stored as sent.
+    expect(when(followUp(svc, chat, { on: 'deployed' }))).toEqual({ on: 'deployed' });
   });
 });

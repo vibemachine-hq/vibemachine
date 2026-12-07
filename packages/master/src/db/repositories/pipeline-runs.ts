@@ -1,5 +1,5 @@
 import type { PipelineRun, PipelineRunStatus } from '@vibem/shared';
-import { and, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { pipelineFires, pipelineRunLogs, pipelineRuns } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
 
@@ -47,13 +47,14 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
      * The first succeeded run of a project's pipelines (of `pipelineId` when given) that started after `since`, oldest
      * first (`deployed:` follow-ups, VM-991).
      */
-    succeededSince(projectId: string, since: string, pipelineId?: string): PipelineRun | undefined {
+    /** A succeeded run started after `since`, of the project's pipelines (null: the global ones). */
+    succeededSince(projectId: string | null, since: string, pipelineId?: string): PipelineRun | undefined {
       return db
         .select()
         .from(pipelineRuns)
         .where(
           and(
-            eq(pipelineRuns.project_id, projectId),
+            projectId === null ? isNull(pipelineRuns.project_id) : eq(pipelineRuns.project_id, projectId),
             pipelineId ? eq(pipelineRuns.pipeline_id, pipelineId) : undefined,
             eq(pipelineRuns.status, 'succeeded'),
             sql`coalesce(${pipelineRuns.started_at}, ${pipelineRuns.created_at}) > ${since}`,
