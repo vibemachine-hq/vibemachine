@@ -11,6 +11,7 @@ import {
   NodeImageBuildResult,
   NodeRegistryTestResult,
   REGISTRY_TEST_PROTOCOL,
+  SCRIPT_SHARED_PROTOCOL,
   TEST_NODE_LABEL,
   type NodeImageBuildMessage,
   type NodeRegistryTestMessage,
@@ -1403,6 +1404,38 @@ export class NodeService {
     const parsed = ScriptRunResult.safeParse(res.result ?? {});
     if (!parsed.success) throw new Error('the node sent an invalid script result');
     return parsed.data;
+  }
+
+  /**
+   * `script.release` (protocol 42, VM-1152): the node removes the shared script workspace `key`. False when the node
+   * does not know the key; rejects when it is not connected or speaks an older protocol.
+   */
+  async releaseScriptWorkspace(nodeId: string, key: string): Promise<boolean> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      SCRIPT_SHARED_PROTOCOL,
+      'shared script workspaces',
+      RUN_START_TIMEOUT_MS,
+      (request_id) => ({ type: 'script.release', request_id, key }),
+    );
+    if (!res.ok) throw new Error(res.error?.message ?? 'the node could not release the workspace');
+    return (res.result as { released?: unknown } | undefined)?.released === true;
+  }
+
+  /**
+   * `script.stop` (protocol 42, VM-1152): the node stops the running script `id` (its `script.run` then ends with
+   * `stopped`). False when no such script runs there; rejects when it is not connected or speaks an older protocol.
+   */
+  async stopScript(nodeId: string, id: string): Promise<boolean> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      SCRIPT_SHARED_PROTOCOL,
+      'stopping scripts',
+      RUN_START_TIMEOUT_MS,
+      (request_id) => ({ type: 'script.stop', request_id, id }),
+    );
+    if (!res.ok) throw new Error(res.error?.message ?? 'the node could not stop the script');
+    return (res.result as { stopped?: unknown } | undefined)?.stopped === true;
   }
 
   /** `run.stop` on the run's node; false when the node is not connected or does not know the run. */

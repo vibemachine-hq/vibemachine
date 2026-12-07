@@ -6344,9 +6344,15 @@ wrapper that gives the command `$VIBEM_OUTPUT` and prints the file after a rando
 back over any transport that returns output. **node**: the node's `script.run` (`AutomationScripts.dispatch`); the
 step's env reaches the container as session env (fetched by the node like a run's secrets, never in a message or the
 container config) and it is **isolated**: no other project vault secret. The command travels the same way
-(`VIBEM_STEP_COMMAND`, unset before it runs). Each step has its own checkout for now: the first node step of a run
-records the commits it checked out and later node steps check out the same ones (sharing the files, and stopping
-the container on cancel, is VM-1152); the node enforces the step's timeout (at most 2 h). A global pipeline has no
+(`VIBEM_STEP_COMMAND`, unset before it runs). The first node step of a run records the commits it checked out and
+later node steps check out the same ones. *VM-1152 (node protocol 42):* the steps of a run without their own `ref`
+that check out the same repos on the same node share **one checkout** (`script.run.workspace_key` =
+`pipe-<run id>-<digest of the repo set>`): the first one checks out, later ones run in the same directory (files a
+step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
+end (`cleanup`) sends `script.release` to every node it used; a node removes a shared workspace nobody released after
+6 h without a script, and at its restart. A cancel (or master shutdown) sends `script.stop`: the node stops the
+step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
+container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. Every attempt starts with
 `ssh-keyscan` (a key exchange, no login); the pin is the step's `host_key`, else what the pipeline pinned for that

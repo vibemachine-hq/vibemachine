@@ -8,7 +8,7 @@ import type { Node, NodeScriptRunMessage, PipelineStep, ScriptRunResult } from '
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AutomationScripts } from '../src/automations/scripts.js';
 import type { MasterDatabase } from '../src/db/index.js';
-import { NodeTarget, stepCheckout, STEP_COMMAND_ENV } from '../src/pipelines/targets/node.js';
+import { NodeTarget, sharedWorkspaceKey, stepCheckout, STEP_COMMAND_ENV } from '../src/pipelines/targets/node.js';
 import { memoryDb } from './db.js';
 import { stepContext } from './pipeline-step-context.js';
 
@@ -18,7 +18,14 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
-function harness(opts: { result?: Partial<ScriptRunResult>; nodes?: Node[] } = {}) {
+function harness(
+  opts: {
+    result?: Partial<ScriptRunResult>;
+    nodes?: Node[];
+    proto?: number;
+    runScript?: (script: NodeScriptRunMessage['script']) => Promise<ScriptRunResult>;
+  } = {},
+) {
   const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   for (const name of ['app', 'web']) {
     db.repos.repos.create({
@@ -31,6 +38,8 @@ function harness(opts: { result?: Partial<ScriptRunResult>; nodes?: Node[] } = {
   }
   const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
   const sessions: { target: unknown; env: Record<string, string> }[] = [];
+  const released: [string, string][] = [];
+  const stopped: [string, string][] = [];
   let n = 0;
   const scripts: AutomationScripts = new AutomationScripts({
     repos: db.repos,
@@ -44,12 +53,17 @@ function harness(opts: { result?: Partial<ScriptRunResult>; nodes?: Node[] } = {
           { id: 'N1', name: 'pi', status: 'ready' } as Node,
           { id: 'N2', name: 'pc', status: 'ready' } as Node,
         ],
-      protocolOf: () => 32,
+      protocolOf: () => opts.proto ?? 32,
+      stopScript: (nodeId, id) => {
+        stopped.push([nodeId, id]);
+        return Promise.resolve(true);
+      },
       deployTargetsOf: (id) => (id === 'N2' ? ['web'] : []),
       runScript: (nodeId, script) => {
         sent.push({ nodeId, script });
         const env = scripts.sessionEnv(script.id);
         sessions.push({ target: scripts.sessionTarget(script.id), env });
+        if (opts.runScript) return opts.runScript(script);
         return new Promise((resolve) => {
           execFile('sh', ['-c', script.command], { env: { PATH: process.env.PATH, ...env } }, (err, stdout, stderr) => {
             const code = err ? ((err as { code?: number }).code ?? 1) : 0;
@@ -69,8 +83,15 @@ function harness(opts: { result?: Partial<ScriptRunResult>; nodes?: Node[] } = {
     },
   });
   let id = 0;
-  const target = new NodeTarget({ scripts, newId: () => `01JSTEP000000000000000000${++id}` });
-  return { project, target, sent, sessions };
+  const target = new NodeTarget({
+    scripts,
+    newId: () => `01JSTEP000000000000000000${++id}`,
+    release: (nodeId, key) => {
+      released.push([nodeId, key]);
+      return nodeId === 'N1' ? Promise.reject(new Error('node gone')) : Promise.resolve(true);
+    },
+  });
+  return { project, target, sent, sessions, released, stopped };
 }
 
 const step = (node: Record<string, unknown>, run: string, name = 'build'): PipelineStep =>
@@ -118,6 +139,71 @@ describe('NodeTarget', () => {
     await h.target.cleanup(ctx.run.id);
     await h.target.run(deploy);
     expect(h.sent[2]!.script.checkout).toBeUndefined();
+  });
+
+  it('protocol 42 (VM-1152): steps without a ref share one checkout per repo set and node, released at cleanup', async () => {
+    const h = harness({ proto: 42 });
+    const run = { project_id: h.project.id };
+    const key = sharedWorkspaceKey('01JRUN00000000000000000000', ['app']);
+    expect(key).toMatch(/^pipe-01jrun00000000000000000000-[0-9a-f]{10}$/);
+    expect(sharedWorkspaceKey('R', ['web', 'app'])).toBe(sharedWorkspaceKey('R', ['app', 'web', 'app']));
+    expect(sharedWorkspaceKey('R', undefined)).not.toBe(sharedWorkspaceKey('R', ['app']));
+    const build = stepContext(step({ repos: ['app'], node: 'pc' }, 'true'), { run });
+    await h.target.run(build);
+    expect(build.logged()).toContain('the checkout on pc stays for the later node steps of this run');
+    const test = stepContext(step({ repos: ['app'], node: 'pc' }, 'true', 'test'), { run });
+    await h.target.run(test);
+    expect(test.logged()).toContain('in the checkout earlier steps of this run used on pc');
+    // Its own ref: a fresh checkout; another repo set and another node: other workspaces.
+    await h.target.run(
+      stepContext(step({ repos: ['app'], node: 'pc', ref: { tag: 'v1' } }, 'true', 'tagged'), { run }),
+    );
+    await h.target.run(stepContext(step({ node: 'pc' }, 'true', 'all'), { run }));
+    await h.target.run(stepContext(step({ repos: ['app'], node: 'pi' }, 'true', 'other'), { run }));
+    expect(h.sent.map((s) => [s.nodeId, s.script.workspace_key])).toEqual([
+      ['N2', key],
+      ['N2', key],
+      ['N2', undefined],
+      ['N2', sharedWorkspaceKey('01JRUN00000000000000000000', undefined)],
+      ['N1', key],
+    ]);
+    // Cleanup releases each once per node (a failing node is only logged) and forgets them.
+    await h.target.cleanup('01JRUN00000000000000000000');
+    expect(h.released.sort()).toEqual(
+      [
+        ['N1', key],
+        ['N2', key],
+        ['N2', sharedWorkspaceKey('01JRUN00000000000000000000', undefined)],
+      ].sort(),
+    );
+    await h.target.cleanup('01JRUN00000000000000000000');
+    expect(h.released).toHaveLength(3);
+  });
+
+  it('older nodes (VM-1152): no workspace key, nothing to release; a cancel does not send script.stop', async () => {
+    const h = harness({ proto: 41 });
+    await h.target.run(stepContext(step({ repos: ['app'] }, 'true'), { run: { project_id: h.project.id } }));
+    expect(h.sent[0]!.script.workspace_key).toBeUndefined();
+    await h.target.cleanup('01JRUN00000000000000000000');
+    expect(h.released).toEqual([]);
+  });
+
+  it('a cancelled step is stopped on its node (protocol 42, VM-1152)', async () => {
+    let started!: () => void;
+    const running = new Promise<void>((r) => (started = r));
+    const h = harness({
+      proto: 42,
+      runScript: () => {
+        started();
+        return new Promise(() => undefined);
+      },
+    });
+    const ctx = stepContext(step({ node: 'pc' }, 'sleep 600'), { run: { project_id: h.project.id } });
+    const result = h.target.run(ctx);
+    await running;
+    ctx.abort();
+    await expect(result).rejects.toThrow();
+    expect(h.stopped).toEqual([['N2', '01JSTEP0000000000000000001']]);
   });
 
   it('fails on a timeout or OOM; names an unknown node; refuses global pipelines', async () => {

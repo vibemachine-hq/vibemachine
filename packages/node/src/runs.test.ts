@@ -3569,6 +3569,87 @@ describe('automation scripts (task 356)', () => {
     expect((runtime.started.at(-1)!.mounts ?? []).map((m) => m.target)).not.toContain('/vibem/tools');
   });
 
+  it('a shared workspace (protocol 42, VM-1152): one checkout for the scripts of a key, removed by script.release', async () => {
+    const released: string[] = [];
+    const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
+    const ex = new RunExecutor({
+      ...opts,
+      workspace: {
+        ...opts.workspace,
+        release: (_slug, id) => {
+          released.push(id);
+          return Promise.resolve();
+        },
+      },
+    });
+    ex.attach(channel);
+    const KEY = 'pipe-run1-abc';
+    runtime.script({ output: ['built'], exitCode: 0 });
+    await ex.script(spec({ workspace_key: KEY, checkout: { tag: 'v1' } }));
+    runtime.script({ output: ['deployed'], exitCode: 0 });
+    const second = await ex.script(
+      spec({ id: '01M8A0000000000000000000S2', workspace_key: KEY, checkout: { tag: 'v2' } }),
+    );
+    expect(second.exit_code).toBe(0);
+    // Checked out once, in the key's directory; both containers ran there; nothing released yet.
+    expect(prepared).toHaveLength(1);
+    expect(prepared[0]).toMatchObject({ sessionId: KEY, start: { tag: 'v1' } });
+    expect(runtime.started.map((s) => s.cwd)).toEqual([`/work/${KEY}`, `/work/${KEY}`]);
+    expect(released).toEqual([]);
+    expect(ex.sharedScriptWorkspaces()).toEqual([KEY]);
+    // Another project cannot use the key.
+    await expect(
+      ex.script(spec({ id: '01M8A0000000000000000000S3', workspace_key: KEY, project_slug: 'beta' })),
+    ).rejects.toThrow(/another project/);
+    expect(await ex.releaseScriptWorkspace(KEY)).toEqual({ released: true });
+    expect(released).toEqual([KEY]);
+    expect(ex.sharedScriptWorkspaces()).toEqual([]);
+    expect(await ex.releaseScriptWorkspace(KEY)).toEqual({ released: false });
+    // Without a key: its own checkout, released after it.
+    runtime.script({ output: [], exitCode: 0 });
+    await ex.script(spec());
+    expect(released).toEqual([KEY, SCRIPT]);
+  });
+
+  it('a shared workspace: a failed checkout is dropped; an unreleased one goes when idle (VM-1152)', async () => {
+    const released: string[] = [];
+    const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
+    let fail = true;
+    const ex = new RunExecutor({
+      ...opts,
+      sharedScriptIdleMs: 20,
+      workspace: {
+        ...opts.workspace,
+        prepare: (input) => (fail ? Promise.reject(new Error('clone failed')) : opts.workspace.prepare(input)),
+        release: (_slug, id) => {
+          released.push(id);
+          return Promise.resolve();
+        },
+      },
+    });
+    ex.attach(channel);
+    await expect(ex.script(spec({ workspace_key: 'k1' }))).rejects.toThrow(/clone failed/);
+    expect(released).toEqual(['k1']);
+    expect(ex.sharedScriptWorkspaces()).toEqual([]);
+    fail = false;
+    runtime.script({ output: [], exitCode: 0 });
+    await ex.script(spec({ workspace_key: 'k1' }));
+    expect(ex.sharedScriptWorkspaces()).toEqual(['k1']);
+    await until(() => ex.sharedScriptWorkspaces().length === 0);
+    await until(() => released.length === 2);
+    expect(released).toEqual(['k1', 'k1']);
+  });
+
+  it('script.stop (protocol 42, VM-1152): the container is stopped and the result says so; unknown ids: false', async () => {
+    runtime.script({ hang: true });
+    const running = executor.script(spec());
+    await until(() => runtime.started.length === 1);
+    expect(await executor.stopScript(SCRIPT)).toEqual({ stopped: true });
+    const res = await running;
+    expect(res).toMatchObject({ stopped: true, timed_out: false });
+    expect(await executor.stopScript(SCRIPT)).toEqual({ stopped: false });
+  });
+
   it('reports a failing exit and stops the container after its timeout', async () => {
     runtime.script({ output: ['boom'], exitCode: 3 });
     expect(await executor.script(spec())).toMatchObject({ exit_code: 3, output: 'boom', timed_out: false });

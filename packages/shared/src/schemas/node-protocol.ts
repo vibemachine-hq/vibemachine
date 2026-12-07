@@ -1504,11 +1504,49 @@ export const NodeScriptRunMessage = z.object({
      * (Nix profiles: the docker CLI and compose from `docker-client`), without any Docker socket of the node.
      */
     tools: z.boolean().optional(),
+    /**
+     * A checkout shared by several scripts (protocol 42, VM-1152: the steps of one pipeline run on this node): the
+     * first script with the key checks out (`checkout`, `repos`) and the node keeps the workspace after it ends;
+     * later scripts with the key run in the same directory, so files a step leaves are there for the next one (their
+     * own `checkout` is ignored). Removed by `script.release`, else after {@link SHARED_SCRIPT_WORKSPACE_IDLE_MS}
+     * without a script, and when the node restarts.
+     */
+    workspace_key: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
+      .optional(),
   }),
 });
 
 /** First protocol whose `script.run` takes `tools` (VM-849). */
 export const SCRIPT_TOOLS_PROTOCOL = 40;
+/** First protocol with `script.run.workspace_key`, `script.release` and `script.stop` (VM-1152). */
+export const SCRIPT_SHARED_PROTOCOL = 42;
+/** A shared script workspace nobody used for this long is removed by the node (a master that never released it). */
+export const SHARED_SCRIPT_WORKSPACE_IDLE_MS = 6 * 3600_000;
+
+/**
+ * Master → node (protocol 42, VM-1152): remove the shared script workspace `key` (`script.run.workspace_key`). A
+ * script still running in it keeps it until it ends. Answered by `command.result` `{released}` (false = unknown key).
+ */
+export const NodeScriptReleaseMessage = z.object({
+  type: z.literal('script.release'),
+  request_id: z.string().min(1).max(64),
+  key: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+});
+export type NodeScriptReleaseMessage = z.infer<typeof NodeScriptReleaseMessage>;
+
+/**
+ * Master → node (protocol 42, VM-1152): stop the running script `id` (a cancelled pipeline step): its container gets
+ * the stop signal and is killed after the node's grace period; the `script.run` then ends with `stopped: true`.
+ * Answered by `command.result` `{stopped}` (false = no such script running).
+ */
+export const NodeScriptStopMessage = z.object({
+  type: z.literal('script.stop'),
+  request_id: z.string().min(1).max(64),
+  id: Ulid,
+});
+export type NodeScriptStopMessage = z.infer<typeof NodeScriptStopMessage>;
 export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;
 
 /** `command.result.result` of a `script.run`. */
@@ -1523,6 +1561,8 @@ export const ScriptRunResult = z.object({
   commits: z.record(z.string(), z.string()).optional(),
   /** Results of `health_checks` in their order (VM-258); absent when none were asked or the command failed. */
   health: z.array(HealthCheckResult).optional(),
+  /** Ended by `script.stop` (protocol 42, VM-1152). */
+  stopped: z.boolean().optional(),
 });
 export type ScriptRunResult = z.infer<typeof ScriptRunResult>;
 
@@ -2089,6 +2129,8 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRunGitStatusMessage,
   NodeRunSteerMessage,
   NodeScriptRunMessage,
+  NodeScriptReleaseMessage,
+  NodeScriptStopMessage,
   NodeToolsListMessage,
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,

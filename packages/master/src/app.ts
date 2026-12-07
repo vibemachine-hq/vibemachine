@@ -4007,7 +4007,14 @@ export async function buildApp({
         };
         // node, docker, portainer and kubernetes steps run on nodes (script.run) through the node target (VM-849/850/851).
         const nodeTargets = (scripts: AutomationScripts): PipelineTargets => {
-          const node = new NodeTarget({ scripts });
+          const node = new NodeTarget({
+            scripts,
+            // A run's shared step checkouts go at its end (VM-1152).
+            ...(nodeService
+              ? { release: (nodeId: string, key: string) => nodeService.releaseScriptWorkspace(nodeId, key) }
+              : {}),
+            log: (msg, data) => app.log.warn(data ?? {}, msg),
+          });
           return {
             node,
             docker: new DockerTarget({

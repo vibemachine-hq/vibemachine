@@ -43,6 +43,7 @@ import {
   managedLabels,
   planRunNetwork,
   SCRIPT_OUTPUT_MAX_BYTES,
+  SHARED_SCRIPT_WORKSPACE_IDLE_MS,
   VIBEM_LABELS,
   RUN_GIT_STATUS_MAX_SHAS,
   RUN_LOG_OUTPUT_MAX,
@@ -310,6 +311,8 @@ export interface RunExecutorOptions {
   accountWaitMs?: number;
   /** Grace between SIGINT and kill on stop/timeout (default 10 s). */
   stopGraceMs?: number;
+  /** Idle time after which an unreleased shared script workspace is removed (VM-1152; tests). */
+  sharedScriptIdleMs?: number;
   /** HTTP of deployment health checks (VM-258; tests). */
   fetch?: typeof fetch;
   /** Between tries of an http health check (default 2 s; tests). */
@@ -482,6 +485,27 @@ export const RUN_PUSH_GIT_TIMEOUT_MS = 45_000;
 export const RUN_GIT_STATUS_CACHE_MS = 3_000;
 
 /** One run's reading of its events: the last result, a limit, the last error. */
+/** `script.stop` of one running script (VM-1152). */
+interface ScriptStopControl {
+  stopped: boolean;
+  handle?: RuntimeHandle;
+}
+
+/** A checkout shared by the scripts with one `workspace_key` (VM-1152). */
+interface SharedScriptWorkspace {
+  projectSlug: string;
+  repos: ScriptStart['repos'];
+  ready: Promise<{ ws: PreparedWorkspace; container: { files?: Record<string, string>; extraHosts?: string[] } }>;
+  /** Scripts using it now (also those waiting for its checkout). */
+  users: number;
+  /** `script.release` came (or it idled out): removed once no script uses it, no new script joins. */
+  releasing: boolean;
+  /** Its checkout failed: removed with its last user. */
+  broken: boolean;
+  dropped?: boolean;
+  idle?: NodeJS.Timeout;
+}
+
 interface Tally {
   result?: boolean;
   limit?: string;
@@ -494,6 +518,10 @@ export class RunExecutor {
   private readonly active = new Map<string, ActiveRun>();
   /** Automation scripts in progress (task 356): their session dirs survive a reap like those of runs. */
   private readonly scripts = new Set<string>();
+  /** Running scripts' stop controls (protocol 42, VM-1152: `script.stop`). */
+  private readonly scriptStops = new Map<string, ScriptStopControl>();
+  /** Checkouts shared by the scripts with one `workspace_key` (VM-1152), kept until `script.release` or idle. */
+  private readonly sharedScripts = new Map<string, SharedScriptWorkspace>();
   /** Runs idle in their kept session dir here (task 490): session shells start on their worktree. */
   private readonly kept = new Map<string, KeptSession>();
   /** Session shell containers per run (task 490), stopped when the run's session is released here. */
@@ -686,7 +714,7 @@ export class RunExecutor {
     };
     const runtime = this.opts.runtime as Reaping;
     const host = this.opts.hostRuntime as Reaping | undefined;
-    const active = new Set([...this.active.keys(), ...this.scripts]);
+    const active = new Set([...this.active.keys(), ...this.scripts, ...this.sharedScripts.keys()]);
     // Workspace terminals the previous node process left open (task 498): their checkouts stay until their work is
     // committed and pushed; their old containers go with the other orphans.
     const leftovers = (await this.loadTerminalStates()).filter(
@@ -1321,9 +1349,18 @@ export class RunExecutor {
     const channel = this.channel;
     if (!channel) throw new Error('the node channel is not ready');
     if (this.scripts.has(spec.id) || this.active.has(spec.id)) throw new Error(`script ${spec.id} is already running`);
+    const key = spec.workspace_key;
+    const existing = key ? this.sharedScripts.get(key) : undefined;
+    if (existing && existing.projectSlug !== spec.project_slug) {
+      throw new Error(`the shared workspace ${key} belongs to another project`);
+    }
+    if (existing?.releasing) throw new Error(`the shared workspace ${key} is being released`);
     // A deployment's target (task VM-231) is checked before anything is checked out.
     const target = spec.deploy_target ? await this.deployTarget(spec.deploy_target) : undefined;
     this.scripts.add(spec.id);
+    const stop: ScriptStopControl = { stopped: false };
+    this.scriptStops.set(spec.id, stop);
+    let shared: SharedScriptWorkspace | undefined;
     const started = this.now();
     let ws: PreparedWorkspace | undefined;
     let handle: RuntimeHandle | undefined;
@@ -1335,31 +1372,57 @@ export class RunExecutor {
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`script ${spec.id}: ${msg}`));
       const ssh = await this.sshProxy(secrets);
-      const checkout = await this.sessionCheckout(
-        `script ${spec.id}`,
-        {
-          projectSlug: spec.project_slug,
-          sessionId: spec.id,
-          branch: spec.branch,
-          repos: spec.repos,
-          ...(credentials ? { credentials } : {}),
-          ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
-          ...(ssh ? { ssh } : {}),
-          // A deployment's source (VM-255): exact commits, or a branch/tag in the repos that have it.
-          ...(spec.checkout ? { start: spec.checkout } : {}),
-        },
-        {
-          id: spec.id,
-          project_id: spec.project_id,
-          mode: 'script',
-          network: { policy: 'full', allow: [] },
-          provider: 'claude',
-          repos: spec.repos,
-          resources: spec.resources,
-        },
-        secrets,
-      );
+      const checkOut = () =>
+        this.sessionCheckout(
+          `script ${spec.id}`,
+          {
+            projectSlug: spec.project_slug,
+            sessionId: key ?? spec.id,
+            branch: spec.branch,
+            repos: spec.repos,
+            ...(credentials ? { credentials } : {}),
+            ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
+            ...(ssh ? { ssh } : {}),
+            // A deployment's source (VM-255): exact commits, or a branch/tag in the repos that have it.
+            ...(spec.checkout ? { start: spec.checkout } : {}),
+          },
+          {
+            id: spec.id,
+            project_id: spec.project_id,
+            mode: 'script',
+            network: { policy: 'full', allow: [] },
+            provider: 'claude',
+            repos: spec.repos,
+            resources: spec.resources,
+          },
+          secrets,
+        );
+      // A shared workspace (VM-1152): the first script with the key checks out, the others wait for it and reuse it.
+      if (key) {
+        shared = this.sharedScripts.get(key);
+        if (shared?.releasing) throw new Error(`the shared workspace ${key} is being released`);
+        if (!shared) {
+          const entry: SharedScriptWorkspace = {
+            projectSlug: spec.project_slug,
+            repos: spec.repos,
+            users: 0,
+            releasing: false,
+            broken: false,
+            ready: checkOut().catch((err: unknown) => {
+              entry.broken = true;
+              throw err;
+            }),
+          };
+          this.sharedScripts.set(key, entry);
+          shared = entry;
+        }
+        shared.users++;
+        if (shared.idle) clearTimeout(shared.idle);
+        shared.idle = undefined;
+      }
+      const checkout = shared ? await shared.ready : await checkOut();
       ws = checkout.ws;
+      if (stop.stopped) throw new Error(`script ${spec.id} was stopped before it started`);
       // A deployment to a node deploy target (task VM-231): the target's scoped Docker socket as the container's
       // docker.sock, its env, and the project's tools (Nix profiles: docker CLI and compose from `docker-client`).
       const deploy: { env: Record<string, string>; mounts: PreparedWorkspace['mounts'] } = { env: {}, mounts: [] };
@@ -1431,6 +1494,8 @@ export class RunExecutor {
       handle = await this.opts.runtime.start(startSpec);
       let timedOut = false;
       const running = handle;
+      stop.handle = running;
+      if (stop.stopped) void running.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       timer = setTimeout(() => {
         timedOut = true;
         void running.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
@@ -1447,6 +1512,7 @@ export class RunExecutor {
         healthy && spec.health_checks?.length ? await this.healthChecks(spec.health_checks, startSpec) : undefined;
       return {
         ...(health ? { health } : {}),
+        ...(stop.stopped ? { stopped: true } : {}),
         exit_code: exit.exitCode,
         output: tail.text(),
         truncated: tail.truncated,
@@ -1463,13 +1529,76 @@ export class RunExecutor {
       // The deploy socket goes with the container (what the deploy started keeps running).
       await proxy?.close().catch(() => undefined);
       this.scripts.delete(spec.id);
-      // Also after a checkout that failed half-way (session dir, SSH key dir).
-      if (this.opts.workspace.release) {
+      this.scriptStops.delete(spec.id);
+      if (key && shared) {
+        // A shared workspace stays for the next script with the key unless its checkout failed or it is released.
+        shared.users--;
+        if (shared.broken || shared.releasing) await this.dropSharedScript(key, shared);
+        else if (shared.users === 0) this.idleSharedScript(key, shared);
+      } else if (this.opts.workspace.release) {
+        // Also after a checkout that failed half-way (session dir, SSH key dir).
         await this.opts.workspace
           .release(spec.project_slug, spec.id, spec.repos)
           .catch((err: Error) => this.opts.log?.(`script ${spec.id}: releasing the workspace failed: ${err.message}`));
       }
     }
+  }
+
+  /**
+   * `script.release` (protocol 42, VM-1152): removes the shared script workspace `key`; a script still running in it
+   * keeps it until it ends. False when the node has no such workspace.
+   */
+  async releaseScriptWorkspace(key: string): Promise<{ released: boolean }> {
+    const entry = this.sharedScripts.get(key);
+    if (!entry) return { released: false };
+    entry.releasing = true;
+    await this.dropSharedScript(key, entry);
+    return { released: true };
+  }
+
+  /**
+   * `script.stop` (protocol 42, VM-1152): stops the running script `id` (its container gets the stop signal, killed
+   * after the grace period); its `script.run` ends with `stopped: true`. False when no such script runs here.
+   */
+  stopScript(id: string): Promise<{ stopped: boolean }> {
+    const control = this.scriptStops.get(id);
+    if (!control) return Promise.resolve({ stopped: false });
+    control.stopped = true;
+    void control.handle?.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+    return Promise.resolve({ stopped: true });
+  }
+
+  /** The shared script workspaces this node keeps (tests, diagnostics). */
+  sharedScriptWorkspaces(): string[] {
+    return [...this.sharedScripts.keys()];
+  }
+
+  /** Arms the idle removal of a shared workspace no script uses ({@link SHARED_SCRIPT_WORKSPACE_IDLE_MS}). */
+  private idleSharedScript(key: string, entry: SharedScriptWorkspace): void {
+    if (entry.idle) clearTimeout(entry.idle);
+    entry.idle = setTimeout(() => {
+      entry.idle = undefined;
+      if (entry.users > 0) return;
+      this.opts.log?.(
+        `shared script workspace ${key}: unused for ${SHARED_SCRIPT_WORKSPACE_IDLE_MS / 3600_000} h, removed`,
+      );
+      entry.releasing = true;
+      void this.dropSharedScript(key, entry);
+    }, this.opts.sharedScriptIdleMs ?? SHARED_SCRIPT_WORKSPACE_IDLE_MS);
+    entry.idle.unref?.();
+  }
+
+  /** Removes a shared workspace once no script runs in it (once). */
+  private async dropSharedScript(key: string, entry: SharedScriptWorkspace): Promise<void> {
+    if (entry.users > 0 || entry.dropped) return;
+    entry.dropped = true;
+    if (entry.idle) clearTimeout(entry.idle);
+    if (this.sharedScripts.get(key) === entry) this.sharedScripts.delete(key);
+    // A checkout still being made is awaited, so its directory goes too.
+    await entry.ready.catch(() => undefined);
+    await this.opts.workspace
+      .release?.(entry.projectSlug, key, entry.repos)
+      .catch((err: Error) => this.opts.log?.(`shared script workspace ${key}: releasing failed: ${err.message}`));
   }
 
   /**

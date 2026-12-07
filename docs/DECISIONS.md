@@ -3897,3 +3897,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   production; both emptying paths are closed). (2) The strategy discards a measured capacity below 1/5 of its
   reference (same-provider peers per plan unit, else the plan's nominal) and uses the reference; the reason says so.
   Larger estimates are not capped: a broken peer would otherwise drag a healthy account down.
+- **2026-12-07 — Pipeline node steps share one checkout per run and node; a cancel stops the step (task VM-1152).**
+  (1) The node keeps a script workspace under a key the master chooses (`script.run.workspace_key`, protocol 42) instead
+  of the pipeline uploading files between steps: one per pipeline run, node and repo set (`pipe-<run>-<digest>`), so a
+  step limited to other repos or with its own `ref` keeps a fresh checkout and never sees a different tree. The first
+  script with the key checks out; the others' `checkout` is ignored there (the commits are pinned by the run anyway).
+  (2) Lifetime: `script.release` at the run's end, else 6 h idle on the node, else the node's restart reap — a master
+  that crashes mid-run cannot leak checkouts for long. (3) `script.stop` stops the container (grace, then kill) and the
+  result says `stopped`; older nodes keep the per-step checkout and end a cancelled step at its timeout.
