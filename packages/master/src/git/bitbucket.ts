@@ -8,8 +8,9 @@
  * e-mail address), else the account's user name (app passwords).
  *
  * Files are committed through `POST /src` (one commit, also into an empty repo). Like GitHub, no per-run tokens are
- * minted (`scopedTokens` false). Branch restrictions and server-side merges (VM-1161) and webhooks (VM-1162) come
- * later: until then `branchProtection`/`merge` are off and pull requests and pushes are polled.
+ * minted (`scopedTokens` false). Branch restrictions (no force push, no deletion, pushes only by the credential's
+ * account) and server-side merges through a pull request (VM-1161). Repo webhooks to the master signed with the
+ * project's secret (`X-Hub-Signature`, VM-1162).
  */
 import type { FetchLike } from './fetch.js';
 import { fetchFailure } from './fetch.js';
@@ -21,6 +22,7 @@ import {
   jsonRequest,
   providerBaseUrl,
   serverMessage,
+  sleep,
   stripQuery,
   type JsonResponse,
 } from './provider-http.js';
@@ -30,10 +32,16 @@ import {
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
+  type DeleteMergedBranchInput,
+  type DeleteMergedBranchResult,
+  type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
   type ListPullRequestsOptions,
+  type MergeBranchInput,
+  type MergeBranchResult,
   type OpenPullRequestInput,
+  type ProtectBranchesInput,
   type ProviderComment,
   type PullRequestInfo,
   type ReadFileInput,
@@ -60,14 +68,18 @@ export interface BitbucketProviderOptions {
   fetch?: FetchLike;
   /** Per-request timeout (default 15 s). */
   timeoutMs?: number;
+  /** How long `mergeBranch` waits for a merge Bitbucket finishes in the background (default 20 s). */
+  mergeWaitMs?: number;
 }
 
 /** What Bitbucket Cloud cannot do (yet) here, shown by `check()`. */
 export const BITBUCKET_DEGRADED = [
   "No per-run tokens: nodes clone and push with this credential; runs fetch through the master's read-only git proxy.",
-  'Branch restrictions and server-side merges are not supported yet (VM-1161): merges run on the node.',
-  'No webhooks yet (VM-1162): pull requests are polled every git.poll_minutes.',
 ];
+
+/** Added for an access token: it has no account to restrict pushes to. */
+export const BITBUCKET_ACCESS_TOKEN_DEGRADED =
+  'An access token has no account: branch restrictions forbid force pushes and deletion but cannot limit pushes to it.';
 
 interface BbRepo {
   slug: string;
@@ -106,6 +118,20 @@ interface BbComment {
   deleted?: boolean;
 }
 
+interface BbRestriction {
+  id: number;
+  kind: string;
+  branch_match_kind?: string;
+  pattern?: string;
+  users?: { uuid?: string }[];
+  groups?: unknown[];
+}
+
+interface BbDiffstat {
+  old?: { path?: string } | null;
+  new?: { path?: string } | null;
+}
+
 interface Page<T> {
   values?: T[];
   next?: string;
@@ -122,8 +148,8 @@ export class BitbucketProvider implements GitProvider {
     repos: true,
     scopedTokens: false,
     pullRequests: true,
-    branchProtection: false,
-    merge: false,
+    branchProtection: true,
+    merge: true,
   };
   readonly url: string;
   private readonly fetchFn: FetchLike;
@@ -151,7 +177,7 @@ export class BitbucketProvider implements GitProvider {
         throw new GitProviderError('not_found', `Bitbucket workspace "${this.workspace}" does not exist`, 404);
       }
       status.owner = ws.body?.slug ?? this.workspace;
-      status.degraded = [...BITBUCKET_DEGRADED];
+      status.degraded = [...BITBUCKET_DEGRADED, ...(this.opts.username ? [] : [BITBUCKET_ACCESS_TOKEN_DEGRADED])];
       status.ok = true;
     } catch (err) {
       status.error = err instanceof Error ? err.message : String(err);
@@ -399,6 +425,195 @@ export class BitbucketProvider implements GitProvider {
       });
     }
     return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+  }
+
+  // ── branch restrictions and server-side merges (VM-1161) ───────────────────
+
+  /**
+   * Branch restrictions on each listed branch (glob pattern = the name, so they apply before the branch exists): no
+   * force push (`force`), no deletion (`delete`) and — with a user credential — pushes and merges only by the
+   * credential's account (`push`, the account added to an existing rule's users). An access token has no account
+   * (`/user` is refused), so it gets no push rule; runs never hold the credential either way. Idempotent: existing
+   * rules are kept, only missing ones are created.
+   */
+  async protectBranches(input: ProtectBranchesInput): Promise<void> {
+    const base = `${this.repoPath(input.repo)}/branch-restrictions`;
+    const existing = await this.pages<BbRestriction>(base);
+    const me = this.opts.username ? await this.accountUuid() : null;
+    const rule = (kind: string, branch: string) =>
+      existing.find((r) => r.kind === kind && r.pattern === branch && (r.branch_match_kind ?? 'glob') === 'glob');
+    for (const branch of [...new Set(input.branches)]) {
+      for (const kind of ['force', 'delete']) {
+        if (rule(kind, branch)) continue;
+        await this.request('POST', base, {
+          body: { kind, branch_match_kind: 'glob', pattern: branch, users: [], groups: [] },
+        });
+      }
+      if (!me) continue;
+      const push = rule('push', branch);
+      if (!push) {
+        await this.request('POST', base, {
+          body: { kind: 'push', branch_match_kind: 'glob', pattern: branch, users: [{ uuid: me }], groups: [] },
+        });
+      } else if (!(push.users ?? []).some((u) => u.uuid === me)) {
+        await this.request('PUT', `${base}/${push.id}`, {
+          body: {
+            kind: 'push',
+            branch_match_kind: 'glob',
+            pattern: branch,
+            users: [...(push.users ?? []).filter((u) => u.uuid).map((u) => ({ uuid: u.uuid })), { uuid: me }],
+            groups: push.groups ?? [],
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * Post-run merge on the server. Bitbucket cannot move a branch through its API, so the master merges a pull request
+   * of `head` into `base` (an open one is reused): fast-forward when `base` is an ancestor of `head`, else (or when the
+   * fast-forward is refused because `base` moved) a merge commit. A missing `base` is created at `head`. A conflict
+   * changes nothing: a pull request opened for the merge is declined again and the files `head` changes are listed.
+   */
+  async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
+    const repo = this.repoPath(input.repo);
+    const headSha = await this.branchHead(input.repo, input.head);
+    if (headSha === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    const baseSha = await this.branchHead(input.repo, input.base);
+    if (baseSha === null) {
+      await this.request('POST', `${repo}/refs/branches`, { body: { name: input.base, target: { hash: headSha } } });
+      if (input.deleteHead) await this.deleteBranch(input.repo, input.head);
+      return { status: 'fast_forward', sha: headSha };
+    }
+    if (baseSha === headSha) return { status: 'up_to_date' };
+    const mergeBase = await this.mergeBase(input.repo, baseSha, headSha);
+    if (mergeBase === headSha) return { status: 'up_to_date' };
+    const pulls = `${repo}/pullrequests`;
+    const q = `source.branch.name="${input.head}" AND destination.branch.name="${input.base}" AND state="OPEN"`;
+    const open = await this.request<Page<BbPull>>('GET', `${pulls}?q=${enc(q)}&pagelen=1`);
+    let pr = open.body?.values?.[0];
+    const opened = !pr;
+    if (!pr) {
+      const created = await this.request<BbPull>('POST', pulls, {
+        body: {
+          title: input.title,
+          description: '',
+          source: { branch: { name: input.head } },
+          destination: { branch: { name: input.base } },
+          close_source_branch: false,
+        },
+      });
+      pr = created.body!;
+    }
+    const strategies = mergeBase === baseSha ? ['fast_forward', 'merge_commit'] : ['merge_commit'];
+    for (const strategy of strategies) {
+      const res = await this.request<BbPull>('POST', `${pulls}/${pr.id}/merge`, {
+        body: {
+          type: 'pullrequest',
+          message: input.title,
+          close_source_branch: input.deleteHead === true,
+          merge_strategy: strategy,
+        },
+        allow: [202, 400, 409],
+      });
+      let merged: BbPull | null = res.status === 200 ? (res.body ?? null) : null;
+      if (res.status === 202) merged = await this.mergeTask(res.headers.get('location'), input);
+      if (merged) {
+        const ff = strategy === 'fast_forward';
+        // The pull request names the merge commit by an abbreviated hash: the branch has the full one.
+        const sha = ff
+          ? headSha
+          : ((await this.branchHead(input.repo, input.base)) ?? merged.merge_commit?.hash ?? null);
+        return { status: ff ? 'fast_forward' : 'merged', sha };
+      }
+      const msg = serverMessage(res.body);
+      if (strategy === 'fast_forward' && !/conflict/i.test(msg)) continue;
+      if (opened) await this.request('POST', `${pulls}/${pr.id}/decline`, { allow: [400, 404, 409] });
+      if (res.status === 409 || /conflict/i.test(msg)) {
+        return { status: 'conflict', files: await this.changedFiles(input.repo, headSha, baseSha) };
+      }
+      throw new GitProviderError(
+        'invalid',
+        `Bitbucket refused to merge ${input.head} into ${input.base} (${res.status})${msg}`,
+        res.status,
+      );
+    }
+    throw new GitProviderError('invalid', `Bitbucket did not merge ${input.head} into ${input.base}`);
+  }
+
+  async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
+    const baseSha = await this.branchHead(input.repo, input.base);
+    if (baseSha === null) return 'missing';
+    const sha = await this.branchHead(input.repo, input.branch);
+    if (sha === null) return 'missing';
+    if (sha !== baseSha && (await this.mergeBase(input.repo, baseSha, sha)) !== sha) return 'not_merged';
+    return (await this.deleteBranch(input.repo, input.branch)) ? 'deleted' : 'missing';
+  }
+
+  /** The `uuid` of the credential's account; null when Bitbucket names none. */
+  private async accountUuid(): Promise<string | null> {
+    const r = await this.request<{ uuid?: string }>('GET', '/user', { allow: [401, 403, 404] });
+    return r.status === 200 ? (r.body?.uuid ?? null) : null;
+  }
+
+  /** The best common ancestor of two commits; null when they share none. */
+  private async mergeBase(repo: string, a: string, b: string): Promise<string | null> {
+    const r = await this.request<{ hash?: string }>('GET', `${this.repoPath(repo)}/merge-base/${a}..${b}`, {
+      allow: [404],
+    });
+    return r.status === 200 ? (r.body?.hash ?? null) : null;
+  }
+
+  /** Files `head` changes since its merge base with `base` (Bitbucket's `a..b` = what `a` adds over `b`). */
+  private async changedFiles(repo: string, head: string, base: string): Promise<string[]> {
+    const stats = await this.pages<BbDiffstat>(`${this.repoPath(repo)}/diffstat/${head}..${base}`);
+    return [...new Set(stats.map((d) => d.new?.path ?? d.old?.path ?? '').filter(Boolean))];
+  }
+
+  private async deleteBranch(repo: string, branch: string): Promise<boolean> {
+    const r = await this.request('DELETE', `${this.repoPath(repo)}/refs/branches/${encPath(branch)}`, {
+      allow: [404],
+    });
+    return r.status !== 404;
+  }
+
+  /** Polls a merge Bitbucket finishes in the background (202 + task-status link) until it succeeds. */
+  private async mergeTask(location: string | null, input: MergeBranchInput): Promise<BbPull | null> {
+    const path = location?.startsWith(`${BITBUCKET_API}/`) ? location.slice(BITBUCKET_API.length) : null;
+    if (!path) return null;
+    const deadline = Date.now() + (this.opts.mergeWaitMs ?? 20_000);
+    for (;;) {
+      const t = await this.request<{ task_status?: string; merge_result?: BbPull }>('GET', path);
+      if (t.body?.task_status === 'SUCCESS') return t.body.merge_result ?? { id: 0, title: '', state: 'MERGED' };
+      if (Date.now() >= deadline) {
+        throw new GitProviderError('unavailable', `Bitbucket did not finish merging ${input.head} into ${input.base}`);
+      }
+      await sleep(500);
+    }
+  }
+
+  // ── webhooks (VM-1162) ───────────────────────────────────────────────────
+
+  /**
+   * The repo's webhook to the master: one hook per URL with the events and the secret (Bitbucket signs each delivery,
+   * `X-Hub-Signature: sha256=…`); an existing hook with the same URL is updated (events, secret, active).
+   */
+  async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
+    const base = `${this.repoPath(input.repo)}/hooks`;
+    const existing = (await this.pages<{ uuid?: string; url?: string }>(base)).find((h) => h.url === input.url);
+    const body = {
+      description: 'VibeMachine',
+      url: input.url,
+      active: true,
+      secret: input.secret,
+      events: input.events,
+    };
+    const r = existing?.uuid
+      ? await this.request('PUT', `${base}/${enc(existing.uuid)}`, { body, allow: [400] })
+      : await this.request('POST', base, { body, allow: [400] });
+    if (r.status >= 300)
+      throw new GitProviderError('invalid', `Bitbucket refused the webhook${serverMessage(r.body)}`, r.status);
+    return { status: existing?.uuid ? 'updated' : 'created', events: [...input.events] };
   }
 
   // ── plumbing ───────────────────────────────────────────────────────────────

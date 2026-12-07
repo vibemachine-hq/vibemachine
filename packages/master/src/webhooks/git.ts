@@ -1,18 +1,20 @@
 /**
  * External triggers from the git server (SPEC §17.13, tasks VM-14, VM-781): `POST /api/v1/webhooks/<kind>/:project`
- * (`gitea`, `github`, `gitlab`) receives the repo webhooks `POST /projects/:id/git/webhooks` installs. Deliveries are
- * authenticated with the project's webhook secret from the vault — no bearer token, no session: Gitea and GitHub sign
- * the body (HMAC-SHA256, `X-Gitea-Signature` or `X-Hub-Signature-256: sha256=…`), GitLab sends the secret itself
- * (`X-Gitlab-Token`, compared in constant time). Answered at once (202), handled afterwards:
+ * (`gitea`, `github`, `gitlab`, `bitbucket`) receives the repo webhooks `POST /projects/:id/git/webhooks` installs.
+ * Deliveries are authenticated with the project's webhook secret from the vault — no bearer token, no session: Gitea,
+ * GitHub and Bitbucket sign the body (HMAC-SHA256, `X-Gitea-Signature`, `X-Hub-Signature-256: sha256=…` or Bitbucket's
+ * `X-Hub-Signature: sha256=…`), GitLab sends the secret itself (`X-Gitlab-Token`, compared in constant time). Answered
+ * at once (202), handled afterwards:
  * - issue, comment, pull request and review events → a provider sync pass of the project soon (coalesced), so issues
  *   become tasks and review comments task notes without waiting for `git.poll_minutes` (VM-21);
  * - CI failures (`status` failure/error, `workflow_job`/`workflow_run` completed with conclusion failure, a GitLab
- *   `pipeline` that failed) → on the head
+ *   `pipeline` that failed, a Bitbucket `repo:commit_status_*` with state FAILED) → on the head
  *   branch of an open pull request VibeMachine opened: a note on its tasks; on `merge_to`/the default branch: one open
  *   bug task per repo, branch and check (`git.ci_failed`);
  * - branch pushes (VM-784) → `repo.pushed {repo_id, repo, branch, before, after}` like the generic-remote poller
  *   (`git/poll.ts`): run branches and `merge_to` moves to one of VibeMachine's own recent merge commits are skipped;
- *   the check waits a few seconds, so the `run.merged` event of a merge that triggered the push is recorded first;
+ *   the check waits a few seconds, so the `run.merged` event of a merge that triggered the push is recorded first
+ *   (a Bitbucket `repo:push` may carry several branch and tag changes: each is reported);
  * - anything else is acknowledged and ignored.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -67,14 +69,36 @@ export const GITLAB_WEBHOOK_EVENTS = [
   'pipeline_events',
 ];
 
-/** Git servers that deliver webhooks to the master. */
-export type WebhookKind = 'gitea' | 'github' | 'gitlab';
-export const WEBHOOK_KINDS: readonly WebhookKind[] = ['gitea', 'github', 'gitlab'];
+/** Bitbucket Cloud event keys the installed hooks send (task VM-1162). */
+export const BITBUCKET_WEBHOOK_EVENTS = [
+  'repo:push',
+  'repo:commit_status_created',
+  'repo:commit_status_updated',
+  'pullrequest:created',
+  'pullrequest:updated',
+  'pullrequest:fulfilled',
+  'pullrequest:rejected',
+  'pullrequest:approved',
+  'pullrequest:unapproved',
+  'pullrequest:changes_request_created',
+  'pullrequest:changes_request_removed',
+  'pullrequest:comment_created',
+  'pullrequest:comment_updated',
+  'pullrequest:comment_deleted',
+  'issue:created',
+  'issue:updated',
+  'issue:comment_created',
+];
 
-/** The webhook kind and events of a provider (`github`/`gitlab` by name; Gitea and test fakes speak Gitea). */
+/** Git servers that deliver webhooks to the master. */
+export type WebhookKind = 'gitea' | 'github' | 'gitlab' | 'bitbucket';
+export const WEBHOOK_KINDS: readonly WebhookKind[] = ['gitea', 'github', 'gitlab', 'bitbucket'];
+
+/** The webhook kind and events of a provider (by name; Gitea and test fakes speak Gitea). */
 export function webhookKindOf(providerName: string): { kind: WebhookKind; events: string[] } {
   if (providerName === 'github') return { kind: 'github', events: GITHUB_WEBHOOK_EVENTS };
   if (providerName === 'gitlab') return { kind: 'gitlab', events: GITLAB_WEBHOOK_EVENTS };
+  if (providerName === 'bitbucket') return { kind: 'bitbucket', events: BITBUCKET_WEBHOOK_EVENTS };
   return { kind: 'gitea', events: GITEA_WEBHOOK_EVENTS };
 }
 
@@ -85,6 +109,8 @@ const GITLAB_SYNC_KINDS: Record<string, string> = {
   note: 'issue_comment',
   merge_request: 'pull_request',
 };
+/** Bitbucket event key families (`pullrequest:created`, `issue:comment_created`) mapped onto the sync event names. */
+const BITBUCKET_SYNC_FAMILIES: Record<string, string> = { pullrequest: 'pull_request', issue: 'issues' };
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
 export interface WebhookVault {
@@ -200,6 +226,24 @@ export function gitlabCiFailureOf(payload: Record<string, unknown>): CiFailure |
   };
 }
 
+/** The CI failure a Bitbucket `repo:commit_status_*` delivery reports (state FAILED), or null. */
+export function bitbucketCiFailureOf(event: string, payload: Record<string, unknown>): CiFailure | null {
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  if (!event.startsWith('repo:commit_status_')) return null;
+  const status = (payload.commit_status ?? {}) as Record<string, unknown>;
+  if (str(status.state) !== 'FAILED') return null;
+  const sha = str((status.commit as { hash?: unknown } | undefined)?.hash);
+  const branch = str(status.refname);
+  if (!sha && !branch) return null;
+  return {
+    branch,
+    sha,
+    context: str(status.name) || str(status.key) || 'ci',
+    url: str(status.url) || null,
+    description: str(status.description),
+  };
+}
+
 /** A branch push. `before`/`after` null = the branch was created/deleted. */
 export interface BranchPush {
   branch: string;
@@ -241,11 +285,53 @@ export function tagPushOf(
   return { tag: ref.slice('refs/tags/'.length), sha: after };
 }
 
-/** The repo name a delivery is about: `repository.name` (Gitea, GitHub), the last part of GitLab's project path. */
+/**
+ * The branch pushes and new tags a delivery reports. Bitbucket's `repo:push` lists one change per ref (`old`/`new` =
+ * null when the ref was created/deleted); the others report one ref per delivery.
+ */
+export function pushesOf(
+  kind: WebhookKind,
+  event: string,
+  payload: Record<string, unknown>,
+): { branches: BranchPush[]; tags: { tag: string; sha: string }[] } {
+  if (kind !== 'bitbucket') {
+    const branch = branchPushOf(kind, event, payload);
+    const tag = tagPushOf(kind, event, payload);
+    return { branches: branch ? [branch] : [], tags: tag ? [tag] : [] };
+  }
+  const out = { branches: [] as BranchPush[], tags: [] as { tag: string; sha: string }[] };
+  if (event !== 'repo:push') return out;
+  type Ref = { type?: unknown; name?: unknown; target?: { hash?: unknown } } | null | undefined;
+  const changes = (payload.push as { changes?: unknown } | undefined)?.changes;
+  for (const c of Array.isArray(changes) ? (changes as { old?: Ref; new?: Ref }[]) : []) {
+    const hash = (r: Ref) => (typeof r?.target?.hash === 'string' && r.target.hash ? r.target.hash : null);
+    const ref = c.new ?? c.old;
+    const name = typeof ref?.name === 'string' ? ref.name : '';
+    if (!name) continue;
+    if (ref?.type === 'tag') {
+      const sha = hash(c.new);
+      if (c.new && sha) out.tags.push({ tag: name, sha });
+    } else if (ref?.type === 'branch') {
+      const before = hash(c.old);
+      const after = hash(c.new);
+      if (before !== after) out.branches.push({ branch: name, before, after });
+    }
+  }
+  return out;
+}
+
+/**
+ * The repo name a delivery is about: `repository.name` (Gitea, GitHub), the last part of GitLab's project path or of
+ * Bitbucket's `repository.full_name` (`<workspace>/<slug>`).
+ */
 export function payloadRepoName(kind: WebhookKind, payload: Record<string, unknown>): string | null {
   if (kind === 'gitlab') {
     const path = (payload.project as { path_with_namespace?: unknown } | undefined)?.path_with_namespace;
     return typeof path === 'string' ? (path.split('/').pop() ?? null) : null;
+  }
+  if (kind === 'bitbucket') {
+    const full = (payload.repository as { full_name?: unknown } | undefined)?.full_name;
+    if (typeof full === 'string' && full.includes('/')) return full.split('/').pop() ?? null;
   }
   const name = (payload.repository as { name?: unknown } | undefined)?.name;
   return typeof name === 'string' ? name : null;
@@ -258,7 +344,7 @@ export const ciTaskTitle = (f: Pick<CiFailure, 'context' | 'branch'>, repo: stri
 /** What the headers of a delivery say. */
 export interface DeliveryMeta {
   event: string;
-  /** Body signature (Gitea, GitHub). */
+  /** Body signature (Gitea, GitHub, Bitbucket). */
   signature?: string | undefined;
   /** The secret itself (GitLab's `X-Gitlab-Token`). */
   token?: string | undefined;
@@ -288,17 +374,23 @@ export class GitWebhooks {
                   signature: header('x-hub-signature-256'),
                   delivery: header('x-github-delivery') ?? null,
                 }
-              : kind === 'gitlab'
+              : kind === 'bitbucket'
                 ? {
-                    event: header('x-gitlab-event') ?? '',
-                    token: header('x-gitlab-token'),
-                    delivery: header('x-gitlab-event-uuid') ?? header('x-gitlab-webhook-uuid') ?? null,
+                    event: header('x-event-key') ?? '',
+                    signature: header('x-hub-signature'),
+                    delivery: header('x-request-uuid') ?? header('x-hook-uuid') ?? null,
                   }
-                : {
-                    event: header('x-gitea-event') ?? header('x-gogs-event') ?? '',
-                    signature: header('x-gitea-signature') ?? header('x-hub-signature-256'),
-                    delivery: header('x-gitea-delivery') ?? null,
-                  };
+                : kind === 'gitlab'
+                  ? {
+                      event: header('x-gitlab-event') ?? '',
+                      token: header('x-gitlab-token'),
+                      delivery: header('x-gitlab-event-uuid') ?? header('x-gitlab-webhook-uuid') ?? null,
+                    }
+                  : {
+                      event: header('x-gitea-event') ?? header('x-gogs-event') ?? '',
+                      signature: header('x-gitea-signature') ?? header('x-hub-signature-256'),
+                      delivery: header('x-gitea-delivery') ?? null,
+                    };
           const res = await this.receive(request.params.project, raw, meta, kind);
           return reply.code(res.status).send(res.body);
         });
@@ -348,7 +440,12 @@ export class GitWebhooks {
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
     // GitLab names its hooks ("Issue Hook"); the payload's `object_kind` says what happened.
     const objectKind = typeof payload.object_kind === 'string' ? payload.object_kind : '';
-    const event = kind === 'gitlab' ? (GITLAB_SYNC_KINDS[objectKind] ?? (objectKind || meta.event)) : meta.event;
+    const event =
+      kind === 'gitlab'
+        ? (GITLAB_SYNC_KINDS[objectKind] ?? (objectKind || meta.event))
+        : kind === 'bitbucket'
+          ? (BITBUCKET_SYNC_FAMILIES[meta.event.split(':')[0] ?? ''] ?? meta.event)
+          : meta.event;
     if (SYNC_EVENTS.test(event)) {
       if (!this.opts.sync) return { status: 202, body: { accepted: false, reason: 'sync unavailable' } };
       void this.opts.sync
@@ -358,26 +455,8 @@ export class GitWebhooks {
         );
       return { status: 202, body: { accepted: true, action: 'sync' } };
     }
-    const push = branchPushOf(kind, meta.event, payload);
-    if (push) {
-      const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
-      if (runPrefix && push.branch.startsWith(runPrefix)) {
-        return { status: 202, body: { accepted: false, reason: 'run branch' } };
-      }
-      const report = () => {
-        try {
-          this.pushed(repo, push);
-        } catch (err) {
-          this.opts.log?.('webhook push handling failed', { project_id: project.id, error: String(err) });
-        }
-      };
-      const wait = this.opts.pushSettleMs ?? PUSH_SETTLE_MS;
-      if (wait > 0) setTimeout(report, wait).unref();
-      else report();
-      return { status: 202, body: { accepted: true, action: 'push' } };
-    }
-    const tag = tagPushOf(kind, meta.event, payload);
-    if (tag) {
+    const { branches, tags } = pushesOf(kind, meta.event, payload);
+    for (const tag of tags) {
       this.opts.events?.publish({
         type: 'repo.tagged',
         actor: 'system',
@@ -385,9 +464,36 @@ export class GitWebhooks {
         summary: `${repo.name}: tag ${tag.tag} pushed (${tag.sha.slice(0, 12)})`,
         data: { repo_id: repo.id, repo: repo.name, tag: tag.tag, sha: tag.sha },
       });
-      return { status: 202, body: { accepted: true, action: 'tag' } };
     }
-    const failure = kind === 'gitlab' ? gitlabCiFailureOf(payload) : ciFailureOf(event, payload);
+    if (branches.length > 0) {
+      const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
+      const watched = branches.filter((p) => !(runPrefix && p.branch.startsWith(runPrefix)));
+      if (watched.length === 0) {
+        return tags.length > 0
+          ? { status: 202, body: { accepted: true, action: 'tag' } }
+          : { status: 202, body: { accepted: false, reason: 'run branch' } };
+      }
+      const report = () => {
+        for (const push of watched) {
+          try {
+            this.pushed(repo, push);
+          } catch (err) {
+            this.opts.log?.('webhook push handling failed', { project_id: project.id, error: String(err) });
+          }
+        }
+      };
+      const wait = this.opts.pushSettleMs ?? PUSH_SETTLE_MS;
+      if (wait > 0) setTimeout(report, wait).unref();
+      else report();
+      return { status: 202, body: { accepted: true, action: 'push' } };
+    }
+    if (tags.length > 0) return { status: 202, body: { accepted: true, action: 'tag' } };
+    const failure =
+      kind === 'gitlab'
+        ? gitlabCiFailureOf(payload)
+        : kind === 'bitbucket'
+          ? bitbucketCiFailureOf(meta.event, payload)
+          : ciFailureOf(event, payload);
     if (failure) {
       try {
         if (!failure.branch) failure.branch = (await this.branchOf(project, repo, failure.sha)) ?? '';

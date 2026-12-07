@@ -13,7 +13,7 @@
         "status": 200,
         "headers": {
           "content-type": "application/json; charset=utf-8",
-          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, account"
+          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, webhook, account"
         },
         "body": "{\"type\":\"user\",\"username\":\"vibem-smoke\",\"display_name\":\"VibeMachine smoke\",\"uuid\":\"{3f6c2a1e-0000-4000-8000-00000000c0de}\",\"account_id\":\"712020:00000000-0000-4000-8000-000000000001\",\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-smoke/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
       }
@@ -28,7 +28,7 @@
         "status": 200,
         "headers": {
           "content-type": "application/json; charset=utf-8",
-          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, account"
+          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, webhook, account"
         },
         "body": "{\"type\":\"workspace\",\"slug\":\"vibem-it\",\"name\":\"vibem-it\",\"uuid\":\"{9a1b2c3d-0000-4000-8000-0000000000aa}\",\"is_private\":true,\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-it/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
       }
@@ -43,7 +43,7 @@
         "status": 200,
         "headers": {
           "content-type": "application/json; charset=utf-8",
-          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, account"
+          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, webhook, account"
         },
         "body": "{\"type\":\"user\",\"username\":\"vibem-smoke\",\"display_name\":\"VibeMachine smoke\",\"uuid\":\"{3f6c2a1e-0000-4000-8000-00000000c0de}\",\"account_id\":\"712020:00000000-0000-4000-8000-000000000001\",\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-smoke/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
       }
@@ -58,7 +58,7 @@
         "status": 200,
         "headers": {
           "content-type": "application/json; charset=utf-8",
-          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, account"
+          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, webhook, account"
         },
         "body": "{\"type\":\"workspace\",\"slug\":\"vibem-it\",\"name\":\"vibem-it\",\"uuid\":\"{9a1b2c3d-0000-4000-8000-0000000000aa}\",\"is_private\":true,\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-it/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
       }
@@ -73,7 +73,7 @@
         "status": 200,
         "headers": {
           "content-type": "application/json; charset=utf-8",
-          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, account"
+          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, webhook, account"
         },
         "body": "{\"type\":\"user\",\"username\":\"vibem-smoke\",\"display_name\":\"VibeMachine smoke\",\"uuid\":\"{3f6c2a1e-0000-4000-8000-00000000c0de}\",\"account_id\":\"712020:00000000-0000-4000-8000-000000000001\",\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-smoke/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
       }
@@ -88,7 +88,7 @@
         "status": 200,
         "headers": {
           "content-type": "application/json; charset=utf-8",
-          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, account"
+          "x-oauth-scopes": "pullrequest:write, repository:admin, repository:delete, repository:write, webhook, account"
         },
         "body": "{\"type\":\"workspace\",\"slug\":\"vibem-it\",\"name\":\"vibem-it\",\"uuid\":\"{9a1b2c3d-0000-4000-8000-0000000000aa}\",\"is_private\":true,\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-it/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
       }

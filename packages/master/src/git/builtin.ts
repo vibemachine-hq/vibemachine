@@ -11,6 +11,9 @@
  *   the master writes refuses updates of them unless the push is the master's own (`VIBEM_GIT_ADMIN=1`, set by the HTTP
  *   handler for owner tokens) — run tokens can never move `main`/`merge_to`, deletions and force pushes included.
  * - Seeding/commits and merges run directly in the bare repo (temporary index, `merge-tree`), as the master.
+ * - Pushes over HTTP (VM-1128): a `post-receive` hook appends the ref updates to the file the HTTP handler names
+ *   (`VIBEM_PUSH_LOG`); the handler publishes `repo.pushed`/`repo.tagged` from it after the push. The master's own
+ *   commits and merges in the bare repo run no hooks.
  */
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -66,6 +69,25 @@ while read -r old new ref; do
 done
 exit $status
 `;
+
+/** The post-receive hook of every built-in repo: hands the ref updates of an HTTP push to the master. */
+export const POST_RECEIVE_HOOK = `#!/bin/sh
+# VibeMachine: records the ref updates of a push for the master (generated; do not edit).
+[ -n "$VIBEM_PUSH_LOG" ] || exit 0
+cat >> "$VIBEM_PUSH_LOG"
+exit 0
+`;
+
+/** Writes the repo's hooks (protected branches, push events). */
+async function installHooks(dir: string): Promise<void> {
+  for (const [name, body] of [
+    ['pre-receive', PRE_RECEIVE_HOOK],
+    ['post-receive', POST_RECEIVE_HOOK],
+  ] as const) {
+    await writeFile(join(dir, 'hooks', name), body);
+    await chmod(join(dir, 'hooks', name), 0o755);
+  }
+}
 
 interface TokenRecord {
   principal: string;
@@ -158,8 +180,7 @@ export class BuiltinGitProvider implements GitProvider {
     await git(['-C', dir, 'config', 'receive.denyNonFastForwards', 'false']);
     await git(['-C', dir, 'config', 'gc.auto', '0']);
     if (input.description) await writeFile(join(dir, 'description'), `${input.description.slice(0, 500)}\n`);
-    await writeFile(join(dir, 'hooks', 'pre-receive'), PRE_RECEIVE_HOOK);
-    await chmod(join(dir, 'hooks', 'pre-receive'), 0o755);
+    await installHooks(dir);
     if (input.autoInit) {
       await this.commitFiles({
         repo: input.name,
@@ -327,8 +348,7 @@ export class BuiltinGitProvider implements GitProvider {
     for (const b of [...new Set(input.branches)]) {
       if (BRANCH.test(b)) await git(['-C', dir, 'config', '--add', 'vibem.protected', b]);
     }
-    await writeFile(join(dir, 'hooks', 'pre-receive'), PRE_RECEIVE_HOOK);
-    await chmod(join(dir, 'hooks', 'pre-receive'), 0o755);
+    await installHooks(dir);
   }
 
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {

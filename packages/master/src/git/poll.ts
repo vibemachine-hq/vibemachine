@@ -4,13 +4,18 @@
  * credential (`git ls-remote` with that credential) and publishes `repo.pushed` for every branch that moved, appeared
  * or vanished since the previous poll. VibeMachine's own changes are not reported: run branches (`vibem/…`, the agent
  * branch pattern's prefix) and `merge_to` moves to a commit a recent `run.merged` event produced.
- * The first poll after a master start (or a new repo) only records the heads (pushes during downtime are not reported).
+ * Tags too (VM-1128): new or moved tags publish `repo.tagged` (the commit a tag points to; deleted tags are not reported).
+ * The first poll after a master start (or a new repo) only records the heads and tags (pushes during downtime are not
+ * reported).
  */
 import { execFile } from 'node:child_process';
-import { resolveConfig, type ConfigOverrides, type Repo } from '@vibem/shared';
+import { resolveConfig, type ConfigOverrides } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { diffRefs, publishRefUpdates } from './ref-events.js';
 import { parseCredential } from './remote-creds.js';
+
+export { ownMergeShas } from './ref-events.js';
 
 /** Branch heads of a remote: `branch → sha`. */
 export type RemoteHeads = Record<string, string>;
@@ -23,41 +28,20 @@ export interface RemotePollerOptions {
   vault: { reveal(name: string): string };
   events?: EventBus;
   lsRemote?: LsRemote;
+  /**
+   * Lists the tags of a remote (`tag → commit`; default `git ls-remote --tags`). An injected `lsRemote` without
+   * `lsTags` polls heads only.
+   */
+  lsTags?: LsRemote;
   now?: () => number;
   /** How often the poller checks whether a poll is due (default 30 s). */
   tickMs?: number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
-/** How long `run.merged` events count as "our" merge commits. */
-const OWN_MERGE_WINDOW_MS = 24 * 3600_000;
-
-/** Events whose `data.commit` is a commit the master itself made with the provider's file API (VM-784). */
-const OWN_FILE_COMMIT_EVENTS = ['config.synced', 'memory.exported'];
-
-/**
- * Commits VibeMachine itself produced in `repo` recently: its merges (`run.merged` events of the repo) and the files it
- * committed through the provider API (`config.synced`, `memory.exported` of the project; a sha names one commit, so no
- * repo match is needed). The poller and the push webhooks (VM-784) do not report them as outside pushes.
- */
-export function ownMergeShas(repos: Pick<Repositories, 'events'>, repo: Repo, now: number): Set<string> {
-  const since = new Date(now - OWN_MERGE_WINDOW_MS).toISOString();
-  const out = new Set<string>();
-  for (const e of repos.events.list({ type: 'run.merged', project_id: repo.project_id, since })) {
-    const data = e.data as { repo?: string; result?: { sha?: string } } | null;
-    if (data?.repo === repo.name && data.result?.sha) out.add(data.result.sha);
-  }
-  for (const type of OWN_FILE_COMMIT_EVENTS) {
-    for (const e of repos.events.list({ type, project_id: repo.project_id, since })) {
-      const commit = (e.data as { commit?: unknown } | null)?.commit;
-      if (typeof commit === 'string' && commit) out.add(commit);
-    }
-  }
-  return out;
-}
-
 export class RemotePoller {
   private readonly heads = new Map<string, RemoteHeads>();
+  private readonly tags = new Map<string, RemoteHeads>();
   private timer: NodeJS.Timeout | undefined;
   private last = 0;
   private running: Promise<void> | undefined;
@@ -88,17 +72,22 @@ export class RemotePoller {
     return running;
   }
 
-  /** One pass over every generic repo; returns the number of `repo.pushed` events published. */
+  /** One pass over every generic repo; returns the number of `repo.pushed` and `repo.tagged` events published. */
   async poll(): Promise<number> {
     const repos = this.opts.repos.repos.listAll().filter((r) => r.credential && /^https?:\/\//i.test(r.remote));
     const live = new Set(repos.map((r) => r.id));
-    for (const key of this.heads.keys()) if (!live.has(key.split('\0')[0]!)) this.heads.delete(key);
+    for (const map of [this.heads, this.tags]) {
+      for (const key of map.keys()) if (!live.has(key.split('\0')[0]!)) map.delete(key);
+    }
     let published = 0;
     for (const repo of repos) {
       let current: RemoteHeads;
+      let tags: RemoteHeads | null = null;
       try {
         const credential = parseCredential(this.opts.vault.reveal(repo.credential!));
         current = await (this.opts.lsRemote ?? gitLsRemote)(repo.remote, credential);
+        const lsTags = this.opts.lsTags ?? (this.opts.lsRemote ? undefined : gitLsTags);
+        if (lsTags) tags = await lsTags(repo.remote, credential);
       } catch (err) {
         this.opts.log?.('remote poll failed', {
           repo_id: repo.id,
@@ -109,41 +98,25 @@ export class RemotePoller {
       }
       const key = `${repo.id}\0${repo.remote}`;
       const before = this.heads.get(key);
-      for (const k of this.heads.keys()) if (k.startsWith(`${repo.id}\0`)) this.heads.delete(k);
+      const tagsBefore = this.tags.get(key);
+      for (const map of [this.heads, this.tags]) {
+        for (const k of map.keys()) if (k.startsWith(`${repo.id}\0`)) map.delete(k);
+      }
       this.heads.set(key, current);
-      if (!before) continue;
-      published += this.report(repo, before, current);
+      if (tags) this.tags.set(key, tags);
+      const updates = [
+        ...(before ? diffRefs('refs/heads/', before, current) : []),
+        ...(tags && tagsBefore ? diffRefs('refs/tags/', tagsBefore, tags) : []),
+      ];
+      if (updates.length === 0) continue;
+      published += publishRefUpdates(
+        { repos: this.opts.repos, events: this.opts.events, ...(this.opts.now ? { now: this.opts.now } : {}) },
+        repo,
+        updates,
+        'on the remote',
+      );
     }
     return published;
-  }
-
-  private report(repo: Repo, before: RemoteHeads, after: RemoteHeads): number {
-    const own = this.ownMerges(repo);
-    const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
-    let n = 0;
-    for (const branch of new Set([...Object.keys(before), ...Object.keys(after)])) {
-      const was = before[branch] ?? null;
-      const now = after[branch] ?? null;
-      if (was === now) continue;
-      if (runPrefix && branch.startsWith(runPrefix)) continue;
-      if (now && own.has(now)) continue;
-      n++;
-      this.opts.events?.publish({
-        type: 'repo.pushed',
-        actor: 'system',
-        project_id: repo.project_id,
-        summary:
-          now === null
-            ? `branch ${branch} of ${repo.name} was deleted on the remote`
-            : `${repo.name}: ${branch} ${was === null ? 'created' : 'moved'} on the remote (${now.slice(0, 12)})`,
-        data: { repo_id: repo.id, repo: repo.name, branch, before: was, after: now },
-      });
-    }
-    return n;
-  }
-
-  private ownMerges(repo: Repo): Set<string> {
-    return ownMergeShas(this.opts.repos, repo, (this.opts.now ?? Date.now)());
   }
 
   private pollMinutes(): number {
@@ -163,6 +136,12 @@ export class RemotePoller {
 export const gitLsRemote: LsRemote = (url, credential) =>
   lsRemote(url, credential, ['--heads', url], 60_000).then(({ heads }) => heads);
 
+/**
+ * `git ls-remote --tags <url>` like {@link gitLsRemote}: `tag → commit` (an annotated tag's peeled commit, VM-1128).
+ */
+export const gitLsTags: LsRemote = (url, credential) =>
+  lsRemote(url, credential, ['--tags', url], 60_000).then(({ tags }) => tags);
+
 /** What a remote has (task VM-69): its branch heads and the branch its HEAD points at (null: none or empty). */
 export interface RemoteInfo {
   head: string | null;
@@ -171,14 +150,17 @@ export interface RemoteInfo {
 
 /** `git ls-remote --symref <url> HEAD refs/heads/*` (http(s) only, like {@link gitLsRemote}; 15 s). */
 export const gitRemoteInfo = (url: string, credential: { username: string; password: string }): Promise<RemoteInfo> =>
-  lsRemote(url, credential, ['--symref', url, 'HEAD', 'refs/heads/*'], 15_000);
+  lsRemote(url, credential, ['--symref', url, 'HEAD', 'refs/heads/*'], 15_000).then(({ head, heads }) => ({
+    head,
+    heads,
+  }));
 
 function lsRemote(
   url: string,
   credential: { username: string; password: string },
   args: string[],
   timeout: number,
-): Promise<RemoteInfo> {
+): Promise<RemoteInfo & { tags: RemoteHeads }> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -221,14 +203,18 @@ function lsRemote(
           return;
         }
         const heads: RemoteHeads = {};
+        const tags: RemoteHeads = {};
+        const peeled: RemoteHeads = {};
         let head: string | null = null;
         for (const line of stdout.split('\n')) {
           const m = /^([0-9a-f]{40,64})\trefs\/heads\/(.+)$/.exec(line.trim());
           if (m) heads[m[2]!] = m[1]!;
+          const t = /^([0-9a-f]{40,64})\trefs\/tags\/(.+?)(\^\{\})?$/.exec(line.trim());
+          if (t) (t[3] ? peeled : tags)[t[2]!] = t[1]!;
           const sym = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line.trim());
           if (sym) head = sym[1]!;
         }
-        resolve({ head: head && heads[head] ? head : null, heads });
+        resolve({ head: head && heads[head] ? head : null, heads, tags: { ...tags, ...peeled } });
       },
     );
   });

@@ -8,8 +8,9 @@
  * `/user` is refused), so the workspace answers instead. When Bitbucket names the credential's scopes
  * (`X-OAuth-Scopes`, access tokens and OAuth; both the classic `repository:write` and the API-token
  * `write:repository:bitbucket` spellings) the capabilities follow from them; otherwise they are reported available
- * with a note that Bitbucket checks them on use. Branch restrictions, server-side merges (VM-1161) and webhooks
- * (VM-1162) are not supported by the provider yet; per-run tokens and machine accounts never.
+ * with a note that Bitbucket checks them on use. Branch restrictions need `repository:admin`, server-side merges
+ * (through a pull request, VM-1161) `repository:write` and `pullrequest:write`, webhooks (VM-1162) `webhook`; per-run
+ * tokens and machine accounts never.
  */
 import type {
   IntegrationAdapter,
@@ -39,6 +40,7 @@ const SCOPE = {
   admin: ['repository:admin', 'admin:repository:bitbucket'],
   delete: ['repository:delete', 'delete:repository:bitbucket'],
   pr: ['pullrequest:write', 'write:pullrequest:bitbucket'],
+  webhook: ['webhook', 'write:webhook:bitbucket'],
 } as const;
 
 export class BitbucketIntegrationAdapter implements IntegrationAdapter {
@@ -162,6 +164,7 @@ export class BitbucketIntegrationAdapter implements IntegrationAdapter {
       admin: has(SCOPE.admin),
       delete: has(SCOPE.delete),
       pr: has(SCOPE.pr),
+      webhook: has(SCOPE.webhook),
     };
     const need = (name: string, ok: boolean, missing: string): IntegrationCapability =>
       scopes === null
@@ -181,11 +184,11 @@ export class BitbucketIntegrationAdapter implements IntegrationAdapter {
       need('repos.delete', level.delete, 'repository:delete'),
       need('push', level.write, 'repository:write'),
       never('scoped_tokens', 'Bitbucket mints no per-run tokens here: nodes clone and push with this credential'),
-      never('branch_protection', 'branch restrictions are not supported by VibeMachine for Bitbucket yet'),
-      never('merge', 'server-side merges are not supported for Bitbucket yet: merges run on the node'),
+      need('branch_protection', level.admin, 'repository:admin'),
+      need('merge', level.write && level.pr, level.write ? 'pullrequest:write' : 'repository:write'),
       need('pull_requests', level.pr, 'pullrequest:write'),
-      never('webhooks', 'webhooks are not supported for Bitbucket yet: pull requests are polled'),
-      never('push_events', 'webhooks are not supported for Bitbucket yet'),
+      need('webhooks', level.webhook, 'webhook'),
+      need('push_events', level.webhook, 'webhook'),
       need('deploy_keys', level.admin, 'repository:admin'),
       never('machine_account', 'Bitbucket has no machine accounts here'),
     ];

@@ -58,10 +58,11 @@ describe('BitbucketProvider (VM-1160)', () => {
     const s = scripted({ 'GET /workspaces/acme': () => [200, { slug: 'acme' }] });
     const st = await provider(s.fetchFn).check();
     expect(st).toMatchObject({ kind: 'bitbucket', ok: true, owner: 'acme', url: 'https://bitbucket.org' });
-    expect(st.degraded?.join(' ')).toMatch(/VM-1161/);
+    expect(st.degraded?.join(' ')).toMatch(/access token has no account/);
     expect(s.calls[0]!.auth).toBe(`Bearer ${TOKEN}`);
     await provider(s.fetchFn, { username: 'ann' }).check();
     expect(s.calls[1]!.auth).toBe(`Basic ${Buffer.from(`ann:${TOKEN}`).toString('base64')}`);
+    expect((await provider(s.fetchFn, { username: 'ann' }).check()).degraded?.join(' ')).not.toMatch(/no account/);
     const missing = await provider(scripted({}).fetchFn).check();
     expect(missing).toMatchObject({ ok: false, error: 'Bitbucket workspace "acme" does not exist' });
   });
@@ -223,6 +224,228 @@ describe('BitbucketProvider (VM-1160)', () => {
     // The verdict's id is stable across reads.
     expect((await p.listComments('app', 9, { pullRequest: true }))[1]!.id).toBe(comments[1]!.id);
     expect(await p.listComments('app', 9)).toEqual([]);
+  });
+
+  describe('branch restrictions and merges (VM-1161)', () => {
+    const HEAD = 'h'.repeat(40);
+    const BASE = 'b'.repeat(40);
+    const json = (body: RequestInit['body']) => JSON.parse(String(body)) as Record<string, unknown>;
+
+    it('protects with force, delete and push-by-the-account rules; idempotent, adds the account to a push rule', async () => {
+      let rules: { id: number; kind: string; pattern: string; branch_match_kind: string; users?: unknown[] }[] = [];
+      let next = 1;
+      const s = scripted({
+        'GET /user': () => [200, { uuid: '{me}', username: 'ann' }],
+        [`GET ${R}/branch-restrictions`]: () => [200, { values: rules }],
+        [`POST ${R}/branch-restrictions`]: ({ init }) => {
+          const r = { id: next++, ...json(init.body) } as (typeof rules)[number];
+          rules.push(r);
+          return [201, r];
+        },
+        [`PUT ${R}/branch-restrictions/9`]: () => [200, {}],
+      });
+      const p = provider(s.fetchFn, { username: 'ann' });
+      await p.protectBranches({ repo: 'app', branches: ['main', 'main', 'dev'] });
+      expect(rules.map((r) => `${r.kind}:${r.pattern}`)).toEqual([
+        'force:main',
+        'delete:main',
+        'push:main',
+        'force:dev',
+        'delete:dev',
+        'push:dev',
+      ]);
+      expect(rules[2]).toMatchObject({ branch_match_kind: 'glob', users: [{ uuid: '{me}' }], groups: [] });
+      const writes = () => s.calls.filter((c) => c.method !== 'GET').length;
+      const before = writes();
+      await p.protectBranches({ repo: 'app', branches: ['main', 'dev'] });
+      expect(writes()).toBe(before);
+      // An owner's push rule without the account: the account joins its users, the others stay.
+      rules = [{ id: 9, kind: 'push', pattern: 'main', branch_match_kind: 'glob', users: [{ uuid: '{owner}' }] }];
+      await p.protectBranches({ repo: 'app', branches: ['main'] });
+      const put = s.calls.find((c) => c.method === 'PUT')!;
+      expect(json(put.body)).toMatchObject({ users: [{ uuid: '{owner}' }, { uuid: '{me}' }], pattern: 'main' });
+      expect(rules.filter((r) => r.pattern === 'main').map((r) => r.kind)).toEqual(['push', 'force', 'delete']);
+    });
+
+    it('an access token (no account) gets no push rule', async () => {
+      const posted: string[] = [];
+      const s = scripted({
+        [`GET ${R}/branch-restrictions`]: () => [200, { values: [] }],
+        [`POST ${R}/branch-restrictions`]: ({ init }) => (posted.push(String(json(init.body).kind)), [201, {}]),
+      });
+      await provider(s.fetchFn).protectBranches({ repo: 'app', branches: ['main'] });
+      expect(posted).toEqual(['force', 'delete']);
+      expect(s.calls.some((c) => c.path === '/user')).toBe(false);
+    });
+
+    const input = { repo: 'app', head: 'vibem/run-1', base: 'main', title: 'Merge run 1', deleteHead: true };
+    const merging = (mergeBase: string | null, extra: Record<string, Handler> = {}, open: unknown[] = []) =>
+      scripted({
+        [`GET ${R}/refs/branches/vibem/run-1`]: () => [200, { target: { hash: HEAD } }],
+        [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: BASE } }],
+        [`GET ${R}/merge-base/${BASE}..${HEAD}`]: () => (mergeBase ? [200, { hash: mergeBase }] : [404]),
+        [`GET ${R}/pullrequests`]: () => [200, { values: open }],
+        [`POST ${R}/pullrequests`]: () => [201, { id: 12, title: 'Merge run 1', state: 'OPEN' }],
+        [`POST ${R}/pullrequests/12/decline`]: () => [200, {}],
+        [`GET ${R}/diffstat/${HEAD}..${BASE}`]: () => [
+          200,
+          { values: [{ new: { path: 'src/a.ts' } }, { old: { path: 'gone.md' }, new: null }] },
+        ],
+        ...extra,
+      });
+    const merges = (s: ReturnType<typeof scripted>) =>
+      s.calls.filter((c) => c.path === `${R}/pullrequests/12/merge`).map((c) => json(c.body));
+
+    it('fast-forwards through a pull request when base is an ancestor of head', async () => {
+      const s = merging(BASE, {
+        [`POST ${R}/pullrequests/12/merge`]: () => [200, { id: 12, title: 'T', state: 'MERGED' }],
+      });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: HEAD });
+      expect(json(s.calls.find((c) => c.path === `${R}/pullrequests`)!.body)).toMatchObject({
+        source: { branch: { name: 'vibem/run-1' } },
+        destination: { branch: { name: 'main' } },
+      });
+      expect(merges(s)).toEqual([
+        { type: 'pullrequest', message: 'Merge run 1', close_source_branch: true, merge_strategy: 'fast_forward' },
+      ]);
+    });
+
+    it('a merge commit when the histories diverged, or when the fast-forward is refused; an open pull request is reused', async () => {
+      const MERGED = 'm'.repeat(40);
+      let head = BASE;
+      const after = {
+        [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: head } }] as [number, unknown],
+        [`POST ${R}/pullrequests/12/merge`]: ({ init }: { init: RequestInit }) => {
+          if (json(init.body).merge_strategy === 'fast_forward')
+            return [400, { type: 'error', error: { message: 'Fast-forward is not possible' } }] as [number, unknown];
+          head = MERGED;
+          return [200, { id: 12, state: 'MERGED', merge_commit: { hash: 'mmmmmmmmmmmm' } }] as [number, unknown];
+        },
+      };
+      const diverged = merging('c'.repeat(40), after);
+      expect(await provider(diverged.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: MERGED });
+      expect(merges(diverged).map((m) => m.merge_strategy)).toEqual(['merge_commit']);
+      head = BASE;
+      const moved = merging(BASE, after, [{ id: 12, title: 'old', state: 'OPEN' }]);
+      expect(await provider(moved.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: MERGED });
+      expect(merges(moved).map((m) => m.merge_strategy)).toEqual(['fast_forward', 'merge_commit']);
+      expect(moved.calls.some((c) => c.method === 'POST' && c.path === `${R}/pullrequests`)).toBe(false);
+    });
+
+    it('a merge finished in the background is polled', async () => {
+      let polls = 0;
+      const s = merging(BASE, {
+        [`POST ${R}/pullrequests/12/merge`]: () => [
+          202,
+          {},
+          { location: `https://api.bitbucket.org/2.0${R}/pullrequests/12/merge/task-status/t1` },
+        ],
+        [`GET ${R}/pullrequests/12/merge/task-status/t1`]: () =>
+          ++polls < 2 ? [200, { task_status: 'PENDING' }] : [200, { task_status: 'SUCCESS', merge_result: { id: 12 } }],
+      });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: HEAD });
+      expect(polls).toBe(2);
+    });
+
+    it('a conflict changes nothing: the pull request it opened is declined, the files of head listed', async () => {
+      const s = merging('c'.repeat(40), {
+        [`POST ${R}/pullrequests/12/merge`]: () => [409, { type: 'error', error: { message: 'Merge conflict' } }],
+      });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({
+        status: 'conflict',
+        files: ['src/a.ts', 'gone.md'],
+      });
+      expect(s.calls.some((c) => c.path === `${R}/pullrequests/12/decline`)).toBe(true);
+      expect(s.calls.some((c) => c.method === 'DELETE' || c.method === 'PUT')).toBe(false);
+      // An owner's open pull request is left open.
+      const theirs = merging(
+        'c'.repeat(40),
+        {
+          [`POST ${R}/pullrequests/12/merge`]: () => [
+            400,
+            { type: 'error', error: { message: 'There are conflicts' } },
+          ],
+        },
+        [{ id: 12, title: 'theirs', state: 'OPEN' }],
+      );
+      expect((await provider(theirs.fetchFn).mergeBranch(input)).status).toBe('conflict');
+      expect(theirs.calls.some((c) => c.path.endsWith('/decline'))).toBe(false);
+      const refused = merging('c'.repeat(40), {
+        [`POST ${R}/pullrequests/12/merge`]: () => [400, { type: 'error', error: { message: 'Not allowed' } }],
+      });
+      await expect(provider(refused.fetchFn).mergeBranch(input)).rejects.toMatchObject({ code: 'invalid' });
+      expect(refused.calls.some((c) => c.path.endsWith('/decline'))).toBe(true);
+    });
+
+    it('head contained in base → up_to_date; a missing head is missing; a missing base is created at head', async () => {
+      const contained = merging(HEAD);
+      expect(await provider(contained.fetchFn).mergeBranch(input)).toEqual({ status: 'up_to_date' });
+      expect(contained.calls.some((c) => c.method === 'POST')).toBe(false);
+      const s = merging(null, {
+        [`GET ${R}/refs/branches/main`]: () => [404],
+        [`POST ${R}/refs/branches`]: () => [201, {}],
+        [`DELETE ${R}/refs/branches/vibem/run-1`]: () => [204],
+      });
+      const p = provider(s.fetchFn);
+      expect(await p.mergeBranch(input)).toEqual({ status: 'fast_forward', sha: HEAD });
+      expect(json(s.calls.find((c) => c.method === 'POST')!.body)).toEqual({ name: 'main', target: { hash: HEAD } });
+      expect(s.calls.some((c) => c.method === 'DELETE')).toBe(true);
+      expect(await p.mergeBranch({ ...input, head: 'gone' })).toMatchObject({ status: 'missing' });
+    });
+
+    it('deleteMergedBranch keeps a branch with commits of its own', async () => {
+      let mergeBase = 'c'.repeat(40);
+      const s = scripted({
+        [`GET ${R}/refs/branches/old`]: () => [200, { target: { hash: HEAD } }],
+        [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: BASE } }],
+        [`GET ${R}/merge-base/${BASE}..${HEAD}`]: () => [200, { hash: mergeBase }],
+        [`DELETE ${R}/refs/branches/old`]: () => [204],
+      });
+      const p = provider(s.fetchFn);
+      expect(await p.deleteMergedBranch({ repo: 'app', branch: 'old', base: 'main' })).toBe('not_merged');
+      mergeBase = HEAD;
+      expect(await p.deleteMergedBranch({ repo: 'app', branch: 'old', base: 'main' })).toBe('deleted');
+      expect(await p.deleteMergedBranch({ repo: 'app', branch: 'nope', base: 'main' })).toBe('missing');
+      expect(await p.deleteMergedBranch({ repo: 'app', branch: 'old', base: 'nope' })).toBe('missing');
+    });
+  });
+
+  it('ensureWebhook creates one hook per URL with the secret and events, else updates it (VM-1162)', async () => {
+    let hooks: { uuid: string; url: string }[] = [];
+    const s = scripted({
+      [`GET ${R}/hooks`]: () => [200, { values: hooks }],
+      [`POST ${R}/hooks`]: () => [201, {}],
+      [`PUT ${R}/hooks/%7Bh1%7D`]: () => [200, {}],
+    });
+    const p = provider(s.fetchFn);
+    const input = {
+      repo: 'app',
+      url: 'https://vm.example.com/api/v1/webhooks/bitbucket/shop',
+      secret: 'x',
+      events: ['repo:push'],
+    };
+    expect(await p.ensureWebhook(input)).toEqual({ status: 'created', events: ['repo:push'] });
+    expect(JSON.parse(String(s.calls.at(-1)!.body))).toEqual({
+      description: 'VibeMachine',
+      url: input.url,
+      active: true,
+      secret: 'x',
+      events: ['repo:push'],
+    });
+    hooks = [
+      { uuid: '{h0}', url: 'https://elsewhere.example.com/hook' },
+      { uuid: '{h1}', url: input.url },
+    ];
+    expect(await p.ensureWebhook(input)).toEqual({ status: 'updated', events: ['repo:push'] });
+    expect(s.calls.at(-1)).toMatchObject({ method: 'PUT', path: `${R}/hooks/%7Bh1%7D` });
+    const refused = scripted({
+      [`GET ${R}/hooks`]: () => [200, { values: [] }],
+      [`POST ${R}/hooks`]: () => [400, { type: 'error', error: { message: 'Invalid URL' } }],
+    });
+    await expect(provider(refused.fetchFn).ensureWebhook(input)).rejects.toMatchObject({
+      code: 'invalid',
+      message: expect.stringMatching(/Invalid URL/),
+    });
   });
 
   it('mints no per-run tokens and never sends a request without a token', async () => {

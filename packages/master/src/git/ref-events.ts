@@ -1,0 +1,128 @@
+/**
+ * Ref updates seen outside VibeMachine's own work become events (tasks 334, VM-784, VM-1128): `repo.pushed {repo_id,
+ * repo, branch, before, after}` for branch moves, creations and deletions, `repo.tagged {repo_id, repo, tag, sha}` for
+ * new or moved tags (pipeline `tag` triggers). Run branches (the agent branch pattern's prefix) and moves to one of
+ * VibeMachine's own recent commits (`ownMergeShas`) are not reported; deleted tags neither.
+ */
+import type { Repo } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+
+/** How long `run.merged` events count as "our" merge commits. */
+const OWN_MERGE_WINDOW_MS = 24 * 3600_000;
+
+/** Events whose `data.commit` is a commit the master itself made with the provider's file API (VM-784). */
+const OWN_FILE_COMMIT_EVENTS = ['config.synced', 'memory.exported'];
+
+/**
+ * Commits VibeMachine itself produced in `repo` recently: its merges (`run.merged` events of the repo) and the files it
+ * committed through the provider API (`config.synced`, `memory.exported` of the project; a sha names one commit, so no
+ * repo match is needed). The poller and the push webhooks (VM-784) do not report them as outside pushes.
+ */
+export function ownMergeShas(repos: Pick<Repositories, 'events'>, repo: Repo, now: number): Set<string> {
+  const since = new Date(now - OWN_MERGE_WINDOW_MS).toISOString();
+  const out = new Set<string>();
+  for (const e of repos.events.list({ type: 'run.merged', project_id: repo.project_id, since })) {
+    const data = e.data as { repo?: string; result?: { sha?: string } } | null;
+    if (data?.repo === repo.name && data.result?.sha) out.add(data.result.sha);
+  }
+  for (const type of OWN_FILE_COMMIT_EVENTS) {
+    for (const e of repos.events.list({ type, project_id: repo.project_id, since })) {
+      const commit = (e.data as { commit?: unknown } | null)?.commit;
+      if (typeof commit === 'string' && commit) out.add(commit);
+    }
+  }
+  return out;
+}
+
+/** One ref update: `before`/`after` null = the ref was created/deleted. */
+export interface RefUpdate {
+  /** Full ref name (`refs/heads/main`, `refs/tags/v1`). */
+  ref: string;
+  before: string | null;
+  after: string | null;
+}
+
+/** The `<old> <new> <ref>` lines a post-receive hook reads (all-zero ids = no commit on that side). */
+export function parseRefUpdates(text: string): RefUpdate[] {
+  const sha = (v: string) => (/^0+$/.test(v) ? null : v);
+  const out: RefUpdate[] = [];
+  for (const line of text.split('\n')) {
+    const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (refs\/\S+)$/.exec(line.trim());
+    if (m) out.push({ ref: m[3]!, before: sha(m[1]!), after: sha(m[2]!) });
+  }
+  return out;
+}
+
+export interface RefEventDeps {
+  repos: Pick<Repositories, 'events'>;
+  events?: Pick<EventBus, 'publish'> | undefined;
+  now?: () => number;
+}
+
+/**
+ * Publishes the events of `updates` in `repo` (`where` names the server in summaries: `on the remote`, `on the
+ * built-in git server`). Returns how many events were published.
+ */
+export function publishRefUpdates(
+  deps: RefEventDeps,
+  repo: Repo,
+  updates: readonly RefUpdate[],
+  where: string,
+): number {
+  const own = ownMergeShas(deps.repos, repo, (deps.now ?? Date.now)());
+  const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
+  let n = 0;
+  for (const u of updates) {
+    if (u.before === u.after) continue;
+    if (u.ref.startsWith('refs/tags/')) {
+      if (!u.after) continue;
+      const tag = u.ref.slice('refs/tags/'.length);
+      n++;
+      deps.events?.publish({
+        type: 'repo.tagged',
+        actor: 'system',
+        project_id: repo.project_id,
+        summary: `${repo.name}: tag ${tag} pushed ${where} (${u.after.slice(0, 12)})`,
+        data: { repo_id: repo.id, repo: repo.name, tag, sha: u.after },
+      });
+      continue;
+    }
+    if (!u.ref.startsWith('refs/heads/')) continue;
+    const branch = u.ref.slice('refs/heads/'.length);
+    if (runPrefix && branch.startsWith(runPrefix)) continue;
+    if (u.after && own.has(u.after)) continue;
+    n++;
+    deps.events?.publish({
+      type: 'repo.pushed',
+      actor: 'system',
+      project_id: repo.project_id,
+      summary:
+        u.after === null
+          ? `branch ${branch} of ${repo.name} was deleted ${where}`
+          : `${repo.name}: ${branch} ${u.before === null ? 'created' : 'moved'} ${where} (${u.after.slice(0, 12)})`,
+      data: { repo_id: repo.id, repo: repo.name, branch, before: u.before, after: u.after },
+    });
+  }
+  return n;
+}
+
+/** Ref updates between two snapshots (`name → sha`) of refs under `prefix` (`refs/heads/`, `refs/tags/`). */
+export function diffRefs(prefix: string, before: Record<string, string>, after: Record<string, string>): RefUpdate[] {
+  const out: RefUpdate[] = [];
+  for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const was = before[name] ?? null;
+    const now = after[name] ?? null;
+    if (was !== now) out.push({ ref: `${prefix}${name}`, before: was, after: now });
+  }
+  return out;
+}
+
+/** Whether `remote` is a clone URL of the built-in repo `name` (`<base>/git/<name>.git`). */
+export function builtinRemote(remote: string, name: string): boolean {
+  try {
+    return new URL(remote).pathname.endsWith(`/git/${name}.git`);
+  } catch {
+    return false;
+  }
+}

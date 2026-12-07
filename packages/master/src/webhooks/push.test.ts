@@ -7,6 +7,7 @@ import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import {
+  BITBUCKET_WEBHOOK_EVENTS,
   branchPushOf,
   tagPushOf,
   GITEA_WEBHOOK_EVENTS,
@@ -73,6 +74,7 @@ describe('push webhooks (task VM-784)', () => {
     expect(GITHUB_WEBHOOK_EVENTS).toContain('push');
     expect(GITLAB_WEBHOOK_EVENTS).toContain('push_events');
     expect(GITLAB_WEBHOOK_EVENTS).toContain('tag_push_events');
+    expect(BITBUCKET_WEBHOOK_EVENTS).toContain('repo:push');
   });
 
   it('Gitea: moved, created and deleted branches publish repo.pushed; run branches and tags do not', async () => {
@@ -198,6 +200,43 @@ describe('push webhooks (task VM-784)', () => {
     expect(tagPushOf('github', 'push', { ref: 'refs/tags/v1', after: ZERO, deleted: true })).toBeNull();
     expect(tagPushOf('gitea', 'push', { ref: 'refs/heads/main', after: sha('a') })).toBeNull();
     expect(tagPushOf('gitlab', 'Push Hook', { object_kind: 'push', ref: 'refs/tags/v1', after: sha('a') })).toBeNull();
+  });
+
+  it('Bitbucket: one repo:push with several changes reports each branch and new tag (VM-1162)', async () => {
+    const h = hooks();
+    const ref = (type: string, name: string, hash: string) => ({ type, name, target: { hash } });
+    const res = await deliver(h, 'bitbucket', 'repo:push', {
+      repository: { name: 'Shop Code', full_name: 'acme/shop-code' },
+      push: {
+        changes: [
+          { old: ref('branch', 'main', sha('1')), new: ref('branch', 'main', sha('2')) },
+          { old: null, new: ref('branch', 'topic', sha('3')) },
+          { old: ref('branch', 'gone', sha('4')), new: null },
+          { old: null, new: ref('branch', 'vibem/run-01X', sha('5')) },
+          { old: null, new: ref('tag', 'v4', sha('6')) },
+          { old: ref('tag', 'v0', sha('7')), new: null },
+        ],
+      },
+    });
+    expect(res).toMatchObject({ status: 202, body: { accepted: true, action: 'push' } });
+    expect(pushed()).toEqual([
+      expect.objectContaining({ repo: 'code', branch: 'main', before: sha('1'), after: sha('2') }),
+      expect.objectContaining({ branch: 'topic', before: null, after: sha('3') }),
+      expect.objectContaining({ branch: 'gone', before: sha('4'), after: null }),
+    ]);
+    expect(mdb.repos.events.list({ type: 'repo.tagged' }).map((e) => e.data)).toEqual([
+      { repo_id: repo.id, repo: 'code', tag: 'v4', sha: sha('6') },
+    ]);
+    const runOnly = await deliver(h, 'bitbucket', 'repo:push', {
+      repository: { full_name: 'acme/shop-code' },
+      push: { changes: [{ old: null, new: ref('branch', 'vibem/run-01Y', sha('8')) }] },
+    });
+    expect(runOnly.body).toMatchObject({ accepted: false, reason: 'run branch' });
+    const tagOnly = await deliver(h, 'bitbucket', 'repo:push', {
+      repository: { full_name: 'acme/shop-code' },
+      push: { changes: [{ old: null, new: ref('tag', 'v5', sha('9')) }] },
+    });
+    expect(tagOnly.body).toMatchObject({ accepted: true, action: 'tag' });
   });
 
   it('branchPushOf ignores other events, tags and no-op pushes', () => {

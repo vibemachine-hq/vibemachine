@@ -1,4 +1,4 @@
-// GitHub and GitLab webhooks (task VM-781): installation at the kind's URL with its events, GitHub's
+// GitHub, GitLab (task VM-781) and Bitbucket (VM-1162) webhooks: installation at the kind's URL with its events, GitHub's
 // X-Hub-Signature-256, GitLab's X-Gitlab-Token, issue/MR events → a sync pass, failed checks/pipelines → tasks.
 import { createHmac } from 'node:crypto';
 import type { GitWebhookInstallResult, Project } from '@vibem/shared';
@@ -12,6 +12,8 @@ import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
 import { FakeGitProvider } from '../git/fake.js';
 import {
+  BITBUCKET_WEBHOOK_EVENTS,
+  bitbucketCiFailureOf,
   GITHUB_WEBHOOK_EVENTS,
   GITLAB_WEBHOOK_EVENTS,
   gitlabCiFailureOf,
@@ -28,7 +30,7 @@ let project: Project;
 let remote: string;
 
 /** A master whose provider calls itself `kind` (the fake stands in for the GitHub/GitLab API). */
-async function setup(kind: 'github' | 'gitlab') {
+async function setup(kind: 'github' | 'gitlab' | 'bitbucket') {
   mdb = memoryDb();
   const tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
@@ -243,10 +245,88 @@ describe('GitLab webhooks (task VM-781)', () => {
   });
 });
 
+/** A delivery as Bitbucket Cloud sends it: `X-Event-Key`, the body signed into `X-Hub-Signature: sha256=…`. */
+async function bitbucket(event: string, payload: object, secret: string | null) {
+  const body = JSON.stringify(payload);
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/webhooks/bitbucket/shop',
+    headers: {
+      'content-type': 'application/json',
+      'x-event-key': event,
+      'x-request-uuid': '6d2f1c3e-0000-4000-8000-000000000001',
+      ...(secret ? { 'x-hub-signature': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` } : {}),
+    },
+    payload: body,
+  });
+  return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+}
+
+describe('Bitbucket webhooks (task VM-1162)', () => {
+  it('installs hooks at /webhooks/bitbucket with the Bitbucket event keys', async () => {
+    await setup('bitbucket');
+    const hook = await install();
+    expect(hook.url).toBe('http://10.0.1.5:3100/api/v1/webhooks/bitbucket/shop');
+    expect(hook.events).toEqual(BITBUCKET_WEBHOOK_EVENTS);
+  });
+
+  it('checks X-Hub-Signature; issue, pull request and comment events sync; others are ignored', async () => {
+    await setup('bitbucket');
+    const { secret } = await install();
+    const payload = { repository: { name: 'Code', full_name: `acme/${remote}` } };
+    expect((await bitbucket('issue:created', payload, null)).status).toBe(401);
+    expect((await bitbucket('issue:created', payload, 'wrong')).status).toBe(401);
+    git.addIssue(remote, { title: 'Cart is empty' });
+    expect(await bitbucket('issue:created', payload, secret)).toMatchObject({
+      status: 202,
+      body: { accepted: true, action: 'sync' },
+    });
+    await vi.waitFor(
+      () => expect(mdb.repos.tasks.list(project.id).some((t) => t.title === 'Cart is empty')).toBe(true),
+      { timeout: 8_000, interval: 100 },
+    );
+    for (const event of ['pullrequest:created', 'pullrequest:comment_created', 'pullrequest:changes_request_created']) {
+      expect((await bitbucket(event, payload, secret)).body).toMatchObject({ action: 'sync' });
+    }
+    expect((await bitbucket('repo:fork', payload, secret)).body).toMatchObject({
+      accepted: false,
+      reason: 'event repo:fork ignored',
+    });
+    const other = { repository: { full_name: 'acme/other' } };
+    expect((await bitbucket('issue:created', other, secret)).body).toMatchObject({ accepted: false });
+  });
+
+  it('a FAILED commit status on the merge branch files a bug task; successes are ignored', async () => {
+    await setup('bitbucket');
+    const { secret } = await install();
+    const status = {
+      repository: { full_name: `acme/${remote}` },
+      commit_status: {
+        state: 'FAILED',
+        key: 'build-42',
+        name: 'Pipeline #42',
+        refname: 'main',
+        url: 'https://bitbucket.org/acme/code/pipelines/results/42',
+        description: 'tests failed',
+        commit: { hash: 'e'.repeat(40) },
+      },
+    };
+    expect((await bitbucket('repo:commit_status_updated', status, secret)).body).toMatchObject({
+      action: 'task_created',
+    });
+    const task = mdb.repos.tasks.list(project.id).find((t) => t.title === 'CI failed: Pipeline #42 on main (code)')!;
+    expect(task).toMatchObject({ type: 'bug', source: 'external:bitbucket' });
+    expect(task.description).toContain('tests failed (https://bitbucket.org/acme/code/pipelines/results/42)');
+    const ok = { ...status, commit_status: { ...status.commit_status, state: 'SUCCESSFUL' } };
+    expect((await bitbucket('repo:commit_status_updated', ok, secret)).body).toMatchObject({ accepted: false });
+  });
+});
+
 describe('helpers (task VM-781)', () => {
   it('webhookKindOf maps providers to a route kind and its events', () => {
     expect(webhookKindOf('github')).toEqual({ kind: 'github', events: GITHUB_WEBHOOK_EVENTS });
     expect(webhookKindOf('gitlab')).toEqual({ kind: 'gitlab', events: GITLAB_WEBHOOK_EVENTS });
+    expect(webhookKindOf('bitbucket')).toEqual({ kind: 'bitbucket', events: BITBUCKET_WEBHOOK_EVENTS });
     expect(webhookKindOf('gitea').kind).toBe('gitea');
     expect(webhookKindOf('fake').kind).toBe('gitea');
   });
@@ -262,6 +342,7 @@ describe('helpers (task VM-781)', () => {
     expect(payloadRepoName('github', { repository: { name: 'app' } })).toBe('app');
     expect(payloadRepoName('gitlab', { project: { path_with_namespace: 'a/b/app' } })).toBe('app');
     expect(payloadRepoName('gitlab', { repository: { name: 'App' } })).toBeNull();
+    expect(payloadRepoName('bitbucket', { repository: { name: 'My App', full_name: 'ws/my-app' } })).toBe('my-app');
   });
 
   it('gitlabCiFailureOf names the pipeline and prefers its own URL', () => {
@@ -272,5 +353,18 @@ describe('helpers (task VM-781)', () => {
       }),
     ).toEqual({ branch: 'dev', sha: '', context: 'nightly', url: 'https://gl.example.com/p/1', description: '' });
     expect(gitlabCiFailureOf({ object_kind: 'build', object_attributes: { status: 'failed', ref: 'x' } })).toBeNull();
+  });
+
+  it('bitbucketCiFailureOf: FAILED statuses with a commit or branch; the key when there is no name', () => {
+    const cs = { state: 'FAILED', key: 'lint', commit: { hash: 'a'.repeat(40) } };
+    expect(bitbucketCiFailureOf('repo:commit_status_created', { commit_status: cs })).toEqual({
+      branch: '',
+      sha: 'a'.repeat(40),
+      context: 'lint',
+      url: null,
+      description: '',
+    });
+    expect(bitbucketCiFailureOf('repo:push', { commit_status: cs })).toBeNull();
+    expect(bitbucketCiFailureOf('repo:commit_status_updated', { commit_status: { state: 'FAILED' } })).toBeNull();
   });
 });

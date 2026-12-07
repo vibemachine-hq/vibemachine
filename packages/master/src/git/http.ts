@@ -6,15 +6,24 @@
  * - a scoped token the provider issued (runs: read for the container, push for the node): only its repos, its scope;
  *   protected branches refused by the repo's pre-receive hook.
  * Anything else gets 401 with a Basic challenge (git then asks its credential helper). Nothing is logged with secrets.
+ * After a push the ref updates the repo's post-receive hook recorded go to `onPush` (VM-1128: `repo.pushed`,
+ * `repo.tagged`).
  */
 import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { BuiltinAccess, BuiltinGitProvider } from './builtin.js';
+import { parseRefUpdates, type RefUpdate } from './ref-events.js';
 
 /** Resolves an API token secret to its grant kind (TokenService.resolve). */
 export type ApiTokenCheck = (secret: string) => { kind: string } | undefined;
+
+/** The ref updates of one push to a built-in repo (provider repo name), after the push finished. */
+export type OnBuiltinPush = (repo: string, updates: RefUpdate[]) => void;
 
 const PATH = /^\/git\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\.git(\/(?:info\/refs|git-upload-pack|git-receive-pack|HEAD))$/;
 
@@ -24,7 +33,12 @@ function backend(): string {
   return backendPath;
 }
 
-export function registerGitHttp(app: FastifyInstance, provider: BuiltinGitProvider, apiToken: ApiTokenCheck): void {
+export function registerGitHttp(
+  app: FastifyInstance,
+  provider: BuiltinGitProvider,
+  apiToken: ApiTokenCheck,
+  onPush?: OnBuiltinPush,
+): void {
   void app.register(async (scope) => {
     // Keep pack bodies as raw streams for the CGI.
     scope.removeAllContentTypeParsers();
@@ -32,7 +46,7 @@ export function registerGitHttp(app: FastifyInstance, provider: BuiltinGitProvid
     scope.route({
       method: ['GET', 'POST'],
       url: '/git/*',
-      handler: (request, reply) => serve(request, reply, provider, apiToken),
+      handler: (request, reply) => serve(request, reply, provider, apiToken, onPush),
     });
   });
 }
@@ -56,6 +70,7 @@ async function serve(
   reply: FastifyReply,
   provider: BuiltinGitProvider,
   apiToken: ApiTokenCheck,
+  onPush?: OnBuiltinPush,
 ): Promise<void> {
   const url = new URL(request.url, 'http://x');
   const m = PATH.exec(url.pathname);
@@ -84,6 +99,11 @@ async function serve(
   }
   reply.hijack();
   const res = reply.raw;
+  // The pack upload of a push (not its ref advertisement): the post-receive hook appends the ref updates here.
+  const pushLog =
+    onPush && service === 'git-receive-pack' && request.method === 'POST'
+      ? join(tmpdir(), `vibem-push-${randomBytes(12).toString('hex')}`)
+      : null;
   const child = spawn(backend(), [], {
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -94,6 +114,7 @@ async function serve(
       GIT_HTTP_EXPORT_ALL: '1',
       REMOTE_USER: access.who,
       VIBEM_GIT_ADMIN: access.admin ? '1' : '0',
+      ...(pushLog ? { VIBEM_PUSH_LOG: pushLog } : {}),
       PATH_INFO: `/${name}.git${rest}`,
       QUERY_STRING: url.search.slice(1),
       REQUEST_METHOD: request.method,
@@ -138,9 +159,23 @@ async function serve(
   child.on('close', () => {
     if (!started && !res.headersSent) res.writeHead(500);
     res.end();
+    if (pushLog && onPush) void reportPush(pushLog, name, onPush);
   });
   // The client went away (or the response is done): never leave a backend behind.
   res.on('close', () => {
     if (child.exitCode === null) child.kill('SIGTERM');
   });
+}
+
+/** Reads and removes a push's ref-update log and hands its updates on (no file: nothing was updated). */
+async function reportPush(path: string, repo: string, onPush: OnBuiltinPush): Promise<void> {
+  const text = await readFile(path, 'utf8').catch(() => '');
+  await rm(path, { force: true }).catch(() => undefined);
+  const updates = parseRefUpdates(text);
+  if (updates.length === 0) return;
+  try {
+    onPush(repo, updates);
+  } catch {
+    // Event publishing must never break git serving.
+  }
 }

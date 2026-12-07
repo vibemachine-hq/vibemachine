@@ -134,7 +134,7 @@ import { LiveSmokeService } from './integrations/live-smoke.js';
 import { AccountIntegrationAdapter } from './integrations/ai-accounts.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
-import { ProviderSync } from './git/provider-sync.js';
+import { ProviderSync, remoteName } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
@@ -268,7 +268,8 @@ import { BuiltinGitProvider } from './git/builtin.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
 import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from './integrations/legacy.js';
 import { legacyBridge, type LegacyBridge } from './integrations/legacy-bridge.js';
-import { registerGitHttp } from './git/http.js';
+import { registerGitHttp, type OnBuiltinPush } from './git/http.js';
+import { builtinRemote, publishRefUpdates } from './git/ref-events.js';
 import {
   GitReadProxy,
   NODE_PROXY_ENV,
@@ -1047,7 +1048,16 @@ export async function buildApp({
   // whenever the master hosts repos, also when another provider is the default.
   const builtinGit = git ?? registry.get('git', 'builtin');
   if (builtinGit instanceof BuiltinGitProvider) {
-    registerGitHttp(app, builtinGit, (secret) => tokenService?.resolve(secret)?.grant);
+    // Pushes to built-in repos publish repo.pushed / repo.tagged like provider webhooks (VM-1128).
+    const onPush: OnBuiltinPush | undefined = db
+      ? (name, updates) => {
+          for (const repo of db.repos.repos.listAll()) {
+            if (remoteName(repo) !== name || !builtinRemote(repo.remote, name)) continue;
+            publishRefUpdates({ repos: db.repos, events: bus, now }, repo, updates, 'on the built-in git server');
+          }
+        }
+      : undefined;
+    registerGitHttp(app, builtinGit, (secret) => tokenService?.resolve(secret)?.grant, onPush);
   }
   // Built-in container registry (task VM-292): the OCI distribution API at /v2/ on this port, served over the same TLS
   // with the internal CA nodes already trust; only on a master with internal TLS (a real data dir).

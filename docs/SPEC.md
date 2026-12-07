@@ -5966,8 +5966,20 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   account name. `detect` changes nothing: a user credential is named by `/user`, an access token (no account) by the
   workspace; when Bitbucket names the scopes (`X-OAuth-Scopes`, classic `repository:write` or API-token
   `write:repository:bitbucket` spelling; admin ⊃ write ⊃ read) the capabilities follow from them, otherwise they are
-  reported available, checked on use. Branch restrictions and server-side merges (VM-1161) and webhooks (VM-1162)
-  are not supported yet — pull requests are polled, merges run on the node; per-run tokens and machine accounts never.
+  reported available, checked on use. Branch restrictions (VM-1161; `repository:admin`): per protected branch a
+  glob rule each for `force` and `delete` and, with a user credential, `push` limited to the credential's account
+  (`/user` uuid, added to an existing push rule's users); an access token has no account, so it gets no push rule
+  (noted in `check()`); existing rules are kept, so it is idempotent. Server-side merges (VM-1161; `repository:write` +
+  `pullrequest:write`): Bitbucket cannot move a branch over the API, so the master merges a pull request of `head`
+  into `base` (an open one is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
+  when that is refused a `merge_commit`; a merge Bitbucket finishes in the background (202) is polled; a missing
+  `base` is created at `head`; a conflict declines the pull request the merge opened and changes nothing.
+  `deleteMergedBranch` deletes only a branch that `merge-base` shows is contained in `base`. Webhooks (VM-1162;
+  scope `webhook`): `ensureWebhook` keeps one repo hook per URL (events `repo:push`, `repo:commit_status_*`,
+  `pullrequest:*`, `issue:*`, the project's secret); the master's `/webhooks/bitbucket/:project` checks
+  `X-Hub-Signature` (HMAC-SHA256) and maps the event key onto the same handling as the other kinds (a sync pass for
+  pull requests and issues, `repo.pushed`/`repo.tagged` per change of a `repo:push`, a FAILED commit status → note
+  or CI bug task). Per-run tokens and machine accounts never.
   Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
   (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
@@ -6409,8 +6421,13 @@ Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 outcome (`run`, `conditions`, `throttled`); the loop guard counts fires that started a run. A `run.merged` event
 counts only for a real merge (`result.status` merged or fast-forward, not the branch cleanup). A schedule's first
 due slot is the first one after the pipeline's last change. Webhook deliveries without `X-VibeMachine-Delivery` are
-not deduped. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`); the
-built-in server and the generic-remote poller do not report tags yet (VM-1128). Windows reuse the work-window
+not deduped. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`), from
+the built-in server and from the generic-remote poller (VM-1128): every built-in repo has a `post-receive` hook that
+appends a push's ref updates to a per-request file the HTTP handler names (`VIBEM_PUSH_LOG`); after the push the
+master publishes `repo.pushed` for branch changes (run branches and its own merge/file commits left out) and
+`repo.tagged` for new or moved tags. The poller also lists tags (`git ls-remote --tags`, an annotated tag's peeled
+commit; the first poll only records) and publishes `repo.tagged` for new or moved ones. Deleted tags are not
+reported. Windows reuse the work-window
 matcher; waiting runs are moved on by the same 30 s tick. The approval card is an owner-only `approval` item (gate
 `pipeline`) linked to its run by `dedup_key` `pipeline-run:<run id>`.
 
