@@ -37,11 +37,17 @@ export function senderOf(createdBy: string): string {
   return createdBy;
 }
 
-/** Answer (any kind's body) and Dismiss of a pending request; both refresh the chat. */
+/**
+ * Every chat's request list: a follow-up an earlier controller session registered is listed in (and cancelled from)
+ * the current session's chat, whose list sits under another run id (VM-1116).
+ */
+export const isChatRequestsKey = (key: readonly unknown[]) => key[0] === 'runs' && key[2] === 'chat-requests';
+
+/** Answer (any kind's body) and Dismiss of a pending request; both refresh the chat (every chat listing it). */
 export function useRequestActions(request: ChatRequest) {
   const qc = useQueryClient();
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: chatRequestsKey(request.run_id) });
+    void qc.invalidateQueries({ predicate: (q) => isChatRequestsKey(q.queryKey) });
     void qc.invalidateQueries({ queryKey: inputsKey(request.run_id) });
   };
   const answer = useMutation({

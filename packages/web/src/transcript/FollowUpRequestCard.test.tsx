@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
+import { chatRequestsKey, isChatRequestsKey } from './chatRequestParts.js';
 import { FollowUpStrip } from './FollowUpRequestCard.js';
 
 const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
@@ -101,5 +102,16 @@ describe('follow-up card (VM-1002)', () => {
     expect(t).toContain('VM-806 merged — Verify the **push** on main and tell the owner.');
     expect(t).toContain('at 2026-12-07 09:00 UTC — Look at the queue.');
     expect(t.match(/Cancel/g)).toHaveLength(2);
+  });
+
+  it("cancelling an earlier session's follow-up refreshes the viewed chat's list too (VM-1116)", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatRequestsKey('viewed'), []);
+    qc.setQueryData(chatRequestsKey('earlier'), []);
+    qc.setQueryData(['runs', 'viewed'], {});
+    await qc.invalidateQueries({ predicate: (q) => isChatRequestsKey(q.queryKey) });
+    expect(qc.getQueryState(chatRequestsKey('viewed'))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(chatRequestsKey('earlier'))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(['runs', 'viewed'])?.isInvalidated).toBe(false);
   });
 });
