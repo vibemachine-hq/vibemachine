@@ -13,6 +13,7 @@ import {
   editMilestone,
   EMPTY_MILESTONE_FORM,
   findMilestone,
+  listMilestones,
   loadMilestones,
   milestoneFormOf,
   milestonePatchBody,
@@ -56,6 +57,21 @@ function task(n: number, status: TaskStatus, milestone_id: string | null, priori
 }
 
 describe('milestone list model (task 64)', () => {
+  it('lists open ones by share done (highest first, ties in plan order), finished ones last (VM-1016)', () => {
+    const p = (total: number, done: number, cancelled = 0) => ({ total, done, cancelled, open: total - done });
+    const list = [
+      ms(1, { status: 'done', progress: p(2, 2) }),
+      ms(2, { progress: p(4, 1) }),
+      ms(3, { progress: p(3, 2, 1) }),
+      ms(4, { progress: p(0, 0) }),
+      ms(5, { progress: p(8, 2) }),
+      ms(6, { status: 'done', order: 0, progress: p(1, 1) }),
+    ];
+    // M3: 2 of 2 counted = 100 %; M2 and M5 25 % (plan order); M4 none.
+    expect(listMilestones(list, 'progress').map((m) => m.key)).toEqual(['M3', 'M2', 'M5', 'M4', 'M6', 'M1']);
+    expect(listMilestones(list, 'order').map((m) => m.key)).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M1']);
+  });
+
   it('sorts by order then key number; the current milestone is the first not done', () => {
     const list = [ms(10, { order: 2 }), ms(2, { order: 2 }), ms(1, { status: 'done', order: 1 })];
     expect(sortMilestones(list).map((m) => m.key)).toEqual(['M1', 'M2', 'M10']);
@@ -148,6 +164,14 @@ describe('milestone list model (task 64)', () => {
       ['M1', 2],
       ['M3', 3],
     ]);
+    // An open milestone never swaps with a finished one (finished ones are listed last, VM-1016).
+    const mixed = [ms(1), ms(2, { status: 'done' }), ms(3)];
+    expect(reorderPlan(mixed, mixed[2]!.id, -1).map((x) => [x.milestone.key, x.order])).toEqual([
+      ['M3', 1],
+      ['M1', 3],
+    ]);
+    expect(reorderPlan(mixed, mixed[2]!.id, 1)).toEqual([]);
+    expect(reorderPlan(mixed, mixed[1]!.id, -1)).toEqual([]);
     expect(upsertMilestones([ms(1), ms(2)], [ms(2, { title: 'x' }), ms(3)]).map((m) => m.title)).toEqual([
       'Milestone 1',
       'x',

@@ -27,6 +27,30 @@ export function sortMilestones(ms: readonly MilestoneView[]): MilestoneView[] {
   return [...ms].sort(byOrder);
 }
 
+/** A finished milestone (VM-1016): done on the master (every task done and the acceptance checked). */
+export function isFinished(m: Pick<MilestoneView, 'status'>): boolean {
+  return m.status === 'done';
+}
+
+/**
+ * How the Milestones page lists them (VM-1016): `progress` (default) = open ones by share of done tasks, highest
+ * first, then plan order; `order` = plan order (the order the move arrows change). Finished ones always come last, in
+ * plan order.
+ */
+export type MilestoneListSort = 'progress' | 'order';
+
+export function listMilestones(ms: readonly MilestoneView[], sort: MilestoneListSort): MilestoneView[] {
+  const planned = sortMilestones(ms);
+  const open = planned.filter((m) => !isFinished(m));
+  const share = (m: MilestoneView) => {
+    const { done, total } = progressOf(m);
+    return total ? done / total : 0;
+  };
+  // Array sort is stable: equal shares keep plan order.
+  if (sort === 'progress') open.sort((a, b) => share(b) - share(a));
+  return [...open, ...planned.filter(isFinished)];
+}
+
 /** The milestone being worked on: the first one in order that is not done. */
 export function currentOf(ms: readonly MilestoneView[]): MilestoneView | undefined {
   return sortMilestones(ms).find((m) => m.status !== 'done');
@@ -186,20 +210,22 @@ export function milestonePatchBody(before: MilestoneForm, after: MilestoneForm):
 // ── Reorder ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * PATCHes that move milestone `id` one place up (-1) or down (+1). Neighbours with distinct orders swap them (two
- * writes); ties are resolved by renumbering the list 1…n, writing only the milestones whose order changes.
+ * PATCHes that move milestone `id` one place up (-1) or down (+1) in the plan-order list (finished ones last, VM-1016:
+ * an open milestone never swaps with a finished one). Neighbours with distinct orders swap them (two writes); ties are
+ * resolved by renumbering the list 1…n, writing only the milestones whose order changes.
  */
 export function reorderPlan(
   ms: readonly MilestoneView[],
   id: string,
   dir: -1 | 1,
 ): { milestone: MilestoneView; order: number }[] {
-  const list = sortMilestones(ms);
+  const list = listMilestones(ms, 'order');
   const i = list.findIndex((m) => m.id === id);
   const j = i + dir;
   if (i < 0 || j < 0 || j >= list.length) return [];
   const a = list[i]!;
   const b = list[j]!;
+  if (isFinished(a) !== isFinished(b)) return [];
   if (a.order !== b.order) {
     return [
       { milestone: a, order: b.order },

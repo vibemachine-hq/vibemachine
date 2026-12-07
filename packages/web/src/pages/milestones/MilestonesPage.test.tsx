@@ -8,7 +8,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { boardKey } from '../board/model.js';
 import { milestonesKey } from '../ProjectsPage.js';
-import { MilestoneFormDialog, MilestonesPage } from './MilestonesPage.js';
+import { HIDE_FINISHED_KEY, MilestoneFormDialog, MilestonesPage } from './MilestonesPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -77,8 +77,9 @@ describe('milestones screen (task 64)', () => {
     for (const s of ['Done', 'In progress', 'Blocked', 'To do', '3 milestones', 'Milestone</button>']) {
       expect(html).toContain(s.replace('</button>', ''));
     }
-    expect(html.indexOf('Catalogue')).toBeLessThan(html.indexOf('Оплата'));
+    // By progress (VM-1016): M2 (1/3) before M3 (0/0); the finished M1 last.
     expect(html.indexOf('Оплата')).toBeLessThan(html.indexOf('Launch'));
+    expect(html.indexOf('Launch')).toBeLessThan(html.indexOf('Catalogue'));
     // M2: 1 of 3 counted (one cancelled), the current one.
     expect(html).toContain('1/3');
     expect(html).toContain('33%');
@@ -90,14 +91,47 @@ describe('milestones screen (task 64)', () => {
     expect(html).toContain('/projects/shop/runs/01JRUN00000000000000000001');
     expect(html).toContain('Acceptance not checked yet');
     expect(html).toContain('No acceptance criteria.');
-    // Tasks → board filtered by the milestone; reorder buttons (first can't go up, last can't go down).
+    // Tasks → board filtered by the milestone; the move arrows only in plan order.
     expect(html).toContain(`/projects/shop/board?milestone=${M2.id}`);
-    expect(html).toMatch(/aria-label="Move M1 up"[^>]*disabled=""/);
-    expect(html).toMatch(/aria-label="Move M3 down"[^>]*disabled=""/);
-    expect(html).not.toMatch(/aria-label="Move M2 up"[^>]*disabled=""/);
+    expect(html).not.toContain('aria-label="Move M2 up"');
     // The task without a milestone.
     expect(html).toContain('1 task has no milestone');
     expect(html).toContain('/projects/shop/board?milestone=none');
+  });
+
+  it('plan order keeps the arrows; they never cross from open to finished (VM-1016)', () => {
+    const html = render('/projects/shop/milestones?sort=order');
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Plan order/);
+    expect(html.indexOf('Оплата')).toBeLessThan(html.indexOf('Launch'));
+    expect(html.indexOf('Launch')).toBeLessThan(html.indexOf('Catalogue'));
+    expect(html).toMatch(/aria-label="Move M2 up"[^>]*disabled=""/);
+    expect(html).toMatch(/aria-label="Move M3 down"[^>]*disabled=""/);
+    expect(html).not.toMatch(/aria-label="Move M3 up"[^>]*disabled=""/);
+    // M1 is the only finished one: it moves neither way.
+    expect(html).toMatch(/aria-label="Move M1 up"[^>]*disabled=""/);
+    expect(html).toMatch(/aria-label="Move M1 down"[^>]*disabled=""/);
+  });
+
+  it('Hide finished: remembered in this browser, the finished ones leave the list with a Show link (VM-1016)', () => {
+    const store = new Map<string, string>();
+    const ls = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+    const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true });
+    try {
+      const shown = render('/projects/shop/milestones');
+      expect(shown).toContain('Hide finished (1)');
+      expect(shown).toMatch(/role="switch" aria-checked="false" aria-label="Hide finished milestones"/);
+      expect(shown).toContain('Catalogue');
+      store.set(HIDE_FINISHED_KEY, '1');
+      const hidden = render('/projects/shop/milestones');
+      expect(hidden).toMatch(/role="switch" aria-checked="true" aria-label="Hide finished milestones"/);
+      expect(hidden).not.toContain('Catalogue');
+      expect(hidden).toContain('Оплата');
+      expect(hidden).toContain('1 finished milestone hidden');
+    } finally {
+      if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+      else delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
   });
 
   it('segmented bar widths follow the task statuses', () => {
