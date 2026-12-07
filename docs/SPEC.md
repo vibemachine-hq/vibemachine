@@ -1546,7 +1546,9 @@ registry key and fails if a key whose control is not `text` shows a free-text fi
 Basic by default and every key under Advanced (`?advanced=1`); a project row says "overridden here" (Reset to
 inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
 Advanced when needed). A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
-of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings).
+of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
+project's page the box finds only what the project can set, inherited values marked, with a link that continues the
+search on the platform page (VM-1020).
 
 ## 6. Runs
 

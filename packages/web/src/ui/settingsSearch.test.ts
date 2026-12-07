@@ -1,7 +1,7 @@
 // Settings search (task 549): ranking over labels, keys, descriptions and values; sections; platform/project links.
 import { describe, expect, it } from 'vitest';
 import { settingJumps } from '../shell/CommandPalette.js';
-import { platformHref, projectHref, searchSettings } from './settingsSearch.js';
+import { platformHref, platformOnlyKey, platformSearchHref, projectHref, searchSettings } from './settingsSearch.js';
 
 describe('searchSettings', () => {
   it("'test' finds the test cadence keys, label matches first", () => {
@@ -36,6 +36,28 @@ describe('searchSettings', () => {
     expect(platformHref({ kind: 'section', id: 'git' })).toBe('/integrations/git');
     expect(projectHref({ kind: 'section', id: 'git' }, 'shop')).toBeNull();
     expect(projectHref({ kind: 'section', id: 'secrets' }, 'shop')).toBe('/projects/shop/settings?section=secrets');
+  });
+});
+
+describe('project settings search (VM-1020)', () => {
+  it('finds only what a project can set: no platform-only sections or keys, only listed keys', () => {
+    const platform = searchSettings('telegram');
+    expect(platform.some((h) => h.kind === 'section' && h.id === 'notifications')).toBe(true);
+    const project = searchSettings('telegram', undefined, 20, { project: true });
+    expect(project.some((h) => h.kind === 'section')).toBe(false);
+    expect(searchSettings('secrets', undefined, 20, { project: true }).map((h) => h.id)).toContain('secrets');
+    expect(searchSettings('danger mode').map((h) => h.id)).toContain('controllers.danger_mode');
+    expect(searchSettings('danger mode', undefined, 50, { project: true }).map((h) => h.id)).not.toContain(
+      'controllers.danger_mode',
+    );
+    expect(platformOnlyKey('controllers.danger_mode_until')).toBe(true);
+    expect(platformOnlyKey('controllers.allow_all')).toBe(false);
+    const listed = searchSettings('test at least', undefined, 20, {
+      project: true,
+      listed: (p) => p !== 'alternation.test_max_hours',
+    });
+    expect(listed.map((h) => h.id)).not.toContain('alternation.test_max_hours');
+    expect(platformSearchHref(' tele gram ')).toBe('/settings?q=tele%20gram');
   });
 });
 

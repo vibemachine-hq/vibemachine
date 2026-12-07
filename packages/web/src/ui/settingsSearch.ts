@@ -2,9 +2,10 @@
  * Settings search (task 549): ranks the setting metadata index (label, key, description, group, current or default
  * value) and the settings sections that are not plain keys (MCP, Skills, Tools, Packages, Secrets, …) for a query, and
  * builds the links that jump to a key on the platform or a project page (`?setting=<key>`, which opens Advanced and
- * flashes the row). Used by the search box on both Settings pages and by the Ctrl K palette.
+ * flashes the row). Used by the search box on both Settings pages and by the Ctrl K palette. On a project's Settings
+ * page (VM-1020) it searches only what the project can set: the keys of its config and the sections it has.
  */
-import { SETTING_GROUPS, settingsIndex } from '@vibem/shared';
+import { GLOBAL_ONLY_SWITCHES, SETTING_GROUPS, settingsIndex } from '@vibem/shared';
 import { displayValue } from './config.js';
 
 export interface SettingHit {
@@ -70,6 +71,18 @@ function sectionOf(path: string): string | null {
   return hit ? hit[1] : null;
 }
 
+/** Keys only the platform sets (`controllers.danger_mode*`, VM-471): never in a project's search. */
+export function platformOnlyKey(path: string): boolean {
+  return GLOBAL_ONLY_SWITCHES.some((sw) => path === `controllers.${sw}` || path.startsWith(`controllers.${sw}_`));
+}
+
+/** Where a search looks (VM-1020): the platform's Settings (default) or a project's. */
+export interface SearchScope {
+  project?: boolean;
+  /** Whether the project's config lists a key (its effective config); absent = every key a project may set. */
+  listed?: (path: string) => boolean;
+}
+
 function rank(needle: string, fields: readonly string[]): number {
   // fields: [label, key, description/keywords, where, value]
   const [label = '', ...rest] = fields.map((f) => f.toLowerCase());
@@ -89,12 +102,18 @@ function rank(needle: string, fields: readonly string[]): number {
  * Settings and sections matching `q` (case-insensitive), best first: label prefix, a label word, label substring,
  * then key, description, group and value. `valueOf` gives the current value of a key (else its default).
  */
-export function searchSettings(q: string, valueOf?: (path: string) => unknown, max = 20): SettingHit[] {
+export function searchSettings(
+  q: string,
+  valueOf?: (path: string) => unknown,
+  max = 20,
+  scope: SearchScope = {},
+): SettingHit[] {
   const needle = q.trim().toLowerCase().replace(/\s+/g, ' ');
   if (needle.length < 2) return [];
   const groups = new Map(SETTING_GROUPS.map((g) => [g.id, g.title]));
   const out: SettingHit[] = [];
   for (const [i, e] of settingsIndex().entries()) {
+    if (scope.project && (platformOnlyKey(e.path) || (scope.listed && !scope.listed(e.path)))) continue;
     const value = valueOf ? valueOf(e.path) : e.default;
     const where = groups.get(e.meta.group) ?? '';
     const score = rank(needle, [e.meta.label, e.path, e.meta.description, where, displayValue(e.path, value)]);
@@ -110,6 +129,7 @@ export function searchSettings(q: string, valueOf?: (path: string) => unknown, m
     });
   }
   for (const [i, s] of SETTINGS_SECTIONS.entries()) {
+    if (scope.project && !s.project) continue;
     const score = rank(needle, [s.label, s.key, s.keywords]);
     if (score < 0) continue;
     out.push({
@@ -147,4 +167,9 @@ export function projectHref(hit: Pick<SettingHit, 'kind' | 'id'>, slug: string):
   }
   const section = sectionOf(hit.id);
   return section ? `${base}?section=${section}` : `${base}?setting=${encodeURIComponent(hit.id)}`;
+}
+
+/** The platform Settings page with the search box filled in (VM-1020: "Search in platform settings"). */
+export function platformSearchHref(q: string): string {
+  return `/settings?q=${encodeURIComponent(q.trim())}`;
 }

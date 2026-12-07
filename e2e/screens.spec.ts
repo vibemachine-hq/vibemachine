@@ -10397,7 +10397,7 @@ test("Git providers count only the owner's projects, not the internal global-con
   }
 });
 
-test('settings search: test cadence on the platform and in a project, jump with highlight (task 549)', async ({
+test('settings search: test cadence on the platform and in a project, jump with highlight; project search scoped (task 549, VM-1020)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -10418,10 +10418,25 @@ test('settings search: test cadence on the platform and in a project, jump with 
   await settle(page);
   await page.getByLabel('Search settings').fill('test at least');
   await expect(results).toContainText('Testing and merging cadence');
-  await results.getByRole('link', { name: 'Shop', exact: true }).first().click();
+  // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
+  await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
+  await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
+  await results.getByRole('link', { name: 'Open', exact: true }).first().click();
   await expect(page).toHaveURL(/projects\/shop\/settings\?setting=alternation\.test_max_hours/);
   await expect(row).toBeInViewport();
   await expect(row).toHaveClass(/vm-flash/);
+  // A platform-only section is not found in a project; the link takes the query to the platform's search.
+  await page.getByLabel('Search settings').fill('telegram');
+  // The project's notification keys are found; the platform's Notifications section is not.
+  await expect(results).toContainText('notifications.telegram.chat_id');
+  await expect(results.getByText('Settings section')).toHaveCount(0);
+  await page.getByTestId('settings-search-platform').first().click();
+  await expect(page).toHaveURL(/\/settings\?q=telegram$/);
+  await expect(page.getByLabel('Search settings')).toHaveValue('telegram');
+  await expect(
+    results.getByRole('listitem').filter({ hasText: 'Settings section' }).filter({ hasText: 'Notifications' }),
+  ).toHaveCount(1);
+  await check(page, w, info, 'settings-search-platform-from-project');
 });
 
 test('project settings cosmetics: links blue, delete dialog copy, secret name error, empty memory card (VM-427)', async ({
