@@ -1170,7 +1170,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'registry.kind': {
       label: 'Registry kind',
       description:
-        'Where built images live (run images, environment-deploy images, the node image per architecture). builtin = ' +
+        'Where built images live (run images, images pipeline steps build, the node image per architecture). builtin = ' +
         "the master's own registry on its port, TLS with the internal CA (default); none = each node keeps the images " +
         'it builds; gitea = the Packages registry of a Gitea git provider; ' +
         'external = any OCI registry (GHCR, Docker Hub, Harbor, …). Settings › Registry has a Test.',

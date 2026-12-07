@@ -3887,3 +3887,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   headers; under 10 % left polling stops until the reset and a health item opens, so merges and pull requests keep the
   rest. (4) Poll state and the budget stay in memory, not in the integration row: they change every pass and would
   bump its version and history; a restart starts with a baseline pass.
+- **2026-12-07 — Environments and deployments removed: a refusing migration guard, refusals instead of silent drops
+  (task VM-991).** Owner decision 2026-12-06 (SPEC §17.45: pipelines replace environments, no aliases) carried out:
+  (1) Migration `0119_drop_environments` gets a guard (`packages/master/src/db/migration-guards.ts`, checked by
+  `runMigrations` before a pending migration; a refusal rolls the batch back and the master does not start). Beyond the
+  spec's environments, deployments and deploy/script automations and schedules, it also refuses on secrets scoped to
+  environments and custom project templates with environments: dropping those would silently widen a secret's scope or
+  lose part of a template. (2) A `project.yaml`, template bundle or project archive that still has `environments` is
+  refused with a message (400) rather than ignored, for the same reason. (3) The retired `environments` capability
+  group stays known (`RETIRED_CAPABILITY_GROUPS`), so stored permission overrides that name it do not break the
+  permission docs check. (4) `deployed:<KEY>[@<name>]` follow-ups and controller `deployed` requests keep their syntax
+  and now wait for a succeeded pipeline run (of that pipeline, else any of the project); `@master` stays. (5) The node
+  `script.run` transport moves into `pipelines/node-scripts.ts` (`NodeScripts`) for the pipeline `node`, docker,
+  portainer and kubernetes steps; the node side and deploy targets are unchanged. (6) The browser pane's quick links
+  only listed environment URLs and left with them.

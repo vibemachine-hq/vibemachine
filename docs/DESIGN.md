@@ -142,7 +142,6 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `JobRow` | kind tag, title, scope, status pill (queued gray, running blue, succeeded green, failed red, cancelled gray), progress bar + message, attempts, start, Logs/Cancel/Retry |
 | `LogViewer` | dark mono log panel (same surface as Terminal), latest line marked with an orange cursor |
 | `RuleCard` | automation: name, last-result pill, enable switch, WHEN / IF / THEN clauses as bordered chips (keyword in orange micro caps) |
-| `EnvironmentCard` | name (mono), health pill, approval-gate pill, Deploy / Request deploy button, URL, target, last deploy, action |
 | `UndoPreview` | actor + range selects, checklist of changes (kind tag, text, time), conflict notice (yellow tint), "Undo n changes" |
 | `ResourceStack` | 12 px bar: total = track, allocatable = dashed edge, requested = orange 45 %, used = teal; editable numeric cells (reserve, allocatable, per-run max) |
 | `GpuRow` | id + model/driver, expose switch, share segmented (exclusive / shared · max N), VRAM stack, assigned run |
@@ -318,11 +317,10 @@ palette still jumps to Activity, Jobs and History by name.
   "agent" tag in the live view.
   *Implemented (task 166):* session line (node · browser · memory · profile · idle timeout), Open / Another / Close
   browser; banner "Agent activity" (live runs of the project that may use the browser) or "You are driving" with Take
-  control / Hand back; tabs (titles refresh every 5 s, close, + new tab), back / forward / reload, URL bar, Quick links
-  (environment URLs), Screenshot (an artifact of the project's running run, else a download); CDP screencast through
+  control / Hand back; tabs (titles refresh every 5 s, close, + new tab), back / forward / reload, URL bar, Screenshot (an artifact of the project's running run, else a download); CDP screencast through
   the master's proxy, view-only until the owner takes control (clicks, wheel, keys, paste forwarded). Deviations: no
   outline of the agent's target element (CDP does not say which element an agent acts on), no "Pop out beside run",
-  run preview links are not in Quick links yet (environments only).
+  no Quick links (they listed environment URLs, removed with environments by VM-991).
 - **Workbench · Files** (`WbFiles`): repo + ref selects (worktree of a live run with "n uncommitted" pill, branches,
   commits), Diff vs main; `FileTree` with search; `CodeViewer`; below it the image state: `ImageCompare` of two
   screenshots side by side (before/after). Markdown, PDF and binary files use the same header pattern.
@@ -386,9 +384,9 @@ palette still jumps to Activity, Jobs and History by name.
   `Kpi` tiles (2×2 on the phone); one single-series bar chart (`--blue`, 4 px rounded tops, 2 px gaps, hover readout
   above the plot, start/middle/end labels) switched between Cost and Tokens; a Breakdown card (Projects · Models ·
   Accounts · Tasks chips, a table — the phone keeps name, runs and cost); "Most expensive runs" rows linking to runs.
-- **Automations + Environments** (`Automations`, project tab): `RuleCard`s (redeploy dev after a session, nightly
-  full test, milestone notification), From template / + Rule, execution log table; `EnvironmentCard`s (dev, prod
-  with approval gate) and the "deploys are actions, never prompt text" note.
+- **Automations** (`Automations`, project tab): `RuleCard`s (test after a dev session, nightly full test, milestone
+  notification), + Rule, execution log table and the schedules. Environments left with VM-991: deploys are pipelines
+  (the Pipelines tab).
 - **History & undo** (`History`): entity-type + project selects; version list of the selected entity; diff between
   two versions with actor/time/event id and **Revert to vN** (creates a new version); `UndoPreview` card for "undo by
   actor / time range" — conflicting later owner edits stay unchecked with a yellow notice.
