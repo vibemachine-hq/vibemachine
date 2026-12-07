@@ -19,7 +19,16 @@ export const DEV_VERIFICATION = ['targeted', 'full'] as const;
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
 export const ACCOUNT_STRATEGIES = ['order', 'balanced', 'pace'] as const;
-export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy', 'discord', 'slack', 'matrix'] as const;
+export const NOTIFICATION_CHANNELS = [
+  'webpush',
+  'telegram',
+  'ntfy',
+  'discord',
+  'slack',
+  'matrix',
+  'smtp',
+  'webhook',
+] as const;
 /**
  * Channels with answer buttons (approvals may be answered there; Discord and Matrix have none, tasks VM-839/840;
  * Slack only with its Socket Mode app token).
@@ -902,6 +911,43 @@ function build() {
           .nullable(),
       }),
       /**
+       * Email (task VM-841): the SMTP server as `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
+       * TLS, 465); `security` overrides (`none` for a local relay); the login and the vault secret with its password;
+       * sender and recipients. Digests arrive as one message.
+       */
+      smtp: obj({
+        server: z
+          .string()
+          .regex(/^smtps?:\/\/[^\s/:]+(?::\d{1,5})?\/?$/, 'smtp://host[:port] or smtps://host[:port]')
+          .nullable(),
+        security: z.enum(['starttls', 'tls', 'none']).nullable(),
+        username: z.string().min(1).max(200).nullable(),
+        password_secret: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+          .nullable(),
+        from: z
+          .string()
+          .regex(/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/, 'an email address')
+          .nullable(),
+        to: z.array(z.string().regex(/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/, 'an email address')).max(20),
+        allow_self_signed: z.boolean(),
+      }),
+      /**
+       * Signed generic webhook (task VM-841): the receiver's URL and the vault secret that signs every delivery
+       * (`X-VibeMachine-Signature: sha256=HMAC(secret, "<timestamp>.<body>")`).
+       */
+      webhook: obj({
+        url: z
+          .url()
+          .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
+          .nullable(),
+        secret: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+          .nullable(),
+      }),
+      /**
        * Where the owner opens VibeMachine (e.g. http://10.0.1.140:3100): "Open" links in Telegram and ntfy and the
        * address ntfy answer buttons call; null = no links or buttons.
        */
@@ -1612,6 +1658,16 @@ export const DEFAULT_CONFIG: Config = {
     discord: { secret: null, channel_id: null },
     slack: { secret: null, channel_id: null, app_token_secret: null },
     matrix: { homeserver: null, token_secret: null, room: null },
+    smtp: {
+      server: null,
+      security: null,
+      username: null,
+      password_secret: null,
+      from: null,
+      to: [],
+      allow_self_signed: false,
+    },
+    webhook: { url: null, secret: null },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {

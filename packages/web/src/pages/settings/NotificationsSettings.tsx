@@ -41,6 +41,8 @@ export const NOTIFICATION_CARD_KEYS = [
   'notifications.discord',
   'notifications.slack',
   'notifications.matrix',
+  'notifications.smtp',
+  'notifications.webhook',
   'notifications.ui_url',
 ] as const;
 
@@ -257,6 +259,8 @@ const ROUTE_NAMES = {
   discord: 'Discord',
   slack: 'Slack',
   matrix: 'Matrix',
+  smtp: 'email',
+  webhook: 'webhook',
 } as const;
 const ROUTE_HEADERS = {
   webpush: 'Web push',
@@ -265,9 +269,11 @@ const ROUTE_HEADERS = {
   discord: 'Discord',
   slack: 'Slack',
   matrix: 'Matrix',
+  smtp: 'Email',
+  webhook: 'Webhook',
 } as const;
 type RouteChannel = keyof typeof ROUTE_NAMES;
-/** Always shown; Slack and Matrix get a column once enabled or routed (VM-840: six columns do not fit a phone). */
+/** Always shown; Slack, Matrix, Email and Webhook get a column once enabled or routed (VM-840/841: phones). */
 const BASE_ROUTE_CHANNELS: readonly RouteChannel[] = ['webpush', 'telegram', 'ntfy', 'discord'];
 
 function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
@@ -931,6 +937,275 @@ function MatrixCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Co
   );
 }
 
+const EM = 'notifications.smtp';
+const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/;
+
+/** A comma-separated list of addresses staged as an array (email recipients, VM-841). */
+function ListKey({
+  rows,
+  editing,
+  path,
+  label,
+  placeholder,
+}: {
+  rows: readonly ConfigRow[];
+  editing: ConfigEditing;
+  path: string;
+  label: string;
+  placeholder: string;
+}) {
+  const current = (configValue(rows, editing, path) as string[] | undefined) ?? [];
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? current.join(', ');
+  const parts = shown
+    .split(/[,;\s]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const valid = parts.every((x) => EMAIL.test(x)) && parts.length <= 20;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <input
+        aria-label={label}
+        value={shown}
+        placeholder={placeholder}
+        onChange={(e) => {
+          setText(e.target.value);
+          const next = e.target.value
+            .split(/[,;\s]+/)
+            .map((x) => x.trim())
+            .filter(Boolean);
+          if (next.every((x) => EMAIL.test(x)) && next.length <= 20) stageValue(rows, editing, path, next);
+        }}
+        onBlur={() => setText(null)}
+        className={`min-h-9 w-full rounded-md border bg-bg px-2.5 font-mono text-[13px] text-tx outline-none focus:border-ac max-md:min-h-11 ${
+          valid ? 'border-bd' : 'border-red'
+        }`}
+      />
+      {valid ? null : <span className="text-[12px] text-red">Email addresses, separated by commas (at most 20).</span>}
+    </div>
+  );
+}
+
+/** Shared header and switch of a deliver-only channel card (Email, Webhook). */
+function ChannelCardHead({
+  rows,
+  editing,
+  channel,
+  title,
+  prefix,
+  test,
+}: {
+  rows: readonly ConfigRow[];
+  editing: ConfigEditing;
+  channel: string;
+  title: string;
+  prefix: string;
+  test: () => Promise<{ ok: boolean; error: string | null }>;
+}) {
+  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
+  const on = channels.includes(channel);
+  const run = useMutation({ mutationFn: test });
+  const pending = [...editing.pending.keys()].some(
+    (k) => k.startsWith(prefix) || k === 'notifications.channels' || k === 'notifications.ui_url',
+  );
+  return (
+    <>
+      <CardHeader
+        title={title}
+        right={
+          <span className="flex items-center gap-2">
+            {on ? <Pill tone="green">on</Pill> : <Pill tone="tx3">off</Pill>}
+            <Button
+              onClick={() => run.mutate()}
+              disabled={run.isPending || pending}
+              title={pending ? 'Save first' : undefined}
+            >
+              <Send size={14} aria-hidden="true" /> Send test
+            </Button>
+          </span>
+        }
+      />
+      <div className="flex flex-col gap-3 px-4 pt-3 text-[12px] text-tx2">
+        {run.data ? (
+          <p role="status" className={run.data.ok ? 'text-green' : 'text-red'}>
+            {run.data.ok ? 'Test notification sent.' : run.data.error}
+          </p>
+        ) : run.error ? (
+          <p className="text-red">{errorMessage(run.error)}</p>
+        ) : null}
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={on}
+            onChange={() =>
+              stageValue(
+                rows,
+                editing,
+                'notifications.channels',
+                on ? channels.filter((c) => c !== channel) : [...channels, channel],
+              )
+            }
+          />
+          Send notifications {channel === 'smtp' ? 'by email' : 'to the webhook'}
+        </label>
+      </div>
+    </>
+  );
+}
+
+/** Email (task VM-841): server, connection security, login, sender, recipients, test. */
+function EmailCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const security = configValue(rows, editing, `${EM}.security`) as string | null | undefined;
+  const selfSigned = configValue(rows, editing, `${EM}.allow_self_signed`) === true;
+  return (
+    <Card>
+      <ChannelCardHead
+        rows={rows}
+        editing={editing}
+        channel="smtp"
+        title="Email"
+        prefix={EM}
+        test={() => api.ops.testSmtp({}) as Promise<{ ok: boolean; error: string | null }>}
+      />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <label className="flex min-w-0 flex-col gap-1">
+            Server
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${EM}.server`}
+              label="Email server"
+              placeholder="smtp://mail.example.com:587"
+              pattern={/^smtps?:\/\/[^\s/:]+(?::\d{1,5})?\/?$/}
+              error="smtp://host[:port] or smtps://host[:port]."
+            />
+          </label>
+          <div className="flex min-w-0 flex-col gap-1">
+            Connection security
+            <Segmented
+              label="Email connection security"
+              options={['auto', 'starttls', 'tls', 'none'] as const}
+              labels={{ auto: 'From address', starttls: 'STARTTLS', tls: 'TLS', none: 'None' }}
+              value={(security ?? 'auto') as 'auto' | 'starttls' | 'tls' | 'none'}
+              onChange={(v) => stageValue(rows, editing, `${EM}.security`, v === 'auto' ? null : v)}
+            />
+          </div>
+          <label className="flex min-w-0 flex-col gap-1">
+            Login
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${EM}.username`}
+              label="Email login"
+              placeholder="empty = no login"
+              pattern={/^\S{1,200}$/}
+              error="A user name without spaces."
+            />
+          </label>
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${EM}.password_secret`}
+            label="Password (Email)"
+            placeholder="app password"
+          />
+          <label className="flex min-w-0 flex-col gap-1">
+            Sender
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${EM}.from`}
+              label="Email sender"
+              placeholder="vibemachine@example.com"
+              pattern={EMAIL}
+              error="An email address."
+            />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1">
+            Recipients
+            <ListKey
+              rows={rows}
+              editing={editing}
+              path={`${EM}.to`}
+              label="Email recipients"
+              placeholder="you@example.com, team@example.com"
+            />
+          </label>
+        </div>
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={selfSigned}
+            onChange={() => stageValue(rows, editing, `${EM}.allow_self_signed`, !selfSigned)}
+          />
+          Accept a self-signed server certificate
+        </label>
+        {security === 'none' ? (
+          <p role="note" className="rounded-md border border-yellow/40 bg-yellow/10 px-3 py-2 text-yellow">
+            No encryption: the login and every message travel in clear text. Only for a relay on this machine or
+            network.
+          </p>
+        ) : null}
+        <p className="text-tx3">
+          smtp:// uses STARTTLS (port 587 by default), smtps:// TLS from the start (465). Many providers need an app
+          password. Send test delivers a message to every recipient; Test on the integration only checks the login and
+          addresses. Email has no answer buttons: messages list the options and link to the item.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+const WH = 'notifications.webhook';
+
+/** Signed webhook (task VM-841): receiver URL, signing secret, test. */
+function WebhookCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  return (
+    <Card>
+      <ChannelCardHead
+        rows={rows}
+        editing={editing}
+        channel="webhook"
+        title="Webhook"
+        prefix={WH}
+        test={() => api.ops.testWebhook({}) as Promise<{ ok: boolean; error: string | null }>}
+      />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <label className="flex min-w-0 flex-col gap-1">
+            Receiver URL
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${WH}.url`}
+              label="Webhook receiver"
+              placeholder="https://hooks.example.com/vibemachine"
+              pattern={/^https?:\/\/\S+$/}
+              error="An http(s) address."
+            />
+          </label>
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${WH}.secret`}
+            label="Signing secret (Webhook)"
+            placeholder="at least 16 characters"
+          />
+        </div>
+        <p className="text-tx3">
+          Every routed notification is POSTed as JSON (event, delivery, title, body, urgency, url, options) with{' '}
+          <span className="font-mono">X-VibeMachine-Signature: sha256=HMAC(secret, timestamp.body)</span> and{' '}
+          <span className="font-mono">X-VibeMachine-Timestamp</span>. Verify both before trusting a delivery; failed
+          deliveries are retried twice with the same delivery id.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
 /**
  * Settings › Notifications (task VM-1038): global behaviour only — routing, approvals from notifications and the link
  * target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
@@ -940,7 +1215,7 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
     <div className="flex min-w-0 flex-col gap-3">
       <Card>
         <p className="px-4 py-3 text-[13px] text-tx2">
-          Channels (web push devices, Telegram, ntfy, Discord, Slack, Matrix) are set up under{' '}
+          Channels (web push devices, Telegram, ntfy, Discord, Slack, Matrix, email, webhook) are set up under{' '}
           <Link to="/integrations/notifications" className="text-blue hover:underline">
             Integrations › Notifications
           </Link>
@@ -964,6 +1239,8 @@ export function NotificationChannels({ rows, editing }: { rows: readonly ConfigR
       <DiscordCard rows={rows} editing={editing} />
       <SlackCard rows={rows} editing={editing} />
       <MatrixCard rows={rows} editing={editing} />
+      <EmailCard rows={rows} editing={editing} />
+      <WebhookCard rows={rows} editing={editing} />
     </div>
   );
 }

@@ -34,6 +34,12 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
   registerRoute(api, routes.testMatrix, deps, async () =>
     push.matrix ? push.matrix.test() : { ok: false, error: 'Matrix is not available on this master' },
   );
+  registerRoute(api, routes.testSmtp, deps, async () =>
+    push.smtp ? push.smtp.test() : { ok: false, error: 'Email is not available on this master' },
+  );
+  registerRoute(api, routes.testWebhook, deps, async () =>
+    push.webhook ? push.webhook.test() : { ok: false, error: 'The webhook is not available on this master' },
+  );
   registerRoute(api, routes.answerByLink, deps, ({ params }) =>
     push.links
       ? push.links.answerByToken(params.token)

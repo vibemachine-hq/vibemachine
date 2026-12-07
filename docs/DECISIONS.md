@@ -3979,3 +3979,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Slack fixtures are synthetic from a fake Web API (live answers carry workspace ids); Matrix fixtures are recorded
   against a throwaway Conduit by room alias, so replays need no live room ids. Matrix sends use a fresh transaction id
   per message (an injected deterministic one in tests).
+
+- **2026-12-07 — Email over an own SMTP client; webhooks signed over timestamp and body (task VM-841).** The common
+  Node mail library is MIT-0, which the licence policy does not list, and a notifier needs little of it: the master
+  speaks SMTP itself (`integrations/smtp-client.ts`: implicit TLS or STARTTLS, required when asked, AUTH PLAIN/LOGIN,
+  envelope, DATA). Its Test checks login and envelope without DATA, so nothing is delivered; the gate runs both
+  contracts against an in-process SMTP server (STARTTLS with a throwaway certificate) and live against Mailpit. The
+  webhook signs `"<timestamp>.<body>"` (HMAC-SHA256, like Stripe/Slack) so a receiver can refuse replays; retries keep
+  the delivery id for deduplication, and Test posts a `ping` event since a generic receiver can only be checked by a
+  request. Channels are named after their providers (`smtp`, `webhook`) like the others, labelled Email and Webhook.

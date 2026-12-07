@@ -167,6 +167,16 @@ describe('defaults', () => {
       discord: { secret: null, channel_id: null },
       slack: { secret: null, channel_id: null, app_token_secret: null },
       matrix: { homeserver: null, token_secret: null, room: null },
+      smtp: {
+        server: null,
+        security: null,
+        username: null,
+        password_secret: null,
+        from: null,
+        to: [],
+        allow_self_signed: false,
+      },
+      webhook: { url: null, secret: null },
       ui_url: null,
       watchdog: { enabled: true, after_minutes: 3 },
       routes: {

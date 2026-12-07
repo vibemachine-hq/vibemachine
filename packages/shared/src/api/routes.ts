@@ -5220,6 +5220,22 @@ export const routes = defineRoutes({
     scopes: [O],
     response: TelegramTestResult,
   },
+  testSmtp: {
+    method: 'POST',
+    path: '/notifications/smtp/test',
+    summary: 'Send a test email to the recipients (task VM-841): `{ok, error}`',
+    tags: ['push'],
+    scopes: [O],
+    response: TelegramTestResult,
+  },
+  testWebhook: {
+    method: 'POST',
+    path: '/notifications/webhook/test',
+    summary: 'Post a signed test notification to the webhook receiver (task VM-841): `{ok, error}`',
+    tags: ['push'],
+    scopes: [O],
+    response: TelegramTestResult,
+  },
   answerByLink: {
     method: 'POST',
     path: '/notifications/answer/:token',

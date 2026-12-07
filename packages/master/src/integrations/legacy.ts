@@ -442,6 +442,45 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
         source: 'migrated',
       });
     }
+    // Email and the signed webhook (VM-841).
+    if (usedChannels.has('smtp') || n.smtp.server) {
+      derived.push({
+        table: 'config',
+        key: 'notifications.smtp',
+        name: 'smtp',
+        provider: 'smtp',
+        kinds: ['notify'],
+        url: n.smtp.server?.replace(/\/+$/, '') ?? null,
+        auth:
+          n.smtp.username && n.smtp.password_secret
+            ? { method: 'basic', secret: n.smtp.password_secret, username: n.smtp.username, extra: {} }
+            : auth('none'),
+        settings: {
+          ...(n.smtp.from ? { from: n.smtp.from } : {}),
+          ...(n.smtp.to.length ? { to: [...n.smtp.to] } : {}),
+          ...(n.smtp.security ? { security: n.smtp.security } : {}),
+          ...(n.smtp.allow_self_signed ? { allow_self_signed: true } : {}),
+        },
+        allowed_projects: [],
+        enabled: true,
+        source: 'migrated',
+      });
+    }
+    if (usedChannels.has('webhook') || n.webhook.url) {
+      derived.push({
+        table: 'config',
+        key: 'notifications.webhook',
+        name: 'webhook',
+        provider: 'webhook',
+        kinds: ['notify'],
+        url: n.webhook.url,
+        auth: n.webhook.secret ? auth('token', n.webhook.secret) : auth('none'),
+        settings: {},
+        allowed_projects: [],
+        enabled: true,
+        source: 'migrated',
+      });
+    }
   }
 
   for (const a of repos.accounts.list()) {

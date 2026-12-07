@@ -28,6 +28,8 @@ export const CONFIG_REFS: readonly ConfigRefSpec[] = [
   { path: 'notifications.slack.secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'notifications.slack.app_token_secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'notifications.matrix.token_secret', kind: 'secret', onUnknown: 'warn' },
+  { path: 'notifications.smtp.password_secret', kind: 'secret', onUnknown: 'warn' },
+  { path: 'notifications.webhook.secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'gate_hooks.*.secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'registry.secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'registry.pull_secret', kind: 'secret', onUnknown: 'warn' },

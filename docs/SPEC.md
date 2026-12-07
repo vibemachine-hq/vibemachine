@@ -1484,7 +1484,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, slack: { secret: null, channel_id: null, app_token_secret: null }, matrix: { homeserver: null, token_secret: null, room: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, slack: { secret: null, channel_id: null, app_token_secret: null }, matrix: { homeserver: null, token_secret: null, room: null }, smtp: { server: null, security: null, username: null, password_secret: null, from: null, to: [], allow_self_signed: false }, webhook: { url: null, secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -2798,7 +2798,7 @@ event's `data.placement`.
 
 ## 11. Inbox, activity, notifications
 Notification channels send through the `notify` facet of their integration adapter (§17.44.3, tasks VM-838/839;
-`webpush`, `ntfy`, `telegram`, `discord`, `slack`, `matrix`, VM-840); the settings below stay their source of truth and
+`webpush`, `ntfy`, `telegram`, `discord`, `slack`, `matrix`, VM-840; `smtp`, `webhook`, VM-841); the settings below stay their source of truth and
 routing stays in Settings.
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
@@ -2867,6 +2867,20 @@ routing stays in Settings.
   resolved through the room directory) that the account behind the access token has joined. Matrix has no buttons:
   items list their options and link to the item. `POST /notifications/matrix/test` posts a test message. Slack and
   Matrix are not part of the master-down watchdog yet.
+  *Email (task VM-841):* `notifications.smtp {server, security, username, password_secret, from, to, allow_self_signed}`,
+  channel `smtp` (label Email): `server` is `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
+  TLS, 465), `security` overrides (`none` only for a local relay: the UI warns), login with the password from the
+  vault, sender and up to 20 recipients. One multipart message (text and HTML, linked title, body, notes, options,
+  `Auto-Submitted: auto-generated`) per notification; the morning digest is one message with every held notification.
+  The master speaks SMTP itself (`integrations/smtp-client.ts`; the usual library is MIT-0, outside the licence
+  policy). `POST /notifications/smtp/test` sends a test message.
+  *Webhook (task VM-841):* `notifications.webhook {url, secret}`, channel `webhook`: every routed notification is a
+  `POST` of JSON `{event: notification|ping, delivery, sent_at, key, title, body, urgency, url?, notes, options [{id,
+  label}], project_id?}` with `X-VibeMachine-Event`, `-Delivery`, `-Timestamp` (unix seconds) and
+  `X-VibeMachine-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>`; receivers verify in constant
+  time and refuse stale timestamps. Network errors, timeouts, 408, 429 and 5xx are retried (3 attempts after 1 s and
+  4 s, or `Retry-After` up to 30 s) with the same delivery id; redirects are not followed. `POST
+  /notifications/webhook/test` posts a test notification. Email and webhook have no answer buttons.
 
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
@@ -6060,6 +6074,15 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   owner check); Matrix on fixtures recorded against a throwaway Conduit
   (`node scripts/it-services.mjs run conduit -- pnpm vitest run packages/master/test/notify-slack-matrix.contract.test.ts`,
   which also runs it live).
+  `smtp` (VM-841; url `smtp://` / `smtps://`, auth `basic` or `none`, settings `from`, `to` (array or comma list),
+  `security`, `allow_self_signed`; `refs` = the Message-ID): Test delivers nothing — connect, TLS, login (535/534 =
+  revoked), MAIL FROM and RCPT TO per recipient, RSET; a refused sender or recipient makes `send` miss `from:<addr>` /
+  `rcpt:<addr>`. `webhook` (VM-841; url = the receiver, auth `token` = the signing secret, at least 16 characters;
+  `refs` = the delivery id): Test posts a signed `ping` (401/403 = the signature is refused, 404/410 = gone: revoked).
+  Both pass the contracts in the gate against in-process servers (`notify-email-webhook.contract.test.ts`: an SMTP
+  server with STARTTLS on a throwaway certificate, AUTH and a recipient rule; a receiver that verifies the signature
+  itself and 503s first); email also live against Mailpit (`node scripts/it-services.mjs run mailpit -- pnpm vitest
+  run packages/master/test/notify-email-webhook.contract.test.ts`, in runs).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
@@ -6257,7 +6280,8 @@ decision.
   `dockerhub`, `harbor`, else `oci`) with url, username, secret and `pull_secret`; `none` → null. A project override of
   `registry.*` becomes a project role override (an external one creates `registry-<slug>` allowed to that project).
 - **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy`, `telegram`, `discord` (VM-839),
-  `slack` and `matrix` (VM-840; Slack's app token as the extra `app_token`)
+  `slack` and `matrix` (VM-840; Slack's app token as the extra `app_token`), `smtp` (auth `basic` with the login) and
+  `webhook` (VM-841)
   integrations with the same names, so `notifications.routes` and `allow_approvals_channels` keep their values;
   `notifications.channels` → global role `notify`. Answer tokens and the Telegram poller keep working.
 - **Accounts** → integrations kind `ai` with the **same id** and name (provider `claude`/`codex`, `auth` from

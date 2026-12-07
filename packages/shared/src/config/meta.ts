@@ -240,6 +240,8 @@ const CHANNEL_LABELS = {
   discord: 'Discord',
   slack: 'Slack',
   matrix: 'Matrix',
+  smtp: 'Email',
+  webhook: 'Webhook',
 } as const;
 const json = { kind: 'json' } as const;
 const text = { kind: 'text' } as const;
@@ -1701,8 +1703,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Notification channels',
       description:
         'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy, discord ' +
-        '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token) or ' +
-        'matrix (a room; no answer buttons). Each channel needs its own setup below.',
+        '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token), ' +
+        'matrix (a room), smtp (email) or webhook (a signed POST to your own receiver); the last three have no ' +
+        'answer buttons. Each channel needs its own setup below.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       basic: true,
       effect: 'immediate',
@@ -1849,6 +1852,85 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'The room the account has joined, as a room id (!abc:example.com) or an alias (#vibemachine:example.com).',
       control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.server': {
+      label: 'Email server',
+      description:
+        'SMTP server as smtp://host[:port] (STARTTLS, port 587 by default) or smtps://host[:port] (TLS from the ' +
+        'start, port 465).',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.security': {
+      label: 'Email connection security',
+      description:
+        'Overrides what the server address implies: starttls, tls, or none (only for a relay on the same machine or ' +
+        'network; the login and messages travel unencrypted).',
+      control: { kind: 'select', options: ['starttls', 'tls', 'none'] },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'from the address',
+    },
+    'notifications.smtp.username': {
+      label: 'Email login',
+      description: 'User name for the SMTP login. Empty = no login (a relay that accepts the sender as is).',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'no login',
+    },
+    'notifications.smtp.password_secret': {
+      label: 'Email password',
+      description:
+        'Name of the vault secret holding the SMTP password (often an app password). It never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.from': {
+      label: 'Email sender',
+      description: 'Sender address; the server must accept it for the login.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.smtp.to': {
+      label: 'Email recipients',
+      description: 'Addresses every notification is sent to (at most 20).',
+      control: chips(),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'notifications.smtp.allow_self_signed': {
+      label: 'Accept a self-signed server certificate',
+      description:
+        'On = the server certificate is not verified (your own relay with a self-signed certificate). Anyone between ' +
+        'VibeMachine and the server could then read the login.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'notifications.webhook.url': {
+      label: 'Webhook receiver',
+      description: 'URL every routed notification is POSTed to as signed JSON.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.webhook.secret': {
+      label: 'Webhook signing secret',
+      description:
+        'Name of the vault secret (at least 16 characters) that signs each delivery: X-VibeMachine-Signature: ' +
+        'sha256=HMAC-SHA256(secret, "<X-VibeMachine-Timestamp>.<body>").',
+      control: { kind: 'secret' },
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'not set',

@@ -253,6 +253,9 @@ import { MatrixChannel } from './push/matrix.js';
 import { MatrixIntegrationAdapter } from './integrations/notify-matrix.js';
 import { SlackChannel, type SlackConnect } from './push/slack.js';
 import { SlackIntegrationAdapter } from './integrations/notify-slack.js';
+import { DeliverChannel, SMTP_CHANNEL, WEBHOOK_CHANNEL } from './push/deliver-channel.js';
+import { SmtpIntegrationAdapter, type SmtpTransport } from './integrations/notify-smtp.js';
+import { WebhookIntegrationAdapter } from './integrations/notify-webhook.js';
 import type { FetchLike } from './git/fetch.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
@@ -268,7 +271,7 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
-import type { Config, ExtensionRegistry, MergeBranchResult } from '@vibem/shared';
+import type { Config, ExtensionRegistry, IntegrationAdapter, MergeBranchResult } from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
@@ -515,6 +518,9 @@ export interface AppDeps {
   slackConnect?: SlackConnect;
   /** The Matrix homeserver's HTTP (task VM-840); fetch by default, a fake homeserver in tests. */
   matrixFetch?: FetchLike;
+  /** Email's SMTP and the webhook's HTTP (task VM-841); the real ones by default, fakes in tests. */
+  smtpTransport?: SmtpTransport;
+  webhookFetch?: FetchLike;
   /**
    * The internal TLS of the node channel (task 260): the server also speaks TLS on its port with the CA's certificate
    * (`polyglot.ts`), serves the CA at `GET /nodes/ca` and puts its fingerprint on join tokens.
@@ -614,6 +620,8 @@ export async function buildApp({
   slackFetch,
   slackConnect,
   matrixFetch,
+  smtpTransport,
+  webhookFetch,
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
   dbMaintenanceDir,
@@ -4155,6 +4163,21 @@ export async function buildApp({
               ? { adapter: registry.get('adapter', 'matrix')! }
               : {}),
         });
+        // Email and the signed webhook (task VM-841): deliver-only channels over their adapters' notify facets.
+        const adapterOf = (name: string, injected: IntegrationAdapter | null) =>
+          injected ?? registry.get('adapter', name) ?? null;
+        const smtpAdapter = adapterOf(
+          'smtp',
+          smtpTransport ? new SmtpIntegrationAdapter({ transport: smtpTransport }) : null,
+        );
+        const webhookAdapter = adapterOf(
+          'webhook',
+          webhookFetch ? new WebhookIntegrationAdapter({ fetch: webhookFetch, sleep: () => Promise.resolve() }) : null,
+        );
+        const channelDeps = { repos: db.repos, ...(secretVault ? { vault: secretVault } : {}) };
+        if (smtpAdapter) push.smtp = new DeliverChannel({ ...channelDeps, adapter: smtpAdapter }, SMTP_CHANNEL);
+        if (webhookAdapter)
+          push.webhook = new DeliverChannel({ ...channelDeps, adapter: webhookAdapter }, WEBHOOK_CHANNEL);
         // The webpush integration adapter's notify facet sends through this push service (VM-838).
         webpushDeps = {
           sendAll: (payload) => push.send(db.repos.pushSubscriptions.list(), payload),

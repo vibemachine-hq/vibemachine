@@ -321,3 +321,39 @@ describe('Slack and Matrix channels in the mirror (VM-840)', () => {
     }
   });
 });
+
+describe('Email and webhook channels in the mirror (VM-841)', () => {
+  it('become smtp and webhook integrations with login, envelope and the signing secret', async () => {
+    const db = createMasterDatabase({ path: ':memory:' });
+    try {
+      db.repos.config.put({
+        notifications: {
+          channels: ['webpush', 'smtp', 'webhook'],
+          smtp: {
+            server: 'smtps://mail.example.com/',
+            username: 'mailer',
+            password_secret: 'SMTP_PASSWORD',
+            from: 'vibem@mail.example.com',
+            to: ['owner@mail.example.com'],
+          },
+          webhook: { url: 'https://hooks.example.com/vibem', secret: 'HOOK_SECRET' },
+        },
+      });
+      await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
+      const rows = byName(db);
+      expect(rows.get('smtp')).toMatchObject({
+        provider: 'smtp',
+        url: 'smtps://mail.example.com',
+        settings: { from: 'vibem@mail.example.com', to: ['owner@mail.example.com'] },
+        auth: { method: 'basic', username: 'mailer', secret: 'SMTP_PASSWORD' },
+      });
+      expect(rows.get('webhook')).toMatchObject({
+        provider: 'webhook',
+        url: 'https://hooks.example.com/vibem',
+        auth: { method: 'token', secret: 'HOOK_SECRET' },
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
