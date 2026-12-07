@@ -506,6 +506,16 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: ALL_OK,
         call: (f, r) => ['POST', `/projects/${f.project.id}/notices`, { text: `heads-up from ${r}` }],
       },
+      {
+        // VM-887: every role files deferred follow-ups (a backlog task with a trigger).
+        row: 'followup.create: when its task merges',
+        expect: ALL_OK,
+        call: (f, r) => [
+          'POST',
+          `/projects/${f.project.id}/followups`,
+          { title: `follow-up by ${r}`, when: `merged:${f.original.key}` },
+        ],
+      },
     ]);
   });
 

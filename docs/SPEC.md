@@ -683,6 +683,21 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   the newest 10 and the total, and the task drawer shows them with an "Add note" box for the owner. Audited as
   `task.note` (activity filter by actor). Runs write notes on others' tasks instead of editing them or asking the
   controller; the run prompt says so.
+- **Follow-ups** (task VM-887, VM-803 T-followups): "do X once Y merged, was deployed or answered" without anyone being
+  asked before. `POST /projects/:id/followups {title, description?, when, for?}` (`vibem followup "<X>" -d "<details>"
+  --when merged:<KEY> | deployed:<KEY>[@<env>] | answered:<inbox id> [--for dev|controller]`, MCP `add_followup`,
+  capability `followup.create`, every role) files a task in `backlog` (label `followup`, its description names the
+  trigger; any type, also from research/design runs, because it is always backlog) and a `followups` row (`waiting`).
+  Triggers: `merged` — the task is `done` (done only after a test run verified its merged work, VM-529);
+  `deployed` — merged and a deployment of `<env>` (no env: of any environment of the project) that started after the
+  task was done succeeded; `@master` (when the project has no environment of that name) is the platform itself: the
+  running master was built after the task was done; `answered` — the inbox item has an answer, which is added to the
+  follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
+  5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
+  goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
+  and the project controller gets a message (held for its usage limit like any) to do it and close the task. Unknown
+  tasks, items or environments, a cancelled task and `@env` without `deployed` → 400. Deferred requests are
+  follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
   task 532 — so work goes on and one test run verifies both — but a dependency in `review` counts only once its work
   is on the merge branch (VM-923): not while the run that did it is still active (its branch is merged when it ends;
@@ -2826,7 +2841,7 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | own + task-linked → proj | same as R | own + task-linked → proj | proj | all | VM-883: research could not see 46 of the 49 items it classified. Secret answers stay hidden. |
 | `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |
 | `notice.create` (non-blocking, nobody answers) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-882 (done): heads-ups are not requests (§4.5 "Notices"). |
-| `followups.create` (new: when merged / deployed / answered) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-887: "do X after Y" without a controller turn now. |
+| `followup.create` (when merged / deployed / answered) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-887 (done): "do X after Y" without a controller turn (§4.3 "Follow-ups"). |
 | `controller.request` | ✓ (→ with a cause) | same | same | same | same | same | — | — | VM-888: every request names its cause. |
 | `artifacts.create` (own run) / `artifacts.read` (proj) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 

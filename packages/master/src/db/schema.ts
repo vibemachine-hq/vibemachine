@@ -22,6 +22,9 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  FollowupFor,
+  FollowupKind,
+  FollowupStatus,
   AutomationAction,
   PausePointTrigger,
   DeployAction,
@@ -348,6 +351,30 @@ export const taskNotes = sqliteTable(
     created_at: text('created_at').notNull(),
   },
   (t) => [index('task_notes_task_idx').on(t.task_id, t.created_at)],
+);
+
+/** Deferred follow-ups (task VM-887, SPEC §4.3 "Follow-ups"): a backlog task waiting for a trigger. */
+export const followups = sqliteTable(
+  'followups',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    task_id: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<FollowupKind>().notNull(),
+    ref_id: text('ref_id').notNull(),
+    env: text('env'),
+    for: text('for').$type<FollowupFor>().notNull(),
+    status: text('status').$type<FollowupStatus>().notNull(),
+    when: text('when').notNull(),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    fired_at: text('fired_at'),
+  },
+  (t) => [index('followups_status_idx').on(t.status, t.project_id), index('followups_task_idx').on(t.task_id)],
 );
 
 /** SPEC §4.7 */

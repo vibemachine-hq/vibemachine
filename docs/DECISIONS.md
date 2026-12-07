@@ -3539,3 +3539,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run of that lane newer than the notice. The duplicate-cancel notice of VM-885 stays a `proposal` because it offers
   Reopen. The run protocol names `vibem notice` and `vibem task release`; the dev/test/merge harness token budgets grew
   by 40/15/15 for it.
+- **2026-12-07 — Deferred follow-ups: a backlog task plus a trigger row; "merged" = done, "deployed" by time (task
+  VM-887).** A follow-up is an ordinary task in `backlog` (so the scheduler never offers it and the board shows it)
+  with a row in a new `followups` table (migration `0106_followups`) holding the trigger. "Merged" is the task being
+  `done`: a task is only verified after its work is on the merge branch (VM-529), so no git check is needed in the
+  master. "Deployed" compares times instead of commit ancestry, which the master cannot check without git: a
+  succeeded deployment that started after the task was done deployed the merge branch with it (deployments start
+  from the `merge_to` heads unless a source is given). For the platform itself, `@master` means the running master's
+  build time (`build-info.json`) is after the task was done; a master from sources (no build time) never fires it.
+  Triggers are checked at creation, on every stored event of the project (cheap: only projects with waiting rows) and
+  by a 5-minute sweep. A controller follow-up does not make its task ready (that would hand controller work to a dev
+  run); it sends the controller a message and leaves the task in the backlog for the controller to close. Research
+  and design runs may file follow-ups of any type, because the task is always backlog (VM-880's rule for them). The
+  dev/test/merge harness budgets grew by 35/30/35 tokens for the protocol line.

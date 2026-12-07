@@ -128,6 +128,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd9708d52b53e2bb5a02744dedb337932206f8be03107adc63ad852da1c702424', // task VM-1044 (one test command at a time, stop the last one first)
     '39281114fbb01cd7638c6a5e25f5b2acd2f6fa63b3202545d2bb45cfd0281b6f', // task VM-879 (task notes; controller requests only for what runs may not do)
     '5c50909b85abe1c24a36f58a8cf097e5cafa9e31dc5d8606132f9ecc3023ad7b', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
+    '6a66f20bd920ec7200fe6c146db2711d788460bcd92030af507258a33fede20b', // task VM-887 (deferred follow-ups)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -152,6 +153,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '97778176a76b63849b8da6313329cf0394bc79a85df0a06e067c7003da44e49b', // task VM-1044 (one test command at a time, stop the last one first)
     'd2ac55e0b8789b572b79b9617f4742d347b0656cd659f1cfe373895dfe660a23', // task VM-879 (task notes; controller requests only for what runs may not do)
     '7530357e2f55d533d42b29ddc8c5bb3fd537befd05033c9611167229ef734901', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
+    '7dbebb359254a873f32af91b7bdb585f7a8a9b89a459101b82dfed4fc8399fa7', // task VM-887 (deferred follow-ups)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -174,6 +176,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'b3e6c45db671fa9e8fcd098924687239359c5b4fe30f09b158bbc62b84dcf7d7', // task VM-1044 (one test command at a time, stop the last one first)
     '72a8bd21a9fa8d7824ecf3dff222396d01dd081074a8560ff7e187b7138820ee', // task VM-879 (task notes; controller requests only for what runs may not do)
     'a3f8115dce3fac6b0082bb713310efe09d6efa102687dbf5c019102137aa636d', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
+    '5215b20621c645d053d3d83d28a406902ec34285695eef76e27a5e2bfc808d4a', // task VM-887 (deferred follow-ups)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -186,6 +189,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '74433b3cc4b1f0704db1fcba54719da960d41456ee8d394ff22233447c5e5dc1', // task VM-1044 (one test command at a time, stop the last one first)
     '8d7d358aaa8619d9f907f47ca564a4a7a0f9c8763179d343ccdaa389f171eb0f', // task VM-879 (task notes; controller requests only for what runs may not do)
     '68eb74fad5b12ecb718e8109310784791db445f47afd678a10d3051aff59b696', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
+    'fb4f5677b1fdac151112aa3928fbbc28854ece58edafff1b5c5a7c34ad88305b', // task VM-887 (deferred follow-ups)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -200,6 +204,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'e1489aab8107d2d972998a6d238249acc620b8e15ffd1eb329c68d831e4e5e2e', // task VM-1044 (one test command at a time, stop the last one first)
     '4f49d2b68a2e8a7176c8839238336f2a9776b37ce85d1a5e0f68a89f1c79039d', // task VM-879 (task notes; controller requests only for what runs may not do)
     'be93fcb809473ee3ecfdf3d0fa8502448a85af55c110a18640554eb78225f304', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
+    '944eb97f75f19404c2a752c7b352f49db79e10cf1504f60aaa7a8cfe3b7a89a7', // task VM-887 (deferred follow-ups)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

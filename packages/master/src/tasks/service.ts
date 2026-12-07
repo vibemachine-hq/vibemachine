@@ -854,12 +854,13 @@ export class TaskService {
     input: ParsedCreate,
     who: TaskActor,
     aliases?: Map<string, string>,
-    opts: { checkDuplicates?: boolean } = {},
+    /** `followup` (VM-887): a deferred follow-up — always backlog, so a side run may file any type (no type gate). */
+    opts: { checkDuplicates?: boolean; followup?: boolean } = {},
   ): Task {
     return this.atomic(
       () =>
         (opts.checkDuplicates ? this.duplicateGate(projectId, input, who) : undefined) ??
-        this.doCreate(projectId, input, who, aliases),
+        this.doCreate(projectId, input, who, aliases, opts.followup === true),
     );
   }
 
@@ -911,7 +912,13 @@ export class TaskService {
     return this.opts.now?.() ?? this.opts.db.clock?.() ?? Date.now();
   }
 
-  private doCreate(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
+  private doCreate(
+    projectId: string,
+    input: ParsedCreate,
+    who: TaskActor,
+    aliases?: Map<string, string>,
+    followup = false,
+  ): Task {
     // Run-created tasks always carry the run's source (API.md); the body cannot spoof it (task 126).
     const source = who.kind === 'run' ? defaultSource(who) : (input.source ?? defaultSource(who));
     // Controllers relay owner requests with `source: owner` (task VM-344); runs never claim the owner's voice.
@@ -933,7 +940,7 @@ export class TaskService {
         throw new HttpError(403, 'forbidden', 'a run cannot set model_override', { field: 'model_override' });
       }
     }
-    const status = this.sideRunGate(projectId, input, who) ?? input.status;
+    const status = followup ? 'backlog' : (this.sideRunGate(projectId, input, who) ?? input.status);
     const task = this.opts.db.transaction(() => {
       const depends_on = this.resolveDeps(projectId, input.depends_on ?? [], undefined, aliases);
       const parent_id = this.resolveParent(projectId, input.parent_id ?? null, undefined, aliases);

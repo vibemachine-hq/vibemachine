@@ -150,6 +150,10 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   notice: {
     create: all('Post non-blocking notices (heads-ups, information)'),
   },
+  // VM-887: "do X when Y merges, is deployed or is answered" without asking anyone before.
+  followup: {
+    create: all('File deferred follow-ups (when merged, deployed or answered)'),
+  },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),
     read: ctl('Read other runs, their logs and transcripts', { read: true }),

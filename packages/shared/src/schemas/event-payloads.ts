@@ -142,6 +142,17 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('inbox.created', InboxItem))
   .define(v1('inbox.resolved', InboxItem))
   .define(v1('inbox.answered', InboxItem))
+  /** A deferred follow-up fired (task VM-887): the follow-up, its task and why. */
+  .define(
+    v1(
+      'followup.fired',
+      loose({
+        followup: loose({ id: Ulid, task_id: Ulid }),
+        task: loose({ id: Ulid, key: z.string() }).nullable(),
+        note: z.string(),
+      }),
+    ),
+  )
   /** A notice (task VM-882): the item. */
   .define(v1('notice.created', InboxItem))
   .define(

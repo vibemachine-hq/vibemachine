@@ -10,6 +10,7 @@ import { currentCorrelation } from '../observability/context.js';
 import type { RepoContext } from './repositories/context.js';
 import { historyRepository } from './repositories/history.js';
 import { taskNotesRepository } from './repositories/task-notes.js';
+import { followupRepository } from './repositories/followups.js';
 import { runLogRepository } from './repositories/run-log.js';
 import { idempotencyRepository } from './repositories/idempotency.js';
 import { confirmationRepository } from './repositories/confirmations.js';
@@ -79,6 +80,7 @@ export type * from './repositories/inbox.js';
 export type * from './repositories/memory.js';
 export type * from './repositories/milestones.js';
 export type * from './repositories/lanes.js';
+export type * from './repositories/followups.js';
 export type * from './repositories/nodes.js';
 export type * from './repositories/projects.js';
 export type * from './repositories/prompts.js';
@@ -106,6 +108,7 @@ export function createRepositories(base: RepoContext) {
     runs: runRepository(ctx),
     runLog: runLogRepository(ctx),
     taskNotes: taskNotesRepository(ctx),
+    followups: followupRepository(ctx),
     nodes: nodeRepository(ctx),
     devices: deviceRepository(ctx),
     nodePurges: nodePurgeRepository(ctx),

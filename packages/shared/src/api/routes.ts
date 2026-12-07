@@ -168,12 +168,9 @@ import {
   DbSqlRequest,
   DbSqlResult,
 } from '../schemas/dbmaint.js';
+import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
+import { FollowupCreate, FollowupCreated } from '../schemas/followup.js';
 import {
-  InboxAnswerRequest,
-  InboxBulkRequest,
-  InboxBulkResult,
-  InboxCreate,
-  NoticeCreate,
   ControllerRequestCreate,
   ControllerRequestResult,
   InboxDiscussResult,
@@ -1729,6 +1726,19 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     body: InboxCreate,
     response: InboxItem,
+    status: 201,
+  },
+  addFollowup: {
+    method: 'POST',
+    path: '/projects/:id/followups',
+    summary:
+      'File a deferred follow-up: a backlog task that becomes ready (or a message to the project controller) when a ' +
+      'task merges, is deployed or an inbox item is answered (task VM-887)',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    body: FollowupCreate,
+    response: FollowupCreated,
     status: 201,
   },
   addNotice: {

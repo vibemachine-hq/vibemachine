@@ -135,6 +135,34 @@ describe('vibem notice (task VM-882)', () => {
   });
 });
 
+describe('vibem followup (task VM-887)', () => {
+  it('files a waiting follow-up for a task; --when is required and checked', async () => {
+    const key = await newTask('inbox-proj', 'Schema change');
+    const r = await vibem(['followup', 'Drop the old column', '-p', 'inbox-proj', '--when', `merged:${key}`, '--json']);
+    expect(r.code, r.err.join('\n')).toBe(0);
+    const body = parse<{ followup: { status: string; kind: string; for: string }; task: { status: string } }>(r.out);
+    expect(body.followup).toMatchObject({ status: 'waiting', kind: 'merged', for: 'dev' });
+    expect(body.task.status).toBe('backlog');
+    const plain = await vibem([
+      'followup',
+      'Tell me',
+      '-p',
+      'inbox-proj',
+      '--when',
+      `merged:${key}`,
+      '--for',
+      'controller',
+    ]);
+    expect(plain.code).toBe(0);
+    expect(plain.out[0]).toMatch(/^follow-up \S+ waiting \(merged:\S+, for controller\): Tell me$/);
+    expect((await vibem(['followup', 'x', '-p', 'inbox-proj'])).code).toBe(2);
+    expect((await vibem(['followup', 'x', '-p', 'inbox-proj', '--when', `merged:${key}`, '--for', 'ops'])).code).toBe(
+      2,
+    );
+    expect((await vibem(['followup', 'x', '-p', 'inbox-proj', '--when', 'later:VM-1'])).code).toBe(1);
+  });
+});
+
 describe('vibem propose / approve-request', () => {
   it('creates proposal and approval items', async () => {
     const prop = await vibem(['propose', 'Add dark mode', '-p', 'inbox-proj', '-d', '-'], {

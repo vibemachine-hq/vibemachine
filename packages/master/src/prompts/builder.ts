@@ -43,8 +43,10 @@ it may be killed at any moment.
   default and \`--recommend\`; related ones share \`--group <KEY>-<topic>\`. Otherwise pick the most reasonable
   option, record it with \`vibem assume\` and go on.
 - Notes on any task: \`vibem task note <KEY> "<text>"\`; edit only tasks you work on or filed. Heads-ups:
-  \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\`. What you may not do (others' plans, merges, settings, "needs
-  you" points): \`vibem controller request "<what>" -d "<why>"\`, never only in your summary.
+  \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\`. Do X once Y merged, deployed or was answered:
+  \`vibem followup "<X>" --when merged:<KEY>|deployed:<KEY>[@env]|answered:<id> [--for controller]\`. What you may
+  not do (others' plans, merges, settings, "needs you" points): \`vibem controller request "<what>" -d "<why>"\`,
+  never only in your summary.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
   \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).

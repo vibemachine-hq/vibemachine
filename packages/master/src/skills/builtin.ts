@@ -120,6 +120,9 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 - Heads-ups and information nobody has to act on are notices, not questions or controller requests:
   \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\` (no answer, no controller turn; \`--lane\`: the lane's next
   dev runs see it until its next merge; \`--task\`: also a task note).
+- "Do X after Y merges / is deployed / is answered" is a follow-up, not a controller request:
+  \`vibem followup "<X>" -d "<details>" --when merged:<KEY>|deployed:<KEY>[@<env>]|answered:<inbox id>
+  [--for controller]\` (a backlog task nobody sees before the trigger; then ready, or a message to the controller).
 - Irreversible or outward-facing steps (deploy, publish): \`vibem approve-request <gate> "<what>" -d "<why>"\`;
   it waits for the owner and exits 0 only when approved.
 
