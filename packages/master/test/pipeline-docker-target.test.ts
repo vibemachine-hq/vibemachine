@@ -17,7 +17,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { keyFingerprint } from '../src/git/ssh.js';
 import { DockerTarget, dockerEndpoint } from '../src/pipelines/targets/docker.js';
 import { NodeTarget } from '../src/pipelines/targets/node.js';
-import type { SshHostKeyPins } from '../src/pipelines/targets/ssh.js';
+import type { HostKeyPin, SshHostKeyPins } from '../src/pipelines/targets/ssh.js';
 import { memoryDb } from './db.js';
 import { stepContext } from './pipeline-step-context.js';
 
@@ -102,14 +102,21 @@ function harness(offered: string[] = [hostKey()]) {
       },
     },
   });
-  const saved: Record<string, string> = {};
+  const saved: Record<string, HostKeyPin> = {};
   const pins: SshHostKeyPins = {
     get: (_id, host, port) => saved[`${host}:${port}`] ?? null,
-    pin: (_id, host, port, f) => void (saved[`${host}:${port}`] = f),
+    pin: (_id, host, port, fingerprint, key) => void (saved[`${host}:${port}`] = { fingerprint, key }),
   };
-  const keys = { offered };
+  const keys = { offered, scans: 0 };
   const node = new NodeTarget({ scripts });
-  const target = new DockerTarget({ node, pins, keyscan: () => Promise.resolve(keys.offered) });
+  const target = new DockerTarget({
+    node,
+    pins,
+    keyscan: () => {
+      keys.scans++;
+      return Promise.resolve(keys.offered);
+    },
+  });
   return { project, target, sent, saved, keys };
 }
 
@@ -159,17 +166,30 @@ describe('DockerTarget', () => {
     const s = step({ url: 'ssh://deploy@192.0.2.30:2222', key_secret: 'SSH_KEY' }, 'docker ps');
     const ctx = stepContext(s, { secrets: { SSH_KEY: 'fake key material' }, run: { project_id: h.project.id } });
     expect((await h.target.run(ctx)).exit_code).toBe(0);
-    expect(h.saved['192.0.2.30:2222']).toBe(keyFingerprint(key.split(' ')[1]!));
+    expect(h.saved['192.0.2.30:2222']).toEqual({ fingerprint: keyFingerprint(key.split(' ')[1]!), key });
     const log = readFileSync(seen, 'utf8');
     expect(log).toContain('DOCKER_HOST=ssh://deploy@192.0.2.30:2222');
     expect(log).toMatch(
       /exec "\/[^"]*ssh" -F \/dev\/null -i "[^"]+\/id" .*-o StrictHostKeyChecking=yes -o UserKnownHostsFile="[^"]+\/known_hosts"/,
     );
 
+    // The pin holds the key itself: the next run sends it without a key exchange (VM-1203).
+    const scans = h.keys.scans;
+    const later = { id: '01JRUN0000000000000000000B', project_id: h.project.id };
+    await h.target.run(stepContext(s, { secrets: { SSH_KEY: 'k' }, run: later }));
+    expect(h.keys.scans).toBe(scans);
+
+    // A fingerprint pin without the key: one key exchange, and a different key fails before the node is asked.
+    h.saved['192.0.2.30:2222'] = { fingerprint: keyFingerprint(key.split(' ')[1]!), key: null };
     h.keys.offered = [hostKey()];
     const sent = h.sent.length;
     await expect(
-      h.target.run(stepContext(s, { secrets: { SSH_KEY: 'k' }, run: { project_id: h.project.id } })),
+      h.target.run(
+        stepContext(s, {
+          secrets: { SSH_KEY: 'k' },
+          run: { id: '01JRUN0000000000000000000C', project_id: h.project.id },
+        }),
+      ),
     ).rejects.toThrow(/^host key of 192\.0\.2\.30 changed \(pinned SHA256:/);
     expect(h.sent.length).toBe(sent);
   });

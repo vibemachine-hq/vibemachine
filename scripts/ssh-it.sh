@@ -3,7 +3,8 @@
 # starts a throwaway container vibem-test-ssh (64 MB, port 3117 by default) with a bare repo /srv/r.git, runs
 # packages/node/test/ssh.it.test.ts against it (deploy key, host key pinning, push, merge, changed host key), then
 # packages/master/test/ssh-bridge.it.test.ts (the master's git proxy over SSH, VM-960) and
-# packages/master/test/pipeline-ssh.it.test.ts (pipeline ssh steps, VM-848), and removes the container. The image
+# packages/master/test/pipeline-ssh.it.test.ts (pipeline ssh steps, VM-848; in runs also against a second sshd with
+# PerSourcePenalties, VM-1203), and removes the container. The image
 # stays for the next run (`docker rmi vibem-test-sshgit:dev` removes it). Inside a run with Docker-in-run sshd listens on the test port on a network of its own and is reached by container name
 # (scripts/it-docker.sh, task VM-109; the image builds with the classic builder there, DOCKER_BUILDKIT=0).
 set -euo pipefail
@@ -49,6 +50,14 @@ VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER
 # One after the other: both change the container's host keys.
 VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER="$it_name" \
   pnpm vitest run packages/master/test/ssh-bridge.it.test.ts
+# VM-1203: a second sshd with a harsh PerSourcePenalties (one connection without login blocks the source for 15 s)
+# for the pipeline ssh steps. Only where its port is reachable: inside a run (by container name; on the host only the
+# first port is published) and with an OpenSSH that has penalties (>= 9.8).
+penalty_port=""
+if [ -n "$it_net" ] && [ ${#penalties[@]} -gt 0 ]; then
+  penalty_port=$((it_inner + 1))
+  docker exec -u root "$it_name" /usr/sbin/sshd -p "$penalty_port" -o "PerSourcePenalties=noauth:15 min:15"
+fi
 # Pipeline ssh steps (VM-848): last, it turns on password logins and replaces the host keys once more.
 VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER="$it_name" \
-  pnpm vitest run packages/master/test/pipeline-ssh.it.test.ts
+  VIBEM_IT_SSH_PENALTY_PORT="$penalty_port" pnpm vitest run packages/master/test/pipeline-ssh.it.test.ts

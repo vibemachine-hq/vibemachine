@@ -2,7 +2,8 @@
  * Pipeline ssh steps against a real sshd (task VM-848; run by scripts/ssh-it.sh, which starts the throwaway
  * `vibem-test-ssh` container and sets VIBEM_IT_SSH_HOST/PORT/CONTAINER). The master's real ssh target (OpenSSH
  * `ssh-keyscan` + `ssh`) runs a pipeline with a key from the vault: env and outputs, the first-use pin, a password
- * login through askpass, then the container gets new host keys and the next run fails without connecting.
+ * login through askpass, then the container gets new host keys and the next run fails without logging in. VM-1203:
+ * against a second sshd with a harsh PerSourcePenalties, a three-step run scans once and retries the refused login.
  */
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -21,6 +22,8 @@ import { memoryDb } from './db.js';
 const host = process.env.VIBEM_IT_SSH_HOST;
 const port = Number(process.env.VIBEM_IT_SSH_PORT ?? 3117);
 const container = process.env.VIBEM_IT_SSH_CONTAINER ?? 'vibem-test-ssh';
+/** A second sshd in the container with PerSourcePenalties `noauth:15 min:15` (VM-1203; ssh-it.sh, runs only). */
+const penaltyPort = Number(process.env.VIBEM_IT_SSH_PENALTY_PORT ?? 0);
 const SECRET = 'it-pipeline-secret-0815'; // secret-scan: allow (fake)
 const PASSWORD = `pw-${randomBytes(6).toString('hex')}`;
 
@@ -41,11 +44,11 @@ async function call(method: string, url: string, payload?: object) {
   return { status: res.statusCode, body: res.json() as Record<string, unknown> };
 }
 
-async function runToEnd(pipeline: string): Promise<PipelineRunDetail> {
+async function runToEnd(pipeline: string, timeoutMs = 60_000): Promise<PipelineRunDetail> {
   const started = await call('POST', `/pipelines/${pipeline}/run?project=shop`, {});
   expect(started.status, JSON.stringify(started.body)).toBe(202);
   const id = (started.body as unknown as PipelineRun).id;
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const r = (await call('GET', `/pipeline-runs/${id}`)).body as unknown as PipelineRunDetail;
     if (['succeeded', 'failed', 'cancelled'].includes(r.status)) return r;
@@ -143,11 +146,41 @@ steps:
     await waitForNewKeys(before);
     const changed = await runToEnd('remote');
     expect(changed.status).toBe('failed');
-    expect(changed.steps[0]!.error).toMatch(
-      new RegExp(
-        `^host key of ${host!.replace(/\./g, '\\.')} changed \\(pinned ${pinned.replace(/\+/g, '\\+')}, got SHA256:`,
-      ),
+    // The pin holds the key itself (VM-1203): ssh trusts only it in the login connection and stops at the exchange.
+    expect(changed.steps[0]!.error).toContain(
+      `host key of ${host} changed (pinned ${pinned}): Host key verification failed; not logged in`,
     );
     expect(changed.logs.remote ?? '').not.toContain('user=git');
   }, 180_000);
+
+  // VM-1203: a second sshd in the container with a harsh PerSourcePenalties (one connection without login blocks the
+  // source for 15 s). ssh-it.sh starts it only where its port is reachable (inside a run: by container name).
+  it.skipIf(!penaltyPort)(
+    'sshd PerSourcePenalties: one key scan per host, the refused login retried, later steps log in at once',
+    async () => {
+      // The penalty is real: right after a key scan the same source is refused.
+      await sshKeyScan(host!, penaltyPort, 'ed25519');
+      await expect(sshKeyScan(host!, penaltyPort, 'ed25519')).rejects.toThrow(/found no host keys/);
+      const step = (name: string) => `
+  - name: ${name}
+    target: {ssh: {host: ${host}, port: ${penaltyPort}, user: git, key_secret: IT_DEPLOY_KEY}}
+    run: 'echo "${name} on $(hostname)"'`;
+      const created = await call('POST', '/pipelines', {
+        project: 'shop',
+        yaml: `name: penalised\nsteps:${step('one')}${step('two')}${step('three')}\n`,
+      });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const run = await runToEnd('penalised', 120_000);
+      expect(run.status, JSON.stringify(run)).toBe('succeeded');
+      // The scan (and the first login) hit the penalty: the step waited and said why; the others needed no scan.
+      expect(run.logs.one).toContain("sshd's PerSourcePenalties (OpenSSH >= 9.8) or MaxStartups may be refusing");
+      expect(run.logs.two).not.toContain('again in');
+      expect(run.logs.three).not.toContain('again in');
+      const p = (await call('GET', '/pipelines/penalised?project=shop')).body as unknown as Pipeline;
+      const pins = p.steps.map((s) => [s.target.ssh!.host_key, s.target.ssh!.host_public_key?.split(' ')[0]]);
+      expect(new Set(pins.map((x) => x.join(' '))).size).toBe(1);
+      expect(pins[0]![1]).toBe('ssh-ed25519');
+    },
+    240_000,
+  );
 });

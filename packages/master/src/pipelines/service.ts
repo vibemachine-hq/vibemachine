@@ -31,6 +31,7 @@ import type { Repositories } from '../db/index.js';
 import type { PipelineInput } from '../db/repositories/pipelines.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { lineFingerprint } from '../git/ssh.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
@@ -216,39 +217,55 @@ export class PipelineService {
 
   // ── ssh host keys (VM-848) ─────────────────────────────────────────────────
 
-  /** The host key the pipeline's current definition pins for host:port (its ssh and ssh:// docker steps), or null. */
-  hostKeyPin(pipelineId: string, host: string, port: number): string | null {
+  /**
+   * The host key the pipeline's current definition pins for host:port (its ssh and ssh:// docker steps), or null:
+   * the fingerprint, and the public key recorded with it (VM-1203) when a step has one that matches.
+   */
+  hostKeyPin(pipelineId: string, host: string, port: number): { fingerprint: string; key: string | null } | null {
     const row = this.repo.get(pipelineId);
     if (!row) return null;
-    for (const s of [...row.steps, ...row.rollback_steps]) {
-      const e = sshEndpointOf(s);
-      if (e && e.host_key && e.host === host.toLowerCase() && e.port === port) return e.host_key;
-    }
-    return null;
+    const ends = [...row.steps, ...row.rollback_steps]
+      .map(sshEndpointOf)
+      .filter((e) => e !== null && e.host === host.toLowerCase() && e.port === port);
+    const fingerprint = ends.find((e) => e!.host_key)?.host_key;
+    if (!fingerprint) return null;
+    const key = ends.find(
+      (e) => e!.host_public_key && sameFingerprint(lineFingerprint(e!.host_public_key), fingerprint),
+    );
+    return { fingerprint, key: key?.host_public_key ?? null };
   }
 
   /**
    * Pins a host key on first use (§17.45.2): every ssh step (and ssh:// docker step, VM-849) of the pipeline to
-   * host:port without a `host_key` gets it, as a new version (its history shows the change); `pipeline.updated` with
-   * actor `pipeline:<id>`. A pipeline that pins the host already, or is gone, stays as it is.
+   * host:port without a `host_key` gets it, with the key itself in `host_public_key` (VM-1203); steps that pin that
+   * fingerprint already get the missing public key. A new version (its history shows the change); `pipeline.updated`
+   * with actor `pipeline:<id>`. A pipeline that pins another key for the host, or is gone, stays as it is.
    */
-  pinHostKey(pipelineId: string, host: string, port: number, fingerprint: string): void {
+  pinHostKey(pipelineId: string, host: string, port: number, fingerprint: string, key: string): void {
     const row = this.repo.get(pipelineId);
-    if (!row || this.hostKeyPin(pipelineId, host, port)) return;
+    if (!row || !sameFingerprint(lineFingerprint(key), fingerprint)) return;
+    const existing = this.hostKeyPin(pipelineId, host, port);
+    if (existing && !sameFingerprint(existing.fingerprint, fingerprint)) return;
     const pin = (steps: PipelineStep[]) =>
       steps.map((s) => {
         const e = sshEndpointOf(s);
         if (!e || e.host !== host.toLowerCase() || e.port !== port) return s;
-        if (s.target.ssh) return { ...s, target: { ssh: { ...s.target.ssh, host_key: fingerprint } } };
-        return { ...s, target: { docker: { ...s.target.docker, host_key: fingerprint } } };
+        if (e.host_key && !sameFingerprint(e.host_key, fingerprint)) return s;
+        if (e.host_key && e.host_public_key) return s;
+        const patch = { host_key: e.host_key ?? fingerprint, host_public_key: key };
+        if (s.target.ssh) return { ...s, target: { ssh: { ...s.target.ssh, ...patch } } };
+        return { ...s, target: { docker: { ...s.target.docker, ...patch } } };
       });
     const updated = this.repo.update(row.id, { steps: pin(row.steps), rollback_steps: pin(row.rollback_steps) });
     if (updated && updated.version !== row.version) {
+      const where = `${host}${port === 22 ? '' : `:${port}`}`;
       this.publish(
         'pipeline.updated',
         updated,
         { actor: `pipeline:${row.id}`, project: row.project_id, kind: 'other' },
-        `pipeline ${updated.name}: host key of ${host}${port === 22 ? '' : `:${port}`} pinned (${fingerprint})`,
+        existing
+          ? `pipeline ${updated.name}: public host key of ${where} recorded for the pin (${fingerprint})`
+          : `pipeline ${updated.name}: host key of ${where} pinned (${fingerprint})`,
       );
     }
   }
@@ -788,21 +805,32 @@ function globMatch(pattern: string, text: string): boolean {
   return re.test(text);
 }
 
+/** Two SHA256 fingerprints are the same (OpenSSH prints them without the base64 padding). */
+const sameFingerprint = (a: string, b: string) => a.replace(/=+$/, '') === b.replace(/=+$/, '');
+
 /** One line per step: where it runs and what it does. */
 /** The SSH endpoint a step connects to (an ssh step, or a docker step with an ssh:// url), host lower-cased. */
-function sshEndpointOf(s: PipelineStep): { host: string; port: number; host_key: string | null } | null {
+function sshEndpointOf(
+  s: PipelineStep,
+): { host: string; port: number; host_key: string | null; host_public_key: string | null } | null {
   if (s.target.ssh) {
     return {
       host: s.target.ssh.host.toLowerCase(),
       port: s.target.ssh.port ?? 22,
       host_key: s.target.ssh.host_key ?? null,
+      host_public_key: s.target.ssh.host_public_key ?? null,
     };
   }
   const url = s.target.docker?.url;
   if (!url?.startsWith('ssh://')) return null;
   try {
     const e = dockerEndpoint(url);
-    return { host: e.host.toLowerCase(), port: e.port, host_key: s.target.docker?.host_key ?? null };
+    return {
+      host: e.host.toLowerCase(),
+      port: e.port,
+      host_key: s.target.docker?.host_key ?? null,
+      host_public_key: s.target.docker?.host_public_key ?? null,
+    };
   } catch {
     return null;
   }

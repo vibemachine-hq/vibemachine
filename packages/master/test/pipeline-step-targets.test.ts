@@ -2,8 +2,9 @@
  * Pipeline step targets in the app (task VM-848): the real ssh and http targets run a pipeline's steps through the
  * executor. ssh uses a fake `ssh` binary that runs the script it gets here (as the remote `sh -c 'eval "$(cat)"'`
  * would) and a fake key scan; http a local server. The real sshd: test/pipeline-ssh.it.test.ts (scripts/ssh-it.sh).
- * Covers: outputs across targets, secrets never in logs, the first-use pin recorded on the pipeline (a new version),
- * a changed host key failing the step without connecting, the dry-run's key check, and save-time target checks.
+ * Covers: outputs across targets, secrets never in logs, the first-use pin recorded on the pipeline (a new version)
+ * with its public key, later runs without a key exchange (VM-1203), a changed host key failing the step before any
+ * login, a fingerprint-only pin, the dry-run's key check, and save-time target checks.
  */
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,6 +36,13 @@ let owner: string;
 let dir: string;
 let calledFile: string;
 let offered: string[];
+let serverKeys: string;
+let scans = 0;
+/** What the fake host offers (the key scan and the fake ssh's host key check). */
+const offer = (keys: string[]) => {
+  offered = keys;
+  writeFileSync(serverKeys, keys.map((k) => `${k}\n`).join(''));
+};
 let server: Server;
 let port: number;
 let hits: string[];
@@ -44,9 +52,21 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'vibem-step-targets-'));
   calledFile = join(dir, 'ssh-called');
   const fakeSsh = join(dir, 'ssh');
-  writeFileSync(fakeSsh, `#!/bin/sh\ntouch ${shellQuote(calledFile)}\nexec sh -c 'eval "$(cat)"'\n`);
+  serverKeys = join(dir, 'server-keys');
+  // Checks the host key like ssh (the one known_hosts line against what the "server" offers now), then logs in.
+  writeFileSync(
+    fakeSsh,
+    `#!/bin/sh
+for a in "$@"; do case "$a" in UserKnownHostsFile=*) kh="\${a#UserKnownHostsFile=}";; esac; done
+key=$(cut -d' ' -f2- "$kh")
+grep -qxF "$key" ${shellQuote(serverKeys)} || { echo "Host key verification failed." >&2; exit 255; }
+touch ${shellQuote(calledFile)}
+exec sh -c 'eval "$(cat)"'
+`,
+  );
   chmodSync(fakeSsh, 0o755);
-  offered = [hostKey()];
+  offer([hostKey()]);
+  scans = 0;
   hits = [];
   port = await freeTestPort();
   server = createServer((req, res) => {
@@ -66,7 +86,13 @@ beforeEach(async () => {
     db,
     tokens,
     vault,
-    pipelineSsh: { keyscan: () => Promise.resolve(offered), sshBin: fakeSsh },
+    pipelineSsh: {
+      keyscan: () => {
+        scans++;
+        return Promise.resolve(offered);
+      },
+      sshBin: fakeSsh,
+    },
     pipelineTiming: { minuteMs: 2000, abortGraceMs: 2000, sleep: () => Promise.resolve() },
   });
   await app.ready();
@@ -132,18 +158,46 @@ describe('ssh and http steps (VM-848)', () => {
     const p = (await call('GET', '/pipelines/ship?project=shop')).body as unknown as Pipeline;
     expect(p.version).toBe(2);
     expect(p.steps[0]!.target.ssh!.host_key).toBe(fp(offered[0]!));
+    // With the key itself (VM-1203): later runs trust it in the login connection, no key exchange first.
+    expect(p.steps[0]!.target.ssh!.host_public_key).toBe(offered[0]);
+    scans = 0;
+    expect((await runToEnd('ship')).status).toBe('succeeded');
+    expect(scans).toBe(0);
 
-    // The host's key changes: the step fails with a clear message and ssh never starts.
+    // The host's key changes: the step fails with a clear message in the key exchange, before any login.
     rmSync(calledFile, { force: true });
-    offered = [hostKey()];
+    const pinned = p.steps[0]!.target.ssh!.host_key;
+    offer([hostKey()]);
     const changed = await runToEnd('ship');
     expect(changed.status).toBe('failed');
     expect(changed.steps[0]!.error).toBe(
-      `host key of 192.0.2.10 changed (pinned ${p.steps[0]!.target.ssh!.host_key}, got ${fp(offered[0]!)}); not ` +
-        'connecting. If the host was really reinstalled, check the new key out of band and set host_key on the step',
+      `host key of 192.0.2.10 changed (pinned ${pinned}): Host key verification failed; not logged in. If the ` +
+        'host was really reinstalled, check the new key out of band and set host_key on the step',
     );
     expect(changed.steps[1]!.status).toBe('skipped');
     expect(existsSync(calledFile)).toBe(false);
+    expect(scans).toBe(0);
+  });
+
+  it('a fingerprint pin without the key (as the owner sets one): one key exchange finds a change, ssh never starts', async () => {
+    const pinned = fp(hostKey());
+    await call('POST', '/pipelines', { project: 'shop', yaml: yaml('owner-pin', `, host_key: "${pinned}"`) });
+    const run = await runToEnd('owner-pin');
+    expect(run.steps[0]!.error).toBe(
+      `host key of 192.0.2.10 changed (pinned ${pinned}, got ${fp(offered[0]!)}); not ` +
+        'connecting. If the host was really reinstalled, check the new key out of band and set host_key on the step',
+    );
+    // Every key type once (ed25519, ecdsa, rsa), one after the other: none has the pinned fingerprint.
+    expect(scans).toBe(3);
+    expect(existsSync(calledFile)).toBe(false);
+    // The right fingerprint: one key exchange, and its key is recorded beside it (no exchange next time).
+    await call('POST', '/pipelines', { project: 'shop', yaml: yaml('owner-ok', `, host_key: "${fp(offered[0]!)}"`) });
+    expect((await runToEnd('owner-ok')).status).toBe('succeeded');
+    expect(scans).toBe(4);
+    const p = (await call('GET', '/pipelines/owner-ok?project=shop')).body as unknown as Pipeline;
+    expect(p.steps[0]!.target.ssh).toMatchObject({ host_key: fp(offered[0]!), host_public_key: offered[0] });
+    expect((await runToEnd('owner-ok')).status).toBe('succeeded');
+    expect(scans).toBe(4);
   });
 
   it('the dry-run compares the key (and pins an unpinned one); save refuses what the targets cannot do', async () => {
@@ -153,7 +207,7 @@ describe('ssh and http steps (VM-848)', () => {
       { check: 'host key', status: 'ok', detail: `pinned ${fp(offered[0]!)} of 192.0.2.10 (first use)` },
     ]);
     expect(existsSync(calledFile)).toBe(false);
-    offered = [hostKey()];
+    offer([hostKey()]);
     const again = (await call('POST', '/pipelines/dry/test?project=shop', {})).body as unknown as PipelinePlan;
     expect(again.ok).toBe(false);
     expect(again.steps[0]!.checks[0]).toMatchObject({ status: 'error', detail: expect.stringContaining('changed') });

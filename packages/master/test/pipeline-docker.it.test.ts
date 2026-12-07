@@ -19,7 +19,7 @@ import { publicKeyOf } from '../src/git/ssh.js';
 import { DockerTarget } from '../src/pipelines/targets/docker.js';
 import { NodeTarget } from '../src/pipelines/targets/node.js';
 import { exportPreamble, shellQuote } from '../src/pipelines/targets/shell.js';
-import type { SshHostKeyPins } from '../src/pipelines/targets/ssh.js';
+import type { HostKeyPin, SshHostKeyPins } from '../src/pipelines/targets/ssh.js';
 import { memoryDb } from './db.js';
 import { stepContext } from './pipeline-step-context.js';
 
@@ -49,7 +49,7 @@ const dind = (cmd: string) => `docker exec vibem-dind sh -c ${shellQuote(cmd)}`;
 let db: MasterDatabase;
 let target: DockerTarget;
 let projectId: string;
-const saved: Record<string, string> = {};
+const saved: Record<string, HostKeyPin> = {};
 const secrets: Record<string, string> = {};
 
 describe.skipIf(!machine)('pipeline docker steps against docker-in-docker (VM-849)', () => {
@@ -101,7 +101,7 @@ describe.skipIf(!machine)('pipeline docker steps against docker-in-docker (VM-84
     });
     const pins: SshHostKeyPins = {
       get: (_id, host, port) => saved[`${host}:${port}`] ?? null,
-      pin: (_id, host, port, f) => void (saved[`${host}:${port}`] = f),
+      pin: (_id, host, port, fingerprint, key) => void (saved[`${host}:${port}`] = { fingerprint, key }),
     };
     target = new DockerTarget({
       node: new NodeTarget({ scripts }),
@@ -163,9 +163,10 @@ describe.skipIf(!machine)('pipeline docker steps against docker-in-docker (VM-84
   }
 
   it('a changed host key of the engine fails the ssh step without connecting', async () => {
-    expect(saved['127.0.0.1:2222']).toMatch(/^SHA256:/);
+    expect(saved['127.0.0.1:2222']?.fingerprint).toMatch(/^SHA256:/);
     const old = saved['127.0.0.1:2222']!;
-    saved['127.0.0.1:2222'] = 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    // A fingerprint pin without its key: the key exchange finds another key and nothing connects.
+    saved['127.0.0.1:2222'] = { fingerprint: 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', key: null };
     await expect(
       run(
         { url: 'ssh://root@127.0.0.1:2222', key_secret: 'DIND_SSH_KEY' },

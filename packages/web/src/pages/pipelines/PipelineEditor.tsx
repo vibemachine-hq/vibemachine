@@ -1117,7 +1117,10 @@ function TargetFields({
           </Row>
           {secret('key_secret', 'Key secret')}
           {secret('password_secret', 'Password secret')}
-          <HostKey value={t.host_key as string | null | undefined} onClear={() => setT({ host_key: undefined })} />
+          <HostKey
+            value={t.host_key as string | null | undefined}
+            onClear={() => setT({ host_key: undefined, host_public_key: undefined })}
+          />
         </>
       );
     case 'docker':
@@ -1127,7 +1130,10 @@ function TargetFields({
           {secret('ca_secret', 'CA secret')}
           {secret('cert_secret', 'Cert secret')}
           {secret('key_secret', 'Key secret')}
-          <HostKey value={t.host_key as string | null | undefined} onClear={() => setT({ host_key: undefined })} />
+          <HostKey
+            value={t.host_key as string | null | undefined}
+            onClear={() => setT({ host_key: undefined, host_public_key: undefined })}
+          />
         </>
       );
     case 'portainer':

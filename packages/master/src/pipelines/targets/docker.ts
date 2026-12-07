@@ -8,8 +8,9 @@
  * - **TLS** (`url: tcp://host:2376`): `ca_secret`, `cert_secret` and `key_secret` are written to a private temp dir in
  *   the container (`DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY=1`); plain tcp without TLS is refused.
  * - **SSH** (`url: ssh://user@host[:port]`): `key_secret` (a PKCS#8 Ed25519 key is converted to OpenSSH's format) and
- *   one known_hosts line with the **pinned** host key, as the ssh target pins it (a key exchange from the master; a
- *   changed key fails the step before the container starts; the first use pins it on the pipeline). An `ssh` wrapper
+ *   one known_hosts line with the **pinned** host key, as the ssh target pins it (`host-keys.ts`: a pin recorded with
+ *   its public key needs no key exchange; else one scan from the master, a changed key fails the step before the
+ *   container starts; the first use pins it on the pipeline). An `ssh` wrapper
  *   first on PATH makes the docker CLI use only that key and that host key (`StrictHostKeyChecking=yes`).
  * - **Rollback by the previous tag**: the wrapper lists the engine's running containers (`name=image`) before and
  *   after the command. Containers whose image changed or that went away are output as `replaced_images` (`name=image
@@ -20,7 +21,7 @@
  */
 import { openSshPrivateKey } from '@vibem/node';
 import type { PipelineCheck, PipelineStep } from '@vibem/shared';
-import { hostPattern, sshKeyScan, type KeyScan } from '../../git/ssh.js';
+import { hostPattern, type KeyScan } from '../../git/ssh.js';
 import type {
   PipelineStepContext,
   PipelineStepResult,
@@ -29,13 +30,15 @@ import type {
 } from '../targets.js';
 import type { NodeTarget } from './node.js';
 import { parseOutputsText, shellQuote } from './shell.js';
-import { chooseHostKey, type SshHostKeyPins } from './ssh.js';
+import { HostKeys, hostPublicKeyProblem, type SshHostKeyPins } from './host-keys.js';
 
 export interface DockerTargetOptions {
   /** The node transport (the node target's `script.run`). */
   node: Pick<NodeTarget, 'runOnNode'>;
   pins: SshHostKeyPins;
   keyscan?: KeyScan;
+  /** Shared with the ssh target (one scan cache per master); default: its own from `pins` and `keyscan`. */
+  hostKeys?: HostKeys;
 }
 
 type DockerSettings = NonNullable<PipelineStep['target']['docker']>;
@@ -153,10 +156,12 @@ function settings(step: PipelineStep): DockerSettings {
 export class DockerTarget implements PipelineTargetRunner {
   /** Run → container name → the first image it had in this run (before any docker step replaced it). */
   private readonly previous = new Map<string, Map<string, string>>();
-  /** Pins an earlier step of a run recorded: `<run>|<host>|<port>`. */
-  private readonly runPins = new Map<string, string>();
+  private readonly hostKeys: HostKeys;
 
-  constructor(private readonly opts: DockerTargetOptions) {}
+  constructor(private readonly opts: DockerTargetOptions) {
+    this.hostKeys =
+      opts.hostKeys ?? new HostKeys({ pins: opts.pins, ...(opts.keyscan ? { keyscan: opts.keyscan } : {}) });
+  }
 
   validate(step: PipelineStep, pipeline: PipelineTargetPipeline): string[] {
     const t = settings(step);
@@ -175,15 +180,17 @@ export class DockerTarget implements PipelineTargetRunner {
       for (const f of ['ca_secret', 'cert_secret', 'key_secret'] as const) {
         if (!t[f]) out.push(`${f}: tcp:// needs TLS (ca_secret, cert_secret and key_secret); plain tcp is refused`);
       }
-      if (t.host_key) out.push('host_key: only for ssh://');
+      if (t.host_key || t.host_public_key) out.push('host_key: only for ssh://');
     } else {
       if (!t.key_secret) out.push('key_secret: ssh:// needs a key (keys only from secrets)');
       if (t.ca_secret || t.cert_secret) out.push('ca_secret, cert_secret: only for tcp://');
+      const keyProblem = hostPublicKeyProblem(t.host_key, t.host_public_key);
+      if (keyProblem) out.push(keyProblem);
     }
     return out;
   }
 
-  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline): Promise<PipelineCheck[]> {
+  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline, signal?: AbortSignal): Promise<PipelineCheck[]> {
     const t = settings(step);
     if (!t.url) return [];
     let endpoint: DockerEndpoint;
@@ -195,12 +202,17 @@ export class DockerTarget implements PipelineTargetRunner {
     if (endpoint.kind === 'tls') {
       return [{ check: 'docker', status: 'ok', detail: `${endpoint.dockerHost} over TLS (client certificate)` }];
     }
-    const pinned = t.host_key ?? (pipeline.id ? this.opts.pins.get(pipeline.id, endpoint.host, endpoint.port) : null);
     try {
-      const keys = await (this.opts.keyscan ?? sshKeyScan)(endpoint.host, endpoint.port);
-      const chosen = chooseHostKey(endpoint.host, keys, pinned);
+      const chosen = await this.hostKeys.resolve({
+        pipelineId: pipeline.id || null,
+        host: endpoint.host,
+        port: endpoint.port,
+        hostKey: t.host_key,
+        hostPublicKey: t.host_public_key,
+        verify: true,
+        ...(signal ? { signal } : {}),
+      });
       if (chosen.fresh && pipeline.id) {
-        this.opts.pins.pin(pipeline.id, endpoint.host, endpoint.port, chosen.fingerprint);
         return [
           { check: 'host key', status: 'ok', detail: `pinned ${chosen.fingerprint} of ${endpoint.host} (first use)` },
         ];
@@ -223,20 +235,18 @@ export class DockerTarget implements PipelineTargetRunner {
       env[ENV.cert] = ctx.secret(t.cert_secret!).trim();
       env[ENV.key] = ctx.secret(t.key_secret!).trim();
     } else {
-      const runKey = `${ctx.run.id}|${endpoint.host.toLowerCase()}|${endpoint.port}`;
-      const pinned =
-        t.host_key ??
-        this.opts.pins.get(ctx.run.pipeline_id, endpoint.host, endpoint.port) ??
-        this.runPins.get(runKey) ??
-        null;
-      const keys = await (this.opts.keyscan ?? sshKeyScan)(endpoint.host, endpoint.port);
+      const chosen = await this.hostKeys.resolve({
+        runId: ctx.run.id,
+        pipelineId: ctx.run.pipeline_id,
+        host: endpoint.host,
+        port: endpoint.port,
+        hostKey: t.host_key,
+        hostPublicKey: t.host_public_key,
+        signal: ctx.signal,
+        log: ctx.log,
+      });
       if (ctx.signal.aborted) throw new Error('aborted');
-      const chosen = chooseHostKey(endpoint.host, keys, pinned);
-      if (chosen.fresh) {
-        this.runPins.set(runKey, chosen.fingerprint);
-        this.opts.pins.pin(ctx.run.pipeline_id, endpoint.host, endpoint.port, chosen.fingerprint);
-        ctx.log(`vibem: pinned the host key of ${endpoint.host} on first use: ${chosen.fingerprint}\n`);
-      }
+      if (chosen.fresh) ctx.log(`vibem: pinned the host key of ${endpoint.host} on first use: ${chosen.fingerprint}\n`);
       env[ENV.sshKey] = openSshPrivateKey(ctx.secret(t.key_secret!).trim());
       env[ENV.knownHosts] = `${hostPattern(endpoint)} ${chosen.key}`;
     }
@@ -266,7 +276,7 @@ export class DockerTarget implements PipelineTargetRunner {
 
   cleanup(runId: string): Promise<void> {
     this.previous.delete(runId);
-    for (const key of [...this.runPins.keys()]) if (key.startsWith(`${runId}|`)) this.runPins.delete(key);
+    this.hostKeys.forgetRun(runId);
     return Promise.resolve();
   }
 }

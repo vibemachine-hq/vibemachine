@@ -239,6 +239,7 @@ import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
 import { DockerTarget } from './pipelines/targets/docker.js';
+import { HostKeys } from './pipelines/targets/host-keys.js';
 import { AgentTarget } from './pipelines/targets/agent.js';
 import { accountHeadroom } from './accounts/strategy.js';
 import { HttpTarget } from './pipelines/targets/http.js';
@@ -502,7 +503,7 @@ export interface AppDeps {
   /** Runners of pipeline step targets (VM-988); absent = the real node, ssh and http targets (VM-848); fakes in tests. */
   pipelineTargets?: PipelineTargets;
   /** The real ssh target's key scan and `ssh` binary (VM-848): fakes in tests that have no SSH server. */
-  pipelineSsh?: Pick<SshTargetOptions, 'keyscan' | 'sshBin'>;
+  pipelineSsh?: Pick<SshTargetOptions, 'keyscan' | 'sshBin' | 'retryDelaysMs'>;
   /** Shorter timeout minutes, retry waits and abort grace for pipeline tests. */
   pipelineTiming?: {
     minuteMs?: number;
@@ -3997,9 +3998,15 @@ export async function buildApp({
         });
         const hostKeyPins = {
           get: (id: string, host: string, port: number) => pipelines.hostKeyPin(id, host, port),
-          pin: (id: string, host: string, port: number, fingerprint: string) =>
-            pipelines.pinHostKey(id, host, port, fingerprint),
+          pin: (id: string, host: string, port: number, fingerprint: string, key: string) =>
+            pipelines.pinHostKey(id, host, port, fingerprint, key),
         };
+        // One scan cache for ssh and ssh:// docker steps: a host is scanned once, never in parallel (VM-1203).
+        const hostKeys = new HostKeys({
+          pins: hostKeyPins,
+          ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+          ...(pipelineSsh?.retryDelaysMs ? { retryDelaysMs: pipelineSsh.retryDelaysMs } : {}),
+        });
         // node, docker, portainer and kubernetes steps run on nodes (script.run) through the node target (VM-849/850/851).
         const nodeTargets = (scripts: NodeScripts): PipelineTargets => {
           const node = new NodeTarget({
@@ -4015,7 +4022,7 @@ export async function buildApp({
             docker: new DockerTarget({
               node,
               pins: hostKeyPins,
-              ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+              hostKeys,
             }),
             ...(integrationService
               ? {
@@ -4079,6 +4086,7 @@ export async function buildApp({
             ssh: new SshTarget({
               ...pipelineSsh,
               pins: hostKeyPins,
+              hostKeys,
             }),
             http: new HttpTarget(),
             ...(nodeScripts ? nodeTargets(nodeScripts) : {}),

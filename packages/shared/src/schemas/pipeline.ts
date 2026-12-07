@@ -57,6 +57,15 @@ export const PipelineNodeTarget = z.strictObject({
   memory_mb: z.int().min(128).max(16_384).optional(),
 });
 
+/** A pinned SSH host public key as in known_hosts: `<type> <base64>` (VM-1203). */
+const HostPublicKey = z
+  .string()
+  .max(4000)
+  .regex(
+    /^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/]+={0,3}$/,
+    'expected an SSH public key (ssh-ed25519|ecdsa-sha2-nistp256|…|ssh-rsa <base64>)',
+  );
+
 /** `ssh`: a command on a host over SSH; the host key is pinned (§17.45.2). */
 export const PipelineSshTarget = z
   .strictObject({
@@ -74,6 +83,11 @@ export const PipelineSshTarget = z
       .regex(/^SHA256:[A-Za-z0-9+/]{43}=?$/, 'expected an OpenSSH SHA256 fingerprint (SHA256:…)')
       .nullable()
       .optional(),
+    /**
+     * The pinned key itself (`<type> <base64>`, VM-1203), recorded with the pin: `ssh` trusts it in the connection
+     * that logs in, so a pinned step opens no extra key-exchange connection (sshd's PerSourcePenalties).
+     */
+    host_public_key: HostPublicKey.nullable().optional(),
     via_node: NodeRef.optional(),
     /** An SSH-host integration instead of the inline fields (§17.44). */
     integration: IntegrationRef.optional(),
@@ -99,6 +113,7 @@ export const PipelineDockerTarget = z.strictObject({
     .regex(/^SHA256:[A-Za-z0-9+/]{43}=?$/)
     .nullable()
     .optional(),
+  host_public_key: HostPublicKey.nullable().optional(),
 });
 
 /** `portainer`: a stack on a Portainer environment (VM-850). */

@@ -2,12 +2,16 @@
  * The `ssh` pipeline target (SPEC §17.45.2, task VM-848): a step's command on a host over SSH, from the master with
  * the OpenSSH client (`ssh`, `ssh-keyscan`; both in the master image).
  *
- * - **Host key pinning.** Before every connection a key exchange (`ssh-keyscan`, no authentication) reads the host's
- *   keys. The pin is the step's `host_key`, else what the pipeline pinned for that host and port since (the current
- *   definition), else what an earlier step of the same run pinned. A pin no offered key matches fails the step with
- *   "host key of <host> changed (pinned SHA256:…, got SHA256:…)" and never connects. Without a pin the preferred key
- *   (ed25519, ecdsa, rsa) is pinned on the pipeline (a new version, owner-visible in its history) and used. `ssh`
- *   then trusts only that one key (`StrictHostKeyChecking=yes`, a known_hosts file of one line).
+ * - **Host key pinning** (`host-keys.ts`). The pin is the step's `host_key`, else what the pipeline pinned for that
+ *   host and port since (the current definition), else what an earlier step of the same run pinned. A pin recorded
+ *   with its public key (`host_public_key`, VM-1203) opens no extra connection: `ssh` trusts only that one key
+ *   (`StrictHostKeyChecking=yes`, a known_hosts file of one line) in the connection that logs in, so a changed key
+ *   fails there and nothing runs. Without the key (unpinned, or a fingerprint the owner set) one key exchange per host
+ *   (`ssh-keyscan`, one key type at a time) finds it, shared by the run's steps; a pin no offered key matches fails the
+ *   step with "host key of <host> changed (pinned SHA256:…, got SHA256:…)" before connecting. Without a pin the
+ *   preferred key (ed25519, ecdsa, rsa) is pinned on the pipeline with its public key (a new version, owner-visible).
+ * - **sshd closed the connection before login** (MaxStartups, PerSourcePenalties of OpenSSH >= 9.8): retried with a
+ *   backoff longer than the default penalty; the last error says so. Nothing ran on the host then.
  * - **Credentials only from secrets**: the private key (`key_secret`) or the password (`password_secret`, through an
  *   askpass helper that reads a file) live in a private temp dir for the attempt and are removed after it.
  * - **The command**: the remote side runs `sh -c 'eval "$(cat)"'`; the script comes on stdin inside the encrypted
@@ -21,35 +25,40 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSshPrivateKey } from '@vibem/node';
 import type { PipelineCheck, PipelineStep } from '@vibem/shared';
-import { hostPattern, lineFingerprint, sshKeyScan, type KeyScan } from '../../git/ssh.js';
+import { hostPattern, type KeyScan } from '../../git/ssh.js';
 import type {
   PipelineStepContext,
   PipelineStepResult,
   PipelineTargetPipeline,
   PipelineTargetRunner,
 } from '../targets.js';
+import {
+  CLOSED_BEFORE_LOGIN,
+  HostKeys,
+  hostPublicKeyProblem,
+  penaltyHint,
+  RETRY_DELAYS_MS,
+  sleep,
+  type SshHostKeyPins,
+} from './host-keys.js';
 import { exportPreamble, MarkerSplitter, outputMarker, shellQuote, wrapCommand } from './shell.js';
 
-/** Where a pin is kept: the pipeline's current definition. */
-export interface SshHostKeyPins {
-  /** The fingerprint the pipeline's current definition pins for host:port, or null. */
-  get(pipelineId: string, host: string, port: number): string | null;
-  /** Records a first-use pin on the pipeline (every ssh step to host:port without one). */
-  pin(pipelineId: string, host: string, port: number, fingerprint: string): void;
-}
+export { chooseHostKey, type HostKeyPin, type SshHostKeyPins } from './host-keys.js';
 
 export interface SshTargetOptions {
   pins: SshHostKeyPins;
   /** Key exchange only (the default runs `ssh-keyscan`); a fake in unit tests. */
   keyscan?: KeyScan;
+  /** Shared with the docker target (one scan cache per master); default: its own from `pins` and `keyscan`. */
+  hostKeys?: HostKeys;
   /** The `ssh` binary (default from PATH). */
   sshBin?: string;
   /** Seconds to wait for the TCP connection and the server's answers (default 15). */
   connectTimeoutS?: number;
+  /** Waits before retrying a connection sshd closed before login (default 16 s, 32 s). */
+  retryDelaysMs?: readonly number[];
 }
 
-/** Key types in the order a first-use pin prefers them. */
-const KEY_ORDER = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-rsa'];
 /** `HostKeyAlgorithms` for a key type (an RSA key signs with SHA-2). */
 const hostKeyAlgorithms = (type: string) => (type === 'ssh-rsa' ? 'rsa-sha2-512,rsa-sha2-256,ssh-rsa' : type);
 /** Stderr kept to explain a failed connection. */
@@ -63,34 +72,18 @@ function settings(step: PipelineStep): SshSettings {
   return t;
 }
 
-/** The key a pin selects among the offered ones, or why it fails. */
-export function chooseHostKey(
-  host: string,
-  offered: readonly string[],
-  pinned: string | null,
-): { key: string; fingerprint: string; fresh: boolean } {
-  const withFp = offered.map((key) => ({ key, fingerprint: lineFingerprint(key), type: key.split(' ')[0]! }));
-  const preferred = [...withFp].sort(
-    (a, b) =>
-      (KEY_ORDER.indexOf(a.type) + 1 || KEY_ORDER.length + 1) - (KEY_ORDER.indexOf(b.type) + 1 || KEY_ORDER.length + 1),
-  )[0];
-  if (!preferred) throw new Error(`${host} offered no host key`);
-  if (!pinned) return { key: preferred.key, fingerprint: preferred.fingerprint, fresh: true };
-  const match = withFp.find((k) => k.fingerprint === pinned.replace(/=+$/, ''));
-  if (!match) {
-    throw new Error(
-      `host key of ${host} changed (pinned ${pinned}, got ${preferred.fingerprint}); not connecting. If the host was ` +
-        `really reinstalled, check the new key out of band and set host_key on the step`,
-    );
-  }
-  return { key: match.key, fingerprint: match.fingerprint, fresh: false };
-}
-
 export class SshTarget implements PipelineTargetRunner {
-  /** Pins an earlier step of a run recorded: `<run>|<host>|<port>` → fingerprint (a run uses its own version). */
-  private readonly runPins = new Map<string, string>();
+  private readonly hostKeys: HostKeys;
 
-  constructor(private readonly opts: SshTargetOptions) {}
+  constructor(private readonly opts: SshTargetOptions) {
+    this.hostKeys =
+      opts.hostKeys ??
+      new HostKeys({
+        pins: opts.pins,
+        ...(opts.keyscan ? { keyscan: opts.keyscan } : {}),
+        ...(opts.retryDelaysMs ? { retryDelaysMs: opts.retryDelaysMs } : {}),
+      });
+  }
 
   validate(step: PipelineStep): string[] {
     const t = settings(step);
@@ -99,18 +92,24 @@ export class SshTarget implements PipelineTargetRunner {
     if (t.integration)
       out.push('integration: SSH-host integrations are not supported yet; give host, user and a secret');
     if (t.host.startsWith('-')) out.push('host: must not start with -');
+    const keyProblem = hostPublicKeyProblem(t.host_key, t.host_public_key);
+    if (keyProblem) out.push(keyProblem);
     return out;
   }
 
-  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline): Promise<PipelineCheck[]> {
+  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline, signal?: AbortSignal): Promise<PipelineCheck[]> {
     const t = settings(step);
-    const port = t.port ?? 22;
-    const pinned = t.host_key ?? (pipeline.id ? this.opts.pins.get(pipeline.id, t.host, port) : null);
     try {
-      const keys = await (this.opts.keyscan ?? sshKeyScan)(t.host, port);
-      const chosen = chooseHostKey(t.host, keys, pinned);
+      const chosen = await this.hostKeys.resolve({
+        pipelineId: pipeline.id || null,
+        host: t.host,
+        port: t.port ?? 22,
+        hostKey: t.host_key,
+        hostPublicKey: t.host_public_key,
+        verify: true,
+        ...(signal ? { signal } : {}),
+      });
       if (chosen.fresh && pipeline.id) {
-        this.opts.pins.pin(pipeline.id, t.host, port, chosen.fingerprint);
         return [{ check: 'host key', status: 'ok', detail: `pinned ${chosen.fingerprint} of ${t.host} (first use)` }];
       }
       return [{ check: 'host key', status: 'ok', detail: `${t.host} offers the pinned ${chosen.fingerprint}` }];
@@ -127,17 +126,18 @@ export class SshTarget implements PipelineTargetRunner {
     if (!t.key_secret && !t.password_secret)
       throw new Error(`step ${ctx.step.name}: ssh needs key_secret or password_secret`);
     const port = t.port ?? 22;
-    const runKey = `${ctx.run.id}|${t.host.toLowerCase()}|${port}`;
-    const pinned =
-      t.host_key ?? this.opts.pins.get(ctx.run.pipeline_id, t.host, port) ?? this.runPins.get(runKey) ?? null;
-    const keys = await (this.opts.keyscan ?? sshKeyScan)(t.host, port);
+    const chosen = await this.hostKeys.resolve({
+      runId: ctx.run.id,
+      pipelineId: ctx.run.pipeline_id,
+      host: t.host,
+      port,
+      hostKey: t.host_key,
+      hostPublicKey: t.host_public_key,
+      signal: ctx.signal,
+      log: ctx.log,
+    });
     if (ctx.signal.aborted) throw new Error('aborted');
-    const chosen = chooseHostKey(t.host, keys, pinned);
-    if (chosen.fresh) {
-      this.runPins.set(runKey, chosen.fingerprint);
-      this.opts.pins.pin(ctx.run.pipeline_id, t.host, port, chosen.fingerprint);
-      ctx.log(`vibem: pinned the host key of ${t.host} on first use: ${chosen.fingerprint}\n`);
-    }
+    if (chosen.fresh) ctx.log(`vibem: pinned the host key of ${t.host} on first use: ${chosen.fingerprint}\n`);
 
     const dir = mkdtempSync(join(tmpdir(), 'vibem-pipeline-ssh-'));
     chmodSync(dir, 0o700);
@@ -211,7 +211,16 @@ export class SshTarget implements PipelineTargetRunner {
       const script =
         exportPreamble(ctx.env) + wrapCommand(`sh -c ${shellQuote(ctx.step.run ?? 'true')} </dev/null`, marker);
       ctx.log(`vibem: ${t.user}@${t.host}:${port} (host key ${chosen.fingerprint})\n`);
-      return await this.spawnSsh(args, env, script, marker, ctx, t.host);
+      const delays = this.opts.retryDelaysMs ?? RETRY_DELAYS_MS;
+      for (let attempt = 0; ; attempt++) {
+        const res = await this.spawnSsh(args, env, script, marker, ctx, t.host, chosen.fingerprint);
+        if (!('closedBeforeLogin' in res)) return res;
+        const delay = delays[attempt];
+        if (delay === undefined)
+          throw new Error(`ssh to ${t.host} failed: ${res.closedBeforeLogin}. ${penaltyHint(t.host)}`);
+        ctx.log(`vibem: ${penaltyHint(t.host)}; connecting again in ${Math.round(delay / 1000)} s\n`);
+        await sleep(delay, ctx.signal);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -224,12 +233,14 @@ export class SshTarget implements PipelineTargetRunner {
     marker: string,
     ctx: PipelineStepContext,
     host: string,
-  ): Promise<PipelineStepResult> {
+    fingerprint: string,
+  ): Promise<PipelineStepResult | { closedBeforeLogin: string }> {
     return new Promise((resolve, reject) => {
       // Its own process group: an abort kills ssh and its helpers (askpass) together.
       const child = spawn(this.opts.sshBin ?? 'ssh', args, { env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
       const split = new MarkerSplitter(marker, (text) => ctx.log(text));
       let stderr = '';
+      let stdout = false;
       const kill = () => {
         try {
           process.kill(-child.pid!, 'SIGKILL');
@@ -238,7 +249,10 @@ export class SshTarget implements PipelineTargetRunner {
         }
       };
       ctx.signal.addEventListener('abort', kill, { once: true });
-      child.stdout.setEncoding('utf8').on('data', (s: string) => split.write(s));
+      child.stdout.setEncoding('utf8').on('data', (s: string) => {
+        stdout = true;
+        split.write(s);
+      });
       child.stderr.setEncoding('utf8').on('data', (s: string) => {
         stderr = (stderr + s).slice(-STDERR_TAIL);
         ctx.log(s);
@@ -257,6 +271,17 @@ export class SshTarget implements PipelineTargetRunner {
         if (!split.done && (code === 255 || code === null)) {
           const why =
             stderr.trim().split('\n').filter(Boolean).at(-1) ?? (signal ? `killed by ${signal}` : 'no output');
+          // sshd hung up before any login (MaxStartups, PerSourcePenalties): nothing ran, so another try is safe.
+          if (code === 255 && !stdout && CLOSED_BEFORE_LOGIN.test(stderr) && !/Connection to \S+ closed/.test(stderr))
+            return resolve({ closedBeforeLogin: why });
+          // The pinned key alone is trusted: a host that offers another one fails in the key exchange, before login.
+          if (/host key verification failed|identification has changed|no matching host key type/i.test(stderr))
+            return reject(
+              new Error(
+                `host key of ${host} changed (pinned ${fingerprint}): ${why.replace(/\.$/, '')}; not logged in. If the host was really ` +
+                  `reinstalled, check the new key out of band and set host_key on the step`,
+              ),
+            );
           return reject(new Error(`ssh to ${host} failed: ${why}`));
         }
         resolve({ exit_code: code ?? 1, ...(output ? { output } : {}) });
@@ -265,7 +290,7 @@ export class SshTarget implements PipelineTargetRunner {
   }
 
   cleanup(runId: string): Promise<void> {
-    for (const key of [...this.runPins.keys()]) if (key.startsWith(`${runId}|`)) this.runPins.delete(key);
+    this.hostKeys.forgetRun(runId);
     return Promise.resolve();
   }
 }

@@ -2,6 +2,10 @@
  * The ssh pipeline target (task VM-848) without a server: a fake `ssh` binary records its arguments and runs the
  * script it gets on stdin with `sh` here (as the remote `sh -c 'eval "$(cat)"'` would), and a fake key scan offers
  * host keys. The real sshd run is packages/master/test/pipeline-ssh.it.test.ts (scripts/ssh-it.sh).
+ *
+ * VM-1203: a fake sshd with PerSourcePenalties: after a connection without login (a key scan) it refuses every
+ * connection for a window ("kex_exchange_identification: Connection closed by remote host"), and the fake ssh checks
+ * the host key like ssh against what the server offers.
  */
 import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,9 +16,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { stepContext } from '../../../test/pipeline-step-context.js';
 import { keyFingerprint } from '../../git/ssh.js';
 import { exportPreamble, MarkerSplitter, shellQuote, wrapCommand } from './shell.js';
-import { chooseHostKey, SshTarget, type SshHostKeyPins } from './ssh.js';
+import { HostKeys } from './host-keys.js';
+import { chooseHostKey, SshTarget, type HostKeyPin, type SshHostKeyPins } from './ssh.js';
 
-const sshKey = (type: 'ssh-ed25519' | 'ssh-rsa') => {
+const sshKey = (type: 'ssh-ed25519' | 'ssh-rsa' | 'ecdsa-sha2-nistp256') => {
   const blob = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
   return `${type} ${blob}`;
 };
@@ -23,16 +28,34 @@ const fp = (line: string) => keyFingerprint(line.split(' ')[1]!);
 let dir: string;
 let fakeSsh: string;
 let argsFile: string;
+/** The fake sshd: when the last connection without login was (ms), how long it refuses after one, its keys. */
+let noauthAt: string;
+let windowFile: string;
+let serverKeys: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'vibem-ssh-target-'));
   argsFile = join(dir, 'args');
   fakeSsh = join(dir, 'ssh');
-  // Records its argv, copies the known_hosts and key it was given, then runs stdin like the remote side.
+  noauthAt = join(dir, 'noauth-at');
+  windowFile = join(dir, 'window-ms');
+  serverKeys = join(dir, 'server-keys');
+  // Records its argv, copies the known_hosts and key it was given, plays sshd's penalty and host key check, then
+  // runs stdin like the remote side.
   writeFileSync(
     fakeSsh,
     `#!/bin/sh
 printf '%s\\n' "$@" > ${shellQuote(argsFile)}
-for a in "$@"; do case "$a" in UserKnownHostsFile=*) cp "\${a#UserKnownHostsFile=}" ${shellQuote(join(dir, 'kh'))};; esac; done
+for a in "$@"; do case "$a" in UserKnownHostsFile=*) kh="\${a#UserKnownHostsFile=}"; cp "$kh" ${shellQuote(join(dir, 'kh'))};; esac; done
+if [ -f ${shellQuote(windowFile)} ] && [ -f ${shellQuote(noauthAt)} ]; then
+  if [ $(( $(date +%s%3N) - $(cat ${shellQuote(noauthAt)}) )) -lt "$(cat ${shellQuote(windowFile)})" ]; then
+    echo "kex_exchange_identification: Connection closed by remote host" >&2
+    echo "Connection closed by 192.0.2.10 port 22" >&2
+    exit 255
+  fi
+fi
+if [ -f ${shellQuote(serverKeys)} ]; then
+  grep -qxF "$(cut -d' ' -f2- "$kh")" ${shellQuote(serverKeys)} || { echo "Host key verification failed." >&2; exit 255; }
+fi
 [ -n "$SSH_ASKPASS" ] && "$SSH_ASKPASS" > ${shellQuote(join(dir, 'pw'))}
 case "$*" in *fail-auth*) echo "user@fail-auth: Permission denied (publickey)." >&2; exit 255;; esac
 exec sh -c 'eval "$(cat)"'
@@ -42,15 +65,48 @@ exec sh -c 'eval "$(cat)"'
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function pins(initial: Record<string, string> = {}): SshHostKeyPins & { saved: Record<string, string> } {
+/** Pins as the pipeline service keeps them: the fingerprint, and the key on steps that pin that fingerprint. */
+function pins(initial: Record<string, HostKeyPin> = {}): SshHostKeyPins & { saved: Record<string, HostKeyPin> } {
   const saved = { ...initial };
   return {
     saved,
     get: (_id, host, port) => saved[`${host}:${port}`] ?? null,
-    pin: (_id, host, port, f) => {
-      saved[`${host}:${port}`] = f;
+    pin: (_id, host, port, fingerprint, key) => {
+      const had = saved[`${host}:${port}`];
+      if (had && had.fingerprint !== fingerprint) return;
+      saved[`${host}:${port}`] = { fingerprint, key };
     },
   };
+}
+
+/**
+ * The fake sshd's key scan: one connection without login; refused inside the penalty window (when one is set). Only
+ * the asked key types answer, like `ssh-keyscan -t`.
+ */
+function sshd(keys: string[]) {
+  const state = { scans: 0, active: 0, maxActive: 0, types: [] as string[] };
+  const keyscan = async (host: string, port: number, types = 'ed25519,ecdsa,rsa') => {
+    state.scans++;
+    state.types.push(types);
+    state.active++;
+    state.maxActive = Math.max(state.maxActive, state.active);
+    try {
+      await new Promise((r) => setTimeout(r, 5));
+      if (existsSync(windowFile) && existsSync(noauthAt)) {
+        if (Date.now() - Number(readFileSync(noauthAt, 'utf8')) < Number(readFileSync(windowFile, 'utf8')))
+          throw new Error(`ssh-keyscan ${host}:${port} found no host keys: Connection closed by remote host`);
+      }
+      writeFileSync(noauthAt, String(Date.now()));
+      const wanted = types.split(',');
+      const got = keys.filter((k) => wanted.some((w) => k.startsWith(w === 'ecdsa' ? 'ecdsa-' : `ssh-${w}`)));
+      if (!got.length) throw new Error(`ssh-keyscan ${host}:${port} found no host keys`);
+      return got;
+    } finally {
+      state.active--;
+    }
+  };
+  writeFileSync(serverKeys, keys.map((k) => `${k.split(' ').slice(0, 2).join(' ')}\n`).join(''));
+  return { state, keyscan };
 }
 
 const step = (ssh: Record<string, unknown>, run = 'echo hi'): PipelineStep =>
@@ -117,7 +173,7 @@ describe('SshTarget', () => {
     expect(res).toEqual({ exit_code: 3, output: 'version=7\n' });
     expect(ctx.logged()).toContain(`token=${secret}`);
     expect(ctx.logged()).toContain(`pinned the host key of 192.0.2.10 on first use: ${fp(offered[0]!)}`);
-    expect(p.saved['192.0.2.10:22']).toBe(fp(offered[0]!));
+    expect(p.saved['192.0.2.10:22']).toEqual({ fingerprint: fp(offered[0]!), key: offered[0] });
     const args = readFileSync(argsFile, 'utf8');
     expect(args).not.toContain(secret);
     expect(args).toContain('StrictHostKeyChecking=yes');
@@ -131,7 +187,7 @@ describe('SshTarget', () => {
   });
 
   it('a changed host key fails the step before ssh starts', async () => {
-    const p = pins({ '192.0.2.10:2222': fp(sshKey('ssh-ed25519')) });
+    const p = pins({ '192.0.2.10:2222': { fingerprint: fp(sshKey('ssh-ed25519')), key: null } });
     const ctx = stepContext(step({ port: 2222 }), { secrets: { DEPLOY_KEY: 'k' } });
     await expect(target(p).run(ctx)).rejects.toThrow(
       /^host key of 192\.0\.2\.10 changed \(pinned SHA256:.*, got SHA256:/,
@@ -180,5 +236,139 @@ describe('SshTarget', () => {
       status: 'error',
       detail: expect.stringContaining('host key of 192.0.2.10 changed'),
     });
+  });
+});
+
+describe('PerSourcePenalties-friendly host keys (VM-1203)', () => {
+  const run = (target: SshTarget, s: PipelineStep, runId = '01JRUN0000000000000000000A') => {
+    const ctx = stepContext(s, { secrets: { DEPLOY_KEY: 'k' }, run: { id: runId } });
+    return target.run(ctx).then((res) => ({ res, log: ctx.logged() }));
+  };
+  const penalty = (ms: number) => writeFileSync(windowFile, String(ms));
+
+  it('a pin with its public key opens no key-exchange connection: every step logs in at once', async () => {
+    const key = sshKey('ssh-ed25519');
+    const server = sshd([key]);
+    penalty(60_000);
+    writeFileSync(noauthAt, '0');
+    const p = pins({ '192.0.2.10:22': { fingerprint: fp(key), key } });
+    const t = new SshTarget({ pins: p, keyscan: server.keyscan, sshBin: fakeSsh, retryDelaysMs: [] });
+    for (const name of ['a', 'b', 'c']) {
+      const { res, log } = await run(t, { ...step({}), name });
+      expect(res.exit_code).toBe(0);
+      expect(log).not.toContain('again');
+    }
+    expect(server.state.scans).toBe(0);
+    expect(readFileSync(join(dir, 'kh'), 'utf8')).toBe(`192.0.2.10 ${key}\n`);
+    // The step's own key works the same, without any pipeline pin.
+    const own = new SshTarget({ pins: pins(), keyscan: server.keyscan, sshBin: fakeSsh, retryDelaysMs: [] });
+    expect((await run(own, step({ host_key: fp(key), host_public_key: key }))).res.exit_code).toBe(0);
+    expect(server.state.scans).toBe(0);
+  });
+
+  it('unpinned: one key exchange per host, the login sshd then refuses is retried with a hint, later steps reuse the key', async () => {
+    const key = sshKey('ssh-ed25519');
+    const server = sshd([sshKey('ssh-rsa'), key]);
+    penalty(300);
+    const p = pins();
+    const t = new SshTarget({ pins: p, keyscan: server.keyscan, sshBin: fakeSsh, retryDelaysMs: [500, 500] });
+    const first = await run(t, step({}));
+    expect(first.res.exit_code).toBe(0);
+    expect(first.log).toContain(`pinned the host key of 192.0.2.10 on first use: ${fp(key)}`);
+    expect(first.log).toContain(
+      "vibem: 192.0.2.10 closed the connection before login; sshd's PerSourcePenalties (OpenSSH >= 9.8) or MaxStartups",
+    );
+    expect(first.log).toContain('connecting again in 1 s');
+    expect(server.state.types).toEqual(['ed25519']);
+    expect(p.saved['192.0.2.10:22']).toEqual({ fingerprint: fp(key), key });
+    // Later steps (and later runs) trust the recorded key: no second key exchange, no retry.
+    const second = await run(t, { ...step({}), name: 'second' });
+    expect(second.res.exit_code).toBe(0);
+    expect(second.log).not.toContain('again');
+    expect(server.state.scans).toBe(1);
+  });
+
+  it('retries run out: the error says sshd may be refusing the master (PerSourcePenalties, MaxStartups)', async () => {
+    const key = sshKey('ssh-ed25519');
+    sshd([key]);
+    penalty(60_000);
+    writeFileSync(noauthAt, String(Date.now()));
+    const t = new SshTarget({
+      pins: pins({ '192.0.2.10:22': { fingerprint: fp(key), key } }),
+      sshBin: fakeSsh,
+      retryDelaysMs: [10, 10],
+    });
+    const ctx = stepContext(step({}), { secrets: { DEPLOY_KEY: 'k' } });
+    await expect(t.run(ctx)).rejects.toThrow(
+      "ssh to 192.0.2.10 failed: Connection closed by 192.0.2.10 port 22. 192.0.2.10 closed the connection before login; sshd's PerSourcePenalties",
+    );
+    expect(ctx.logged().match(/connecting again/g)).toHaveLength(2);
+  });
+
+  it('a changed key fails in the login connection itself (the pinned key alone is trusted)', async () => {
+    const pinned = sshKey('ssh-ed25519');
+    sshd([sshKey('ssh-ed25519')]);
+    const t = new SshTarget({
+      pins: pins({ '192.0.2.10:22': { fingerprint: fp(pinned), key: pinned } }),
+      sshBin: fakeSsh,
+    });
+    await expect(run(t, step({}, 'touch ran'))).rejects.toThrow(
+      `host key of 192.0.2.10 changed (pinned ${fp(pinned)}): Host key verification failed; not logged in`,
+    );
+    // A key that does not match the step's own fingerprint is refused at save.
+    expect(t.validate(step({ host_key: fp(pinned), host_public_key: sshKey('ssh-ed25519') }))[0]).toContain(
+      'host_public_key: its fingerprint is',
+    );
+  });
+
+  it('the dry-run scans a host once, one key type at a time, and every step pins the same key', async () => {
+    const ecdsa = sshKey('ecdsa-sha2-nistp256');
+    const rsa = sshKey('ssh-rsa');
+    const server = sshd([rsa, ecdsa]); // no ed25519: the first type finds nothing, the second answers
+    const p = pins();
+    const t = new SshTarget({ pins: p, keyscan: server.keyscan, sshBin: fakeSsh });
+    const pipeline = { id: 'P1', project_id: null, name: 'x' };
+    // One dry-run: its steps share the request's signal (PipelineService.test).
+    const signal = new AbortController().signal;
+    const checks = await Promise.all(
+      ['a', 'b', 'c', 'd', 'e'].map((name) => t.dryRun({ ...step({}), name }, pipeline, signal)),
+    );
+    expect(server.state.maxActive).toBe(1);
+    expect(server.state.types).toEqual(['ed25519', 'ecdsa']);
+    expect(new Set(checks.map((c) => c[0]!.status))).toEqual(new Set(['ok']));
+    expect(checks.flat().every((c) => c.detail.includes(fp(ecdsa)))).toBe(true);
+    expect(p.saved['192.0.2.10:22']).toEqual({ fingerprint: fp(ecdsa), key: ecdsa });
+    // The next dry-run scans again (a reinstalled host shows), only the pinned key's type.
+    await t.dryRun(step({}), pipeline, new AbortController().signal);
+    expect(server.state.types).toEqual(['ed25519', 'ecdsa', 'ecdsa']);
+  });
+
+  it('a key scan sshd closes is retried after a backoff, with the hint in the log', async () => {
+    const key = sshKey('ssh-ed25519');
+    let calls = 0;
+    const keys = new HostKeys({
+      pins: pins(),
+      keyscan: () =>
+        ++calls === 1
+          ? Promise.reject(new Error('ssh-keyscan 192.0.2.10:22 found no host keys: Connection closed by remote host'))
+          : Promise.resolve([key]),
+      retryDelaysMs: [10],
+    });
+    const log: string[] = [];
+    const got = await keys.resolve({ pipelineId: null, host: '192.0.2.10', port: 22, log: (t) => log.push(t) });
+    expect(got).toMatchObject({ key, fresh: true, scanned: true });
+    expect(log.join('')).toContain(
+      "PerSourcePenalties (OpenSSH >= 9.8) or MaxStartups may be refusing the master's address",
+    );
+    expect(log.join('')).toContain('key scan again in 0 s');
+    // Out of retries: the error carries the hint.
+    const refused = new HostKeys({
+      pins: pins(),
+      keyscan: () => Promise.reject(new Error('ssh-keyscan h:22 found no host keys: Connection closed by remote host')),
+      retryDelaysMs: [],
+    });
+    await expect(refused.resolve({ pipelineId: null, host: 'h', port: 22 })).rejects.toThrow(
+      'found no host keys: Connection closed by remote host. h closed the connection before login',
+    );
   });
 });

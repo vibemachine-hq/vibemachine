@@ -149,9 +149,10 @@ export class DeployKeys {
 }
 
 /** Host keys a server offers, as `type base64` lines (the default runs `ssh-keyscan`). */
-export type KeyScan = (host: string, port: number) => Promise<string[]>;
+/** A key exchange with host:port (no login): its host keys as `type base64`; `types` as `ssh-keyscan -t` takes them. */
+export type KeyScan = (host: string, port: number, types?: string) => Promise<string[]>;
 
-export const sshKeyScan: KeyScan = (host, port) =>
+export const sshKeyScan: KeyScan = (host, port, types = 'ed25519,ecdsa,rsa') =>
   new Promise((resolve, reject) => {
     if (host.startsWith('-')) {
       reject(new Error(`invalid host ${host}`));
@@ -159,16 +160,26 @@ export const sshKeyScan: KeyScan = (host, port) =>
     }
     execFile(
       'ssh-keyscan',
-      ['-T', '10', '-p', String(port), '-t', 'ed25519,ecdsa,rsa', '--', host],
+      ['-T', '10', '-p', String(port), '-t', types, '--', host],
       { timeout: 30_000, maxBuffer: 1024 * 1024 },
-      (err, stdout) => {
+      (err, stdout, stderr) => {
         const keys = stdout
           .split('\n')
           .filter((l) => l.trim() && !l.startsWith('#'))
           .map((l) => l.trim().split(/\s+/).slice(1, 3).join(' '))
           .filter((l) => /^\S+ [A-Za-z0-9+/=]+$/.test(l));
+        // Why nothing came (e.g. "Connection closed by remote host": sshd's MaxStartups or PerSourcePenalties).
+        const why = String(stderr ?? '')
+          .split('\n')
+          .filter((l) => l.trim() && !l.startsWith('#'))
+          .at(-1)
+          ?.trim();
         if (keys.length === 0)
-          reject(new Error(`ssh-keyscan ${host}:${port} found no host keys${err ? `: ${err.message}` : ''}`));
+          reject(
+            new Error(
+              `ssh-keyscan ${host}:${port} found no host keys${why ? `: ${why}` : err ? `: ${err.message}` : ''}`,
+            ),
+          );
         else resolve([...new Set(keys)].sort());
       },
     );
