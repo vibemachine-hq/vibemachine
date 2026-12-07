@@ -94,7 +94,15 @@ export class NodeTarget implements PipelineTargetRunner {
   async runOnNode(
     ctx: PipelineStepContext,
     t: NodeSettings,
-    extra: { prelude?: string; epilogue?: string; env?: Record<string, string>; tools?: boolean; what?: string } = {},
+    extra: {
+      prelude?: string;
+      epilogue?: string;
+      env?: Record<string, string>;
+      tools?: boolean;
+      what?: string;
+      /** The command instead of the step's `run` (targets without one, e.g. portainer), and how the log shows it. */
+      command?: { script: string; display: string };
+    } = {},
   ): Promise<PipelineStepResult> {
     const projectId = ctx.run.project_id;
     if (!projectId) throw new Error(`a ${extra.what ?? 'node'} step needs a project to check out`);
@@ -123,7 +131,7 @@ export class NodeTarget implements PipelineTargetRunner {
         id: (this.opts.newId ?? ulid)(),
         project_id: projectId,
         command,
-        display: ctx.step.run ?? 'true',
+        display: extra.command?.display ?? ctx.step.run ?? 'true',
         timeout_s: timeoutS,
         memory_mb: t.memory_mb ?? DEFAULT_MEMORY_MB,
         ...(t.docker_target ? { deploy_target: t.docker_target } : {}),
@@ -131,7 +139,7 @@ export class NodeTarget implements PipelineTargetRunner {
         ...(t.repos ? { repos: t.repos } : {}),
         ...(t.node ? { node: t.node } : {}),
         ...(extra.tools ? { tools: true } : {}),
-        session_env: { ...ctx.env, ...extra.env, [STEP_COMMAND_ENV]: ctx.step.run ?? 'true' },
+        session_env: { ...ctx.env, ...extra.env, [STEP_COMMAND_ENV]: extra.command?.script ?? ctx.step.run ?? 'true' },
         isolated: true,
       },
       `pipeline ${extra.what ?? 'node'} steps`,

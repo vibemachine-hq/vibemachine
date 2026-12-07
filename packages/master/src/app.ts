@@ -231,6 +231,7 @@ import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './p
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
 import type { PipelineTargets } from './pipelines/targets.js';
+import { PortainerTarget } from './pipelines/targets/portainer.js';
 import { DockerTarget } from './pipelines/targets/docker.js';
 import { HttpTarget } from './pipelines/targets/http.js';
 import { NodeTarget } from './pipelines/targets/node.js';
@@ -3925,6 +3926,14 @@ export async function buildApp({
               pins: hostKeyPins,
               ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
             }),
+            ...(integrationService
+              ? {
+                  portainer: new PortainerTarget({
+                    node,
+                    integration: (ref, projectId) => integrationService.forStep(ref, projectId),
+                  }),
+                }
+              : {}),
           };
         };
         stepTargets = pipelineTargets ?? {

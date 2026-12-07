@@ -6181,7 +6181,16 @@ the engine's running containers before and after the command: changed or removed
 `replaced_images` and `previous_image_<name>`, and the target keeps the first image each container had in the run,
 so every later docker step of the run, rollback steps after a failed deploy included (whose outputs the executor
 drops), gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES` to redeploy it. Docker-host integrations
-come with VM-1157. **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
+come with VM-1157. **portainer** (VM-850, `targets/portainer.ts`): runs like a node step (fresh checkout; `file`,
+default `docker-compose.yml`) and calls Portainer's API there with `curl` and `jq` (run image), the integration's
+`url` and API token (`auth.secret`, sent as `X-API-Key` from a header file of a private dir, never argv). The
+integration must exist, be enabled, allowed for the project and of provider `portainer` with a url and a token.
+`endpoint` is the environment's id or name. A stack of that name on the environment is updated with the file
+(`prune`, its env kept, `pullImage: false`), else created (standalone compose). The target keeps the version the
+first step of the run replaced (the previous stack file, or "created"); a portainer step that runs as a rollback step
+for the same integration, environment and stack puts it back (redeploys the previous file, or removes the stack the
+run created); without a recorded version a rollback step deploys its file. Outputs `stack_id`, `endpoint_id`. A stack
+from a git reference (Portainer's git stacks) is not supported yet. **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
 header value with a line break fails the step, a body object is sent as JSON (`content-type` default
 `application/json`), outputs `status=<code>`.
 

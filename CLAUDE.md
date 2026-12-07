@@ -75,6 +75,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `VIBEM_IT_TEST_MACHINE=<id>`) needs a test machine (below): `docker:dind` (1 GiB) in it with TLS on 2376 and sshd on
   2222, then `packages/master/test/pipeline-docker.it.test.ts` (deploy, failed deploy, rollback to the recorded image,
   over TLS and SSH; a changed host key) runs the docker target's commands in the machine; dind is removed after it.
+- Pipeline portainer steps (task VM-850): `VIBEM_IT_NODE=<node> scripts/portainer-it.sh` (or `VIBEM_IT_TEST_MACHINE=<id>`)
+  starts Portainer CE 2.21.5 (512 MB) in a test machine with a throwaway admin and API token, then
+  `packages/master/test/pipeline-portainer.it.test.ts` (create + rollback removes it; update, failed update, rollback to
+  the previous stack file); Portainer is removed after it.
 - Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the host's real systemd
   (needs `sudo -n`; units `vibem-run-it-*`, 48–128 MB, stopped and reset afterwards).
 - Provisioning probe (tasks 420/503/504): `scripts/probe-it.sh` builds the probe for this arch and

@@ -3811,3 +3811,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   docker-in-docker inside the run's test machine (the only place a run gets a privileged container); the test
   machine is not reachable from the run's network, so the test executes the target's commands there
   (`scripts/docker-target-it.sh`).
+- **2026-12-07 — Pipeline portainer steps call Portainer from a node; the rollback version is kept per run (task
+  VM-850).** (1) A portainer step runs on a node like a docker step (curl and jq in the run image), not from the
+  master: the compose file comes from the step's checkout and the master never runs step commands. The token reaches
+  curl through a header file. (2) The version a run replaced (the stack file before the first update, or "created")
+  is kept by the target, like the docker images, because the executor drops a failed step's outputs and a stack file
+  may be larger than an output. A rollback step of the same stack redeploys that file or removes the created stack.
+  (3) Updates keep the stack's env and prune removed services. (4) The acceptance test runs Portainer CE in the run's
+  test machine (`scripts/portainer-it.sh`), for the same reason as the docker IT.
