@@ -84,14 +84,12 @@ describe('bitbucket adapter on fixtures (VM-1160)', () => {
     }
   });
 
-  it('ok: repos, push and pull requests; never per-run tokens, branch restrictions, merges or webhooks yet', async () => {
+  it('ok: repos, push, pull requests, branch restrictions and merges; never per-run tokens or webhooks yet', async () => {
     const { adapter, token } = replayed('ok');
     const r = await adapter.test(config(token, REPLAY_WS, REPLAY_USER));
     expect(r).toMatchObject({ ok: true, reachable: true, identity: REPLAY_USER, version: null });
     expect(r.capabilities.filter((c) => !c.ok).map((c) => c.name)).toEqual([
       'scoped_tokens',
-      'branch_protection',
-      'merge',
       'webhooks',
       'push_events',
       'machine_account',
@@ -108,6 +106,8 @@ describe('bitbucket adapter on fixtures (VM-1160)', () => {
     expect(by.get('repos.create')?.missing_scopes).toEqual(['repository:admin']);
     expect(by.get('repos.delete')?.missing_scopes).toEqual(['repository:delete']);
     expect(by.get('pull_requests')?.missing_scopes).toEqual(['pullrequest:write']);
+    expect(by.get('branch_protection')?.missing_scopes).toEqual(['repository:admin']);
+    expect(by.get('merge')?.missing_scopes).toEqual(['repository:write']);
   });
 
   it('unauthorized: Bitbucket rejected the credential, health marks it revoked', async () => {

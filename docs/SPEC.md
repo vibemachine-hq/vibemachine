@@ -5966,8 +5966,16 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   account name. `detect` changes nothing: a user credential is named by `/user`, an access token (no account) by the
   workspace; when Bitbucket names the scopes (`X-OAuth-Scopes`, classic `repository:write` or API-token
   `write:repository:bitbucket` spelling; admin ⊃ write ⊃ read) the capabilities follow from them, otherwise they are
-  reported available, checked on use. Branch restrictions and server-side merges (VM-1161) and webhooks (VM-1162)
-  are not supported yet — pull requests are polled, merges run on the node; per-run tokens and machine accounts never.
+  reported available, checked on use. Branch restrictions (VM-1161; `repository:admin`): per protected branch a
+  glob rule each for `force` and `delete` and, with a user credential, `push` limited to the credential's account
+  (`/user` uuid, added to an existing push rule's users); an access token has no account, so it gets no push rule
+  (noted in `check()`); existing rules are kept, so it is idempotent. Server-side merges (VM-1161; `repository:write` +
+  `pullrequest:write`): Bitbucket cannot move a branch over the API, so the master merges a pull request of `head`
+  into `base` (an open one is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
+  when that is refused a `merge_commit`; a merge Bitbucket finishes in the background (202) is polled; a missing
+  `base` is created at `head`; a conflict declines the pull request the merge opened and changes nothing.
+  `deleteMergedBranch` deletes only a branch that `merge-base` shows is contained in `base`. Webhooks (VM-1162) are
+  not supported yet — pull requests are polled; per-run tokens and machine accounts never.
   Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
   (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
