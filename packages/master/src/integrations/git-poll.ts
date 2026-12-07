@@ -434,6 +434,8 @@ export class IntegrationPoller {
       const rows = this.candidates();
       const live = new Set(rows.map((r) => r.id));
       for (const id of this.state.keys()) if (!live.has(id)) this.state.delete(id);
+      const repos = new Set(this.opts.repos.repos.listAll().map((r) => r.id));
+      for (const id of this.repoState.keys()) if (!repos.has(id)) this.repoState.delete(id);
       for (const row of rows) {
         const st = this.stateOf(row.id);
         if (st.busy || now < st.nextAt) continue;

@@ -3817,3 +3817,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   accounts, fine-grained permissions not listable. A GitHub App (auth method `app`: installation tokens, per-run
   tokens) is a follow-up. The fixtures in the tree are synthetic (GitHub's documented answers through the real
   recorder) until the owner's test account re-records them.
+- **2026-12-07 — Cloud git integrations poll when their webhooks cannot reach the master (task VM-859).** (1) Mode per
+  integration in `settings.events` (`auto` default, `webhook`, `poll`), interval in `settings.poll_seconds` over the
+  global `integrations.poll_seconds` (300 s): switching is one settings write, nothing else changes. `auto` decides per
+  project from authenticated deliveries in the last 24 h, so a working webhook turns polling off by itself and a dead
+  one turns it back on; the master cannot tell otherwise whether a provider reaches it. (2) Polls watch only what the
+  webhooks deliver: branch heads (→ `repo.pushed`) and "something changed" on issues/pull requests (→ a provider sync
+  pass, which already reads the details). The REST API with conditional requests was chosen over `git ls-remote`, which
+  costs no API budget but cannot be conditional and does not cover issues. (3) Budget: the provider's own rate-limit
+  headers; under 10 % left polling stops until the reset and a health item opens, so merges and pull requests keep the
+  rest. (4) Poll state and the budget stay in memory, not in the integration row: they change every pass and would
+  bump its version and history; a restart starts with a baseline pass.
+

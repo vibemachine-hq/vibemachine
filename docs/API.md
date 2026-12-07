@@ -687,6 +687,15 @@ edits and deletes (change the setting); global roles the owner sets go back to t
 Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations with an adapter): one failed check =
 `degraded`, two in a row or a revoked credential = `failing` with one `health` inbox item `integration:<id>`; the next
 success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too.
+Events (task VM-859, SPEC §17.44.3): integrations of a provider the master can poll (`github`, `gitlab`, `bitbucket`,
+`gitea`, `forgejo`) carry `events {mode auto|webhook|poll, active webhook|poll|off, interval_s, last_poll_at,
+next_poll_at, last_webhook_at, last_error, failures, rate_limit {limit, remaining, reset_at, observed_at, low} | null}`
+(null for other providers; in memory, reset by a master restart). Settings `events` (`auto` default: webhooks while
+authenticated deliveries arrive for a project, polling for projects without one in 24 h; `webhook`; `poll`) and
+`poll_seconds` (30–86400; default `integrations.poll_seconds`, 300, 0 = off) — other values → 400. Switching is a
+settings write (`vibem integration set <name> --setting owner=… --setting events=poll`; `--setting` replaces the
+settings). A low budget (under 10 % left) raises one `health` item `integration-budget:<id>`, resolved by an answer with
+enough left. Polled pushes are `repo.pushed` events with `data.via: "poll"`.
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /integrations + list conventions (filters `name`, `provider`, `kinds`, `enabled`, `source`); a project controller sees the ones its project may use | O C | `vibem integration ls` |
