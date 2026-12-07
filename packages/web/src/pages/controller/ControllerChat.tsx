@@ -730,6 +730,7 @@ export function ControllerChat({
             <ChatTranscript
               key={run.id}
               run={run}
+              current
               onCount={setCount}
               onCompaction={setCompaction}
               onCommands={onCommands}
@@ -991,8 +992,11 @@ function ChatTranscript({
   onCompaction,
   onCommands,
   toolbarIn,
+  current = false,
 }: {
   run: Run;
+  /** The chat's current session (not an earlier one shown above it): it shows the waiting follow-ups (VM-1002). */
+  current?: boolean;
   onCount?: (n: number) => void;
   onCompaction?: (c: Compaction) => void;
   /** The session's own slash commands (task VM-80). */
@@ -1040,7 +1044,7 @@ function ChatTranscript({
   useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
     <div className="px-2 py-2">
-      <FollowUpStrip requests={requests.data ?? []} />
+      {current ? <FollowUpStrip requests={requests.data ?? []} /> : null}
       {blocks.length === 0 && !snap.loading ? (
         <p className="px-2 py-4 text-[13px] text-tx3">
           {live ? 'Waiting for the first reply…' : 'Nothing in this session yet.'}
