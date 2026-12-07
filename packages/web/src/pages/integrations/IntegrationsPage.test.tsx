@@ -337,7 +337,7 @@ describe('MCP for agents on the card (VM-1057)', () => {
   });
 
   it('a stdio server shows its command and node (VM-1058)', () => {
-    const stdioRow = {
+    const stdioRow: Integration = {
       ...mcpRow,
       mcp: {
         enabled: true,

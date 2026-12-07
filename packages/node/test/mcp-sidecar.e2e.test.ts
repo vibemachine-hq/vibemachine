@@ -151,7 +151,7 @@ describe('stdio MCP for agents over the node channel (VM-1058)', () => {
             error: null,
           }),
         dockerActions: () => Promise.resolve({ ok: false, error: { code: 'unsupported', message: 'test' } }),
-        mcpSidecars: new McpSidecars({ runtime, image: () => 'vibemachine-run:test', nodeId: joined.node_id }),
+        mcpSidecars: new McpSidecars({ runtime, image: () => 'vibemachine-run:test', nodeId: joined.node.id }),
       }),
       initialBackoffMs: 20,
     });
@@ -183,7 +183,7 @@ describe('stdio MCP for agents over the node channel (VM-1058)', () => {
     const list = await rpc(2, 'tools/list');
     expect(list.body.result.tools.map((t: { name: string }) => t.name)).toEqual(['search']);
     const found = await rpc(3, 'tools/call', { name: 'search', arguments: {} });
-    expect(found.body.result.content[0].text).toBe('found it (***)');
+    expect(found.body.result.content[0]?.text).toBe('found it (***)');
     const refused = await rpc(4, 'tools/call', { name: 'delete_repo', arguments: {} });
     expect(refused.body.error.code).toBe(-32602);
 
