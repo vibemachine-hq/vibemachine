@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { NonEmptyString, Provider, Timestamp, Ulid, Version } from './common.js';
 import { SECRET_VALUE_MAX, SecretName } from './misc.js';
+import { ACCOUNT_PLAN_PATTERN } from '../account-plan.js';
 import { named } from './registry.js';
 
 /** SPEC §4.9 */
@@ -98,61 +99,20 @@ export function accountLimitedUntil(
   return Date.parse(provider) > Date.parse(stored) ? provider : stored;
 }
 
-/** Our usage windows (`usage_windows`) and the provider windows they follow (VM-969). */
-export const USAGE_WINDOWS = {
-  five_hour: { spanMs: 5 * 3_600_000, provider: ['five_hour', 'primary'] },
-  weekly: { spanMs: 7 * 24 * 3_600_000, provider: ['seven_day', 'secondary'] },
-} as const;
-export type UsageWindowKey = keyof typeof USAGE_WINDOWS;
-
-/** Below this provider utilization our usage is too small a sample to estimate a window's capacity (VM-969). */
-export const CAPACITY_MIN_UTILIZATION = 0.1;
-/** Our window counts as aligned with the provider's when their starts differ by at most this (VM-969). */
-export const WINDOW_ALIGN_TOLERANCE_MS = 60_000;
-
-/** The provider window behind one of our usage windows (`five_hour`/`primary`, `seven_day`/`secondary`). */
-export function providerWindowOf(
-  limits: ProviderLimits | null | undefined,
-  key: UsageWindowKey,
-): ProviderLimitWindow | undefined {
-  const names: readonly string[] = USAGE_WINDOWS[key].provider;
-  return limits?.windows.find((w) => names.includes(w.name));
-}
-
-/**
- * When the provider's current window started (VM-969): its reset minus its length (the provider's `window_minutes`
- * when it says, else 5 h / 7 days); null when unknown or the reported reset has passed (a new window began since).
- */
-export function providerWindowStart(
-  limits: ProviderLimits | null | undefined,
-  key: UsageWindowKey,
-  now: number,
-): number | null {
-  const w = providerWindowOf(limits, key);
-  const reset = w?.resets_at ? Date.parse(w.resets_at) : NaN;
-  if (!w || !Number.isFinite(reset) || reset <= now) return null;
-  const span = w.window_minutes ? w.window_minutes * 60_000 : USAGE_WINDOWS[key].spanMs;
-  return reset - span;
-}
-
-/**
- * Estimated cost (USD) one provider window of the account holds (VM-969): our cost in the window / the provider's
- * utilization — only from {@link CAPACITY_MIN_UTILIZATION}, while the reported window has not reset, and when our
- * window starts with the provider's (or inside it, for counts from before the alignment); null otherwise.
- */
-export function windowCapacity(
-  a: { provider_limits?: ProviderLimits | null; usage_windows: Record<UsageWindowKey, UsageWindow> },
-  key: UsageWindowKey,
-  now: number,
-): number | null {
-  const w = providerWindowOf(a.provider_limits, key);
-  const start = providerWindowStart(a.provider_limits, key, now);
-  const ours = a.usage_windows[key];
-  if (!w || start === null || !ours?.window_start) return null;
-  if (Date.parse(ours.window_start) < start - WINDOW_ALIGN_TOLERANCE_MS) return null;
-  const u = Math.min(1, w.utilization);
-  return u >= CAPACITY_MIN_UTILIZATION && ours.cost_usd > 0 ? ours.cost_usd / u : null;
-}
+// Usage windows and plans (VM-969, VM-970) live in the zod-free account-plan.ts (the CLI bundle uses them, VM-1095).
+export {
+  CAPACITY_MIN_UTILIZATION,
+  CODEX_PLAN_CAPACITY_RATIO,
+  PLAN_CAPACITY_RATIO,
+  USAGE_WINDOWS,
+  WINDOW_ALIGN_TOLERANCE_MS,
+  planLabel,
+  planRatio,
+  providerWindowOf,
+  providerWindowStart,
+  windowCapacity,
+  type UsageWindowKey,
+} from '../account-plan.js';
 
 /**
  * State of a node-local login on one node (SPEC §17.30.1, task 215): `invalid` after the provider refused it in a run
@@ -180,40 +140,7 @@ export type AccountNodeState = z.infer<typeof AccountNodeState>;
  * Codex/ChatGPT `plus`, `pro`, `team`, `business`, `enterprise`, `edu` (the login's `chatgpt_plan_type`); free text
  * beyond these (an owner's own label). Lower-case, `[a-z0-9_]`.
  */
-export const AccountPlan = z.string().regex(/^[a-z0-9_]{1,32}$/, 'lower-case letters, digits and _');
-
-/**
- * Nominal usage capacity of a plan relative to the provider's base plan (VM-970): what the account strategy assumes
- * before VibeMachine has measured a window's capacity (Claude Max 5x/20x: 5 and 20 times Pro; ChatGPT Pro about 6 times
- * Plus). Unknown plans have none.
- */
-export const PLAN_CAPACITY_RATIO: Record<string, number> = {
-  pro: 1,
-  max_5x: 5,
-  max_20x: 20,
-  plus: 1,
-  team: 1,
-  business: 1,
-  edu: 1,
-  enterprise: 1,
-};
-/** ChatGPT Pro (Codex) differs from Claude Pro: its ratio against Plus. */
-export const CODEX_PLAN_CAPACITY_RATIO: Record<string, number> = { ...PLAN_CAPACITY_RATIO, pro: 6 };
-
-/** The nominal capacity ratio of an account's plan (VM-970), null when the plan is unknown. */
-export function planRatio(a: { provider: string; plan?: string | null }): number | null {
-  if (!a.plan) return null;
-  const table = a.provider === 'codex' ? CODEX_PLAN_CAPACITY_RATIO : PLAN_CAPACITY_RATIO;
-  return table[a.plan] ?? null;
-}
-
-/** `max_20x` → `Max 20x`, `pro` → `Pro` (VM-970). */
-export function planLabel(plan: string): string {
-  return plan
-    .split('_')
-    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
-    .join(' ');
-}
+export const AccountPlan = z.string().regex(ACCOUNT_PLAN_PATTERN, 'lower-case letters, digits and _');
 
 /** Number of account colours (task VM-348). */
 export const ACCOUNT_COLORS = 64;

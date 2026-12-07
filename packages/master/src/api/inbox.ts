@@ -2,6 +2,7 @@ import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Project, Run } from '@vibem/shared';
 import { HttpError } from '../errors.js';
+import type { ConfirmationService } from '../confirmations/service.js';
 import type { ControllerRequests } from '../inbox/controller-requests.js';
 import { inboxContext } from '../inbox/context.js';
 import type { InboxService } from '../inbox/index.js';
@@ -16,6 +17,7 @@ export function registerInboxRoutes(
   deps: RegisterDeps,
   inbox: InboxService,
   tasks: TaskService,
+  confirmations?: ConfirmationService,
   requests?: ControllerRequests,
 ): void {
   const grantOf = (p: { grant: Parameters<TaskService['actorFor']>[0] } | null) => p?.grant ?? null;
@@ -35,6 +37,12 @@ export function registerInboxRoutes(
   registerRoute(api, routes.getInboxItem, deps, ({ params, principal }) =>
     inboxContext(deps.repos)(inbox.load(params.id, grantOf(principal))),
   );
+  // The pending call of a confirmation item and its result once executed on approval (task VM-1035).
+  if (confirmations) {
+    registerRoute(api, routes.getConfirmation, deps, ({ params, query, principal }) =>
+      confirmations.view(params.id, grantOf(principal), query.wait ?? 0),
+    );
+  }
   // Owner only by its scope and never opened by allow_all (task VM-437).
   registerRoute(api, routes.getInboxSecret, deps, ({ params }) => inbox.secret(params.id));
   registerRoute(api, routes.createInboxItem, deps, ({ body, principal }) => {

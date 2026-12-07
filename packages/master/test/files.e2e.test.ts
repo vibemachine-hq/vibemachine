@@ -30,6 +30,19 @@ let project: Project;
 let runId: string;
 let mainSha: string;
 
+// Variables that point git at another repository (git exports them to hooks; worktrees): removed from this test
+// worker's environment, so the fixture commands work in their temp dirs, never in the checkout the test runs from, and
+// the node's file browser reads the fixture copy (VM-1069).
+for (const k of [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PREFIX',
+])
+  delete process.env[k];
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
     .toString()
@@ -67,7 +80,7 @@ beforeAll(async () => {
     remote: 'http://git/app.git',
   } as never);
 
-  // Fixture repo → mirror and a live session worktree, laid out like the node's workspace manager does.
+  // Fixture repo → browse copy and a live session worktree, laid out like the node's workspace manager does.
   const src = join(root, 'src');
   mkdirSync(join(src, 'src'), { recursive: true });
   writeFileSync(join(src, 'README.md'), '# Shop\n');
@@ -79,13 +92,14 @@ beforeAll(async () => {
   git(src, 'commit', '-q', '-m', 'init');
   mainSha = git(src, 'rev-parse', 'HEAD');
   const ws = join(root, 'node', 'shop');
-  mkdirSync(join(ws, 'mirrors'), { recursive: true });
-  // The node mirror layout of WorkspaceManager.syncMirror: remote branches only as refs/remotes/origin/*.
-  const mirror = join(ws, 'mirrors', 'app.git');
-  git(root, 'clone', '-q', '--bare', src, mirror);
-  git(mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
-  git(mirror, 'fetch', '-q', '--prune', 'origin');
-  git(mirror, 'update-ref', '-d', 'refs/heads/main');
+  mkdirSync(join(ws, 'browse'), { recursive: true });
+  // The node's browse copy of WorkspaceManager.syncBrowseCopy (VM-955; the run path has no mirrors any more): remote
+  // branches only as refs/remotes/origin/*.
+  const copy = join(ws, 'browse', 'app.git');
+  git(root, 'clone', '-q', '--bare', src, copy);
+  git(copy, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+  git(copy, 'fetch', '-q', '--prune', 'origin');
+  git(copy, 'update-ref', '-d', 'refs/heads/main');
 
   const join_ = app.nodes!.createJoinToken({ name: 'pi' });
   const joined = await joinMaster({ master: url, joinToken: join_.secret, name: 'pi', hello: nodeHello() });
@@ -125,7 +139,7 @@ afterAll(async () => {
 });
 
 describe('file browser API (task 167)', () => {
-  it('tree, read, search at the default branch through the node mirror', async () => {
+  it('tree, read, search at the default branch through the node browse copy', async () => {
     const tree = await get<FilesTree>('/projects/shop/files/tree');
     expect(tree.status).toBe(200);
     expect(tree.body.commit).toBe(mainSha);

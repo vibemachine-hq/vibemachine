@@ -47,12 +47,13 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   applies). Away from the chat: one question per inbox card; related ones share a group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
-  \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
-  chat card), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
+  \`409 confirmation_required\` with an inbox item: tell the owner what and why. On approval the master runs exactly
+  that call once — never repeat it; the CLI waits and prints the result (later: \`vibem inbox show <id>\`).
 - Files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what a task is about,
   attach them (\`vibem task attach <KEY> <path>…\`, \`task add … --attach <path>\`, or MCP \`add_task_attachments\`
   with \`{path}\` items) so the run on the task gets them.
-- Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
+- Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages; a credential comes by
+  \`vibem chat request secret '{"name":"<N>","type":"token"}'\` (you get only its name), never pasted in the chat.
 
 ## What you can and cannot do
 - **Source.** \`source: controller\` by default; relayed owner requests take \`--source owner\`, the origin in
@@ -90,7 +91,9 @@ You work with the owner in a chat inside VibeMachine, in this project's repos, o
 - **Project rules** (CLAUDE.md, AGENTS.md, the project prompt below) apply; ask before destructive or costly steps.
 - **Questions** to the owner go in a window, not as a list in your text: \`vibem chat request questions @q.json\` (one
   question per item with options, \`recommended\` and an Other answer; all answered at once), \`form\` for values,
-  pickers or files, \`secret\` for credentials (you get only the name). The answer arrives as your next message.
+  pickers or files. The answer arrives as your next message.
+- **Credentials**: \`vibem chat request secret '{"name":"<NAME>","type":"token"}'\` (token, user_password,
+  ssh_private_key, text) lets the owner create one in a window; you get only its name — never ask for a value in the chat.
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -232,12 +235,17 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '911a5185f1cae6d997b4a3b4b6652b96153bbc61179935bbcc2a096c2a3963c9', // task VM-998 (propose owner-only calls to apply)
     '679e7f647f5544294c2473e73331f25baf0914becd7ce1961154cbac756c9da8', // task VM-999 (chat windows in one rule, plan)
     'e5692c245b6485fcf240a964f4fdfabee7db5dec4056c3a2d2d13693de8f8173', // task VM-1000 (diff windows)
+    'db76769c1522059a394135a3c345b146fa5fab5e88f5a1a19cd460ed725c079b', // task VM-1035 (approved calls run by the master)
+    'a494bcdae1459fee1f394c22c447b8111a7b3ce871d02cc6c89a6810f3a43e49', // task VM-1078 (credentials through chat requests)
+    '464fdcd0d2248805d3804d5f668ba19d0b8da404fa423bcc4b79fbfe5655685a', // merge VM-1106 (chat windows + approved calls run by the master + credentials)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)
     'be0295912233f1588757bbce541c0b16430229b9937df4be28cfaaf8a98f5e6e', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'b545657267324e47ec96e3636feda03a62c3ff4e1e25d6c84da055c80a215e26', // task VM-806 (agents git push their own run branch)
     '0c0f2693c895e49552bca30e539dcffbaefd460792b1415d8a7c0c7af2d9427b', // task VM-996 (questions window in the chat)
+    'f8ef409b8631e9749d6516aa02ffc9eaaf45bbc8479d3a65ccad68795ead3de9', // task VM-1078 (credentials through chat requests)
+    '8bb5e8b8f8896c2281c49dfc14659acec4c3984601b1fbab2468912703158ebb', // merge VM-1106 (questions window + credentials)
   ],
 };
 

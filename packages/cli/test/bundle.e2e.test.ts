@@ -55,8 +55,10 @@ describe('bundled vibem CLI (task 227)', () => {
     // run memory), ~550 KB at VM-460 (inbox take), ~558 KB at VM-590 (self-update from the master's bundles), ~601 KB
     // at VM-774 (project pins, export --repos), ~655 KB at VM-911 (tool add|rm|search|migrate, deprecations, guessed
     // command words, lanes; growth spread over the commands, the largest workspace input is the route manifest at
-    // ~43 KB), ~666 KB more with VM-809's waits (run, node, provision, job, artifact wait); zod would add far more.
-    expect(main.length).toBeLessThan(750_000);
+    // ~43 KB), ~666 KB more with VM-809's waits (run, node, provision, job, artifact wait), ~770 KB at VM-1095 (task
+    // notes, duplicates, revert, chat requests, integrations, approval waits; CLI sources ~640 KB, shared ~125 KB, no
+    // dependency); zod would add far more.
+    expect(main.length).toBeLessThan(800_000);
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {

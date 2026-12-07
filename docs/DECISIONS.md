@@ -3590,3 +3590,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run); it sends the controller a message and leaves the task in the backlog for the controller to close. Research
   and design runs may file follow-ups of any type, because the task is always backlog (VM-880's rule for them). The
   dev/test/merge harness budgets grew by 35/30/35 tokens for the protocol line.
+- **2026-12-07 — An approved confirmation is executed by the master, not repeated by the controller (task VM-1035).**
+  Owner request 2026-12-06: Approve must run the action right away. The confirmation row stores the exact request
+  (method, URL, params, query, body, the caller's token id, `expires_at`); the owner's approval (`inbox.answered`, and
+  the answer route path) replays it in-process with `app.inject` as the caller: a one-time in-memory nonce
+  (`x-vibem-replay`) gives the request the caller's grant (rebuilt from the actor: `controller:<project|global>`, a
+  live `run:<id>` — the session token may already be revoked when the controller went idle), so scopes, permissions,
+  guards and audit are the caller's. One execution is decided by the state transition pending → running; a request
+  past its 30 min TTL or whose stored copy no longer matches the fingerprint is not executed. The caller's later
+  repeat with `X-Vibem-Confirm` answers the stored result instead of `confirmation_invalid` (one use either way; the
+  old controller flow keeps working). A failed execution stays retryable on the same approval (24 h), as failed
+  confirmed calls were before (node updates refused while runs are active). Owner 2026-12-06: approval never wakes or
+  messages the session — no live answer, no turn; a still-waiting `GET /confirmations/:id?wait=` (the CLI's
+  `--approval-wait`, default 120 s for controllers) returns it, otherwise undelivered outcomes are prefixed as context
+  to the owner's next controller message.

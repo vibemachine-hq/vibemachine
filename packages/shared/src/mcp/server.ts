@@ -83,8 +83,8 @@ export const MCP_INSTRUCTIONS = [
     '(e.g. "create task", "inbox answer", "memory", "wait"). The list holds only what this session may call ' +
     '(its token and the mode allowlist vibem_mcp.tools.<mode>).',
   'Arguments: path params at the top level, plus `query` and `body` objects as in the API. A destructive call by a ' +
-    'controller answers 409 confirmation_required with an inbox item; after the owner approves, repeat the same call ' +
-    'with `confirm: <item id>`.',
+    'controller answers 409 confirmation_required with an inbox item; when the owner approves, the master runs exactly ' +
+    'that call once as you — do not repeat it; get_confirmation (`wait`) returns its result.',
 ].join('\n');
 
 /** A caller with what the danger switches open for it (VM-812: stdio learns them from `GET /auth/me`). */

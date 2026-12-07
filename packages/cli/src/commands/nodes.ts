@@ -731,12 +731,19 @@ export const nodeCommands: Command[] = [
       { name: 'node', required: true },
       { name: 'command', required: true, rest: true },
     ],
+    approvalWaitOption: 'wait',
     options: {
       as: { type: 'string', value: '<node|host>', description: "node (default) = the node's user; host = root" },
       timeout: { type: 'string', value: '<s>', description: 'seconds before it is killed (default 60, max 600)' },
       memory: { type: 'string', value: '<mb>', description: 'memory cap in MB (default 512, max 4096)' },
       cwd: { type: 'string', value: '<dir>', description: "working directory (default the user's home)" },
       detach: { type: 'boolean', description: 'only start it: print the job id (vibem job logs <id>)' },
+      wait: {
+        type: 'string',
+        value: '<s>',
+        description:
+          "controllers, --as host: wait up to <s> s for the owner's approval, then stream the output (default 120; 0 = do not wait; same as --approval-wait)",
+      },
     },
     async run(ctx) {
       const as = ctx.str('as') ?? 'node';

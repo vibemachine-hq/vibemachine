@@ -25,6 +25,9 @@ import type {
   FollowupFor,
   FollowupKind,
   FollowupStatus,
+  ConfirmationRequest,
+  ConfirmationResult,
+  ConfirmationState,
   AutomationAction,
   PausePointTrigger,
   DeployAction,
@@ -1049,8 +1052,23 @@ export const confirmations = sqliteTable(
     fingerprint: text('fingerprint').notNull(),
     created_at: text('created_at').notNull(),
     consumed_at: text('consumed_at'),
+    /**
+     * The pending request itself (task VM-1035), executed by the master as the caller when the owner approves:
+     * `request` = JSON `{method, url, params, query, body, token_id}`; null on rows from before (the controller repeats
+     * the call then). `state`: pending → running → done | failed, or rejected | expired | invalid (not executed).
+     */
+    request: json<ConfirmationRequest>('request'),
+    state: text('state').$type<ConfirmationState>().notNull().default('pending'),
+    /** The executed call's answer `{status, body}`; `reason` why it did not run (expired, changed, declined). */
+    result: json<ConfirmationResult>('result'),
+    reason: text('reason'),
+    /** A job the call started (node exec): its exit code and output tail are added to the card when it ends. */
+    job_id: text('job_id'),
+    finished_at: text('finished_at'),
+    /** The caller saw the outcome (its waiting CLI call, or context with the next owner message). */
+    delivered_at: text('delivered_at'),
   },
-  (t) => [index('confirmations_actor_idx').on(t.actor, t.fingerprint)],
+  (t) => [index('confirmations_actor_idx').on(t.actor, t.fingerprint), index('confirmations_job_idx').on(t.job_id)],
 );
 
 /**

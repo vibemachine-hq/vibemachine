@@ -222,10 +222,10 @@ describe("node updates on the owner's approval (task VM-196)", () => {
     // The probe uninstalled itself and its record is gone: no root access from the master stays on the machine.
     expect(ran.at(-1)).toMatch(/^# remove the vibem provisioning probe/);
     expect((await api<{ items: Probe[] }>('GET', '/probes')).body.items).toEqual([]);
-    // One use of the approval.
-    expect((await api('POST', '/nodes/gpu-box/update', plan, ctl, itemId)).body.error?.code).toBe(
-      'confirmation_invalid',
-    );
+    // One use of the approval (VM-1035): a repeat answers the stored result of the successful repeat, nothing runs.
+    const runs = ran.length;
+    expect((await api('POST', '/nodes/gpu-box/update', plan, ctl, itemId)).status).toBe(200);
+    expect(ran).toHaveLength(runs);
     // Every command and its output are in the node's activity.
     const steps = mdb.repos.events.list({ type: 'node.update.step', limit: 10 }).reverse();
     expect(steps.map((e) => [e.node_id, (e.data as { command: string }).command])).toEqual([

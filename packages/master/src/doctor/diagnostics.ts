@@ -417,6 +417,7 @@ export const DIAGNOSE_STEPS = `## What to do
    without a probe is read through the node: read-only, not root, the host's \`/\` at \`/host\`, no systemctl/docker).
 2. Explain the cause to the owner in a few lines and propose a fix plan (steps with commands).
 3. Apply it with \`vibem diag fix --node <name> --reason "<cause>" --step "<title>=<command>" …\`: it needs the owner's
-   approval (inbox card); repeat the same call with \`--confirm <id>\` once approved. A step that changes SSH, VPN,
+   approval (inbox card); once approved the master runs it (the CLI waits and prints the result); repeat it with
+   \`--confirm <id>\` only if it failed. A step that changes SSH, VPN,
    network, disks, the kernel or the bootloader must be a plan of its own (one approval per such step).
 4. The self-test re-runs after the fix: report its result; if the check still fails, continue from step 1.`;

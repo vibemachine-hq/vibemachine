@@ -35,6 +35,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   // Inbox and controller
   listInbox: 'inbox.read_own',
   getInboxItem: 'inbox.read_own',
+  getConfirmation: 'inbox.read_own',
   createInboxItem: 'inbox.create',
   addInboxMessage: 'inbox.create',
   answerInboxItem: 'inbox.answer',

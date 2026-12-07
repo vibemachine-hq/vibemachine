@@ -10,6 +10,7 @@ export * from './followup.js';
 export * from './milestone.js';
 export * from './lane.js';
 export * from './inbox.js';
+export * from './confirmation.js';
 export * from './run.js';
 export * from './node.js';
 export * from './node-protocol.js';

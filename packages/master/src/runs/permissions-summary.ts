@@ -43,7 +43,8 @@ export function permissionsSummary(
   if (ask) {
     lines.push(
       `- Must ask: ${ask}. The call answers 409 \`confirmation_required\` with an owner approval card; once approved, ` +
-        `repeat exactly that call with \`--confirm <id>\` (CLI) or \`confirm\` (MCP).`,
+        `the master runs exactly that call once as you (do not repeat it): \`--approval-wait <s>\` waits for it and ` +
+        `prints the result, else \`vibem inbox show <id>\`.`,
     );
   }
   const escalate = controller

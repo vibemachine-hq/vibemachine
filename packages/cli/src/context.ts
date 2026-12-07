@@ -28,6 +28,14 @@ function confirmHeader(id: string | undefined): Record<string, string> {
   return v ? { 'x-vibem-confirm': v } : {};
 }
 
+/**
+ * How long a controller's call that needs the owner's approval waits for it by default (task VM-1035): the master
+ * executes the call itself when the owner approves, the CLI prints the result as the call's own.
+ */
+export const APPROVAL_WAIT_S = 120;
+/** Longest server-side wait of one `GET /confirmations/:id?wait=` (CONFIRMATION_WAIT_MAX_S). */
+const APPROVAL_POLL_S = 60;
+
 /** Statuses worth one more try with the same Idempotency-Key (no response, gateway errors). */
 const RETRY_STATUSES = new Set([0, 502, 503, 504]);
 const RETRIES = 2;
@@ -221,7 +229,76 @@ export class Context {
         const request = this.client.request as unknown as UntypedRequest;
         return await request(operationId, input ?? {}, req);
       } catch (err) {
+        if (err instanceof ApiError && err.code === 'confirmation_required') return this.awaitApproval(err);
         if (!(err instanceof ApiError) || !RETRY_STATUSES.has(err.status) || attempt >= RETRIES) throw err;
+      }
+    }
+  }
+
+  /** Seconds to wait for an approval: --approval-wait, $VIBEM_APPROVAL_WAIT, else 120 for controllers (VM-1035). */
+  approvalWait(actor: string | undefined): number {
+    const own = this.command.approvalWaitOption;
+    const raw = this.str('approval-wait') ?? (own ? this.str(own) : undefined) ?? this.io.env.VIBEM_APPROVAL_WAIT;
+    if (raw !== undefined && raw !== '') {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 3600) {
+        throw new UsageError('--approval-wait must be an integer in 0–3600 (seconds)', this.command);
+      }
+      return n;
+    }
+    return actor?.startsWith('controller:') ? APPROVAL_WAIT_S : 0;
+  }
+
+  /**
+   * A call that needs the owner's confirmation (409 `confirmation_required`, task VM-1035): when the master executes it
+   * on approval, waits for the owner's answer (up to {@link approvalWait}) and returns the executed call's answer as
+   * this call's own — or throws its error, the rejection or `confirmation_pending` after the wait.
+   */
+  private async awaitApproval(err: ApiError): Promise<unknown> {
+    const d = (err.details ?? {}) as { inbox_item_id?: unknown; executes_on_approval?: unknown; actor?: unknown };
+    const id = typeof d.inbox_item_id === 'string' ? d.inbox_item_id : undefined;
+    const waitS = id && d.executes_on_approval === true ? this.approvalWait(String(d.actor ?? '')) : 0;
+    if (!id || waitS <= 0) throw err;
+    this.io.err(
+      `vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id} (the master runs the call)`,
+    );
+    // The server does the waiting (`?wait=`, it answers early once the call ran): the budget counts what was asked.
+    let left = waitS;
+    for (;;) {
+      const wait = Math.max(0, Math.min(APPROVAL_POLL_S, left));
+      left -= wait;
+      const c = await this.call('getConfirmation', { params: { id }, query: { wait } });
+      if (c.state === 'done' || c.state === 'failed') {
+        const r = c.result;
+        if (r && r.status >= 200 && r.status < 300) {
+          this.io.err(`vibem: approved; executed (inbox item ${id})`);
+          return r.body;
+        }
+        const e = (r?.body as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+        throw new ApiError(
+          r?.status ?? 500,
+          e?.code ?? 'internal',
+          `approved, but the call failed: ${e?.message ?? 'no answer'} (inbox item ${id}; the approval stays usable: repeat with --confirm ${id})`,
+          e?.details,
+        );
+      }
+      if (c.state === 'rejected') {
+        throw new ApiError(403, 'confirmation_rejected', `${c.reason ?? 'the owner rejected it'} (inbox item ${id})`, {
+          inbox_item_id: id,
+        });
+      }
+      if (c.state === 'expired' || c.state === 'invalid') {
+        throw new ApiError(409, 'confirmation_invalid', `not executed: ${c.reason ?? c.state} (inbox item ${id})`, {
+          inbox_item_id: id,
+        });
+      }
+      if (left <= 0) {
+        throw new ApiError(
+          409,
+          'confirmation_pending',
+          `pending approval ${id}: the owner has not answered yet; the master runs the call when they approve — do not repeat it (result: vibem inbox show ${id})`,
+          { inbox_item_id: id },
+        );
       }
     }
   }

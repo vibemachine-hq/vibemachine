@@ -50,6 +50,7 @@ import {
   ChatRequestListQuery,
 } from '../schemas/chat-request.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
+import { Confirmation, ConfirmationQuery } from '../schemas/confirmation.js';
 import {
   PROJECT_ARCHIVE_MAX_BYTES,
   ProjectArchive,
@@ -1777,6 +1778,19 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: InboxItem,
+  },
+  getConfirmation: {
+    method: 'GET',
+    path: '/confirmations/:id',
+    summary:
+      'The pending call of a confirmation item (task VM-1035): its state (pending, running, done, failed, rejected, ' +
+      'expired, invalid) and, once the owner approved and the master executed it as the caller, its result; ' +
+      '`?wait=<s>` waits while it is pending or running. Controllers and runs: only their own',
+    tags: ['inbox'],
+    scopes: [O, C, R],
+    params: IdParams,
+    query: ConfirmationQuery,
+    response: Confirmation,
   },
   getInboxSecret: {
     method: 'GET',

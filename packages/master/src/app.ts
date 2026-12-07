@@ -25,6 +25,8 @@ import {
   parseQueryString,
   type Health,
   type InboxItem,
+  type Job,
+  CONFIRM_HEADER,
   type OpenApiDocument,
   type Node,
   type Project,
@@ -277,7 +279,7 @@ import {
 } from './git/index.js';
 import { GuardService } from './guards/index.js';
 import { PROJECT_PURGE_JOB, ProjectTrash } from './projects/trash.js';
-import { ConfirmationService } from './confirmations/service.js';
+import { ConfirmationService, REPLAY_HEADER } from './confirmations/service.js';
 import { AllowAll } from './auth/allow-all.js';
 import { PermissionService } from './auth/permissions.js';
 import { HistoryService } from './history/index.js';
@@ -3306,24 +3308,59 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void off());
         }
-        app.decorate(
-          'confirmations',
-          new ConfirmationService({
-            repos: db.repos,
-            inbox,
-            now,
-            // A SQL write's confirmation shows its dry run (task VM-461).
-            preview: (op, raw) =>
-              op === 'runDbSql' && typeof (raw.body as { statement?: unknown } | null)?.statement === 'string'
-                ? dbMaintenance?.preview((raw.body as { statement: string }).statement)
-                : null,
-          }),
-        );
+        const confirmations = new ConfirmationService({
+          repos: db.repos,
+          inbox,
+          now,
+          // A SQL write's confirmation shows its dry run (task VM-461).
+          preview: (op, raw) =>
+            op === 'runDbSql' && typeof (raw.body as { statement?: unknown } | null)?.statement === 'string'
+              ? dbMaintenance?.preview((raw.body as { statement: string }).statement)
+              : null,
+        });
+        // Approved calls are executed by the master itself as the caller (task VM-1035): an in-process replay of the
+        // stored request with a one-time nonce and the confirmation attached.
+        confirmations.executor = async (request, replay) => {
+          const res = await app.inject({
+            method: request.method as 'POST',
+            url: request.url,
+            headers: {
+              [REPLAY_HEADER]: replay.nonce,
+              [CONFIRM_HEADER]: replay.confirm,
+              ...(request.body !== null && request.body !== undefined ? { 'content-type': 'application/json' } : {}),
+            },
+            ...(request.body !== null && request.body !== undefined ? { payload: JSON.stringify(request.body) } : {}),
+          });
+          let body: unknown;
+          try {
+            body = res.body ? JSON.parse(res.body) : null;
+          } catch {
+            body = { text: res.body.slice(0, 2000) };
+          }
+          return { status: res.statusCode, body };
+        };
+        app.decorate('confirmations', confirmations);
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            if (event.type === 'inbox.answered') {
+              const item = event.data as unknown as InboxItem;
+              // After the answering transaction: the execution is a request of its own.
+              setImmediate(() => confirmations.onAnswered(item));
+            } else if (event.type === 'job.finished') {
+              const job = (event.data as { job?: Job }).job;
+              if (job) setImmediate(() => confirmations.onJobFinished(job));
+            }
+          });
+          app.addHook('onClose', async () => void off());
+        }
+        // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
+        runService?.setControllerNotes((actor) => confirmations.takeNotes(actor));
         registerInboxRoutes(
           api,
           { repos: db.repos },
           inbox,
           taskService,
+          confirmations,
           runService
             ? new ControllerRequests({
                 inbox,

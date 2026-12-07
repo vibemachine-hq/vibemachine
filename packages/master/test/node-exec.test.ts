@@ -259,8 +259,10 @@ describe('POST /nodes/:id/exec (task VM-347)', () => {
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(202);
     expect(confirmed.body.job.status).toBe('succeeded');
     expect(asked.map((a) => a.as)).toEqual(['host', 'host']);
-    // Used once: the next root command needs a new approval.
-    expect((await api('POST', '/nodes/pi/exec', body, ctl, itemId)).status).toBe(409);
+    // Used once (VM-1035: executed on approval): a repeat answers the stored job, the command does not run again.
+    const repeat = await api<JobAccepted>('POST', '/nodes/pi/exec', body, ctl, itemId);
+    expect(repeat.body.job.id).toBe(confirmed.body.job.id);
+    expect(asked).toHaveLength(2);
     const audit = mdb.repos.events.list({ types: ['node.exec'], limit: 5 });
     expect(audit.map((e) => [e.actor, (e.data as { as: string }).as]).sort()).toEqual([
       ['controller:global', 'host'],

@@ -26,14 +26,14 @@ describe('vibem permissions (VM-897)', () => {
     const shown = await vibem(['permissions', 'show', '--role', 'dev']);
     expect(shown.code, shown.err).toBe(0);
     expect(shown.out).toContain('permissions (project rights layer over the shipped defaults)');
-    expect(shown.out).toMatch(/^ {2}tasks\.note {2}deny {2}default$/m);
+    expect(shown.out).toMatch(/^ {2}tasks\.create_bulk {2}deny {2}default$/m);
 
-    expect((await vibem(['permissions', 'set', 'dev', 'tasks.note', 'allow', '--global'])).code).toBe(0);
+    expect((await vibem(['permissions', 'set', 'dev', 'tasks.create_bulk', 'allow', '--global'])).code).toBe(0);
     const set = await vibem(['permissions', 'set', 'dev', 'git.*', 'deny']);
     expect(set.code, set.err).toBe(0);
     expect(set.out).toMatch(/^dev git\.\* = deny \(project config v\d+\)$/m);
     const after = await vibem(['permissions', 'show', '--role', 'dev']);
-    expect(after.out).toMatch(/^ {2}tasks\.note {2}allow {2}global tasks\.note$/m);
+    expect(after.out).toMatch(/^ {2}tasks\.create_bulk {2}allow {2}global tasks\.create_bulk$/m);
     expect(after.out).toMatch(/^ {2}git\.push_own {2}deny {2}project git\.\*$/m);
     const diff = await vibem(['permissions', 'diff']);
     expect(diff.out).toMatch(/^dev {2}Dev runs {2}\(5 changed\)$/m);
@@ -53,7 +53,7 @@ describe('vibem permissions (VM-897)', () => {
       /^ {2}secrets\.read_value {2}allow {2}project secrets\.read_value {2}until \S+ {2}DANGER$/m,
     );
     expect((await vibem(['permissions', 'set', 'chat', 'secrets.read_value', 'default'])).code).toBe(0);
-    expect((await vibem(['permissions', 'set', 'chat', 'tasks.note', 'allow', '--for', 'soon'])).code).toBe(2);
+    expect((await vibem(['permissions', 'set', 'chat', 'tasks.create_bulk', 'allow', '--for', 'soon'])).code).toBe(2);
 
     // Presets replace the role's document of the layer.
     expect((await vibem(['permissions', 'preset', 'dev', 'full'])).code).toBe(2);
@@ -69,18 +69,18 @@ describe('vibem permissions (VM-897)', () => {
     const noPush = await vibem(['permissions', 'show', '--role', 'dev']);
     expect(noPush.out).toMatch(/^ {2}git\.push_own {2}deny {2}project git\.push_own$/m);
     expect(noPush.out).toMatch(/^ {2}git\.fetch {2}allow {2}default$/m);
-    expect(noPush.out).toMatch(/^ {2}tasks\.note {2}allow {2}global tasks\.note$/m);
+    expect(noPush.out).toMatch(/^ {2}tasks\.create_bulk {2}allow {2}global tasks\.create_bulk$/m);
     expect((await vibem(['permissions', 'preset', 'dev', 'default'])).code).toBe(0);
     expect((await vibem(['permissions', 'preset', 'dev', 'default', '--global'])).code).toBe(0);
     expect((await vibem(['permissions', 'diff'])).out).toContain('every role has the shipped defaults');
   });
 
   it('usage errors and a controller refused', async () => {
-    expect((await vibem(['permissions', 'set', 'intern', 'tasks.note', 'allow'])).code).toBe(2);
+    expect((await vibem(['permissions', 'set', 'intern', 'tasks.create_bulk', 'allow'])).code).toBe(2);
     const cap = await vibem(['permissions', 'set', 'dev', 'tasks.fly', 'allow']);
     expect(cap.code).toBe(2);
     expect(cap.err).toContain('unknown capability tasks.fly (tasks: read, create');
-    expect((await vibem(['permissions', 'set', 'dev', 'tasks.note', 'maybe'])).code).toBe(2);
+    expect((await vibem(['permissions', 'set', 'dev', 'tasks.create_bulk', 'maybe'])).code).toBe(2);
     expect((await vibem(['permissions', 'preset', 'dev', 'everything'])).code).toBe(2);
     const project = m.db.repos.projects.getBySlug('rights')!;
     const ctl = m.tokens.create({ scope: `controller:${project.id}` }).secret;

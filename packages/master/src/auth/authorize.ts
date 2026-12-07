@@ -51,6 +51,7 @@ export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts
       case 'memory':
         return ofProject(repos.memory.get(id)?.project_id);
       case 'inbox':
+      case 'confirmations':
         return ofProject(repos.inbox.get(id)?.project_id);
       case 'jobs':
         return ofProject(repos.jobs?.get(id)?.project_id);

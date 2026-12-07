@@ -15,6 +15,7 @@ import { routeCapability } from '../auth/permission-routes.js';
 import { AskRequired, permissionDenied } from '../auth/permissions.js';
 import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
+import type { CallFacts } from '../confirmations/service.js';
 import { isSecretMarker, SECRET_NOT_STORED } from '../db/repositories/idempotency.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { annotate } from '../observability/context.js';
@@ -246,6 +247,7 @@ export function registerRoute<R extends RouteDef>(
           confirmations?.check(grant, route, raw, confirmHeader, t.kind === 'project' ? t.id : null, {
             ask: askEntry,
             skipDestructive: !!(allowAll?.active(grant) && allowAll.active(grant, 'allow_approvals')),
+            facts: callFacts(request),
           }) ??
           // An approval a service-level `ask` asked for (the guard cannot know before the handler runs).
           confirmations?.approved(grant, route, raw, confirmHeader);
@@ -259,14 +261,26 @@ export function registerRoute<R extends RouteDef>(
           owner_only: viaAllowAll,
           ...(t.kind === 'project' ? { target_project: t.id } : {}),
         };
+        // Executed by the master when the owner approved it (VM-1035): a repeat answers the stored result.
+        if (confirmation?.stored) {
+          const stored = await confirmation.stored();
+          reply.status(stored.status);
+          return stored.body as never;
+        }
         try {
           result = await withAskApproval(confirmation !== undefined, () => handler(call));
         } catch (caught) {
           // A service found a capability set to `ask` (VM-899): the owner is asked to approve exactly this call.
           const err =
             caught instanceof AskRequired
-              ? (confirmations?.askRequired(grant, route, raw, caught.entry, t.kind === 'project' ? t.id : null) ??
-                caught)
+              ? (confirmations?.askRequired(
+                  grant,
+                  route,
+                  raw,
+                  caught.entry,
+                  t.kind === 'project' ? t.id : null,
+                  callFacts(request),
+                ) ?? caught)
               : caught;
           if (danger) {
             const status = err instanceof HttpError ? err.statusCode : 500;
@@ -277,7 +291,7 @@ export function registerRoute<R extends RouteDef>(
           }
           throw err;
         }
-        confirmation?.commit();
+        confirmation?.commit({ status: route.status ?? 200, body: result });
         if (danger) {
           allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path})`, {
             ...dangerData,
@@ -303,6 +317,12 @@ export function registerRoute<R extends RouteDef>(
       return result;
     },
   });
+}
+
+/** The request a confirmation stores to execute it on approval (task VM-1035). */
+function callFacts(request: FastifyRequest): CallFacts {
+  const p = request.principal;
+  return { method: request.method, url: request.url, tokenId: p?.via === 'token' ? p.token.id : null };
 }
 
 function isList(value: unknown): value is { items: unknown[] } {
