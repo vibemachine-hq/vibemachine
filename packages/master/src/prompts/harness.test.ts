@@ -203,11 +203,19 @@ describe('harness prompts (task 44)', () => {
     }
   });
 
+  it("say that subtasks join their parent's lane and to check task show before a lane request (VM-1046)", () => {
+    for (const mode of ['dev', 'test'] as const) {
+      const body = HARNESS_DEFAULTS[mode];
+      expect(body, mode).toMatch(/Subtasks join their parent's lane by themselves/);
+      expect(body, mode).toMatch(/`vibem task show` prints a\s+task's lane: check it before a lane request/);
+    }
+  });
+
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
-    expect(tokens.dev).toBeLessThanOrEqual(1905); // VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
-    expect(tokens.test).toBeLessThanOrEqual(1750); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
-    expect(tokens.merge).toBeLessThanOrEqual(1460); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
+    expect(tokens.dev).toBeLessThanOrEqual(1935); // VM-1046: subtasks join the parent's lane; VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
+    expect(tokens.test).toBeLessThanOrEqual(1780); // VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
+    expect(tokens.merge).toBeLessThanOrEqual(1490); // VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.controller).toBeLessThanOrEqual(1240); // VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
   });
 

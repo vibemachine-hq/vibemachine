@@ -1,8 +1,9 @@
-import { filterKinds, NEXT_NOTES_MAX, routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
+import { filterKinds, NEXT_NOTES_MAX, routes, TASK_FILTERS, type Task, type TaskAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
+import type { LaneService } from '../lanes/service.js';
 import type { TaskService } from '../tasks/index.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
@@ -35,6 +36,8 @@ export function registerTaskRoutes(
   deps: Omit<RegisterDeps, 'repos'> & {
     repos: RegisterDeps['repos'] & Partial<Pick<Repositories, 'lanes'>>;
     now?: () => number;
+    /** The task's open lane and place in it (VM-1046, `LaneService`); without it tasks carry no `lane`. */
+    lanes?: Pick<LaneService, 'placement' | 'taskIdsOf'>;
   },
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
@@ -47,12 +50,28 @@ export function registerTaskRoutes(
     if (!p) throw HttpError.notFound('project not found');
     return p;
   };
+  // A task with its open lane (VM-1046): runs see where a task stands before asking a controller to place it.
+  const withLane = <T extends Task>(task: T): T => {
+    const lane = deps.lanes?.placement(task);
+    return lane ? { ...task, lane } : task;
+  };
   const who = (principal: RouteCall<typeof routes.getTask>['principal']) =>
     service.actorFor(principal?.grant ?? null, actorOf(principal));
 
   // Sorted by key number (creation order); keyset cursor on it, so new tasks never shift a page.
   registerRoute(api, routes.listTasks, deps, ({ params, query, principal }) => {
-    const projectId = project(params.id).id;
+    const p = project(params.id);
+    const projectId = p.id;
+    if (query.lane !== undefined) {
+      if (!deps.lanes) throw new HttpError(400, 'validation_failed', 'lanes are not available', { field: 'lane' });
+      const ids = deps.lanes.taskIdsOf(p, query.lane);
+      return pageList(
+        service.list(projectId, query).filter((t) => ids.has(t.id)),
+        query,
+        principal,
+        { filters: filterKinds(TASK_FILTERS), sort: (t) => [keyNumber(t.key), t.id] },
+      );
+    }
     // Without in-memory filters the page comes straight from SQL in key order (task 295): a project with thousands
     // of tasks no longer loads them all per request. Cursors are the same `[key number, id]` as the generic path.
     if (!query.label && !query.q && Object.keys(query.filter ?? {}).length === 0) {
@@ -128,7 +147,7 @@ export function registerTaskRoutes(
     return withNotes;
   });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
-    service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true }),
+    withLane(service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true })),
   );
   registerRoute(api, routes.createRequest, deps, ({ params, body, principal }) =>
     service.request(project(params.id).id, body, who(principal)),
@@ -139,7 +158,7 @@ export function registerTaskRoutes(
     return followups.create(project(params.id).id, body, who(principal));
   });
   registerRoute(api, routes.lookupTasks, deps, ({ query }) => ({ items: service.previews(query.keys) }));
-  registerRoute(api, routes.getTask, deps, ({ params }) => service.load(params.id));
+  registerRoute(api, routes.getTask, deps, ({ params }) => withLane(service.load(params.id)));
   // Writes honour `If-Match` (SPEC §17.1): `expectVersion` throws 409 version_conflict on a stale version.
   registerRoute(api, routes.updateTask, deps, ({ params, body, principal, expectVersion }) =>
     service.update(expectVersion(service.load(params.id)), body, who(principal)),

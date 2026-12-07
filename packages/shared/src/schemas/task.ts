@@ -90,6 +90,21 @@ export const TaskLabels = z
   )
   .max(TEXT_LIMITS.labels);
 
+/**
+ * The open lane a task belongs to (VM-1046), on `GET /tasks/:id` and the create answer: its key and name, whether it is
+ * ordered and the task's place in the lane's order (1-based; null in an unordered lane) of `total` tasks (finished
+ * ones included). Subtasks belong to their parent's lane (an ordered lane runs them right after the parent).
+ */
+export const TaskLane = z.object({
+  id: Ulid,
+  key: z.string(),
+  name: z.string(),
+  ordered: z.boolean(),
+  position: z.int().min(1).nullable(),
+  total: z.int().min(0),
+});
+export type TaskLane = z.infer<typeof TaskLane>;
+
 export const Task = named(
   'Task',
   z.object({
@@ -133,6 +148,8 @@ export const Task = named(
     updated_at: Timestamp,
     started_at: Timestamp.nullable(),
     done_at: Timestamp.nullable(),
+    /** The open lane the task is in (VM-1046): only on `GET /tasks/:id` and the create answer; absent when none. */
+    lane: TaskLane.optional(),
   }),
   'A backlog task (SPEC §4.3)',
 );
@@ -347,6 +364,8 @@ export const TaskListQuery = listQuery(TASK_FILTERS, {
   milestone: z.string().optional(),
   label: z.string().optional(),
   q: z.string().optional(),
+  /** Only the tasks of this open lane (key or ULID; VM-1046), subtasks included. */
+  lane: z.string().max(64).optional(),
 });
 export type TaskListQuery = z.input<typeof TaskListQuery>;
 

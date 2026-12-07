@@ -9,6 +9,7 @@ import type {
   PausePoint,
   Task,
   TaskAction,
+  TaskLane,
 } from '@vibem/shared';
 import { formatTaskNext, formatTaskNote, TASK_ACTIONS } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
@@ -51,7 +52,7 @@ const kb = (bytes: number) =>
 const pre = (prefix: string, value: unknown) =>
   value === undefined || value === null || value === '' ? undefined : `${prefix}${clean(value)}`;
 
-const taskLine = (t: Task) =>
+const taskLine = (t: Task, lane?: string) =>
   line(
     t.key,
     t.status,
@@ -60,7 +61,21 @@ const taskLine = (t: Task) =>
     t.title !== undefined ? oneLine(t.title, 80) : undefined,
     t.labels?.length ? `#${t.labels.join(',')}` : undefined,
     t.status === 'waiting' ? pre('waiting on ', t.waiting_on) : undefined,
+    pre('lane ', lane),
   );
+
+/** `U Scheduler, accounts and resources (ordered, position 8 of 12)` — a task's open lane (VM-1046). */
+export const laneText = (l: TaskLane) =>
+  `${l.key} ${l.name} (${l.ordered ? `ordered, position ${l.position ?? '?'} of ${l.total}` : `unordered, ${l.total} tasks`})`;
+
+/** Task id → the key of its open lane, for the lane column of `task ls` (VM-1046); empty without lanes. */
+async function laneKeys(ctx: Context, project: string): Promise<Map<string, string>> {
+  const lanes = await ctx
+    .call('listLanes', { params: { id: project }, query: { filter: { status: 'open' } } as never })
+    .then((r) => r.items)
+    .catch(() => []);
+  return new Map(lanes.flatMap((l) => (l.tasks ?? []).map((t) => [t.id, l.key] as const)));
+}
 /** ULID → key of the tasks/milestone a task refers to (resolved for the text output; unknown ids stay as they are). */
 type RefKeys = Map<string, string>;
 const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -101,6 +116,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['labels', t.labels],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
+    ['lane', t.lane ? laneText(t.lane) : undefined],
     ['for', k(t.for_task_id)],
     ['allows tasks', t.allow_tasks ? 'yes (ready follow-ups)' : ''],
     ['depends on', t.depends_on?.map(k)],
@@ -494,6 +510,7 @@ export const taskCommands: Command[] = [
       label: { type: 'string', value: '<label>', description: 'only tasks with this label' },
       source: { type: 'string', value: '<source>', description: 'only this source (owner, agent, project:<id>, …)' },
       query: { type: 'string', short: 'q', value: '<text>', description: 'text search in key, title, description' },
+      lane: { type: 'string', value: '<key|ulid>', description: 'only the tasks of this lane, subtasks included' },
       // What controllers guess for -q (task VM-807).
       search: { type: 'string', value: '<text>', description: 'same as -q', hidden: true },
     },
@@ -516,11 +533,18 @@ export const taskCommands: Command[] = [
         ['label', 'label'],
         ['source', 'source'],
         ['query', 'q'],
+        ['lane', 'lane'],
       ] as const) {
         const v = ctx.str(flag);
         if (v !== undefined) shorthands[field] = v;
       }
-      await ctx.list((query) => ctx.call('listTasks', { params: { id }, query: query as never }), taskLine, shorthands);
+      // The lane column (VM-1046): which open lane holds each task.
+      const lanes = ctx.json ? new Map<string, string>() : await laneKeys(ctx, id);
+      await ctx.list(
+        (query) => ctx.call('listTasks', { params: { id }, query: query as never }),
+        (t) => taskLine(t, lanes.get(t.id)),
+        shorthands,
+      );
     },
   },
   {
@@ -576,18 +600,21 @@ export const taskCommands: Command[] = [
       const attachments = files.length ? await readAttachments(ctx.io, files) : [];
       const t = await ctx.call('createTask', { params: { id: project }, body: body as never });
       // Neither given nor inherited (VM-340: parent, asking task, the run's task): say so, unless `--milestone none`.
+      // A subtask is in its parent's lane on its own (VM-1046): say where, so nobody asks a controller to place it.
+      const joined = t.lane ? [`lane: ${laneText(t.lane)}${t.parent_id ? " — joined its parent's lane" : ''}`] : [];
       const hint =
         t.milestone_id === null && !('milestone_id' in body)
           ? ['hint: no milestone — pass --milestone <key> (see vibem milestone ls) or set one with vibem task set']
           : [];
       if (attachments.length === 0) {
-        ctx.print(t, () => [`created ${taskLine(t)}`, ...hint]);
+        ctx.print(t, () => [`created ${taskLine(t)}`, ...joined, ...hint]);
         return;
       }
       const added = await ctx.call('addTaskAttachments', { params: { id: t.id }, body: { attachments } });
       ctx.print({ ...t, attachments: added.items }, () => [
         `created ${taskLine(t)}`,
         ...added.items.map((a) => attachmentLine(a)),
+        ...joined,
         ...hint,
       ]);
     },

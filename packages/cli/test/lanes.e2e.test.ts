@@ -198,3 +198,50 @@ describe('lane work from the CLI (VM-810)', () => {
     expect(await keys()).toEqual([own]);
   });
 });
+
+describe("a task's lane in task show/ls/add (VM-1046)", () => {
+  it('task show prints lane, order flag and position; task ls has a lane column and --lane filters; add names the lane', async () => {
+    const { repos } = m.db;
+    const project = repos.projects.getBySlug('laning')!;
+    const first = repos.tasks.create({ project_id: project.id, title: 'Placement', status: 'ready' } as never);
+    const second = repos.tasks.create({ project_id: project.id, title: 'Requests', status: 'ready' } as never);
+    const loose = repos.tasks.create({ project_id: project.id, title: 'Loose', status: 'ready' } as never);
+    const lane = repos.lanes.create({
+      project_id: project.id,
+      name: 'Scheduler and accounts',
+      task_ids: [first.id, second.id],
+      filter: null,
+      owned_paths: ['sched/**'],
+      model: null,
+      node: null,
+      justification: 'disjoint',
+      created_by: 'owner',
+    } as never);
+    repos.lanes.update(lane.id, { ordered: true } as never);
+    const key = lane.key;
+
+    const show = await vibem(['task', 'show', second.key]);
+    expect(show.code, show.err).toBe(0);
+    expect(show.out).toMatch(new RegExp(`^lane: ${key} Scheduler and accounts \\(ordered, position 2 of 2\\)$`, 'm'));
+    expect((await vibem(['task', 'show', loose.key])).out).not.toMatch(/^lane: /m);
+    const json = JSON.parse((await vibem(['task', 'show', second.key, '--json'])).out) as { lane: unknown };
+    expect(json.lane).toMatchObject({ key, ordered: true, position: 2, total: 2 });
+
+    const ls = await vibem(['task', 'ls']);
+    expect(ls.out).toMatch(new RegExp(`^${first.key} .*Placement {2}lane ${key}$`, 'm'));
+    expect(ls.out).toMatch(new RegExp(`^${loose.key} .*Loose$`, 'm'));
+    const only = await vibem(['task', 'ls', '--lane', key.toLowerCase()]);
+    expect(only.code, only.err).toBe(0);
+    expect(only.out.split('\n').map((l) => l.split(' ')[0])).toEqual([first.key, second.key]);
+
+    // A subtask joins its parent's lane, right after it; the create output says so.
+    const add = await vibem(['task', 'add', 'Placement part', '--parent', first.key]);
+    expect(add.code, add.err).toBe(0);
+    expect(add.out).toMatch(
+      new RegExp(
+        `^lane: ${key} Scheduler and accounts \\(ordered, position 2 of 3\\) — joined its parent's lane$`,
+        'm',
+      ),
+    );
+  });
+});

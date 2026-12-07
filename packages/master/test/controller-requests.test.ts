@@ -37,7 +37,7 @@ afterEach(async () => {
   mdb.close();
 });
 
-async function call<T>(method: 'GET' | 'POST', url: string, payload: object | undefined, bearer: string) {
+async function call<T>(method: 'GET' | 'POST' | 'PATCH', url: string, payload: object | undefined, bearer: string) {
   const res = await app.inject({
     method,
     url: `/api/v1${url}`,
@@ -261,5 +261,60 @@ describe('ControllerRequests routing (task VM-244)', () => {
       queued_until: '2026-12-03T17:00:00.000Z',
     });
     expect(r.item.thread.at(-1)?.text).toBe('queued note');
+  });
+});
+
+describe('lane placement requests (VM-1046)', () => {
+  it('a request to place tasks already in the named lane is refused without an inbox item; others go through', async () => {
+    await call('PATCH', '/projects/req/config', { parallel: { max_lanes: 2 } }, owner);
+    const a = (await call<Task>('POST', '/projects/req/tasks', { title: 'a' }, owner)).body;
+    const b = (await call<Task>('POST', '/projects/req/tasks', { title: 'b' }, owner)).body;
+    const c = (await call<Task>('POST', '/projects/req/tasks', { title: 'c' }, owner)).body;
+    const lane = await call(
+      'POST',
+      '/projects/req/lanes',
+      {
+        name: 'Scheduler',
+        tasks: [a.key, b.key],
+        ordered: true,
+        owned_paths: ['s/**'],
+        justification: 'scheduler code shares no files and no task dependencies with the rest',
+      },
+      owner,
+    );
+    expect(lane.status, JSON.stringify(lane.body)).toBe(201);
+    const { run, token } = devRun();
+    const refused = await call<{ error: { code: string; message: string; details: { reason: string } } }>(
+      'POST',
+      `/runs/${run.id}/controller-request`,
+      { summary: `Place ${a.key} and ${b.key} in lane A`, cause: 'other' },
+      token,
+    );
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body.error.details.reason).toBe('already_in_lane');
+    expect(refused.body.error.message).toMatch(
+      new RegExp(
+        `^already in lane A \\(Scheduler, ordered\\): ${a.key} \\(position 1 of 2\\), ${b.key} \\(position 2 of 2\\)`,
+      ),
+    );
+    expect(refused.body.error.message).toMatch(/vibem task show <KEY>/);
+    // Through --task too.
+    const viaTask = await call(
+      'POST',
+      `/runs/${run.id}/controller-request`,
+      { summary: 'Put it into lane a', task_ids: [b.key] },
+      token,
+    );
+    expect(viaTask.status).toBe(409);
+    expect(mdb.repos.inbox.list({ project_id: project.id })).toHaveLength(0);
+    // A task outside the lane: a real request.
+    const real = await call(
+      'POST',
+      `/runs/${run.id}/controller-request`,
+      { summary: `Place ${a.key} and ${c.key} in lane A` },
+      token,
+    );
+    expect(real.status, JSON.stringify(real.body)).toBe(201);
+    expect(mdb.repos.inbox.list({ project_id: project.id })).toHaveLength(1);
   });
 });

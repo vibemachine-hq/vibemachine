@@ -563,3 +563,49 @@ describe('ordered lanes (VM-863)', () => {
     expect((await next(lane.id)).task?.key).toBe(b.key);
   });
 });
+
+describe("a task's lane (VM-1046)", () => {
+  it('task show and create name the lane and position; a subtask joins after its parent; ?lane= filters', async () => {
+    await allowLanes(2);
+    const a = await task({ title: 'a' });
+    const b = await task({ title: 'b' });
+    const c = await task({ title: 'c' });
+    const outside = await task({ title: 'outside' });
+    const opened = await call('POST', L, {
+      name: 'Scheduler',
+      tasks: [a.key, b.key, c.key],
+      ordered: true,
+      owned_paths: ['s/**'],
+      justification: why,
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const shown = await call<Task>('GET', `/tasks/${b.key}`);
+    expect(shown.body.lane).toEqual({
+      id: opened.body.id,
+      key: 'A',
+      name: 'Scheduler',
+      ordered: true,
+      position: 2,
+      total: 3,
+    });
+    expect((await call<Task>('GET', `/tasks/${outside.key}`)).body.lane).toBeUndefined();
+    // A subtask filed by a run with --parent: in the lane right after its parent, said in the create answer.
+    const sub = await call<Task>('POST', '/projects/demo/tasks', { title: 'b part', parent_id: b.key }, owner);
+    expect(sub.status, JSON.stringify(sub.body)).toBe(201);
+    expect(sub.body.lane).toMatchObject({ key: 'A', ordered: true, position: 3, total: 4 });
+    expect((await call<Task>('GET', `/tasks/${c.key}`)).body.lane).toMatchObject({ position: 4, total: 4 });
+    const listed = await call<{ items: Task[] }>('GET', '/projects/demo/tasks?lane=a');
+    expect(listed.status).toBe(200);
+    expect(listed.body.items.map((t) => t.key)).toEqual([a.key, b.key, c.key, sub.body.key]);
+    expect((await call('GET', '/projects/demo/tasks?lane=Z')).status).toBe(404);
+    // An unordered lane: no position.
+    const d = await task({ title: 'd' });
+    await call('POST', L, { name: 'Web', tasks: [d.key], owned_paths: ['w/**'], justification: why });
+    expect((await call<Task>('GET', `/tasks/${d.key}`)).body.lane).toMatchObject({
+      key: 'B',
+      ordered: false,
+      position: null,
+      total: 1,
+    });
+  });
+});

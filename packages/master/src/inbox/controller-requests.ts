@@ -7,7 +7,14 @@
  * has none), the item stays with the owner and says so.
  */
 import { CONTROLLER_REQUEST_CAUSE_LABELS } from '@vibem/shared';
-import type { ControllerRequestCreate, ControllerRequestResult, InboxItem, Project, Run } from '@vibem/shared';
+import type {
+  ControllerRequestCreate,
+  ControllerRequestResult,
+  InboxItem,
+  Project,
+  Run,
+  TaskLane,
+} from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import type { TaskActor } from '../tasks/index.js';
@@ -37,6 +44,44 @@ export interface ControllerRequestsOptions {
    * for the controller's usage limit (task VM-645; the service notes the item itself).
    */
   send: (project: Project, text: string, actor: string, itemId: string) => Promise<ControllerDelivery>;
+  /**
+   * The open lane of a task by key or ULID, null when none or unknown (VM-1046, `LaneService.placement`): a request to
+   * place tasks in a lane they are already in is refused before it reaches the controller.
+   */
+  laneOf?: (project: Project, taskRef: string) => { task_key: string; lane: TaskLane } | null;
+}
+
+/** "place VM-1 in lane U", "put … into lane U", "add VM-1, VM-2 to lane U", "move … to lane U" (VM-1046). */
+const PLACEMENT_RE = /\b(?:place|put|add|move|assign|join)\b[^\n]*?\blane\s+([A-Za-z]{1,3})\b/i;
+const TASK_KEY_RE = /\b[A-Z][A-Z0-9]{0,9}-\d+\b/g;
+
+/**
+ * A lane-placement request whose tasks all are in the named lane already (VM-1046): the refusal, else null. The tasks
+ * are the request's `task_ids` plus the task keys its summary names.
+ */
+export function alreadyPlaced(
+  project: Project,
+  body: Pick<ControllerRequestCreate, 'summary' | 'details' | 'task_ids'>,
+  laneOf: NonNullable<ControllerRequestsOptions['laneOf']>,
+): string | null {
+  const m = PLACEMENT_RE.exec(body.summary) ?? PLACEMENT_RE.exec(body.details ?? '');
+  if (!m) return null;
+  const wanted = m[1]!.toUpperCase();
+  const refs = new Set([...(body.task_ids ?? []), ...(body.summary.match(TASK_KEY_RE) ?? [])]);
+  if (refs.size === 0) return null;
+  const placed: string[] = [];
+  for (const ref of refs) {
+    const found = laneOf(project, ref);
+    if (!found || found.lane.key !== wanted) return null;
+    const { lane } = found;
+    placed.push(`${found.task_key}${lane.position !== null ? ` (position ${lane.position} of ${lane.total})` : ''}`);
+  }
+  const lane = laneOf(project, [...refs][0]!)!.lane;
+  return (
+    `already in lane ${lane.key} (${lane.name}${lane.ordered ? ', ordered' : ''}): ${placed.join(', ')} — nothing to ` +
+    "place. Subtasks join their parent's lane on their own; check with vibem task show <KEY> or vibem lane show " +
+    `${lane.key}.`
+  );
 }
 
 export const runShort = (run: Pick<Run, 'id' | 'mode'>) => `${run.mode} run ${run.id.slice(-6).toUpperCase()}`;
@@ -52,6 +97,8 @@ export class ControllerRequests {
     who: TaskActor,
   ): Promise<ControllerRequestResult> {
     if (run.project_id !== project.id) throw HttpError.notFound('run not found');
+    const placed = this.opts.laneOf ? alreadyPlaced(project, body, this.opts.laneOf) : null;
+    if (placed) throw HttpError.conflict(placed, { reason: 'already_in_lane' });
     const action = body.action ? ` (${ACTION_LABEL[body.action]})` : '';
     // Task VM-888: every request carries a cause; one sent without counts as `other`.
     const cause = body.cause ?? 'other';

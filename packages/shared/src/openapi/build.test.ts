@@ -120,6 +120,7 @@ describe('buildOpenApi', () => {
       'query:milestone',
       'query:label',
       'query:q',
+      'query:lane',
       'query:limit',
       'query:cursor',
       'query:fields',

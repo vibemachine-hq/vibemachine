@@ -21,6 +21,7 @@ import {
   type LaneView,
   type Project,
   type Task,
+  type TaskLane,
 } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -241,6 +242,34 @@ export class LaneService {
   laneOfTask(task: Task): Lane | undefined {
     const all = this.repos.tasks.list(task.project_id);
     return this.openLanes(task.project_id).find((l) => this.tasksOf(l, all).some((t) => t.id === task.id));
+  }
+
+  /**
+   * Where a task stands in its open lane (VM-1046): the lane, whether it is ordered and the task's 1-based place in the
+   * lane's order (null in an unordered lane) of all its tasks. Null when no open lane holds the task. Subtasks are in
+   * their parent's lane ({@link tasksOf}), in an ordered lane right after it ({@link orderOf}).
+   */
+  placement(task: Pick<Task, 'id' | 'project_id'>, all?: readonly Task[]): TaskLane | null {
+    const tasks = all ?? this.repos.tasks.list(task.project_id);
+    for (const lane of this.openLanes(task.project_id)) {
+      const set = lane.ordered ? this.orderOf(lane, tasks) : this.tasksOf(lane, tasks);
+      const i = set.findIndex((t) => t.id === task.id);
+      if (i < 0) continue;
+      return {
+        id: lane.id,
+        key: lane.key,
+        name: lane.name,
+        ordered: lane.ordered,
+        position: lane.ordered ? i + 1 : null,
+        total: set.length,
+      };
+    }
+    return null;
+  }
+
+  /** The task ids of an open or closed lane by key or ULID (`vibem task ls --lane`, VM-1046). */
+  taskIdsOf(project: Project, ref: string): Set<string> {
+    return new Set(this.tasksOf(this.load(project, ref)).map((t) => t.id));
   }
 
   /**

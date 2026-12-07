@@ -3414,6 +3414,17 @@ export async function buildApp({
                 reload: (id) => db.repos.inbox.get(id),
                 send: (project, text, actor, itemId) =>
                   runService.controllerSend(project, text, actor, [], { item_id: itemId }),
+                // VM-1046: a request to place tasks in the lane they are in already is refused up front.
+                ...(laneService
+                  ? {
+                      laneOf: (project: Project, ref: string) => {
+                        const task = db.repos.tasks.resolve(ref);
+                        if (!task || task.project_id !== project.id) return null;
+                        const lane = laneService.placement(task);
+                        return lane ? { task_key: task.key, lane } : null;
+                      },
+                    }
+                  : {}),
               })
             : undefined,
         );
@@ -3461,7 +3472,14 @@ export async function buildApp({
         app.addHook('onReady', async () => followups.start());
         app.addHook('onClose', async () => followups.stop());
         app.decorate('followups', followups);
-        registerTaskRoutes(api, { repos: db.repos, now }, taskService, inbox, ownerCheckBuilds, followups);
+        registerTaskRoutes(
+          api,
+          { repos: db.repos, now, ...(laneService ? { lanes: laneService } : {}) },
+          taskService,
+          inbox,
+          ownerCheckBuilds,
+          followups,
+        );
         // Automatic failure diagnosis (task VM-1022): failed runs and merge problems go to the controller.
         const diagnoses = new DiagnosisService({
           repos: db.repos,
