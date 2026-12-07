@@ -30,7 +30,13 @@ export { ClaudeCodeAdapter, CLAUDE_EFFORT_LEVELS, type ClaudeAdapterOptions } fr
 export { CodexAdapter, CODEX_EFFORT_LEVELS, type CodexAdapterOptions } from './codex.js';
 export { OpencodeAdapter, OPENCODE_ENV, type OpencodeAdapterOptions } from './opencode.js';
 export { isAuthFailure, limitFromText, resetFromText, type TextLimit } from './limits.js';
-export { renderMcpConfig, type McpServerSpec, type RenderedMcpConfig } from './mcp.js';
+export {
+  renderMcpConfig,
+  type McpFormat,
+  type McpServerSpec,
+  type OpencodeMcpConfig,
+  type RenderedMcpConfig,
+} from './mcp.js';
 export { estimateCostUsd, priceOf, PRICES, PRICE_TABLE_VERSION } from './pricing.js';
 export {
   checkConformance,

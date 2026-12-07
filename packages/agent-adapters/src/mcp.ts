@@ -14,6 +14,13 @@
  * `bearer_token_env_var` (`Authorization: Bearer ${X}`), `env_http_headers` (a whole-value `${X}`) or literal
  * `http_headers`. A tool allowlist becomes Codex's `enabled_tools`; Claude Code has no per-server allowlist in
  * `.mcp.json`, so the result lists `allowed_tools` (`mcp__<server>__<tool>`) for the adapter's `--allowedTools`.
+ *
+ * opencode (task VM-1154, the harness of the `gemini`/`openrouter` providers) takes the servers inline: `opencode` is
+ * the `mcp` and `tools` objects of its config (`OPENCODE_CONFIG_CONTENT`, `AgentRunSpec.opencodeConfig`). A stdio
+ * server is `{type: 'local', command: [cmd, ...args], environment: {K: '{env:K}'}}`, an http/sse one `{type: 'remote',
+ * url, headers}` with `${X}` written as opencode's `{env:X}`; an allowlist is `tools: {'<server>_*': false,
+ * '<server>_<tool>': true}` (the last matching key wins; checked with opencode 2.4.5). The `providers` list of a server
+ * picks between Claude and Codex, so opencode takes every server of the run.
  */
 export interface McpServerSpec {
   name: string;
@@ -27,6 +34,14 @@ export interface McpServerSpec {
   tool_allowlist?: readonly string[];
 }
 
+export type McpFormat = 'claude' | 'codex' | 'opencode';
+
+/** opencode's config parts for the servers (VM-1154). */
+export interface OpencodeMcpConfig {
+  mcp: Record<string, Record<string, unknown>>;
+  tools: Record<string, boolean>;
+}
+
 export interface RenderedMcpConfig {
   format: 'json' | 'toml';
   content: string;
@@ -38,6 +53,8 @@ export interface RenderedMcpConfig {
   allowed_tools: string[];
   /** Codex only: the servers as `-c` config overrides (`mcp_servers.<name>={…}`, task 292); [] for Claude. */
   overrides: string[];
+  /** opencode only: the `mcp` and `tools` config objects (null for Claude and Codex). */
+  opencode: OpencodeMcpConfig | null;
 }
 
 const REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -49,7 +66,7 @@ const HEADER_NAME = /^[A-Za-z0-9-]+$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function renderMcpConfig(
-  provider: 'claude' | 'codex',
+  provider: McpFormat,
   servers: readonly McpServerSpec[],
   runEnv: Readonly<Record<string, string | undefined>>,
 ): RenderedMcpConfig {
@@ -96,9 +113,10 @@ export function renderMcpConfig(
     Object.assign(env, resolved);
     used.push(s);
   }
-  const content = provider === 'claude' ? claudeJson(used) : codexToml(used);
+  const oc = provider === 'opencode' ? opencodeConfig(used) : null;
+  const content = oc ? `${JSON.stringify(oc, null, 2)}\n` : provider === 'claude' ? claudeJson(used) : codexToml(used);
   return {
-    format: provider === 'claude' ? 'json' : 'toml',
+    format: provider === 'codex' ? 'toml' : 'json',
     content,
     env,
     servers: used.map((s) => s.name),
@@ -106,11 +124,12 @@ export function renderMcpConfig(
     allowed_tools:
       provider === 'claude' ? used.flatMap((s) => (s.tool_allowlist ?? []).map((t) => `mcp__${s.name}__${t}`)) : [],
     overrides: provider === 'codex' ? codexOverrides(used) : [],
+    opencode: oc,
   };
 }
 
 function unusable(provider: string, s: McpServerSpec): string | undefined {
-  if (!s.providers.includes(provider)) return `not for ${provider}`;
+  if (provider !== 'opencode' && !s.providers.includes(provider)) return `not for ${provider}`;
   if (!/^[A-Za-z0-9_-]+$/.test(s.name)) return 'invalid server name';
   const badEnv = Object.keys(s.env).find((k) => !ENV_NAME.test(k));
   if (badEnv) return `invalid env name ${badEnv}`;
@@ -150,6 +169,38 @@ function claudeJson(servers: readonly McpServerSpec[]): string {
           };
   }
   return `${JSON.stringify({ mcpServers }, null, 2)}\n`;
+}
+
+/** `${X}` → opencode's `{env:X}`. */
+const opencodeRefs = (v: string) => v.replace(REF, (_m, name: string) => `{env:${name}}`);
+
+function opencodeConfig(servers: readonly McpServerSpec[]): OpencodeMcpConfig {
+  const mcp: OpencodeMcpConfig['mcp'] = {};
+  const tools: OpencodeMcpConfig['tools'] = {};
+  for (const s of servers) {
+    const headers = Object.entries(s.headers ?? {});
+    mcp[s.name] =
+      s.transport === 'stdio'
+        ? {
+            type: 'local',
+            command: [s.command!, ...s.args],
+            ...(Object.keys(s.env).length
+              ? { environment: Object.fromEntries(Object.keys(s.env).map((k) => [k, `{env:${k}}`])) }
+              : {}),
+            enabled: true,
+          }
+        : {
+            type: 'remote',
+            url: s.url,
+            ...(headers.length ? { headers: Object.fromEntries(headers.map(([k, v]) => [k, opencodeRefs(v)])) } : {}),
+            enabled: true,
+          };
+    if (s.tool_allowlist?.length) {
+      tools[`${s.name}_*`] = false;
+      for (const t of s.tool_allowlist) tools[`${s.name}_${t}`] = true;
+    }
+  }
+  return { mcp, tools };
 }
 
 /** TOML basic strings accept JSON's escapes (`\"`, `\\`, `\n`, `\uXXXX`). */

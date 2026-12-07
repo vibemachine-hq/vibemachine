@@ -5824,6 +5824,16 @@ AI harnesses (VM-823 decision; `HARNESS_OF` in `packages/agent-adapters`): a pro
 VM-1153: `opencode run --standalone --format json --auto --model <p/m> [--title t | --session id]`, prompt on stdin,
 config in `OPENCODE_CONFIG_CONTENT` with autoupdate, the models.dev fetch and the repo's `opencode.json` off; a
 rate-limit `retry` event is a `limit` and the node stops the CLI; drift checked against `OPENCODE_OUTPUT_SCHEMA`).
+On the node (VM-1154) tools, skills, MCP config and the version stamp follow the harness CLI, accounts the provider:
+an opencode run installs the `opencode` tool on first use (catalog entry `@opencode/cli`; npm fetches every platform
+package of the arch, the post-install step keeps only the launcher's copied binary, ~260 MB), keeps opencode's
+sessions under `XDG_DATA_HOME` = `<session dir>/opencode-data` (a later `--session` of the same session finds them; an
+unknown id would start an empty session), gets the run's MCP servers inline (`mcp` + `tools` of
+`OPENCODE_CONFIG_CONTENT`: stdio → `local` with `{env:X}` references, http/sse → `remote`; an allowlist →
+`tools: {"<server>_*": false, "<server>_<tool>": true}`; a server's `providers` list picks between Claude and Codex, so
+opencode takes every server of the run) and its skills under `OPENCODE_CONFIG_DIR=/tmp/vibem-opencode` (`skills/`).
+opencode's Claude Code compatibility (`CLAUDE.md`, `.claude/skills`) stays on. Node logins are Claude's and Codex's
+only; an opencode provider's key comes with the session env (VM-1155).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 

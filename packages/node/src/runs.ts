@@ -10,7 +10,7 @@ import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
-import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
+import { harnessOf, renderMcpConfig, type McpFormat, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import type {
   RunLogState,
   RunLogStep,
@@ -133,10 +133,18 @@ export function runMcpConfig(
 ): RenderedMcpConfig | null {
   if (!run.mcp_servers?.length) return null;
   return renderMcpConfig(
-    run.provider,
+    runCli(run.provider) as McpFormat,
     run.mcp_servers.map((s) => ({ ...s, url: masterRelativeUrl(s.url, runEnv), providers: [run.provider] })),
     runEnv,
   );
+}
+
+/**
+ * The CLI that runs a provider's models (its harness, VM-1153/VM-1154): `claude`, `codex` or `opencode` (Gemini,
+ * OpenRouter). Tools, skills, MCP config and the version stamp follow the CLI, accounts the provider.
+ */
+export function runCli(provider: string): string {
+  return harnessOf(provider) ?? provider;
 }
 
 /** Prefix of a server URL the master serves itself ("MCP for agents" proxy, VM-821): the run's `VIBEM_API` goes there. */
@@ -2644,6 +2652,7 @@ export class RunExecutor {
 
   private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel): Promise<void> {
     const adapter = this.opts.adapters[run.provider]!;
+    const cli = runCli(run.provider);
     let lease: AccountLease | undefined;
     /** Host path of the session's CODEX_HOME (task 540), when the node knows it. */
     let codexHome: string | undefined;
@@ -2880,17 +2889,17 @@ export class RunExecutor {
       // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
       // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
       begin('tools');
-      if (this.opts.ensureProvider && !run.tools?.[run.provider]) {
+      if (this.opts.ensureProvider && !run.tools?.[cli]) {
         try {
-          const installed = await this.opts.ensureProvider(run.provider);
-          if (installed) this.opts.log?.(`run ${run.id}: installed ${run.provider} ${installed} (first use)`);
+          const installed = await this.opts.ensureProvider(cli);
+          if (installed) this.opts.log?.(`run ${run.id}: installed ${cli} ${installed} (first use)`);
         } catch (err) {
           const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
           exit = {
             ...exit,
             outcome: 'failed',
-            reason: `installing ${run.provider} failed: ${error}`,
-            tool_failure: { tool: run.provider, error },
+            reason: `installing ${cli} failed: ${error}`,
+            tool_failure: { tool: cli, error },
           };
           this.opts.log?.(`run ${run.id}: ${exit.reason}`);
           return;
@@ -2898,7 +2907,7 @@ export class RunExecutor {
       }
       // Tools the run needs (task 288: Playwright + its Chromium, chrome-devtools-mcp, config `tools.require`).
       for (const tool of run.needs ?? []) {
-        if (tool === run.provider || run.tools?.[tool]) continue; // ensured above / pinned below
+        if (tool === cli || run.tools?.[tool]) continue; // ensured above / pinned below
         try {
           if (!this.opts.ensureCurrent) throw new Error('this node cannot install tools');
           const installed = await this.opts.ensureCurrent(tool);
@@ -2973,7 +2982,8 @@ export class RunExecutor {
       });
       const session = await this.opts.dataDir.sessionData({
         ...(lease ? { account: lease } : {}),
-        provider: run.provider,
+        // Node logins are Claude's and Codex's (an opencode provider's key comes with the session env).
+        ...(cli === 'claude' || cli === 'codex' ? { provider: cli } : {}),
         projectId: run.project_id,
         ...(Object.keys(pins).length ? { pins } : {}),
       });
@@ -2981,7 +2991,14 @@ export class RunExecutor {
       // An interactive session without a node login (vault token/API key, task 404): the CLI keeps its conversation
       // history in its config dir, which would die with the container — give it one in the kept session dir, so a
       // resume after idle finds it (removed with the session).
-      if (run.interactive && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
+      if (cli === 'opencode') {
+        // opencode keeps its sessions (and log) under XDG_DATA_HOME (VM-1154): in the kept session dir, so
+        // `--session` of a later run of this session finds the conversation (an unknown id would start an empty one).
+        const dir = join(dirname(ws.metaDir), 'opencode-data');
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        session.mounts.push({ source: dir, target: dir, readonly: false });
+        session.env.XDG_DATA_HOME = dir;
+      } else if (run.interactive && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
         const dir = join(dirname(ws.metaDir), `${run.provider}-config`);
         await mkdir(dir, { recursive: true, mode: 0o700 });
         session.mounts.push({ source: dir, target: dir, readonly: false });
@@ -3021,7 +3038,7 @@ export class RunExecutor {
       }
       const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
       // Skills of the run (task 145): files in the container, a session plugin for Claude.
-      const skills = skillDelivery(run.provider, run.skills);
+      const skills = skillDelivery(cli, run.skills);
       // Attachments of the opening/resuming message (task 537): saved into the workspace, images as image input.
       let images: AgentImage[] = [];
       if (run.attachments?.length) {
@@ -3038,16 +3055,17 @@ export class RunExecutor {
         cwd: ws.dir,
         root: run.as_root,
         ...(run.resume_session ? { resumeSessionId: run.resume_session } : {}),
-        ...(withMcp?.format === 'json' ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
+        ...(withMcp?.format === 'json' && !withMcp.opencode ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
         ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
         ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
+        ...(withMcp?.opencode ? { opencodeConfig: { ...withMcp.opencode } } : {}),
         ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
       };
       const command = adapter.command(commandSpec);
       const files = {
         ...skills.files,
         ...command.files,
-        ...(withMcp?.format === 'json' ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
+        ...(withMcp?.format === 'json' && !withMcp.opencode ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
         ...(this.sessionCa() ? { [RUN_MASTER_CA_PATH]: this.sessionCa()! } : {}),
       };
       if (entry.abort.signal.aborted) {
@@ -3059,7 +3077,7 @@ export class RunExecutor {
       if (entry.host && gpus.length) {
         throw new Error('the host runtime has no GPU passthrough: run GPU work with runtime docker');
       }
-      const stamps = this.versionStamps(run.provider, session.tools[run.provider], image);
+      const stamps = this.versionStamps(cli, session.tools[cli], image);
       const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
       // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
       const dockerMounts: PreparedWorkspace['mounts'] = [];

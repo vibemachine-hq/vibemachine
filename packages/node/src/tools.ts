@@ -58,6 +58,19 @@ const PLAYWRIGHT_POST_INSTALL = [
   '"$TOOL_DIR/bin/chromium" --version',
 ].join('\n');
 
+/**
+ * opencode (task VM-1154, the harness of `gemini`/`openrouter`, VM-823): `@opencode/cli` is a launcher whose own
+ * postinstall copies the binary of this machine's platform into its `bin/`. npm still fetches every optional platform
+ * package of the node's architecture (glibc/musl, baseline: ~1.1 GB for linux-x64 with 2.4.5; `-g` ignores
+ * `--omit=optional`), so they are removed once the launcher works: the version dir keeps ~260 MB.
+ */
+const OPENCODE_POST_INSTALL = [
+  'set -eu',
+  '"$TOOL_DIR/bin/opencode" --version >/dev/null',
+  'rm -rf "$TOOL_DIR/lib/node_modules/@opencode/cli/node_modules/@opencode"',
+  '"$TOOL_DIR/bin/opencode" --version',
+].join('\n');
+
 /** Downloads one more Playwright browser into the version dir (its system libraries are in the run image or not). */
 function playwrightBrowser(browser: 'firefox' | 'webkit'): string {
   return [
@@ -83,6 +96,14 @@ export const TOOL_CATALOG = {
     description: 'Codex CLI (provider)',
     category: 'provider',
     recommended: true,
+  },
+  opencode: {
+    package: '@opencode/cli',
+    bin: 'opencode',
+    description: 'opencode CLI (harness of the gemini and openrouter providers)',
+    category: 'provider',
+    recommended: false,
+    postInstall: OPENCODE_POST_INSTALL,
   },
   playwright: {
     package: 'playwright',

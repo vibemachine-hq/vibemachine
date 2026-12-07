@@ -15,7 +15,7 @@ import { homedir, hostname } from 'node:os';
 import { existsSync } from 'node:fs';
 import { startHostPty } from './host-pty.js';
 import { TerminalManager } from './terminals.js';
-import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import { ClaudeCodeAdapter, CodexAdapter, OpencodeAdapter } from '@vibem/agent-adapters';
 import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
 import { Redactor } from '@vibem/shared/node';
 import { DockerRunControl, type RunControl } from './docker/run-control.js';
@@ -282,7 +282,13 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     workspace,
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
-    adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+    adapters: {
+      claude: new ClaudeCodeAdapter(),
+      codex: new CodexAdapter(),
+      // Providers whose harness is opencode (VM-1154; the providers themselves come with VM-1155).
+      gemini: new OpencodeAdapter({ modelProvider: 'google' }),
+      openrouter: new OpencodeAdapter({ modelProvider: 'openrouter' }),
+    },
     image: runImageState.own,
     // The master's run image when this node has it or can pull it (task VM-298); real Docker only.
     ...(input.runtime === undefined ? { runImages: engine(60_000) } : {}),
