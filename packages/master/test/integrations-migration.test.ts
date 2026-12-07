@@ -254,6 +254,32 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((await api('POST', '/git/providers/gitea-lab/test')).headers.deprecation).toBeUndefined();
   });
 
+  it('a pasted provider token is used by the provider only; removing it deletes the token (VM-1091)', async () => {
+    const added = await api('POST', '/git/providers', {
+      name: 'gitea-paste',
+      kind: 'gitea',
+      url: 'https://paste.example.com',
+      token_secret: { value: 'pasted-token-0123456789' },
+    });
+    expect(added.statusCode, added.body).toBe(201);
+    await tick();
+    const secret = 'GITEA_TOKEN_PASTE_EXAMPLE_COM';
+    expect(await integration('gitea-paste')).toMatchObject({ auth: { secret } });
+    // The mirrored integration is the provider itself, not a second user of its token.
+    const listed = (await api('GET', '/secrets')).json() as {
+      items: { name: string; used_by?: { kind: string; label: string }[] }[];
+    };
+    expect(listed.items.find((x) => x.name === secret)?.used_by).toEqual([
+      expect.objectContaining({ kind: 'git_provider', label: 'git provider gitea-paste' }),
+    ]);
+    const removed = await api('DELETE', '/git/providers/gitea-paste?delete_secret=true');
+    expect(removed.statusCode, removed.body).toBe(200);
+    expect(removed.json()).toMatchObject({ deleted_secrets: [secret], unused_secrets: [] });
+    expect((await api('GET', `/secrets/${secret}`)).statusCode).toBe(404);
+    await tick();
+    expect(await integration('gitea-paste')).toBeUndefined();
+  });
+
   it('old account routes keep working: create and delete are mirrored with the same id', async () => {
     const created = await api('POST', '/accounts', { provider: 'codex', name: 'cx-2', kind: 'subscription' });
     expect(created.statusCode, created.body).toBe(201);

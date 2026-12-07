@@ -123,6 +123,8 @@ export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['m
   };
 }
 
+/** Legacy tables whose records report their own secret uses (`InlineSecrets` sources); their mirrors do not. */
+const MIRRORED_TABLES = new Set(['git_providers', 'accounts', 'config']);
 export class IntegrationService {
   /** Health checks in flight (one per integration). */
   private readonly checking = new Set<string>();
@@ -730,9 +732,15 @@ export class IntegrationService {
 
   // ── secrets (inline secret users, task VM-65) ──────────────────────────────
 
-  /** Every secret reference of every integration, for the vault's `used_by` and renames. */
+  /**
+   * Every secret reference of every integration, for the vault's `used_by` (and so which auto-created secrets are
+   * unused). A row mirroring a legacy record (VM-819: a git provider, an account, a notification or registry setting)
+   * is not a user of its own: the legacy record reports the secret (`git provider x`, `setting Telegram bot token`),
+   * and a mirror whose record was just removed must not keep that record's secret alive (VM-1091).
+   */
   *secretRefs(): Generator<{ secret: string; kind: string; id: string; label: string }> {
     for (const r of this.repo.list()) {
+      if (r.migrated_table && MIRRORED_TABLES.has(r.migrated_table)) continue;
       for (const secret of [r.auth.secret, ...Object.values(r.auth.extra)]) {
         if (secret) yield { secret, kind: 'integration', id: r.id, label: `integration ${r.name}` };
       }
