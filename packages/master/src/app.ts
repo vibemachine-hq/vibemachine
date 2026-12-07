@@ -180,6 +180,7 @@ import { ChatData } from './runs/chat-data.js';
 import { ChatFollowUps } from './runs/chat-follow-ups.js';
 import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
 import { ChatForms } from './runs/chat-forms.js';
+import { ChatLogins } from './runs/chat-logins.js';
 import { ChatOwnerActions } from './runs/chat-owner-actions.js';
 import { ChatSecrets } from './runs/chat-secrets.js';
 import { InboxService } from './inbox/index.js';
@@ -4504,6 +4505,18 @@ export async function buildApp({
             : {}),
           forms: new ChatForms({ repos: db.repos, ...(secretVault ? { vault: secretVault } : {}) }),
           ownerActions: new ChatOwnerActions(),
+          // Login cards (VM-1005): the owner's Start runs a device login or a setup-token on a node.
+          ...(accountService
+            ? {
+                logins: new ChatLogins({
+                  accounts: accountService,
+                  ...(nodeService ? { nodes: nodeService } : {}),
+                  ...(setupTokens ? { setupTokens } : {}),
+                  ...(bus ? { events: bus } : {}),
+                  now,
+                }),
+              }
+            : {}),
           log: (msg, data) => app.log.warn(data, msg),
           deliver: async (run, project, text, actor, attachments = []) => {
             if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments);
@@ -4518,6 +4531,16 @@ export async function buildApp({
           },
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        // A device login that ends answers its login cards (VM-1005), after the account's own bookkeeping.
+        if (nodeService) {
+          const before = nodeService.loginReports;
+          nodeService.loginReports = (nodeId, msg) => {
+            before?.(nodeId, msg);
+            void chatRequests.loginDone(nodeId, msg);
+          };
+        }
+        // Login cards whose sign-in a restart cut off show it with Start again.
+        app.addHook('onReady', async () => chatRequests.sweepLogins());
         if (bus) {
           const off = bus.subscribe((event) => chatRequests.onEvent(event));
           app.addHook('onClose', async () => void off());

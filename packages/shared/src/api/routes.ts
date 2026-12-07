@@ -45,6 +45,7 @@ import {
   ChatRequest,
   ChatRequestAnswerBody,
   ChatRequestCancelBody,
+  ChatLoginStart,
   ChatRequestResultsBody,
   ChatProgressStatus,
   ChatData,
@@ -2692,7 +2693,7 @@ export const routes = defineRoutes({
       '{title, method, path, body?, what, why?, risk?, diff?} the owner applies with their own rights or rejects, you ' +
       'get the result or the reason, never the right to make the call; kind plan: several items with checkboxes and ' +
       'editable fields, you get the approved ones and report results; kind diff: a before/after preview with ' +
-      "Apply/Reject, an owner-only change carries its call as apply; kind progress: {ref: {type: job|run, id}, title?, what?}, a live card of a job or run of your project with Stop/Retry/Open, answered by the master with the outcome when it ends; kind follow_up: {when: {on: time, at} | {on: cron, cron, tz?} | {on: run_pushed|run_ended, run} | {on: task_review|task_merged|task_verified|task_done, task} | {on: inbox_answered, item} | {on: job_finished, job} | {on: deployed, env?}, instruction, title?}, answered by the master when the condition holds (or can no longer hold) — the instruction arrives as a message and wakes you; report what you did with POST /chat-requests/:id/results item result; kinds table and chart: {title, text?, rows: [{col: value}] | dataset: {name: account_usage, range?: 24h|7d|30d, metric?: cost|tokens} | {name: account_limits} | {name: node_history, node, range?: 1h|24h|7d|30d, metrics?} | {name: run_stats, group_by?, range?}, columns?: [{key, label?, format?: text|number|percent|usd|tokens|mb|duration_ms|time}]}, a table also sort?: {key, dir}, a chart also type?: line|bar|stacked, x?, series?; shown inline as a sortable table or a chart with tooltips, answered at once, nothing comes back); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      "Apply/Reject, an owner-only change carries its call as apply; kind login: {flow: device|setup_token, account? (device: the Codex node account; setup_token: re-login of a Claude subscription account), create?: {name, priority?, allowed_projects?} (setup_token: a new account), node?, title?, what?}, an account sign-in the owner starts and completes in the chat (URL, code, live status), you get the account and node, never a credential; kind progress: {ref: {type: job|run, id}, title?, what?}, a live card of a job or run of your project with Stop/Retry/Open, answered by the master with the outcome when it ends; kind follow_up: {when: {on: time, at} | {on: cron, cron, tz?} | {on: run_pushed|run_ended, run} | {on: task_review|task_merged|task_verified|task_done, task} | {on: inbox_answered, item} | {on: job_finished, job} | {on: deployed, env?}, instruction, title?}, answered by the master when the condition holds (or can no longer hold) — the instruction arrives as a message and wakes you; report what you did with POST /chat-requests/:id/results item result; kinds table and chart: {title, text?, rows: [{col: value}] | dataset: {name: account_usage, range?: 24h|7d|30d, metric?: cost|tokens} | {name: account_limits} | {name: node_history, node, range?: 1h|24h|7d|30d, metrics?} | {name: run_stats, group_by?, range?}, columns?: [{key, label?, format?: text|number|percent|usd|tokens|mb|duration_ms|time}]}, a table also sort?: {key, dir}, a chart also type?: line|bar|stacked, x?, series?; shown inline as a sortable table or a chart with tooltips, answered at once, nothing comes back); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
       'session. Controller and chat sessions only; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2729,6 +2730,8 @@ export const routes = defineRoutes({
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
       'current session). A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
       '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
+      'A started setup-token login card is answered with `{code}`: the token goes into the vault, the code is not ' +
+      'stored. ' +
       'A questions answer is `{answers: {<id>: {selected: [..], other?}}}`; a form answer `{values: {<id>: ..}, ' +
       'files?: {<id>: {name, mime, data}}}` (files become attachments of the answer message). An owner_action ' +
       "answer `{decision: apply}` makes the call through the API with the answering owner's own credentials (its " +
@@ -2803,6 +2806,21 @@ export const routes = defineRoutes({
     tags: ['runs'],
     scopes: [O],
     params: IdParams,
+    response: ChatRequest,
+  },
+  startChatRequestLogin: {
+    method: 'POST',
+    path: '/chat-requests/:id/login',
+    summary:
+      "Start (or start again) the sign-in of a login card (task VM-1005) with the owner's rights: a Codex device " +
+      "login of its node account on a node (`{node?}`, default the card's), or a Claude setup-token on a node; the " +
+      'card then shows the sign-in URL, the device code, the node and the expiry. A setup-token finishes with the ' +
+      'code through POST /chat-requests/:id/answer `{answer: {code}}`; a device login when the node reports it. ' +
+      '409 not_login, not_pending, busy, node_unavailable; 400 node_required',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    body: ChatLoginStart,
     response: ChatRequest,
   },
   getRunInputs: {

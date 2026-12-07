@@ -49,7 +49,16 @@ import {
   dataSummary,
 } from './chat-request-data.js';
 
+import {
+  ChatRequestLoginAnswer,
+  ChatRequestLoginInput,
+  ChatRequestLoginSpec,
+  loginSummary,
+  loginTitle,
+} from './chat-request-login.js';
+
 export * from './chat-request-plan.js';
+export * from './chat-request-login.js';
 export * from './chat-request-data.js';
 export * from './chat-request-diff.js';
 export * from './chat-request-progress.js';
@@ -67,6 +76,8 @@ export * from './chat-request-follow-up.js';
  * `follow_up` (VM-1002): a condition (an event or a time) and an instruction; the master answers it when the condition
  * holds and the instruction wakes the session. `table` and `chart` (VM-1003): rows or a known dataset shown inline as a
  * sortable table or a line/bar/stacked chart; nobody answers them (stored answered at once, `{shown: true}`).
+ * `login` (VM-1005): an account sign-in the owner completes in the chat (Codex device code, Claude setup-token) with
+ * the URL, the code and the live status; the session gets the account and node, never a credential.
  */
 export const CHAT_REQUEST_KINDS = [
   'text',
@@ -80,6 +91,7 @@ export const CHAT_REQUEST_KINDS = [
   'follow_up',
   'table',
   'chart',
+  'login',
 ] as const;
 /**
  * Kinds the owner does not answer: the master answers them (a progress card's outcome, a follow-up that fired; a table
@@ -284,6 +296,13 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     summary: (_a, s) => dataSummary(s as ChatRequestChartSpec | undefined),
     title: (s) => (s as ChatRequestChartSpec).title,
   },
+  login: {
+    spec: ChatRequestLoginSpec,
+    answer: ChatRequestLoginAnswer,
+    input: ChatRequestLoginInput,
+    summary: (a) => loginSummary(a as ChatRequestLoginAnswer),
+    title: (s) => loginTitle(s as ChatRequestLoginSpec),
+  },
 };
 
 export const ChatRequestCreate = named(
@@ -295,7 +314,7 @@ export const ChatRequestCreate = named(
      * ChatRequestSecretSpec, `questions`: ChatRequestQuestionsSpec, `form`: ChatRequestFormSpec, `owner_action`:
      * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec, `progress`:
      * ChatRequestProgressSpec, `follow_up`: ChatRequestFollowUpSpec, `table`: ChatRequestTableSpec, `chart`:
-     * ChatRequestChartSpec).
+     * ChatRequestChartSpec, `login`: ChatRequestLoginSpec).
      */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */
@@ -311,7 +330,8 @@ export const ChatRequestAnswerBody = named(
      * The owner's answer; its shape depends on the kind (`text`: ChatRequestTextAnswer, `secret`:
      * ChatRequestSecretInput — the master stores a value and keeps only the name; `questions`:
      * ChatRequestQuestionsAnswer; `form`: ChatRequestFormInput — uploads become attachments of the answer message;
-     * `owner_action` and `diff`: `{decision: apply}` | `{decision: reject, reason}`; `plan`: ChatRequestPlanInput).
+     * `owner_action` and `diff`: `{decision: apply}` | `{decision: reject, reason}`; `plan`: ChatRequestPlanInput;
+     * `login` (a started setup-token): `{code}` — it goes to the node, the token into the vault, neither is stored).
      */
     answer: z.record(z.string(), z.unknown()),
   }),

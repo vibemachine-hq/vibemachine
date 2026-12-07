@@ -35,6 +35,9 @@ import {
   type ChatRequestDiffSpec,
   DIFF_RESULT_ITEM,
   type ChatProgressStatus,
+  type ChatLoginSession,
+  type ChatRequestLoginInput,
+  type ChatRequestLoginSpec,
   type ChatRequestProgressSpec,
   type EventEnvelope,
   type ChatRequestPlanAnswer,
@@ -68,6 +71,7 @@ import {
 } from './chat-owner-actions.js';
 import { endedRefOf, type ChatProgress } from './chat-progress.js';
 import type { ChatData } from './chat-data.js';
+import type { ChatLogins } from './chat-logins.js';
 import { FOLLOW_UP_TRIGGER_TYPES, storedTypeOf, type ChatFollowUps } from './chat-follow-ups.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
@@ -92,6 +96,8 @@ export interface ChatRequestDeps {
   data?: Pick<ChatData, 'checkDataset' | 'resolve'>;
   /** Follow-ups (VM-1002); without it `follow_up` requests are refused. */
   followUps?: Pick<ChatFollowUps, 'checkSpec' | 'outcome' | 'firesAt'>;
+  /** Login cards (VM-1005); without it `login` requests are refused. */
+  logins?: Pick<ChatLogins, 'checkSpec' | 'start' | 'finish' | 'stop'>;
   /** Where a delivery that failed after an applied action is reported. */
   log?: (msg: string, data: Record<string, unknown>) => void;
   now?: () => number;
@@ -142,6 +148,10 @@ export class ChatRequests {
     if (body.kind === 'progress') {
       const { retries: _set_by_the_master, ...own } = specData as ChatRequestProgressSpec;
       specData = this.progress().checkSpec(own, run, this.project(run)) as Record<string, unknown>;
+    }
+    if (body.kind === 'login') {
+      const { session: _set_by_the_master, ...own } = specData as ChatRequestLoginSpec;
+      specData = this.logins().checkSpec(own) as Record<string, unknown>;
     }
     if (body.kind === 'table' || body.kind === 'chart') {
       const dataSpec = specData as ChatRequestTableSpec | ChatRequestChartSpec;
@@ -253,6 +263,7 @@ export class ChatRequests {
       // Issues name paths and messages only, never the submitted values (a secret's value must not echo back).
       throw HttpError.badRequest(`invalid answer: ${issues(parsed.error)}`, { reason: 'invalid_answer' });
     }
+    if (req.kind === 'login') return this.finishLogin(req, run, parsed.data as ChatRequestLoginInput, actor);
     if (req.kind === 'owner_action' && (parsed.data as ChatRequestOwnerActionInput).decision === 'apply') {
       return this.applyOwnerAction(req, run, actor, opts.ownerCall, req.spec as ChatRequestOwnerActionSpec);
     }
@@ -448,6 +459,158 @@ export class ChatRequests {
       }
     } finally {
       this.applying.delete(req.id);
+    }
+  }
+
+  /**
+   * `POST /chat-requests/:id/login` (owner, VM-1005): starts — or starts again — the login of a login card on a node and
+   * stores what the card shows (URL, device code, node, expiry). A waiting setup-token of the card is stopped first.
+   */
+  async startLogin(id: string, node: string | undefined, actor: string): Promise<ChatRequest> {
+    const { req: stored, run } = this.load(id, { kind: 'owner' });
+    const req = this.pending(this.settle(stored, run));
+    if (req.kind !== 'login') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a login`, {
+        reason: 'not_login',
+      });
+    }
+    if (this.applying.has(req.id)) {
+      throw HttpError.conflict(`the login of chat request ${req.id} is being started or checked`, { reason: 'busy' });
+    }
+    this.applying.add(req.id);
+    try {
+      const spec = req.spec as ChatRequestLoginSpec;
+      await this.logins().stop(spec.session);
+      const session = await this.logins().start(spec, node, actor);
+      const next = this.deps.repos.chatRequests.updateSpec(req.id, { ...spec, session });
+      if (!next) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+      this.publish(next, run, actor, `login started on ${session.node_name}`);
+      return next;
+    } finally {
+      this.applying.delete(req.id);
+    }
+  }
+
+  /**
+   * The owner's code of a started setup-token card (VM-1005): the node turns it into a token, which goes straight into
+   * the vault; the request is answered with the account and the session told. The code is neither stored nor sent.
+   */
+  private async finishLogin(
+    req: ChatRequest,
+    run: Run,
+    input: ChatRequestLoginInput,
+    actor: string,
+  ): Promise<ChatRequest> {
+    const spec = req.spec as ChatRequestLoginSpec;
+    if (spec.flow !== 'setup_token') {
+      throw HttpError.conflict('a device login is confirmed on the provider page; the node reports it', {
+        reason: 'not_answerable',
+      });
+    }
+    const session = spec.session;
+    if (!session || session.state !== 'waiting' || !session.login_id) {
+      throw HttpError.conflict('start the sign-in first', { reason: 'not_started' });
+    }
+    if (this.applying.has(req.id)) {
+      throw HttpError.conflict(`the login of chat request ${req.id} is being started or checked`, { reason: 'busy' });
+    }
+    this.applying.add(req.id);
+    try {
+      let value: Record<string, unknown>;
+      try {
+        value = (await this.logins().finish(spec, input.code, actor)) as unknown as Record<string, unknown>;
+      } catch (err) {
+        // The node ends a login on a refused code: the card shows why and offers Start again.
+        this.failLogin(req, run, session, err instanceof Error ? err.message : String(err));
+        throw err;
+      }
+      return await this.answerLogin(req, run, value, actor);
+    } finally {
+      this.applying.delete(req.id);
+    }
+  }
+
+  /** A confirmed login: stored first (the credential is in already), then the session is told. */
+  private async answerLogin(
+    req: ChatRequest,
+    run: Run,
+    value: Record<string, unknown>,
+    actor: string,
+  ): Promise<ChatRequest> {
+    const summary = oneLine(CHAT_REQUEST_KIND_RULES.login.summary(value, req.spec));
+    const done = this.deps.repos.chatRequests.resolve(req.id, {
+      state: 'answered',
+      answer: value,
+      summary,
+      resolved_by: actor,
+      delivered_to: null,
+    });
+    if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    this.publish(done, run, actor, `answered: ${summary}`);
+    try {
+      const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor);
+      return this.deps.repos.chatRequests.delivered(req.id, to.id) ?? done;
+    } catch (err) {
+      this.deps.log?.('login card answer not delivered', {
+        request_id: req.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return done;
+    }
+  }
+
+  private failLogin(req: ChatRequest, run: Run, session: ChatLoginSession, error: string): void {
+    const spec = req.spec as ChatRequestLoginSpec;
+    const failed: ChatLoginSession = { ...session, state: 'failed', error: error.slice(0, 500) };
+    const next = this.deps.repos.chatRequests.updateSpec(req.id, { ...spec, session: failed });
+    if (next) this.publish(next, run, 'system', `login failed: ${failed.error}`);
+  }
+
+  /**
+   * A device login on a node ended (`account.login_done`, VM-1005): the waiting login cards of that account on that node
+   * are answered (the session is told) or show the failure with Start again.
+   */
+  async loginDone(nodeId: string, msg: { account_id: string; ok: boolean; error?: string | undefined }): Promise<void> {
+    for (const req of this.deps.repos.chatRequests.listPending('login')) {
+      const spec = req.spec as ChatRequestLoginSpec;
+      const s = spec.session;
+      if (spec.flow !== 'device' || s?.state !== 'waiting' || s.node_id !== nodeId || s.account_id !== msg.account_id) {
+        continue;
+      }
+      try {
+        const run = this.run(req.run_id);
+        if (!msg.ok) {
+          this.failLogin(req, run, s, msg.error ?? 'the login failed');
+          continue;
+        }
+        const value = {
+          flow: 'device',
+          ok: true,
+          account: spec.account!,
+          account_id: msg.account_id,
+          node_id: s.node_id,
+          node_name: s.node_name,
+        };
+        await this.answerLogin(req, run, value, `node:${nodeId}`);
+      } catch (err) {
+        this.deps.log?.('login card not updated', {
+          request_id: req.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  /**
+   * At start (VM-1005): logins of waiting cards were cut off by the restart (the node's device login reports over the
+   * lost connection, a setup-token's pending code lived in memory); the cards show it with Start again.
+   */
+  sweepLogins(): void {
+    for (const req of this.deps.repos.chatRequests.listPending('login')) {
+      const s = (req.spec as ChatRequestLoginSpec).session;
+      if (s?.state !== 'waiting') continue;
+      const run = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+      if (run) this.failLogin(req, run, s, 'the master restarted during the login; start it again');
     }
   }
 
@@ -681,6 +844,7 @@ export class ChatRequests {
     const { req: stored, run } = this.load(id, grant);
     const req = this.pending(this.settle(stored, run));
     const byOwner = grant === undefined || grant.kind === 'owner';
+    if (req.kind === 'login') await this.deps.logins?.stop((req.spec as ChatRequestLoginSpec).session);
     let deliveredTo: string | null = null;
     if (byOwner) {
       const to = await this.deps
@@ -744,6 +908,11 @@ export class ChatRequests {
       throw HttpError.conflict('this master has no secrets vault', { reason: 'not_supported' });
     }
     return this.deps.secrets;
+  }
+
+  private logins(): NonNullable<ChatRequestDeps['logins']> {
+    if (!this.deps.logins) throw HttpError.conflict('this master has no login cards', { reason: 'not_supported' });
+    return this.deps.logins;
   }
 
   private ownerActions(): NonNullable<ChatRequestDeps['ownerActions']> {

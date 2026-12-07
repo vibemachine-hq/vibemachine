@@ -231,6 +231,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getChatRequestProgress: { operationId: 'getChatRequestProgress', method: 'GET', path: '/chat-requests/:id/progress', body: false },
   getChatRequestData: { operationId: 'getChatRequestData', method: 'GET', path: '/chat-requests/:id/data', body: false },
   retryChatRequest: { operationId: 'retryChatRequest', method: 'POST', path: '/chat-requests/:id/retry', body: false },
+  startChatRequestLogin: { operationId: 'startChatRequestLogin', method: 'POST', path: '/chat-requests/:id/login', body: true },
   getRunInputs: { operationId: 'getRunInputs', method: 'GET', path: '/runs/:id/inputs', body: false },
   editRunInput: { operationId: 'editRunInput', method: 'PATCH', path: '/runs/:id/inputs/:input_id', body: true },
   removeRunInput: { operationId: 'removeRunInput', method: 'DELETE', path: '/runs/:id/inputs/:input_id', body: false },

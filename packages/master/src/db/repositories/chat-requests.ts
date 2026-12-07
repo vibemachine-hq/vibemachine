@@ -87,6 +87,17 @@ export function chatRequestsRepository({ db, newId, now }: RepoContext) {
       return r ? row(r) : undefined;
     },
 
+    /** Replaces the spec of a pending request (VM-1005: a login card's started session); only while pending. */
+    updateSpec(id: string, spec: Record<string, unknown>): ChatRequest | undefined {
+      const r = db
+        .update(chatRequests)
+        .set({ spec })
+        .where(and(eq(chatRequests.id, id), eq(chatRequests.state, 'pending')))
+        .returning()
+        .get();
+      return r ? row(r) : undefined;
+    },
+
     /** Resolves a pending request; undefined when it is no longer pending (a concurrent answer won). */
     resolve(id: string, res: ChatRequestResolution): ChatRequest | undefined {
       const r = db
