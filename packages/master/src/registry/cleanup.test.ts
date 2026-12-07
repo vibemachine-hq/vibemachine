@@ -230,7 +230,7 @@ describe('registry cleanup (task VM-317)', () => {
       repos: db.repos,
       registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, catalog: fake }),
       vault,
-        now: () => Date.parse('2026-12-01T12:00:00Z'),
+      now: () => Date.parse('2026-12-01T12:00:00Z'),
       builtinStore: {
         usage: () => Promise.resolve({ bytes: 4096, blobs: 3 }),
         collect: () => {
@@ -261,7 +261,7 @@ describe('registry cleanup (task VM-317)', () => {
           facet: (p?: Parameters<RegistryService['facet']>[0]) => real.facet(p),
         },
         vault,
-            now: () => Date.parse('2026-12-01T12:00:00Z'),
+        now: () => Date.parse('2026-12-01T12:00:00Z'),
         builtinStore: {
           usage: () => Promise.resolve({ bytes, blobs: 0 }),
           collect: () => Promise.resolve({ blobs: 0, bytes: 0 }),
@@ -301,7 +301,7 @@ describe('registry cleanup (task VM-317)', () => {
       repos: db.repos,
       registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, catalog: fake }),
       vault,
-        now: () => Date.parse('2026-12-01T12:00:00Z'),
+      now: () => Date.parse('2026-12-01T12:00:00Z'),
       build: () => ({ version: '0.4.0', commit: 'cccccccc'.padEnd(40, '1') }),
     });
     const { ctx, logs } = ctxFor({ keep: 2, dry_run: false, project_id: null });

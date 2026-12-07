@@ -78,7 +78,10 @@ export function httpRegistryCatalog(opts: { fetch?: Fetch; timeoutMs?: number } 
   ): Promise<Response> => {
     const url = `${t.origin}${path}`;
     // Per credential too (VM-834): integrations on one registry with different logins never share an auth header.
-    const who = createHash('sha256').update(`${t.username ?? ''}\0${t.password ?? ''}`).digest('hex').slice(0, 16);
+    const who = createHash('sha256')
+      .update(`${t.username ?? ''}\0${t.password ?? ''}`)
+      .digest('hex')
+      .slice(0, 16);
     const key = `${t.origin} ${scope} ${who}`;
     const cached = tokens.get(key);
     let res = await send(url, { method, headers: { ...headers, ...(cached ? { authorization: cached } : {}) } });

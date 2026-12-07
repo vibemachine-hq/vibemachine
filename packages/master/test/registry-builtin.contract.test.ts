@@ -54,7 +54,10 @@ const masterToken = () =>
   `Bearer ${tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'delete'], catalog: true, ttlMs: 60_000 })}`;
 
 const adapter = (d: BuiltinRegistryDeps | undefined) =>
-  new BuiltinGitIntegrationAdapter(() => new NoGitProvider(), () => d);
+  new BuiltinGitIntegrationAdapter(
+    () => new NoGitProvider(),
+    () => d,
+  );
 
 const cfg = () =>
   contractConfig({ name: 'vibemachine', kinds: ['registry'] }, '', {
