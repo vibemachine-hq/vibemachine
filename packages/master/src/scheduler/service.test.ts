@@ -1641,6 +1641,18 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
     expect(s.status().projects[0]!.reason).toBe('test run');
   });
 
+  it('off (default): a due test session waits while merges of ended runs are in flight (VM-1141)', async () => {
+    concurrent(false);
+    review('to verify');
+    let merging = true;
+    const s = scheduler({ merging: () => merging });
+    // The dev run that sent it to review is still being merged: the test session would check out the old main.
+    expect((await s.tick()).started).toHaveLength(0);
+    expect(s.status().projects[0]!.waits).toContain('test waits: merges of ended runs are in flight');
+    merging = false;
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+  });
+
   it('on: a dev run starts beside a running test session; the status says why both run', async () => {
     concurrent(true);
     review('to verify');
@@ -1862,11 +1874,10 @@ describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
     for (let i = 0; i < 4; i += 1) review(`r${i}`);
     let merging = true;
     const s = sched({ merging: () => merging });
-    // A merge in flight: the first session starts as today, no parallel one.
-    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    // A merge in flight: no session starts (VM-1141: it would check out the old merge_to), then both at once.
     expect((await s.tick()).started).toHaveLength(0);
     merging = false;
-    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test', 'test']);
     // Ready dev work waits: test sessions stay exclusive against dev without concurrent_test.
     mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
     expect((await s.tick()).started).toHaveLength(0);

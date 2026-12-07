@@ -542,6 +542,8 @@ declare module 'fastify' {
     scheduler: Scheduler | undefined;
     /** Runs (start, stop, interactive sessions; task 360); undefined without a database. */
     runs: RunService | undefined;
+    /** Post-run merges of ended runs (task 52); tests wait for `settled()` (VM-1141). Undefined without nodes. */
+    runMerges: MergeService | undefined;
   }
 }
 
@@ -2801,6 +2803,7 @@ export async function buildApp({
   }
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);
+  app.decorate('runMerges', runMerges);
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));

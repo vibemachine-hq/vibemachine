@@ -14949,15 +14949,22 @@ test('prompt builder: the dev Testing group shows and saves verification and all
   await e2e.click();
   await verification.scrollIntoViewIfNeeded();
   await check(page, w, info, 'prompts-dev-testing');
-  await page.getByRole('button', { name: 'Save new version' }).click();
+  const versions = page.getByRole('list', { name: 'Prompt builder versions' });
+  const entries = versions.locator(':scope > li');
+  await expect(versions).toBeVisible();
+  const saved = await entries.count();
+  const saveButton = page.getByRole('button', { name: 'Save new version' });
+  await saveButton.click();
   await expect
     .poll(async () => (await project()).data.prompt_builder?.dev)
     .toMatchObject({
       verification: 'full',
       allow_e2e: true,
     });
-  // Back to the seeded project layer.
-  const versions = page.getByRole('list', { name: 'Prompt builder versions' });
+  // Back to the seeded project layer: the first Revert must be the version before this save, so wait until the
+  // list shows the new version and the page has the saved document (no unsaved edits left; VM-1140).
+  await expect(entries).toHaveCount(saved + 1);
+  await expect(saveButton).toBeDisabled();
   await versions.getByRole('button', { name: 'Revert' }).first().click();
   await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
   await expect.poll(async () => (await project()).data.prompt_builder?.dev?.allow_e2e).toBe(before.allow_e2e);

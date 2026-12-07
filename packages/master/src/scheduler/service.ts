@@ -349,7 +349,11 @@ export class Scheduler {
       }
       // A merge run waits while merges of ended runs are in flight (VM-195): the one that just ended may have merged the
       // branch, which settles its merge task — another merge run would find nothing to do.
-      if (mode === 'merge' && this.opts.merging?.(project.id)) starts = starts.filter((st) => st.body.mode === 'dev');
+      // A test session waits too (VM-1141): started before the ended dev run's branch is in merge_to, it would check
+      // out the old merge_to and reject the work it was meant to verify.
+      if ((mode === 'merge' || mode === 'test') && this.opts.merging?.(project.id)) {
+        starts = starts.filter((st) => st.body.mode === 'dev');
+      }
       // A test session starting now may bring parallel ones (task VM-333) when enough review tasks wait for them.
       if (!concurrent && mode === 'test' && starts.length > 0) {
         starts = [...starts, ...this.testStarts(this.moreTestSessions(project, config, running, 1), lanes)];

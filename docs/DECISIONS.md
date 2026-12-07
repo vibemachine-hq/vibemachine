@@ -3817,3 +3817,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   accounts, fine-grained permissions not listable. A GitHub App (auth method `app`: installation tokens, per-run
   tokens) is a follow-up. The fixtures in the tree are synthetic (GitHub's documented answers through the real
   recorder) until the owner's test account re-records them.
+- **2026-12-07 — Test sessions wait for in-flight merges in the one-stream loop too (task VM-1141).** Before, only
+  `parallel.concurrent_test` held a due test session back while a merge of an ended run was in flight; the one-stream
+  loop started it at once, so right after a dev run it checked out the old `merge_to` and rejected the work it was
+  meant to verify (seen as flaky scenario tests under load). Now no test session starts while merges of the project's
+  ended runs are in flight, in every mode; the scheduler status already said "test waits: merges of ended runs are in
+  flight".
