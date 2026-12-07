@@ -1232,3 +1232,51 @@ describe('test services of a runbook (VM-860)', () => {
     expect(run.resources?.services).toBeUndefined();
   });
 });
+
+describe('outcomes of approved calls reach a controller only with the owner next message (VM-1035)', () => {
+  it('prefixes the notes to the owner message once; other senders do not take them', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: pi.id,
+    } as never);
+    mdb.repos.runs.update(run.id, { session_ref: 'S1' } as never);
+    const inputs: string[] = [];
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: () => Promise.resolve(true),
+      input: (_r: Run, text: string) => {
+        inputs.push(text);
+        return Promise.resolve();
+      },
+      resume: () => Promise.resolve(),
+    } as RunDispatcher);
+    const asked: string[] = [];
+    let pending: string | null = '[VibeMachine context] inbox I1 (POST /nodes/pi/exec): approved and executed';
+    svc.setControllerNotes((actor) => {
+      asked.push(actor);
+      const out = pending;
+      pending = null;
+      return out;
+    });
+    await svc.controllerSay(project, 'what happened?', 'owner');
+    expect(inputs).toEqual([
+      '[VibeMachine context] inbox I1 (POST /nodes/pi/exec): approved and executed\n\nwhat happened?',
+    ]);
+    // Other senders never take them (nothing is said to the session on their behalf); the next owner message asks again.
+    await svc.controllerSay(project, 'a note from the system', 'system');
+    expect(asked).toEqual([`controller:${project.id}`]);
+    await svc.controllerSay(project, 'and now?', 'owner');
+    expect(asked).toEqual([`controller:${project.id}`, `controller:${project.id}`]);
+  });
+});
