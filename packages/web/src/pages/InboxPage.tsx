@@ -1783,9 +1783,7 @@ function RefChips({ refs }: { refs: NonNullable<InboxItem['refs']> }) {
     <span className="flex min-w-0 flex-wrap gap-1.5" data-testid="inbox-refs">
       {refs.map((r) => {
         const open = r.status === 'open';
-        const when = r.answered_at
-          ? new Date(r.answered_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
-          : '';
+        const when = r.answered_at ? fullTime(r.answered_at) : '';
         const text = open ? 'still open' : `${r.status}${r.answer ? ` ${r.answer}` : ''}`;
         return (
           <span
