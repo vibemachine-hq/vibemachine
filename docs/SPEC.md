@@ -6230,7 +6230,9 @@ ttl_minutes}`, allowed only for adapters with a `runTokens` minter and switched 
 `token_env` = `${VIBEM_MCP_TOKEN_<id>}`, a token the master mints with the run's session secrets (scoped to the
 project's repos, read-only unless writes are on and allowed), records in `integration_run_tokens` and revokes at run end
 or by the 10-minute sweep. Minters: GitLab project access tokens on the workspace (or first) repo, expiring by day
-(VM-1206); Gitea/Forgejo scoped tokens and GitHub App installation tokens follow (subtasks of VM-1059). Not yet: MCP tools generated from the op catalog in vibem-mcp
+(VM-1206); Gitea/Forgejo per-run machine accounts (site-admin token; collaborator on the project's repos, read or
+write; tokens never expire, so the revoke deletes the account, VM-1207); GitHub App installation tokens follow
+(subtask of VM-1059). Not yet: MCP tools generated from the op catalog in vibem-mcp
 (follow-up of VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
