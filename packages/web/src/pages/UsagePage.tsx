@@ -24,6 +24,7 @@ import {
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountDot } from '../ui/accountColors.js';
+import { AccountsSection } from './usage/AccountsSection.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
@@ -349,6 +350,8 @@ export function UsagePage() {
         onSplit={(on) => set('split', on ? 'account' : null)}
         range={range}
       />
+      {/* Per account: limit windows, plan, capacity, forecast and their history (VM-1008). */}
+      <AccountsSection range={range} />
       {/* Side by side on wide screens: a full 1240 px row left ~750 px between a name and its numbers (VM-433). */}
       <div className="grid min-w-0 items-start gap-3 min-[1600px]:grid-cols-2">
         <Breakdown
