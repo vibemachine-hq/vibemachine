@@ -430,6 +430,31 @@ describe('GitHubProvider (VM-16)', () => {
     expect(s.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { state: 'closed' } });
   });
 
+  it('pull request list: one page newest first by state, capped; one issue, never a pull request (VM-1056)', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/pulls': () => [
+        200,
+        [
+          { number: 9, html_url: 'p9', title: 'New', state: 'open', head: { ref: 'a' }, base: { ref: 'main' } },
+          { number: 8, html_url: 'p8', title: 'Done', state: 'closed', merged_at: 't', merge_commit_sha: 'm8' },
+        ],
+      ],
+      'GET /repos/octo/app/issues/3': () => [200, { number: 3, title: 'Bug', state: 'open', html_url: 'u3' }],
+      'GET /repos/octo/app/issues/4': () => [200, { number: 4, title: 'PR', state: 'open', pull_request: {} }],
+    });
+    const gh = provider(s.fetchFn);
+    const out = await gh.listPullRequests('app', { state: 'all', limit: 99 });
+    expect(out.map((p) => [p.number, p.state, p.mergeSha])).toEqual([
+      [9, 'open', null],
+      [8, 'merged', 'm8'],
+    ]);
+    expect(s.calls.at(-1)!.path).toContain('state=all&sort=created&direction=desc&per_page=50&page=1');
+    expect(await gh.getIssue('app', 3)).toMatchObject({ number: 3, title: 'Bug', labels: [], body: '' });
+    expect(await gh.getIssue('app', 4)).toBeNull();
+    expect(await gh.getIssue('app', 5)).toBeNull();
+  });
+
   it('gives the token user as git credential and mints no per-run tokens', async () => {
     const s = scripted(me);
     const gh = provider(s.fetchFn);

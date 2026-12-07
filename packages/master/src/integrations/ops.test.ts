@@ -78,9 +78,11 @@ describe('git ops through a migrated git integration (VM-821)', () => {
 
   it('offers the git ops the provider implements and runs them on the provider repo', async () => {
     expect(ops.list('home', { grant: run }).map((o) => [o.name, o.allowed])).toEqual([
+      ['pr.list', true],
       ['pr.get', true],
       ['pr.comments', true],
       ['issue.list', true],
+      ['issue.get', true],
       ['issue.comments', true],
       ['issue.comment', false],
     ]);
@@ -100,6 +102,58 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     await expect(
       ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run'),
     ).rejects.toMatchObject({ statusCode: 429 });
+  });
+
+  it('pr.list lists the repo pull requests newest first by state and limit (VM-1056)', async () => {
+    git.repos.set('shop-app', {} as never);
+    for (const [title, head] of [
+      ['One', 'a'],
+      ['Two', 'b'],
+      ['Three', 'c'],
+    ]) {
+      await git.openPullRequest({ repo: 'shop-app', head: head!, base: 'main', title: title!, body: '' });
+    }
+    await git.commentIssue('shop-app', 1, '', { close: true });
+    const call = (args: Record<string, string | number>) =>
+      ops.call('home', 'pr.list', { args: { repo: 'app', ...args } }, { grant: run }, 'run');
+    expect(((await call({})).result as { number: number }[]).map((p) => p.number)).toEqual([3, 2]);
+    expect(((await call({ state: 'closed' })).result as { title: string }[]).map((p) => p.title)).toEqual(['One']);
+    expect(((await call({ state: 'all', limit: '2' })).result as unknown[]).length).toBe(2);
+    await expect(call({ state: 'merged' })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('issue.get answers one issue, null when missing (VM-1056)', async () => {
+    const one = await ops.call('home', 'issue.get', { args: { repo: 'app', number: 4 } }, { grant: run }, 'run');
+    expect(one).toMatchObject({ untrusted: true, result: { number: 4, title: 'Bug' } });
+    const none = await ops.call('home', 'issue.get', { args: { repo: 'app', number: 9 } }, { grant: run }, 'run');
+    expect(none.result).toBeNull();
+  });
+
+  it('a role name is a ref: repo_host and issue_sources reach the project git provider (VM-1056)', async () => {
+    const res = await ops.call('repo_host', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
+    expect(res.integration).toBe('home');
+    const issues = await ops.call('issue_sources', 'issue.get', { args: { number: 4 } }, { grant: run }, 'run');
+    expect(issues).toMatchObject({ integration: 'home', result: { number: 4 } });
+    expect(ops.list('repo_host', { grant: run }).map((o) => o.name)).toContain('pr.list');
+    // No role and no current git provider → 404 with the reason; the owner names the project.
+    projectGit = undefined;
+    expect(() => ops.list('repo_host', { grant: run })).toThrow(/role repo_host names no integration/);
+    expect(() => ops.list('repo_host', { grant: { kind: 'owner' } as Grant })).toThrow(/give the project/);
+  });
+
+  it('without a repo arg the project only repo on the integration is used, else the call names the choices', async () => {
+    const res = await ops.call('home', 'issue.list', { args: {} }, { grant: run }, 'run');
+    expect(res.result).toEqual([expect.objectContaining({ number: 4 })]);
+    mdb.repos.repos.create({
+      provider_access: true,
+      project_id: (run as { project: string }).project,
+      name: 'docs',
+      role: 'code',
+      remote: 'https://gitea.example.com/vibem/shop-docs.git',
+    });
+    await expect(ops.call('home', 'issue.list', { args: {} }, { grant: run }, 'run')).rejects.toThrow(
+      /needs arg repo: one of app, docs/,
+    );
   });
 
   it('issue.comment posts through the provider', async () => {

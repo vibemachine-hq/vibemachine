@@ -333,6 +333,26 @@ describe('GitLabProvider (VM-16)', () => {
     expect(s.calls.at(-1)).toMatchObject({ method: 'PUT', body: { state_event: 'close' } });
   });
 
+  it('merge request list: opened by default; closed = merged, closed and locked; one issue (VM-1056)', async () => {
+    const mr = (iid: number, state: string) => ({ iid, web_url: `m${iid}`, title: `T${iid}`, state });
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/merge_requests`]: () => [200, [mr(4, 'opened'), mr(3, 'merged'), mr(2, 'closed'), mr(1, 'locked')]],
+      [`GET ${P}/issues/3`]: () => [200, { iid: 3, title: 'Bug', state: 'opened', web_url: 'u3', labels: ['bug'] }],
+    });
+    const gl = provider(s.fetchFn);
+    await gl.listPullRequests('app');
+    expect(s.calls.at(-1)!.path).toContain('/merge_requests?state=opened&order_by=created_at&sort=desc&per_page=30');
+    const closed = await gl.listPullRequests('app', { state: 'closed', limit: 2 });
+    expect(closed.map((p) => [p.number, p.state])).toEqual([
+      [3, 'merged'],
+      [2, 'closed'],
+    ]);
+    expect(s.calls.at(-1)!.path).toContain('state=all');
+    expect(await gl.getIssue('app', 3)).toMatchObject({ number: 3, state: 'open', labels: ['bug'] });
+    expect(await gl.getIssue('app', 9)).toBeNull();
+  });
+
   it('git credential is oauth2 + the token; no per-run tokens', async () => {
     const gl = provider(scripted(ns).fetchFn);
     expect(gl.capabilities.scopedTokens).toBe(false);

@@ -5902,9 +5902,11 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 /integrations/:ref/mcp`, `vibem integration mcp`) and the generated MCP entry. The capabilities are
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
-project's current git provider counts as named by a role. Not yet: friendly commands (`vibem pr`, `vibem issue`), MCP
-tools generated from the op catalog in vibem-mcp, the stdio sidecar, per-run tokens and the toggle on the card
-(follow-up tasks of VM-821).
+project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
+`vibem issue ls|show|comment` call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
+to the repo host until tracker adapters exist), with `repo` defaulting to the project's only repo on that integration,
+else its workspace repo. Not yet: MCP tools generated from the op catalog in vibem-mcp, the stdio sidecar, per-run
+tokens and the toggle on the card (follow-up tasks of VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
   `ci.status`, `ci.logs`, `registry.tags`, `deploy.status`, `deploy.logs`, … with a JSON schema for args and result.

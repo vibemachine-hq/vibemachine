@@ -34,6 +34,8 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListPullRequestsOptions,
+  pullListLimit,
   type RemoteRepo,
   type ScopedToken,
   type SeedFile,
@@ -417,20 +419,36 @@ export class GitLabProvider implements GitProvider {
     return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
   }
 
+  /**
+   * One page of merge requests, newest first. GitLab keeps `merged` apart from `closed`: `closed` here asks for all
+   * and keeps the merged, closed and locked ones.
+   */
+  async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
+    const project = await this.projectPath(name);
+    const limit = pullListLimit(opts.limit);
+    const state = opts.state === 'open' || opts.state === undefined ? 'opened' : 'all';
+    const per = opts.state === 'closed' ? 100 : limit;
+    const r = await this.request<GlMergeRequest[]>(
+      'GET',
+      `${project}/merge_requests?state=${state}&order_by=created_at&sort=desc&per_page=${per}&page=1`,
+    );
+    return (r.body ?? [])
+      .map(toPull)
+      .filter((p) => opts.state !== 'closed' || p.state !== 'open')
+      .slice(0, limit);
+  }
+
   async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
     const project = await this.projectPath(name);
     const since = opts.since ? `&updated_after=${enc(opts.since)}` : '';
     const issues = await this.pages<GlIssue>(`${project}/issues?state=all&order_by=updated_at&sort=desc${since}`);
-    return issues.map((i) => ({
-      number: i.iid,
-      title: i.title,
-      body: i.description ?? '',
-      state: i.state === 'closed' ? 'closed' : 'open',
-      labels: i.labels ?? [],
-      url: i.web_url,
-      author: i.author?.username ?? '',
-      updatedAt: i.updated_at,
-    }));
+    return issues.map(toIssue);
+  }
+
+  async getIssue(name: string, number: number): Promise<ProviderIssue | null> {
+    const project = await this.projectPath(name);
+    const r = await this.request<GlIssue>('GET', `${project}/issues/${number}`, { allow: [404] });
+    return r.status === 404 || !r.body ? null : toIssue(r.body);
   }
 
   async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
@@ -581,6 +599,19 @@ export class GitLabProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+function toIssue(i: GlIssue): ProviderIssue {
+  return {
+    number: i.iid,
+    title: i.title,
+    body: i.description ?? '',
+    state: i.state === 'closed' ? 'closed' : 'open',
+    labels: i.labels ?? [],
+    url: i.web_url,
+    author: i.author?.username ?? '',
+    updatedAt: i.updated_at,
+  };
 }
 
 function toPull(m: GlMergeRequest): PullRequestInfo {

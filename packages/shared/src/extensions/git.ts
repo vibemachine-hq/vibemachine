@@ -89,6 +89,20 @@ export interface PullRequestInfo {
   mergeSha: string | null;
 }
 
+/** `listPullRequests` (task VM-1056). */
+export interface ListPullRequestsOptions {
+  /** open (default), closed (merged ones included) or all. */
+  state?: 'open' | 'closed' | 'all';
+  /** At most this many, newest first (default 30, capped at {@link PULL_LIST_MAX}). */
+  limit?: number;
+}
+export const PULL_LIST_DEFAULT = 30;
+export const PULL_LIST_MAX = 50;
+/** The page size `listPullRequests` asks for: the limit within 1…{@link PULL_LIST_MAX}. */
+export function pullListLimit(limit: number | undefined): number {
+  return Math.min(PULL_LIST_MAX, Math.max(1, Math.floor(limit ?? PULL_LIST_DEFAULT)));
+}
+
 /** A conversation or review comment of a pull request or issue. */
 export interface ProviderComment {
   /** Unique per repo and kind (`comment` and `review` ids are separate sequences). */
@@ -335,10 +349,17 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   openPullRequest?(input: OpenPullRequestInput): Promise<PullRequestInfo>;
   /** A pull request by number; null when it does not exist. */
   getPullRequest?(repo: string, number: number): Promise<PullRequestInfo | null>;
+  /**
+   * Pull requests of a repo, newest first (task VM-1056, op `pr.list`): `state` open (default), closed (merged ones
+   * included) or all; at most `limit` (default 30, at most 50).
+   */
+  listPullRequests?(repo: string, opts?: ListPullRequestsOptions): Promise<PullRequestInfo[]>;
   /** Conversation comments and review comments of a pull request or issue, oldest first. */
   listComments?(repo: string, number: number, opts?: { pullRequest?: boolean }): Promise<ProviderComment[]>;
   /** Issues of a repo (no pull requests), open and closed, most recently updated first. */
   listIssues?(repo: string, opts?: { since?: string }): Promise<ProviderIssue[]>;
+  /** One issue by number (task VM-1056, op `issue.get`); null when it does not exist or is a pull request. */
+  getIssue?(repo: string, number: number): Promise<ProviderIssue | null>;
   /** Comments on an issue or pull request, then closes it when `close` is set. */
   commentIssue?(repo: string, number: number, body: string, opts?: { close?: boolean }): Promise<void>;
   /**

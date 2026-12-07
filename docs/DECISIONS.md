@@ -3789,3 +3789,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the return (earlier attempts were already judged). (3) Cost per finished task is all-time (work before the period
   belongs to the task), split equally among a run's tasks; controller and chat sessions never count as task cost and
   are always reported apart from work. (4) Throughput days are UTC days.
+- **2026-12-07 — Friendly integration commands reach the project's integration by role (task VM-1056).** (1) Runs
+  cannot read a project's roles (`integrations.read` is controllers-only), so `:ref` of the ops endpoints also takes a
+  role name (`repo_host`, `issue_sources`, …): the first usable integration the project's role resolves to.
+  `repo_host` falls back to the project's current git provider and `issue_sources` to the repo host, since issues come
+  from the repos' git provider until the tracker adapters (M18). An integration named like a role is reached by its id
+  then. (2) The generic git ops take `repo` as optional: without it the master picks the project's only non-reference
+  repo on that integration, else its workspace repo, else it refuses with the choices. (3) New generic git ops
+  `pr.list` (`GitProvider.listPullRequests`: one page, newest first, at most 50; GitLab's `closed` includes merged and
+  locked merge requests, as on the other providers) and `issue.get` (`GitProvider.getIssue`), which `vibem pr show` and
+  `vibem issue show` need.
