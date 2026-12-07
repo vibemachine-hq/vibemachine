@@ -2451,6 +2451,154 @@ test('controller chat works on a paused project (VM-160); the line says what pau
   expect(w.problems).toEqual([]);
 });
 
+test('tables and charts (VM-1003): a sortable table and dataset charts inline with tooltips, light and dark', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const request = (id: string, i: number, kind: 'table' | 'chart', spec: Record<string, unknown>) => ({
+    id: `01M97Z00000000000000000${id}`,
+    project_id: shop.id,
+    run_id: chat.id,
+    kind,
+    spec,
+    state: 'answered',
+    answer: { shown: true },
+    summary: spec.dataset ? 'shown: dataset' : 'shown: rows',
+    resolved_by: 'system',
+    delivered_to: null,
+    created_by: `run:${chat.id}`,
+    created_at: new Date(Date.now() + 2 * 3600_000 + i * 1000).toISOString(),
+    resolved_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  });
+  const day = (d: number) => new Date(Date.UTC(2026, 11, 1 + d)).toISOString();
+  const usage = {
+    columns: [
+      { key: 'at', label: 'Day', format: 'time' },
+      { key: 'acc_a', label: 'main subscription', format: 'usd', account_color: 2 },
+      { key: 'acc_b', label: 'チーム', format: 'usd', account_color: 9 },
+      { key: 'acc_none', label: 'no account', format: 'usd' },
+    ],
+    rows: Array.from({ length: 7 }, (_, i) => ({ at: day(i), acc_a: 1.5 + i, acc_b: i % 2 ? 0.75 : 0, acc_none: 0.2 })),
+    x: 'at',
+    series: ['acc_a', 'acc_b', 'acc_none'],
+    type: 'stacked',
+    generated_at: new Date().toISOString(),
+    note: 'Cost per day, last 7d · project shop',
+  };
+  const memory = {
+    columns: [
+      { key: 'at', label: 'Time', format: 'time' },
+      { key: 'memory', label: 'Memory', format: 'percent' },
+      { key: 'cpu', label: 'CPU', format: 'percent' },
+    ],
+    rows: Array.from({ length: 60 }, (_, i) => ({
+      at: new Date(Date.now() - (60 - i) * 60_000).toISOString(),
+      memory: i === 30 ? null : 40 + (i % 10) * 3,
+      cpu: 10 + (i % 7) * 5,
+    })),
+    x: 'at',
+    series: ['memory', 'cpu'],
+    type: 'line',
+    generated_at: new Date().toISOString(),
+    note: 'Node node-a, last 1h, averages per minute',
+  };
+  const data: Record<string, unknown> = { CH1: usage, CH2: memory };
+  const requests = [
+    request('TB1', 0, 'table', {
+      title: 'Run costs this week',
+      text: 'The three most expensive runs, **by cost**.',
+      rows: [
+        { run: 'dev VM-1003 tables and charts', cost: 1.25, tokens: 182_000, status: 'succeeded' },
+        {
+          run: 'test 夜間テスト run with a long non-Latin title that wraps',
+          cost: 3.5,
+          tokens: 412_500,
+          status: 'failed',
+        },
+        { run: 'merge', cost: 0.12, tokens: null, status: 'succeeded' },
+      ],
+      columns: [
+        { key: 'run', label: 'Run' },
+        { key: 'cost', label: 'Cost', format: 'usd' },
+        { key: 'tokens', label: 'Tokens', format: 'tokens' },
+        { key: 'status', label: 'Status' },
+      ],
+    }),
+    request('CH1', 1, 'chart', {
+      title: 'Account usage',
+      dataset: { name: 'account_usage', range: '7d', metric: 'cost' },
+    }),
+    request('CH2', 2, 'chart', {
+      title: 'Memory of node-a',
+      dataset: { name: 'node_history', node: '01M97Z0000000000000000NODE', range: '1h', metrics: ['memory', 'cpu'] },
+    }),
+  ];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: requests } }));
+  await page.route('**/api/v1/chat-requests/*/data', (r) => {
+    const id = r.request().url().split('/chat-requests/')[1]!.split('/')[0]!;
+    return r.fulfill({ json: data[id.slice(-3)] });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const table = page.locator('[data-testid="chat-request"][data-kind="table"]');
+    await expect(table).toContainText('Shown by');
+    await expect(table).toContainText('Run costs this week');
+    const rows = table.locator('tbody tr');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText('dev VM-1003');
+    // Sort by cost: the most expensive first, then the cheapest first.
+    await table.getByRole('button', { name: 'Cost' }).click();
+    await expect(table.getByRole('columnheader', { name: 'Cost' })).toHaveAttribute('aria-sort', 'descending');
+    await expect(rows.nth(0)).toContainText('$3.50');
+    await table.getByRole('button', { name: 'Cost' }).click();
+    await expect(table.getByRole('columnheader', { name: 'Cost' })).toHaveAttribute('aria-sort', 'ascending');
+    await expect(rows.nth(0)).toContainText('$0.12');
+    // Tokens: the empty value stays last either way.
+    await table.getByRole('button', { name: 'Tokens' }).click();
+    await expect(rows.nth(0)).toContainText('413k');
+    await expect(rows.nth(2)).toContainText('–');
+    await table.scrollIntoViewIfNeeded();
+    await check(page, w, info, `vm1003-table-${theme}`, { keepLayout: true });
+
+    const charts = page.locator('[data-testid="chat-request"][data-kind="chart"]');
+    await expect(charts).toHaveCount(2);
+    const stacked = charts.nth(0);
+    await expect(stacked.getByTestId('data-note')).toContainText('Cost per day, last 7d');
+    await expect(stacked.getByTestId('data-chart')).toHaveAttribute('data-type', 'stacked');
+    await expect(stacked.getByTestId('chart-legend')).toContainText('チーム');
+    await expect(stacked.getByTestId('chart-tooltip')).toContainText('max $7.70');
+    // The tooltip: the values of the bar under the pointer (the last day).
+    const plot = stacked.getByTestId('data-chart');
+    const box = (await plot.boundingBox())!;
+    await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2);
+    await expect(stacked.getByTestId('chart-tooltip')).toContainText('$7.50');
+    await stacked.scrollIntoViewIfNeeded();
+    await check(page, w, info, `vm1003-chart-stacked-${theme}`, { keepLayout: true });
+    // The chart as a table, sortable too.
+    await stacked.getByRole('radio', { name: 'Table' }).click();
+    await expect(stacked.locator('tbody tr')).toHaveCount(7);
+    await stacked.getByRole('radio', { name: 'Chart' }).click();
+
+    const line = charts.nth(1);
+    await expect(line.getByTestId('data-chart')).toHaveAttribute('data-type', 'line');
+    await expect(line.getByTestId('data-note')).toContainText('Node node-a');
+    const lbox = (await line.getByTestId('data-chart').boundingBox())!;
+    // A tap (pointer down) works like hovering on a phone.
+    await page.mouse.move(lbox.x + 2, lbox.y + lbox.height / 2);
+    await expect(line.getByTestId('chart-tooltip')).toContainText('Memory');
+    await expect(line.getByTestId('chart-tooltip')).toContainText('40%');
+    await line.scrollIntoViewIfNeeded();
+    await check(page, w, info, `vm1003-chart-line-${theme}`, { keepLayout: true });
+  }
+});
+
 test('controller before and after the first message: model chip, readable status line, HH:mm:ss turn time (VM-708)', async ({
   page,
 }, info) => {
