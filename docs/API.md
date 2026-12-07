@@ -302,11 +302,12 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   ref rules; `agent_branch_pattern` must contain `{run}`. `PATCH` (role is immutable; the workspace repo stays at
   ".") and `DELETE` honour `If-Match`; `DELETE` keeps the remote repository and refuses the workspace repo (409).
   Events `repo.created|updated|deleted`; `repo.pushed {repo_id, repo, branch, before, after}` when polling a generic
-  remote (task 334, every `git.poll_minutes`, default 5, 0 = off) or a provider repo's push webhook (task VM-784)
-  reports a branch moved, created or deleted outside VibeMachine (run branches and VibeMachine's own merges and file
-  commits are not reported). `repo.tagged {repo_id, repo, tag, sha}` when a provider push webhook reports a new tag
-  (Gitea/GitHub `push` of `refs/tags/*`, GitLab `tag_push`; task VM-989, pipeline `tag` triggers; the poller and the
-  built-in server do not report tags yet).
+  remote (task 334, every `git.poll_minutes`, default 5, 0 = off), a provider repo's push webhook (task VM-784) or a
+  push to a built-in repo (VM-1128) reports a branch moved, created or deleted outside VibeMachine (run branches and
+  VibeMachine's own merges and file commits are not reported). `repo.tagged {repo_id, repo, tag, sha}` when a
+  provider push webhook (Gitea/GitHub `push` of `refs/tags/*`, GitLab `tag_push`, Bitbucket `repo:push`; task
+  VM-989), a push to a built-in repo or the generic-remote poller (VM-1128; `sha` = the tagged commit) reports a new
+  or moved tag (pipeline `tag` triggers; deleted tags are not reported).
 
 ## Tasks and milestones
 | Method | Path | Scopes | CLI |

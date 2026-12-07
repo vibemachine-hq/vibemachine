@@ -9,7 +9,8 @@ import { memoryDb } from '../../test/db.js';
 import { listenOnTestPort } from '../../test/ports.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
-import { gitLsRemote, RemotePoller, type RemoteHeads } from './poll.js';
+import { gitLsRemote, gitLsTags, RemotePoller, type RemoteHeads } from './poll.js';
+import { parseRefUpdates } from './ref-events.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -80,6 +81,39 @@ describe('RemotePoller (task 334)', () => {
     expect(gen.credential).toBe('GH');
   });
 
+  it('tags (VM-1128): baseline first, then repo.tagged for new and moved tags, not for deleted ones', async () => {
+    mdb.repos.repos.create({ project_id: projectId, name: 'gen', remote: 'https://h/o/gen.git', credential: 'GH' });
+    let tags: RemoteHeads = { v1: sha('1') };
+    const p = new RemotePoller({
+      repos: mdb.repos,
+      vault: { reveal: () => 'bot:pw' },
+      events,
+      now: () => clock,
+      lsRemote: () => Promise.resolve({ ...remote }),
+      lsTags: () => Promise.resolve({ ...tags }),
+    });
+    expect(await p.poll()).toBe(0);
+    tags = { v1: sha('2'), v2: sha('3') };
+    expect(await p.poll()).toBe(2);
+    tags = { v2: sha('3') };
+    expect(await p.poll()).toBe(0);
+    const tagged = mdb.repos.events.list({ type: 'repo.tagged', order: 'asc' });
+    expect(tagged.map((e) => e.data)).toEqual([
+      expect.objectContaining({ repo: 'gen', tag: 'v1', sha: sha('2') }),
+      expect.objectContaining({ repo: 'gen', tag: 'v2', sha: sha('3') }),
+    ]);
+    expect(tagged[1]!.summary).toBe(`gen: tag v2 pushed on the remote (${sha('3').slice(0, 12)})`);
+    expect(pushed()).toEqual([]);
+  });
+
+  it('parseRefUpdates reads post-receive lines; all-zero ids are no commit', () => {
+    const zero = '0'.repeat(40);
+    expect(parseRefUpdates(`${zero} ${sha('a')} refs/tags/v1\n${sha('b')} ${zero} refs/heads/x\ngarbage\n`)).toEqual([
+      { ref: 'refs/tags/v1', before: null, after: sha('a') },
+      { ref: 'refs/heads/x', before: sha('b'), after: null },
+    ]);
+  });
+
   it('honours git.poll_minutes (0 = off) and survives remote failures', async () => {
     mdb.repos.repos.create({ project_id: projectId, name: 'gen', remote: 'https://h/o/gen.git', credential: 'GH' });
     const seen: { url: string; user: string }[] = [];
@@ -106,7 +140,7 @@ describe('RemotePoller (task 334)', () => {
     expect(logs).toEqual(['remote poll failed']);
   });
 
-  it('gitLsRemote lists the heads of a smart-HTTP remote with the credential', async () => {
+  it('gitLsRemote lists the heads, gitLsTags the tags of a smart-HTTP remote with the credential', async () => {
     const tmp = await mkdtemp(join(tmpdir(), 'vibem-poll-'));
     try {
       const bare = join(tmp, 'r.git');
@@ -126,7 +160,9 @@ describe('RemotePoller (task 334)', () => {
         '-m',
         'x',
       ]);
-      execFileSync('git', ['-C', work, 'push', '--quiet', bare, 'main', 'main:dev']);
+      execFileSync('git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', '-m', 'r', 'v1']);
+      execFileSync('git', ['-C', work, 'tag', 'light']);
+      execFileSync('git', ['-C', work, 'push', '--quiet', bare, 'main', 'main:dev', 'v1', 'light']);
       const head = execFileSync('git', ['-C', work, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
       let url = '';
       let close: () => Promise<void> = () => Promise.resolve();
@@ -137,6 +173,8 @@ describe('RemotePoller (task 334)', () => {
       });
       try {
         expect(await gitLsRemote(url, { username: 'bot', password: 'poll-334' })).toEqual({ main: head, dev: head });
+        // Annotated tags name their commit, not the tag object (VM-1128).
+        expect(await gitLsTags(url, { username: 'bot', password: 'poll-334' })).toEqual({ v1: head, light: head });
         await expect(gitLsRemote(url, { username: 'bot', password: 'wrong' })).rejects.toThrow(/ls-remote/);
       } finally {
         await close();

@@ -6421,8 +6421,13 @@ Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 outcome (`run`, `conditions`, `throttled`); the loop guard counts fires that started a run. A `run.merged` event
 counts only for a real merge (`result.status` merged or fast-forward, not the branch cleanup). A schedule's first
 due slot is the first one after the pipeline's last change. Webhook deliveries without `X-VibeMachine-Delivery` are
-not deduped. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`); the
-built-in server and the generic-remote poller do not report tags yet (VM-1128). Windows reuse the work-window
+not deduped. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`), from
+the built-in server and from the generic-remote poller (VM-1128): every built-in repo has a `post-receive` hook that
+appends a push's ref updates to a per-request file the HTTP handler names (`VIBEM_PUSH_LOG`); after the push the
+master publishes `repo.pushed` for branch changes (run branches and its own merge/file commits left out) and
+`repo.tagged` for new or moved tags. The poller also lists tags (`git ls-remote --tags`, an annotated tag's peeled
+commit; the first poll only records) and publishes `repo.tagged` for new or moved ones. Deleted tags are not
+reported. Windows reuse the work-window
 matcher; waiting runs are moved on by the same 30 s tick. The approval card is an owner-only `approval` item (gate
 `pipeline`) linked to its run by `dedup_key` `pipeline-run:<run id>`.
 

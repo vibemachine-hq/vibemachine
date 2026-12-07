@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { listenOnTestPort } from '../../test/ports.js';
 import { buildApp } from '../app.js';
@@ -244,6 +244,22 @@ describe('built-in git over smart HTTP (task 322)', () => {
       expect(denied.out).toContain('main is protected');
       expect((await agit(work, 'push', url(owner), 'HEAD:refs/heads/main')).ok).toBe(true);
       expect(git(provider.repoDir('alpha-workspace'), 'rev-parse', 'main')).toBe(git(work, 'rev-parse', 'HEAD'));
+      // VM-1128: pushes publish repo.pushed (not for run branches or the refused push) and repo.tagged for new tags.
+      const head = git(work, 'rev-parse', 'HEAD');
+      git(work, '-c', 'user.name=r', '-c', 'user.email=r@r', 'tag', '-a', '-m', 'release', 'v1');
+      expect((await agit(work, 'push', url(owner), 'refs/tags/v1')).ok).toBe(true);
+      const events = (type: string) => mdb.repos.events.list({ type, project_id: a.id, order: 'asc' });
+      await vi.waitFor(() => expect(events('repo.tagged')).toHaveLength(1), { timeout: 5_000, interval: 50 });
+      expect(events('repo.tagged')[0]!.data).toEqual({
+        repo_id: ws.id,
+        repo: 'workspace',
+        tag: 'v1',
+        sha: git(work, 'rev-parse', 'v1'),
+      });
+      expect(events('repo.pushed').map((e) => e.data)).toEqual([
+        expect.objectContaining({ repo_id: ws.id, branch: 'main', after: head }),
+      ]);
+      expect(events('repo.pushed')[0]!.summary).toContain('on the built-in git server');
       // The master's own credential (mirror pushes) reads every repo.
       const self = await provider.gitCredential();
       expect((await agit(tmp, 'ls-remote', url(self!.password, 'beta-workspace'))).ok).toBe(true);
