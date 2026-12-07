@@ -26,6 +26,7 @@ import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountDot } from '../ui/accountColors.js';
 import { AccountsSection } from './usage/AccountsSection.js';
 import { EfficiencySection } from './usage/EfficiencySection.js';
+import { NodesSection } from './usage/NodesSection.js';
 import { SpendSection } from './usage/SpendSection.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 
@@ -354,6 +355,8 @@ export function UsagePage() {
       />
       {/* Per account: limit windows, plan, capacity, forecast and their history (VM-1008). */}
       <AccountsSection range={range} />
+      {/* Per node: CPU, memory used vs reserved by runs, disk and runs, with the runs behind a bucket (VM-1011). */}
+      <NodesSection range={range} />
       {/* Side by side on wide screens: a full 1240 px row left ~750 px between a name and its numbers (VM-433). */}
       <div className="grid min-w-0 items-start gap-3 min-[1600px]:grid-cols-2">
         <Breakdown

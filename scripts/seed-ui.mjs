@@ -562,6 +562,12 @@ const t3 = r.tasks.create({
   status: 'in_progress',
 });
 
+function seedResources(mode) {
+  const memory_mb = mode === 'test' ? 4096 : mode === 'dev' ? 3072 : 1024;
+  const amounts = { cpus: 2, memory_mb, pids: 1024, disk_gb: 10 };
+  return { limits: amounts, requests: amounts };
+}
+
 function run(project, mode, status, minAgo, task, usage) {
   const created = r.runs.create({
     project_id: project.id,
@@ -576,7 +582,11 @@ function run(project, mode, status, minAgo, task, usage) {
   });
   r.runs.update(created.id, {
     started_at: iso(minAgo),
-    ...(['running', 'starting', 'queued'].includes(status) ? {} : { ended_at: iso(minAgo - 20) }),
+    // Ended runs carry their memory request: the Usage page's reserved memory (VM-1011). Live runs keep none, so the
+    // node's current reservations stay as other screens expect them.
+    ...(['running', 'starting', 'queued'].includes(status)
+      ? {}
+      : { ended_at: iso(minAgo - 20), resources: seedResources(mode) }),
     usage: {
       input: usage,
       output: Math.round(usage / 5),

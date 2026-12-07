@@ -3517,6 +3517,15 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (the reported use, 0 after a reported reset passed, and whether it is limited) into 15-minute buckets
   (`account_samples`: highest use, limited minutes; kept 30 days); `GET /usage/accounts?range=24h|7d|30d` rolls them up
   to 15 min / 1 h / 4 h.
+  **Nodes** section (task VM-1011, `GET /usage/nodes?range=24h|7d|30d`): per node four charts over the range in
+  15 min / 1 h / 4 h buckets — CPU (average), memory used (average, from the node resource history's 15-minute buckets)
+  against the memory **reserved** by the runs placed on it (their memory request, time-weighted over the bucket; the
+  peak is kept too), disk use, and the runs running at once (bars). Reserved and the counts come from the runs' start
+  and end (a run still running counts until now; one that ended without an end time, or an `idle` session without
+  one, counts only at its start), so the gap between what placement reserves and what the node uses shows (VM-947).
+  Hovering or touching a chart sets one crosshair on all four charts of the node with the bucket's values and lists
+  the runs active in it (mode, run, first task, project, memory request), linked; the report carries at most 2000
+  runs of the range, newest first (`runs_truncated`).
   **Usage insights** (task VM-1007): usage is also kept per run, model and hour (table `run_usage`, written with the
   minute buckets, backfilled from the runs' totals at their start hour). `GET /usage/breakdown` groups a period by
   project, mode, lane, milestone, task, account, model or run (a run on several tasks or milestones is split equally),

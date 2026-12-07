@@ -33,6 +33,7 @@ import {
   SetupTokenPrompt,
   SetupTokenStart,
 } from '../schemas/account.js';
+import { NodeUsageQuery, NodeUsageReport } from '../schemas/node-usage.js';
 import {
   AuthChangePasswordBody,
   AuthMe,
@@ -3000,6 +3001,16 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: AccountUsageQuery,
     response: AccountUsageReport,
+  },
+  getNodeUsage: {
+    method: 'GET',
+    path: '/usage/nodes',
+    summary:
+      'Per node: CPU, memory used vs reserved by runs, disk and run counts over 24 h / 7 d / 30 d, with the runs placed in the range (task VM-1011)',
+    tags: ['usage'],
+    scopes: [O, CG],
+    query: NodeUsageQuery,
+    response: NodeUsageReport,
   },
 
   // ── Artifacts (SPEC §17.5) ──────────────────────────────────────────────

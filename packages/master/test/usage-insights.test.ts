@@ -1,7 +1,7 @@
 // Usage insights (task VM-1007): per-run usage grouped by project/mode/lane/milestone/task/account/model, work and
 // controller/chat sessions apart, and the efficiency figures (wasted spend, cost per finished task, cache savings,
 // throughput) on a fixed fixture.
-import type { AccountUsageReport, UsageBreakdown, UsageEfficiency } from '@vibem/shared';
+import type { AccountUsageReport, NodeUsageReport, UsageBreakdown, UsageEfficiency } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -369,5 +369,73 @@ describe('GET /usage/accounts (VM-1008)', () => {
       { at: '2026-11-25T11:00:00.000Z', five_hour: 0.4, weekly: 0.2, limited_min: 5 },
     ]);
     expect((await get<AccountUsageReport>('/usage/accounts')).range).toBe('7d');
+  });
+});
+
+describe('GET /usage/nodes (VM-1011)', () => {
+  it("reports each node's history with reserved memory, run counts and the runs active in the range", async () => {
+    const r = db.repos;
+    const node = r.nodes.create({ name: 'pi', arch: 'arm64' } as never);
+    r.nodes.create({ name: 'idle', arch: 'arm64' } as never);
+    const project = r.projects.create({ slug: 'nodes', name: 'Nodes' });
+    const task = r.tasks.create({
+      project_id: project.id,
+      title: 'one',
+      type: 'feature',
+      status: 'in_progress',
+    } as never);
+    r.nodeSamples.add(node.id, '15m', '2026-11-25T11:00:00.000Z', {
+      cpu: 40,
+      mem_used_mb: 3000,
+      mem_total_mb: 8000,
+      disk_used_mb: 500,
+      disk_total_mb: 1000,
+    });
+    const mk = (started_at: string, ended_at: string | null, memory_mb: number, status: 'running' | 'succeeded') => {
+      const run = r.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'sonnet',
+        effort: 'low',
+        status,
+        task_ids: [task.id],
+      });
+      const amounts = { cpus: 1, memory_mb, pids: 100, disk_gb: 1 };
+      r.runs.update(run.id, {
+        node_id: node.id,
+        started_at,
+        ended_at,
+        resources: { limits: amounts, requests: amounts },
+      } as never);
+      return run;
+    };
+    const live = mk('2026-11-25T11:00:00.000Z', null, 3000, 'running');
+    const done = mk('2026-11-25T11:15:00.000Z', '2026-11-25T11:30:00.000Z', 2000, 'succeeded');
+    mk('2026-11-20T11:00:00.000Z', '2026-11-20T12:00:00.000Z', 2000, 'succeeded'); // before the range
+
+    const rep = await get<NodeUsageReport>('/usage/nodes');
+    expect(rep).toMatchObject({ range: '24h', step_s: 900, runs_truncated: false, until: '2026-11-25T12:00:00.000Z' });
+    expect(rep.nodes.map((n) => n.name)).toEqual(['idle', 'pi']);
+    const pi = rep.nodes.find((n) => n.name === 'pi')!;
+    expect(pi.samples.map((s) => s.at)).toEqual([
+      '2026-11-25T11:00:00.000Z',
+      '2026-11-25T11:15:00.000Z',
+      '2026-11-25T11:30:00.000Z',
+      '2026-11-25T11:45:00.000Z',
+    ]);
+    expect(pi.samples[0]).toMatchObject({ cpu_pct: 40, memory_used_mb: 3000, reserved_mb: 3000, runs: 1 });
+    expect(pi.samples[1]).toMatchObject({
+      reserved_mb: 5000,
+      reserved_max_mb: 5000,
+      runs: 2,
+      runs_max: 2,
+      cpu_pct: null,
+    });
+    expect(pi.samples[3]).toMatchObject({ reserved_mb: 3000, runs: 1 });
+    expect(rep.runs.map((x) => x.id)).toEqual([done.id, live.id]);
+    expect(rep.runs[0]).toMatchObject({ node_id: node.id, task_key: task.key, task_count: 1, memory_mb: 2000 });
+    expect(rep.runs[1]).toMatchObject({ ended_at: null, status: 'running' });
+    expect((await get<NodeUsageReport>('/usage/nodes?range=30d')).step_s).toBe(4 * 3600);
   });
 });
