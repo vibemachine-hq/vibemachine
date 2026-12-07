@@ -30,11 +30,15 @@ describe('capability catalog', () => {
 
   it('shipped defaults are today’s rights (VM-803 §2.2)', () => {
     const d = (role: (typeof PERMISSION_ROLES)[number], id: string) => value({}, role, id);
-    // Runs: no bulk filing, no run monitor/jobs, no entity history; controllers do.
-    for (const id of ['tasks.create_bulk', 'runs.inspect', 'activity.history']) {
+    // Runs: no cancel of any task, no run monitor/jobs, no entity history; controllers do.
+    for (const id of ['tasks.cancel', 'runs.inspect', 'activity.history']) {
       expect(d('dev', id), id).toBe('deny');
       expect(d('research', id), id).toBe('deny');
       expect(d('project_controller', id), id).toBe('allow');
+    }
+    // VM-880: every role files tasks one by one and in bulk (runs: create ops only, checked by the service).
+    for (const role of PERMISSION_ROLES) {
+      for (const id of ['tasks.create', 'tasks.create_bulk']) expect(d(role, id), `${role} ${id}`).toBe('allow');
     }
     // VM-883: every role reads runs (dev/test/merge: related runs, scoped by the service), searches its project and
     // reads its activity; research, design and chat runs read the project inbox.
@@ -94,11 +98,11 @@ describe('capability catalog', () => {
 
 describe('resolvePermission', () => {
   it('project beats global beats the default; inside a layer exact beats group beats *', () => {
-    const global = { dev: { tasks: { create_bulk: 'allow', '*': 'ask' }, '*': 'deny' } as Doc };
-    expect(resolvePermission({ global }, 'dev', 'tasks.create_bulk')).toMatchObject({
+    const global = { dev: { tasks: { cancel: 'allow', '*': 'ask' }, '*': 'deny' } as Doc };
+    expect(resolvePermission({ global }, 'dev', 'tasks.cancel')).toMatchObject({
       value: 'allow',
       source: 'global',
-      key: 'tasks.create_bulk',
+      key: 'tasks.cancel',
       default: 'deny',
     });
     expect(resolvePermission({ global }, 'dev', 'tasks.read')).toMatchObject({ value: 'ask', key: 'tasks.*' });
@@ -107,7 +111,7 @@ describe('resolvePermission', () => {
     expect(resolvePermission({ global }, 'test', 'memory.read')).toMatchObject({ value: 'allow', source: 'default' });
     // A project's wildcard beats the global exact key: the project widens or narrows for its runs.
     const project = { dev: { '*': 'allow' } as Doc };
-    expect(resolvePermission({ global, project }, 'dev', 'tasks.create_bulk')).toMatchObject({
+    expect(resolvePermission({ global, project }, 'dev', 'tasks.cancel')).toMatchObject({
       value: 'allow',
       source: 'project',
       key: '*',

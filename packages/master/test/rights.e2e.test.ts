@@ -414,18 +414,20 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         call: (f) => ['POST', `/tasks/${f.original.id}/reopen`, {}],
       },
       {
+        // VM-880: research and design runs file any type (as backlog unless their task allows ready follow-ups).
         row: 'tasks.create: a feature',
-        expect: 'ok ok ok ok 403 403 ok ok ok',
+        expect: ALL_OK,
         call: (f, r) => ['POST', `/projects/${pid(f)}/tasks`, { title: `feature by ${r}`, type: 'feature' }],
       },
       {
         row: 'tasks.create: a P0 bug',
-        expect: 'ok ok ok ok 403 403 ok ok ok',
+        expect: ALL_OK,
         call: (f, r) => ['POST', `/projects/${pid(f)}/tasks`, { title: `bug by ${r}`, type: 'bug', priority: 0 }],
       },
       {
+        // VM-880: run tokens file in bulk too (create ops only; tasks.test.ts and research-link.test.ts check the rest).
         row: 'tasks.create_bulk: bulk file',
-        expect: CTL_ONLY,
+        expect: ALL_OK,
         call: (f, r) => [
           'POST',
           '/tasks/bulk',

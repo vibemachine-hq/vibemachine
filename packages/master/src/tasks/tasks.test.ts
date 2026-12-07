@@ -375,7 +375,15 @@ describe('POST /tasks/bulk (task 19)', () => {
     ]);
     expect((await call('GET', `/tasks/${foreign.key}`)).status).toBe(200);
     expect((await call('POST', '/tasks/bulk', { ops: [] })).status).toBe(400);
-    expect((await call('POST', '/tasks/bulk', { ops: [{ op: 'delete', id: 'x' }] }, runToken('dev'))).status).toBe(403);
+    // Run tokens file in bulk (VM-880), but their delete ops are refused op by op.
+    const runBulk = await call<TaskBulkResult>(
+      'POST',
+      '/tasks/bulk',
+      { ops: [{ op: 'delete', id: 'x' }] },
+      runToken('dev'),
+    );
+    expect(runBulk.status).toBe(200);
+    expect(runBulk.body.results[0]).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   });
 
   it('imports a 100-task backlog with backward and forward dependencies', async () => {

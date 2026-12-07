@@ -9,10 +9,10 @@ describe('permissionsSummary (task VM-902)', () => {
     const text = permissionsSummary('test', effectivePermissions({}, 'test'), { runId: 'R1' });
     expect(text).toMatch(/^## Your permissions \(Test runs\)\nFixed at this run’s start/);
     expect(text).toContain('`vibem permissions show --run R1`');
-    expect(text).toContain('- May: tasks (read, create, note, edit,');
+    expect(text).toContain('- May: tasks (read, create, create_bulk, note, edit,');
     // Test runs verify, dev runs do not.
     expect(text).toMatch(/- May: tasks \([^)]*verify/);
-    expect(text).toMatch(/- May not: tasks \(create_bulk, start, review,/);
+    expect(text).toMatch(/- May not: tasks \(start, review,/);
     expect(text).toContain('safety (all)');
     expect(text).not.toContain('Must ask');
     expect(text).not.toContain('Changed by the owner');

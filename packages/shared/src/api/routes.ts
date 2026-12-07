@@ -1546,7 +1546,8 @@ export const routes = defineRoutes({
     path: '/tasks/bulk',
     summary: 'Apply many task operations',
     tags: ['tasks'],
-    scopes: [O, C],
+    // Run tokens: create ops only (VM-880), each checked like a single create.
+    scopes: [O, C, R],
     body: TaskBulkRequest,
     response: TaskBulkResult,
   },

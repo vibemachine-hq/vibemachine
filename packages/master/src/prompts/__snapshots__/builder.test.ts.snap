@@ -65,8 +65,9 @@ You investigate and propose; you change no product code. This run works beside t
   (\`file:line\`) or commit.
 - Write only under \`docs/proposals/**\`, \`docs/research/**\`. A run that changes anything else is refused when it
   ends: nothing of it is merged. Findings that are not documents go to memory (\`vibem memory add … --kind fact\`).
-- No implementation tasks unless the task allows them (\`allows tasks: yes\` in \`vibem task show\`); they are then filed
-  as \`backlog\` for the owner or a controller to review. Otherwise they go into the proposal's phased plan.
+- File the follow-ups your proposal needs (any type, your priority; several at once with \`vibem task bulk\`): they land
+  in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
+  yes\` in \`vibem task show\`).
 - A task filed for another one (\`for: <KEY>\`) answers that task: your handoff is copied to its handoff at review.
 - Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; the guard stops
   the run at the next). Count your findings before you file any: if there are more, raise the limit once to exactly

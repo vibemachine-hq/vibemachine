@@ -310,7 +310,7 @@ export const tasks = sqliteTable(
     parent_id: text('parent_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
     /** The task a research task answers (VM-225): its findings flow back there when it goes to review. */
     for_task_id: text('for_task_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
-    /** A side run working on this task may file implementation tasks (as backlog) (VM-225). */
+    /** A side run working on this task may file ready follow-ups; without it they land in backlog (VM-225, VM-880). */
     allow_tasks: bool('allow_tasks').notNull().default(false),
     depends_on: json<string[]>('depends_on').notNull(),
     labels: json<string[]>('labels').notNull(),

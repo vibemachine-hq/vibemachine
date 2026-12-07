@@ -99,8 +99,10 @@ const TEST_ROLES = { test: A, parallel_test: A } as const;
 const CATALOG: Record<string, Record<string, Spec>> = {
   tasks: {
     read: all('Read tasks of the project', { read: true }),
-    create: all('File tasks (research and design runs: their own types unless the task allows more)'),
-    create_bulk: ctl('File many tasks in one call'),
+    // VM-880: research and design runs file any type, as backlog unless one of their tasks has allow_tasks.
+    create: all('File tasks (research and design runs: other types as backlog unless the task allows ready ones)'),
+    // VM-880: runs too, create ops only (their update, delete and action ops are refused).
+    create_bulk: all('File many tasks in one call (runs: create ops only)'),
     // Every role since VM-879: notes are append-only, signed and audited and destroy nothing (SPEC §12.1).
     note: all('Append a note to any task of the project'),
     // Runs: related tasks only (held or filed, their parent, subtasks and asking task), priority only on tasks they
@@ -125,7 +127,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     delete: ctl('Delete tasks'),
     wait_owner: all('Send a task to an owner check (wait-owner)'),
     set_status: ctl('Set any task status (reopen, unready, status)'),
-    allow_tasks: ctl('Let a task file tasks (allow_tasks)'),
+    allow_tasks: ctl('Let side runs on a task file ready follow-ups (allow_tasks)'),
     history_revert: ctl('Revert task history'),
   },
   memory: {

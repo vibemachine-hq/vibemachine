@@ -323,7 +323,7 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
 | GET | /tasks/:id/notes → `{items: TaskNote[]}` newest first (also in `vibem task show`; `GET …/tasks/next` adds `notes` = the newest 10 and `notes_total`) | O R C | `vibem task show <key>` |
 | POST | /projects/:id/followups `{title, description?, when: "merged:<KEY>" \| "deployed:<KEY>[@<env>]" \| "answered:<inbox id>", for?: dev\|controller}` → 201 `{followup: Followup {id, project_id, task_id, kind, ref_id, env, for, status waiting\|fired\|cancelled, when, created_by, created_at, fired_at}, task}` (task VM-887, SPEC §4.3 "Follow-ups"): a `backlog` task (label `followup`) plus its trigger; fires at once when it already holds. Fired: `dev` → the task goes `ready`; `controller` → a message to the project controller, the task stays in the backlog; event `followup.fired` `{followup, task, note}`. 400 malformed `when`, unknown task/item/environment, cancelled task. Capability `followup.create` | O C R | `vibem followup "<what>" [-d details] --when … [--for controller]` (MCP `add_followup`) |
 | POST | /tasks/:id/assumptions `{text}` → `Task` — records the assumption and raises a low-urgency `assumption` inbox item ("agent decision", task VM-97) linked to the task and the run; the task's assumption ends with `(inbox <id>; open until answered)` | R | `vibem assume <key> "<text>"` |
-| POST | /tasks/bulk `{ops:[…]}` | O C | `vibem task bulk [-f file.json] < file.json` (JSON `{ops}` or an array; create ops default to `--project`; exit 1 when an op failed) |
+| POST | /tasks/bulk `{ops:[…]}` | O C R | `vibem task bulk [-f file.json] < file.json` (JSON `{ops}` or an array; create ops default to `--project`; exit 1 when an op failed) |
 | GET/POST/PATCH/DELETE | /projects/:id/milestones[/:mid] (`:mid` = key `M1` or ULID; responses add `progress {total, done, cancelled, open}`; list by `order`, then key) | O C, R read | `vibem milestone ls\|show\|add\|set\|rm` |
 | GET/POST/DELETE | /projects/:id/pause-points[/:pid] (task VM-95, opt-in) — `PausePointCreate {after_tasks?: [KEY\|ULID] \| after_milestone?: M5\|ULID \| after_cycle?: true (exactly one), on?: review\|done (tasks; default done), fixups?: leave\|include (after_cycle; default leave), focus?, allow?: [KEY], recurring? (not with after_cycle)}` → 201 `PausePoint {id, project_id, trigger {kind: tasks, task_ids, on} \| {kind: milestone, milestone_id} \| {kind: cycle, task_ids, fixups}, label, focus, allow, recurring, created_by, created_at, fired_at, waiting?}`; list pending first. **Pause after cycle** (`after_cycle`, task VM-945, SPEC §6.2): a `cycle` point over the tasks in progress or in review and the active runs' tasks; while pending the project drains — `tasks/next` gives dev and side-mode runs no new task (with `fixups: include` only the cycle's tasks), merge and test work as usual — and `waiting` lists what it still waits for (active runs, merges in flight, the cycle's merge tasks, its tasks in review). It fires when `waiting` is empty: the pause and the question `Paused after the cycle — check and resume` with done/merged/tested/left-over tasks. Already draining → the pending point; nothing in flight → fires at once; a paused project → 409. `POST /projects/:id/resume` on an active, draining project removes the point (cancel). When the condition holds (all tasks reached `on` — done also counts for review, cancelled ones count as reached; or every non-cancelled task of the milestone is done) the project is paused (`project.paused`, actor `system`), the point is marked fired (one-shot unless recurring; a point true when added fires at once) and one open question `Paused: <label> — check and resume` (options Resume now / Keep paused; Resume now resumes; resuming the project resolves it) is created. Events `pause_point.created\|fired\|deleted`. While a focused point is pending `tasks/next` offers only its tasks (milestone: the milestone's tasks) and `allow`. A paused project refuses only automatic run starts (scheduler, OOM retries, schedules, automations: 409 `project_paused`, task VM-939); runs keep taking tasks and the owner and controllers start runs by hand | O C | `vibem pause-point add --after-task K[,K] [--on review] \| --after-milestone M5 \| --after-cycle [--fixups include] [--focus] [--allow K,…] [--recurring]`, `ls`, `rm <id>` |
 | POST | /projects/:id/milestones/:mid/check `{passed, note?}` — acceptance check: passed sets `checked {at, by, note}`, failed clears it | O C, R (test runs) | `vibem milestone check <mid> --passed\|--failed [-m note]` |
@@ -376,9 +376,10 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
 - `for_task_id` (VM-225, `vibem task add --type research --for <KEY>`; a `design` task filed for `<KEY>` also adds itself to `<KEY>`'s `depends_on`, VM-523): the asking task, same project, not the task
   itself; `null` detaches. When the task goes to review (`POST /tasks/:id/review`), `Findings of <KEY> (<title>):
   <handoff>` is put in front of the asking task's handoff (`task.updated`, `action: findings`). `allow_tasks`
-  (`--allow-tasks` / `--no-allow-tasks`): a side run (research) working on the task may file tasks outside its mode's
-  task types, always as `backlog`; without it a side run gets 403 for them. A side run never sends `allow_tasks:
-  true`, and no run changes it on an existing task (403).
+  (`--allow-tasks` / `--no-allow-tasks`): a side run (research, design) working on the task may file `ready` follow-ups
+  (the status it asks for); without it a side run files tasks outside its mode's task types as `backlog` whatever
+  status it asked for (VM-880; before, 403). A side run never sends `allow_tasks: true`, and no run changes it on an
+  existing task (403).
 - `POST /tasks/bulk` (≤ 1000 ops): ops run in order and independently (`results[i].ok`, `error.code`); a create op
   may carry `ref` (alias, e.g. an external id) that other ops in the request use as `id`, `depends_on` or
   `parent_id`; dependencies on aliases created later are applied after all ops — if they fail, the created task is
@@ -387,7 +388,11 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   ok result shows the task as stored after the rollbacks. A `ref` repeated in one
   request → that op fails with `validation_failed`. Create ops are checked for duplicates like single creates
   (VM-1021), against the open tasks and the ops before them (`possible_duplicate` per op; `task.allow_duplicate`). Project controllers only reach their
-  project (others → `not_found` per op).
+  project (others → `not_found` per op). Run tokens (VM-880) send create ops only, in their own project: each is
+  checked like `POST /projects/:id/tasks` (side-run gate, source, `max_attempts`, duplicates); their `update`,
+  `delete` and `action` ops fail with `forbidden` (the single routes keep the run's scope). Every create op counts
+  against `guards.run.<mode>.tasks_created`; a request that would pass the limit is refused whole (429
+  `guard_exceeded`) and stops the run.
 
 ## Lanes (SPEC §17.35, task 474)
 | Method | Path | Scopes | CLI |

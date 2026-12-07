@@ -2160,7 +2160,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   gets 403 for tasks outside its mode's task types unless one of its tasks has `allow_tasks`, and such tasks are forced
   to `backlog` so the owner or a controller reviews them before any run picks them up. A side run cannot grant
   `allow_tasks` (it would let research tasks it files escalate), and `allow_tasks` is run-locked on existing tasks. The
-  dev harness gains one line on `--type research --for` (dev token budget 1600 → 1650).
+  dev harness gains one line on `--type research --for` (dev token budget 1600 → 1650). *Amended 2026-12-07 (VM-880):
+  side runs file any type without `allow_tasks`, as `backlog`; `allow_tasks` now lets them file `ready` follow-ups.*
 - **2026-12-02 — Research runs are configured and prompted like the work modes (task VM-262, owner request).** The
   research harness is seeded as the global `research` prompt (with its fingerprint in `HARNESS_PREVIOUS`, so an
   unedited prompt keeps following the built-in text and the mode's `write_paths`/`max_tasks`, and an owner's edit wins)
@@ -3641,3 +3642,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   without a project-wide `runs.read`) instead of filtering hits, so counts stay right. Transcript reads by another run
   write one `run.read` event per reader/run pair (looked up in the events table, so polling a live transcript writes
   one event); log and show reads are not audited, controllers' reads neither.
+- **2026-12-07 — Side runs file any task type into backlog; run tokens file in bulk (task VM-880, VM-803 T-filing;
+  amends the VM-225 entry of 2026-12-02).** Research and design runs could not file the implementation tasks their
+  proposals found without a task that had `allow_tasks`, which cost a controller round-trip per research task (Run
+  requests #8, #20, #25) and protected nothing the backlog does not: those tasks were forced to `backlog` anyway. Now a
+  side run files tasks of any type without `allow_tasks`, always as `backlog` whatever status it asked for, with the
+  priority it chooses; its own mode's types are filed as asked, as before. A side run still never sets `allow_tasks`
+  (403) and no run changes it later. `allow_tasks` keeps one meaning (owner question Q5, the proposal's
+  recommendation; the owner's answer was not readable from the run): side runs working on that task may file `ready`
+  follow-ups (the status they ask for). Run tokens may call `POST /tasks/bulk` (`tasks.create_bulk` now allowed for
+  every role, scope `R` on the route): create ops only, each checked by the same `create` path as a single create
+  (side-run gate, source, `max_attempts`, duplicates); update, delete and action ops fail per op with `forbidden`
+  rather than refusing the whole request, matching the per-op semantics bulk already has (project confinement is
+  per op too) and keeping the run's single-route scopes (VM-886) the only way it edits. The runaway guard counted
+  bulk create ops already (`guards.run.<mode>.tasks_created`); a request that would pass the limit is refused whole
+  and stops the run. Research and design harness texts name the rule and `vibem task bulk`; CLI help of
+  `--allow-tasks` / `--no-allow-tasks` and `task bulk` updated.
