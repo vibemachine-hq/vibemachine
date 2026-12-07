@@ -10524,7 +10524,10 @@ test('memory cosmetics: decision tag not orange, kind chips wrap on phones, shor
     for (const name of ['All', 'State', 'Decisions', 'Facts', 'Summaries', 'Notes']) {
       await expect(page.getByRole('button', { name: new RegExp(`^${name}`) }).first()).toBeInViewport({ ratio: 1 });
     }
-    // Run tags: the short id of the runs list, never the raw lowercase ULID.
+    // Run tags: the short id of the runs list, never the raw lowercase ULID (on run summaries: their chip is off by
+    // default since VM-1018).
+    await page.getByRole('button', { name: 'Summaries', exact: true }).click();
+    await expect(page).toHaveURL(/kinds=state%2Cdecision%2Cfact%2Crun_summary|kinds=state,decision,fact,run_summary/);
     await expect(page.getByText(/#run:[0-9a-z]{26}/)).toHaveCount(0);
     await expect(page.getByText(/#run [0-9a-z]{8}/).first()).toBeVisible();
     await check(page, w, info, `memory428-${theme}`);

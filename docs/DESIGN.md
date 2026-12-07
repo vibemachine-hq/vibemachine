@@ -294,7 +294,9 @@ palette still jumps to Activity, Jobs and History by name.
   model select yet).
 - **Memory** (`Memory`): left full-text search + kind chips (State, Decisions, Facts, Run summaries, Notes) and
   `MemoryItem` list (superseded entries greyed with pill); right `MarkdownViewer` for the ADR with History /
-  Supersede / Edit, tags + linked tasks, export path and "Export now".
+  Supersede / Edit, tags + linked tasks, export path and "Export now". VM-1018: the kind chips (All, State,
+  Decisions, Facts, Summaries, Notes) toggle each kind, kept in the URL (`?kinds=`); without a choice the page opens
+  with State, Decisions and Facts and a line names the hidden kinds; a search without a choice covers every kind.
 - **Repos** (`Repos`): git-provider line (Gitea URL, machine account, token state, Re-issue token, + Add repo);
   grid of `RepoCard`s — workspace, code (PR mode), reference (read-only, pinned) — with integration strategy
   segmented `direct | pull request` per repo.
