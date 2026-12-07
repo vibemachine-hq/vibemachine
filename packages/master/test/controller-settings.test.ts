@@ -67,9 +67,8 @@ const OWNER_ONLY: Record<string, string> = {
   create_account: 'task 427',
   delete_account: 'task 427',
   login_account: 'task 427',
-  // VM-346: the global controller edits account metadata, automations (no deploys, no secret values) and git providers
+  // VM-346: the global controller edits account metadata, automations (no secret values) and git providers
   // (no URL/token changes); adding a provider binds a credential to a URL and stays the owner's.
-  create_automation_from_template: 'decision 60 (its templates deploy)',
   add_git_provider: 'decision 59',
   accept_known_host: 'decision 58 (repo credentials)',
   delete_known_host: 'decision 58 (repo credentials)',
@@ -79,9 +78,6 @@ const OWNER_ONLY: Record<string, string> = {
   restore_project: 'decision 65',
   purge_project: 'decision 65',
   get_deletion_plan: 'decision 65',
-  create_environment: 'environment actions run scripts on the master (task 160)',
-  patch_environment: 'environment actions run scripts on the master (task 160)',
-  delete_environment: 'environment actions run scripts on the master (task 160)',
 };
 
 describe('controller settings coverage (task 147)', () => {

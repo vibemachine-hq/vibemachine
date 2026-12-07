@@ -8,8 +8,8 @@ import { registerRoute, type RegisterDeps } from './register.js';
 
 /**
  * `/automations`, `/automations/:id`, `/automations/:id/executions` (SPEC §17.11, task 159). Owner and global controller
- * (task VM-346, decision 60 relaxed for it): a controller's rule never deploys (deploys stay behind the owner's gate),
- * never stores a pasted secret value and never deletes a secret.
+ * (task VM-346, decision 60 relaxed for it): a controller's rule never stores a pasted secret value and never deletes a
+ * secret (rules have no deploy action since VM-991).
  */
 export function registerAutomationRoutes(
   api: FastifyInstance,
