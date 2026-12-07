@@ -1,6 +1,7 @@
 /**
  * Automatic failure diagnosis (task VM-1022, SPEC §6.5.2). A failed or lost run (not one the owner stopped, not a chat,
- * not one the OOM retry starts again) and a merge conflict or failed merge become a diagnosis: the facts (run, mode,
+ * not one the OOM retry starts again), a failed merge and a merge run's own conflict (a first conflict is routine: it
+ * becomes a merge task) become a diagnosis: the facts (run, mode,
  * status, reason, tasks, node, the last steps of the system log, the merge) go to the project controller — to the
  * global controller when the failure is the platform's (a lost run, a failed controller, a placement, dispatch, image
  * or container step) — which classifies it (flaky → retry once, platform bug → file it, task problem → reopen it with
@@ -173,6 +174,9 @@ export class DiagnosisService {
         ? `${data.branch} conflicts with ${data.base}`
         : `${data.branch} could not be merged into ${data.base}: ${r.message ?? r.status}`;
     const run = runId ? (this.repos.runs.get(runId) as Run | undefined) : undefined;
+    // A first conflict is routine: the platform files a merge task and a merge run resolves it. Only a merge run's own
+    // conflict (the merge task did not resolve it) is a problem to diagnose.
+    if (type === 'run.merge_conflict' && run?.mode !== 'merge') return null;
     return {
       project,
       kind: type === 'run.merge_conflict' ? 'merge_conflict' : 'merge_failed',
@@ -210,14 +214,18 @@ export class DiagnosisService {
       .list(f.project.id, { since: new Date(now - 3_600_000).toISOString(), limit: 500 })
       .filter((d) => d.status !== 'held').length;
     const controller = f.target === 'global' ? this.opts.sendGlobal : this.opts.sendProject;
+    // The global controller's own failure is never sent to it (it would diagnose itself in a loop): the owner gets it.
+    const selfFailure = f.target === 'global' && f.project.internal === true && f.facts.mode === 'controller';
     const why =
       cfg.auto_diagnose === 'notify'
         ? null
-        : !controller
-          ? 'no controller to diagnose it'
-          : sentLastHour >= cfg.diagnoses_per_hour
-            ? `${sentLastHour} failures already went to the controller this hour (failures.diagnoses_per_hour)`
-            : undefined;
+        : selfFailure
+          ? 'the global controller itself failed'
+          : !controller
+            ? 'no controller to diagnose it'
+            : sentLastHour >= cfg.diagnoses_per_hour
+              ? `${sentLastHour} failures already went to the controller this hour (failures.diagnoses_per_hour)`
+              : undefined;
     const held = why !== undefined;
     let d = this.repos.diagnoses.create({
       at: new Date(now).toISOString(),

@@ -72,6 +72,30 @@ beforeAll(async () => {
     expires_at: '2099-01-01T00:00:00.000Z',
   }).id;
   ids.schedule = r.schedules.create({ project_id: a.id, name: 'n', cron: '@daily', action: { kind: 'event' } }).id;
+  ids.diagnosis = r.diagnoses.create({
+    project_id: a.id,
+    kind: 'run_failed',
+    cause: 'run_failed:dev:x',
+    title: 'x',
+    facts: {
+      run_id: null,
+      mode: 'dev',
+      status: 'failed',
+      reason: 'x',
+      task_keys: [],
+      node: null,
+      log: [],
+      merge: null,
+    },
+    target: 'project',
+    status: 'sent',
+    count: 1,
+    run_ids: [],
+    outcome: null,
+    note: null,
+    ref: null,
+    notice_id: null,
+  }).id;
   ids.deployment = r.environments.createDeployment({
     project_id: a.id,
     environment_id: env.id,
@@ -124,6 +148,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   environments: 'environment',
   skills: 'skill',
   deployments: 'deployment',
+  diagnoses: 'diagnosis',
   schedules: 'schedule',
   runbooks: 'runbook',
   'chat-requests': 'chatRequest',
@@ -158,6 +183,7 @@ function namesProject(route: RouteDef): boolean {
       'artifacts',
       'environments',
       'deployments',
+      'diagnoses',
       'skills',
       'schedules',
       'runbooks',

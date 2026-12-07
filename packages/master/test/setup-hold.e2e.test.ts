@@ -46,8 +46,11 @@ describe('setup failure hold (VM-49) and run system log (VM-54) end to end', () 
     const blocked = w.inbox().filter((i) => i.project_id === w.project.id && i.type === 'blocked');
     expect(blocked, JSON.stringify(w.inbox())).toHaveLength(1);
     const runs = w.db.repos.runs.list({ project_id: w.project.id }) as Run[] | { items: Run[] };
-    const n = Array.isArray(runs) ? runs.length : runs.items.length;
+    // Work runs only: the failure went to the project controller for a diagnosis too (VM-1022), grouped per cause.
+    const n = (Array.isArray(runs) ? runs : runs.items).filter((r) => r.mode !== 'controller').length;
     expect(n).toBe(2);
+    const diagnoses = w.db.repos.diagnoses.list(w.project.id).filter((d) => d.facts.mode === 'dev');
+    expect(diagnoses.map((d) => [d.kind, d.count, d.run_ids.length])).toEqual([['run_failed', 2, 2]]);
 
     // The world keeps the global switch off (tick() drives passes); turn it on to read the status the project page shows.
     const cfg = w.db.repos.config.get() as unknown as

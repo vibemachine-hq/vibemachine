@@ -151,6 +151,16 @@ describe('a failure becomes a diagnosis request (VM-1022)', () => {
     expect((await list()).every((d) => d.target === 'global')).toBe(true);
   });
 
+  it("the global controller's own failure goes to the owner, never back to it", async () => {
+    mdb.repos.projects.update(project.id, { internal: true } as never);
+    project = mdb.repos.projects.get(project.id) as Project;
+    endRun('controller session crashed', { mode: 'controller' });
+    const [d] = await list();
+    expect(d).toMatchObject({ target: 'global', status: 'held' });
+    expect(sent).toEqual([]);
+    expect(notices()[0]!.context).toContain('the global controller itself failed');
+  });
+
   it('stopped, limited, chat and OOM-retried runs are not failures to diagnose', async () => {
     endRun('stopped by owner', { status: 'stopped' });
     endRun('usage limit', { status: 'limited' });
@@ -160,30 +170,31 @@ describe('a failure becomes a diagnosis request (VM-1022)', () => {
     expect(sent).toEqual([]);
   });
 
-  it('a merge conflict and a failed merge are diagnosed too', async () => {
-    const run = endRun('done', { status: 'succeeded' });
-    bus.publish({
-      type: 'run.merge_conflict',
-      actor: 'system',
-      project_id: project.id,
-      run_id: run.id,
-      summary: 'conflict',
-      data: {
-        branch: `vibem/run-${run.id}`,
-        repo: 'app',
-        base: 'main',
-        task: 'SHOP-9',
-        result: { status: 'conflict' },
-      },
-    } as never);
+  it("a failed merge and a merge run's own conflict are diagnosed; a first conflict is routine", async () => {
+    const conflict = (run: Run, task: string | null) =>
+      bus.publish({
+        type: 'run.merge_conflict',
+        actor: 'system',
+        project_id: project.id,
+        run_id: run.id,
+        summary: 'conflict',
+        data: { branch: `vibem/run-${run.id}`, repo: 'app', base: 'main', task, result: { status: 'conflict' } },
+      } as never);
+    // A dev run's conflict becomes a merge task (the platform's own path): nothing to diagnose.
+    const dev = endRun('done', { status: 'succeeded' });
+    conflict(dev, 'SHOP-9');
+    expect(await list()).toEqual([]);
+    // The merge run of that task conflicts again: the merge task did not resolve it.
+    const merge = endRun('done', { status: 'succeeded', mode: 'merge' });
+    conflict(merge, 'SHOP-10');
     bus.publish({
       type: 'run.merge_failed',
       actor: 'system',
       project_id: project.id,
-      run_id: run.id,
+      run_id: dev.id,
       summary: 'failed',
       data: {
-        branch: `vibem/run-${run.id}`,
+        branch: `vibem/run-${dev.id}`,
         repo: 'app',
         base: 'main',
         result: { status: 'error', message: 'push refused' },
@@ -192,10 +203,11 @@ describe('a failure becomes a diagnosis request (VM-1022)', () => {
     const items = await list();
     expect(items.map((d) => d.kind).sort()).toEqual(['merge_conflict', 'merge_failed']);
     const failed = items.find((d) => d.kind === 'merge_failed')!;
-    expect(failed.facts.merge).toEqual({ branch: `vibem/run-${run.id}`, repo: 'app', base: 'main', task: null });
+    expect(failed.facts.merge).toEqual({ branch: `vibem/run-${dev.id}`, repo: 'app', base: 'main', task: null });
     expect(failed.facts.reason).toContain('push refused');
+    expect(items.find((d) => d.kind === 'merge_conflict')!.facts.mode).toBe('merge');
     expect(sent).toHaveLength(2);
-    expect(sent[0]!.text).toContain('merge task SHOP-9');
+    expect(sent[0]!.text).toContain('merge task SHOP-10');
   });
 });
 
