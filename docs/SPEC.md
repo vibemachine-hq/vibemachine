@@ -6073,6 +6073,16 @@ log like automations (§17.11; the consumer starts at the newest event, never re
   64 KiB); a bad signature answers 401 and starts nothing.
 Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 
+*Implemented (VM-989):* `packages/master/src/pipelines/triggers.ts` and `rules.ts`. A pipeline fires once per event
+(not per matching trigger: two triggers matching one event start one run), recorded in `pipeline_fires` with the
+outcome (`run`, `conditions`, `throttled`); the loop guard counts fires that started a run. A `run.merged` event
+counts only for a real merge (`result.status` merged or fast-forward, not the branch cleanup). A schedule's first
+due slot is the first one after the pipeline's last change. Webhook deliveries without `X-VibeMachine-Delivery` are
+not deduped. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`); the
+built-in server and the generic-remote poller do not report tags yet (VM-1128). Windows reuse the work-window
+matcher; waiting runs are moved on by the same 30 s tick. The approval card is an owner-only `approval` item (gate
+`pipeline`) linked to its run by `dedup_key` `pipeline-run:<run id>`.
+
 #### 17.45.4 Rules
 - **Conditions** `if {path: value | [values]}` on the trigger's event data, the automations syntax (§17.11).
 - **Concurrency** per pipeline: `queue` (default: one run at a time, the next waits), `replace` (a new trigger
@@ -6113,8 +6123,8 @@ run twice unasked. A step without a target runner (until VM-848 and later add th
 this master yet". Logs are redacted line by line (a value split across output chunks is still caught; multi-line
 secrets also line by line) and stored per step at most once a second. Step outputs are stored redacted; later steps
 of the same run get them as written, and a rerun copies the stored ones. A failed rollback step stops the rollback
-unless it says `continue`. Until the approval card (VM-989), only the owner starts a pipeline that has `approval` on
-(starting it is the approval). Also `pipeline.skipped` (a run the `skip` rule refused) and the wait kind
+unless it says `continue`. The owner's own manual start of a pipeline with `approval` on is its approval (no card);
+others' starts and every trigger wait for the card (VM-989). Also `pipeline.skipped` (a run the `skip` rule refused) and the wait kind
 `pipeline_run` (`vibem pipeline wait`, `run --wait`, `POST /wait`).
 
 #### 17.45.6 Security

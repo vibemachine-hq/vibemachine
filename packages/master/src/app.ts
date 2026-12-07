@@ -3702,6 +3702,12 @@ export async function buildApp({
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
         const pipelines = new PipelineService({
           repos: db.repos,
+          now,
+          timeZone: () =>
+            ownerTimeZone(
+              resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.schedule
+                .timezone,
+            ),
           ...(secretVault ? { secrets: secretVault } : {}),
           ...(bus ? { events: bus } : {}),
           ...(nodeService

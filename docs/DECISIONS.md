@@ -3772,3 +3772,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `approval` on: their start is the approval. Controllers get 409, so the approval can't be bypassed. (5) The target
   interface cancels through the step's AbortSignal (timeout, cancel, shutdown), not a `cancel` method. A target that
   ignores the signal is left behind after a 10 s grace, and the step fails.
+- **2026-12-07 — Pipeline triggers: one fire per pipeline and event, owner's manual start is the approval (task
+  VM-989).** (1) Dedupe is per pipeline and event, not per trigger. Two triggers that match the same event start
+  one run, and the fire is recorded in `pipeline_fires` together with its outcome, so a redelivered event starts
+  nothing. (2) The loop guard counts only fires that started a run. Fires the guard skips do not keep it closed.
+  (3) A schedule never fires a slot from before the pipeline's last change, and missed slots collapse into the
+  newest one (as schedules do, §17.38). (4) When the owner starts a pipeline with approval on by hand, that start is
+  the approval. A trigger, a controller or a run gets the owner-only card (gate `pipeline`). (5) `run.merged` is also
+  published when a merged branch is cleaned up, so the merge trigger counts only `result.status` merged or
+  fast-forward. (6) `repo.tagged` comes from provider push webhooks for now (GitLab also subscribes tag pushes); the
+  built-in server and the poller follow in VM-1128.

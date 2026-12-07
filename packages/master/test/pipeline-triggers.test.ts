@@ -216,6 +216,18 @@ ${STEP}`);
     triggers.onEvent(event('task.done', {}));
     expect(runsOf(wait)[0]!.status).toBe('waiting_window');
     expect(runsOf(skip)[0]).toMatchObject({ status: 'skipped', error: expect.stringContaining('outside') });
+    // The dry-run says so too.
+    const plan = new PipelineService({ repos: db.repos, now: () => clock, timeZone: () => 'UTC' }).test(
+      wait.id,
+      {},
+      undefined,
+      owner,
+    );
+    expect(plan.checks).toContainEqual({
+      check: 'windows',
+      status: 'warn',
+      detail: 'outside its windows now (UTC): a run would wait until 2026-11-23T12:00:00.000Z',
+    });
     expect(triggers.tick().windows).toBe(0);
     clock = Date.parse('2026-11-23T12:00:30.000Z');
     expect(triggers.tick().windows).toBe(1);
