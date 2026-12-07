@@ -262,3 +262,52 @@ export function explainChoice(
   const cost = expectedCostUsd ? `; run ≈ $${expectedCostUsd.toFixed(2)}` : '';
   return `${strategy}: ${scores.map(part).join(' · ')}${cost}`.slice(0, 800);
 }
+
+/** What an account's provider windows still hold (VM-1191): the tighter of the 5-hour and weekly windows. */
+export interface AccountHeadroom {
+  /** Estimated USD left in the tighter window: capacity × (1 − utilization). */
+  usd: number;
+  window: '5-hour' | 'weekly';
+  utilization: number;
+  capacity_usd: number;
+  /** Where the capacity came from: measured, or the plan's nominal figure (nothing measured yet). */
+  capacity_from: 'measured' | 'plan';
+}
+
+/**
+ * The account's headroom (VM-1191, an agent step's check before its run): per window the capacity estimate
+ * ({@link windowCapacity}; the plan's nominal capacity when nothing is measured or the measurement is below
+ * 1/{@link CAPACITY_PLAUSIBLE_FACTOR} of it) times what is not used yet; the smaller one. Null when
+ * nothing bounds it or nothing is known: an API-key account (pay per token) or a window never reported.
+ */
+export function accountHeadroom(a: Scorable, now: number): AccountHeadroom | null {
+  if (a.kind !== 'subscription') return null;
+  let best: AccountHeadroom | null = null;
+  for (const [key, short, label] of [
+    ['five_hour', 'five', '5-hour'],
+    ['weekly', 'week', 'weekly'],
+  ] as const) {
+    const v = windowView(a, key, now, null);
+    if (v.utilization === null) continue;
+    const ratio = planRatio({ provider: providerOf(a), plan: a.plan ?? null });
+    const nominal = ratio ? NOMINAL_BASE_CAPACITY_USD[short] * ratio : null;
+    // An implausibly small measurement gives way to the plan's figure, as in the ranking (VM-1163).
+    const measured =
+      v.capacity_usd !== null && (nominal === null || v.capacity_usd * CAPACITY_PLAUSIBLE_FACTOR >= nominal)
+        ? v.capacity_usd
+        : null;
+    const capacity = measured ?? nominal;
+    if (capacity === null) continue;
+    const usd = capacity * (1 - v.utilization);
+    if (!best || usd < best.usd) {
+      best = {
+        usd,
+        window: label,
+        utilization: v.utilization,
+        capacity_usd: capacity,
+        capacity_from: measured !== null ? 'measured' : 'plan',
+      };
+    }
+  }
+  return best;
+}

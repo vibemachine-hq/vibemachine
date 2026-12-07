@@ -36,6 +36,11 @@ export interface PipelineStepResult {
   exit_code: number;
   /** What the step wrote to `$VIBEM_OUTPUT` (`key=value` lines); parsed and capped by the executor. */
   output?: string;
+  /**
+   * The target did not run the step and the run goes on (VM-1191: an agent step without a token cap or headroom): the
+   * reason, logged and kept as the step's note; the step is `skipped`, `exit_code` is ignored.
+   */
+  skipped?: string;
 }
 
 /** What `validate` and `dryRun` see of the pipeline (the current definition, not a run's version). */

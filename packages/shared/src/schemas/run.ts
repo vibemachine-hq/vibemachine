@@ -923,6 +923,8 @@ export const RunPreview = named(
     overcommit: z.string().nullable(),
     /** One line per node: why it was taken or refused. */
     placement: z.array(z.string()),
+    /** The account the run would use (VM-1191: an agent step's headroom check); absent from older masters. */
+    account: z.object({ id: Ulid, name: z.string() }).nullable().optional(),
   }),
 );
 export type RunPreview = z.infer<typeof RunPreview>;

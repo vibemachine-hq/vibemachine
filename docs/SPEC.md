@@ -6399,7 +6399,7 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
-  pipelines are refused at save; `token_cap` and the headroom skip are VM-1191.
+  pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
 
 *Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
 (problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small
@@ -6612,6 +6612,17 @@ passes on `pass` only: `fail`, no verdict and a stopped or failed run fail the s
 it ended, its summary (`vibem summary` or the generated one) and the verdict; outputs `run_id` and `verdict`
 (`pass|fail|none`). Timeout, cancel and shutdown stop the run. Scenario:
 `packages/master/test/scenarios-pipeline-agent.e2e.test.ts`.
+
+*Token cap (VM-1191).* Before the start the step is **skipped** with a note (step status `skipped`, the note as its
+`error`, the pipeline goes on; a target may answer `skipped` for that) when it has no `token_cap`, when the cap is above
+config `pipelines.agent.max_token_cap` (default 2,000,000), or when the account the run would get (a dry start:
+placement, model policy, account strategy) has less headroom than the cap costs: headroom = the tighter of its 5-hour
+and weekly provider windows, capacity × (1 − utilization), the capacity measured (VM-969) or the plan's nominal one
+when nothing is measured or the measurement is below 1/5 of it (as in the ranking, VM-1163); the cap's cost = cap ×
+the model's input price. API-key accounts and windows never reported are not bounded. During the run its tokens
+(input + output + cache writes; cache reads do not count) are watched: past the cap the run is stopped and the step
+fails (`token cap reached`); a run that ended past it (the last turn's usage arrives with the end) fails it too. The
+dry-run lists `token cap` and `headroom` checks (`warn` when the step would be skipped).
 
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):

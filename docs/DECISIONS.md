@@ -3993,3 +3993,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the run's record and prompt, so only vars and outputs, never secrets, can be inputs (already enforced at save).
   Chat mode, the `account` field and global pipelines are refused at save for now (a run belongs to a project;
   account choice is the model policy's); the token cap and headroom skip follow in VM-1191, the editor in VM-1192.
+- **2026-12-07 — An agent step's token cap counts written tokens and is checked against the account's headroom in
+  dollars (task VM-1191).** The cap counts input, output and cache-write tokens: cache reads re-read the whole context
+  on every turn and would exhaust any cap that is meaningful for the written work, while costing a tenth of an input
+  token. Provider windows are known as a share used, so headroom is estimated in USD (the account's window capacity ×
+  what is not used, the tighter window) and the cap is priced at the model's input price — a lower bound of what the
+  tokens cost, so the check skips only when the account clearly cannot hold the step. A step without a cap is skipped,
+  not run uncapped: agent steps are the exception and must say what they may spend. Skipping (not failing) keeps a
+  pipeline going when only a check could not run; the note says why.

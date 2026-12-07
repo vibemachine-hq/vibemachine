@@ -304,6 +304,7 @@ CPU, memory and disk per run, node placement, and how many runs and lanes go at 
 | `cluster.scheduler` | Start runs automatically | `on` | at once | **Basic**. on = the scheduler starts runs by itself whenever there is work, accounts and node capacity; off = runs start only when you start them. |
 | `cluster.placement_wait_minutes` | Stuck placement alert (min) | `15` | at once | Ready work that no node takes for this long (allowed modes, resources reserved, cordoned nodes, accounts) raises a health item per mode or lane that names each node's reason and offers fixes. |
 | `pipelines.max_parallel` | Parallel pipeline runs (runs) | `2` | at once | Most pipeline runs going at once on the master, across all pipelines (one run per pipeline at a time). They have a queue of their own, so they never wait behind other master jobs. |
+| `pipelines.agent.max_token_cap` | Agent step token cap limit (tokens) | `2000000` | at once | The highest token cap a pipeline agent step may set. A step without a cap, above this, or whose account has less headroom than the cap costs is skipped with a note; a run that passes its cap is stopped. |
 
 ## Tools, packages, MCP and skills
 

@@ -2,8 +2,9 @@
 // with a command step (a fake node target that outputs an image) and an agent step in test mode. The step starts a
 // test run whose prompt carries the instruction and the inputs' values instead of the task loop; the run answers
 // `vibem verdict pass|fail` (or nothing) and the step succeeds on pass only, with the run id, the run's summary and
-// the verdict in its log. No pipeline secret reaches the run.
-import type { Pipeline, PipelineRun, Run } from '@vibem/shared';
+// the verdict in its log. No pipeline secret reaches the run. Token cap (VM-1191): a run that ends past its cap fails
+// the step; an account without the headroom the cap costs skips the step with a note (the dry-run warns first).
+import type { Pipeline, PipelinePlan, PipelineRun, Run } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PipelineStepContext, PipelineTargetRunner } from '../src/pipelines/targets.js';
 import { createWorld, until, type World } from './scenarios/world.js';
@@ -17,7 +18,7 @@ afterEach(async () => {
 const CLAUDE = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 };
 const INSTRUCTION = 'Open the shop at the staging URL and check that the checkout page loads.';
 
-const YAML = `name: release-check
+const yaml = (cap: number) => `name: release-check
 vars: {STAGE_URL: 'https://staging.example.com'}
 secrets: [{env: SHOP_TOKEN, secret: SHOP_TOKEN}]
 steps:
@@ -28,6 +29,7 @@ steps:
         mode: test
         instruction: '${INSTRUCTION}'
         inputs: [STAGE_URL, build.image]
+        token_cap: ${cap}
 `;
 
 /** One scripted test session: shows its prompt, then the given vibem commands. */
@@ -52,7 +54,7 @@ async function runPipeline(w: World, id: string): Promise<PipelineRun> {
   );
 }
 
-describe('pipeline agent steps (VM-1190)', () => {
+describe('pipeline agent steps (VM-1190, VM-1191)', () => {
   it(
     'a test run with the instruction and inputs gives the verdict: pass passes the step, fail and no verdict fail it',
     { timeout: 180_000 },
@@ -69,14 +71,20 @@ describe('pipeline agent steps (VM-1190)', () => {
         config: { modes: { dev: CLAUDE, test: CLAUDE } },
       });
       const w = world;
+      // The mock reports provider windows; a plan gives the headroom check a capacity (the mock's costs are tiny).
+      const account = w.db.repos.accounts.list().find((a) => a.provider === 'claude')!;
+      w.db.repos.accounts.update(account.id, { plan: 'max_20x' });
+      // Scripted sessions for the step's test runs only (a controller may start on a failed pipeline).
+      const next: string[] = [];
+      w.director = (_spec, mode) => (mode === 'test' ? next.shift() : undefined);
       const secret = await w.api('POST', '/secrets', { name: 'SHOP_TOKEN', value: 'shop-secret-value-123' });
       expect(secret.status, JSON.stringify(secret.body)).toBeLessThan(300);
-      const created = await w.api<Pipeline>('POST', '/pipelines', { project: 'demo', yaml: YAML });
+      const created = await w.api<Pipeline>('POST', '/pipelines', { project: 'demo', yaml: yaml(200_000) });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       const pid = created.body.id;
 
       // 1. pass: the step succeeds; its log names the run, its summary and the verdict.
-      w.queue.push(
+      next.push(
         session('next', 'verdict pass -m "checkout loads on shop:1.4.2"', 'summary "Checked the checkout page."'),
       );
       const passed = await runPipeline(w, pid);
@@ -115,17 +123,67 @@ describe('pipeline agent steps (VM-1190)', () => {
       expect(JSON.stringify(await texts(w, runId!))).toContain('take no tasks');
 
       // 2. fail: the step and the pipeline run fail with the verdict in the log.
-      w.queue.push(session('verdict fail -m "checkout answers 500"'));
+      next.push(session('verdict fail -m "checkout answers 500"'));
       const failed = await runPipeline(w, pid);
       expect(failed.status).toBe('failed');
       expect(failed.steps.find((s) => s.name === 'check')).toMatchObject({ status: 'failed' });
       expect(w.db.repos.pipelineRuns.logs(failed.id).check).toContain('verdict fail: checkout answers 500');
 
       // 3. no verdict: the run ends without one; the step fails.
-      w.queue.push(session('summary "Looked around."'));
+      next.push(session('summary "Looked around."'));
       const silent = await runPipeline(w, pid);
       expect(silent.status).toBe('failed');
       expect(w.db.repos.pipelineRuns.logs(silent.id).check).toContain('no verdict');
+
+      // 4. A run that ends past its token cap (its last turn's usage comes with its end) fails the step, pass or not.
+      const small = await w.api<Pipeline>('PATCH', `/pipelines/${pid}`, { yaml: yaml(1000) });
+      expect(small.status, JSON.stringify(small.body)).toBe(200);
+      next.push(
+        JSON.stringify({
+          turns: [
+            {
+              steps: [{ vibem: 'verdict pass -m "fine"' }],
+              usage: { input: 4000, output: 500, cache_read: 0, cache_write: 0 },
+            },
+          ],
+        }),
+      );
+      const over = await runPipeline(w, pid);
+      expect(over.status).toBe('failed');
+      expect(w.db.repos.pipelineRuns.logs(over.id).check).toMatch(/token cap reached: \d+ of 1000 tokens/);
+
+      // 5. An account without the headroom the cap costs: the step is skipped with a note and the run goes on; the
+      // dry-run says so first. Max 20x ($200 per 5 hours nominal) at 99.99 %: about 2 cents left; 2M tokens on
+      // claude-haiku-5-5 cost about $0.20.
+      expect((await w.api<Pipeline>('PATCH', `/pipelines/${pid}`, { yaml: yaml(2_000_000) })).status).toBe(200);
+      w.db.repos.accounts.update(account.id, {
+        provider_limits: {
+          windows: [
+            {
+              name: 'five_hour',
+              utilization: 0.9999,
+              resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+              status: null,
+              window_minutes: null,
+            },
+          ],
+          updated_at: new Date().toISOString(),
+        },
+      });
+      const plan = await w.api<PipelinePlan>('POST', `/pipelines/${pid}/test`, {});
+      expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+      const checks = plan.body.steps.find((st) => st.name === 'check')!.checks;
+      expect(checks.find((c) => c.check === 'token cap')).toMatchObject({ status: 'ok' });
+      expect(checks.find((c) => c.check === 'headroom')).toMatchObject({ status: 'warn' });
+      expect(checks.find((c) => c.check === 'headroom')!.detail).toMatch(
+        /account claude-mock has about \$0\.02 left in its 5-hour window .* the step would be skipped/,
+      );
+      const runsBefore = w.db.repos.runs.list({ mode: 'test' }).length;
+      const skipped = await runPipeline(w, pid);
+      expect(skipped.status, JSON.stringify(skipped)).toBe('succeeded');
+      expect(skipped.steps.find((st) => st.name === 'check')).toMatchObject({ status: 'skipped' });
+      expect(skipped.steps.find((st) => st.name === 'check')!.error).toMatch(/^skipped: account claude-mock has about/);
+      expect(w.db.repos.runs.list({ mode: 'test' }).length).toBe(runsBefore); // no run started
     },
   );
 

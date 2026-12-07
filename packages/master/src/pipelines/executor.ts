@@ -908,6 +908,7 @@ export class PipelineRunService {
       save();
       log.note(`${rec.name}: attempt ${attempt}/${maxAttempts} on ${kind}`);
       let error: string | null = null;
+      let skipped: string | null = null;
       if (!target) {
         error = `no ${kind} target on this master yet (VM-848 and later add them)`;
       } else {
@@ -942,6 +943,8 @@ export class PipelineRunService {
           ]);
           if (res === 'gave_up') {
             error = `the ${kind} target did not stop within ${Math.round(this.graceMs / 1000)} s`;
+          } else if (res.skipped) {
+            skipped = res.skipped;
           } else {
             rec.exit_code = res.exit_code;
             if (res.exit_code !== 0) error = `exit code ${res.exit_code}`;
@@ -973,6 +976,19 @@ export class PipelineRunService {
         }
       }
       log.end();
+      if (skipped && !error) {
+        // The target decided not to run it (an agent step without enough token headroom, VM-1191): the run goes on.
+        rec.error = `skipped: ${ex.redactor.redact(skipped)}`;
+        log.note(`${rec.name}: ${rec.error}`);
+        rec.ended_at = this.iso();
+        rec.duration_ms = this.now() - started;
+        rec.status = 'skipped';
+        rec.outputs = {};
+        delete ex.outputs[rec.name];
+        log.flush();
+        save();
+        return true;
+      }
       rec.error = error ? ex.redactor.redact(error) : null;
       log.note(
         error

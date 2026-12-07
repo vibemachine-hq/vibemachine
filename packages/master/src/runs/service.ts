@@ -741,6 +741,7 @@ export class RunService {
         runtime,
         overcommit: overcommit ?? null,
         placement: explain,
+        account: account ? { id: account.id, name: account.name } : null,
       });
       return undefined as unknown as Run;
     }
