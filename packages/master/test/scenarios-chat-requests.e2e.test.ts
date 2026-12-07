@@ -241,3 +241,551 @@ describe('the secret widget (VM-995)', () => {
     },
   );
 });
+
+describe('questions and forms (VM-996)', () => {
+  it(
+    'several questions answered at once and a form with pickers and a file reach the session as structured answers',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [{ steps: ['Hello.'] }, { steps: ['Q: {{prompt}}'] }, { steps: ['F: {{prompt}}'] }],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Plan the deploy.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      // Questions: three in one window; one option, one Other answer, one left unanswered.
+      const questions = {
+        kind: 'questions',
+        spec: {
+          title: 'Deploy setup',
+          questions: [
+            {
+              id: 'strategy',
+              question: 'How to roll out?',
+              options: ['blue-green', 'rolling'],
+              recommended: 'rolling',
+            },
+            { id: 'db', question: 'Which database?', options: ['postgres', 'sqlite'], required: true },
+            { id: 'notes', question: 'Anything else?' },
+          ],
+        },
+      };
+      const asked = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, questions, token);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+      const missing = await w.api<{ error: { details: { reason: string } } }>(
+        'POST',
+        `/chat-requests/${asked.body.id}/answer`,
+        { answer: { answers: { strategy: { selected: ['rolling'] } } } },
+      );
+      expect(missing.status).toBe(400);
+      expect(missing.body.error.details.reason).toBe('invalid_answer');
+      const answers = {
+        strategy: { selected: ['blue-green'] },
+        db: { selected: [], other: 'keep MariaDB' },
+        notes: { selected: [] },
+      };
+      const answered = await w.api<ChatRequest>('POST', `/chat-requests/${asked.body.id}/answer`, {
+        answer: { answers },
+      });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      expect(answered.body.answer).toEqual({
+        answers: { strategy: { selected: ['blue-green'] }, db: { selected: [], other: 'keep MariaDB' } },
+      });
+      expect(answered.body.summary).toBe('strategy: blue-green · db: Other: keep MariaDB · 1 unanswered');
+      await eventually(
+        async () =>
+          (await texts(w, id)).some(
+            (t) => t.includes(`Q: [chat request ${asked.body.id} answered] Deploy setup`) && t.includes('keep MariaDB'),
+          ),
+        30_000,
+        'the answers as the next turn',
+      );
+
+      // Form: pickers resolve to names, the file arrives as an attachment of the answer message.
+      const node = w.db.repos.nodes.list()[0]!;
+      const form = {
+        kind: 'form',
+        spec: {
+          title: 'Deploy target',
+          fields: [
+            { id: 'host', label: 'Host', type: 'text', required: true },
+            { id: 'port', label: 'Port', type: 'number', integer: true, min: 1, max: 65535, default: 22 },
+            { id: 'env', label: 'Environment', type: 'select', options: ['staging', 'production'] },
+            { id: 'dry', label: 'Dry run first', type: 'toggle' },
+            { id: 'node', label: 'Build on', type: 'node' },
+            { id: 'repo', label: 'Repo', type: 'repo' },
+            { id: 'project', label: 'Project', type: 'project' },
+            { id: 'config', label: 'Server config', type: 'file', required: true },
+          ],
+        },
+      };
+      const made = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, form, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect((made.body.spec as { fields: { id: string; project?: string }[] }).fields[5]).toMatchObject({
+        project: 'demo',
+      });
+      const content = `listen 8080 # vm996-${randomBytes(6).toString('hex')}\n`;
+      const file = { name: 'nginx.conf', mime: 'text/plain', data: Buffer.from(content).toString('base64') };
+      const unknown = await w.api<{ error: { message: string } }>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: { values: { host: 'web-1', node: 'no-such-node' }, files: { config: file } },
+      });
+      expect(unknown.status).toBe(400);
+      expect(unknown.body.error.message).toContain('node: node no-such-node not found');
+      const submitted = await w.api<ChatRequest>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: {
+          values: {
+            host: ' web-1 ',
+            port: '2222',
+            env: 'staging',
+            dry: true,
+            node: node.id,
+            repo: 'workspace',
+            project: 'demo',
+          },
+          files: { config: file },
+        },
+      });
+      expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+      expect(submitted.body.answer).toEqual({
+        values: {
+          host: 'web-1',
+          port: 2222,
+          env: 'staging',
+          dry: true,
+          node: node.name,
+          repo: 'workspace',
+          project: 'demo',
+          config: { name: 'nginx.conf', mime: 'text/plain', size: content.length, attachment: 'config-nginx.conf' },
+        },
+      });
+      // The stored request keeps no file content.
+      expect(dbCellsContaining(w, Buffer.from(content).toString('base64'))).toEqual([]);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some(
+            (t) =>
+              t.includes(`F: [chat request ${made.body.id} answered] Deploy target`) &&
+              /attachments\/\d{4}-\d{2}-\d{2}\/\d{6}-config-nginx\.conf/.test(t),
+          ),
+        30_000,
+        'the form answer with its attachment as the next turn',
+      );
+      // The file is in the session workspace (the normal attachment path; this world has no artifact store).
+      const saved = await filesContaining(w.dir, content.trim());
+      expect(
+        saved.some((p) => /attachments\/\d{4}-\d{2}-\d{2}\/\d{6}-config-nginx\.conf$/.test(p)),
+        saved.join(', '),
+      ).toBe(true);
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});
+
+describe('apply as owner (VM-998)', () => {
+  it(
+    'a controller proposes an owner-only call; the owner applies it with their rights and the result returns; a reject sends the reason',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [{ steps: ['Hello.'] }, { steps: ['A: {{prompt}}'] }, { steps: ['R: {{prompt}}'] }],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Raise the push limit.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      // The controller cannot make the call itself.
+      const change = { git: { push_max_mb: 321 } };
+      const direct = await w.api('PATCH', '/projects/demo/config', change, token);
+      expect(direct.status, JSON.stringify(direct.body)).toBe(403);
+
+      // Proposals of refused or unknown calls are turned away.
+      const refused = await w.api<{ error: { message: string } }>(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { kind: 'owner_action', spec: { title: 'Token', method: 'POST', path: '/tokens', body: {}, what: 'x' } },
+        token,
+      );
+      expect(refused.status).toBe(400);
+      expect(refused.body.error.message).toContain('createToken cannot be applied from a chat');
+      const unknown = await w.api(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { kind: 'owner_action', spec: { title: 'X', method: 'POST', path: '/nope', what: 'x' } },
+        token,
+      );
+      expect(unknown.status).toBe(400);
+
+      const proposal = {
+        kind: 'owner_action',
+        spec: {
+          title: 'Raise the push limit to 321 MB',
+          method: 'PATCH',
+          path: '/api/v1/projects/demo/config',
+          body: change,
+          what: 'Sets `git.push_max_mb` of **demo** to 321.',
+          why: 'Release bundles are larger than the default.',
+          risk: 'low',
+          diff: '- git.push_max_mb: (default)\n+ git.push_max_mb: 321',
+        },
+      };
+      const made = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, proposal, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body.spec).toMatchObject({ path: '/projects/demo/config', risk: 'low' });
+
+      // Only the owner applies: the session's token can neither answer nor replay it.
+      const self = await w.api(
+        'POST',
+        `/chat-requests/${made.body.id}/answer`,
+        { answer: { decision: 'apply' } },
+        token,
+      );
+      expect(self.status).toBe(403);
+
+      const applied = await w.api<ChatRequest>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: { decision: 'apply' },
+      });
+      expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+      expect(applied.body).toMatchObject({
+        state: 'answered',
+        delivered_to: id,
+        summary: 'applied: PATCH /projects/demo/config → 200',
+        answer: { decision: 'applied', status: 200 },
+      });
+      const config = await w.api<{ git?: { push_max_mb?: number } }>('GET', '/projects/demo/config');
+      expect(JSON.stringify(config.body)).toContain('"push_max_mb":321');
+      const again = await w.api<{ error: { details: { reason: string } } }>(
+        'POST',
+        `/chat-requests/${made.body.id}/answer`,
+        { answer: { decision: 'apply' } },
+      );
+      expect(again.status).toBe(409);
+      expect(again.body.error.details.reason).toBe('not_pending');
+
+      // The audit names the owner and the proposal: the call's own events carry its request id.
+      const events = w.db.sqlite
+        .prepare('SELECT type, actor, request_id, summary FROM events WHERE request_id = ? OR summary LIKE ?')
+        .all(`chat-request.${made.body.id}`, `%proposal ${made.body.id}%`) as {
+        type: string;
+        actor: string;
+        request_id: string | null;
+        summary: string;
+      }[];
+      expect(events.some((e) => e.request_id === `chat-request.${made.body.id}` && e.actor === 'owner')).toBe(true);
+      expect(
+        events.some(
+          (e) => e.actor === 'owner' && e.summary.startsWith(`owner via controller proposal ${made.body.id}: applied`),
+        ),
+      ).toBe(true);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some(
+            (t) => t.includes(`A: [chat request ${made.body.id} answered]`) && t.includes('"decision": "applied"'),
+          ),
+        30_000,
+        'the result as the next turn',
+      );
+
+      // Reject: the session gets the reason; nothing runs.
+      const second = await w.api<ChatRequest>(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { ...proposal, spec: { ...proposal.spec, title: 'Raise it to 999', body: { git: { push_max_mb: 999 } } } },
+        token,
+      );
+      const rejected = await w.api<ChatRequest>('POST', `/chat-requests/${second.body.id}/answer`, {
+        answer: { decision: 'reject', reason: 'too large for the node' },
+      });
+      expect(rejected.body).toMatchObject({
+        state: 'answered',
+        summary: 'rejected: too large for the node',
+        answer: { decision: 'rejected', reason: 'too large for the node' },
+      });
+      expect(JSON.stringify((await w.api('GET', '/projects/demo/config')).body)).not.toContain('999');
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('R: ') && t.includes('too large for the node')),
+        30_000,
+        'the reason as the next turn',
+      );
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});
+
+describe('plans with checkboxes (VM-999)', () => {
+  it(
+    'the owner unticks and edits items; the session applies exactly the approved ones and reports per-item results',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({ turns: [{ steps: ['Hello.'] }, { steps: ['P: {{prompt}}'] }] });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Plan paging.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      const task = (key: string, title: string, priority: number) => ({
+        id: key,
+        kind: 'task',
+        title,
+        fields: [
+          { key: 'type', value: 'feature', options: ['feature', 'bug', 'chore'] },
+          { key: 'priority', value: priority },
+          { key: 'acceptance', value: 'Pages of 50 with a cursor', multiline: true },
+        ],
+      });
+      const plan = {
+        kind: 'plan',
+        spec: {
+          title: 'Paging for the runs list',
+          items: [
+            task('api', 'Cursor paging for GET /runs', 1),
+            task('ui', 'Load more button on the runs page', 2),
+            task('cli', 'vibem run ls --cursor', 3),
+          ],
+        },
+      };
+      const made = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, plan, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const bad = await w.api<{ error: { message: string } }>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: { items: [{ id: 'api', approved: true, fields: { type: 'epic' } }] },
+      });
+      expect(bad.status).toBe(400);
+      expect(bad.body.error.message).toContain('api.type: epic is not an option');
+      const answered = await w.api<ChatRequest>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: {
+          items: [
+            { id: 'api', approved: true, fields: { priority: 0 } },
+            { id: 'ui', approved: false },
+            { id: 'cli', approved: true, title: 'vibem run ls --cursor and --all' },
+          ],
+        },
+      });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      expect(answered.body.summary).toBe('2 of 3 approved (2 edited)');
+      const answer = answered.body.answer as {
+        approved: { id: string; title: string; fields: Record<string, unknown>; edited: string[] }[];
+        declined: string[];
+      };
+      expect(answer.declined).toEqual(['ui']);
+      expect(answer.approved.map((a) => [a.id, a.title, a.fields.priority, a.edited])).toEqual([
+        ['api', 'Cursor paging for GET /runs', 0, ['priority']],
+        ['cli', 'vibem run ls --cursor and --all', 3, ['title']],
+      ]);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some((t) =>
+            t.includes(`P: [chat request ${made.body.id} answered] Paging for the runs list → 2 of 3 approved`),
+          ),
+        30_000,
+        'the approved items as the next turn',
+      );
+
+      // The session applies exactly the approved items (as the agent would with vibem task add) and reports back.
+      const early = await w.api('POST', `/chat-requests/${made.body.id}/results`, { results: [] }, token);
+      expect(early.status).toBe(400);
+      const created: string[] = [];
+      for (const a of answer.approved) {
+        const t = await w.api<{ key: string }>(
+          'POST',
+          '/projects/demo/tasks',
+          { title: a.title, type: a.fields.type, priority: a.fields.priority },
+          token,
+        );
+        expect(t.status, JSON.stringify(t.body)).toBe(201);
+        created.push(t.body.key);
+      }
+      const declinedResult = await w.api(
+        'POST',
+        `/chat-requests/${made.body.id}/results`,
+        { results: [{ item: 'ui', status: 'applied' }] },
+        token,
+      );
+      expect(declinedResult.status).toBe(400);
+      const reported = await w.api<ChatRequest>(
+        'POST',
+        `/chat-requests/${made.body.id}/results`,
+        {
+          results: [
+            { item: 'cli', status: 'failed', note: 'duplicate of an open task' },
+            { item: 'api', status: 'applied', ref: created[0] },
+          ],
+        },
+        token,
+      );
+      expect(reported.status, JSON.stringify(reported.body)).toBe(200);
+      const fixed = await w.api<ChatRequest>(
+        'POST',
+        `/chat-requests/${made.body.id}/results`,
+        { results: [{ item: 'cli', status: 'applied', ref: created[1] }] },
+        token,
+      );
+      expect(fixed.body.summary).toBe('2 of 3 approved (2 edited) · 2 applied');
+      expect((fixed.body.answer as { results: unknown[] }).results).toEqual([
+        { item: 'api', status: 'applied', ref: created[0] },
+        { item: 'cli', status: 'applied', ref: created[1] },
+      ]);
+      const titles = (
+        await w.api<{ items: { title: string }[] }>('GET', '/projects/demo/tasks?limit=200')
+      ).body.items.map((t) => t.title);
+      expect(titles).toContain('vibem run ls --cursor and --all');
+      expect(titles).not.toContain('Load more button on the runs page');
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});
+
+describe('diff previews (VM-1000)', () => {
+  it(
+    "an owner-only diff applies with the owner's rights; a plain one is approved, made by the session and reported",
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [{ steps: ['Hello.'] }, { steps: ['D1: {{prompt}}'] }, { steps: ['D2: {{prompt}}'] }],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Tune the config.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      // 1. Owner-only (git.push_max_mb): the prepared call goes through the owner action flow.
+      const ownerOnly = {
+        kind: 'diff',
+        spec: {
+          title: 'Push limit of demo',
+          target: 'config',
+          subject: 'git.push_max_mb of project demo',
+          format: 'yaml',
+          before: 'git:\n  push_max_mb: 200\n',
+          after: 'git:\n  push_max_mb: 400\n',
+          apply: { method: 'PATCH', path: '/projects/demo/config', body: { git: { push_max_mb: 400 } } },
+        },
+      };
+      const refused = await w.api(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { ...ownerOnly, spec: { ...ownerOnly.spec, apply: { method: 'POST', path: '/config/danger', body: {} } } },
+        token,
+      );
+      expect(refused.status).toBe(400);
+      const first = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, ownerOnly, token);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const applied = await w.api<ChatRequest>('POST', `/chat-requests/${first.body.id}/answer`, {
+        answer: { decision: 'apply' },
+      });
+      expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+      expect(applied.body).toMatchObject({
+        summary: 'applied: PATCH /projects/demo/config → 200',
+        answer: { decision: 'applied', status: 200 },
+      });
+      expect(JSON.stringify((await w.api('GET', '/projects/demo/config')).body)).toContain('"push_max_mb":400');
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes(`D1: [chat request ${first.body.id} answered]`)),
+        30_000,
+        'the result as the next turn',
+      );
+
+      // 2. No prepared call: Apply approves, the session makes the change with its own rights and reports it.
+      const plain = {
+        kind: 'diff',
+        spec: {
+          title: 'Duplicate threshold',
+          target: 'config',
+          subject: 'duplicates.threshold of project demo',
+          before: 'duplicates:\n  threshold: 0.85\n',
+          after: 'duplicates:\n  threshold: 0.9\n',
+        },
+      };
+      const second = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, plain, token);
+      const early = await w.api(
+        'POST',
+        `/chat-requests/${second.body.id}/results`,
+        { results: [{ item: 'change', status: 'applied' }] },
+        token,
+      );
+      expect(early.status).toBe(409);
+      const approved = await w.api<ChatRequest>('POST', `/chat-requests/${second.body.id}/answer`, {
+        answer: { decision: 'apply' },
+      });
+      expect(approved.body).toMatchObject({ summary: 'approved', answer: { decision: 'approved' } });
+      await eventually(
+        async () =>
+          (await texts(w, id)).some((t) =>
+            t.includes(`D2: [chat request ${second.body.id} answered] Duplicate threshold → approved`),
+          ),
+        30_000,
+        'the approval as the next turn',
+      );
+      const made = await w.api('PATCH', '/projects/demo/config', { duplicates: { threshold: 0.9 } }, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const reported = await w.api<ChatRequest>(
+        'POST',
+        `/chat-requests/${second.body.id}/results`,
+        { results: [{ item: 'change', status: 'applied', note: 'config version 3' }] },
+        token,
+      );
+      expect(reported.status, JSON.stringify(reported.body)).toBe(200);
+      expect(reported.body.summary).toBe('approved · applied: config version 3');
+      const wrongItem = await w.api(
+        'POST',
+        `/chat-requests/${second.body.id}/results`,
+        { results: [{ item: 'other', status: 'applied' }] },
+        token,
+      );
+      expect(wrongItem.status).toBe(400);
+
+      // 3. Reject: the reason goes to the session; nothing changes.
+      const third = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, ownerOnly, token);
+      const rejected = await w.api<ChatRequest>('POST', `/chat-requests/${third.body.id}/answer`, {
+        answer: { decision: 'reject', reason: 'keep 400' },
+      });
+      expect(rejected.body.summary).toBe('rejected: keep 400');
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});

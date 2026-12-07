@@ -1511,6 +1511,475 @@ test('secret window (VM-995): paste or generate an SSH key pair in the chat; the
   await check(page, w, info, 'vm995-secret-answered', { keepLayout: true });
 });
 
+/** A mocked pending chat request of the seeded idle chat (VM-996): the seeded node never connects. */
+async function mockedRequest(page: Page, id: string, kind: string, spec: unknown) {
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const request = {
+    id,
+    project_id: shop.id,
+    run_id: chat.id,
+    kind,
+    spec,
+    state: 'pending',
+    answer: null as unknown,
+    summary: null as string | null,
+    resolved_by: null as string | null,
+    delivered_to: null as string | null,
+    created_by: `run:${chat.id}`,
+    // After the seeded chat's newest turn, as in the VM-994 test above.
+    created_at: new Date(Date.now() + 2 * 3600_000).toISOString(),
+    resolved_at: null as string | null,
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  };
+  const answers: unknown[] = [];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: [request] } }));
+  return { chat, request, answers };
+}
+
+test('questions window (VM-996): several questions with options, a recommended one and Other, submitted at once', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2Q', 'questions', {
+    title: 'Deploy setup · Налаштування розгортання',
+    text: 'Three decisions before the **first** deploy.',
+    questions: [
+      {
+        id: 'strategy',
+        question: 'How should the deploy roll out?',
+        options: ['blue-green', { value: 'rolling', description: 'one host at a time, no second stack needed' }],
+        recommended: 'rolling',
+        multi: false,
+        other: true,
+        required: false,
+      },
+      {
+        id: 'checks',
+        question: 'Which checks gate it?',
+        options: [
+          'smoke',
+          'load',
+          'a very long option text that has to wrap on a phone without pushing the page sideways',
+        ],
+        multi: true,
+        other: true,
+        required: true,
+      },
+      { id: 'notes', question: 'Anything else? 他に何か？', options: [], multi: false, other: true, required: false },
+    ],
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    const body = r.request().postDataJSON() as { answer: unknown };
+    answers.push(body);
+    Object.assign(request, {
+      state: 'answered',
+      answer: body.answer,
+      summary: 'strategy: blue-green · checks: smoke, Other: a11y · 1 unanswered',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'questions');
+  await expect(card.getByRole('radio', { name: /^rolling/ })).toBeChecked();
+  const submit = card.getByRole('button', { name: 'Submit answers' });
+  await expect(submit).toBeDisabled(); // 'checks' is required
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm996-questions-pending', { keepLayout: true });
+  await card.getByRole('radio', { name: /^blue-green/ }).check();
+  await card.getByRole('checkbox', { name: /^smoke/ }).check();
+  await card.getByRole('textbox', { name: 'Other answer: Which checks gate it?' }).fill('a11y');
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect
+    .poll(() => answers)
+    .toEqual([
+      {
+        answer: {
+          answers: { strategy: { selected: ['blue-green'] }, checks: { selected: ['smoke'], other: 'a11y' } },
+        },
+      },
+    ]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  await expect(card.getByRole('list', { name: 'Answers' })).toContainText('smoke, Other: a11y');
+  await check(page, w, info, 'vm996-questions-answered', { keepLayout: true });
+});
+
+test('form window (VM-996): typed fields, a node picker and a file upload, submitted at once', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2F', 'form', {
+    title: 'Deploy target',
+    text: 'Where the controller should deploy **shop**.',
+    fields: [
+      { id: 'host', label: 'Host', type: 'text', required: true, placeholder: 'web-1.example.com' },
+      {
+        id: 'port',
+        label: 'SSH port',
+        type: 'number',
+        integer: true,
+        min: 1,
+        max: 65535,
+        default: 22,
+        required: false,
+      },
+      { id: 'env', label: 'Environment', type: 'select', options: ['staging', 'production'], required: false },
+      { id: 'dry', label: 'Dry run first', type: 'toggle', default: true, required: false },
+      { id: 'node', label: 'Build on node', type: 'node', required: false },
+      {
+        id: 'config',
+        label: 'Server config or screenshot',
+        type: 'file',
+        required: true,
+        help: 'nginx.conf or a screenshot of the panel',
+      },
+    ],
+    submit_label: 'Save target',
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    Object.assign(request, {
+      state: 'answered',
+      answer: {
+        values: {
+          host: 'web-1.example.com',
+          port: 2222,
+          dry: true,
+          node: 'pi5-master',
+          config: { name: 'nginx.conf', mime: 'text/plain', size: 13, attachment: 'config-nginx.conf' },
+        },
+      },
+      summary: 'Host: web-1.example.com · SSH port: 2222',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'form');
+  const save = card.getByRole('button', { name: 'Save target' });
+  await expect(save).toBeDisabled();
+  await card.getByRole('textbox', { name: /^Host/ }).fill('web-1.example.com');
+  await card.getByRole('spinbutton', { name: /^SSH port/ }).fill('2222');
+  // The node picker lists the seeded nodes by name.
+  const node = card.getByRole('combobox', { name: /^Build on node/ });
+  await expect(node.locator('option', { hasText: 'pi5-master' })).toHaveCount(1);
+  await node.selectOption('pi5-master');
+  await card.locator('input[type="file"]').setInputFiles({
+    name: 'nginx.conf',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('listen 8080;\n'),
+  });
+  await expect(card.getByRole('button', { name: 'Remove nginx.conf' })).toBeVisible();
+  await expect(save).toBeEnabled();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm996-form-pending', { keepLayout: true });
+  await save.click();
+  await expect
+    .poll(() => answers)
+    .toEqual([
+      {
+        answer: {
+          values: { host: 'web-1.example.com', port: 2222, dry: true, node: 'pi5-master' },
+          files: {
+            config: { name: 'nginx.conf', mime: 'text/plain', data: Buffer.from('listen 8080;\n').toString('base64') },
+          },
+        },
+      },
+    ]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  await expect(card.getByRole('list', { name: 'Values' })).toContainText('nginx.conf');
+  await check(page, w, info, 'vm996-form-answered', { keepLayout: true });
+});
+
+test('apply as owner (VM-998): what, why, risk and a diff preview; Reject needs a reason, Apply sends the call', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2O', 'owner_action', {
+    title: 'Remove push_public from the gates of shop',
+    method: 'PATCH',
+    path: '/projects/shop/config',
+    body: { gates: { push_public: null } },
+    what: 'Deletes the **push_public** gate of shop: pushes to the public mirror no longer wait for approval.',
+    why: 'The mirror is private now (зеркало закрыто).',
+    risk: 'high',
+    diff: ' gates:\n-  push_public: owner\n+  (no gate)',
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    const body = r.request().postDataJSON() as { answer: { decision: string; reason?: string } };
+    answers.push(body);
+    const rejected = body.answer.decision === 'reject';
+    Object.assign(request, {
+      state: 'answered',
+      answer: rejected ? { decision: 'rejected', reason: body.answer.reason } : { decision: 'applied', status: 200 },
+      summary: rejected ? `rejected: ${body.answer.reason}` : 'applied: PATCH /projects/shop/config → 200',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'owner_action');
+  await expect(card).toContainText('high risk');
+  await expect(card).toContainText('The mirror is private now');
+  await expect(card.getByText('PATCH /api/v1/projects/shop/config')).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm998-owner-action-pending', { keepLayout: true });
+  // Reject asks for a reason first; Back returns to Apply.
+  await card.getByRole('button', { name: 'Reject…' }).click();
+  const reject = card.getByRole('button', { name: 'Reject', exact: true });
+  await expect(reject).toBeDisabled();
+  await card.getByRole('button', { name: 'Back' }).click();
+  await card.getByRole('button', { name: 'Apply' }).click();
+  await expect.poll(() => answers).toEqual([{ answer: { decision: 'apply' } }]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  await expect(card).toContainText('applied: PATCH /projects/shop/config');
+  await check(page, w, info, 'vm998-owner-action-applied', { keepLayout: true });
+});
+
+test('plan window (VM-999): untick and edit items, Apply selected; the per-item results show afterwards', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const task = (id: string, title: string, priority: number) => ({
+    id,
+    kind: 'task',
+    title,
+    checked: true,
+    fields: [
+      { key: 'type', value: 'feature', options: ['feature', 'bug', 'chore'] },
+      { key: 'priority', value: priority },
+      { key: 'acceptance', value: 'Pages of 50 with a cursor; the last page says so', multiline: true },
+    ],
+  });
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2P', 'plan', {
+    title: 'Paging for the runs list',
+    text: 'Three tasks and a decision; untick what you do not want.',
+    items: [
+      task('api', 'Cursor paging for GET /runs', 1),
+      task('ui', 'Load more button on the runs page (довга назва, щоб перевірити перенос рядка на телефоні)', 2),
+      task('cli', 'vibem run ls --cursor', 3),
+      { id: 'mem', kind: 'memory', title: 'Decision: cursor paging everywhere', checked: false, fields: [] },
+    ],
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    Object.assign(request, {
+      state: 'answered',
+      answer: {
+        approved: [
+          {
+            id: 'api',
+            kind: 'task',
+            title: 'Cursor paging for GET /runs and /tasks',
+            fields: {},
+            edited: ['title', 'priority'],
+          },
+          { id: 'cli', kind: 'task', title: 'vibem run ls --cursor', fields: {}, edited: [] },
+        ],
+        declined: ['ui', 'mem'],
+        results: [
+          { item: 'api', status: 'applied', ref: 'SHOP-90' },
+          { item: 'cli', status: 'failed', note: 'duplicate of SHOP-12' },
+        ],
+      },
+      summary: '2 of 4 approved (1 edited) · 1 applied, 1 failed',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'plan');
+  await expect(card).toContainText('3 of 4 selected');
+  await card.getByRole('checkbox', { name: /^Include: Load more button/ }).uncheck();
+  await card.getByRole('button', { name: 'Edit Cursor paging for GET /runs' }).click();
+  await card
+    .getByRole('textbox', { name: 'Title of Cursor paging for GET /runs' })
+    .fill('Cursor paging for GET /runs and /tasks');
+  await card.locator('[data-item="api"]').getByRole('spinbutton', { name: 'priority' }).fill('0');
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm999-plan-pending', { keepLayout: true });
+  await card.getByRole('button', { name: 'Apply selected (2)' }).click();
+  await expect
+    .poll(() => answers)
+    .toEqual([
+      {
+        answer: {
+          items: [
+            { id: 'api', approved: true, title: 'Cursor paging for GET /runs and /tasks', fields: { priority: 0 } },
+            { id: 'ui', approved: false },
+            { id: 'cli', approved: true },
+            { id: 'mem', approved: false },
+          ],
+        },
+      },
+    ]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  const items = card.getByRole('list', { name: 'Plan items' });
+  await expect(items).toContainText('created SHOP-90');
+  await expect(items).toContainText('failed: duplicate of SHOP-12');
+  await check(page, w, info, 'vm999-plan-answered', { keepLayout: true });
+});
+
+test('diff window (VM-1000): config, prompt, lane and pipeline changes as a diff, unified or side by side; Apply and Reject', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const changes = [
+    {
+      id: '01M96Z00000000000000000ED1',
+      spec: {
+        title: 'Remove push_public from the gates of shop',
+        target: 'config',
+        subject: 'gates of project shop',
+        format: 'yaml',
+        before: 'gates:\n  deploy: owner\n  push_public: owner\n',
+        after: 'gates:\n  deploy: owner\n',
+        what: 'Pushes to the mirror no longer wait for approval.',
+        risk: 'medium',
+        apply: { method: 'PATCH', path: '/projects/shop/config', body: { gates: { push_public: null } } },
+      },
+    },
+    {
+      id: '01M96Z00000000000000000ED2',
+      spec: {
+        title: 'Dev prompt: one test command at a time',
+        target: 'prompt',
+        subject: 'prompt dev (project shop)',
+        format: 'markdown',
+        before: '## Tests\n- Run the tests of the files you touched.\n',
+        after:
+          '## Tests\n- Run the tests of the files you touched, one command at a time.\n- Never in the background.\n',
+        risk: 'low',
+      },
+    },
+    {
+      id: '01M96Z00000000000000000ED3',
+      spec: {
+        title: 'Lane R order',
+        target: 'lane',
+        subject: 'lane R',
+        before: 'SHOP-1\nSHOP-2\nSHOP-3\n',
+        after: 'SHOP-2\nSHOP-1\nSHOP-3\n',
+        risk: 'low',
+      },
+    },
+    {
+      id: '01M96Z00000000000000000ED4',
+      spec: {
+        title: 'Pipeline deploy-web: add a smoke step',
+        target: 'pipeline',
+        subject: 'pipeline deploy-web',
+        format: 'yaml',
+        before: 'steps:\n  - name: build\n    run: pnpm build\n  - name: deploy\n    run: ./deploy.sh\n',
+        after:
+          'steps:\n  - name: build\n    run: pnpm build\n  - name: deploy\n    run: ./deploy.sh\n  - name: smoke\n    run: curl -fsS https://shop.example.com/health\n',
+        risk: 'low',
+      },
+    },
+  ];
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const requests = changes.map((c, i) => ({
+    id: c.id,
+    project_id: shop.id,
+    run_id: chat.id,
+    kind: 'diff',
+    spec: c.spec,
+    state: 'pending',
+    answer: null as unknown,
+    summary: null as string | null,
+    resolved_by: null as string | null,
+    delivered_to: null as string | null,
+    created_by: `run:${chat.id}`,
+    // After the seeded chat's newest turn, in order (as in the VM-994 test above).
+    created_at: new Date(Date.now() + 2 * 3600_000 + i * 1000).toISOString(),
+    resolved_at: null as string | null,
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  }));
+  const answers: { id: string; body: unknown }[] = [];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: requests } }));
+  await page.route('**/api/v1/chat-requests/*/answer', async (r) => {
+    const id = r.request().url().split('/chat-requests/')[1]!.split('/')[0]!;
+    const body = r.request().postDataJSON() as { answer: { decision: string; reason?: string } };
+    answers.push({ id, body });
+    const req = requests.find((x) => x.id === id)!;
+    const rejected = body.answer.decision === 'reject';
+    const owner = !!(req.spec as { apply?: unknown }).apply;
+    Object.assign(req, {
+      state: 'answered',
+      answer: rejected
+        ? { decision: 'rejected', reason: body.answer.reason }
+        : owner
+          ? { decision: 'applied', status: 200 }
+          : { decision: 'approved' },
+      summary: rejected
+        ? `rejected: ${body.answer.reason}`
+        : owner
+          ? 'applied: PATCH /projects/shop/config → 200'
+          : 'approved',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: req });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const cards = page.locator('[data-testid="chat-request"][data-kind="diff"]');
+  await expect(cards).toHaveCount(4);
+  const config = cards.nth(0);
+  await expect(config).toContainText('Apply makes PATCH /api/v1/projects/shop/config with your rights');
+  await expect(config).toContainText('push_public: owner');
+  await config.getByRole('radio', { name: 'side by side' }).click();
+  await expect(config.getByRole('region', { name: 'Before' })).toContainText('push_public: owner');
+  await expect(config.getByRole('region', { name: 'After' })).not.toContainText('push_public');
+  await config.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm1000-diff-config-side-by-side', { keepLayout: true });
+  await config.getByRole('button', { name: 'Apply' }).click();
+  await expect(config).toHaveAttribute('data-state', 'answered');
+  await expect(config).toContainText('applied: PATCH /projects/shop/config');
+  // The prompt, lane and pipeline diffs: Apply approves (the session makes the change), one is rejected with a reason.
+  const prompt = page.locator('[data-testid="chat-request"]').filter({ hasText: 'Dev prompt: one test command' });
+  await expect(prompt).toContainText('Never in the background.');
+  await expect(prompt).toContainText('the session makes the change and reports the result here');
+  await prompt.getByRole('button', { name: 'Apply' }).click();
+  await expect(prompt).toContainText('answered: approved');
+  const lane = page.locator('[data-testid="chat-request"]').filter({ hasText: 'Lane R order' });
+  await lane.getByRole('button', { name: 'Reject…' }).click();
+  await lane.getByRole('textbox', { name: 'Why reject' }).fill('SHOP-1 must stay first');
+  await lane.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect(lane).toContainText('rejected: SHOP-1 must stay first');
+  const pipeline = page.locator('[data-testid="chat-request"]').filter({ hasText: 'Pipeline deploy-web' });
+  await expect(pipeline).toContainText('curl -fsS https://shop.example.com/health');
+  await pipeline.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm1000-diff-pipeline', { keepLayout: true });
+  expect(answers.map((a) => [a.id.slice(-3), a.body])).toEqual([
+    ['ED1', { answer: { decision: 'apply' } }],
+    ['ED2', { answer: { decision: 'apply' } }],
+    ['ED3', { answer: { decision: 'reject', reason: 'SHOP-1 must stay first' } }],
+  ]);
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');

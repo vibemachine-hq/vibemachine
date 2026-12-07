@@ -45,6 +45,7 @@ import {
   ChatRequest,
   ChatRequestAnswerBody,
   ChatRequestCancelBody,
+  ChatRequestResultsBody,
   ChatRequestCreate,
   ChatRequestListQuery,
 } from '../schemas/chat-request.js';
@@ -2630,7 +2631,13 @@ export const routes = defineRoutes({
     summary:
       'Send a structured request into your chat (kind text: a prompt with a free answer and quick picks; kind ' +
       'secret: the owner creates, generates or picks a vault secret and you get only its name, scope, type and a ' +
-      "generated key's public key, never the value); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      "generated key's public key, never the value; kind questions: several questions with options, a recommended " +
+      'option and an Other answer, submitted at once; kind form: typed fields with node/project/repo/integration/' +
+      'secret pickers and file uploads that arrive as attachments; kind owner_action: an owner-only API call ' +
+      '{title, method, path, body?, what, why?, risk?, diff?} the owner applies with their own rights or rejects, you ' +
+      'get the result or the reason, never the right to make the call; kind plan: several items with checkboxes and ' +
+      'editable fields, you get the approved ones and report results; kind diff: a before/after preview with ' +
+      "Apply/Reject, an owner-only change carries its call as apply); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
       'session. Controller and chat sessions only; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2665,12 +2672,18 @@ export const routes = defineRoutes({
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
       'current session). A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
       '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
+      'A questions answer is `{answers: {<id>: {selected: [..], other?}}}`; a form answer `{values: {<id>: ..}, ' +
+      'files?: {<id>: {name, mime, data}}}` (files become attachments of the answer message). An owner_action ' +
+      "answer `{decision: apply}` makes the call through the API with the answering owner's own credentials (its " +
+      'events carry request id chat-request.<id>) and answers with `{decision: applied|failed, status, result?, ' +
+      'error?}`; `{decision: reject, reason}` sends the reason. ' +
       '409 not_pending, secret_exists, secret_out_of_scope',
     tags: ['runs'],
     scopes: [O],
     params: IdParams,
     body: ChatRequestAnswerBody,
     response: ChatRequest,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   cancelChatRequest: {
     method: 'POST',
@@ -2681,6 +2694,20 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     body: ChatRequestCancelBody,
+    response: ChatRequest,
+  },
+  reportChatRequestResults: {
+    method: 'POST',
+    path: '/chat-requests/:id/results',
+    summary:
+      'Report what became of the approved items of an answered plan request (task VM-999): `{results: [{item, ' +
+      'status applied|failed|skipped, ref?, note?}]}`, merged by item (the newest wins) and shown in the plan window. ' +
+      'The session that sent it (run tokens: their own) or the owner; 409 not_answered, not_a_plan; 400 for an item ' +
+      'that was not approved',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: ChatRequestResultsBody,
     response: ChatRequest,
   },
   getRunInputs: {

@@ -39,8 +39,12 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
-- Owner questions: one per inbox card (own options, default, recommendation, proposal link); related ones share a
-  group.
+- Ask in chat windows, not text (\`vibem chat request <kind> @f.json\`; the answer is your next message): \`questions\`
+  (one question per item: options, \`recommended\`, Other), \`plan\` (several tasks or changes: apply exactly the
+  approved items with their edits, then \`vibem chat result <id> <item> applied --ref <KEY>\` or \`failed -m\`),
+  \`diff\` (before/after of a config, prompt, lane or pipeline change; \`apply\` = its owner-only call), \`form\`
+  (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the owner
+  applies). Away from the chat: one question per inbox card; related ones share a group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
@@ -65,6 +69,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
 - **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
+  Otherwise propose the call as \`owner_action\` (\`{title, method, path, body, what, why, risk, diff}\`).
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -83,6 +88,9 @@ You work with the owner in a chat inside VibeMachine, in this project's repos, o
 - **Waiting**: \`vibem run wait\`, \`vibem job wait\` or \`vibem artifact wait\` instead of sleep loops; never read the CLI's
   own background-task files under /tmp.
 - **Project rules** (CLAUDE.md, AGENTS.md, the project prompt below) apply; ask before destructive or costly steps.
+- **Questions** to the owner go in a window, not as a list in your text: \`vibem chat request questions @q.json\` (one
+  question per item with options, \`recommended\` and an Other answer; all answered at once), \`form\` for values,
+  pickers or files, \`secret\` for credentials (you get only the name). The answer arrives as your next message.
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -210,11 +218,16 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '0fc71b83161d98bf5042bb16bde3da6b6eed9bdc66f2f14b9f267081101ea90a', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'd0c61021fbc744d86caba7440a34d77f5c418bbb6ab242accfd5e70cfff5cc96', // task VM-806 (agents git push their own run branch)
     '74e5e12e7505769359c25f670b808ba907092e20e5c5352178f31191406657d1', // task VM-927 (one question per inbox card, question groups)
+    'efa1a9d204a1668c66726f964956191251f4480ded1b99c12f646a5e3d4547ab', // task VM-996 (questions window in the chat)
+    '911a5185f1cae6d997b4a3b4b6652b96153bbc61179935bbcc2a096c2a3963c9', // task VM-998 (propose owner-only calls to apply)
+    '679e7f647f5544294c2473e73331f25baf0914becd7ce1961154cbac756c9da8', // task VM-999 (chat windows in one rule, plan)
+    'e5692c245b6485fcf240a964f4fdfabee7db5dec4056c3a2d2d13693de8f8173', // task VM-1000 (diff windows)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)
     'be0295912233f1588757bbce541c0b16430229b9937df4be28cfaaf8a98f5e6e', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'b545657267324e47ec96e3636feda03a62c3ff4e1e25d6c84da055c80a215e26', // task VM-806 (agents git push their own run branch)
+    '0c0f2693c895e49552bca30e539dcffbaefd460792b1415d8a7c0c7af2d9427b', // task VM-996 (questions window in the chat)
   ],
 };
 

@@ -153,6 +153,9 @@ Talk to the owner in their language; everything you create (descriptions, tasks,
      early milestones deliver something visible.
    - **How it runs** - dev + test runs, gates (deploy/publish), owner review, definition of done.
    - **Questions** - only those that change the plan, each with your recommended default, so "ok" accepts all.
+     Ask them in one window after the proposal, not as a text list: \`vibem chat request questions @q.json\` (one
+     question per item, options with \`recommended\`, an Other answer always offered; the answer arrives as your
+     next message). Names of nodes, repos or integrations, or files: kind \`form\`; credentials: kind \`secret\`.
 3. Stop and wait. Iterate until the owner agrees (here, or on a proposal filed with
    \`vibem propose --global "<title>" -d @proposal.md\`).
 
@@ -162,7 +165,8 @@ Talk to the owner in their language; everything you create (descriptions, tasks,
 3. Milestones: \`vibem milestone add "<title>" -p <slug> --acc "<criterion>"\` (one per milestone, in order).
 4. First tasks (the first milestone fully, later ones roughly): \`vibem task add "<title>" -p <slug> --milestone M0
    -d "<details>" --acc "<criterion>" --dep <KEY>\`; many at once with \`vibem task bulk -p <slug> -f ops.json\`.
-   Sized for one session each; split anything bigger.
+   Sized for one session each; split anything bigger. When the owner should pick from the list first, propose
+   the tasks as one \`plan\` window (\`vibem chat request plan @p.json\`) and create only the approved ones.
 5. Decisions agreed in the proposal: \`vibem memory add "<title>" -p <slug> --kind decision -b "<why>"\`.
 6. Settings that differ from the defaults (gates, model, schedule): see the project-config skill.
 7. Tell the owner what exists now (slug, milestones, first tasks); the project's controller and runs take over.
@@ -204,7 +208,10 @@ description: Plan and maintain a project's milestones and backlog in VibeMachine
   \`vibem milestone check M2 --passed -m "<evidence>"\`.
 
 ## Changing the plan
-- Re-scoping, cancelling or reordering what the owner asked for: propose first (\`vibem propose\`), then apply.
+- Re-scoping, cancelling or reordering what the owner asked for: propose first, then apply. In a chat, one \`plan\`
+  window (\`vibem chat request plan @p.json\`: an item per task or change with its fields - title, type, priority,
+  milestone, acceptance); apply exactly the approved items with the owner's edits and report each with
+  \`vibem chat result <id> <item> applied --ref <KEY>\` (or \`failed -m "<why>"\`). Outside a chat: \`vibem propose\`.
 - A task rejected twice or blocked for days: read its handoff and runs, split it, clarify the acceptance, or ask.
 - Keep a short summary of the plan in the project state (\`vibem state --set -\`).
 `;
@@ -243,6 +250,10 @@ description: Read and change VibeMachine settings for a project - config layers 
 
 ## Rules
 - Explain the effect before changing anything costly (more expensive models, wider schedules, more parallel runs).
+- In a chat, show a change as a \`diff\` window before making it: \`vibem chat request diff @d.json\` with
+  \`{title, target: config|prompt|lane|pipeline, subject, format: yaml, before, after, what}\`. An owner-only change
+  carries its call as \`apply: {method, path, body}\` (the owner's Apply makes it); otherwise make the change after
+  \`approved\` and report it: \`vibem chat result <id> change applied\` (or \`failed -m "<why>"\`).
 - Security settings (danger switches, credentials, remotes, git providers, automations) are owner-only unless
   \`vibem config danger\` shows \`allow_security_changes\` on; do not ask the owner to turn it on casually.
 `;
@@ -265,7 +276,9 @@ description: Work through the VibeMachine inbox for the owner - answer what the 
    - **Stale or duplicate** (task already done, run ended, same question twice): \`vibem inbox resolve <id>\` with a
      note via \`vibem inbox say <id> "<why>"\`.
 3. Report to the owner briefly, grouped: "decided for you" (one line each), "needs you" (question, options, your
-   recommendation), "cleaned up" (count).
+   recommendation), "cleaned up" (count). In a chat, put the "needs you" decisions in one questions window
+   (\`vibem chat request questions @q.json\`: one question per item, options, \`recommended\`, Other) and answer
+   each inbox item from the reply (\`vibem inbox answer <id> <option> -m "<why>"\`).
 
 ## Rules
 - Approvals (\`approval\` items for gates) are the owner's unless \`vibem config danger\` shows

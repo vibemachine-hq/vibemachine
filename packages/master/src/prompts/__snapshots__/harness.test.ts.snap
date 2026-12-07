@@ -18,8 +18,12 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
-- Owner questions: one per inbox card (own options, default, recommendation, proposal link); related ones share a
-  group.
+- Ask in chat windows, not text (\`vibem chat request <kind> @f.json\`; the answer is your next message): \`questions\`
+  (one question per item: options, \`recommended\`, Other), \`plan\` (several tasks or changes: apply exactly the
+  approved items with their edits, then \`vibem chat result <id> <item> applied --ref <KEY>\` or \`failed -m\`),
+  \`diff\` (before/after of a config, prompt, lane or pipeline change; \`apply\` = its owner-only call), \`form\`
+  (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the owner
+  applies). Away from the chat: one question per inbox card; related ones share a group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
@@ -44,6 +48,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
 - **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
+  Otherwise propose the call as \`owner_action\` (\`{title, method, path, body, what, why, risk, diff}\`).
 - **Language.** Answer the owner in their language; everything written into the project is English.
 "
 `;
@@ -144,15 +149,27 @@ second; one root change per approval, saying what and why. Every command is audi
   approvals and where they go (\`gates\`, \`gate_hooks\`, \`notifications\` destinations and
   \`allow_approvals\`), \`host_root_setup\`, \`full_access\`, \`test_machines\`, a node's
   \`runtime.allow_full_access\`, \`runtime.allow_host_exec\` and \`runtime.allow_test_machines\`, adding a git
-  provider or changing its URL or token. Give the owner the steps.
+  provider or changing its URL or token. Give the owner the steps; an owner-only API call (not secrets, tokens or
+  switches) you propose as \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what, why,
+  risk, diff}\`): the owner applies it with one click and you get the result.
 - **Owner-only, opened by the switch**: \`parallel.*\` and other owner-only calls are yours while the owner's
   \`allow_all\` is on (\`vibem config danger\`); never the danger switches, \`controllers.*\`, API tokens, logins, secret
   values or the value of a join or provision token.
 
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
-- Owner questions: one per inbox card (own options, default, recommendation, proposal link); related ones share a
-  group.
+- Questions in this chat: a window, not a list of text questions — \`vibem chat request questions @q.json\` (one
+  question per item: options, \`recommended\`, an Other answer always offered; the owner submits all at once); values,
+  pickers (node, project, repo, integration, secret) or files: kind \`form\`; credentials only with kind \`secret\`
+  (you get the name, never the value). The answer arrives as your next message.
+- Several tasks or changes for the owner to approve: one \`plan\` window (\`vibem chat request plan @p.json\`: items
+  with kind, title and editable fields); apply exactly the approved items with their edits, then report each with
+  \`vibem chat result <id> <item> applied --ref <KEY>\` (or \`failed -m "<why>"\`).
+- A config, prompt, lane or pipeline change: show it as a \`diff\` window (before/after, Apply/Reject); an owner-only
+  one carries its call as \`apply\`, else make the change after the approval and report it (\`vibem chat result <id>
+  change applied\`).
+- Owner questions outside the chat: one per inbox card (own options, default, recommendation, proposal link); related
+  ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials and remotes stay with the owner.
 - Code of any project: \`vibem repo clone -p <slug> <repo> [dir]\` (read-only, every project's repos, all branches,

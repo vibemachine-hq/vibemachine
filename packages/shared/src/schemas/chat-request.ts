@@ -5,12 +5,42 @@ import { z } from 'zod';
 import { BodyText, NonEmptyString, TitleText, Timestamp, Ulid } from './common.js';
 import { SECRET_VALUE_MAX, SecretName } from './misc.js';
 import { named } from './registry.js';
+import {
+  ChatRequestFormAnswer,
+  ChatRequestFormInput,
+  ChatRequestFormSpec,
+  ChatRequestQuestionsAnswer,
+  ChatRequestQuestionsSpec,
+  formSummary,
+  questionsSummary,
+} from './chat-request-forms.js';
+
+import {
+  ChatRequestOwnerActionAnswer,
+  ChatRequestOwnerActionInput,
+  ChatRequestOwnerActionSpec,
+  ownerActionSummary,
+} from './chat-request-owner-action.js';
+
+export * from './chat-request-forms.js';
+import { ChatRequestPlanAnswer, ChatRequestPlanInput, ChatRequestPlanSpec, planSummary } from './chat-request-plan.js';
+
+export * from './chat-request-owner-action.js';
+import { ChatRequestDiffAnswer, ChatRequestDiffInput, ChatRequestDiffSpec, diffSummary } from './chat-request-diff.js';
+
+export * from './chat-request-plan.js';
+export * from './chat-request-diff.js';
 
 /**
  * Kinds of request. `text`: a prompt with a free answer and optional quick picks. `secret` (VM-995): the owner creates,
- * generates (SSH key pair) or picks a vault secret; the session gets only its name, scope and type.
+ * generates (SSH key pair) or picks a vault secret; the session gets only its name, scope and type. `questions` (VM-996):
+ * several questions with options, a recommended option and a free "Other" answer, submitted at once. `form` (VM-996):
+ * typed fields (text, number, select, toggle, pickers, a file that arrives as an attachment). `owner_action` (VM-998):
+ * an owner-only API call the session prepared; the owner applies it with their own rights or rejects it. `plan`
+ * (VM-999): several proposed items with checkboxes and editable fields; the session applies the approved ones and
+ * reports a result per item. `diff` (VM-1000): a prepared change as before/after with Apply and Reject.
  */
-export const CHAT_REQUEST_KINDS = ['text', 'secret'] as const;
+export const CHAT_REQUEST_KINDS = ['text', 'secret', 'questions', 'form', 'owner_action', 'plan', 'diff'] as const;
 export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
@@ -127,7 +157,8 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     spec: z.ZodType;
     answer: z.ZodType;
     input?: z.ZodType;
-    summary: (answer: unknown) => string;
+    /** The answer in one line; `spec` (the stored one) gives labels and order. */
+    summary: (answer: unknown, spec?: unknown) => string;
     title: (spec: unknown) => string;
   }
 > = {
@@ -147,13 +178,52 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     },
     title: (s) => chatSecretTitle(s as ChatRequestSecretSpec),
   },
+  questions: {
+    spec: ChatRequestQuestionsSpec,
+    answer: ChatRequestQuestionsAnswer,
+    summary: (a, s) => questionsSummary(a as ChatRequestQuestionsAnswer, s as ChatRequestQuestionsSpec | undefined),
+    title: (s) => (s as ChatRequestQuestionsSpec).title,
+  },
+  form: {
+    spec: ChatRequestFormSpec,
+    answer: ChatRequestFormAnswer,
+    input: ChatRequestFormInput,
+    summary: (a, s) => formSummary(a as ChatRequestFormAnswer, s as ChatRequestFormSpec | undefined),
+    title: (s) => (s as ChatRequestFormSpec).title,
+  },
+  owner_action: {
+    spec: ChatRequestOwnerActionSpec,
+    answer: ChatRequestOwnerActionAnswer,
+    input: ChatRequestOwnerActionInput,
+    summary: (a, s) =>
+      ownerActionSummary(a as ChatRequestOwnerActionAnswer, s as ChatRequestOwnerActionSpec | undefined),
+    title: (s) => (s as ChatRequestOwnerActionSpec).title,
+  },
+  plan: {
+    spec: ChatRequestPlanSpec,
+    answer: ChatRequestPlanAnswer,
+    input: ChatRequestPlanInput,
+    summary: (a) => planSummary(a as ChatRequestPlanAnswer),
+    title: (s) => (s as ChatRequestPlanSpec).title,
+  },
+  diff: {
+    spec: ChatRequestDiffSpec,
+    answer: ChatRequestDiffAnswer,
+    input: ChatRequestDiffInput,
+    summary: (a, s) => diffSummary(a as ChatRequestDiffAnswer, s as ChatRequestDiffSpec | undefined),
+    title: (s) => (s as ChatRequestDiffSpec).title,
+  },
 };
 
 export const ChatRequestCreate = named(
   'ChatRequestCreate',
   z.object({
     kind: z.enum(CHAT_REQUEST_KINDS),
-    /** What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec, `secret`: ChatRequestSecretSpec). */
+    /**
+     * What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec, `secret`:
+     * ChatRequestSecretSpec, `questions`: ChatRequestQuestionsSpec, `form`: ChatRequestFormSpec, `owner_action`:
+     * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec).
+     */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */
     expires_in_s: z.number().int().min(60).max(CHAT_REQUEST_EXPIRY_MAX_S).optional(),
@@ -166,7 +236,9 @@ export const ChatRequestAnswerBody = named(
   z.object({
     /**
      * The owner's answer; its shape depends on the kind (`text`: ChatRequestTextAnswer, `secret`:
-     * ChatRequestSecretInput — the master stores a value and keeps only the name).
+     * ChatRequestSecretInput — the master stores a value and keeps only the name; `questions`:
+     * ChatRequestQuestionsAnswer; `form`: ChatRequestFormInput — uploads become attachments of the answer message;
+     * `owner_action` and `diff`: `{decision: apply}` | `{decision: reject, reason}`; `plan`: ChatRequestPlanInput).
      */
     answer: z.record(z.string(), z.unknown()),
   }),
@@ -222,7 +294,7 @@ export type ChatRequestCancelBody = z.input<typeof ChatRequestCancelBody>;
  */
 export function chatRequestMessage(req: Pick<ChatRequest, 'id' | 'kind' | 'spec'>, answer: unknown): string {
   const rules = CHAT_REQUEST_KIND_RULES[req.kind];
-  const summary = oneLine(rules.summary(answer), 300);
+  const summary = oneLine(rules.summary(answer, req.spec), 300);
   return (
     `[chat request ${req.id} answered] ${oneLine(rules.title(req.spec), 120)} → ${summary}\n` +
     '```json\n' +
