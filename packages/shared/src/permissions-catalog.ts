@@ -146,6 +146,10 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   controller: {
     request: all('Send requests to the controller'),
   },
+  // VM-882: heads-ups and information that need no answer and no controller turn.
+  notice: {
+    create: all('Post non-blocking notices (heads-ups, information)'),
+  },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),
     read: ctl('Read other runs, their logs and transcripts', { read: true }),

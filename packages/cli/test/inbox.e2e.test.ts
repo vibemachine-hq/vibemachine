@@ -120,6 +120,21 @@ describe('vibem ask', () => {
   });
 });
 
+describe('vibem notice (task VM-882)', () => {
+  it('posts a notice nobody answers, linked to tasks; an empty text exits 2', async () => {
+    const key = await newTask('inbox-proj', 'Flaky e2e on arm64');
+    const r = await vibem(['notice', 'Heads-up: e2e flakes on arm64', '-p', 'inbox-proj', '--task', key, '--json']);
+    expect(r.code, r.err.join('\n')).toBe(0);
+    const item = parse<{ type: string; urgency: string; blocking: boolean; task_ids: string[] }>(r.out);
+    expect(item).toMatchObject({ type: 'notice', urgency: 'low', blocking: false });
+    expect(item.task_ids).toHaveLength(1);
+    const plain = await vibem(['notice', 'second one', '-p', 'inbox-proj']);
+    expect(plain.code).toBe(0);
+    expect(plain.out[0]).toMatch(/^posted /);
+    expect((await vibem(['notice', '  ', '-p', 'inbox-proj'])).code).toBe(2);
+  });
+});
+
 describe('vibem propose / approve-request', () => {
   it('creates proposal and approval items', async () => {
     const prop = await vibem(['propose', 'Add dark mode', '-p', 'inbox-proj', '-d', '-'], {

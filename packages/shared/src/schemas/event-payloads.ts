@@ -142,6 +142,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('inbox.created', InboxItem))
   .define(v1('inbox.resolved', InboxItem))
   .define(v1('inbox.answered', InboxItem))
+  /** A notice (task VM-882): the item. */
+  .define(v1('notice.created', InboxItem))
   .define(
     v1('inbox.message', loose({ id: Ulid, message: loose({ by: z.string(), text: z.string(), at: z.string() }) })),
   )

@@ -659,6 +659,42 @@ export const inboxCommands: Command[] = [
     },
   },
   {
+    path: ['notice'],
+    summary:
+      'post a heads-up or information nobody has to answer (no controller turn, no push; task VM-882) — not a question',
+    args: [{ name: 'text', required: true }],
+    options: {
+      project: projectOpt,
+      lane: {
+        type: 'string',
+        value: '<lane>',
+        description: "an open lane (key): shown in the run context of the lane's dev runs until its next merge",
+      },
+      task: {
+        type: 'string',
+        short: 't',
+        multiple: true,
+        value: '<KEY>',
+        description: 'a task it concerns (repeatable): linked, and added to the task as a note',
+      },
+    },
+    async run(ctx) {
+      const text = (await textArg(ctx, ctx.arg('text') as string)) ?? '';
+      if (!text.trim()) throw new UsageError('the notice is empty', ctx.command);
+      const tasks = ctx
+        .strs('task')
+        .flatMap((t) => t.split(','))
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const lane = ctx.str('lane');
+      const item = await ctx.call('addNotice', {
+        params: { id: ctx.project() },
+        body: { text, ...(lane ? { lane } : {}), ...(tasks.length ? { tasks } : {}) },
+      });
+      ctx.print(item, () => [`posted ${inboxLine(item)}`]);
+    },
+  },
+  {
     path: ['propose'],
     summary: 'propose something to the owner (a proposal inbox item)',
     args: [{ name: 'title', required: true }],

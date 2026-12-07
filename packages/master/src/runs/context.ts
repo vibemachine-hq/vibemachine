@@ -41,7 +41,17 @@ export const WORKSHOP_NOTE =
   '(steps with {{input}} placeholders; `vibem runbook ls` lists the existing ones).';
 
 export type ContextSectionName =
-  'harness' | 'merge_rules' | 'permissions' | 'state' | 'run' | 'task' | 'queue' | 'answers' | 'memory' | 'summary';
+  | 'harness'
+  | 'merge_rules'
+  | 'permissions'
+  | 'state'
+  | 'run'
+  | 'task'
+  | 'notices'
+  | 'queue'
+  | 'answers'
+  | 'memory'
+  | 'summary';
 
 export interface ContextSection {
   name: ContextSectionName;
@@ -93,6 +103,11 @@ export interface ContextInput {
   queue?: readonly Task[];
   /** Controllers (VM-340): the project's open tasks without a milestone (keys, newest first); none → no line. */
   noMilestone?: readonly string[];
+  /**
+   * Dev runs of a lane (task VM-882): the notices posted to the lane since its last merge, oldest first — heads-ups
+   * from other runs (`vibem notice --lane`).
+   */
+  notices?: { lane: string; items: readonly { id: string; by: string; at: string; text: string }[] };
   /** Answered inbox items linked to each queued task, by task id (task VM-140). */
   queueAnswers?: ReadonlyMap<string, readonly InboxItem[]>;
   /** Candidate memory (decisions, facts, notes), any order; relevance and order are decided here. */
@@ -368,6 +383,17 @@ export function assembleContext(input: ContextInput): AssembledContext {
     );
     left -= estimateTokens(text);
   };
+
+  if (input.notices?.items.length) {
+    group(
+      'notices',
+      `## Heads-ups for lane ${input.notices.lane} (since its last merge)`,
+      input.notices.items.map((n) => ({
+        id: n.id,
+        line: `- Heads-up from ${n.by} (${n.at.slice(0, 16).replace('T', ' ')}Z): ${n.text.trim()}`,
+      })),
+    );
+  }
 
   if (input.queue?.length && input.run.mode === 'merge') {
     const batch = [...(input.task ? [input.task] : []), ...input.queue];

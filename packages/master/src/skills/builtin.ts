@@ -105,6 +105,9 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 - \`vibem task note <KEY> "<text>"\` - evidence or a finding on any task of the project (append-only, signed);
   edit only tasks you work on or filed.
 - Blocked: \`vibem task block <KEY> -m "<why>"\`; split big work: \`vibem task add "<title>" --parent <KEY>\`.
+- A task you hold but cannot go on with: \`vibem task release <KEY> -m "<why>"\` (back to ready, out of your run).
+- A backlog/ready duplicate no other run holds: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\` (the
+  owner gets a notice with Reopen).
 
 ## Decisions and questions
 - Small product choice: decide, then \`vibem assume <KEY> "<what you chose and why>"\` and continue.
@@ -114,6 +117,9 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
   proposal doc for context. Several related questions: one \`vibem ask\` each with the same
   \`--group <KEY>-<topic>\`; each is answered and auto-resolved on its own, \`vibem inbox wait --group <g>\` waits
   for all of them. Several questions in one item (Q1/Q2, a numbered list of questions) are refused.
+- Heads-ups and information nobody has to act on are notices, not questions or controller requests:
+  \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\` (no answer, no controller turn; \`--lane\`: the lane's next
+  dev runs see it until its next merge; \`--task\`: also a task note).
 - Irreversible or outward-facing steps (deploy, publish): \`vibem approve-request <gate> "<what>" -d "<why>"\`;
   it waits for the owner and exits 0 only when approved.
 

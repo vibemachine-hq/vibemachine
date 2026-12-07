@@ -3528,4 +3528,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `cancelled-duplicate:<status>:<task id>`, because non-blocking notices (VM-882) do not exist yet; it is excluded from
   stale detection (its task is cancelled by design) and resolves itself as Keep after 7 days instead of staying
   `expired` for review. Reopen restores the status the task had rather than `ready`, so a backlog idea stays in the
-  backlog. When VM-882 lands the notice should move to that kind.
+  backlog. (VM-882 kept it a `proposal`: it has a real choice, Reopen, which a notice does not.)
+- **2026-12-07 — Notices are an inbox type of their own (task VM-882).** The VM-803 proposal allowed either a new kind
+  or a `proposal` with a single OK. A new type `notice` was chosen: the web inbox can list it as FYI (never "Needs
+  you"), push can skip it, and the post-run "Needs you" check does not mistake it for the run having asked — a
+  `proposal` is all three. Notices come only through `POST /projects/:id/notices` (`vibem notice`), never `POST
+  /inbox`, so the type always means "nobody answers". They resolve themselves after a fixed 7 days (resolved, not
+  `expired`: nothing to review) rather than a config key, and a lane notice lives in the inbox item's `dedup_key`
+  (`notice-lane:<lane id>`) instead of a new column. "Until the lane's next merge" = until a `run.merged` event of a
+  run of that lane newer than the notice. The duplicate-cancel notice of VM-885 stays a `proposal` because it offers
+  Reopen. The run protocol names `vibem notice` and `vibem task release`; the dev/test/merge harness token budgets grew
+  by 40/15/15 for it.

@@ -173,6 +173,7 @@ import {
   InboxBulkRequest,
   InboxBulkResult,
   InboxCreate,
+  NoticeCreate,
   ControllerRequestCreate,
   ControllerRequestResult,
   InboxDiscussResult,
@@ -1727,6 +1728,19 @@ export const routes = defineRoutes({
     tags: ['inbox'],
     scopes: [O, C, R],
     body: InboxCreate,
+    response: InboxItem,
+    status: 201,
+  },
+  addNotice: {
+    method: 'POST',
+    path: '/projects/:id/notices',
+    summary:
+      'Post a notice: a heads-up or information nobody has to answer (no controller turn; --lane shows it to the ' +
+      "lane's next dev runs, --task adds a task note; task VM-882)",
+    tags: ['inbox'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    body: NoticeCreate,
     response: InboxItem,
     status: 201,
   },

@@ -36,6 +36,8 @@ import {
   type InboxSecretEntry,
   type InboxType,
   type JsonObject,
+  NOTICE_TTL_DAYS,
+  type NoticeCreate,
   type Run,
   type Task,
 } from '@vibem/shared';
@@ -56,12 +58,14 @@ import {
   VARIANT_PICK,
 } from '../tasks/design-review.js';
 import { durationText } from './health.js';
+import { NOTICE_LANE_PREFIX, NOTICE_OK } from './notice.js';
 import { staleReason, twinTitle } from './stale.js';
 import { PermissionService } from '../auth/permissions.js';
 
 export interface InboxServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'config' | 'runs'>;
+    repos: Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'config' | 'runs'> &
+      Partial<Pick<Repositories, 'lanes'>>;
   };
   tasks: TaskService;
   events?: EventBus;
@@ -352,6 +356,68 @@ export class InboxService {
       ...(item.run_id ? { run_id: item.run_id } : {}),
       data: (data ?? item) as never,
     });
+  }
+
+  /**
+   * A notice (task VM-882, SPEC §4.5): a heads-up or information from a run, a controller or the owner that nobody has
+   * to answer. Type `notice`, low urgency, one option `ok` (the default), not blocking; it resolves itself after
+   * {@link NOTICE_TTL_DAYS} days. It is never sent into a controller session and pushes nothing. With `lane` (an open
+   * lane of the project) it is shown in the run context of the lane's dev runs until the lane's next merge
+   * (`dedup_key` `notice-lane:<lane id>`); with `tasks` it is linked to them and added to each as a task note.
+   */
+  notice(projectId: string, input: NoticeCreate, who: TaskActor): InboxItem {
+    const text = input.text.trim();
+    const lane = input.lane ? this.noticeLane(projectId, input.lane) : null;
+    const tasks = (input.tasks ?? []).map((ref) => {
+      const t = this.repos.tasks.resolve(ref);
+      if (!t || t.project_id !== projectId) {
+        throw new HttpError(400, 'validation_failed', `task ${ref} is not a task of this project`, { field: 'tasks' });
+      }
+      return t;
+    });
+    const ids = [...new Set(tasks.map((t) => t.id))];
+    const firstLine = text
+      .split('\n')
+      .find((l) => l.trim())!
+      .trim();
+    return this.atomic(() => {
+      const item = this.repos.inbox.create({
+        project_id: projectId,
+        type: 'notice',
+        title: (firstLine.length > 200 ? `${firstLine.slice(0, 199)}…` : firstLine) || 'Notice',
+        context: text,
+        options: [{ key: NOTICE_OK, label: 'OK' }],
+        default_option: NOTICE_OK,
+        urgency: 'low',
+        blocking: false,
+        task_ids: ids,
+        ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+        dedup_key: lane ? `${NOTICE_LANE_PREFIX}${lane.id}` : null,
+        auto_resolve_at: new Date(this.now() + NOTICE_TTL_DAYS * 86_400_000).toISOString(),
+        created_by: who.actor,
+      });
+      // Its own event (the audit) and the inbox's, so open inboxes refresh; neither pushes nor reaches a controller.
+      this.publish('notice.created', item, who.actor, `notice: ${item.title}`);
+      this.publish('inbox.created', item, who.actor, item.title);
+      const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.actor;
+      for (const t of tasks.filter((x, i) => ids.indexOf(x.id) === i)) {
+        this.opts.tasks.addNote(t, `Heads-up from ${by}${lane ? ` (lane ${lane.key})` : ''}: ${text}`, who);
+      }
+      return item;
+    });
+  }
+
+  private noticeLane(projectId: string, ref: string): { id: string; key: string } {
+    const lanes = this.repos.lanes;
+    if (!lanes) throw new HttpError(503, 'unavailable', 'lanes are not available');
+    const lane =
+      lanes.getByKey(projectId, ref.toUpperCase()) ?? [lanes.get(ref)].find((l) => l?.project_id === projectId);
+    if (!lane)
+      throw new HttpError(400, 'validation_failed', `lane ${ref} is not a lane of this project`, { field: 'lane' });
+    if (lane.status !== 'open') {
+      throw new HttpError(400, 'validation_failed', `lane ${lane.key} is ${lane.status}`, { field: 'lane' });
+    }
+    return { id: lane.id, key: lane.key };
   }
 
   /** Loads an item the caller may see (runs: only their own items). */
@@ -746,6 +812,22 @@ export class InboxService {
           count++;
           return;
         }
+        // A notice (task VM-882) is information: after its days it is read, nothing to review.
+        if (item && item.status === 'open' && item.type === 'notice') {
+          const at = this.iso();
+          const updated =
+            this.repos.inbox.update(item.id, {
+              status: 'resolved',
+              answer: { option: NOTICE_OK, text: null, by: AUTO_ACTOR, at },
+              thread: [
+                ...item.thread,
+                { by: AUTO_ACTOR, text: `Resolved by itself after ${NOTICE_TTL_DAYS} days.`, at },
+              ],
+            }) ?? item;
+          this.publish('inbox.resolved', updated, AUTO_ACTOR, `${item.title} (resolved after ${NOTICE_TTL_DAYS} days)`);
+          count++;
+          return;
+        }
         // A duplicate notice (task VM-885) is information: after a week it stays cancelled, nothing to review.
         if (item && item.status === 'open' && isDuplicateNotice(item)) {
           const at = this.iso();
@@ -837,6 +919,9 @@ export class InboxService {
         this.opts.tasks.act(t, approve ? 'done' : 'reject', system, text ?? undefined);
       }
       updated = this.resolveSilently(updated, who.actor, 'approval decided');
+    } else if (item.type === 'notice') {
+      // A notice (task VM-882): any answer means "read".
+      updated = this.resolveSilently(updated, who.actor, 'notice read');
     } else if (item.type === 'proposal' && isDuplicateNotice(item)) {
       // A run cancelled a duplicate (task VM-885): Reopen puts the task back, anything else keeps it cancelled.
       const reopen = answer.option === DUPLICATE_NOTICE_REOPEN;

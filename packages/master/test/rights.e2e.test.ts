@@ -500,6 +500,12 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: RUNS_ONLY,
         call: (f, r) => ['POST', `/runs/${f.run}/controller-request`, { summary: `rights test from ${r}` }],
       },
+      {
+        // VM-882: every role posts notices (no answer, no controller turn).
+        row: 'notice.create: a heads-up',
+        expect: ALL_OK,
+        call: (f, r) => ['POST', `/projects/${f.project.id}/notices`, { text: `heads-up from ${r}` }],
+      },
     ]);
   });
 

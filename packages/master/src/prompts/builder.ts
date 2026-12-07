@@ -42,9 +42,9 @@ it may be killed at any moment.
 - Ask the owner only when you cannot continue without them: one question per \`vibem ask\`, its own options, a
   default and \`--recommend\`; related ones share \`--group <KEY>-<topic>\`. Otherwise pick the most reasonable
   option, record it with \`vibem assume\` and go on.
-- Notes on any task: \`vibem task note <KEY> "<text>"\`; edit only tasks you work on or filed. What you may not do
-  (others' plans, merges, settings, "needs you" points): \`vibem controller request "<what>" -d "<why>"\`, never
-  only in your summary.
+- Notes on any task: \`vibem task note <KEY> "<text>"\`; edit only tasks you work on or filed. Heads-ups:
+  \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\`. What you may not do (others' plans, merges, settings, "needs
+  you" points): \`vibem controller request "<what>" -d "<why>"\`, never only in your summary.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
   \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
@@ -247,7 +247,8 @@ ${OWNER_CHECK}
    on its own — do not send it to review. A question to investigate, not code:
    \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
-   A duplicate a run filed: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; other tasks: via the controller.
+   A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
+   \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
 ${step6}`;
   return { id: 'dev.steps', text, options };
 }

@@ -16,8 +16,15 @@ export const NEEDS_ME_TYPES = [
   'blocked',
   'limit',
 ] as const satisfies readonly InboxType[];
-/** Types the owner only needs to know about (agent decisions, health, nodes, updates, the digest). */
-export const FYI_TYPES = ['assumption', 'health', 'node', 'update', 'digest'] as const satisfies readonly InboxType[];
+/** Types the owner only needs to know about (agent decisions, health, nodes, updates, the digest, notices). */
+export const FYI_TYPES = [
+  'assumption',
+  'health',
+  'node',
+  'update',
+  'digest',
+  'notice',
+] as const satisfies readonly InboxType[];
 
 export type InboxShow = 'all' | 'needs' | 'fyi';
 export type InboxSort = 'urgent' | 'oldest' | 'newest';
@@ -208,7 +215,8 @@ export type FyiAck = { kind: 'answer'; option: string } | { kind: 'acknowledge' 
 export function fyiAck(item: Pick<InboxItem, 'type' | 'status' | 'options'>): FyiAck | null {
   if (item.status !== 'open' || !isFyi(item.type)) return null;
   const has = (k: string) => item.options.some((o) => o.key === k);
-  if (item.type === 'assumption' && has('ok')) return { kind: 'answer', option: 'ok' };
+  // Agent decisions are confirmed, notices (VM-882) read: both with `ok`.
+  if ((item.type === 'assumption' || item.type === 'notice') && has('ok')) return { kind: 'answer', option: 'ok' };
   if (item.type === 'digest' && has('read')) return { kind: 'answer', option: 'read' };
   if (item.type === 'health') return { kind: 'acknowledge' };
   return { kind: 'resolve' };

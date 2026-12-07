@@ -813,6 +813,16 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   2.1.333 → 2.1.334 on pi, steamdeck", event `updates.applied`, no push). Failures — a failed tool update, a failed
   auto-update, format drift, a failed preinstall — stay `health` items. At start the master folds the open per-tool
   (`tool-update:*`) and per-node (`node-updates:*`) health items of older versions into the digest.
+- **Notices** (task VM-882): type `notice` ("notice", blue — information). A heads-up or information from a run, a
+  controller or the owner that nobody has to act on: `vibem notice "<text>" [--lane <L>] [--task <KEY>]…` (`POST
+  /projects/:id/notices`, MCP `add_notice`, capability `notice.create`, every role). Low urgency, not blocking, one
+  option OK (the default); it resolves itself after 7 days (`NOTICE_TTL_DAYS`, resolved, not `expired`). It is never
+  sent into a controller session, pushes nothing, is an FYI type in the inbox (never under "Needs you") and does not
+  count as the run having asked (§16 "Needs you" check). Not creatable through `POST /inbox`. `--task`: the tasks are
+  linked and the text is added to each as a task note (`Heads-up from <mode> run <id>: …`). `--lane` (an open lane,
+  `dedup_key` `notice-lane:<lane id>`): the run context of the lane's dev runs lists it under "Heads-ups for lane <K>"
+  until a run of the lane is merged (`run.merged` after the notice). Events `notice.created` (audit) and
+  `inbox.created`. Heads-ups and information are notices, not controller requests (the run protocol says so).
 - **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day, built by code
   from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
   down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
@@ -2793,7 +2803,7 @@ blocking — titled `<KEY> cancelled as a duplicate of <ORIG>`, linked to both t
 note, options **Keep cancelled** (the default) and **Reopen <KEY>** (`dedup_key` `cancelled-duplicate:<status>:<task
 id>`). Reopen puts the task back to the status it had (backlog or ready); after 7 days the item resolves itself as
 Keep. It never goes stale although its task is cancelled. The cancel's `task.updated` event carries `duplicate_of` and
-`notice_id` (audit). Until non-blocking notices (VM-882) exist this is the notice; it moves to that kind with them.
+`notice_id` (audit). It stays a `proposal` (it has a Reopen choice), not a §4.5 notice.
 
 **Runs, scheduler, lanes, search**
 
@@ -2815,7 +2825,7 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | `inbox.create` (question, decision, approval, proposal, blocked; an owner check only via `tasks.wait_owner` on its own task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | own + task-linked → proj | same as R | own + task-linked → proj | proj | all | VM-883: research could not see 46 of the 49 items it classified. Secret answers stay hidden. |
 | `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |
-| `notices.create` (new: non-blocking, nobody answers) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-882: heads-ups are not requests. |
+| `notice.create` (non-blocking, nobody answers) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-882 (done): heads-ups are not requests (§4.5 "Notices"). |
 | `followups.create` (new: when merged / deployed / answered) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-887: "do X after Y" without a controller turn now. |
 | `controller.request` | ✓ (→ with a cause) | same | same | same | same | same | — | — | VM-888: every request names its cause. |
 | `artifacts.create` (own run) / `artifacts.read` (proj) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |

@@ -103,6 +103,7 @@ export const INBOX_TYPE_CHIPS = [
   'node',
   'update',
   'digest',
+  'notice',
 ] as const satisfies readonly InboxType[];
 
 export type ProjectFilter = string | null;
@@ -147,12 +148,13 @@ export function typeTone(type: InboxType): Tone {
     case 'blocked':
     case 'owner_task':
       return 'ac';
-    // Updates (task VM-486) and the morning digest (task VM-200) are calm information, never red: failures are
-    // `health` items.
+    // Updates (task VM-486), the morning digest (task VM-200) and notices (task VM-882) are calm information, never
+    // red: failures are `health` items.
     case 'question':
     case 'decision':
     case 'update':
     case 'digest':
+    case 'notice':
       return 'blue';
     case 'proposal':
       return 'yellow';
