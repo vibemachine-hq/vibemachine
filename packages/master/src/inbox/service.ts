@@ -25,6 +25,7 @@ import {
   type Config,
   type InboxAnswer,
   type InboxAnswerRequest,
+  type ControllerRequestCause,
   type InboxBulkItemResult,
   type InboxBulkRequest,
   type InboxBulkResult,
@@ -439,7 +440,9 @@ export class InboxService {
   }
 
   list(
-    query: Pick<InboxListQuery, 'project' | 'status' | 'type' | 'urgency' | 'group'> & { mine?: boolean | undefined },
+    query: Pick<InboxListQuery, 'project' | 'status' | 'type' | 'urgency' | 'group' | 'cause'> & {
+      mine?: boolean | undefined;
+    },
     grant: Grant | null,
     actor: string,
   ): InboxItem[] {
@@ -458,6 +461,7 @@ export class InboxService {
       ...(query.type ? { type: query.type } : {}),
       ...(query.urgency ? { urgency: query.urgency } : {}),
       ...(query.group ? { group_key: query.group } : {}),
+      ...(query.cause ? { cause: query.cause } : {}),
     });
     // Runs see their own items, and (task VM-140) items linked to tasks of their project — the owner's answers on the
     // backlog (`vibem task show`); answering stays limited to their own items (`load`).
@@ -482,7 +486,15 @@ export class InboxService {
     }
   }
 
-  create(input: InboxCreate, grant: Grant | null, who: TaskActor): InboxItem {
+  /**
+   * `stored`: fields only the master sets, never `POST /inbox` (task VM-888: the cause of a run request).
+   */
+  create(
+    input: InboxCreate,
+    grant: Grant | null,
+    who: TaskActor,
+    stored: { cause?: ControllerRequestCause } = {},
+  ): InboxItem {
     const kind = who.kind;
     if (!CREATABLE[kind].includes(input.type)) {
       throw new HttpError(403, 'forbidden', `${kind} tokens cannot create ${input.type} items`, { type: input.type });
@@ -524,6 +536,7 @@ export class InboxService {
         gate: input.gate ?? null,
         group_key: input.group ?? null,
         recommended_option: input.recommended ?? null,
+        ...(stored.cause ? { cause: stored.cause } : {}),
         ...auto,
         created_by: who.actor,
       });

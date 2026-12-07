@@ -19,6 +19,11 @@ import type {
   Urgency,
 } from '@vibem/shared';
 import {
+  CONTROLLER_REQUEST_CAUSE_LABELS,
+  CONTROLLER_REQUEST_CAUSES,
+  type ControllerRequestCause,
+} from '@vibem/shared/light';
+import {
   BellOff,
   BellRing,
   Check,
@@ -602,8 +607,14 @@ export function inboxParams(params: URLSearchParams) {
     sort: parseSort(params.get('sort')),
     focus: parseFocus(params.get('focus')),
     group: params.get('group') || null,
+    cause: parseCause(params.get('cause')),
     item: params.get('item') || null,
   };
+}
+
+/** `?cause=` (task VM-888): run requests of one cause. */
+export function parseCause(v: string | null): ControllerRequestCause | null {
+  return (CONTROLLER_REQUEST_CAUSES as readonly string[]).includes(v ?? '') ? (v as ControllerRequestCause) : null;
 }
 
 /** The project filter the list loads (task VM-1027): a project page's scope wins over the URL's `?project=`. */
@@ -616,16 +627,18 @@ export function inScope(item: Pick<InboxItem, 'project_id'>, scope?: Pick<Projec
   return !scope || item.project_id === scope.id;
 }
 
-/** Whether an item passes the client-side filters (view, type, focus, question group). */
+/** Whether an item passes the client-side filters (view, type, focus, question group, request cause). */
 export function passes(
   item: InboxItem,
-  f: Pick<ReturnType<typeof inboxParams>, 'show' | 'type' | 'focus' | 'group'>,
+  f: Pick<ReturnType<typeof inboxParams>, 'show' | 'type' | 'focus' | 'group'> &
+    Partial<Pick<ReturnType<typeof inboxParams>, 'cause'>>,
 ): boolean {
   return (
     matchesShow(item.type, f.show) &&
     (f.type === null || item.type === f.type) &&
     matchesFocus(item, f.focus) &&
-    (!f.group || item.group_key === f.group)
+    (!f.group || item.group_key === f.group) &&
+    (!f.cause || item.cause === f.cause)
   );
 }
 
@@ -657,7 +670,7 @@ function useStoredCollapsed() {
 export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'name'> } = {}) {
   const [params, setParams] = useSearchParams();
   const f = inboxParams(params);
-  const { status: view, show, type, sort, focus, group } = f;
+  const { status: view, show, type, sort, focus, group, cause } = f;
   // The project the list loads: fixed by the scope, else the URL's filter.
   const project = inboxProject(f.project, scope);
   // The project the owner filtered by (the filter line, Clear filters); a scope is no filter.
@@ -752,7 +765,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const live = useLiveList(
     list.data ? loaded.filter((i) => passes(i, f)) : undefined,
     (i) => i.id,
-    `${listAt}|${show}|${type ?? ''}|${focus ?? ''}|${group ?? ''}`,
+    `${listAt}|${show}|${type ?? ''}|${focus ?? ''}|${group ?? ''}|${cause ?? ''}`,
   );
   // A deep link (`?item=`, notifications, digests) to a card the filters hide: shown anyway, with a note.
   const linked = useQuery({
@@ -774,7 +787,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const selection = useSelection(selectable.map((i) => i.id));
   const openIds = (list: readonly InboxItem[]) => list.filter((i) => i.status === 'open').map((i) => i.id);
   useSelectKey(selection, view === 'open');
-  const filtered = type !== null || projectFilter !== null || focus !== null || group !== null || show !== 'all';
+  const filtered =
+    type !== null || projectFilter !== null || focus !== null || group !== null || cause !== null || show !== 'all';
   const bundling = show === 'all' && view === 'open';
 
   // The linked card scrolls into view once its group is drawn.
@@ -1067,6 +1081,11 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           {group ? (
             <FilterTag label={`Clear the group filter ${group}`} onClick={() => set('group', null)}>
               {`group ${group}`}
+            </FilterTag>
+          ) : null}
+          {cause ? (
+            <FilterTag label={`Clear the cause filter ${cause}`} onClick={() => set('cause', null)}>
+              {`cause ${CONTROLLER_REQUEST_CAUSE_LABELS[cause]}`}
             </FilterTag>
           ) : null}
           <button
@@ -2128,6 +2147,15 @@ function DetailCard({
               title="The other questions of this group"
             >
               group <span className="font-mono text-tx2">{item.group_key}</span>
+            </Link>
+          ) : null}
+          {item.cause ? (
+            <Link
+              to={`/inbox?cause=${item.cause}`}
+              className="hover:underline"
+              title="Why the run needed the controller (task VM-888); the other requests of this cause"
+            >
+              cause <span className="text-tx2">{CONTROLLER_REQUEST_CAUSE_LABELS[item.cause]}</span>
             </Link>
           ) : null}
           {item.task_ids.length ? (

@@ -14,6 +14,7 @@ import type {
 import {
   callInput,
   CONTROLLER_REQUEST_ACTIONS,
+  CONTROLLER_REQUEST_CAUSES,
   cutLine,
   firstErrorLine,
   parseTranscript,
@@ -740,6 +741,13 @@ export const runCommands: Command[] = [
         value: '<a>',
         description: `${CONTROLLER_REQUEST_ACTIONS.join('|')} (optional)`,
       },
+      cause: {
+        type: 'string',
+        value: '<c>',
+        description:
+          'why the run needs the controller: missing_right (the run should be able to do it itself), platform (a ' +
+          'VibeMachine bug or gap), decision (a real decision), config (configuration), other (default)',
+      },
       task: { type: 'string', multiple: true, value: '<KEY>', description: 'a task it is about (repeatable)' },
       run: { type: 'string', value: '<id>', description: 'the run (default $VIBEM_RUN_ID)' },
     },
@@ -751,6 +759,14 @@ export const runCommands: Command[] = [
       if (action !== undefined && !(CONTROLLER_REQUEST_ACTIONS as readonly string[]).includes(action)) {
         throw new UsageError(`--action must be one of ${CONTROLLER_REQUEST_ACTIONS.join(', ')}`, ctx.command);
       }
+      const cause = ctx.str('cause');
+      if (cause !== undefined && !(CONTROLLER_REQUEST_CAUSES as readonly string[]).includes(cause)) {
+        throw new UsageError(`--cause must be one of ${CONTROLLER_REQUEST_CAUSES.join(', ')}`, ctx.command);
+      }
+      // Task VM-888: the cause is how run requests are measured; one sent without it counts as `other`.
+      if (cause === undefined) {
+        ctx.io.err(`vibem: no --cause given, counted as other (${CONTROLLER_REQUEST_CAUSES.join('|')})`);
+      }
       const details = await textArg(ctx, ctx.str('details'));
       const r = await ctx.call('requestController', {
         params: { id },
@@ -758,6 +774,7 @@ export const runCommands: Command[] = [
           summary: ctx.arg('summary') as string,
           ...(details?.trim() ? { details } : {}),
           ...(action ? { action: action as (typeof CONTROLLER_REQUEST_ACTIONS)[number] } : {}),
+          ...(cause ? { cause: cause as (typeof CONTROLLER_REQUEST_CAUSES)[number] } : {}),
           ...(ctx.strs('task').length ? { task_ids: ctx.strs('task') } : {}),
         },
       });

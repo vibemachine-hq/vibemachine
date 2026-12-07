@@ -10,12 +10,18 @@
  *   conflicts and failures, failed or limited runs, finished milestones — then what waits for the owner (open items by
  *   type, blocked tasks), system changes (account limits and invalid logins, nodes offline and back, new health items)
  *   and the provider spend of the period. Nothing happened = no item (open items alone are not news).
+ * - Run requests (task VM-888): per project, the run → controller requests of the last 7 days by cause (missing
+ *   right, platform, decision, config, other) next to the 7 days before, so the trend of VM-803 is visible. Shown while
+ *   there were any in those 14 days; never news on its own.
  * - Life: low urgency, option `read` (the default); it resolves itself after 24 h, and a new digest resolves the
  *   previous unread one. The push of the digest (route `notifications.routes.digest`) carries the notifications held
  *   during quiet hours and deep-links to this item (`announce`, the push service).
  * - Off: `notifications.digest_inbox: false` — then only the held-notifications push of task 87 remains.
  */
 import {
+  CONTROLLER_REQUEST_CAUSE_LABELS,
+  CONTROLLER_REQUEST_CAUSES,
+  type ControllerRequestCause,
   DEFAULT_CONFIG,
   isQuietTime,
   localMinuteOfDay,
@@ -38,6 +44,10 @@ export const DIGEST_TTL_MS = 24 * 60 * 60_000;
 /** The first digest (no previous one) looks back this far. */
 export const DIGEST_FIRST_LOOKBACK_MS = 24 * 60 * 60_000;
 export const digestKey = (day: string) => `digest:${day}`;
+/** The window of the run-request counts (task VM-888): this week and the week before. */
+export const REQUEST_WEEK_MS = 7 * 24 * 60 * 60_000;
+/** Title prefix of run → controller requests (`ControllerRequests`); older ones have no stored cause. */
+export const RUN_REQUEST_TITLE = 'Run request: ';
 /** Lines listed per kind before "… and N more". */
 const LIST_MAX = 8;
 
@@ -67,6 +77,17 @@ export interface ProjectFacts {
   milestones: DigestLine[];
 }
 
+/** A cause, or `unknown` for requests filed before causes were stored (task VM-888). */
+export type RequestCauseKey = ControllerRequestCause | 'unknown';
+
+/** One project's run requests (task VM-888): the last 7 days by cause, and the total of the 7 days before. */
+export interface RequestCounts {
+  slug: string;
+  name: string;
+  week: Partial<Record<RequestCauseKey, number>>;
+  previous: number;
+}
+
 /** Everything the digest says, collected for a period (pure data; `renderMorningDigest` turns it into text). */
 export interface DigestFacts {
   since: string;
@@ -82,6 +103,8 @@ export interface DigestFacts {
   /** New inbox items for the owner in the period (any type but digests, updates and health). */
   new_items: number;
   spend: { cost_usd: number; unpriced: boolean; by_model: { model: string; cost_usd: number }[] };
+  /** Run requests per project (task VM-888); projects with none in 14 days are left out. Absent = none. */
+  requests?: RequestCounts[];
 }
 
 /** Item types that wait for the owner (agent decisions confirm themselves; updates and digests are information). */
@@ -195,6 +218,24 @@ export function renderMorningDigest(
     group('Accounts', f.accounts);
     group('Nodes', f.nodes);
     group('New health items', f.health);
+  }
+
+  if (f.requests?.length) {
+    lines.push('', '### Run requests by cause (last 7 days)', '');
+    for (const r of f.requests) {
+      const total = Object.values(r.week).reduce((a, b) => a + (b ?? 0), 0);
+      // Each cause links to the project's inbox filtered by it; requests from before causes were stored are counted.
+      const causes = [...CONTROLLER_REQUEST_CAUSES, 'unknown' as const]
+        .filter((c) => r.week[c])
+        .map((c) =>
+          c === 'unknown'
+            ? `no cause ${r.week[c]}`
+            : `[${CONTROLLER_REQUEST_CAUSE_LABELS[c]} ${r.week[c]}](/inbox?project=${encodeURIComponent(r.slug)}&cause=${c})`,
+        );
+      lines.push(
+        `- ${linkText(r.name)}: ${total}${causes.length ? ` (${causes.join(', ')})` : ''} · the week before: ${r.previous}`,
+      );
+    }
   }
 
   if (f.spend.cost_usd > 0 || f.spend.unpriced) {
@@ -392,6 +433,25 @@ export class MorningDigest {
       }
     }
 
+    // Run requests by cause (task VM-888): the 7 days before `until` and the 7 days before those.
+    const untilMs = Date.parse(until);
+    const weekStart = new Date(untilMs - REQUEST_WEEK_MS).toISOString();
+    const prevStart = new Date(untilMs - 2 * REQUEST_WEEK_MS).toISOString();
+    const requests = new Map<string, RequestCounts>();
+    for (const item of repos.inbox.list({ type: 'question' })) {
+      if (item.created_at < prevStart || item.created_at >= until) continue;
+      if (!item.cause && !item.title.startsWith(RUN_REQUEST_TITLE)) continue;
+      const p = item.project_id ? byId.get(item.project_id) : undefined;
+      if (!p) continue;
+      let r = requests.get(p.id);
+      if (!r) requests.set(p.id, (r = { slug: p.slug, name: p.name, week: {}, previous: 0 }));
+      if (item.created_at < weekStart) r.previous++;
+      else {
+        const key: RequestCauseKey = item.cause ?? 'unknown';
+        r.week[key] = (r.week[key] ?? 0) + 1;
+      }
+    }
+
     const byModel = new Map<string, number>();
     let cost = 0;
     let unpriced = false;
@@ -419,6 +479,7 @@ export class MorningDigest {
           .map(([model, cost_usd]) => ({ model, cost_usd }))
           .sort((a, b) => b.cost_usd - a.cost_usd),
       },
+      requests: [...requests.values()].sort((a, b) => a.name.localeCompare(b.name)),
     };
   }
 

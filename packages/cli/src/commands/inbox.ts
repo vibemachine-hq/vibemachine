@@ -38,6 +38,7 @@ export const inboxLine = (i: InboxItem) =>
     i.blocking && 'blocking',
     i.gate && `gate:${i.gate}`,
     i.group_key && `group:${i.group_key}`,
+    i.cause && `cause:${i.cause}`,
     i.status === 'open' && i.stale_reason && 'stale',
     oneLine(i.title, 80),
     i.status === 'open' && i.auto_resolve_at && `auto ${i.default_option ?? ''} at ${i.auto_resolve_at}`,
@@ -68,6 +69,7 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
       ['run', i.run_id],
       ['created', `${i.created_at} by ${i.created_by}`],
       ['group', i.group_key],
+      ['cause', i.cause],
       ['stale', i.stale_reason && `${i.stale_reason} (since ${i.stale_at ?? '?'})`],
       ['default', i.default_option],
       ['recommended', i.recommended_option],
@@ -330,13 +332,19 @@ const listOptions = {
   urgency: { type: 'string', multiple: true, value: '<urgency,…>', description: 'low|normal|urgent (a,b)' },
   project: { ...projectOpt, value: '<slug|global>', description: 'only this project, or global (default all)' },
   group: { type: 'string', value: '<group>', description: 'only the questions of this group (VM-927)' },
+  cause: {
+    type: 'string',
+    multiple: true,
+    value: '<cause,…>',
+    description: 'run requests of this cause: missing_right|platform|decision|config|other (a,b; VM-888)',
+  },
 } as const;
 
 function listInbox(ctx: Context, mine: boolean): Promise<InboxItem[]> {
   const project = ctx.str('project');
   const group = ctx.str('group');
   const extra = {
-    ...ctx.anyOf('status', 'type', 'urgency'),
+    ...ctx.anyOf('status', 'type', 'urgency', 'cause'),
     ...(project ? { project } : {}),
     ...(group ? { group } : {}),
     ...(mine ? { mine: true } : {}),

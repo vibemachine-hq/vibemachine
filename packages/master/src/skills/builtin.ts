@@ -123,6 +123,10 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 - "Do X after Y merges / is deployed / is answered" is a follow-up, not a controller request:
   \`vibem followup "<X>" -d "<details>" --when merged:<KEY>|deployed:<KEY>[@<env>]|answered:<inbox id>
   [--for controller]\` (a backlog task nobody sees before the trigger; then ready, or a message to the controller).
+- What you may not do yourself (others' tasks, merges, settings, "needs you" points):
+  \`vibem controller request "<what>" -d "<why>" --cause <c>\`. The cause is how requests are counted:
+  \`missing_right\` (a run should be able to do it itself), \`platform\` (a VibeMachine bug or gap blocks you),
+  \`decision\` (a real owner/controller decision), \`config\` (project, host or node configuration), else \`other\`.
 - Irreversible or outward-facing steps (deploy, publish): \`vibem approve-request <gate> "<what>" -d "<why>"\`;
   it waits for the owner and exits 0 only when approved.
 

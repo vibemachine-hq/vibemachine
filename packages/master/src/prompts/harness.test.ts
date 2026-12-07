@@ -191,11 +191,21 @@ describe('harness prompts (task 44)', () => {
     );
   });
 
+  it('work runs file controller requests with a cause and are told what each means (task VM-888)', () => {
+    for (const mode of ['dev', 'test', 'merge', 'research', 'design'] as const) {
+      const body = HARNESS_DEFAULTS[mode];
+      expect(body, mode).toMatch(/`vibem controller request "<what>" -d "<why>"\s+--cause <c>`/);
+      expect(body, mode).toMatch(
+        /missing_right = you should be able to, platform = a VibeMachine bug\s+or gap, decision, config, other/,
+      );
+    }
+  });
+
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
-    expect(tokens.dev).toBeLessThanOrEqual(1825); // VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup
-    expect(tokens.test).toBeLessThanOrEqual(1720); // VM-879: task notes line; VM-882/887: notices, follow-ups
-    expect(tokens.merge).toBeLessThanOrEqual(1430); // VM-879: task notes line; VM-882/887: notices, follow-ups
+    expect(tokens.dev).toBeLessThanOrEqual(1855); // VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
+    expect(tokens.test).toBeLessThanOrEqual(1750); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
+    expect(tokens.merge).toBeLessThanOrEqual(1460); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.controller).toBeLessThanOrEqual(1160); // VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials
   });
 

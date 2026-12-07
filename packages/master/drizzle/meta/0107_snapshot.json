@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2097f649-f6f3-4c57-a114-e2a997e0bccc",
+  "id": "d13da26e-8996-46f9-8a94-50040eb6984d",
   "prevId": "6cb77568-e3e1-441a-8f75-891f134829a7",
   "tables": {
     "accounts": {
@@ -912,56 +912,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "request": {
-          "name": "request",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'pending'"
-        },
-        "result": {
-          "name": "result",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "job_id": {
-          "name": "job_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "finished_at": {
-          "name": "finished_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "delivered_at": {
-          "name": "delivered_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -970,13 +920,6 @@
           "columns": [
             "actor",
             "fingerprint"
-          ],
-          "isUnique": false
-        },
-        "confirmations_job_idx": {
-          "name": "confirmations_job_idx",
-          "columns": [
-            "job_id"
           ],
           "isUnique": false
         }
@@ -2497,6 +2440,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "cause": {
+          "name": "cause",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "stale_reason": {
           "name": "stale_reason",
           "type": "text",
@@ -2605,6 +2555,14 @@
           "name": "inbox_group_idx",
           "columns": [
             "group_key"
+          ],
+          "isUnique": false
+        },
+        "inbox_cause_idx": {
+          "name": "inbox_cause_idx",
+          "columns": [
+            "cause",
+            "created_at"
           ],
           "isUnique": false
         }

@@ -24,8 +24,10 @@ import {
   optionClick,
   optionLetter,
   showsAnswerButton,
+  parseCause,
   parseType,
   parseView,
+  passes,
   reloginKind,
   similarOpen,
   checkPrefix,
@@ -794,5 +796,38 @@ describe('project inbox tab (VM-1027)', () => {
     expect(html).toContain('aria-label="Open the Shop inbox"');
     // Platform has no project inbox.
     expect(html.match(/data-testid="project-inbox-link"/g)).toHaveLength(1);
+  });
+});
+
+describe('run request causes (VM-888)', () => {
+  const request = item({
+    id: '01JITEM0000000000000000009',
+    title: 'Run request: Let runs read their run log',
+    cause: 'missing_right',
+    options: [
+      { key: 'done', label: 'Done' },
+      { key: 'declined', label: 'Declined' },
+    ],
+  });
+
+  it('?cause= is parsed strictly and filters on the item cause', () => {
+    expect(parseCause('platform')).toBe('platform');
+    expect(parseCause('bogus')).toBeNull();
+    expect(parseCause(null)).toBeNull();
+    const f = { show: 'all' as const, type: null, focus: null, group: null };
+    expect(passes(request, { ...f, cause: 'missing_right' })).toBe(true);
+    expect(passes(request, { ...f, cause: 'platform' })).toBe(false);
+    expect(passes(question, { ...f, cause: 'missing_right' })).toBe(false);
+    expect(passes(question, { ...f, cause: null })).toBe(true);
+  });
+
+  it('the filtered list shows only requests of that cause with a clearable tag; the open card names its cause', () => {
+    const html = render('/inbox?cause=missing_right', [request, question]);
+    expect(html).toContain('Run request: Let runs read their run log');
+    expect(html).not.toContain('Which database should the shop use?');
+    expect(html).toContain('aria-label="Clear the cause filter missing_right"');
+    expect(html).toContain('cause missing right');
+    const open = render(`/inbox?item=${request.id}`, [request]);
+    expect(open).toContain('href="/inbox?cause=missing_right"');
   });
 });

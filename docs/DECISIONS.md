@@ -3604,3 +3604,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   messages the session — no live answer, no turn; a still-waiting `GET /confirmations/:id?wait=` (the CLI's
   `--approval-wait`, default 120 s for controllers) returns it, otherwise undelivered outcomes are prefixed as context
   to the owner's next controller message.
+- **2026-12-07 — Request causes: a column, set only by the controller-request route; the weekly count lives in the
+  morning digest (task VM-888).** The cause is a nullable `inbox_items.cause` column (migration `0107_inbox_cause`,
+  indexed with `created_at`), not a title tag or a JSON field, so `GET /inbox?cause=` filters in SQL. Only `POST
+  /runs/:id/controller-request` sets it (an internal argument of `InboxService.create`); `POST /inbox` stays without it,
+  so the count means "run requests". A request without a cause is stored as `other` (the CLI prints a hint), as the
+  proposal says. "The controller digest" of the proposal does not exist as such: the count goes into the morning
+  digest (the daily summary the owner and the controllers read), as a rolling 7-day window per project and cause next
+  to the 7 days before, rather than calendar weeks, so every digest shows a comparable week. Older requests (title
+  `Run request: …`, no cause) are counted as "no cause" so the first weeks compare with something. The dev/test/merge
+  harness budgets grew by 30 tokens each for the `--cause` line.

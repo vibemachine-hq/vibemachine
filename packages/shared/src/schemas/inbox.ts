@@ -13,7 +13,7 @@ import {
 import { listQuery } from '../api/list.js';
 import { AUTO_RESOLVE_MAX_MINUTES } from '../config/schema.js';
 import { named } from './registry.js';
-import { CONTROLLER_REQUEST_ACTIONS } from '../constants.js';
+import { CONTROLLER_REQUEST_ACTIONS, CONTROLLER_REQUEST_CAUSES } from '../constants.js';
 import { INBOX_BULK_ACTIONS, INBOX_BULK_MAX } from '../inbox-bulk.js';
 
 /** SPEC §4.5 */
@@ -189,6 +189,11 @@ export const InboxItem = named(
     /** The option the asker recommends (task VM-927); absent/null = none (the default stands for it). */
     recommended_option: z.string().nullable().optional(),
     /**
+     * Run requests (task VM-888): why the run needed the controller — `missing_right`, `platform`, `decision`, `config`
+     * or `other`. Absent/null = not a run request.
+     */
+    cause: z.enum(CONTROLLER_REQUEST_CAUSES).nullable().optional(),
+    /**
      * Stale (task VM-934): why nobody needs this open item any more (its tasks are done or cancelled, the run that asked
      * ended, the same question was answered elsewhere) and since when; absent/null = not stale. With `inbox.stale:
      * auto` it resolves itself `inbox.stale_resolve_minutes` after `stale_at`.
@@ -330,6 +335,7 @@ export const InboxListQuery = listQuery(
     created_by: 'string',
     created_at: 'time',
     group_key: 'string',
+    cause: 'enum',
   },
   {
     status: InboxStatus.optional(),
@@ -340,6 +346,8 @@ export const InboxListQuery = listQuery(
     mine: QueryFlag.optional(),
     /** Only the items of this question group (task VM-927). */
     group: z.string().max(80).optional(),
+    /** Only run requests of this cause (task VM-888, `vibem inbox ls --cause`). */
+    cause: z.enum(CONTROLLER_REQUEST_CAUSES).optional(),
   },
 );
 export type InboxListQuery = z.input<typeof InboxListQuery>;
@@ -468,6 +476,14 @@ export const ControllerRequestCreate = named(
     /** Why, and anything the controller or the owner needs to decide. */
     details: BodyText.optional(),
     action: z.enum(CONTROLLER_REQUEST_ACTIONS).optional(),
+    /**
+     * Why the run needs the controller (task VM-888): `missing_right` (it should be able to do it itself), `platform`
+     * (a VibeMachine bug or gap), `decision` (a real decision), `config` (configuration); omitted = `other`.
+     */
+    cause: z
+      .enum(CONTROLLER_REQUEST_CAUSES)
+      .optional()
+      .describe('Why: missing_right (run should do it itself), platform (bug/gap), decision, config; default other'),
     /** The tasks it is about (keys or ids of the run's project). */
     task_ids: z.array(TaskRef).max(20).optional(),
   }),
