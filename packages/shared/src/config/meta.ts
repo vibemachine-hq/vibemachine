@@ -233,7 +233,14 @@ const num = (min?: number, max?: number): SettingControl => ({ kind: 'number', m
 const chips = (options?: readonly string[], labels?: Readonly<Record<string, string>>): SettingControl =>
   options ? { kind: 'chips', options, ...(labels ? { labels } : {}) } : { kind: 'chips' };
 /** Human names of the notification channels (VM-734). */
-const CHANNEL_LABELS = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy', discord: 'Discord' } as const;
+const CHANNEL_LABELS = {
+  webpush: 'Web push',
+  telegram: 'Telegram',
+  ntfy: 'ntfy',
+  discord: 'Discord',
+  slack: 'Slack',
+  matrix: 'Matrix',
+} as const;
 const json = { kind: 'json' } as const;
 const text = { kind: 'text' } as const;
 const FORBID_HELP =
@@ -1693,8 +1700,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.channels': {
       label: 'Notification channels',
       description:
-        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy or discord ' +
-        '(a channel webhook or bot; no answer buttons). Each channel needs its own setup below.',
+        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy, discord ' +
+        '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token) or ' +
+        'matrix (a room; no answer buttons). Each channel needs its own setup below.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       basic: true,
       effect: 'immediate',
@@ -1786,6 +1794,64 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'webhook',
+    },
+    'notifications.slack.secret': {
+      label: 'Slack webhook or bot token',
+      description:
+        'Name of the vault secret holding a Slack incoming webhook URL (https://hooks.slack.com/services/…) or a bot ' +
+        'token (xoxb-…, scope chat:write). The value itself never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.slack.channel_id': {
+      label: 'Slack channel id (bot)',
+      description:
+        'Only with a bot token: the id of the channel the bot posts to (C…; channel details › About, at the bottom). ' +
+        'Invite the bot to it. Empty = the secret is a webhook URL.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'webhook',
+    },
+    'notifications.slack.app_token_secret': {
+      label: 'Slack app token (answer buttons)',
+      description:
+        'Name of the vault secret holding an app-level token (xapp-…, scope connections:write) of the same Slack app ' +
+        'with Socket Mode and Interactivity on. With it messages get answer buttons and presses reach VibeMachine ' +
+        'over Slack’s WebSocket, without a public address. Empty = no buttons, answer in VibeMachine.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'no buttons',
+    },
+    'notifications.matrix.homeserver': {
+      label: 'Matrix homeserver',
+      description: 'Client-server API address of the homeserver, e.g. https://matrix.example.com.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.matrix.token_secret': {
+      label: 'Matrix access token',
+      description:
+        'Name of the vault secret holding the access token of the account that posts (best a dedicated bot ' +
+        'account). The token itself never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.matrix.room': {
+      label: 'Matrix room',
+      description:
+        'The room the account has joined, as a room id (!abc:example.com) or an alias (#vibemachine:example.com).',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
     },
     'notifications.ntfy.server': {
       label: 'ntfy server',

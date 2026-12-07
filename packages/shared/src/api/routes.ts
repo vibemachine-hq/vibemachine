@@ -5204,6 +5204,22 @@ export const routes = defineRoutes({
     scopes: [O],
     response: TelegramTestResult,
   },
+  testSlack: {
+    method: 'POST',
+    path: '/notifications/slack/test',
+    summary: 'Post a test notification to the Slack channel (task VM-840): `{ok, error}`',
+    tags: ['push'],
+    scopes: [O],
+    response: TelegramTestResult,
+  },
+  testMatrix: {
+    method: 'POST',
+    path: '/notifications/matrix/test',
+    summary: 'Post a test notification to the Matrix room (task VM-840): `{ok, error}`',
+    tags: ['push'],
+    scopes: [O],
+    response: TelegramTestResult,
+  },
   answerByLink: {
     method: 'POST',
     path: '/notifications/answer/:token',

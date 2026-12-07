@@ -38,6 +38,8 @@ export const NOTIFICATION_CARD_KEYS = [
   'notifications.telegram',
   'notifications.ntfy',
   'notifications.discord',
+  'notifications.slack',
+  'notifications.matrix',
   'notifications.ui_url',
 ] as const;
 
@@ -247,11 +249,37 @@ function WebPushCard() {
   );
 }
 
-const ROUTE_NAMES = { webpush: 'web push', telegram: 'Telegram', ntfy: 'ntfy', discord: 'Discord' } as const;
+const ROUTE_NAMES = {
+  webpush: 'web push',
+  telegram: 'Telegram',
+  ntfy: 'ntfy',
+  discord: 'Discord',
+  slack: 'Slack',
+  matrix: 'Matrix',
+} as const;
+const ROUTE_HEADERS = {
+  webpush: 'Web push',
+  telegram: 'Telegram',
+  ntfy: 'ntfy',
+  discord: 'Discord',
+  slack: 'Slack',
+  matrix: 'Matrix',
+} as const;
+type RouteChannel = keyof typeof ROUTE_NAMES;
+/** Always shown; Slack and Matrix get a column once enabled or routed (VM-840: six columns do not fit a phone). */
+const BASE_ROUTE_CHANNELS: readonly RouteChannel[] = ['webpush', 'telegram', 'ntfy', 'discord'];
 
 function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
   const pushOn = channels.length > 0;
+  const shown = (Object.keys(ROUTE_NAMES) as RouteChannel[]).filter(
+    (ch) =>
+      BASE_ROUTE_CHANNELS.includes(ch) ||
+      channels.includes(ch) ||
+      NOTIFY_EVENTS.some((e) =>
+        ((configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? []).includes(ch),
+      ),
+  );
   return (
     <Card>
       <CardHeader title="Routing · what notifies" />
@@ -264,18 +292,16 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
         <thead className="text-[12px] text-tx3">
           <tr className="border-b border-bd">
             <th className="px-4 py-2 font-normal">Event</th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
-              Web push
-            </th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
-              Telegram
-            </th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
-              ntfy
-            </th>
-            <th className="w-[84px] px-2 py-2 text-center font-normal max-md:w-[52px] max-md:px-0.5 max-md:text-[11px]">
-              Discord
-            </th>
+            {shown.map((ch) => (
+              <th
+                key={ch}
+                className={`px-2 py-2 text-center font-normal max-md:px-0.5 max-md:text-[11px] ${
+                  shown.length > 5 ? 'w-[72px] max-md:w-[44px]' : 'w-[84px] max-md:w-[52px]'
+                }`}
+              >
+                {ROUTE_HEADERS[ch]}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-bd">
@@ -288,7 +314,7 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
                   <span className="block">{NOTIFY_LABELS[e].label}</span>
                   <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
                 </td>
-                {(['webpush', 'telegram', 'ntfy', 'discord'] as const).map((ch) => {
+                {shown.map((ch) => {
                   const on = value.includes(ch);
                   const name = ROUTE_NAMES[ch];
                   return (
@@ -321,7 +347,7 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
 }
 
 const AP = 'notifications.allow_approvals';
-const CHANNEL_NAMES = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' } as const;
+const CHANNEL_NAMES = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy', slack: 'Slack' } as const;
 type Follow = 'follow' | 'on' | 'off';
 
 /** Warning shown while any channel may answer approvals (decision 66, task 488). */
@@ -713,6 +739,195 @@ function DiscordCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
   );
 }
 
+const SL = 'notifications.slack';
+
+/** Slack (task VM-840): channel switch, webhook URL or bot token (+ channel id), app token for buttons, test. */
+function SlackCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
+  const on = channels.includes('slack');
+  const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
+  const test = useMutation({
+    mutationFn: () => api.ops.testSlack({}) as Promise<{ ok: boolean; error: string | null }>,
+  });
+  const pending = [...editing.pending.keys()].some(
+    (k) => k.startsWith(SL) || k === 'notifications.channels' || k === 'notifications.ui_url',
+  );
+  return (
+    <Card>
+      <CardHeader
+        title="Slack"
+        right={
+          <span className="flex items-center gap-2">
+            {on ? <Pill tone="green">on</Pill> : <Pill tone="tx3">off</Pill>}
+            <Button
+              onClick={() => test.mutate()}
+              disabled={test.isPending || pending}
+              title={pending ? 'Save first' : undefined}
+            >
+              <Send size={14} aria-hidden="true" /> Send test
+            </Button>
+          </span>
+        }
+      />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        {test.data ? (
+          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
+            {test.data.ok ? 'Test notification posted.' : test.data.error}
+          </p>
+        ) : test.error ? (
+          <p className="text-red">{errorMessage(test.error)}</p>
+        ) : null}
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={on}
+            onChange={() =>
+              stageValue(
+                rows,
+                editing,
+                'notifications.channels',
+                on ? channels.filter((c) => c !== 'slack') : [...channels, 'slack'],
+              )
+            }
+          />
+          Send notifications to Slack
+        </label>
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${SL}.secret`}
+            label="Webhook URL or bot token (Slack)"
+            placeholder="https://hooks.slack.com/services/…"
+          />
+          <label className="flex min-w-0 flex-col gap-1">
+            Channel id (bot only)
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${SL}.channel_id`}
+              label="Slack channel id"
+              placeholder="empty = webhook"
+              pattern={/^[CDG][A-Z0-9]{6,20}$/}
+              error="A Slack channel id (C…)."
+            />
+          </label>
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${SL}.app_token_secret`}
+            label="App token for answer buttons (Slack)"
+            placeholder="xapp-…"
+          />
+        </div>
+        <p className="text-tx3">
+          Easiest: an incoming webhook of your Slack app. With a bot, give its token (scope chat:write), invite it to
+          the channel and enter the channel id. Answer buttons need the app&apos;s app-level token (scope
+          connections:write) with Socket Mode and Interactivity on: presses reach VibeMachine over Slack&apos;s
+          connection, no public address needed. Without it messages list the options and link to the item
+          {uiUrl ? '' : ' (set the address under Links in messages, or messages have no link)'}.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+const MX = 'notifications.matrix';
+
+/** Matrix (task VM-840): channel switch, homeserver, access token, room, test. No answer buttons. */
+function MatrixCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
+  const on = channels.includes('matrix');
+  const test = useMutation({
+    mutationFn: () => api.ops.testMatrix({}) as Promise<{ ok: boolean; error: string | null }>,
+  });
+  const pending = [...editing.pending.keys()].some(
+    (k) => k.startsWith(MX) || k === 'notifications.channels' || k === 'notifications.ui_url',
+  );
+  return (
+    <Card>
+      <CardHeader
+        title="Matrix"
+        right={
+          <span className="flex items-center gap-2">
+            {on ? <Pill tone="green">on</Pill> : <Pill tone="tx3">off</Pill>}
+            <Button
+              onClick={() => test.mutate()}
+              disabled={test.isPending || pending}
+              title={pending ? 'Save first' : undefined}
+            >
+              <Send size={14} aria-hidden="true" /> Send test
+            </Button>
+          </span>
+        }
+      />
+      <div className="flex flex-col gap-3 px-4 py-3 text-[12px] text-tx2">
+        {test.data ? (
+          <p role="status" className={test.data.ok ? 'text-green' : 'text-red'}>
+            {test.data.ok ? 'Test notification posted.' : test.data.error}
+          </p>
+        ) : test.error ? (
+          <p className="text-red">{errorMessage(test.error)}</p>
+        ) : null}
+        <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--ac)]"
+            checked={on}
+            onChange={() =>
+              stageValue(
+                rows,
+                editing,
+                'notifications.channels',
+                on ? channels.filter((c) => c !== 'matrix') : [...channels, 'matrix'],
+              )
+            }
+          />
+          Send notifications to Matrix
+        </label>
+        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+          <label className="flex min-w-0 flex-col gap-1">
+            Homeserver
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${MX}.homeserver`}
+              label="Matrix homeserver"
+              placeholder="https://matrix.example.com"
+              pattern={/^https?:\/\/\S+$/}
+              error="An http(s) address."
+            />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1">
+            Room
+            <TextKey
+              rows={rows}
+              editing={editing}
+              path={`${MX}.room`}
+              label="Matrix room"
+              placeholder="#vibemachine:example.com"
+              pattern={/^[!#][^:\s]{1,200}:\S{1,250}$/}
+              error="A room id (!id:server) or alias (#name:server)."
+            />
+          </label>
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${MX}.token_secret`}
+            label="Access token (Matrix)"
+            placeholder="syt_…"
+          />
+        </div>
+        <p className="text-tx3">
+          Use a dedicated account: invite it to the room and accept, then store its access token. Matrix has no answer
+          buttons: messages list the options and link to the item.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
 /**
  * Settings › Notifications (task VM-1038): global behaviour only — routing, approvals from notifications and the link
  * target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
@@ -722,7 +937,7 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
     <div className="flex min-w-0 flex-col gap-3">
       <Card>
         <p className="px-4 py-3 text-[13px] text-tx2">
-          Channels (web push devices, Telegram, ntfy, Discord) are set up under{' '}
+          Channels (web push devices, Telegram, ntfy, Discord, Slack, Matrix) are set up under{' '}
           <Link to="/integrations/notifications" className="text-blue hover:underline">
             Integrations › Notifications
           </Link>
@@ -736,7 +951,7 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
   );
 }
 
-/** Integrations › Notifications (task VM-1038): the delivery channels — web push devices, Telegram, ntfy, Discord. */
+/** Integrations › Notifications (task VM-1038): the delivery channels — web push, Telegram, ntfy, Discord, Slack, Matrix. */
 export function NotificationChannels({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -744,6 +959,8 @@ export function NotificationChannels({ rows, editing }: { rows: readonly ConfigR
       <TelegramCard rows={rows} editing={editing} />
       <NtfyCard rows={rows} editing={editing} />
       <DiscordCard rows={rows} editing={editing} />
+      <SlackCard rows={rows} editing={editing} />
+      <MatrixCard rows={rows} editing={editing} />
     </div>
   );
 }

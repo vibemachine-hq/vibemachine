@@ -108,6 +108,23 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
   dockerhub: [
     { key: 'namespace', label: 'Namespace', help: 'Docker Hub user or organization; empty = the sign-in user.' },
   ],
+  slack: [
+    {
+      key: 'channel_id',
+      label: 'Channel id (bot)',
+      help: 'Only with a bot token: the channel the bot posts to (C…). Empty = the secret is an incoming webhook URL.',
+      placeholder: 'C0123ABCDEF',
+    },
+  ],
+  matrix: [
+    {
+      key: 'room',
+      label: 'Room',
+      help: 'Room id (!id:server) or alias (#name:server) the account has joined.',
+      placeholder: '#vibemachine:example.com',
+      required: true,
+    },
+  ],
 };
 
 /** Settings with their own controls in the dialog, never offered as plain fields (VM-859, VM-1176). */

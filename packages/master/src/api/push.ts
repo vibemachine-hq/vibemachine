@@ -28,6 +28,12 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
   registerRoute(api, routes.testDiscord, deps, async () =>
     push.discord ? push.discord.test() : { ok: false, error: 'Discord is not available on this master' },
   );
+  registerRoute(api, routes.testSlack, deps, async () =>
+    push.slack ? push.slack.test() : { ok: false, error: 'Slack is not available on this master' },
+  );
+  registerRoute(api, routes.testMatrix, deps, async () =>
+    push.matrix ? push.matrix.test() : { ok: false, error: 'Matrix is not available on this master' },
+  );
   registerRoute(api, routes.answerByLink, deps, ({ params }) =>
     push.links
       ? push.links.answerByToken(params.token)

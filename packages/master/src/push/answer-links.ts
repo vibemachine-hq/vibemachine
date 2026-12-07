@@ -51,7 +51,7 @@ export function notificationSettings(repos: Pick<Repositories, 'config'>) {
 export function answerable(
   repos: Pick<Repositories, 'config'>,
   item: InboxItem | undefined,
-  channel: LinkChannel | 'telegram',
+  channel: LinkChannel | 'telegram' | 'slack',
 ): item is InboxItem {
   if (!item || item.status !== 'open' || item.options.length === 0) return false;
   return item.type !== 'approval' || approvalsAllowed(notificationSettings(repos), channel);

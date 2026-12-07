@@ -284,3 +284,40 @@ describe('integrations migration (VM-819)', () => {
     expect(registryProviderFor(null)).toBe('oci');
   });
 });
+
+describe('Slack and Matrix channels in the mirror (VM-840)', () => {
+  it('become slack and matrix integrations with their secrets, settings and the app token as an extra', async () => {
+    const db = createMasterDatabase({ path: ':memory:' });
+    try {
+      db.repos.config.put({
+        notifications: {
+          channels: ['webpush', 'slack', 'matrix'],
+          slack: { secret: 'SLACK_BOT', channel_id: 'C0VIBEMACH', app_token_secret: 'SLACK_APP' },
+          matrix: {
+            homeserver: 'https://matrix.example.com/',
+            token_secret: 'MATRIX_TOKEN',
+            room: '#vibem:example.com',
+          },
+        },
+      });
+      await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
+      const rows = byName(db);
+      expect(rows.get('slack')).toMatchObject({
+        provider: 'slack',
+        kinds: ['notify'],
+        url: null,
+        settings: { channel_id: 'C0VIBEMACH' },
+        auth: { method: 'token', secret: 'SLACK_BOT', extra: { app_token: 'SLACK_APP' } },
+        source: 'migrated',
+      });
+      expect(rows.get('matrix')).toMatchObject({
+        provider: 'matrix',
+        url: 'https://matrix.example.com',
+        settings: { room: '#vibem:example.com' },
+        auth: { method: 'token', secret: 'MATRIX_TOKEN' },
+      });
+    } finally {
+      db.close();
+    }
+  });
+});

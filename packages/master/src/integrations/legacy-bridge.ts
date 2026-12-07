@@ -55,6 +55,8 @@ const SETTING_OF: Record<string, string> = {
   'notifications.ntfy': 'notifications.ntfy.*',
   'notifications.telegram': 'notifications.telegram.*',
   'notifications.discord': 'notifications.discord.*',
+  'notifications.slack': 'notifications.slack.*',
+  'notifications.matrix': 'notifications.matrix.*',
 };
 
 const secretName = (s: SecretInput): string | undefined =>
@@ -215,7 +217,7 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
         const row = rowNamed(n);
         return row &&
           (row.source === 'builtin' || row.source === 'migrated') &&
-          ['webpush', 'ntfy', 'telegram', 'discord'].includes(row.provider)
+          ['webpush', 'ntfy', 'telegram', 'discord', 'slack', 'matrix'].includes(row.provider)
           ? row.provider
           : undefined;
       });

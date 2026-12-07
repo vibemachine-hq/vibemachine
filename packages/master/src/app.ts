@@ -249,6 +249,10 @@ import { TelegramChannel, type TelegramApi } from './push/telegram.js';
 import { AnswerLinks } from './push/answer-links.js';
 import { DiscordChannel } from './push/discord.js';
 import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
+import { MatrixChannel } from './push/matrix.js';
+import { MatrixIntegrationAdapter } from './integrations/notify-matrix.js';
+import { SlackChannel, type SlackConnect } from './push/slack.js';
+import { SlackIntegrationAdapter } from './integrations/notify-slack.js';
 import type { FetchLike } from './git/fetch.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
@@ -506,6 +510,11 @@ export interface AppDeps {
   ntfyTransport?: NtfyTransport;
   /** The Discord channel's HTTP (task VM-839); fetch by default, a fake Discord in tests. */
   discordFetch?: FetchLike;
+  /** Slack's HTTP and Socket Mode WebSocket (task VM-840); fetch and `ws` by default, fakes in tests. */
+  slackFetch?: FetchLike;
+  slackConnect?: SlackConnect;
+  /** The Matrix homeserver's HTTP (task VM-840); fetch by default, a fake homeserver in tests. */
+  matrixFetch?: FetchLike;
   /**
    * The internal TLS of the node channel (task 260): the server also speaks TLS on its port with the CA's certificate
    * (`polyglot.ts`), serves the CA at `GET /nodes/ca` and puts its fingerprint on join tokens.
@@ -602,6 +611,9 @@ export async function buildApp({
   telegramApi,
   ntfyTransport,
   discordFetch,
+  slackFetch,
+  slackConnect,
+  matrixFetch,
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
   dbMaintenanceDir,
@@ -4119,6 +4131,30 @@ export async function buildApp({
               ? { adapter: registry.get('adapter', 'discord')! }
               : {}),
         });
+        // Slack (task VM-840): posts through the slack adapter's notify facet; with the app token, answer buttons
+        // arrive over Socket Mode and answer as the owner.
+        const slack = new SlackChannel({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(slackFetch
+            ? { fetch: slackFetch, adapter: new SlackIntegrationAdapter({ fetch: slackFetch }) }
+            : registry.get('adapter', 'slack')
+              ? { adapter: registry.get('adapter', 'slack')! }
+              : {}),
+          ...(slackConnect ? { connect: slackConnect } : {}),
+          answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'slack'),
+        });
+        push.slack = slack;
+        // Matrix (task VM-840): posts into one room through the matrix adapter's notify facet.
+        push.matrix = new MatrixChannel({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(matrixFetch
+            ? { adapter: new MatrixIntegrationAdapter({ fetch: matrixFetch }) }
+            : registry.get('adapter', 'matrix')
+              ? { adapter: registry.get('adapter', 'matrix')! }
+              : {}),
+        });
         // The webpush integration adapter's notify facet sends through this push service (VM-838).
         webpushDeps = {
           sendAll: (payload) => push.send(db.repos.pushSubscriptions.list(), payload),
@@ -4188,6 +4224,7 @@ export async function buildApp({
           const telegramLoop = new AbortController();
           app.addHook('onReady', async () => {
             telegram.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'telegram poll failed'));
+            slack.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'slack socket failed'));
             digestTimer = setInterval(() => {
               morning.tick();
               void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed'));

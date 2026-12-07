@@ -453,5 +453,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   testTelegram: { operationId: 'testTelegram', method: 'POST', path: '/notifications/telegram/test', body: false },
   testNtfy: { operationId: 'testNtfy', method: 'POST', path: '/notifications/ntfy/test', body: false },
   testDiscord: { operationId: 'testDiscord', method: 'POST', path: '/notifications/discord/test', body: false },
+  testSlack: { operationId: 'testSlack', method: 'POST', path: '/notifications/slack/test', body: false },
+  testMatrix: { operationId: 'testMatrix', method: 'POST', path: '/notifications/matrix/test', body: false },
   answerByLink: { operationId: 'answerByLink', method: 'POST', path: '/notifications/answer/:token', body: false },
 };
