@@ -4,7 +4,7 @@
  * Diagnostics call it "first start" (not an upgrade), count warnings with correct plurals, say "no lag" for the outbox
  * and show no raw ISO timestamps — light and dark, at both viewports.
  */
-import { expect, quiet, startMaster, stopProcess, test } from './fixtures.js';
+import { LOAD, expect, quiet, startMaster, stopProcess, test } from './fixtures.js';
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +21,7 @@ let dir = '';
 let base = '';
 
 test.use({ storageState: { cookies: [], origins: [] } });
-test.describe.configure({ timeout: 90_000 });
+test.describe.configure({ timeout: Math.round(90_000 * LOAD) }); // stretched by the load like the default (VM-1202)
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(process.env.VIBEM_E2E_TMP ?? tmpdir(), 'vibem-e2e-fresh-'));

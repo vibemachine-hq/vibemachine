@@ -3,7 +3,7 @@
  * since setup succeeds only once): a wrong setup code returns to step 1, the right one plus a password and the
  * "Minimal" tools preset finish setup, sign in and store `tools.preinstall`. Screenshots of every step.
  */
-import { expect, test, startMaster } from './fixtures.js';
+import { LOAD, expect, test, startMaster } from './fixtures.js';
 import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,7 @@ let base = '';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 // Starting a fresh master and hashing the new password take longer while other workers load the CPUs (VM-530).
-test.describe.configure({ timeout: 60_000 });
+test.describe.configure({ timeout: Math.round(60_000 * LOAD) }); // stretched by the load like the default (VM-1202)
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(process.env.VIBEM_E2E_TMP ?? tmpdir(), 'vibem-e2e-setup-'));
@@ -101,11 +101,19 @@ test('setup wizard: code → password → tools → git provider', async ({ page
 
   // The right code: password and tools are kept, setup finishes and signs in.
   await page.getByRole('textbox', { name: 'Setup code' }).fill(CODE.toLowerCase());
-  for (let i = 0; i < 3; i++) await cont.click();
+  // One step at a time (VM-1202): a click while the next step still renders could land on the same step twice.
+  await cont.click();
+  await expect(page.getByLabel('Repeat password')).toHaveValue('correct horse battery');
+  await cont.click();
+  await expect(page.getByRole('radio', { name: 'Minimal (agents only)' })).toHaveAttribute('aria-checked', 'true');
+  await cont.click();
   await expect(page.getByRole('heading', { name: 'Git provider' })).toBeVisible();
   await cont.click();
-  // Signed in: the app shell (its navigation) replaces the wizard.
-  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, { timeout: 20_000 });
+  // Signed in: the app shell (its navigation) replaces the wizard. Hashing the password is slow under load: the budget
+  // is stretched like every other timeout (VM-560; an explicit timeout is not).
+  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, {
+    timeout: Math.round(20_000 * LOAD),
+  });
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
   const me = await (await page.request.get(`${base}/api/v1/auth/me`)).json();
   expect(me).toMatchObject({ setup_required: false, authenticated: true, via: 'session' });

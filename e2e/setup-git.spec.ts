@@ -5,7 +5,7 @@
  * repo is created on it. The built-in choice and "Decide later" finish too. The Gitea is a small HTTP stand-in
  * (packages/master/test/fake-gitea.ts) since this suite runs without Docker. At 1280 px and 390 px.
  */
-import { expect, test, type Page, type TestInfo, reservePort, startMaster } from './fixtures.js';
+import { LOAD, expect, test, type Page, type TestInfo, reservePort, startMaster } from './fixtures.js';
 import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,7 +38,7 @@ let base = '';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 // Starting a fresh master and hashing the new password take longer while other workers load the CPUs (VM-530).
-test.describe.configure({ timeout: 60_000 });
+test.describe.configure({ timeout: Math.round(60_000 * LOAD) }); // stretched by the load like the default (VM-1202)
 
 test.beforeEach(async () => {
   // The fake Gitea's port is claimed like a master's, so no worker's master starts on it (VM-530).

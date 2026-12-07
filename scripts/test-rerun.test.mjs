@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flakyTests } from './e2e-select.mjs';
+import { errorLine, flakyFailures, flakyTests } from './e2e-select.mjs';
 import { classify, failedFiles, rerunOptions } from './test-rerun.mjs';
 
 const report = (files, success = false) => ({
@@ -72,5 +72,39 @@ describe('e2e flaky tests from the Playwright JSON report', () => {
     };
     expect(flakyTests(rep)).toEqual(['[desktop] screens.spec.ts:3 › a', '[phone] screens.spec.ts:20 › group › c']);
     expect(flakyTests(undefined)).toEqual([]);
+  });
+
+  it('flaky tests carry the error of their failed attempt, colours stripped (VM-1202)', () => {
+    const failed = {
+      status: 'timedOut',
+      error: {
+        message: '\u001b[31mError: expect(locator).toBeVisible() failed\u001b[39m\n\nLocator: getByRole(...)',
+        location: { file: '/repo/e2e/setup.spec.ts', line: 112, column: 3 },
+      },
+    };
+    const rep = {
+      suites: [
+        {
+          title: 'setup.spec.ts',
+          specs: [
+            {
+              title: 'wizard',
+              file: 'setup.spec.ts',
+              line: 48,
+              tests: [{ projectName: 'phone', status: 'flaky', results: [failed, { status: 'passed' }] }],
+            },
+          ],
+        },
+      ],
+    };
+    expect(flakyFailures(rep)).toEqual([
+      {
+        test: '[phone] setup.spec.ts:48 › wizard',
+        status: 'timedOut',
+        error: 'Error: expect(locator).toBeVisible() failed (at e2e/setup.spec.ts:112)',
+      },
+    ]);
+    expect(errorLine(undefined)).toBe('no error recorded');
+    expect(errorLine({ value: 'boom' })).toBe('boom');
   });
 });
