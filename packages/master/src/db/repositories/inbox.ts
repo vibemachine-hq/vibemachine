@@ -7,7 +7,7 @@ import type {
   InboxType,
   Urgency,
 } from '@vibem/shared';
-import { and, asc, desc, eq, gt, isNull, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, like, lte } from 'drizzle-orm';
 import { inboxItems, inboxSecrets } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -129,6 +129,26 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
 
     get(id: string): InboxItem | undefined {
       return db.select().from(inboxItems).where(eq(inboxItems.id, id)).get();
+    },
+
+    /**
+     * The one item of the project (null = global items) whose id starts with `prefix` (task VM-1074: an id cut with
+     * `…` in a run's text); undefined when none or more than one match.
+     */
+    byIdPrefix(prefix: string, projectId: string | null): InboxItem | undefined {
+      if (!/^[0-9A-HJKMNP-TV-Z]{10,26}$/.test(prefix)) return undefined;
+      const hits = db
+        .select()
+        .from(inboxItems)
+        .where(
+          and(
+            like(inboxItems.id, `${prefix}%`),
+            projectId === null ? isNull(inboxItems.project_id) : eq(inboxItems.project_id, projectId),
+          ),
+        )
+        .limit(2)
+        .all();
+      return hits.length === 1 ? hits[0] : undefined;
     },
 
     /** Newest first. */

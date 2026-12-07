@@ -785,6 +785,13 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   The mark goes away with the reason (a task reopened). `inbox.stale: auto` (default) resolves them with a note
   `inbox.stale_resolve_minutes` (default 60) after the mark, `mark` keeps them; the inbox header shows "N stale ·
   Clear" (`POST /inbox/stale/clear`), cards are dashed with the reason. System items never go stale.
+- **Items naming items** (task VM-1074): an item whose title or context names other inbox items by id (a full id, or
+  a prefix of at least 10 characters cut with `…` that names one item of the project) carries `refs[]` on every read
+  — each named item's status and answer as they are now; the card shows them as chips ("answered b (One shared secret)
+  · owner", "still open"), `vibem inbox show` as lines. A run or controller creating an item or an owner check
+  (`wait-owner`) that asks the owner to answer an item that is no longer open gets 409 `already_answered` with that
+  answer. Owner checks list the acceptance criteria of the task's cancelled subtasks under "Dropped with cancelled
+  subtasks" with the cancel reason, so they never read as pending on the owner.
 - **Bulk actions** (task VM-933): *Select* (or `x` on a focused card) turns on selection mode: checkboxes on cards,
   task groups and project heads (a head selects its visible cards), and a **Select ▾** menu (all visible, all FYI,
   with a recommended option, stale, one type). The bar names the selection per type and offers *Accept recommended ·

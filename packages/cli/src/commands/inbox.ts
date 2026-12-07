@@ -96,6 +96,21 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
       ['context', i.context ? hideMarkers(i.context) || undefined : i.context],
       ['answer', answer],
     ]),
+    ...(i.refs?.length
+      ? [
+          // The items the text names, as they are now (VM-1074): never ask for an answer that exists.
+          'names items (live):',
+          ...i.refs.map(
+            (r) =>
+              `  ${r.id}: ${line(
+                r.status,
+                r.answer && oneLine(r.answer, 200),
+                r.answered_by && `by ${r.answered_by}`,
+                r.answered_at && r.answered_at.slice(0, 16).replace('T', ' '),
+              )} — "${oneLine(r.title, 120)}"`,
+          ),
+        ]
+      : []),
     ...(i.thread.length > 0 ? ['thread:', ...i.thread.map((m) => `  ${line(m.at, m.by, oneLine(m.text, 400))}`)] : []),
   ];
 }

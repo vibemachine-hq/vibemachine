@@ -67,6 +67,11 @@ export const ERROR_CODES = [
   'possible_duplicate',
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
+  /**
+   * A run or controller asked the owner (inbox item, owner check) to answer an inbox item that is no longer open (409,
+   * task VM-1074): `details {item, status, answer}`; use that answer and ask only what is still open.
+   */
+  'already_answered',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

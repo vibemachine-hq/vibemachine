@@ -141,6 +141,21 @@ export type InboxProjectRef = z.infer<typeof InboxProjectRef>;
 export const InboxTaskRef = z.object({ id: Ulid, key: z.string(), title: z.string(), status: z.string() });
 export type InboxTaskRef = z.infer<typeof InboxTaskRef>;
 
+/**
+ * Another inbox item an item's title or context names by id (task VM-1074), with its live status: `answer` = the
+ * option key and its label/text (`b (One shared secret)`), null while open.
+ */
+export const InboxItemRef = z.object({
+  id: Ulid,
+  title: z.string(),
+  type: InboxType,
+  status: InboxStatus,
+  answer: z.string().nullable(),
+  answered_by: z.string().nullable(),
+  answered_at: Timestamp.nullable(),
+});
+export type InboxItemRef = z.infer<typeof InboxItemRef>;
+
 export const InboxItem = named(
   'InboxItem',
   z.object({
@@ -209,6 +224,12 @@ export const InboxItem = named(
      */
     project: InboxProjectRef.nullable().optional(),
     tasks: z.array(InboxTaskRef).optional(),
+    /**
+     * Task VM-1074, filled by `GET /inbox` and `GET /inbox/:id`: the other inbox items the title or context names by id
+     * (a full id, or a ≥ 10-character prefix cut with `…` naming one item of the project), with their current status
+     * and answer. Absent when it names none.
+     */
+    refs: z.array(InboxItemRef).optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the

@@ -1722,6 +1722,7 @@ function InboxCard({
               {`Stale: ${item.stale_reason}`}
             </span>
           ) : null}
+          {item.refs?.length ? <RefChips refs={item.refs} /> : null}
           {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
           {item.options.length > 0 && !infoActions && !answerable ? (
             <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
@@ -1770,6 +1771,37 @@ function InboxCard({
         ) : null}
       </article>
     </SwipeRow>
+  );
+}
+
+/**
+ * The inbox items a card's text names, as they are now (task VM-1074): an answered one says what was answered, so
+ * nobody answers it twice. Spans, not links: the whole card is one button.
+ */
+function RefChips({ refs }: { refs: NonNullable<InboxItem['refs']> }) {
+  return (
+    <span className="flex min-w-0 flex-wrap gap-1.5" data-testid="inbox-refs">
+      {refs.map((r) => {
+        const open = r.status === 'open';
+        const when = r.answered_at
+          ? new Date(r.answered_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
+          : '';
+        const text = open ? 'still open' : `${r.status}${r.answer ? ` ${r.answer}` : ''}`;
+        return (
+          <span
+            key={r.id}
+            data-inbox-ref={r.id}
+            title={`${r.id} "${r.title}": ${text}${r.answered_by ? ` by ${r.answered_by}` : ''}${when ? `, ${when}` : ''}`}
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
+            style={{ borderColor: toneVar(open ? 'yellow' : 'green') }}
+          >
+            <span className="shrink-0 font-mono text-tx3">{`${r.id.slice(0, 10)}…`}</span>
+            <span className="min-w-0 truncate text-tx2">{text}</span>
+            {r.answered_by ? <span className="shrink-0 text-tx3">{`· ${r.answered_by}`}</span> : null}
+          </span>
+        );
+      })}
+    </span>
   );
 }
 

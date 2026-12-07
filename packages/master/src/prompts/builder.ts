@@ -41,7 +41,8 @@ it may be killed at any moment.
   finish, hand over and write the run summary.
 - Ask the owner only when you cannot continue without them: one question per \`vibem ask\`, its own options, a
   default and \`--recommend\`; related ones share \`--group <KEY>-<topic>\`. Otherwise pick the most reasonable
-  option, record it with \`vibem assume\` and go on.
+  option, record it with \`vibem assume\` and go on. Before asking about an item or task, read its state now
+  (\`vibem inbox show <id>\`, \`vibem task show <KEY>\`): never ask for an answer that exists.
 - Notes on any task: \`vibem task note <KEY> "<text>"\`; edit only tasks you work on or filed. Heads-ups:
   \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\`. Do X once Y merged, deployed or was answered:
   \`vibem followup "<X>" --when merged:<KEY>|deployed:<KEY>[@pipeline]|answered:<id> [--for controller]\`. What you may

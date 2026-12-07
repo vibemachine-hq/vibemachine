@@ -46,6 +46,8 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { inboxRefLookup } from './context.js';
+import { refuseAnsweredAsk } from './refs.js';
 import type { EventBus } from '../events/index.js';
 import { MERGE_SCAN_GATE } from '../git/merge-scan.js';
 import { MIRROR_SCAN_GATE } from '../git/mirrors.js';
@@ -524,6 +526,10 @@ export class InboxService {
       return t;
     });
     if (input.type === 'approval' && input.gate !== undefined) this.checkGate(input.gate, projectId);
+    // Never ask the owner to answer what is answered already (VM-1074): runs and controllers get the answer instead.
+    if (kind !== 'owner') {
+      refuseAnsweredAsk(`${input.title}\n${input.context ?? ''}`, projectId, inboxRefLookup(this.repos));
+    }
     const options = input.options ?? [];
     if (new Set(options.map((o) => o.key)).size !== options.length) {
       throw new HttpError(400, 'validation_failed', 'option keys must be unique');
