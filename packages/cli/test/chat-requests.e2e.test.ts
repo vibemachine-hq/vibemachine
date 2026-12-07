@@ -287,3 +287,37 @@ describe('vibem chat table|chart (VM-1003)', () => {
     expect(bad.err.join('\n')).toMatch(/--dataset: one of account_usage/);
   });
 });
+
+describe('vibem chat login (VM-1005)', () => {
+  it('posts a device or setup-token login card; refuses a wrong flow or target', async () => {
+    const project = m.db.repos.projects.create({ slug: 'chatlogin', name: 'Chat login' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    m.db.repos.accounts.create({ provider: 'codex', name: 'cx-login', kind: 'subscription' });
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
+    const sent = await vibem(['chat', 'login', 'device', 'cx-login', '-m', 'Codex for reviews'], env);
+    expect(sent.code, sent.err.join('\n')).toBe(0);
+    expect(sent.out[0]).toMatch(/^\S{26} pending — the owner signs in from the card/);
+    const created = await vibem(
+      ['chat', 'login', 'setup-token', '--create', 'claude-new', '--priority', '2', '--projects', 'chatlogin'],
+      env,
+    );
+    expect(created.code, created.err.join('\n')).toBe(0);
+    const cards = m.db.repos.chatRequests.listByRun(run.id);
+    expect(cards.map((c) => c.spec)).toEqual([
+      { flow: 'device', account: 'cx-login', what: 'Codex for reviews' },
+      { flow: 'setup_token', create: { name: 'claude-new', priority: 2, allowed_projects: ['chatlogin'] } },
+    ]);
+    expect((await vibem(['chat', 'login', 'password', 'x'], env)).err.join('\n')).toMatch(/device or setup-token/);
+    expect((await vibem(['chat', 'login', 'setup-token'], env)).err.join('\n')).toMatch(/either <account>/);
+    const wrong = await vibem(['chat', 'login', 'setup-token', 'cx-login'], env);
+    expect(wrong.code).not.toBe(0);
+    expect(wrong.err.join('\n')).toMatch(/signs in Claude subscription/);
+  });
+});

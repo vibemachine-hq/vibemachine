@@ -107,7 +107,8 @@ export const chatRequestCommands: Command[] = [
       'what?} (or vibem chat progress) for a live card of a job or run you started, answered by the master when it ' +
       'ends; kind follow_up = {when: {on: time|cron|run_pushed|run_ended|task_review|task_merged|task_verified|' +
       'task_done|inbox_answered|job_finished|deployed, …}, instruction, title?} (or vibem chat follow-up) to be woken ' +
-      'later with the instruction; kinds table and chart (or vibem chat table|chart) show rows or a dataset inline, ' +
+      'later with the instruction; kind login = {flow: device|setup_token, account?, create?, node?} (or vibem chat ' +
+      'login) for an account sign-in the owner completes in the chat; kinds table and chart (or vibem chat table|chart) show rows or a dataset inline, ' +
       'nothing comes back; the answer ' +
       'arrives as a message with a summary line and the answer as JSON',
     args: [
@@ -169,6 +170,77 @@ export const chatRequestCommands: Command[] = [
         },
       });
       ctx.print(req, () => [`${req.id} ${req.state} — the outcome arrives as a message in this session when it ends`]);
+    },
+  },
+  {
+    path: ['chat', 'login'],
+    summary:
+      'ask the owner to sign in an account from your chat (VM-1005): flow device = a Codex device login of the node ' +
+      'account <account>; flow setup-token = a Claude setup-token for the Claude subscription account <account> ' +
+      '(re-login) or a new one (--create <name>). The card shows the owner Start, then the sign-in URL, the code, the ' +
+      'node and the live status; a setup-token code goes straight to the vault. Account logins are owner-only: you ' +
+      'never start one or see a credential. When it is confirmed you get "[chat request <id> answered] … → <account> ' +
+      'signed in on <node>"',
+    args: [
+      { name: 'flow', required: true },
+      { name: 'account', required: false },
+    ],
+    options: {
+      run: runOpt,
+      node: { type: 'string', value: '<node>', description: 'the node to sign in on (default: the owner picks)' },
+      create: { type: 'string', value: '<name>', description: 'setup-token: a new Claude subscription account' },
+      priority: { type: 'string', value: '<n>', description: 'with --create: its priority' },
+      projects: { type: 'string', value: '<a,b>', description: 'with --create: the projects allowed to use it' },
+      title: { type: 'string', value: '<text>', description: 'one line (default from the flow and account)' },
+      note: { type: 'string', short: 'm', value: '<text>', description: 'why the login is needed (markdown)' },
+      wait: { type: 'boolean', description: 'wait until it is confirmed (exit 1: dismissed, expired, timeout)' },
+      timeout: { type: 'string', value: '<seconds>', description: `how long --wait waits (default ${WAIT_S})` },
+    },
+    async run(ctx) {
+      const raw = ctx.arg('flow') as string;
+      const flow = raw === 'setup-token' || raw === 'setup_token' ? 'setup_token' : raw === 'device' ? 'device' : null;
+      if (!flow) throw new UsageError('flow: device or setup-token', ctx.command);
+      const account = ctx.arg('account');
+      const create = ctx.str('create');
+      if (flow === 'device' && (!account || create)) {
+        throw new UsageError('device: name the Codex node account (no --create)', ctx.command);
+      }
+      if (flow === 'setup_token' && Boolean(account) === Boolean(create)) {
+        throw new UsageError('setup-token: give either <account> (re-login) or --create <name>', ctx.command);
+      }
+      const priority = ctx.int('priority');
+      const projects = ctx
+        .str('projects')
+        ?.split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const node = ctx.str('node');
+      const title = ctx.str('title');
+      const note = ctx.str('note');
+      const req = await ctx.call('createChatRequest', {
+        params: { id: runOf(ctx) },
+        body: {
+          kind: 'login',
+          spec: {
+            flow,
+            ...(account ? { account } : {}),
+            ...(create
+              ? {
+                  create: {
+                    name: create,
+                    ...(priority !== undefined ? { priority } : {}),
+                    ...(projects?.length ? { allowed_projects: projects } : {}),
+                  },
+                }
+              : {}),
+            ...(node ? { node } : {}),
+            ...(title ? { title } : {}),
+            ...(note ? { what: note } : {}),
+          },
+        },
+      });
+      if (ctx.flag('wait')) return waitForAnswer(ctx, req);
+      ctx.print(req, () => [`${req.id} pending — the owner signs in from the card; you get a message when it is done`]);
     },
   },
   dataCommand('table'),
