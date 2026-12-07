@@ -97,7 +97,7 @@ describe('gitea adapter on recorded fixtures (VM-828)', () => {
 // ── live against the Gitea of scripts/gitea-it.sh ───────────────────────────
 
 const LIVE_URL = process.env.VIBEM_IT_GITEA_URL;
-const LIVE_TOKEN = process.env.VIBEM_IT_GITEA_TOKEN;
+const LIVE_TOKEN = process.env.VIBEM_IT_GITEA_TOKEN; // secret-scan: allow (env reference)
 const LIVE_SCOPED = process.env.VIBEM_IT_GITEA_SCOPED_TOKEN;
 if (LIVE_URL && LIVE_TOKEN && LIVE_SCOPED) {
   const owner = process.env.VIBEM_IT_GITEA_OWNER ?? 'vibem-it';
