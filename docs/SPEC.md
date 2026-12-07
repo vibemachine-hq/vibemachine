@@ -2401,8 +2401,7 @@ event's `data.placement`.
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
   answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
-  10 quick picks; answer `{text}`), `secret`, `questions` and `form` (below); the apply-as-owner widget is a further
-  kind (VM-998).
+  10 quick picks; answer `{text}`), `secret`, `questions`, `form` and `owner_action` (below).
 - **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
   secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
   `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller
@@ -2430,6 +2429,23 @@ event's `data.placement`.
   run, like files the owner attaches to a message — and the stored request keeps no file content. Controller and chat
   prompts and the controller skills ask decisions with a questions window (one question per item, VM-927) instead of
   a list of text questions; questions that wait while the owner is away stay inbox cards.
+- **Apply as owner** (owner 2026-12-06, task VM-998): instead of handing the owner CLI commands for an owner-only
+  change, a controller or chat session proposes the exact call — `vibem chat request owner_action '{"title": "…",
+  "method": "PATCH", "path": "/projects/demo/config", "body": {…}, "what": "…", "why": "…", "risk": "low|medium|high",
+  "diff": "…"}'` (path relative to `/api/v1`; the prefix is accepted). The proposal must name a real API call
+  (method + path); calls about sign-in, API/join/push tokens, secret values, account logins, the danger switches,
+  shells and command execution, and chat requests themselves are refused (400 `invalid_spec`) and keep their own
+  flows. The window shows the title, the risk, what and why (markdown), the diff preview (a unified diff, or `+`/`-`
+  lines) and the exact call with its body. **Apply** makes the call through the API itself with the applying owner's
+  own credentials (their session cookie or token, like `vibem-mcp` over HTTP), so it gets exactly the owner's rights
+  and the API's guards, confirmations and audit apply; every event it causes carries the request id
+  `chat-request.<id>`, and an audit event (`run.chat_request`, actor `owner`) reads `owner via controller proposal
+  <id>: applied: PATCH /projects/demo/config → 200`. The request is answered with the result before the session hears
+  of it, so a lost delivery can never run the call twice; one apply at a time per request. The session gets
+  `{decision: applied|failed, status, result? (JSON, cut to 4000 characters), error? {code, message, reason?}}`; a
+  failed call (e.g. 409 `confirmation_required`, a stale version) is reported, not retried. **Reject** needs a reason
+  and sends `{decision: rejected, reason}`. Only the owner answers (the answer route is owner-only); the session's
+  token can neither apply nor replay it. Unanswered proposals expire like every request (7 days, `expires_in_s`).
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,

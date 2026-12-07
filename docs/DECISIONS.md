@@ -3522,3 +3522,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   session reads them where it reads every owner file. The answer JSON is built before delivery, so a file field names
   its attachment (`<field id>-<file name>`, the end of the workspace path) instead of the full path with its time
   prefix. The controller prompt's token budget grows from 960 to 1020 for the questions rule.
+- **2026-12-07 — Apply as owner replays the call with the owner's own credentials (task VM-998).** The master does
+  not execute a proposal on its own authority: Apply injects the exact call into the API with the headers of the
+  owner's apply request (cookie or token), like `vibem-mcp` over HTTP. So the call can never exceed what that owner
+  may do, and every API rule (authorization, guards, confirmations, idempotency, history, audit) applies unchanged;
+  a proposal cannot carry a credential the session could not see anyway. The audit links both sides through the
+  request id `chat-request.<id>` on the call's events plus one `owner via controller proposal <id>` event. Unlike the
+  other kinds, the request is answered before the delivery (apply-then-store-then-deliver): a call that ran must not
+  stay applicable because the session could not be told. Sign-in, tokens, secret values, account logins, danger
+  switches, shells and chat requests are refused as proposals: they have their own owner flows (SecretField, the
+  danger dialog, terminals), and a one-click path would bypass the friction they deliberately have. Controller token
+  budget 1020 → 1065 for the owner_action hint.

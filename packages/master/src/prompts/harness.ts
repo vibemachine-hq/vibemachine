@@ -66,6 +66,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
 - **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
+  Otherwise propose the exact call: \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what,
+  why, risk, diff}\`); the owner applies it with one click and you get the result.
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -215,6 +217,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd0c61021fbc744d86caba7440a34d77f5c418bbb6ab242accfd5e70cfff5cc96', // task VM-806 (agents git push their own run branch)
     '74e5e12e7505769359c25f670b808ba907092e20e5c5352178f31191406657d1', // task VM-927 (one question per inbox card, question groups)
     'efa1a9d204a1668c66726f964956191251f4480ded1b99c12f646a5e3d4547ab', // task VM-996 (questions window in the chat)
+    '911a5185f1cae6d997b4a3b4b6652b96153bbc61179935bbcc2a096c2a3963c9', // task VM-998 (propose owner-only calls to apply)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

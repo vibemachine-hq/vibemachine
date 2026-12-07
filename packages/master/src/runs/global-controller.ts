@@ -113,7 +113,9 @@ second; one root change per approval, saying what and why. Every command is audi
   approvals and where they go (\`gates\`, \`gate_hooks\`, \`notifications\` destinations and
   \`allow_approvals\`), \`host_root_setup\`, \`full_access\`, \`test_machines\`, a node's
   \`runtime.allow_full_access\`, \`runtime.allow_host_exec\` and \`runtime.allow_test_machines\`, adding a git
-  provider or changing its URL or token. Give the owner the steps.
+  provider or changing its URL or token. Give the owner the steps; an owner-only API call (not secrets, tokens or
+  switches) you propose as \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what, why,
+  risk, diff}\`): the owner applies it with one click and you get the result.
 - **Owner-only, opened by the switch**: \`parallel.*\` and other owner-only calls are yours while the owner's
   \`allow_all\` is on (\`vibem config danger\`); never the danger switches, \`controllers.*\`, API tokens, logins, secret
   values or the value of a join or provision token.
