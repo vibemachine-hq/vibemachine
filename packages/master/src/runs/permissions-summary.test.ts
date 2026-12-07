@@ -9,10 +9,10 @@ describe('permissionsSummary (task VM-902)', () => {
     const text = permissionsSummary('test', effectivePermissions({}, 'test'), { runId: 'R1' });
     expect(text).toMatch(/^## Your permissions \(Test runs\)\nFixed at this run’s start/);
     expect(text).toContain('`vibem permissions show --run R1`');
-    expect(text).toContain('- May: tasks (read, create, edit,');
+    expect(text).toContain('- May: tasks (read, create, note, edit,');
     // Test runs verify, dev runs do not.
     expect(text).toMatch(/- May: tasks \([^)]*verify/);
-    expect(text).toMatch(/- May not: tasks \(create_bulk, note, start, release, review,/);
+    expect(text).toMatch(/- May not: tasks \(create_bulk, start, release, review,/);
     expect(text).toContain('safety (all)');
     expect(text).not.toContain('Must ask');
     expect(text).not.toContain('Changed by the owner');
@@ -20,16 +20,16 @@ describe('permissionsSummary (task VM-902)', () => {
 
   it('owner changes: ask line with the confirmation repeat, the changes with their layer', () => {
     const layers = {
-      global: { dev: { tasks: { note: 'allow' as const } } },
+      global: { dev: { tasks: { release: 'allow' as const } } },
       project: { dev: { git: { push_own: 'ask' as const }, secrets: { '*': 'deny' as const } } },
     };
     const text = permissionsSummary('dev', effectivePermissions(layers, 'dev'), { runId: 'R2' });
-    expect(text).toMatch(/- May: tasks \([^)]*note/);
+    expect(text).toMatch(/- May: tasks \([^)]*release/);
     expect(text).toContain('- Must ask: git (push_own).');
     expect(text).toContain('the master runs exactly that call once as you');
     expect(text).toContain('secrets (all)');
     expect(text).toContain(
-      '- Changed by the owner from the defaults: tasks.note deny → allow (global), git.push_own allow → ask (project), secrets.use allow → deny (project).',
+      '- Changed by the owner from the defaults: tasks.release deny → allow (global), git.push_own allow → ask (project), secrets.use allow → deny (project).',
     );
   });
 

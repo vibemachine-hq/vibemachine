@@ -58,21 +58,21 @@ test('Settings › Permissions: matrix, save, dangerous grant, diff, preset, pro
   await expect(page.getByRole('heading', { name: 'Permissions', exact: true })).toBeVisible();
   await expect(page.getByText('owner-only').first()).toBeVisible();
   await expect(page.getByText(/prompt-injected/).first()).toBeVisible();
-  const note = page.getByLabel('Dev runs: tasks.note');
-  await expect(note).toHaveValue('deny');
+  const bulk = page.getByLabel('Dev runs: tasks.create_bulk');
+  await expect(bulk).toHaveValue('deny');
   if (!phone) await expect(page.getByLabel('Global controller: system.manage')).toHaveValue('allow');
   else await expect(page.getByLabel('Global controller: system.manage')).toHaveCount(0);
   await shot(page, info, 'permissions-global');
 
   // A plain change: pending, then saved.
-  await note.selectOption('allow');
+  await bulk.selectOption('allow');
   await expect(page.getByText('1 unsaved permission change')).toBeVisible();
-  await note.scrollIntoViewIfNeeded();
+  await bulk.scrollIntoViewIfNeeded();
   await shot(page, info, 'permissions-pending');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('1 unsaved permission change')).toHaveCount(0);
-  await expect(note).toHaveValue('allow');
-  await expect(note.locator('option[value="inherit"]')).toHaveText('inherit (deny)');
+  await expect(bulk).toHaveValue('allow');
+  await expect(bulk.locator('option[value="inherit"]')).toHaveText('inherit (deny)');
 
   // A dangerous grant asks first; granted with an expiry.
   await page.getByLabel('Filter capabilities').fill('secret');
@@ -109,19 +109,19 @@ test('Settings › Permissions: matrix, save, dangerous grant, diff, preset, pro
   // The project layer: the global allow shows as set globally; overridden here, then back to inherit.
   await page.goto(`${base()}/projects/shop/settings?section=permissions`);
   await expect(page.getByRole('heading', { name: 'Permissions of this project' })).toBeVisible();
-  const pnote = page.getByLabel('Dev runs: tasks.note');
-  await expect(pnote).toHaveValue('allow');
+  const pbulk = page.getByLabel('Dev runs: tasks.create_bulk');
+  await expect(pbulk).toHaveValue('allow');
   await expect(page.locator('[title="Set globally"]').first()).toBeVisible();
-  await pnote.selectOption('deny');
+  await pbulk.selectOption('deny');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText(/unsaved permission change/)).toHaveCount(0);
-  await expect(pnote.locator('option[value="inherit"]')).toHaveText('inherit (allow)');
-  await pnote.scrollIntoViewIfNeeded();
+  await expect(pbulk.locator('option[value="inherit"]')).toHaveText('inherit (allow)');
+  await pbulk.scrollIntoViewIfNeeded();
   await shot(page, info, 'permissions-project');
-  await pnote.selectOption('inherit');
+  await pbulk.selectOption('inherit');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText(/unsaved permission change/)).toHaveCount(0);
-  await expect(pnote).toHaveValue('allow');
+  await expect(pbulk).toHaveValue('allow');
 
   await reset(page);
   expect(problems).toEqual([]);
