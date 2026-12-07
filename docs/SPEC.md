@@ -4216,7 +4216,10 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   containers) and re-checked on the node (`vibem.managed` label). Prune (task 247): a `docker.prune` job per node or
   project, a preview by default; it removes only managed objects — stopped containers not of active runs, images no
   container uses except the newest of each project, and volumes of throwaway kinds (test stacks, environments, MCP
-  installs, jobs, browsers) — each through the same authorised, audited path. Log follow (task 258): `GET
+  installs, jobs, browsers) — each through the same authorised, audited path; objects a run labelled `vibem.keep=true`
+  are never pruned (the node removes kept run images after their TTL). The Containers page's **Clean up** (VM-1019)
+  previews it with an optional age limit (`older_than_days`), lists each object with its size, and applies only the
+  objects the owner leaves selected (`only`; planned again from a fresh inventory). Log follow (task 258): `GET
   …/logs?follow=true` / `vibem container logs -f` streams the last `tail` lines and then new output as `text/plain`
   until the container stops or the client disconnects — a `logs.open` stream on the node channel (protocol 10) that
   reuses the tunnel's stream messages and credit window (a slow reader pauses the Docker log stream), authorised like

@@ -188,6 +188,13 @@ export const PruneRequest = named(
     volumes: z.boolean().optional(),
     /** List only (default true): the job log and result say what would be removed. */
     dry_run: z.boolean().optional(),
+    /** Only objects created more than this many days ago (VM-1019; volumes without a creation time stay). */
+    older_than_days: z.int().min(1).max(3650).optional(),
+    /**
+     * Only these of the planned objects (container/image ids, volume names; VM-1019): the owner's selection from a
+     * preview. The plan is made again from a fresh inventory, so an object that is no longer prunable stays.
+     */
+    only: z.array(z.string().min(1).max(512)).min(1).max(1000).optional(),
     /** Project prune: the node (default the only node with objects of the project). */
     node: z.string().min(1).max(200).optional(),
   }),

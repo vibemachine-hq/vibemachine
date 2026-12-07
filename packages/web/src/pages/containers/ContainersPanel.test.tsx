@@ -118,7 +118,7 @@ describe('containers panel (task 182)', () => {
     expect(html).toContain('vibem-proj-shop:3');
     expect(html).toContain('>current<');
     expect(html).toContain('vibem-ts-shop-db');
-    expect(html).toContain('>Prune…</button>');
+    expect(html).toContain('>Clean up…</button>');
   });
 
   it('node: unmanaged containers are a read-only group without actions', () => {
@@ -195,7 +195,7 @@ describe('containers panel (task 182)', () => {
     expect(html).not.toContain('0 running');
     expect(html).not.toContain('No containers, images or volumes');
     expect(html).not.toContain('reported no containers');
-    expect(html).not.toContain('Prune…');
+    expect(html).not.toContain('Clean up…');
     // An error with what was read still shows the lists and the error above them.
     const partial = render(<ContainersPanel nodeId="N1" />, containersKey({ nodeId: 'N1' }), {
       containers: [{ ...data.containers[0], ...on }],
