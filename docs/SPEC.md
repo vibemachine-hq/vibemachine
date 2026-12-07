@@ -3526,7 +3526,14 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
   table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with
   result merged or fast-forward). Periods are whole hours (a start inside an hour counts it). CLI: `vibem usage
-  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`. **Node resource
+  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`. Task, run, lane and milestone groups carry a
+  `context` for links (their project; a task its title; a run its mode, status, first task and task count, lane and
+  account). The Usage page's **Where the money goes** section (task VM-1009) shows them for the range: the cost split
+  between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project, mode,
+  lane or milestone (`?spend=`, linked to the project, the lane on the board or the milestone's tasks; all, worker runs
+  or sessions, `?kind=`) with the groups beyond 12 summed, and the most expensive tasks (worker runs) and runs (sessions
+  too) of the range with links to the task, run, lane and account. Unlike "Most expensive runs" (the newest 200 runs'
+  all-time totals) these count only the cost spent inside the range. **Node resource
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes

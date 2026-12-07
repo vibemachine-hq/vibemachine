@@ -1122,6 +1122,23 @@ export const UsageGroupRow = UsageCounters.extend({
   runs: z.int(),
   /** Share of the period's cost (0–1). */
   share: z.number(),
+  /**
+   * What the group belongs to, for links (task VM-1009); set for `task`, `run`, `lane` and `milestone` groups with a
+   * key. `project_id` of the task/run/lane/milestone; a run also names its mode, status, first task (and how many it
+   * worked on), lane and account; a task its title.
+   */
+  context: z
+    .object({
+      project_id: z.string().nullable(),
+      title: z.string().optional(),
+      mode: RunMode.optional(),
+      status: RunStatus.optional(),
+      task: z.object({ id: z.string(), key: z.string() }).nullable().optional(),
+      tasks: z.int().optional(),
+      lane: z.object({ id: z.string(), key: z.string() }).nullable().optional(),
+      account: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+    })
+    .optional(),
 });
 
 export const UsageBreakdown = named(

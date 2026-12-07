@@ -25,6 +25,7 @@ import {
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountDot } from '../ui/accountColors.js';
 import { AccountsSection } from './usage/AccountsSection.js';
+import { SpendSection } from './usage/SpendSection.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
@@ -362,6 +363,8 @@ export function UsagePage() {
         />
         <TopRuns since={since} project={project} />
       </div>
+      {/* Where the money goes: work vs sessions, by project/mode/lane/milestone, top tasks and runs (VM-1009). */}
+      <SpendSection since={since} project={project} />
     </div>
   );
 }

@@ -28,6 +28,15 @@ export interface RunUsageJoined {
   unpriced: number;
 }
 
+/** What the usage insights need of a task. */
+export interface UsageTaskInfo {
+  key: string;
+  type: TaskType;
+  milestone_id: string | null;
+  project_id: string;
+  title: string;
+}
+
 /** A task status change from the entity history. */
 export interface TaskTransition {
   task_id: string;
@@ -139,17 +148,31 @@ export function usageInsightsRepository({ db }: RepoContext) {
       return out;
     },
 
-    /** Type, milestone and project of tasks. */
-    tasks(taskIds: readonly string[]): Map<string, { key: string; type: TaskType; milestone_id: string | null }> {
-      const out = new Map<string, { key: string; type: TaskType; milestone_id: string | null }>();
+    /** Key, type, milestone, project and title of tasks. */
+    tasks(taskIds: readonly string[]): Map<string, UsageTaskInfo> {
+      const out = new Map<string, UsageTaskInfo>();
       for (let i = 0; i < taskIds.length; i += 500) {
         const ids = taskIds.slice(i, i + 500);
-        const rows = db.all<{ id: string; key: string; type: TaskType; milestone_id: string | null }>(sql`
-          SELECT id, key, type, milestone_id FROM tasks WHERE id IN (${sql.join(
+        const rows = db.all<UsageTaskInfo & { id: string }>(sql`
+          SELECT id, key, type, milestone_id, project_id, title FROM tasks WHERE id IN (${sql.join(
             ids.map((id) => sql`${id}`),
             sql`, `,
           )})`);
-        for (const r of rows) out.set(r.id, { key: r.key, type: r.type, milestone_id: r.milestone_id });
+        for (const { id, ...t } of rows) out.set(id, t);
+      }
+      return out;
+    },
+
+    /** Project of lanes or milestones by id (task VM-1009: links of the usage breakdown). */
+    projectsOf(kind: 'lanes' | 'milestones', ids: readonly string[]): Map<string, string> {
+      const out = new Map<string, string>();
+      for (let i = 0; i < ids.length; i += 500) {
+        const rows = db.all<{ id: string; project_id: string }>(sql`
+          SELECT id, project_id FROM ${sql.raw(kind)} WHERE id IN (${sql.join(
+            ids.slice(i, i + 500).map((id) => sql`${id}`),
+            sql`, `,
+          )})`);
+        for (const r of rows) out.set(r.id, r.project_id);
       }
       return out;
     },

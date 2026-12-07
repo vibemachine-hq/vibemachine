@@ -18,6 +18,7 @@ import type { RunUsageJoined } from '../db/repositories/usage-insights.js';
 import { HttpError } from '../errors.js';
 
 type Counters = UsageBreakdown['totals'];
+type GroupContext = NonNullable<UsageBreakdown['groups'][number]['context']>;
 const KEYS = [
   'input',
   'output',
@@ -93,6 +94,7 @@ export class UsageInsights {
     const kind = q.kind ?? 'all';
     const limit = Number(q.limit ?? 50);
     const rows = this.opts.repos.usageInsights.runUsage(since, until, this.project(q.project));
+    const runOf = new Map<string, RunUsageJoined>();
     const work = zero();
     const sessions = zero();
     const groups = new Map<string | null, { c: Counters; runs: Set<string> }>();
@@ -105,6 +107,7 @@ export class UsageInsights {
     for (const r of rows) {
       const session = r.mode !== null && SESSIONS.has(r.mode);
       add(session ? sessions : work, r);
+      if (!runOf.has(r.run_id)) runOf.set(r.run_id, r);
       if ((kind === 'work' && session) || (kind === 'sessions' && !session)) continue;
       if (groupBy === 'task') {
         if (r.task_ids.length === 0) into(null, r, 1);
@@ -122,6 +125,11 @@ export class UsageInsights {
       (a, b) => b[1].c.cost_usd - a[1].c.cost_usd || b[1].c.input - a[1].c.input,
     );
     const shown = sorted.slice(0, limit);
+    const contexts = this.contexts(
+      groupBy,
+      shown.map(([k]) => k).filter((k): k is string => k !== null),
+      runOf,
+    );
     const left = sorted.slice(limit);
     let rest: UsageBreakdown['rest'] = null;
     if (left.length) {
@@ -140,12 +148,50 @@ export class UsageInsights {
         runs: g.runs.size,
         ...finish(g.c),
         share: totals.cost_usd > 0 ? Math.round((g.c.cost_usd / totals.cost_usd) * 1e4) / 1e4 : 0,
+        ...(key !== null && contexts.has(key) ? { context: contexts.get(key)! } : {}),
       })),
       rest,
       totals: finish(totals),
       work: finish(work),
       sessions: finish(sessions),
     };
+  }
+
+  /** Links of the shown task, run, lane and milestone groups (task VM-1009). */
+  private contexts(g: UsageGroup, keys: string[], runOf: Map<string, RunUsageJoined>): Map<string, GroupContext> {
+    const ins = this.opts.repos.usageInsights;
+    const out = new Map<string, GroupContext>();
+    if (keys.length === 0) return out;
+    if (g === 'lane' || g === 'milestone') {
+      for (const [id, project_id] of ins.projectsOf(g === 'lane' ? 'lanes' : 'milestones', keys))
+        out.set(id, { project_id });
+    } else if (g === 'task') {
+      for (const [id, t] of ins.tasks(keys)) out.set(id, { project_id: t.project_id, title: t.title });
+    } else if (g === 'run') {
+      const runs = keys.map((k) => runOf.get(k)).filter((r): r is RunUsageJoined => !!r && r.project_id !== null);
+      const firsts = runs.map((r) => r.task_ids[0]).filter((t): t is string => !!t);
+      const tasks = ins.tasks([...new Set(firsts)]);
+      const lanes = ins.labels('lanes', [...new Set(runs.map((r) => r.lane_id).filter((l): l is string => !!l))]);
+      const accounts = ins.labels('accounts', [
+        ...new Set(runs.map((r) => r.account_id).filter((a): a is string => !!a)),
+      ]);
+      for (const r of runs) {
+        const first = r.task_ids[0];
+        const task = first ? tasks.get(first) : undefined;
+        const lane = r.lane_id ? lanes.get(r.lane_id) : undefined;
+        const account = r.account_id ? accounts.get(r.account_id) : undefined;
+        out.set(r.run_id, {
+          project_id: r.project_id,
+          ...(r.mode ? { mode: r.mode } : {}),
+          ...(r.status ? { status: r.status } : {}),
+          task: first && task ? { id: first, key: task.key } : null,
+          tasks: r.task_ids.length,
+          lane: r.lane_id && lane ? { id: r.lane_id, key: lane } : null,
+          account: r.account_id && account ? { id: r.account_id, name: account } : null,
+        });
+      }
+    }
+    return out;
   }
 
   private keyOf(g: Exclude<UsageGroup, 'task'>, r: RunUsageJoined): string | null {

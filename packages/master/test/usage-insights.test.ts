@@ -192,6 +192,31 @@ describe('usage breakdown (VM-1007)', () => {
     expect(top.rest).toMatchObject({ groups: 5, cost_usd: 6.75 });
   });
 
+  it('task, run, lane and milestone groups carry what they belong to for links (VM-1009)', async () => {
+    const f = fixture();
+    const task = await get<UsageBreakdown>('/usage/breakdown?group_by=task&project=demo&kind=work');
+    expect(task.groups.find((g) => g.key === f.t1.id)?.context).toEqual({ project_id: f.project.id, title: 'one' });
+    const runs = await get<UsageBreakdown>('/usage/breakdown?group_by=run&project=demo');
+    expect(runs.groups.find((g) => g.key === f.rA.id)?.context).toEqual({
+      project_id: f.project.id,
+      mode: 'dev',
+      status: 'succeeded',
+      task: { id: f.t1.id, key: f.t1.key },
+      tasks: 1,
+      lane: { id: f.lane.id, key: f.lane.key },
+      account: null,
+    });
+    expect(runs.groups.find((g) => g.key === f.rD.id)?.context).toMatchObject({ task: { key: f.t1.key }, tasks: 2 });
+    expect(runs.groups.find((g) => g.key === f.rE.id)?.context).toMatchObject({ mode: 'controller', task: null });
+    const lane = await get<UsageBreakdown>('/usage/breakdown?group_by=lane&project=demo');
+    expect(lane.groups.find((g) => g.key === f.lane.id)?.context).toEqual({ project_id: f.project.id });
+    expect(lane.groups.find((g) => g.key === null)?.context).toBeUndefined();
+    const ms = await get<UsageBreakdown>('/usage/breakdown?group_by=milestone&project=demo');
+    expect(ms.groups.find((g) => g.key === f.m1.id)?.context).toEqual({ project_id: f.project.id });
+    const mode = await get<UsageBreakdown>('/usage/breakdown?group_by=mode');
+    expect(mode.groups.every((g) => g.context === undefined)).toBe(true);
+  });
+
   it('refuses an unknown project and a bad group', async () => {
     const res = await app.inject({
       method: 'GET',

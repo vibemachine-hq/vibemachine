@@ -13852,6 +13852,53 @@ test('usage: the Tokens tile sub line adds up to its value, cache included (VM-3
   await check(page, w, info, 'usage-tokens-subline');
 });
 
+test('usage: where the money goes - work vs sessions, groups with links, top tasks and runs (VM-1009)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const since = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 30 * 86_400_000).toISOString();
+  type B = {
+    groups: { key: string | null; label: string; context?: { project_id: string | null } }[];
+    work: { cost_usd: number };
+    sessions: { cost_usd: number };
+  };
+  const q = (g: string, kind = 'all', limit = 12) =>
+    api<B>(page, `/usage/breakdown?group_by=${g}&kind=${kind}&limit=${limit}&since=${encodeURIComponent(since)}`);
+  const [projects, tasks, runs] = await Promise.all([q('project'), q('task', 'work', 11), q('run', 'all', 11)]);
+  // The seed carries run usage in the range (VM-1007).
+  expect(projects.groups.length).toBeGreaterThan(0);
+  await page.goto(`${base()}/usage?range=30d`);
+  await settle(page);
+  const split = page.getByTestId('usage-split');
+  await expect(split).toContainText('Worker runs');
+  await expect(split).toContainText('Controllers and chats');
+  const table = page.getByTestId('usage-spend');
+  await expect(table.locator('tr[data-spend-group]')).toHaveCount(projects.groups.length);
+  // Project names link to their project (the global controller to its page).
+  expect(await table.locator('a').count()).toBeGreaterThan(0);
+  const named = tasks.groups.filter((g) => g.key !== null).length;
+  if (named) await expect(page.getByTestId('usage-top-tasks').locator('li')).toHaveCount(Math.min(named, 10));
+  const top = page.getByTestId('usage-top-runs');
+  await expect(top.locator('li')).toHaveCount(Math.min(runs.groups.filter((g) => g.key !== null).length, 10));
+  await expect(top.locator('a[href*="/runs/"], a[href="/controller"]').first()).toBeVisible();
+  await check(page, w, info, 'usage-spend');
+  // Lanes, worker runs only: the URL keeps both; a lane links to the board's lanes view.
+  await page.getByRole('button', { name: 'Lanes', exact: true }).click();
+  await page.getByRole('button', { name: 'Worker runs', exact: true }).click();
+  await expect(page).toHaveURL(/spend=lane/);
+  await expect(page).toHaveURL(/kind=work/);
+  const lanes = await q('lane', 'work');
+  await expect(table.locator('tr[data-spend-group]')).toHaveCount(lanes.groups.length);
+  if (lanes.groups.some((g) => g.key !== null && g.context))
+    await expect(table.locator('a[href*="view=lanes"]').first()).toBeVisible();
+  await check(page, w, info, 'usage-spend-lanes');
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  await settle(page);
+  await check(page, w, info, 'usage-spend-lanes-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
 test('usage: Runs and Average run tiles agree with the runs list; sessions are no failures (VM-410)', async ({
   page,
 }, info) => {
