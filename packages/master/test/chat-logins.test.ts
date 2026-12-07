@@ -107,12 +107,12 @@ describe('login cards: the service (VM-1005)', () => {
           return { ok: true as const };
         },
       },
-      events: { publish: (e) => void events.push(e as never) },
+      events: { publish: (e) => (events.push(e as never), undefined as never) },
     });
     svc = new ChatRequests({
       repos: mdb.repos,
       logins: logins_,
-      events: { publish: (e) => void events.push(e as never) },
+      events: { publish: (e) => (events.push(e as never), undefined as never) },
       deliver: async (run, _project, text, actor) => {
         delivered.push({ run: run.id, text, actor });
         return run;
