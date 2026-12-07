@@ -6561,7 +6561,9 @@ triggers and rules, a YAML view, runs with step logs, Rerun from here, Cancel; V
 *Implemented (VM-992):* `pipeline-planning` in `packages/master/src/skills/builtin.ts`, a default of
 `skills.controller` and of the global controller. There is no dry-run of an unsaved definition: the skill adds the
 draft with `enabled: false` (no trigger fires, no manual run) and enables it after the owner's OK. Both controller
-harnesses say that deploys and commands on servers are pipelines.
+harnesses say that deploys and commands on servers are pipelines. *VM-997:* the skill asks choices in a `questions`
+window and credentials only through the `secret` window (pasted, picked or a generated SSH key pair whose public key
+the owner installs); the YAML names the secret, never a value (scenario `scenarios-pipeline-planning.e2e.test.ts`).
 *Implemented (VM-990):* `packages/web/src/pages/pipelines/`. The project tab sits behind More with the other setup
 tabs (`/projects/<slug>/pipelines[/<name>[/runs[/<run>]]]`, `_new` for a new one); `/pipelines` (main navigation)
 lists every pipeline and edits the global ones. The editor sends every definition field on save (so removing

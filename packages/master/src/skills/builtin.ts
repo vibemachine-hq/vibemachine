@@ -557,8 +557,11 @@ token cap.
 - **Trigger**: \`manual\`, \`merge {repo}\`, \`task {to: verified}\`, \`milestone_done\`, \`tag {pattern}\`,
   \`schedule {cron}\`, \`webhook\`.
 - **Commands** when the repo has no script for it.
-- **Credentials**: \`vibem chat request secret '{"name":"<NAME>","type":"ssh_private_key"}'\` - you get only the name,
-  never ask for a value in the chat.
+- **Credentials** only through the secret window, never as a question or pasted text:
+  \`vibem chat request secret '{"name":"<NAME>","type":"ssh_private_key","description":"<what for>","public_key_hint":"<where>"}'\`
+  (type \`token\`, \`user_password\` or \`text\` for others). The owner pastes, picks an existing secret or generates
+  an SSH key pair; you get only the name (and the public key: tell the owner where to install it). The YAML names the
+  secret (\`secrets\`, \`key_secret\`), never a value.
 - Never ask about approval: off by default, a per-pipeline toggle you name in the plan.
 
 ## 3. Draft the YAML

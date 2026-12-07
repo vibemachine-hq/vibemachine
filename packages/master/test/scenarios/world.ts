@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { DockerRuntime, NodeDataDir, WorkspaceManager, type RunControl } from '@vibem/node';
 import type { InboxItem, Project, Run, Runtime, RuntimeSpec, Task } from '@vibem/shared';
 import { buildApp } from '../../src/app.js';
+import type { PipelineTargets } from '../../src/pipelines/targets.js';
 import { TokenService } from '../../src/auth/tokens.js';
 import { createMasterDatabase, type MasterDatabase } from '../../src/db/index.js';
 import { loadEnv } from '../../src/env.js';
@@ -111,6 +112,8 @@ export interface WorldOptions {
   fileTranscripts?: boolean;
   /** Collects the master's log lines (level debug, no redaction) here, e.g. to prove a value is never logged (VM-995). */
   logLines?: string[];
+  /** Pipeline step targets (fakes) instead of the real ones (task VM-997). */
+  pipelineTargets?: PipelineTargets;
 }
 
 export interface World {
@@ -261,6 +264,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       tokens,
       git: provider,
       scheduler: true,
+      ...(opts.pipelineTargets ? { pipelineTargets: opts.pipelineTargets } : {}),
       ...(opts.fileTranscripts ? { transcripts: new FileTranscriptStore(join(tmp, 'transcripts')) } : {}),
     });
     // The test drives the scheduler; the global switch keeps its own ticks idle.

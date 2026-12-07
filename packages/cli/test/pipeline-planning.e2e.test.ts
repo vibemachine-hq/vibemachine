@@ -76,7 +76,8 @@ describe('pipeline-planning skill (VM-992)', () => {
     // Scripts first, approval off unless asked, credentials by name through the secret window.
     expect(SKILL).toMatch(/command steps \(`run:`\) by default/);
     expect(SKILL).toMatch(/Never ask about approval: off by default/);
-    expect(SKILL).toContain(`vibem chat request secret '{"name":"<NAME>","type":"ssh_private_key"}'`);
+    expect(SKILL).toContain(`vibem chat request secret '{"name":"<NAME>","type":"ssh_private_key",`);
+    expect(SKILL).toMatch(/Credentials\*\* only through the secret window/);
     expect(SKILL).toMatch(/target `pipeline`/);
     const plan = /^## 5\.[\s\S]*?^## 6\./m.exec(SKILL)![0].replace(/\s+/g, ' ');
     for (const part of ['each step with its target and command', 'the trigger', 'approval']) {
