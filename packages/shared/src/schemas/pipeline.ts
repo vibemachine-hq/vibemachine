@@ -195,6 +195,11 @@ export const PipelineStep = named(
     retry_delay_seconds: z.int().min(0).max(3600).optional(),
     /** Default `stop`. */
     on_failure: z.enum(['stop', 'continue', 'rollback']).optional(),
+    /**
+     * A step that is safe to run again (a wait or a check, VM-1025): a master restart or shutdown while it runs puts the
+     * run back in the queue at this step instead of failing it. Default false: a deploy step never runs twice unasked.
+     */
+    resume_after_restart: z.boolean().optional(),
   }),
 );
 export type PipelineStep = z.infer<typeof PipelineStep>;
