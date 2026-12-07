@@ -6,7 +6,7 @@
  * by the caller; this component only edits it.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Integration, Node, PipelineStep, PipelineTrigger, Secret } from '@vibem/shared';
+import type { Integration, Node, PipelineStep, PipelineTrigger, RunStats, Secret } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -20,6 +20,8 @@ import {
   TRIGGER_LABELS,
   TRIGGER_TYPES,
   agentCostText,
+  agentInputChoices,
+  typicalUsage,
   conditionsText,
   draftFromDoc,
   headersText,
@@ -66,6 +68,23 @@ export function usePickers() {
   return { nodes: nodes.data ?? [], integrations: integrations.data ?? [], secrets: secrets.data ?? [] };
 }
 type Pickers = ReturnType<typeof usePickers>;
+
+/** What a typical run of `mode` used in the project over the last 30 days (VM-1192); null without runs. */
+function useTypicalUsage(projectId: string | null, mode: string | null) {
+  const q = useQuery({
+    queryKey: ['pipelines', 'typical-usage', projectId, mode],
+    queryFn: async () => {
+      const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+      const stats = (await api.ops.getRunStats({
+        query: { project: projectId!, mode: mode!, group_by: 'mode', since } as never,
+      })) as RunStats;
+      return typicalUsage(mode!, stats.groups[0]);
+    },
+    enabled: projectId !== null && mode !== null,
+    staleTime: 60_000,
+  });
+  return q.data ?? null;
+}
 
 /** Secret names a pipeline may use: global (no project list) ones and those allowed for its project. */
 export function usableSecrets(secrets: readonly Secret[], projectId: string | null): string[] {
@@ -228,6 +247,9 @@ export function PipelineEditor({
             pickers={pickers}
             listId={listId}
             global={global}
+            projectId={projectId}
+            vars={draft.vars}
+            before={[]}
           />
           <StepsSection
             title="Rollback steps"
@@ -238,6 +260,9 @@ export function PipelineEditor({
             pickers={pickers}
             listId={listId}
             global={global}
+            projectId={projectId}
+            vars={draft.vars}
+            before={draft.steps}
           />
         </>
       )}
@@ -667,6 +692,9 @@ function StepsSection({
   pickers,
   listId,
   global,
+  projectId,
+  vars,
+  before,
 }: {
   title: string;
   help?: string;
@@ -676,6 +704,10 @@ function StepsSection({
   pickers: Pickers;
   listId: string;
   global: boolean;
+  projectId: string | null;
+  vars: Record<string, string>;
+  /** Steps that run before these (the main steps, for rollback steps): their outputs are inputs too. */
+  before: readonly PipelineStep[];
 }) {
   // Steps open for editing by index; a new step opens itself.
   const [open, setOpen] = useState<Set<number>>(() => new Set(steps.length === 1 ? [0] : []));
@@ -790,6 +822,8 @@ function StepsSection({
                   pickers={pickers}
                   listId={listId}
                   global={global}
+                  projectId={projectId}
+                  inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
                 />
               ) : null}
             </li>,
@@ -831,19 +865,25 @@ function StepForm({
   pickers,
   listId,
   global,
+  projectId,
+  inputChoices,
 }: {
   step: PipelineStep;
   onChange: (s: PipelineStep) => void;
   pickers: Pickers;
   listId: string;
   global: boolean;
+  projectId: string | null;
+  inputChoices: string[];
 }) {
   const kind = targetKind(step.target);
   const t = targetSettings(step.target);
   const setT = (patch: Record<string, unknown>) =>
     onChange({ ...step, target: { [kind]: { ...t, ...patch } } as PipelineStep['target'] });
-  const cost = agentCostText(step);
-  const kinds = TARGET_KINDS.filter((k) => !(global && k === 'node'));
+  const typical = useTypicalUsage(projectId, kind === 'agent' ? String(t.mode ?? 'test') : null);
+  const cost = agentCostText(step, typical);
+  // Script steps first (VM-1192): the agent check is the exception, listed apart.
+  const kinds = TARGET_KINDS.filter((k) => k !== 'agent' && !(global && k === 'node'));
   return (
     <div className="flex min-w-0 flex-col gap-3 border-t border-bd px-3 py-3 max-md:px-2">
       <Row label="Name">
@@ -861,14 +901,28 @@ function StepForm({
           onChange={(e) => onChange(withTargetKind(step, e.target.value as TargetKind))}
           className={`${SELECT} md:w-60`}
         >
-          {kinds.map((k) => (
-            <option key={k} value={k}>
-              {TARGET_LABELS[k]}
-            </option>
-          ))}
+          <optgroup label="Commands and deploys">
+            {kinds.map((k) => (
+              <option key={k} value={k}>
+                {TARGET_LABELS[k]}
+              </option>
+            ))}
+          </optgroup>
+          {global ? null : (
+            <optgroup label="Only when a script cannot check it">
+              <option value="agent">{TARGET_LABELS.agent}</option>
+            </optgroup>
+          )}
         </select>
       </Row>
-      <TargetFields kind={kind} t={t} setT={setT} pickers={pickers} listId={listId} />
+      {kind === 'agent' ? (
+        <p className="rounded-md border border-yellow/40 bg-yellow/10 px-3 py-2 text-[12px] text-tx2" role="note">
+          An agent check starts a run of this project and spends tokens on every pipeline run. Use it only for what a
+          script cannot check (a page reads right, release notes match the tasks); a command step is cheaper and
+          repeatable.
+        </p>
+      ) : null}
+      <TargetFields kind={kind} t={t} setT={setT} pickers={pickers} listId={listId} inputChoices={inputChoices} />
       {COMMAND_KINDS.includes(kind) ? (
         <Row label="Command" help="Run with sh -c. Values arrive as environment variables ($APP_URL), never pasted in.">
           <textarea
@@ -947,12 +1001,14 @@ function TargetFields({
   setT,
   pickers,
   listId,
+  inputChoices,
 }: {
   kind: TargetKind;
   t: Record<string, unknown>;
   setT: (patch: Record<string, unknown>) => void;
   pickers: Pickers;
   listId: string;
+  inputChoices: string[];
 }) {
   const text = (key: string, label: string, placeholder = '', opts: { list?: string; mono?: boolean } = {}) => (
     <Row label={label}>
@@ -1172,8 +1228,8 @@ function TargetFields({
           <Row label="Mode">
             <Segmented
               label="Agent mode"
-              value={String(t.mode ?? 'test') as 'research' | 'test' | 'chat'}
-              options={['test', 'research', 'chat'] as const}
+              value={String(t.mode ?? 'test') as 'research' | 'test'}
+              options={['test', 'research'] as const}
               onChange={(v) => setT({ mode: v })}
             />
           </Row>
@@ -1187,8 +1243,38 @@ function TargetFields({
               className={AREA}
             />
           </Row>
-          <Row label="Inputs" help="Names of variables or outputs (build.image) handed to the run.">
-            <ListInput label="Inputs" value={t.inputs as string[] | undefined} onChange={(v) => setT({ inputs: v })} />
+          <Row
+            label="Inputs"
+            help="Variables or earlier steps' outputs (build.image) whose values the run gets. Never secrets."
+          >
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <ListInput
+                label="Inputs"
+                value={t.inputs as string[] | undefined}
+                onChange={(v) => setT({ inputs: v })}
+              />
+              {inputChoices.length ? (
+                <div className="flex min-w-0 flex-wrap gap-1" aria-label="Add an input">
+                  {inputChoices
+                    .filter((c) => !((t.inputs as string[] | undefined) ?? []).includes(c))
+                    .map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        title={
+                          c.endsWith('.')
+                            ? `An output of step ${c.slice(0, -1)}: type its key after the dot`
+                            : `Variable ${c}`
+                        }
+                        onClick={() => setT({ inputs: [...((t.inputs as string[] | undefined) ?? []), c] })}
+                        className="rounded border border-bd bg-s1 px-1.5 py-0.5 font-mono text-[11px] text-tx2 hover:border-ac max-md:py-1.5"
+                      >
+                        + {c}
+                      </button>
+                    ))}
+                </div>
+              ) : null}
+            </div>
           </Row>
           <Row label="Token cap">
             <NumberInput

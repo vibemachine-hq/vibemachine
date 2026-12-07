@@ -6580,6 +6580,12 @@ takes its default. Test and Run use the saved version (disabled while there are 
 name from the vault (never a value); node and docker-target pickers come from the nodes, portainer/kubernetes from
 the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
 ended run whose earlier steps succeeded or were skipped, as the master allows.
+*VM-1192:* new steps are command steps (node; ssh in global pipelines); the target picker lists the agent check apart
+("Only when a script cannot check it", project pipelines only) and its form opens with a hint, modes test/research,
+the instruction, inputs (typed, or picked from the vars and `<step>.` of the steps before it) and a token cap
+(200,000 by default). Its note shows the expected cost: the cap and what a typical run of the mode used in the project
+over 30 days (`GET /runs/stats?group_by=mode`: input + output + cache writes per ended run), with a warning when that
+is above the cap. The `account` field is not offered (refused at save, §17.45.10).
 
 #### 17.45.9 Updating VibeMachine itself (VM-1025)
 The self-update pipeline replaces the manual redeploy: `docs/pipelines/self-update.yaml` (global, approval on, manual

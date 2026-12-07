@@ -9,6 +9,7 @@ import type {
   PipelineStep,
   PipelineTarget,
   PipelineTrigger,
+  RunGroup,
 } from '@vibem/shared';
 
 export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'agent'] as const;
@@ -71,9 +72,13 @@ export function defaultTarget(kind: TargetKind): PipelineTarget {
     case 'http':
       return { http: { method: 'GET', url: '' } };
     case 'agent':
-      return { agent: { mode: 'test', instruction: '' } };
+      // A cap is required (VM-1191: a step without one is skipped); 200k tokens is a modest check.
+      return { agent: { mode: 'test', instruction: '', token_cap: DEFAULT_AGENT_TOKEN_CAP } };
   }
 }
+
+/** The token cap a new agent step starts with (VM-1192). */
+export const DEFAULT_AGENT_TOKEN_CAP = 200_000;
 
 export function targetKind(t: PipelineTarget | undefined): TargetKind {
   if (!t) return 'node';
@@ -380,16 +385,47 @@ export function stepSummary(s: PipelineStep): string {
   }
 }
 
+/** What a typical run of a mode uses (VM-1192, from `GET /runs/stats`): tokens as the cap counts them. */
+export interface TypicalUsage {
+  mode: string;
+  /** Mean input + output + cache-write tokens per run (cache reads do not count against a cap). */
+  tokens: number;
+  runs: number;
+}
+
+/** The typical usage of a mode's runs from a stats group of that mode; null without ended runs. */
+export function typicalUsage(
+  mode: string,
+  group: Pick<RunGroup, 'runs' | 'active' | 'input' | 'output' | 'cache_write'> | undefined,
+): TypicalUsage | null {
+  const ended = group ? group.runs - group.active : 0;
+  if (!group || ended <= 0) return null;
+  return { mode, tokens: Math.round((group.input + group.output + group.cache_write) / ended), runs: ended };
+}
+
+const tokens = (n: number) => `${n.toLocaleString('en-US')} tokens`;
+
 /**
- * The expected token cost of an agent step (VM-993: the editor shows it): its cap when one is set, else it is
- * bounded only by the run's own limits.
+ * The expected token cost of an agent step (VM-993, VM-1192: the editor shows it): its cap, and what a typical run of
+ * its mode in this project used; a step without a cap is skipped (VM-1191).
  */
-export function agentCostText(s: PipelineStep): string | null {
+export function agentCostText(s: PipelineStep, typical: TypicalUsage | null = null): string | null {
   if (targetKind(s.target) !== 'agent') return null;
   const cap = targetSettings(s.target).token_cap;
+  const usual = typical
+    ? ` A typical ${typical.mode} run here uses about ${tokens(typical.tokens)} (${typical.runs} run${typical.runs === 1 ? '' : 's'}, last 30 days)${typeof cap === 'number' && typical.tokens > cap ? ': the cap may stop it before it is done' : ''}.`
+    : '';
   return typeof cap === 'number'
-    ? `Expected cost: up to ${cap.toLocaleString('en-US')} tokens (the step's cap); skipped when the account has less headroom.`
-    : 'Expected cost: a whole run (no cap set). Set a token cap; prefer a script step when one can do the check.';
+    ? `Expected cost: up to ${tokens(cap)} (the step's cap).${usual} Skipped when the account has less headroom.`
+    : `No token cap: the step is skipped until it has one.${usual} Prefer a script step when one can do the check.`;
+}
+
+/**
+ * What an agent step's inputs may name (VM-1192): the pipeline's vars, and `<step>.` of the steps before it (their
+ * outputs' keys are whatever they write to $VIBEM_OUTPUT).
+ */
+export function agentInputChoices(vars: Record<string, string>, earlier: readonly PipelineStep[]): string[] {
+  return [...Object.keys(vars).sort(), ...earlier.filter((s) => s.name).map((s) => `${s.name}.`)];
 }
 
 export function isActiveRun(r: Pick<PipelineRun, 'status'>): boolean {

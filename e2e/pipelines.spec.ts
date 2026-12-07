@@ -149,3 +149,38 @@ test('pipelines: create, edit, YAML, dry-run, run, step log, rerun from a step, 
   }
   expect(problems).toEqual([]);
 });
+
+test('pipelines: the agent check is the exception, with its form and expected token cost (VM-1192)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  await page.goto(`${base()}/projects/shop/pipelines/_new`);
+  await page.getByLabel('Name', { exact: true }).fill(`e2e-agent-${info.project.name}`);
+  await page.getByLabel('Variables', { exact: true }).fill('APP_URL=https://app.example.com');
+  // The first step is a command step; the second becomes the agent check.
+  const steps = page.getByRole('list', { name: 'Steps', exact: true });
+  const first = steps.getByRole('listitem', { name: 'Step build' });
+  await expect(first.getByLabel('Command')).toBeVisible();
+  await first.getByLabel('Command').fill('make image');
+  await page.getByRole('region', { name: 'Steps', exact: true }).getByRole('button', { name: 'Add step' }).click();
+  const second = steps.getByRole('listitem').nth(1);
+  await expect(second.getByLabel('Command')).toBeVisible(); // new steps are command steps
+  await second.getByLabel('Target', { exact: true }).selectOption('agent');
+  await expect(second.getByRole('note').filter({ hasText: 'An agent check starts a run' })).toBeVisible();
+  await second.getByLabel('Instruction').fill('Open the app and check that the checkout page loads.');
+  await second.getByRole('button', { name: '+ APP_URL' }).click();
+  await expect(second.getByLabel('Inputs', { exact: true })).toHaveValue('APP_URL');
+  await expect(second.getByLabel('Token cap')).toHaveValue('200000');
+  await expect(second.getByRole('note').filter({ hasText: 'Expected cost: up to 200,000 tokens' })).toBeVisible();
+  await second.getByLabel('Step name').fill('check');
+  await second.getByLabel('Instruction').scrollIntoViewIfNeeded();
+  await shot(page, info, 'pipelines-agent-step');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/e2e-agent-${info.project.name}$`));
+  expect(problems).toEqual([]);
+});
