@@ -3910,3 +3910,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Harbor's API and `/v2/` over the master's real built-in registry, so pushes, digests and deletes are real. The live
   suites run when `VIBEM_IT_HARBOR_*` is set. The registry contract accepts Harbor's artifact size, which counts the
   manifest's own bytes.
+- **2026-12-07 — GHCR and Docker Hub adapters work through their providers' APIs and are tested against fakes in the
+  gate (task VM-836).** Neither registry offers the catalog or the manifest delete of the distribution API. GHCR
+  lists and deletes package versions through the GitHub API; Docker Hub lists repositories and tags and deletes tags
+  through the Hub API. Both read manifests from the registry itself. One GitHub integration serves git and GHCR: the
+  `github` adapter's registry facet is the `ghcr` facet. Capabilities never come from a write: GHCR uses the classic
+  token scopes, and fine-grained tokens are refused because GitHub Packages does not accept them. Docker Hub uses the
+  actions its token service grants for a probe repository, and its delete permission stays unknown until a cleanup
+  runs. The gate runs the contracts against fakes of both services over the real built-in registry instead of
+  synthetic JSON fixtures, so the registry contract really pushes, lists and deletes. The live suites with the owner's
+  test accounts are the owner check. They are not part of the read-only live smoke (`vibem integration smoke`)
+  because they write.

@@ -22,7 +22,10 @@ import type {
   IntegrationKind,
   IntegrationPreset,
   IntegrationTestOutcome,
+  RegistryFacet,
 } from '@vibem/shared';
+import type { RegistryCatalog } from '../registry/catalog.js';
+import { ghcrCatalog, ghcrFacet } from '../registry/ghcr-adapter.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { GitHubProvider } from './github.js';
 import type { GitProvider } from './provider.js';
@@ -73,9 +76,17 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
         ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
         ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
       }),
+    // GHCR (VM-836): the same token and owner serve the container registry (github.com only).
+    registry: (cfg: IntegrationConfig): RegistryFacet => ghcrFacet(cfg, this.ghcr),
   };
+  private readonly ghcr: RegistryCatalog;
 
-  constructor(private readonly opts: GitHubAdapterOptions = {}) {}
+  constructor(private readonly opts: GitHubAdapterOptions = {}) {
+    this.ghcr = ghcrCatalog({
+      ...(opts.fetch ? { fetch: opts.fetch } : {}),
+      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+    });
+  }
 
   private get timeoutMs(): number {
     return this.opts.timeoutMs ?? TIMEOUT_MS;

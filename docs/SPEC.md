@@ -5993,7 +5993,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `unsupported`), a rejected login is `unauthorized`, no credential anywhere. Built-in in process; `oci` against
   registry:2, Gitea 1.22/1.24 and Forgejo 9/11 live (`node scripts/it-services.mjs run registry|gitea|forgejo -- pnpm
   vitest run packages/master/test/registry2|gitea|forgejo.contract.test.ts`, `VIBEM_FIXTURES_RECORD=1` re-records)
-  and on recorded fixtures in the gate. Harbor, GHCR/Docker Hub and the GitLab registry follow (VM-835–VM-837).
+  and on recorded fixtures in the gate. Harbor (VM-835), GHCR and Docker Hub (VM-836) below; the GitLab registry follows
+  (VM-837).
 - **Harbor (task VM-835)**: the `harbor` registry adapter. Login = a Harbor user or, recommended, a **robot account**
   (`robot$<project>+<name>`, a system robot `robot$<name>`) with its secret (auth `basic`, or `token` = the same
   pair); setting `project` (the images' namespace; `namespace` is accepted, as an external setting on a host named
@@ -6009,6 +6010,23 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   digest (403 = `unsupported`, naming the delete permission). Contract suites against a fake Harbor over the real
   built-in registry (`packages/master/test/fake-harbor.ts`) in the gate and live against a real Harbor when
   `VIBEM_IT_HARBOR_*` is set (wiring Harbor into the test kit: VM-1177).
+- **GHCR and Docker Hub (task VM-836)**: `ghcr` (github.com only; auth a **classic** GitHub token — fine-grained
+  tokens cannot use GitHub Packages and Test says so; setting `owner` = user or organisation, default the token's
+  login; capabilities from `X-OAuth-Scopes` on `/user`: `read:packages` → pull and catalog, `write:packages` → push
+  and pull, `delete:packages` → delete) — the `github` git adapter's registry facet is the same, so one GitHub
+  integration serves git and GHCR. ghcr.io has no `/v2/_catalog` and no manifest delete: the facet lists
+  `/orgs|users/<owner>/packages?package_type=container` and their versions (a version's `name` = the manifest
+  digest, `metadata.container.tags`) and deletes a version there; manifests are read from ghcr.io. `dockerhub` (auth
+  the Docker ID + an access token; setting `namespace`, default the Docker ID; images `docker.io/<ns>/…`, the
+  registry API at `registry-1.docker.io`): Test logs in at `POST hub.docker.com/v2/auth/token` (401 = rejected) and
+  reads pull/push from the actions `auth.docker.io` grants for a probe repository (nothing is written); delete is
+  unknown until a cleanup. Repositories and tags come from the Hub API (`/v2/namespaces/<ns>/repositories[/<r>/tags]`),
+  manifests from the registry, and a delete removes the version's tags (Docker Hub has no manifest delete); a token
+  without the delete permission is `unsupported`. An external setting on `ghcr.io` or a Docker Hub host goes through
+  these adapters. Contract suites against fakes of both services over the real built-in registry
+  (`packages/master/test/fake-cloud-registries.ts`) in the gate; live with the owner's test accounts
+  (`VIBEM_IT_GHCR_TOKEN/OWNER[/SCOPED_TOKEN]`, `VIBEM_IT_DOCKERHUB_USER/TOKEN[/NAMESPACE/SCOPED_TOKEN]`,
+  `pnpm vitest run packages/master/test/cloud-registries.contract.test.ts`): an owner check, never the gate.
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker

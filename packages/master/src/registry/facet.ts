@@ -80,8 +80,11 @@ export function credentialFacet(
     /** Login name of the read-only credential (a Harbor pull robot); default `username`. */
     pullUsername?: () => string | null;
   },
+  /** The host images are named by when it differs from the API's (Docker Hub: `docker.io`). */
+  imageHost?: string,
 ): RegistryFacet {
-  const { host, origin } = registryAddress(cfg.url);
+  const { host: apiHost, origin } = registryAddress(cfg.url);
+  const host = imageHost ?? apiHost;
   const pullSecret = () => str(cfg.auth.extra.pull_secret);
   const creds = (): CatalogTarget => {
     const secret = opts.secret();

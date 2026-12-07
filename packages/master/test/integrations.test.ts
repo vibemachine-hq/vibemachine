@@ -174,7 +174,7 @@ describe('integrations API (VM-817)', () => {
       needs_url: true,
       presets: [{ id: 'codeberg', label: 'Codeberg', url: 'https://codeberg.org', settings: {} }],
     });
-    expect(items.find((i) => i.provider === 'dockerhub')).toMatchObject({
+    expect(items.find((i) => i.provider === 'discord')).toMatchObject({
       adapter: false,
       auth_methods: [],
       needs_url: null,

@@ -22,6 +22,8 @@ import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import type { BuiltinRegistryDeps } from './registry/facet.js';
+import { DockerhubRegistryAdapter } from './registry/dockerhub-adapter.js';
+import { GhcrRegistryAdapter } from './registry/ghcr-adapter.js';
 import { HarborRegistryAdapter } from './registry/harbor-adapter.js';
 import { OciRegistryAdapter } from './registry/oci-adapter.js';
 import type { SecretVault } from './secrets/index.js';
@@ -73,6 +75,9 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new OciRegistryAdapter());
   // Harbor (VM-835): robot accounts, catalog and cleanup through the Harbor API.
   registry.registerBuiltin('adapter', new HarborRegistryAdapter());
+  // GHCR and Docker Hub (VM-836): catalog and cleanup through their APIs.
+  registry.registerBuiltin('adapter', new GhcrRegistryAdapter());
+  registry.registerBuiltin('adapter', new DockerhubRegistryAdapter());
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(
