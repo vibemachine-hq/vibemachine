@@ -297,6 +297,17 @@ describe('IntegrationPoller (VM-859)', () => {
     expect(budgetItem()!.status).toBe('resolved');
   });
 
+  it('disabling an integration with a low budget resolves its item', async () => {
+    const p = poller();
+    gh.remaining = 100;
+    await p.tick();
+    expect(budgetItem()).toMatchObject({ status: 'open' });
+    integrations.patch('gh', { enabled: false }, undefined, 'owner');
+    await p.tick();
+    expect(budgetItem()!.status).toBe('resolved');
+    expect(integrations.get('gh').events).toMatchObject({ active: 'off' });
+  });
+
   it('a 429 waits for Retry-After or the reset; errors double the interval up to an hour', async () => {
     const p = poller();
     await p.tick();

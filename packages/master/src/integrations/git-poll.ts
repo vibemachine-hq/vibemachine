@@ -433,7 +433,12 @@ export class IntegrationPoller {
       const now = this.now();
       const rows = this.candidates();
       const live = new Set(rows.map((r) => r.id));
-      for (const id of this.state.keys()) if (!live.has(id)) this.state.delete(id);
+      for (const [id, st] of this.state) {
+        if (live.has(id)) continue;
+        this.state.delete(id);
+        // Disabled, removed or no longer a git/tracker integration: its budget item has nothing left to watch.
+        if (st.rate?.low) this.healthItems().resolve(budgetHealthKey(id), 'integration no longer polled');
+      }
       const repos = new Set(this.opts.repos.repos.listAll().map((r) => r.id));
       for (const id of this.repoState.keys()) if (!repos.has(id)) this.repoState.delete(id);
       for (const row of rows) {
@@ -629,13 +634,17 @@ export class IntegrationPoller {
     st.rate = { ...o, observedAt: now, low: budgetLow(o) };
   }
 
-  /** Raises the budget item when the budget turned low, resolves it once an answer shows enough again. */
-  private budgetHealth(row: IntegrationRow, st: PollState): void {
-    const items = new HealthItems({
+  private healthItems(): HealthItems {
+    return new HealthItems({
       repos: this.opts.repos,
       events: this.opts.events,
       ...(this.opts.now ? { now: this.opts.now } : {}),
     });
+  }
+
+  /** Raises the budget item when the budget turned low, resolves it once an answer shows enough again. */
+  private budgetHealth(row: IntegrationRow, st: PollState): void {
+    const items = this.healthItems();
     const key = budgetHealthKey(row.id);
     const r = st.rate;
     if (r?.low) {
