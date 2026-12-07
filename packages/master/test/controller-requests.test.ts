@@ -337,4 +337,43 @@ describe('lane placement requests (VM-1046)', () => {
     expect(placed('Place VM-1 in lane A and VM-3 in lane B')).toBeNull();
     expect(placed('Lane A is slow, please look at VM-1')).toBeNull();
   });
+
+  it('only the placement sentence alone is a no-op: reorders, negations and compound requests go through (VM-1139)', () => {
+    const project = { id: 'p' } as Project;
+    const laneOf = (_: Project, ref: string) => ({
+      task_key: ref,
+      lane: { id: '01M00000000000000000000000', key: 'A', name: 'Scheduler', ordered: true, position: 1, total: 2 },
+    });
+    const placed = (summary: string, details?: string) => alreadyPlaced(project, { summary, details }, laneOf);
+    // Still no-ops: plain placements, lists, pronouns with task_ids, "back", trailing punctuation.
+    for (const s of [
+      'Place VM-1, VM-2 and VM-3 in lane A',
+      'Please put VM-1 & VM-2 into the lane A.',
+      'Move VM-1 back into lane A',
+      'Add tasks VM-1, and VM-2 to lane A again',
+    ])
+      expect(placed(s), s).toMatch(/^already in lane A/);
+    expect(alreadyPlaced(project, { summary: 'Put it into lane a', task_ids: ['VM-1'] }, laneOf)).toMatch(/^already/);
+    // Real requests: reorders, negations, a second step, extra words.
+    for (const s of [
+      'Move VM-1 back into lane A behind VM-2',
+      'Move VM-1 into lane A ahead of VM-2',
+      'Put VM-1 in lane A above VM-2',
+      'Put VM-1 in lane A below VM-2',
+      'Place VM-1 in lane A, then start it',
+      'Place VM-1 in lane A and start it',
+      'Place VM-1 in lane A; also raise its priority',
+      'Place VM-1 in lane A. Then cancel VM-3',
+      'Please do not place VM-1 in lane A',
+      "Don't put VM-1 into lane A",
+      'Place VM-1 in lane A next to VM-2',
+      'Keep VM-1 in lane A',
+    ])
+      expect(placed(s), s).toBeNull();
+    // The details decide when the summary names no lane: the same rule.
+    const viaDetails = (details: string) =>
+      alreadyPlaced(project, { summary: 'Lane placement', details, task_ids: ['VM-1'] }, laneOf);
+    expect(viaDetails('Place VM-1 in lane A')).toMatch(/^already in lane A/);
+    expect(viaDetails('Place VM-1 in lane A, then start it')).toBeNull();
+  });
 });

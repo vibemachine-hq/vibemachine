@@ -51,28 +51,27 @@ export interface ControllerRequestsOptions {
   laneOf?: (project: Project, taskRef: string) => { task_key: string; lane: TaskLane } | null;
 }
 
+/** One task in a placement sentence: a key, a pronoun or "the task(s)". */
+const TASK_TERM = String.raw`(?:[A-Z][A-Z0-9]{0,9}-\d+|it|them|both|this(?:\s+task)?|these(?:\s+tasks)?|those(?:\s+tasks)?|the\s+tasks?)`;
 /**
- * "place VM-1 in lane U", "put … into lane U", "add VM-1, VM-2 to lane U", "move … to lane U" (VM-1046): the lane is
- * the target (after in/into/to/onto).
+ * A plain placement and nothing else (VM-1046, VM-1139): "place VM-1 in lane U", "put … into the lane U", "add VM-1,
+ * VM-2 and VM-3 to lane U", "move it back to lane U". The whole text must be that one sentence: anything around it —
+ * a reorder ("behind VM-2", "ahead of", "above"), a negation ("do not place"), a second step ("then start it"), a
+ * move out of or between lanes — makes it a real request that goes to the controller. Refusing a real request drops
+ * it, forwarding a no-op only costs an inbox item, so the match is a whitelist, not a list of words that break it.
  */
-const PLACEMENT_RE =
-  /\b(?:place|put|add|move|assign|join)\b[^\n]*?\b(?:in|into|to|onto)\s+(?:the\s+)?lane\s+([A-Za-z]{1,3})\b/i;
-/**
- * Not a plain placement, so never a no-op: taking a task out of a lane or moving it from one, or reordering it inside
- * the lane (a position, before/after another task).
- */
-const NOT_PLACEMENT_RE =
-  /\b(?:out|from|remove|removes|removing|leave|leaves|drop|unassign|detach|position|positions|before|after|first|last|reorder|order|top|bottom|front|end)\b/i;
+const PLACEMENT_RE = new RegExp(
+  String.raw`^\s*(?:please\s+)?(?:place|put|add|move|assign)\s+(?:back\s+)?(?:tasks?\s+)?${TASK_TERM}` +
+    String.raw`(?:\s*(?:,\s*(?:and\s+)?|&\s*|\s+and\s+)${TASK_TERM})*` +
+    String.raw`\s+(?:back\s+)?(?:in|into|to|onto)\s+(?:the\s+)?lane\s+([A-Za-z]{1,3})(?:\s+(?:again|too|as\s+well))?\s*[.!]?\s*$`,
+  'i',
+);
 const MENTIONS_LANE_RE = /\blane\s+[A-Za-z]{1,3}\b/i;
-const LANE_RE = /\blane\s+([A-Za-z]{1,3})\b/gi;
 
-/** The target lane of a placement sentence, null when the text is not a plain placement into exactly one lane. */
+/** The target lane of a placement sentence, null when the text is not a plain placement into one lane. */
 function placementLane(text: string): string | null {
   const m = PLACEMENT_RE.exec(text);
-  if (!m) return null;
-  if (NOT_PLACEMENT_RE.test(text)) return null;
-  const lanes = new Set([...text.matchAll(LANE_RE)].map((l) => l[1]!.toUpperCase()));
-  return lanes.size === 1 ? m[1]!.toUpperCase() : null;
+  return m ? m[1]!.toUpperCase() : null;
 }
 const TASK_KEY_RE = /\b[A-Z][A-Z0-9]{0,9}-\d+\b/g;
 
