@@ -12,6 +12,7 @@ import type { FetchLike } from '../src/git/fetch.js';
 import { GiteaIntegrationAdapter } from '../src/git/gitea-adapter.js';
 import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
+import { describeRegistryFacetContract } from './registry-contract.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
 const fixture = (scenario: string) => join(FIXTURES, `gitea-${scenario}.json`);
@@ -58,9 +59,33 @@ describeIntegrationAdapterContract('gitea on recorded Gitea fixtures', {
   },
 });
 
+/**
+ * Gitea's package registry through the adapter's registry facet (VM-834): the platform's config — images under the
+ * owner (the organisation), the owner as login name, the token as password.
+ */
+function registrySubject(fetchFn: FetchLike, url: string, token: string, owner: string, done?: () => void) {
+  const adapter = new GiteaIntegrationAdapter({ fetch: fetchFn });
+  return {
+    facet: adapter.facets.registry(config(url, token, owner)),
+    rejected: adapter.facets.registry(config(url, 'wrong-token-not-real', owner)),
+    fetch: fetchFn,
+    secrets: [token],
+    ...(done ? { done } : {}),
+  };
+}
+
+describeRegistryFacetContract('gitea packages on recorded Gitea fixtures', () => {
+  const token = REPLAY_TOKENS.ok;
+  const replay = replayFetch(fixture('registry'), {
+    secrets: { token, wrong: 'wrong-token-not-real' },
+    baseUrl: REPLAY_URL,
+  });
+  return registrySubject(replay.fetch, REPLAY_URL, token, REPLAY_OWNER, replay.done);
+});
+
 describe('gitea adapter on recorded fixtures (VM-828)', () => {
   it('the fixtures hold no host, address or credential', () => {
-    for (const s of RECORDED) {
+    for (const s of [...RECORDED, 'registry']) {
       const text = readFileSync(fixture(s), 'utf8');
       expect(text).toContain('{{base}}');
       expect(text).not.toMatch(/vibem-test-gitea|authorization|set-cookie|\b172\.\d+\.\d+\.\d+/i);
@@ -126,5 +151,16 @@ if (LIVE_URL && LIVE_TOKEN && LIVE_SCOPED) {
         },
       };
     },
+  });
+
+  describeRegistryFacetContract('gitea packages live (scripts/gitea-it.sh)', () => {
+    const rec = recordingFetch((url, init) => fetch(url, init), {
+      secrets: { token: LIVE_TOKEN, wrong: 'wrong-token-not-real' },
+      baseUrl: LIVE_URL,
+      source: `gitea (scripts/gitea-it.sh, ${process.env.VIBEM_TEST_GITEA_IMAGE ?? 'gitea/gitea:1.22'})`,
+    });
+    return registrySubject(rec.fetch, LIVE_URL, LIVE_TOKEN, owner, () => {
+      if (recording()) rec.save(fixture('registry'));
+    });
   });
 }
