@@ -7,7 +7,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { GIT_PROVIDERS_KEY } from '../ui/git.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { PROJECT_TABS, ProjectPage, projectKey } from './ProjectPage.js';
+import { currentTab, PROJECT_TABS, ProjectPage, projectKey, projectTabs, taskPageRef } from './ProjectPage.js';
 import {
   PROJECTS_PAGE_KEYS,
   NewProjectDialog,
@@ -127,6 +127,16 @@ describe('ProjectsPage (task 62)', () => {
 });
 
 describe('ProjectPage frame (task 62)', () => {
+  it('a task page path (VM-1017) belongs to the Board tab and names its task', () => {
+    expect(taskPageRef('tasks/SH-2')).toBe('SH-2');
+    expect(taskPageRef('tasks/')).toBeNull();
+    expect(taskPageRef('board')).toBeNull();
+    expect(currentTab(projectTabs('product'), 'tasks/SH-2').key).toBe('board');
+    const html = render('/projects/shop/tasks/SH-2', (c) => c.setQueryData(projectKey('shop'), project({})));
+    expect(html).toMatch(/aria-current="page"[^>]*href="\/projects\/shop\/board"/);
+    expect(html).toContain('aria-label="Task page"');
+  });
+
   it('header with name, rename, pause, run now and every tab; the active tab is marked', () => {
     const html = render('/projects/shop/board', (c) => c.setQueryData(projectKey('shop'), project({})));
     expect(html).toContain('<h1');

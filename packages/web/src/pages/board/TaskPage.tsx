@@ -1,0 +1,107 @@
+/**
+ * Standalone task page (task VM-1017): `/projects/<slug>/tasks/<KEY>` shows what the Board's task drawer shows —
+ * status actions, Start run, fields, description, acceptance, handoff, notes, attachments, dependencies, runs,
+ * commits, inbox — in the page instead of a side panel, so it can sit in its own window beside the board. Links to
+ * other tasks stay on this page; Edit opens the same form; deleting the task returns to the board.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { Project, Task } from '@vibem/shared';
+import { ArrowLeft, Pencil } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { api, errorMessage, isNotFound } from '../../lib/api.js';
+import { EmptyState, Note, StatusPill } from '../../ui/kit.js';
+import { useBoardTasks, useMilestones } from './BoardPage.js';
+import { LaneContext, laneIndex, useLanes } from './Lanes.js';
+import { taskKey } from './model.js';
+import { DrawerBody, taskPageHref } from './TaskDrawer.js';
+import { TaskFormDialog } from './TaskForm.js';
+
+export function TaskPage({ project, taskRef }: { project: Project; taskRef: string }) {
+  const navigate = useNavigate();
+  const tasks = useBoardTasks(project.id);
+  const milestones = useMilestones(project.id);
+  const lanes = useLanes(project.id);
+  const all = tasks.data ?? [];
+  const listed = all.find((t) => t.key === taskRef || t.id === taskRef);
+  const q = useQuery({
+    queryKey: taskKey(taskRef),
+    queryFn: () => api.ops.getTask({ params: { id: taskRef } }) as Promise<Task>,
+    placeholderData: listed,
+  });
+  const task = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  const ms = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order);
+  const [editing, setEditing] = useState<Task | null>(null);
+  const board = `/projects/${encodeURIComponent(project.slug)}/board`;
+
+  return (
+    <LaneContext.Provider value={laneIndex(lanes.data ?? [])}>
+      <article
+        aria-label="Task page"
+        className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col rounded-lg border border-bd bg-s1"
+      >
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-bd px-4 py-1.5">
+          <Link
+            to={task ? `${board}?task=${encodeURIComponent(task.key)}` : board}
+            className="-ml-2 inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-tx2 hover:bg-s2 hover:text-tx max-md:h-11"
+          >
+            <ArrowLeft size={14} aria-hidden="true" /> Board
+          </Link>
+          <span className="font-mono text-[12px] text-tx2">{task?.key ?? taskRef}</span>
+          {task ? <StatusPill status={task.status} /> : null}
+          {task ? (
+            <button
+              type="button"
+              aria-label="Edit task"
+              onClick={() => setEditing(task)}
+              className="ml-auto flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+            >
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+          ) : null}
+        </header>
+        {task ? (
+          <DrawerBody
+            task={task}
+            project={project}
+            all={all}
+            milestones={ms}
+            onOpen={(key) => void navigate(taskPageHref(project, key))}
+            onClose={() => void navigate(board)}
+          />
+        ) : q.error ? (
+          <div className="p-4">
+            <EmptyState title={isNotFound(q.error) ? 'Task not found' : 'Task not loaded'}>
+              {isNotFound(q.error) ? (
+                <>
+                  There is no task “<span className="font-mono text-[12px] break-all">{taskRef}</span>” in{' '}
+                  {project.name}.
+                </>
+              ) : (
+                errorMessage(q.error)
+              )}{' '}
+              <Link className="text-blue hover:underline" to={board}>
+                Back to the board
+              </Link>
+            </EmptyState>
+          </div>
+        ) : (
+          <Note>Loading…</Note>
+        )}
+      </article>
+      {editing ? (
+        <TaskFormDialog
+          project={project}
+          task={editing}
+          all={all}
+          milestones={ms}
+          onClose={() => setEditing(null)}
+          onSaved={(t) => {
+            setEditing(null);
+            if (t.key !== taskRef) void navigate(taskPageHref(project, t.key), { replace: true });
+          }}
+        />
+      ) : null}
+    </LaneContext.Provider>
+  );
+}

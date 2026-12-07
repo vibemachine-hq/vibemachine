@@ -21,7 +21,8 @@
     "e2e/pause-after-cycle.spec.ts",
     "e2e/integrations.spec.ts",
     "e2e/pipelines.spec.ts",
-    "e2e/milestones.spec.ts"
+    "e2e/milestones.spec.ts",
+    "e2e/task-page.spec.ts"
   ],
   "rules": [
     {
