@@ -1,0 +1,96 @@
+// Follow-ups (task VM-1002): a chat request kind. A controller or chat session asks to be woken when something
+// happens — a run pushed or ended, a task reached review/verified/done or was merged, an inbox item was answered, a
+// job finished, a deployment succeeded — or at a time (once, or the next match of a cron expression), with an
+// instruction for then. Nobody answers it: the master does when the condition holds, and the instruction reaches the
+// session as a message (which wakes a sleeping one). The session posts the result in the chat and on the card
+// (`vibem chat follow-up result`). The owner cancels it from the card.
+import { z } from 'zod';
+import { BodyText, Timestamp, TitleText, Ulid } from './common.js';
+import { named } from './registry.js';
+import { PlanItemResult } from './chat-request-plan.js';
+
+import { followUpWhenText } from './follow-up-when.js';
+
+export * from './follow-up-when.js';
+
+const TaskRef = z.string().trim().min(1).max(64);
+const EnvName = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_.-]{1,64}$/);
+
+/**
+ * The condition of a follow-up. `time`: at `at`. `cron`: at the next match of `cron` (5 fields, in `tz`, default
+ * UTC) after it was registered; the master sets `at`. `run_pushed`: the run pushed after the follow-up was registered;
+ * `run_ended`: the run ended. `task_*`: the task reached that status or a later one (`review` < `verified` < `done`);
+ * `task_merged`: a run of the task was merged into its merge branch after the follow-up was registered, or it is
+ * verified or done. `inbox_answered`: the item has an answer. `job_finished`: the job ended. `deployed`: a deployment
+ * (of `env`, else any environment of the project) succeeded after the follow-up was registered. A condition that can
+ * no longer hold (the task was cancelled, the run or item is gone) fires too, with `met: false`.
+ */
+export const FollowUpWhen = named(
+  'FollowUpWhen',
+  z.discriminatedUnion('on', [
+    z.strictObject({ on: z.literal('time'), at: Timestamp }),
+    z.strictObject({
+      on: z.literal('cron'),
+      cron: z.string().trim().min(1).max(100),
+      tz: z.string().trim().min(1).max(64).optional(),
+      /** Set by the master: the match it fires at. */
+      at: Timestamp.optional(),
+    }),
+    z.strictObject({ on: z.enum(['run_pushed', 'run_ended']), run: Ulid }),
+    z.strictObject({
+      on: z.enum(['task_review', 'task_merged', 'task_verified', 'task_done']),
+      /** Task key or id; the master stores the key. */
+      task: TaskRef,
+      /** Set by the master. */
+      task_id: Ulid.optional(),
+    }),
+    z.strictObject({ on: z.literal('inbox_answered'), item: Ulid }),
+    z.strictObject({ on: z.literal('job_finished'), job: Ulid }),
+    z.strictObject({ on: z.literal('deployed'), env: EnvName.optional() }),
+  ]),
+  'When a follow-up fires: a time, a cron match or an event',
+);
+export type FollowUpWhen = z.infer<typeof FollowUpWhen>;
+
+/** The spec of a `follow_up` request (VM-1002). */
+export const ChatRequestFollowUpSpec = named(
+  'ChatRequestFollowUpSpec',
+  z.strictObject({
+    when: FollowUpWhen,
+    /** What the session does when it fires (markdown); it arrives as the message that wakes the session. */
+    instruction: BodyText.refine((s) => s.trim().length > 0, 'an instruction is required'),
+    /** One line; default from the condition (`Follow-up: VM-806 merged`). */
+    title: TitleText.optional(),
+  }),
+);
+export type ChatRequestFollowUpSpec = z.infer<typeof ChatRequestFollowUpSpec>;
+export type ChatRequestFollowUpSpecInput = z.input<typeof ChatRequestFollowUpSpec>;
+
+/** The title of a follow-up: its own, or the condition in words. */
+
+/** The master's answer when it fires; `results` once the session reported what it did. */
+export const ChatRequestFollowUpAnswer = named(
+  'ChatRequestFollowUpAnswer',
+  z.strictObject({
+    fired_at: Timestamp,
+    /** The condition held (false: it can no longer hold, e.g. the task was cancelled). */
+    met: z.boolean(),
+    /** What happened, one line (`VM-806 is merged (run 01M… into main)`). */
+    note: z.string(),
+    /** The session's result (item `result`): applied = done, failed, skipped. */
+    results: z.array(PlanItemResult).max(1).optional(),
+  }),
+);
+export type ChatRequestFollowUpAnswer = z.infer<typeof ChatRequestFollowUpAnswer>;
+
+export const followUpTitle = (spec: Pick<ChatRequestFollowUpSpecInput, 'title' | 'when'>): string =>
+  spec.title ?? `Follow-up: ${followUpWhenText(spec.when)}`;
+
+/** `fired: VM-806 is merged · result applied: verified on main`. */
+export function followUpSummary(a: ChatRequestFollowUpAnswer): string {
+  const r = a.results?.[0];
+  return `${a.met ? 'fired' : 'cannot happen'}: ${a.note}${r ? ` · result ${r.status}${r.note ? `: ${r.note}` : ''}` : ''}`;
+}

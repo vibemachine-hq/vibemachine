@@ -62,3 +62,4 @@ export {
   ATTACHMENT_TOTAL_MAX_MB,
   attachmentMimeOf,
 } from './schemas/attachment-limits.js';
+export * from './schemas/follow-up-when.js';

@@ -1,0 +1,382 @@
+// Follow-ups (task VM-1002): a controller or chat session registers a condition (an event or a time) and an
+// instruction; the master answers the request when the condition holds and delivers the instruction to the session.
+// The service with a fake delivery here: events and times, a condition that holds already or can no longer hold,
+// expiry with a notice, the session's result, owner cancel, survival across a master restart (a new service over the
+// same database), the list a refreshed controller sees. Real delivery and waking: scenarios-chat-requests.e2e.
+import type { ChatRequest, InboxItem, Job, Project, Run, Task } from '@vibem/shared';
+import { parseFollowUpWhen } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MasterDatabase } from '../src/db/index.js';
+import { ChatFollowUps } from '../src/runs/chat-follow-ups.js';
+import { ChatRequests } from '../src/runs/chat-requests.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let project: Project;
+let other: Project;
+let clock: number;
+let delivered: { run: string; text: string }[];
+
+beforeEach(() => {
+  // The database's clock (event times) starts with the services' clock and runs on by a second per write.
+  mdb = memoryDb(Date.parse('2026-12-07T02:00:00.000Z'));
+  project = mdb.repos.projects.create({ name: 'Follow', slug: 'follow' } as never) as Project;
+  other = mdb.repos.projects.create({ name: 'Other', slug: 'other' } as never) as Project;
+  clock = Date.parse('2026-12-07T02:00:00.000Z');
+  delivered = [];
+});
+afterEach(() => mdb.close());
+
+/** A ChatRequests as the master builds it; a second one over the same database is the master after a restart. */
+function service(): ChatRequests {
+  const now = () => clock;
+  return new ChatRequests({
+    repos: mdb.repos,
+    followUps: new ChatFollowUps({ repos: mdb.repos, now }),
+    now,
+    deliver: async (run, _project, text) => {
+      delivered.push({ run: run.id, text });
+      return run;
+    },
+  });
+}
+
+function session(mode = 'controller', status = 'running', projectId = project.id): Run {
+  return mdb.repos.runs.create({
+    project_id: projectId,
+    mode,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status,
+  } as never) as Run;
+}
+
+function task(projectId = project.id): Task {
+  return mdb.repos.tasks.create({ project_id: projectId, title: 'Verify the push' } as never);
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const grantOf = (run: Run) => ({ kind: 'run' as const, run: run.id, project: run.project_id });
+
+function followUp(svc: ChatRequests, run: Run, when: unknown, instruction = 'Check it and report.'): ChatRequest {
+  return svc.create(run.id, { kind: 'follow_up', spec: { when, instruction } }, grantOf(run), `run:${run.id}`);
+}
+
+describe('follow-ups: conditions (VM-1002)', () => {
+  it('a task event: waits, then fires once on the event with the instruction; the session reports its result', async () => {
+    const svc = service();
+    const chat = session();
+    const t = task();
+    const req = followUp(svc, chat, { on: 'task_done', task: t.key }, 'Verify VM-806 on main and tell the owner.');
+    // Stored with the key and id; title from the condition; waits.
+    expect(req).toMatchObject({
+      kind: 'follow_up',
+      state: 'pending',
+      spec: { when: { on: 'task_done', task: t.key, task_id: t.id } },
+    });
+    await tick();
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    // Nobody answers it by hand.
+    await expect(svc.answer(req.id, { text: 'x' }, 'owner')).rejects.toThrow(/answered by the master/);
+
+    // review is not done yet: an event checks and leaves it waiting.
+    mdb.repos.tasks.update(t.id, { status: 'review' });
+    svc.onEvent({ type: 'task.updated', data: { task: t } });
+    await tick();
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    // A log line never triggers a check.
+    mdb.repos.tasks.update(t.id, { status: 'done', done_at: new Date(clock).toISOString() } as never);
+    svc.onEvent({ type: 'run.log', data: {} });
+    await tick();
+    expect(delivered).toEqual([]);
+
+    svc.onEvent({ type: 'task.updated', data: { task: t } });
+    svc.onEvent({ type: 'task.updated', data: { task: t } });
+    await tick();
+    await tick();
+    const fired = svc.get(req.id, undefined);
+    expect(fired).toMatchObject({
+      state: 'answered',
+      resolved_by: 'system',
+      delivered_to: chat.id,
+      answer: { met: true, note: `${t.key} is done`, fired_at: '2026-12-07T02:00:00.000Z' },
+      summary: `fired: ${t.key} is done`,
+    });
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]!.text).toContain(`[follow-up ${req.id} fired] Follow-up: ${t.key} done → ${t.key} is done`);
+    expect(delivered[0]!.text).toContain('Verify VM-806 on main and tell the owner.');
+    expect(delivered[0]!.text).toContain(`vibem chat follow-up result ${req.id}`);
+
+    // The session's result goes on the card; again replaces it.
+    const grant = grantOf(chat);
+    svc.results(req.id, [{ item: 'result', status: 'failed', note: 'not on main yet' }], grant, 'x');
+    const done = svc.results(req.id, [{ item: 'result', status: 'applied', note: 'verified on main' }], grant, 'x');
+    expect(done.answer).toMatchObject({ results: [{ item: 'result', status: 'applied', note: 'verified on main' }] });
+    expect(done.summary).toBe(`fired: ${t.key} is done · result applied: verified on main`);
+    expect(() => svc.results(req.id, [{ item: 'other', status: 'applied' }], grant, 'x')).toThrow(/one item, result/);
+  });
+
+  it('a time: fires at it (the sweep), not before; a cron fires at its next match', async () => {
+    const svc = service();
+    const chat = session();
+    const at = '2026-12-07T02:30:00.000Z';
+    const req = followUp(svc, chat, { on: 'time', at });
+    // Waits until an hour after its time at least (the default 7 days here).
+    expect(Date.parse(req.expires_at)).toBeGreaterThan(Date.parse(at));
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    clock = Date.parse(at);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+    expect(delivered.map((d) => d.text)).toEqual([expect.stringContaining('it is 2026-12-07 02:30 UTC')]);
+
+    const cron = followUp(svc, chat, { on: 'cron', cron: '0 9 * * *' });
+    expect(cron.spec).toMatchObject({ when: { on: 'cron', at: '2026-12-07T09:00:00.000Z' } });
+    clock = Date.parse('2026-12-07T09:00:00.000Z');
+    await svc.sweepFollowUps();
+    expect(svc.get(cron.id, undefined).state).toBe('answered');
+
+    // Refused: further than 30 days, a bad cron, something of another project.
+    expect(() => followUp(svc, chat, { on: 'time', at: '2027-02-01T00:00:00.000Z' })).toThrow(/at most 30 days/);
+    expect(() => followUp(svc, chat, { on: 'cron', cron: '99 * * * *' })).toThrow(/cron 99/);
+    expect(() => followUp(svc, chat, { on: 'task_done', task: task(other.id).key })).toThrow(/not a task of this/);
+  });
+
+  it('a condition that holds already fires at once; one that can no longer hold fires as "cannot happen"', async () => {
+    const svc = service();
+    const chat = session();
+    const done = task();
+    mdb.repos.tasks.update(done.id, { status: 'verified' });
+    const now = followUp(svc, chat, { on: 'task_merged', task: done.key });
+    await tick();
+    expect(svc.get(now.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+
+    const dropped = task();
+    const req = followUp(svc, chat, { on: 'task_verified', task: dropped.key });
+    await tick();
+    mdb.repos.tasks.update(dropped.id, { status: 'cancelled' });
+    svc.onEvent({ type: 'task.updated', data: {} });
+    await tick();
+    expect(svc.get(req.id, undefined)).toMatchObject({
+      state: 'answered',
+      answer: { met: false, note: `${dropped.key} was cancelled` },
+      summary: `cannot happen: ${dropped.key} was cancelled`,
+    });
+    expect(delivered.at(-1)!.text).toMatch(new RegExp(`^\\[follow-up ${req.id} cannot happen\\]`));
+  });
+
+  it('run pushed, run ended, merged, job finished, inbox answered: events after it was registered count', async () => {
+    const svc = service();
+    const chat = session();
+    const dev = session('dev');
+    const t = task();
+    mdb.repos.runs.update(dev.id, { task_ids: [t.id] } as never);
+    // A push before the follow-up does not count.
+    const early = mdb.repos.events.append({
+      type: 'run.pushed',
+      actor: 'system',
+      project_id: project.id,
+      run_id: dev.id,
+    });
+    clock = Date.parse(early.ts) + 500;
+    const pushed = followUp(svc, chat, { on: 'run_pushed', run: dev.id });
+    const merged = followUp(svc, chat, { on: 'task_merged', task: t.key });
+    const ended = followUp(svc, chat, { on: 'run_ended', run: dev.id });
+    const job: Job = mdb.repos.jobs.create({
+      kind: 'package_sync',
+      scope: 'project',
+      project_id: project.id,
+      runs_on: 'master',
+      created_by: 'owner',
+    });
+    const jobDone = followUp(svc, chat, { on: 'job_finished', job: job.id });
+    const item = mdb.repos.inbox.create({
+      project_id: project.id,
+      type: 'question',
+      title: 'Which region?',
+      context: 'x',
+      created_by: 'owner',
+    } as never) as InboxItem;
+    const answered = followUp(svc, chat, { on: 'inbox_answered', item: item.id });
+    await tick();
+    const pending = () => svc.list(chat.id, undefined, 'pending').items.map((r) => r.id);
+    expect(pending()).toEqual([pushed.id, merged.id, ended.id, jobDone.id, answered.id]);
+
+    clock += 1000;
+    mdb.repos.events.append({
+      type: 'run.agent_push',
+      actor: 'system',
+      project_id: project.id,
+      run_id: dev.id,
+      data: { result: 'refused' },
+    });
+    svc.onEvent({ type: 'activity', data: { type: 'run.agent_push' } });
+    await tick();
+    expect(pending()).toContain(pushed.id);
+    mdb.repos.events.append({
+      type: 'run.agent_push',
+      actor: 'system',
+      project_id: project.id,
+      run_id: dev.id,
+      summary: 'agent push ok: workspace vibem/run-x',
+      data: { result: 'ok' },
+    });
+    mdb.repos.events.append({
+      type: 'run.merged',
+      actor: 'system',
+      project_id: project.id,
+      run_id: dev.id,
+      summary: 'vibem/run-x (workspace) merged into main',
+    });
+    mdb.repos.runs.update(dev.id, { status: 'succeeded' } as never);
+    mdb.repos.jobs.update(job.id, { status: 'succeeded' });
+    mdb.repos.inbox.update(item.id, { status: 'answered', answer: { option: null, text: 'eu-west' } } as never);
+    svc.onEvent({ type: 'activity', data: { type: 'run.merged' } });
+    await tick();
+    await tick();
+    expect(pending()).toEqual([]);
+    const notes = Object.fromEntries(
+      [pushed, merged, ended, jobDone, answered].map((r) => [
+        r.id,
+        (svc.get(r.id, undefined).answer as { note: string }).note,
+      ]),
+    );
+    expect(notes[pushed.id]).toBe(`run ${dev.id} pushed: agent push ok: workspace vibem/run-x`);
+    expect(notes[merged.id]).toBe(`${t.key} is merged: vibem/run-x (workspace) merged into main`);
+    expect(notes[ended.id]).toBe(`run ${dev.id} (dev) ended: succeeded`);
+    expect(notes[jobDone.id]).toBe(`job ${job.id} (package_sync) succeeded`);
+    expect(notes[answered.id]).toBe('inbox item "Which region?" was answered: eu-west');
+  });
+});
+
+describe('follow-ups: lifecycle (VM-1002)', () => {
+  it('survives a master restart: the new master fires what happened while it was down', async () => {
+    const before = service();
+    const chat = session();
+    const t = task();
+    const req = followUp(before, chat, { on: 'task_review', task: t.key });
+    const timed = followUp(before, chat, { on: 'time', at: '2026-12-07T03:00:00.000Z' });
+    await tick();
+    // The master is down: the task moves on and the time passes; no event reaches anyone.
+    mdb.repos.tasks.update(t.id, { status: 'review' });
+    clock = Date.parse('2026-12-07T03:05:00.000Z');
+    const after = service();
+    after.startFollowUps(60_000);
+    try {
+      await tick();
+      await tick();
+      expect(after.get(req.id, undefined).state).toBe('answered');
+      expect(after.get(timed.id, undefined).state).toBe('answered');
+      expect(delivered.map((d) => d.text.split(']')[0])).toEqual([
+        `[follow-up ${req.id} fired`,
+        `[follow-up ${timed.id} fired`,
+      ]);
+    } finally {
+      after.stopFollowUps();
+    }
+  });
+
+  it('a time before the next sweep fires on its own timer', async () => {
+    const svc = service();
+    const chat = session();
+    svc.startFollowUps(60_000);
+    try {
+      clock = Date.now();
+      const req = followUp(svc, chat, { on: 'time', at: new Date(clock + 50).toISOString() });
+      await tick();
+      expect(svc.get(req.id, undefined).state).toBe('pending');
+      clock += 60;
+      await new Promise((r) => setTimeout(r, 120));
+      expect(svc.get(req.id, undefined).state).toBe('answered');
+    } finally {
+      svc.stopFollowUps();
+    }
+  });
+
+  it('expires unfired after its time and tells the session; the owner cancels one and the session is told', async () => {
+    const svc = service();
+    const chat = session();
+    const t = task();
+    const req = svc.create(
+      chat.id,
+      { kind: 'follow_up', spec: { when: { on: 'task_done', task: t.key }, instruction: 'x' }, expires_in_s: 3600 },
+      grantOf(chat),
+      'x',
+    );
+    clock += 3601_000;
+    await svc.sweepFollowUps();
+    await tick();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'expired', delivered_to: chat.id });
+    expect(delivered.at(-1)!.text).toMatch(new RegExp(`^\\[follow-up ${req.id} expired\\]`));
+
+    const other = followUp(svc, chat, { on: 'task_done', task: t.key });
+    const cancelled = await svc.cancel(other.id, undefined, undefined, 'owner');
+    expect(cancelled).toMatchObject({ state: 'cancelled', summary: 'dismissed by the owner' });
+    expect(delivered.at(-1)!.text).toMatch(new RegExp(`^\\[chat request ${other.id} dismissed\\]`));
+    // Cancelled stays cancelled when its condition holds later.
+    mdb.repos.tasks.update(t.id, { status: 'done' });
+    await svc.sweepFollowUps();
+    expect(svc.get(other.id, undefined).state).toBe('cancelled');
+  });
+
+  it("a refreshed controller's session lists the waiting follow-ups of the earlier one and may cancel them", async () => {
+    const svc = service();
+    const old = session('controller');
+    const t = task();
+    const req = followUp(svc, old, { on: 'task_done', task: t.key });
+    mdb.repos.runs.update(old.id, { status: 'succeeded' } as never);
+    const current = session('controller');
+    expect(svc.list(current.id, grantOf(current)).items.map((r) => r.id)).toEqual([req.id]);
+    // Another project's controller and a chat session do not see it.
+    expect(svc.list(session('controller', 'running', other.id).id, undefined).items).toEqual([]);
+    expect(svc.list(session('chat').id, undefined).items).toEqual([]);
+    const cancelled = await svc.cancel(req.id, 'not needed', grantOf(current), `run:${current.id}`);
+    expect(cancelled.state).toBe('cancelled');
+    // A dev run's token cannot.
+    const req2 = followUp(svc, current, { on: 'task_done', task: t.key });
+    const dev = session('dev');
+    await expect(svc.cancel(req2.id, undefined, grantOf(dev), 'x')).rejects.toThrow(/own chat/);
+  });
+
+  it('only controller and chat sessions register follow-ups; a chat that ended cancels its own', async () => {
+    const svc = service();
+    const dev = session('dev');
+    expect(() => followUp(svc, dev, { on: 'time', at: '2026-12-07T03:00:00.000Z' })).toThrow(
+      /only controller and chat/,
+    );
+    const chat = session('chat');
+    const req = followUp(svc, chat, { on: 'time', at: '2026-12-07T03:00:00.000Z' });
+    mdb.repos.runs.update(chat.id, { status: 'stopped' } as never);
+    clock = Date.parse('2026-12-07T03:00:00.000Z');
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'cancelled', summary: 'the chat ended' });
+    expect(delivered).toEqual([]);
+  });
+});
+
+describe('vibem chat follow-up --when (VM-1002)', () => {
+  const now = Date.parse('2026-12-07T02:00:00.000Z');
+  it('parses every form', () => {
+    expect(parseFollowUpWhen('in:45m', now)).toEqual({ on: 'time', at: '2026-12-07T02:45:00.000Z' });
+    expect(parseFollowUpWhen('in:2h', now)).toEqual({ on: 'time', at: '2026-12-07T04:00:00.000Z' });
+    expect(parseFollowUpWhen('at:2026-12-08T09:00Z', now)).toEqual({ on: 'time', at: '2026-12-08T09:00:00.000Z' });
+    expect(parseFollowUpWhen('cron:0 9 * * 1-5@Europe/Berlin', now)).toEqual({
+      on: 'cron',
+      cron: '0 9 * * 1-5',
+      tz: 'Europe/Berlin',
+    });
+    expect(parseFollowUpWhen('cron:@daily', now)).toEqual({ on: 'cron', cron: '@daily' });
+    expect(parseFollowUpWhen('merged:VM-806', now)).toEqual({ on: 'task_merged', task: 'VM-806' });
+    expect(parseFollowUpWhen('done:VM-1', now)).toEqual({ on: 'task_done', task: 'VM-1' });
+    expect(parseFollowUpWhen('pushed:01M97272K07QWVTYACY6P5VC43', now)).toEqual({
+      on: 'run_pushed',
+      run: '01M97272K07QWVTYACY6P5VC43',
+    });
+    expect(parseFollowUpWhen('deployed', now)).toEqual({ on: 'deployed' });
+    expect(parseFollowUpWhen('deployed:prod', now)).toEqual({ on: 'deployed', env: 'prod' });
+    expect(() => parseFollowUpWhen('soon', now)).toThrow(/one of in:/);
+    expect(() => parseFollowUpWhen('in:soon', now)).toThrow(/a duration/);
+    expect(() => parseFollowUpWhen('merged:', now)).toThrow(/needs task/);
+  });
+});
