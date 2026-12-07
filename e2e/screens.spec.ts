@@ -1511,6 +1511,197 @@ test('secret window (VM-995): paste or generate an SSH key pair in the chat; the
   await check(page, w, info, 'vm995-secret-answered', { keepLayout: true });
 });
 
+/** A mocked pending chat request of the seeded idle chat (VM-996): the seeded node never connects. */
+async function mockedRequest(page: Page, id: string, kind: string, spec: unknown) {
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const request = {
+    id,
+    project_id: shop.id,
+    run_id: chat.id,
+    kind,
+    spec,
+    state: 'pending',
+    answer: null as unknown,
+    summary: null as string | null,
+    resolved_by: null as string | null,
+    delivered_to: null as string | null,
+    created_by: `run:${chat.id}`,
+    // After the seeded chat's newest turn, as in the VM-994 test above.
+    created_at: new Date(Date.now() + 2 * 3600_000).toISOString(),
+    resolved_at: null as string | null,
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  };
+  const answers: unknown[] = [];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: [request] } }));
+  return { chat, request, answers };
+}
+
+test('questions window (VM-996): several questions with options, a recommended one and Other, submitted at once', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2Q', 'questions', {
+    title: 'Deploy setup · Налаштування розгортання',
+    text: 'Three decisions before the **first** deploy.',
+    questions: [
+      {
+        id: 'strategy',
+        question: 'How should the deploy roll out?',
+        options: ['blue-green', { value: 'rolling', description: 'one host at a time, no second stack needed' }],
+        recommended: 'rolling',
+        multi: false,
+        other: true,
+        required: false,
+      },
+      {
+        id: 'checks',
+        question: 'Which checks gate it?',
+        options: [
+          'smoke',
+          'load',
+          'a very long option text that has to wrap on a phone without pushing the page sideways',
+        ],
+        multi: true,
+        other: true,
+        required: true,
+      },
+      { id: 'notes', question: 'Anything else? 他に何か？', options: [], multi: false, other: true, required: false },
+    ],
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    const body = r.request().postDataJSON() as { answer: unknown };
+    answers.push(body);
+    Object.assign(request, {
+      state: 'answered',
+      answer: body.answer,
+      summary: 'strategy: blue-green · checks: smoke, Other: a11y · 1 unanswered',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'questions');
+  await expect(card.getByRole('radio', { name: /^rolling/ })).toBeChecked();
+  const submit = card.getByRole('button', { name: 'Submit answers' });
+  await expect(submit).toBeDisabled(); // 'checks' is required
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm996-questions-pending', { keepLayout: true });
+  await card.getByRole('radio', { name: /^blue-green/ }).check();
+  await card.getByRole('checkbox', { name: /^smoke/ }).check();
+  await card.getByRole('textbox', { name: 'Other answer: Which checks gate it?' }).fill('a11y');
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect
+    .poll(() => answers)
+    .toEqual([
+      {
+        answer: {
+          answers: { strategy: { selected: ['blue-green'] }, checks: { selected: ['smoke'], other: 'a11y' } },
+        },
+      },
+    ]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  await expect(card.getByRole('list', { name: 'Answers' })).toContainText('smoke, Other: a11y');
+  await check(page, w, info, 'vm996-questions-answered', { keepLayout: true });
+});
+
+test('form window (VM-996): typed fields, a node picker and a file upload, submitted at once', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const { chat, request, answers } = await mockedRequest(page, '01M96Z00000000000000000E2F', 'form', {
+    title: 'Deploy target',
+    text: 'Where the controller should deploy **shop**.',
+    fields: [
+      { id: 'host', label: 'Host', type: 'text', required: true, placeholder: 'web-1.example.com' },
+      {
+        id: 'port',
+        label: 'SSH port',
+        type: 'number',
+        integer: true,
+        min: 1,
+        max: 65535,
+        default: 22,
+        required: false,
+      },
+      { id: 'env', label: 'Environment', type: 'select', options: ['staging', 'production'], required: false },
+      { id: 'dry', label: 'Dry run first', type: 'toggle', default: true, required: false },
+      { id: 'node', label: 'Build on node', type: 'node', required: false },
+      {
+        id: 'config',
+        label: 'Server config or screenshot',
+        type: 'file',
+        required: true,
+        help: 'nginx.conf or a screenshot of the panel',
+      },
+    ],
+    submit_label: 'Save target',
+  });
+  await page.route(`**/api/v1/chat-requests/${request.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    Object.assign(request, {
+      state: 'answered',
+      answer: {
+        values: {
+          host: 'web-1.example.com',
+          port: 2222,
+          dry: true,
+          node: 'pi5-master',
+          config: { name: 'nginx.conf', mime: 'text/plain', size: 13, attachment: 'config-nginx.conf' },
+        },
+      },
+      summary: 'Host: web-1.example.com · SSH port: 2222',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: request });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const card = page.getByTestId('chat-request');
+  await expect(card).toHaveAttribute('data-kind', 'form');
+  const save = card.getByRole('button', { name: 'Save target' });
+  await expect(save).toBeDisabled();
+  await card.getByRole('textbox', { name: /^Host/ }).fill('web-1.example.com');
+  await card.getByRole('spinbutton', { name: /^SSH port/ }).fill('2222');
+  // The node picker lists the seeded nodes by name.
+  const node = card.getByRole('combobox', { name: /^Build on node/ });
+  await expect(node.locator('option', { hasText: 'pi5-master' })).toHaveCount(1);
+  await node.selectOption('pi5-master');
+  await card.locator('input[type="file"]').setInputFiles({
+    name: 'nginx.conf',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('listen 8080;\n'),
+  });
+  await expect(card.getByRole('button', { name: 'Remove nginx.conf' })).toBeVisible();
+  await expect(save).toBeEnabled();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm996-form-pending', { keepLayout: true });
+  await save.click();
+  await expect
+    .poll(() => answers)
+    .toEqual([
+      {
+        answer: {
+          values: { host: 'web-1.example.com', port: 2222, dry: true, node: 'pi5-master' },
+          files: {
+            config: { name: 'nginx.conf', mime: 'text/plain', data: Buffer.from('listen 8080;\n').toString('base64') },
+          },
+        },
+      },
+    ]);
+  await expect(card).toHaveAttribute('data-state', 'answered');
+  await expect(card.getByRole('list', { name: 'Values' })).toContainText('nginx.conf');
+  await check(page, w, info, 'vm996-form-answered', { keepLayout: true });
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
