@@ -1,89 +1,89 @@
 {
- "SchemaVersion": 2,
- "Trivy": {
-  "Version": "0.77.0"
- },
- "ArtifactName": "repo",
- "ArtifactType": "filesystem",
- "Results": [
-  {
-   "Target": "package-lock.json",
-   "Class": "lang-pkgs",
-   "Type": "npm",
-   "Vulnerabilities": [
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.77.0"
+  },
+  "ArtifactName": "repo",
+  "ArtifactType": "filesystem",
+  "Results": [
     {
-     "VulnerabilityID": "CVE-2020-8203",
-     "PkgName": "lodash",
-     "InstalledVersion": "4.17.15",
-     "FixedVersion": "4.17.19",
-     "Severity": "HIGH",
-     "Title": "nodejs-lodash: prototype pollution in zipObjectDeep function",
-     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2020-8203"
-    },
-    {
-     "VulnerabilityID": "CVE-2021-23337",
-     "PkgName": "lodash",
-     "InstalledVersion": "4.17.15",
-     "FixedVersion": "4.17.21",
-     "Severity": "HIGH",
-     "Title": "nodejs-lodash: command injection via template",
-     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2021-23337"
-    },
-    {
-     "VulnerabilityID": "CVE-2026-4800",
-     "PkgName": "lodash",
-     "InstalledVersion": "4.17.15",
-     "FixedVersion": "4.18.0",
-     "Severity": "HIGH",
-     "Title": "lodash: lodash: Arbitrary code execution via untrusted input in template imports",
-     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-4800"
-    },
-    {
-     "VulnerabilityID": "NSWG-ECO-516",
-     "PkgName": "lodash",
-     "InstalledVersion": "4.17.15",
-     "FixedVersion": ">=4.17.19",
-     "Severity": "HIGH",
-     "Title": "Allocation of Resources Without Limits or Throttling",
-     "PrimaryURL": "https://www.npmjs.com/advisories/1523"
-    },
-    {
-     "VulnerabilityID": "CVE-2020-28500",
-     "PkgName": "lodash",
-     "InstalledVersion": "4.17.15",
-     "FixedVersion": "4.17.21",
-     "Severity": "MEDIUM",
-     "Title": "nodejs-lodash: ReDoS via the toNumber, trim and trimEnd functions",
-     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2020-28500"
-    },
-    {
-     "VulnerabilityID": "CVE-2025-13465",
-     "PkgName": "lodash",
-     "InstalledVersion": "4.17.15",
-     "FixedVersion": "4.17.23",
-     "Severity": "MEDIUM",
-     "Title": "lodash: prototype pollution in _.unset and _.omit functions",
-     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-13465"
-    },
-    {
-     "VulnerabilityID": "CVE-2021-44906",
-     "PkgName": "minimist",
-     "InstalledVersion": "1.2.0",
-     "FixedVersion": "1.2.6, 0.2.4",
-     "Severity": "CRITICAL",
-     "Title": "minimist: prototype pollution",
-     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2021-44906"
-    },
-    {
-     "VulnerabilityID": "CVE-2020-7598",
-     "PkgName": "minimist",
-     "InstalledVersion": "1.2.0",
-     "FixedVersion": "0.2.1, 1.2.3",
-     "Severity": "MEDIUM",
-     "Title": "nodejs-minimist: prototype pollution allows adding or modifying properties of Object.prototype using a constructor or __proto__ payload",
-     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2020-7598"
+      "Target": "package-lock.json",
+      "Class": "lang-pkgs",
+      "Type": "npm",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2020-8203",
+          "PkgName": "lodash",
+          "InstalledVersion": "4.17.15",
+          "FixedVersion": "4.17.19",
+          "Severity": "HIGH",
+          "Title": "nodejs-lodash: prototype pollution in zipObjectDeep function",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2020-8203"
+        },
+        {
+          "VulnerabilityID": "CVE-2021-23337",
+          "PkgName": "lodash",
+          "InstalledVersion": "4.17.15",
+          "FixedVersion": "4.17.21",
+          "Severity": "HIGH",
+          "Title": "nodejs-lodash: command injection via template",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2021-23337"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-4800",
+          "PkgName": "lodash",
+          "InstalledVersion": "4.17.15",
+          "FixedVersion": "4.18.0",
+          "Severity": "HIGH",
+          "Title": "lodash: lodash: Arbitrary code execution via untrusted input in template imports",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-4800"
+        },
+        {
+          "VulnerabilityID": "NSWG-ECO-516",
+          "PkgName": "lodash",
+          "InstalledVersion": "4.17.15",
+          "FixedVersion": ">=4.17.19",
+          "Severity": "HIGH",
+          "Title": "Allocation of Resources Without Limits or Throttling",
+          "PrimaryURL": "https://www.npmjs.com/advisories/1523"
+        },
+        {
+          "VulnerabilityID": "CVE-2020-28500",
+          "PkgName": "lodash",
+          "InstalledVersion": "4.17.15",
+          "FixedVersion": "4.17.21",
+          "Severity": "MEDIUM",
+          "Title": "nodejs-lodash: ReDoS via the toNumber, trim and trimEnd functions",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2020-28500"
+        },
+        {
+          "VulnerabilityID": "CVE-2025-13465",
+          "PkgName": "lodash",
+          "InstalledVersion": "4.17.15",
+          "FixedVersion": "4.17.23",
+          "Severity": "MEDIUM",
+          "Title": "lodash: prototype pollution in _.unset and _.omit functions",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-13465"
+        },
+        {
+          "VulnerabilityID": "CVE-2021-44906",
+          "PkgName": "minimist",
+          "InstalledVersion": "1.2.0",
+          "FixedVersion": "1.2.6, 0.2.4",
+          "Severity": "CRITICAL",
+          "Title": "minimist: prototype pollution",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2021-44906"
+        },
+        {
+          "VulnerabilityID": "CVE-2020-7598",
+          "PkgName": "minimist",
+          "InstalledVersion": "1.2.0",
+          "FixedVersion": "0.2.1, 1.2.3",
+          "Severity": "MEDIUM",
+          "Title": "nodejs-minimist: prototype pollution allows adding or modifying properties of Object.prototype using a constructor or __proto__ payload",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2020-7598"
+        }
+      ]
     }
-   ]
-  }
- ]
+  ]
 }
