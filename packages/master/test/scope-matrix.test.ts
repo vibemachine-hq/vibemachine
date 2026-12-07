@@ -60,8 +60,6 @@ beforeAll(async () => {
     content: '---\nname: probe\ndescription: d\n---\n',
     files: {},
   }).id;
-  const env = r.environments.create({ project_id: a.id, name: 'dev', deploy: { kind: 'script', command: 'true' } });
-  ids.environment = env.id;
   ids.runbook = r.runbooks.create({ project_id: a.id, name: 'rb', prompt: 'do it', created_by: 'owner' }).id;
   ids.chatRequest = r.chatRequests.create({
     project_id: a.id,
@@ -120,13 +118,6 @@ beforeAll(async () => {
     ref: null,
     notice_id: null,
   }).id;
-  ids.deployment = r.environments.createDeployment({
-    project_id: a.id,
-    environment_id: env.id,
-    environment: env.name,
-    status: 'succeeded',
-    triggered_by: 'owner',
-  }).id;
 
   const tokens = new TokenService({ repos: r });
   const mk = (scope: string) => tokens.create({ scope }).secret;
@@ -169,9 +160,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   confirmations: 'inbox',
   jobs: 'job',
   artifacts: 'artifact',
-  environments: 'environment',
   skills: 'skill',
-  deployments: 'deployment',
   diagnoses: 'diagnosis',
   schedules: 'schedule',
   pipelines: 'pipeline',
@@ -207,8 +196,6 @@ function namesProject(route: RouteDef): boolean {
       'confirmations',
       'jobs',
       'artifacts',
-      'environments',
-      'deployments',
       'diagnoses',
       'pipelines',
       'pipeline-runs',

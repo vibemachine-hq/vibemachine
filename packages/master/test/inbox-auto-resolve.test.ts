@@ -127,7 +127,7 @@ describe('auto-resolve deadline', () => {
     const gated = await call('POST', '/inbox', {
       type: 'approval',
       title: 'Deploy?',
-      gate: 'deploy',
+      gate: 'publish',
       options: [
         { key: 'approve', label: 'Approve' },
         { key: 'reject', label: 'Reject' },
@@ -145,7 +145,7 @@ describe('auto-resolve deadline', () => {
       await call('POST', '/inbox', {
         type: 'approval',
         title: 'Deploy?',
-        gate: 'deploy',
+        gate: 'publish',
         options: [
           { key: 'approve', label: 'Approve' },
           { key: 'reject', label: 'Reject' },

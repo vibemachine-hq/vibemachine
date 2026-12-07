@@ -114,7 +114,7 @@ describe('M3 acceptance (task 56)', () => {
     // The gated action waited for the approval and happened after it.
     expect(approvals).toHaveLength(1);
     expect(approvals[0]).toMatchObject({
-      gate: 'deploy',
+      gate: 'publish',
       title: expect.stringMatching(/^Deploy DEM-\d+ to production$/),
     });
     expect(w.show('main', 'deploy.log')).toMatch(/^deployed DEM-\d+$/);

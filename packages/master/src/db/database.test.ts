@@ -474,7 +474,7 @@ describe('openDatabase', () => {
   it('committed migrations match the drizzle schema (run db:generate after schema changes)', () => {
     const { sqlite, close } = openDatabase({ path: ':memory:' });
     try {
-      expect(tables.length).toBe(71);
+      expect(tables.length).toBe(69);
       for (const table of tables) {
         const config = getTableConfig(table);
         const columns = (sqlite.pragma(`table_info(${config.name})`) as { name: string }[]).map((c) => c.name);
@@ -503,3 +503,80 @@ function insertOldNode(
     )
     .run(id, name, arch, status);
 }
+
+describe('migration 0119 drops environments only when nothing uses them (VM-991)', () => {
+  /** A database at the migration before 0119, its journal path and the full journal to restore. */
+  function before0119() {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0119_drop_environments');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = openDatabase({ path, migrationsDir: migrations });
+    return { old, path, migrations, restore: () => writeFileSync(journalPath, JSON.stringify(journal)) };
+  }
+  const tableNames = (sqlite: Database.Database) =>
+    (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
+      (t) => t.name,
+    );
+
+  it('refuses with every environment, deploy/script automation and deploy schedule named; runs once they are gone', () => {
+    const { old, path, migrations, restore } = before0119();
+    const p = rawProject(old.sqlite, '01PROJ00000000000000000001', 'shop');
+    old.sqlite
+      .prepare(
+        "INSERT INTO environments (id, project_id, name, deploy, created_at, updated_at) VALUES ('01ENV000000000000000000001', ?, 'prod', '{\"kind\":\"script\",\"command\":\"x\"}', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+      )
+      .run(p.id);
+    old.sqlite
+      .prepare(
+        'INSERT INTO automations (id, project_id, name, "when", "then", created_at, updated_at) VALUES (\'01AUTO00000000000000000001\', ?, \'ship it\', \'{"events":["run.merged"]}\', \'{"kind":"script","command":"make deploy"}\', \'2026-12-01T00:00:00Z\', \'2026-12-01T00:00:00Z\')',
+      )
+      .run(p.id);
+    old.sqlite
+      .prepare(
+        'INSERT INTO automations (id, project_id, name, "when", "then", created_at, updated_at) VALUES (\'01AUTO00000000000000000002\', ?, \'tell me\', \'{"events":["run.ended"]}\', \'{"kind":"inbox","title":"x"}\', \'2026-12-01T00:00:00Z\', \'2026-12-01T00:00:00Z\')',
+      )
+      .run(p.id);
+    old.close();
+    restore();
+    let error = '';
+    try {
+      openDatabase({ path, migrationsDir: migrations }).close();
+    } catch (err) {
+      error = (err as Error).message;
+    }
+    expect(error).toMatch(/^migration 0119_drop_environments refused: VibeMachine replaced environments/);
+    expect(error).toContain('environments: shop/prod');
+    expect(error).toContain('automations with a deploy or script action: ship it (01AUTO00000000000000000001)');
+    expect(error).not.toContain('tell me');
+    expect(error).toContain('vibem pipeline add');
+    // Nothing was applied: the tables are still there.
+    const still = new Sqlite(path);
+    expect(tableNames(still)).toContain('environments');
+    still.prepare("DELETE FROM environments WHERE name = 'prod'").run();
+    still.prepare("DELETE FROM automations WHERE name = 'ship it'").run();
+    still.close();
+    const fresh = openDatabase({ path, migrationsDir: migrations });
+    try {
+      expect(tableNames(fresh.sqlite)).not.toContain('environments');
+      expect(tableNames(fresh.sqlite)).not.toContain('deployments');
+      const cols = (fresh.sqlite.prepare('PRAGMA table_info(secrets)').all() as { name: string }[]).map((c) => c.name);
+      expect(cols).not.toContain('environment_ids');
+    } finally {
+      fresh.close();
+    }
+  });
+
+  it('a fresh database migrates straight through', () => {
+    const db = openDatabase({ path: join(dir, 'new.db') });
+    try {
+      expect(tableNames(db.sqlite)).not.toContain('environments');
+    } finally {
+      db.close();
+    }
+  });
+});

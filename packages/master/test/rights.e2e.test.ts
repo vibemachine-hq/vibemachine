@@ -205,7 +205,7 @@ beforeAll(async () => {
       type: 'approval',
       project_id: project.id,
       title: 'Deploy prod?',
-      gate: 'deploy',
+      gate: 'publish',
       options: [
         { key: 'approve', label: 'Approve' },
         { key: 'reject', label: 'Reject' },

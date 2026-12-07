@@ -1,12 +1,12 @@
 /**
- * The node pipeline target (task VM-848) on the real AutomationScripts with a fake node: its `script.run` runs the
+ * The node pipeline target (task VM-848) on the real NodeScripts with a fake node: its `script.run` runs the
  * command it was sent with `sh -c` here, with the session env the node would fetch (`secrets.request`) — so the
  * wrapper, the env delivery and the `$VIBEM_OUTPUT` outputs are exercised for real; nothing else of the node is.
  */
 import { execFile } from 'node:child_process';
 import type { Node, NodeScriptRunMessage, PipelineStep, ScriptRunResult } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AutomationScripts } from '../src/automations/scripts.js';
+import { NodeScripts } from '../src/pipelines/node-scripts.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { NodeTarget, stepCheckout, STEP_COMMAND_ENV } from '../src/pipelines/targets/node.js';
 import { memoryDb } from './db.js';
@@ -32,7 +32,7 @@ function harness(opts: { result?: Partial<ScriptRunResult>; nodes?: Node[] } = {
   const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
   const sessions: { target: unknown; env: Record<string, string> }[] = [];
   let n = 0;
-  const scripts: AutomationScripts = new AutomationScripts({
+  const scripts: NodeScripts = new NodeScripts({
     repos: db.repos,
     git: {
       issue: () => Promise.resolve({ VIBEM_GIT_TOKEN: 'read-token' }),

@@ -60,7 +60,7 @@ function setup() {
           { key: 'redis', label: 'Redis' },
           { key: 'mem', label: 'In-memory' },
         ],
-        ...(type === 'approval' ? { gate: 'deploy' } : {}),
+        ...(type === 'approval' ? { gate: 'publish' } : {}),
       } as never,
       null,
       { kind: 'owner', actor: 'owner' },

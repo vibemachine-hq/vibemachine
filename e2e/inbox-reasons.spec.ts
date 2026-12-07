@@ -96,7 +96,7 @@ test('inbox: negative answers ask for a reason in a dialog; it lands in the thre
   });
   const deploy = await item({
     type: 'approval',
-    gate: 'deploy',
+    gate: 'publish',
     title: `Deploy shop 2.4.0 to prod (${tag})`,
     options: [
       { key: 'approve', label: 'Approve' },
@@ -188,7 +188,7 @@ test('inbox: negative answers ask for a reason in a dialog; it lands in the thre
     .click();
   const reject = page.getByRole('dialog', { name: /Reject: Deploy shop 2.4.0 to prod/ });
   await expect(reject).toBeVisible();
-  await expect(reject).toContainText('Approval · gate deploy');
+  await expect(reject).toContainText('Approval · gate publish');
   expect((await get(page, `/inbox/${deploy.id}`)).status).toBe('open');
   await reject.getByRole('textbox').fill('Wait for the freeze to end on Monday');
   await reject.getByRole('button', { name: 'Send — Reject' }).click();

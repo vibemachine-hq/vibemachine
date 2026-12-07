@@ -1877,7 +1877,6 @@ export async function buildApp({
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
   // reach them lazily.
   let nodeScripts: NodeScripts | undefined;
-  let automationsRef: AutomationService | undefined;
   // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
   let terminalService: TerminalService | undefined;
   /** Salvage of lost runs by restarted nodes (task VM-155); built once the run dispatcher exists. */
@@ -3785,7 +3784,6 @@ export async function buildApp({
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           actions: automationActions,
         });
-        automationsRef = automations;
         // Runbooks (task 456): run as a chat with the runbook prompt; the run's end is recorded on the runbook.
         const runbooks = new RunbookService({
           repos: db.repos,

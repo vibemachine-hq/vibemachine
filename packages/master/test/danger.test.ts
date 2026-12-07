@@ -82,7 +82,7 @@ const approval = async () =>
       '/inbox',
       {
         type: 'approval',
-        gate: 'deploy',
+        gate: 'publish',
         title: 'Deploy v1.2',
         options: [
           { key: 'approve', label: 'Approve' },

@@ -48,10 +48,6 @@ function deps(over: Partial<DoctorDeps> = {}): DoctorDeps {
     gitProviders: () => Promise.resolve([{ name: 'gitea', ok: true }]),
     outboxLag: () => ({ push: 0, automations: 3 }),
     automationFailures: () => [],
-    environmentHealth: () =>
-      Promise.resolve([
-        { id: 'E1', project: 'shop', name: 'dev', url: 'http://h/health', state: 'ok', detail: 'HTTP 200' },
-      ]),
     jobQueue: () => ({ queued: [], running: 1 }),
     ...over,
   };
@@ -76,36 +72,11 @@ describe('runChecks', () => {
       'git.gitea',
       'outbox',
       'automations',
-      'environment.E1',
       'jobs',
     ]);
     expect(checks.filter((c) => c.status !== 'ok')).toEqual([]);
     expect(checks.every((c) => c.fix === null)).toBe(true);
     expect(checks.find((c) => c.id === 'node.clock')).toMatchObject({ scope: 'node', node_id: 'N1', node_name: 'pi' });
-  });
-
-  it('environment health (VM-164): a bad answer warns with a rollback hint; a deployment in progress is ok', async () => {
-    const env = (state: 'ok' | 'bad' | 'deploying', detail: string) => ({
-      id: 'E1',
-      project: 'shop',
-      name: 'dev',
-      url: 'http://10.0.1.5:3100/api/v1/health',
-      state,
-      detail,
-    });
-    let c = (
-      await byId(deps({ environmentHealth: () => Promise.resolve([env('bad', 'HTTP 502 (expected 200)')]) }))
-    ).get('environment.E1')!;
-    expect(c).toMatchObject({
-      status: 'warn',
-      title: 'Environment shop/dev',
-      detail: 'http://10.0.1.5:3100/api/v1/health: HTTP 502 (expected 200)',
-    });
-    expect(c.fix).toContain('vibem rollback dev -p shop');
-    c = (
-      await byId(deps({ environmentHealth: () => Promise.resolve([env('deploying', 'deployment in progress')]) }))
-    ).get('environment.E1')!;
-    expect(c).toMatchObject({ status: 'ok', detail: expect.stringContaining('a deployment is in progress') });
   });
 
   it('job queue (VM-164): queued > 10 min with none running fails; > 60 min with some running warns', async () => {

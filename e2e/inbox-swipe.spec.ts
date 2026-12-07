@@ -113,7 +113,7 @@ test('inbox on the phone: swipe right answers, swipe left asks for a reason, lon
   });
   const deploy = await item({
     type: 'approval',
-    gate: 'deploy',
+    gate: 'publish',
     title: 'Deploy the retries to prod',
     options: [
       { key: 'approve', label: 'Approve' },

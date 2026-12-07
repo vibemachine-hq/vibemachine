@@ -87,16 +87,17 @@ const turn = (sw: 'allow_all' | 'allow_approvals', on: boolean, minutes = 60) =>
     ...(on ? { password: PASSWORD, revert_after_minutes: minutes } : {}),
   });
 
-const env = (name: string) => ({ name, deploy: { kind: 'script', command: 'scripts/deploy.sh' } });
+// An owner-only call on a project (VM-991: environments, the earlier example, are gone): save it as a template.
+const tpl = (name: string) => ({ name });
 const audits = () => mdb.repos.events.list({ type: ALLOW_ALL_EVENT });
 
 describe('allow_all for owner-only routes (VM-290)', () => {
   it('off or expired: owner-only routes are 403 for controllers; on: open, audited with the switch named', async () => {
-    expect((await call('POST', '/projects/shop/environments', env('stage'), ctl)).status).toBe(403);
+    expect((await call('POST', '/projects/shop/template', tpl('stage'), ctl)).status).toBe(403);
     expect((await call('GET', '/known-hosts', undefined, globalCtl)).status).toBe(403);
 
     expect((await turn('allow_all', true)).status).toBe(200);
-    const created = await call('POST', '/projects/shop/environments', env('stage'), ctl);
+    const created = await call('POST', '/projects/shop/template', tpl('stage'), ctl);
     expect(created.status).toBe(201);
     expect((await call('GET', '/known-hosts', undefined, globalCtl)).status).toBe(200);
     const events = audits();
@@ -108,20 +109,20 @@ describe('allow_all for owner-only routes (VM-290)', () => {
       expect(e.data).toMatchObject({ switch: 'allow_all' });
     }
     expect(events.find((e) => e.actor === `controller:${project.id}`)?.data).toMatchObject({
-      operation: 'createEnvironment',
+      operation: 'saveProjectTemplate',
       target_project: project.id,
     });
 
     // Expired: closed again.
     nowMs += 61 * 60_000;
-    expect((await call('POST', '/projects/shop/environments', env('prod'), ctl)).status).toBe(403);
+    expect((await call('POST', '/projects/shop/template', tpl('prod'), ctl)).status).toBe(403);
     expect((await call('GET', '/known-hosts', undefined, globalCtl)).status).toBe(403);
   });
 
   it('a project controller stays confined: only owner-only calls on its own project', async () => {
     await turn('allow_all', true);
     // Another project's controller, and a call that targets no project.
-    expect((await call('POST', '/projects/shop/environments', env('stage'), otherCtl)).status).toBe(403);
+    expect((await call('POST', '/projects/shop/template', tpl('stage'), otherCtl)).status).toBe(403);
     expect((await call('GET', '/known-hosts', undefined, ctl)).status).toBe(403);
   });
 
@@ -137,7 +138,7 @@ describe('allow_all for owner-only routes (VM-290)', () => {
 
   it('run tokens never get it', async () => {
     await turn('allow_all', true);
-    expect((await call('POST', '/projects/shop/environments', env('stage'), runSecret)).status).toBe(403);
+    expect((await call('POST', '/projects/shop/template', tpl('stage'), runSecret)).status).toBe(403);
     expect((await call('GET', '/known-hosts', undefined, runSecret)).status).toBe(403);
   });
 
@@ -198,7 +199,7 @@ describe('vibem MCP tool list under allow_all (VM-290)', () => {
     const on = names(true);
     expect(off.has('list_known_hosts')).toBe(false);
     expect(on.has('list_known_hosts')).toBe(true);
-    expect(on.has('create_environment')).toBe(true);
+    expect(on.has('save_project_template')).toBe(true);
     for (const never of ['list_tokens', 'list_secrets', 'open_terminal', 'set_danger_switch', 'create_provision']) {
       expect(on.has(never), never).toBe(false);
     }
@@ -240,7 +241,7 @@ describe('stdio vibem-mcp under allow_all (VM-812)', () => {
     expect((await me(ctl)).opens).toEqual({ allow_all: true, danger_mode: false });
     const on = await stdioTools(globalCtl);
     expect(on.has('list_known_hosts')).toBe(true);
-    expect(on.has('create_environment')).toBe(true);
+    expect(on.has('save_project_template')).toBe(true);
     for (const never of ['list_tokens', 'list_secrets', 'set_danger_switch']) expect(on.has(never), never).toBe(false);
     // The HTTP endpoint lists the same opened tools.
     const http = await app.inject({

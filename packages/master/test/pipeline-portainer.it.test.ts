@@ -5,14 +5,14 @@
  * not reachable from a run's network, so the "node" of this test is the test machine itself: the fake node's
  * `script.run` executes the command the real portainer target built there (`vibem test-machine exec`, in a work dir
  * standing in for the checkout) with the session env the real node would deliver. Everything else is real: the
- * AutomationScripts dispatch, the node and portainer targets, curl/jq and Portainer's stacks API with compose.
+ * NodeScripts dispatch, the node and portainer targets, curl/jq and Portainer's stacks API with compose.
  * Scenario: a run creates the stack and its rollback removes it; deploy v1; a run deploys v2, then a broken v3 fails,
  * and the rollback step puts v1 back (stack file and the running container).
  */
 import { execFile } from 'node:child_process';
 import type { Node, PipelineStep } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AutomationScripts } from '../src/automations/scripts.js';
+import { NodeScripts } from '../src/pipelines/node-scripts.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { NodeTarget } from '../src/pipelines/targets/node.js';
 import { PortainerTarget } from '../src/pipelines/targets/portainer.js';
@@ -85,7 +85,7 @@ describe.skipIf(!machine)('pipeline portainer steps against Portainer CE (VM-850
     expect(token.code, token.out).toBe(0);
     secrets.PORTAINER_TOKEN = token.out.trim(); // secret-scan: allow (read at runtime from the throwaway Portainer)
 
-    const scripts: AutomationScripts = new AutomationScripts({
+    const scripts: NodeScripts = new NodeScripts({
       repos: db.repos,
       nodes: {
         connectedNodes: () => [{ id: 'TM', name: 'test-machine', status: 'ready' } as Node],

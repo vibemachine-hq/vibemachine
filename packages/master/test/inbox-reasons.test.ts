@@ -83,7 +83,7 @@ describe('negative answers carry their reason (VM-931)', () => {
     const item = await call('POST', '/inbox', {
       project_id: project.id,
       type: 'approval',
-      gate: 'deploy',
+      gate: 'publish',
       title: 'Deploy shop 2.4.0 to prod',
       options: [
         { key: 'approve', label: 'Approve' },
@@ -126,7 +126,7 @@ describe('negative answers carry their reason (VM-931)', () => {
       call('POST', '/inbox', {
         project_id: project.id,
         type: 'approval',
-        gate: 'deploy',
+        gate: 'publish',
         title: 'Deploy?',
         options: [
           { key: 'approve', label: 'Approve' },

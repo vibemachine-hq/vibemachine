@@ -5,7 +5,7 @@
  * machine is not reachable from a run's network, so the "node" of this test is the test machine itself: the fake
  * node's `script.run` executes the command the real docker target built there (`vibem test-machine exec`) with the
  * session env the real node would deliver; the key scan for the pin goes there too. Everything else is real: the
- * AutomationScripts dispatch, the node and docker targets, the docker CLI, TLS verification and `ssh://`.
+ * NodeScripts dispatch, the node and docker targets, the docker CLI, TLS verification and `ssh://`.
  * Scenario per transport: deploy app:v1, deploy app:v2 which fails after replacing the container, the rollback step
  * redeploys the recorded previous image; over SSH also a changed host key.
  */
@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import type { Node, PipelineStep } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AutomationScripts } from '../src/automations/scripts.js';
+import { NodeScripts } from '../src/pipelines/node-scripts.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { publicKeyOf } from '../src/git/ssh.js';
 import { DockerTarget } from '../src/pipelines/targets/docker.js';
@@ -78,7 +78,7 @@ describe.skipIf(!machine)('pipeline docker steps against docker-in-docker (VM-84
     );
     expect(added.code, added.out).toBe(0);
 
-    const scripts: AutomationScripts = new AutomationScripts({
+    const scripts: NodeScripts = new NodeScripts({
       repos: db.repos,
       nodes: {
         connectedNodes: () => [{ id: 'TM', name: 'test-machine', status: 'ready' } as Node],

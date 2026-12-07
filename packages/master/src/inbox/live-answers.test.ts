@@ -131,7 +131,7 @@ describe('LiveAnswers (task VM-141)', () => {
       answered({ task_ids: [t.id], created_by: `controller:${projectId}` }, `controller:${projectId}`),
     );
     await l.onAnswered(answered({ task_ids: [t.id], status: 'expired' }));
-    await l.onAnswered(answered({ task_ids: [t.id], gate: 'deploy' }));
+    await l.onAnswered(answered({ task_ids: [t.id], gate: 'publish' }));
     expect(steered).toEqual([]);
     expect(told).toEqual([]);
   });

@@ -67,7 +67,7 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   const gate = await post<Item>(page, '/inbox', {
     project_id: shop.id,
     type: 'approval',
-    gate: 'deploy',
+    gate: 'publish',
     title: `Deploy the replay store? (${tag})`,
     task_ids: [task.key],
   });

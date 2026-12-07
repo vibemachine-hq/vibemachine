@@ -4,7 +4,7 @@
  * keeps one failure item per schedule, skips trashed/archived projects; the API confines controllers to their project
  * and keeps global schedules owner-only.
  */
-import type { Schedule } from '@vibem/shared';
+import { ScheduleAction, type Schedule } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -188,27 +188,15 @@ describe('ScheduleService (task 104)', () => {
     });
   });
 
-  it('project actions need a project; deploy needs one of its environments', () => {
-    const { service, project } = setup();
+  it('project actions need a project; the deploy action is gone (VM-991)', () => {
+    const { service } = setup();
     expect(() =>
       service.create({ name: 'g', cron: '@daily', action: { kind: 'create_task', title: 'x' } }, owner),
     ).toThrow(/belongs to a project/);
     expect(
       service.create({ name: 'g', cron: '@daily', action: { kind: 'inbox', title: 'Weekly review' } }, owner),
     ).toBeTruthy();
-    expect(() =>
-      service.create(
-        { project: 'shop', name: 'd', cron: '@daily', action: { kind: 'deploy', environment: 'dev' } },
-        owner,
-      ),
-    ).toThrow(/no environment dev/);
-    db.repos.environments.create({ project_id: project.id, name: 'dev', deploy: { kind: 'script', command: 'true' } });
-    expect(
-      service.create(
-        { project: 'shop', name: 'd', cron: '@daily', action: { kind: 'deploy', environment: 'dev' } },
-        owner,
-      ),
-    ).toBeTruthy();
+    expect(ScheduleAction.safeParse({ kind: 'deploy', environment: 'dev' }).success).toBe(false);
   });
 });
 

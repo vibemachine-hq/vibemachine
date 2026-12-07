@@ -5,7 +5,7 @@
  * machine is not reachable from a run's network, so the "node" of this test is the test machine itself: the fake
  * node's `script.run` executes the command the real kubernetes target built there (`vibem test-machine exec`, in a work
  * dir standing in for the checkout, with kubectl and helm on PATH like the project's tools) with the session env the
- * real node would deliver. Everything else is real: the AutomationScripts dispatch, the node and kubernetes targets,
+ * real node would deliver. Everything else is real: the NodeScripts dispatch, the node and kubernetes targets,
  * kubectl, helm and k3s.
  * Scenarios: manifests with a kubeconfig (create; update, a rollout that never finishes fails the step, the rollback
  * puts the first revision back and deletes what the run created), a Helm chart with a bearer token (install
@@ -14,7 +14,7 @@
 import { execFile } from 'node:child_process';
 import type { Node, PipelineStep } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AutomationScripts } from '../src/automations/scripts.js';
+import { NodeScripts } from '../src/pipelines/node-scripts.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { KubernetesTarget } from '../src/pipelines/targets/kubernetes.js';
 import { NodeTarget } from '../src/pipelines/targets/node.js';
@@ -126,7 +126,7 @@ kubectl -n ${HELM_NS} create rolebinding deployer --clusterrole=admin --user=dep
       enabled: true,
     };
 
-    const scripts: AutomationScripts = new AutomationScripts({
+    const scripts: NodeScripts = new NodeScripts({
       repos: db.repos,
       nodes: {
         connectedNodes: () => [{ id: 'TM', name: 'test-machine', status: 'ready' } as Node],
