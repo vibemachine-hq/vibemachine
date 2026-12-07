@@ -42,7 +42,7 @@ const add = async (payload: object, bearer = owner) => {
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   return r.body;
 };
-function run(mode: 'dev' | 'research', taskIds: string[] = []) {
+function run(mode: 'dev' | 'research' | 'design', taskIds: string[] = []) {
   const r = mdb.repos.runs.create({ project_id: project.id, mode, provider: 'claude', model: 'm', effort: 'low' });
   if (taskIds.length) mdb.repos.runs.update(r.id, { task_ids: taskIds });
   return tokens.create({ scope: `run:${r.id}` }).secret;
@@ -109,14 +109,15 @@ describe('research tasks linked to the asking task (VM-225)', () => {
   });
 });
 
-describe('research runs file implementation tasks only when allowed (VM-225)', () => {
-  it('without allow_tasks a research run may file research tasks but no implementation tasks', async () => {
+describe('side runs file any task type, as backlog unless their task allows ready ones (VM-225, VM-880)', () => {
+  it('without allow_tasks a research run files a feature or a bug into backlog; its own types as asked', async () => {
     const r = await add({ title: 'Investigate', type: 'research' });
     const rr = run('research', [r.id]);
     expect((await add({ title: 'Sub-question', type: 'research' }, rr)).status).toBe('ready');
-    const refused = await call('POST', '/projects/sync-music/tasks', { title: 'Build it' }, rr);
-    expect(refused.status).toBe(403);
-    expect(refused.body.error?.message).toContain('unless its task allows it');
+    const feature = await add({ title: 'Build it', status: 'ready', priority: 0 }, rr);
+    expect(feature).toMatchObject({ status: 'backlog', type: 'feature', priority: 0, source: 'agent' });
+    const bug = await add({ title: 'Fix the header', type: 'bug' }, rr);
+    expect(bug).toMatchObject({ status: 'backlog', type: 'bug' });
     const grant = await call(
       'POST',
       '/projects/sync-music/tasks',
@@ -124,13 +125,60 @@ describe('research runs file implementation tasks only when allowed (VM-225)', (
       rr,
     );
     expect(grant.status).toBe(403);
+    const grantImpl = await call('POST', '/projects/sync-music/tasks', { title: 'Y', allow_tasks: true }, rr);
+    expect(grantImpl.status).toBe(403);
   });
 
-  it('with allow_tasks the implementation tasks are filed as backlog, whatever status was asked', async () => {
+  it('a design run files implementation tasks into backlog and cannot set allow_tasks', async () => {
+    const d = await add({ title: 'Draw the page', type: 'design' });
+    const dr = run('design', [d.id]);
+    expect(await add({ title: 'Build the page', type: 'feature' }, dr)).toMatchObject({ status: 'backlog' });
+    expect(await add({ title: 'Broken button', type: 'bug', status: 'ready' }, dr)).toMatchObject({
+      status: 'backlog',
+    });
+    const grant = await call('POST', '/projects/sync-music/tasks', { title: 'Z', allow_tasks: true }, dr);
+    expect(grant.status).toBe(403);
+    expect((await call('PATCH', `/tasks/${d.key}`, { allow_tasks: true }, dr)).status).toBe(403);
+  });
+
+  it('with allow_tasks the follow-ups are filed with the status asked (ready follow-ups, VM-803 Q5)', async () => {
     const r = await add({ title: 'Audit', type: 'research', allow_tasks: true });
     const rr = run('research', [r.id]);
-    const t = await add({ title: 'Fix the header', type: 'bug', status: 'ready' }, rr);
-    expect(t).toMatchObject({ status: 'backlog', type: 'bug', source: 'agent' });
+    expect(await add({ title: 'Fix the header', type: 'bug', status: 'ready' }, rr)).toMatchObject({
+      status: 'ready',
+      type: 'bug',
+      source: 'agent',
+    });
+    expect(await add({ title: 'Later', type: 'feature', status: 'backlog' }, rr)).toMatchObject({ status: 'backlog' });
+  });
+
+  it('a research run files in bulk: creates as single creates (backlog), update/delete/action ops refused', async () => {
+    const r = await add({ title: 'Investigate', type: 'research' });
+    const other = await add({ title: 'Someone else', type: 'feature' });
+    const rr = run('research', [r.id]);
+    const res = await call(
+      'POST',
+      '/tasks/bulk',
+      {
+        ops: [
+          { op: 'create', project_id: project.id, ref: 'a', task: { title: 'Step 1', type: 'feature', priority: 1 } },
+          { op: 'create', project_id: project.id, task: { title: 'Step 2', type: 'bug', depends_on: ['a'] } },
+          { op: 'create', project_id: project.id, task: { title: 'Grant', type: 'feature', allow_tasks: true } },
+          { op: 'update', id: other.key, patch: { title: 'Renamed' } },
+          { op: 'delete', id: other.key },
+          { op: 'action', id: other.key, action: 'start' },
+        ],
+      },
+      rr,
+    );
+    expect(res.status).toBe(200);
+    const results = (res.body as unknown as { results: { ok: boolean; task?: Task; error?: { code: string } }[] })
+      .results;
+    expect(results.map((x) => x.ok)).toEqual([true, true, false, false, false, false]);
+    expect(results[0]!.task).toMatchObject({ status: 'backlog', type: 'feature', priority: 1 });
+    expect(results[1]!.task).toMatchObject({ status: 'backlog', type: 'bug', depends_on: [results[0]!.task!.id] });
+    for (const x of results.slice(2)) expect(x.error?.code).toBe('forbidden');
+    expect(mdb.repos.tasks.get(other.id)).toMatchObject({ title: 'Someone else', status: 'ready' });
   });
 
   it('a run cannot widen allow_tasks on an existing task; dev runs may file with it', async () => {

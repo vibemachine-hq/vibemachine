@@ -20,6 +20,8 @@ project's dev and test runs.
 ## Rules
 - Write only under \`docs/design/**\`. A run that changes anything else is refused when it
   ends: nothing of it is merged. Never touch product code, tests or other docs.
+- Implementation tasks your design needs (any type; several at once with \`vibem task bulk\`) land in \`backlog\` for
+  the reviewer; as \`ready\` only when your task allows it (\`allows tasks: yes\`).
 - Draw every state the screen has: empty, loading, filled, error, dialogs, long and non-Latin text; at 1280 px (desktop)
   and 390 px (phone) wide, without horizontal scrolling on the phone.
 - English only in the UI text. Plausible content, never real personal data.
@@ -52,8 +54,9 @@ exports[`sideRoutes / path guard / harness > research harness (snapshot) 1`] = `
   (\`file:line\`) or commit.
 - Write only under \`docs/proposals/**\`, \`docs/research/**\`. A run that changes anything else is refused when it
   ends: nothing of it is merged. Findings that are not documents go to memory (\`vibem memory add … --kind fact\`).
-- No implementation tasks unless the task allows them (\`allows tasks: yes\` in \`vibem task show\`); they are then filed
-  as \`backlog\` for the owner or a controller to review. Otherwise they go into the proposal's phased plan.
+- File the follow-ups your proposal needs (any type, your priority; several at once with \`vibem task bulk\`): they land
+  in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
+  yes\` in \`vibem task show\`).
 - A task filed for another one (\`for: <KEY>\`) answers that task: your handoff is copied to its handoff at review.
 - Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; the guard stops
   the run at the next). Count your findings before you file any: if there are more, raise the limit once to exactly

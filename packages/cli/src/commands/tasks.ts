@@ -102,7 +102,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['for', k(t.for_task_id)],
-    ['allows tasks', t.allow_tasks ? 'yes (as backlog)' : ''],
+    ['allows tasks', t.allow_tasks ? 'yes (ready follow-ups)' : ''],
     ['depends on', t.depends_on?.map(k)],
     ['waiting on', k(t.waiting_on)],
     ['owner review', t.owner_review ? 'yes' : ''],
@@ -235,7 +235,7 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   },
   'allow-tasks': {
     type: 'boolean',
-    description: 'a research run on it may file implementation tasks (as backlog)',
+    description: 'research/design runs on it may file ready follow-ups (without it: as backlog)',
   },
   'owner-review': { type: 'boolean', description: 'the owner approves after verification' },
   'max-attempts': { type: 'string', value: '<n>', description: 'attempts before the task blocks' },
@@ -619,7 +619,7 @@ export const taskCommands: Command[] = [
       title: { type: 'string', value: '<title>', description: 'new title' },
       ...taskFieldOptions,
       'no-owner-review': { type: 'boolean', description: 'no owner approval' },
-      'no-allow-tasks': { type: 'boolean', description: 'research runs on it file no implementation tasks' },
+      'no-allow-tasks': { type: 'boolean', description: 'research/design runs on it file follow-ups as backlog' },
       status: {
         type: 'string',
         value: `<${STATUSES.join('|')}>`,
@@ -672,7 +672,7 @@ export const taskCommands: Command[] = [
   {
     path: ['task', 'bulk'],
     summary:
-      'apply many task ops: JSON {"ops":[…]} or [ … ] from stdin or -f; create ops default to --project; exit 1 if an op failed',
+      'apply many task ops: JSON {"ops":[…]} or [ … ] from stdin or -f; create ops default to --project; runs: create ops only; exit 1 if an op failed',
     options: {
       project: projectOpt,
       file: { type: 'string', short: 'f', value: '<path|->', description: 'read the ops from a file (default stdin)' },

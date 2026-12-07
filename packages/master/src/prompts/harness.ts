@@ -208,6 +208,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '68eb74fad5b12ecb718e8109310784791db445f47afd678a10d3051aff59b696', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
     'fb4f5677b1fdac151112aa3928fbbc28854ece58edafff1b5c5a7c34ad88305b', // task VM-887 (deferred follow-ups)
     'f3fb12406fbf5273ea1b0c63310c3af8d1917d2afebe19d074570d2364e0e270', // task VM-888 (controller requests carry a cause)
+    '612517c3fcfe27e09398d06f82e5e0a5138940c6558b8603a3bbf8bf9f8ba6ce', // task VM-880 (file any type as backlog, bulk)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -224,6 +225,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'be93fcb809473ee3ecfdf3d0fa8502448a85af55c110a18640554eb78225f304', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
     '944eb97f75f19404c2a752c7b352f49db79e10cf1504f60aaa7a8cfe3b7a89a7', // task VM-887 (deferred follow-ups)
     '033bd9aec10597d266b3eff02c88d658aa406a0e0caf9a5491a1866adbef8fe3', // task VM-888 (controller requests carry a cause)
+    '9a69f303f0f89ce5b764773e54ff991eb41a4b6bba89daa3595bdd673f54651b', // task VM-880 (file any type as backlog, bulk)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

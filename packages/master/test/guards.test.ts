@@ -88,6 +88,25 @@ describe('run guards', () => {
     expect((await call('GET', '/projects/sync-music/tasks', secret)).status).toBe(401);
   });
 
+  it('bulk creates of a run count op by op: a bulk past the limit is refused whole and stops the run (VM-880)', async () => {
+    const { run, secret } = devRun();
+    const ops = (n: number, from = 0) =>
+      Array.from({ length: n }, (_, i) => ({
+        op: 'create',
+        project_id: project.id,
+        task: { title: `bulk ${from + i}` },
+      }));
+    const first = await call('POST', '/tasks/bulk', secret, { ops: ops(2) });
+    expect(first.status).toBe(200);
+    expect(mdb.repos.tasks.list(project.id)).toHaveLength(2);
+    // 2 + 2 > 3: nothing of the second request is created.
+    const over = await call('POST', '/tasks/bulk', secret, { ops: ops(2, 2) });
+    expect(over.status).toBe(429);
+    expect(over.body.error).toMatchObject({ code: 'guard_exceeded', details: { guard: 'tasks_created', limit: 3 } });
+    expect(mdb.repos.tasks.list(project.id)).toHaveLength(2);
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
+  });
+
   it('every request counts against api_calls', async () => {
     mdb.repos.projects.update(project.id, { config_overrides: { guards: { run: { dev: { api_calls: 5 } } } } });
     const { run, secret } = devRun();

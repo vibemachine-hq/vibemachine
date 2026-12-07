@@ -1838,10 +1838,12 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   When the research task goes to review, its handoff (the proposal's path and recommendation) is put in front of the
   asking task's handoff as `Findings of <KEY> (<title>): …`, so the asking task's next run reads it first; the asking
   task does not wait for it. Deleting the asking task detaches the link.
-- **Task gate (VM-225).** A side run files tasks of its own mode's types freely; any other task (implementation work)
-  only while one of its tasks has `allow_tasks` (`--allow-tasks`, set by the owner, a controller or the filing run;
-  a side run cannot set it, no run can change it later), and then always as `backlog` whatever status it asked for.
-  Without it the master answers 403 — the work goes into the proposal's phased plan instead.
+- **Task gate (VM-225, amended by VM-880).** A side run files tasks of its own mode's types as asked and tasks of any
+  other type (implementation work) as `backlog` whatever status it asked for, so the owner or a controller reviews
+  them before a run picks them up; it sets their priority. `allow_tasks` (`--allow-tasks`, set by the owner, a
+  controller or a dev run filing the task; a side run cannot set it, no run can change it later) has one meaning:
+  side runs working on the task may file `ready` follow-ups (the status they ask for). Several at once:
+  `vibem task bulk` (`POST /tasks/bulk`, create ops only for runs).
 - **Retrospectives (VM-15).** With `retrospective.every_tasks` set (global or per project; default off, each one is a
   research run), the master files one research task `Retrospective: the last N done tasks` (label `retrospective`,
   priority 3, `allow_tasks`) once that many tasks reached `done` since the previous retrospective was created —
@@ -2914,9 +2916,9 @@ target b (the task that changes it in the reason). Columns: D dev · T test (a p
 | `tasks.verify` (verify / done / reject) | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 | `tasks.release` (own `in_progress` → `ready`, with a note) | own | own | own | own | own | own | ✓ (any) | ✓ (any) | VM-885 (done): before, only the run's end released its tasks (VM-128). `vibem task release <KEY> -m <why>`: the note is appended to the handoff, the task leaves `run.task_ids`, event `task.released`; another's task 403. Released by the owner or a controller, holders are steered off it as on a status patch. |
 | `tasks.cancel_duplicate` | backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (done, owner question Q1): extends VM-243 to tasks anyone filed; `duplicate_of` open or done; started tasks and tasks another active run holds 403. The owner gets a notice (below). |
-| `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` widens rights (VM-225). |
-| `tasks.create` | ✓ | ✓ | ✓ | own types (others with `allow_tasks`) → any type, always `backlog` | same as R | ✓ | ✓ | ✓ | VM-880: `backlog` is the real protection (VM-225); requiring `allow_tasks` first adds a round-trip and no safety. |
-| `tasks.create_bulk` (creates only, counted by `tasks_created`) | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-880: the same per-task checks, one call. |
+| `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` lets side runs file `ready` follow-ups (VM-225, VM-880). |
+| `tasks.create` | ✓ | ✓ | ✓ | own types as asked, any other type as `backlog` (`ready` follow-ups with `allow_tasks`) | same as R | ✓ | ✓ | ✓ | VM-880 (done): `backlog` is the real protection (VM-225); requiring `allow_tasks` first added a round-trip and no safety. |
+| `tasks.create_bulk` (runs: create ops only, counted by `tasks_created`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-880 (done): each create op is checked like a single create; a run's update, delete and action ops fail with `forbidden`. |
 | `tasks.history_revert` (others' writes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 
 **Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not

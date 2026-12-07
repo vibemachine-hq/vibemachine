@@ -309,7 +309,7 @@ function DrawerBody({
             </span>
           </DrawerField>
         ) : null}
-        {task.allow_tasks ? <DrawerField label="Files tasks">yes, as backlog</DrawerField> : null}
+        {task.allow_tasks ? <DrawerField label="Files tasks">ready follow-ups</DrawerField> : null}
         {task.waiting_on ? (
           <DrawerField label="Waiting on">
             {/^https?:\/\//.test(task.waiting_on) ? (

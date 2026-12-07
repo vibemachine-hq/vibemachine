@@ -2374,6 +2374,13 @@ export class TaskService {
           if (!task || (own !== null && task.project_id !== own)) throw HttpError.notFound(`task not found: ${ref}`);
           return checkVersion(task, expected === undefined ? undefined : [expected]);
         };
+        // Run tokens file in bulk only (VM-880): each create is checked like a single create; their edits, deletes and
+        // status actions go through the single routes, where the run's scope applies.
+        if (who.kind === 'run' && op.op !== 'create') {
+          throw new HttpError(403, 'forbidden', `a run may only create tasks in bulk, not ${op.op} them`, {
+            field: 'op',
+          });
+        }
         let task: Task | undefined;
         switch (op.op) {
           case 'create': {
@@ -2661,9 +2668,10 @@ export class TaskService {
   }
 
   /**
-   * What a side run (VM-112/225) may file: tasks of its own mode's types as asked; anything else (implementation work)
-   * only while one of its tasks allows it (`allow_tasks`), and then always as `backlog` for the owner or a controller
-   * to review. A side run never grants `allow_tasks` itself. Returns the status to file with (or undefined: as asked).
+   * What a side run (VM-112/225, amended by VM-880) may file: tasks of its own mode's types as asked; any other type
+   * too, but as `backlog` for the owner or a controller to review — unless one of its tasks has `allow_tasks`, which
+   * lets it file `ready` follow-ups (status as asked, VM-803 Q5). A side run never grants `allow_tasks` itself.
+   * Returns the status to file with (or undefined: as asked).
    */
   private sideRunGate(projectId: string, input: ParsedCreate, who: TaskActor): TaskStatus | undefined {
     if (who.kind !== 'run' || !isSideMode(who.mode)) return undefined;
@@ -2676,16 +2684,8 @@ export class TaskService {
     const types = this.sideModesOf(projectId).find((r) => r.mode === mode)?.types ?? [mode];
     if (types.includes(input.type ?? 'feature')) return undefined;
     const run = this.repos.runs.get(who.runId);
-    const allowing = this.repos.tasks.getMany(run?.task_ids ?? []).find((t) => t.allow_tasks);
-    if (!allowing) {
-      throw new HttpError(
-        403,
-        'forbidden',
-        `a ${mode} run files no implementation tasks unless its task allows it (allow_tasks); write them into the proposal instead`,
-        { field: 'type', mode },
-      );
-    }
-    return 'backlog';
+    const allowing = this.repos.tasks.getMany(run?.task_ids ?? []).some((t) => t.allow_tasks);
+    return allowing ? undefined : 'backlog';
   }
 
   /**

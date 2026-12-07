@@ -168,7 +168,7 @@ describe('vibem task', () => {
     );
     const fourth = (await vibem(['task', 'show', k4])).out;
     expect(fourth).toContain(`for: ${k2}`);
-    expect(fourth).toContain('allows tasks: yes (as backlog)');
+    expect(fourth).toContain('allows tasks: yes (ready follow-ups)');
     expect((await vibem(['task', 'set', k4, '--for', 'none', '--no-allow-tasks'])).code).toBe(0);
     expect(parse<Task>((await vibem(['task', 'show', k4, '--json'])).out)).toMatchObject({
       for_task_id: null,
