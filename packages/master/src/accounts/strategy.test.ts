@@ -1,7 +1,7 @@
 // Account strategy (VM-968, VM-946): balanced / pace ranking from provider utilization and capacity estimates.
 import type { Account, UsageWindow } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { explainChoice, PACE_FIVE_HOUR_MAX, rankAccounts } from './strategy.js';
+import { accountHeadroom, explainChoice, PACE_FIVE_HOUR_MAX, rankAccounts } from './strategy.js';
 
 const NOW = Date.parse('2026-12-06T12:00:00.000Z');
 const H = 3_600_000;
@@ -261,5 +261,40 @@ describe('rankAccounts: implausible capacity estimates (VM-1163)', () => {
     const codex = { ...planned('codex-a', 0.1, 0.5, 50, 500, null), provider: 'codex' as const };
     const r = rankAccounts([codex, trofa], 'balanced', NOW, 1);
     expect(r.scores.find((s) => s.name === 'claude-trofa')!.weekly.discarded_usd).toBeUndefined();
+  });
+});
+
+describe('accountHeadroom (VM-1191)', () => {
+  it('is what the tighter window has left: capacity × (1 − utilization)', () => {
+    // 5-hour: $4 at 50 % → $8 capacity, $4 left; weekly: $10 at 20 % → $50, $40 left.
+    expect(accountHeadroom(acct('a', 0.5, 0.2, { cost5: 4, cost7: 10 }), NOW)).toEqual({
+      usd: 4,
+      window: '5-hour',
+      utilization: 0.5,
+      capacity_usd: 8,
+      capacity_from: 'measured',
+    });
+    expect(accountHeadroom(acct('a', 0.1, 0.9, { cost5: 1, cost7: 45 }), NOW)).toMatchObject({
+      window: 'weekly',
+      capacity_usd: 50,
+    });
+  });
+
+  it('is unknown for API keys, unreported windows and accounts without a capacity', () => {
+    expect(accountHeadroom(acct('k', 0.5, 0.5, { cost5: 1, cost7: 1, kind: 'api_key' }), NOW)).toBeNull();
+    expect(accountHeadroom(acct('n', null, null), NOW)).toBeNull();
+    expect(accountHeadroom(acct('z', 0.5, 0.5), NOW)).toBeNull(); // nothing measured, no plan
+  });
+
+  it("uses the plan's nominal capacity when nothing is measured or the measurement is implausibly small", () => {
+    // Max 5x: $50 per 5 hours nominal. Nothing measured: 90 % used → $5 left.
+    const p = accountHeadroom({ ...acct('p', 0.9, null), plan: 'max_5x' }, NOW)!;
+    expect(p.usd).toBeCloseTo(5);
+    expect(p.capacity_from).toBe('plan');
+    // $0.01 at 50 % measures $0.02, below 1/5 of $50: the plan's figure wins.
+    expect(accountHeadroom({ ...acct('q', 0.5, null, { cost5: 0.01 }), plan: 'max_5x' }, NOW)).toMatchObject({
+      usd: 25,
+      capacity_from: 'plan',
+    });
   });
 });

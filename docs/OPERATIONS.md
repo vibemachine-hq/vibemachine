@@ -29,6 +29,33 @@ updated.
 To go back, check out the previous version, rebuild and start it, and restore the backup taken before the upgrade:
 a database migrated by a newer version is not supported by an older one.
 
+### Upgrade through a pipeline
+
+The same upgrade as a pipeline (task VM-1025), so an update is one button with a backup first, a health and smoke
+check after and an automatic rollback: [`docs/pipelines/self-update.yaml`](pipelines/self-update.yaml) runs
+[`scripts/self-update.sh`](../scripts/self-update.sh) on the master's host over SSH.
+
+1. On the host: a user that may run `docker` (and `docker compose`) with an SSH key for the master; the script from
+   this repo at a fixed path (`SELF_UPDATE_SCRIPT`).
+2. In the vault (global, owner only): `SELF_UPDATE_SSH_KEY` (the SSH key; a controller's secret window can generate the pair)
+   and `SELF_UPDATE_TOKEN` (an owner API token, `vibem token create`, for the backup).
+3. Edit the template's host, user, URLs and vars (`SELF_UPDATE_CONTAINER`, `SELF_UPDATE_URL`,
+   `SELF_UPDATE_PULL_IMAGE`: a registry image per tag, or empty for an image built on the host), then
+   `vibem pipeline add -f self-update.yaml --global` and `vibem pipeline test self-update --global --var TAG=<tag>`.
+4. Update: `vibem pipeline run self-update --global --var TAG=<tag>` (or Run on the Pipelines page). Approval is on:
+   the run waits for the owner's card unless the owner starts it.
+
+What it does: `backup` (through the API, waits for the job); `update` records the running tag and starts the update
+detached (pull, `docker compose up -d` with `VIBEM_TAG=<tag>`, then the container's health check must pass within
+`SELF_UPDATE_HEALTH_TIMEOUT`, 180 s); the master restarts here, and the `wait` step (marked
+`resume_after_restart`) continues on the new master. An unhealthy start rolls back by itself: the backup goes back
+(`vibem-master restore --force`; an older version cannot read a database a newer one migrated) and the previous tag
+starts. A failed `health` or `web` check after a healthy start runs the `restore` rollback step, which does the same.
+The state and the log of each update are in `/var/tmp/vibem-self-update/<pipeline run>/` on the host.
+`SELF_UPDATE_UPDATE_CMD` and `SELF_UPDATE_ROLLBACK_CMD` replace the pull/compose and restore commands for an
+installation that builds its own images. Nodes in containers update from the master as before (the node's page ›
+Update node).
+
 ## Backups
 
 The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in

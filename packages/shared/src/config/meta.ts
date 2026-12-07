@@ -1382,6 +1382,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'runs',
     },
+    'pipelines.agent.max_token_cap': {
+      label: 'Agent step token cap limit',
+      description:
+        'The highest token cap a pipeline agent step may set. A step without a cap, above this, or whose account ' +
+        'has less headroom than the cap costs is skipped with a note; a run that passes its cap is stopped.',
+      control: { kind: 'number', min: 1000, max: 10_000_000, step: 1000 },
+      effect: 'immediate',
+      unit: 'tokens',
+    },
     'cluster.slice_hours': {
       label: 'Fair share slice',
       description:

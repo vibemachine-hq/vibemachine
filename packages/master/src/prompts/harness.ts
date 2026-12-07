@@ -45,6 +45,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   \`diff\` (before/after of a config, prompt, lane or pipeline change; \`apply\` = its owner-only call), \`form\`
   (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the owner
   applies). Away from the chat: one question per inbox card; related ones share a group.
+- Deploys and commands on servers are pipelines (\`vibem pipeline ls\`); plan new ones with the \`pipeline-planning\` skill.
 - Long work you started (package sync, node update, manual run): \`vibem chat progress job|run <id>\` shows it live;
   the outcome is your next message.
 - Check back later yourself: \`vibem chat follow-up --when merged:<KEY>|in:2h|… "<what to do>"\` wakes you with it.
@@ -269,6 +270,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '8c443160df8b7563540a9c3c26788dfa3906266fdf593d20f1cc8127188f365e', // merge VM-1107 (VM-1106 controller rules + progress cards)
     '6ab70766467da08450a8f8d366170d999be6820a0231ce3ce0c63f525a03da84', // task VM-1002 (follow-ups)
     '2a40040452747506cbf3c735eca35442b6039d7440ae65de7ceef32c1b21b3dc', // task VM-1003 (tables and charts)
+    '838c9558090def9ea4c5bdefb013790f9b916d361e42e8b360848c0186869f41', // task VM-992 (deploys and commands on servers are pipelines)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

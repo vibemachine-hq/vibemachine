@@ -239,6 +239,8 @@ import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
 import { DockerTarget } from './pipelines/targets/docker.js';
+import { AgentTarget } from './pipelines/targets/agent.js';
+import { accountHeadroom } from './accounts/strategy.js';
 import { HttpTarget } from './pipelines/targets/http.js';
 import { NodeTarget } from './pipelines/targets/node.js';
 import { SshTarget, type SshTargetOptions } from './pipelines/targets/ssh.js';
@@ -271,7 +273,7 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
-import type { Config, ExtensionRegistry, IntegrationAdapter, MergeBranchResult } from '@vibem/shared';
+import type { Config, ExtensionRegistry, IntegrationAdapter, MergeBranchResult, RunPreview } from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
@@ -506,6 +508,8 @@ export interface AppDeps {
     minuteMs?: number;
     abortGraceMs?: number;
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+    /** How often an agent step reads its run's state (VM-1190; default 2000 ms). */
+    agentPollMs?: number;
   };
   /** The Telegram Bot API (task 88); fetch by default, a fake in tests. */
   telegramApi?: TelegramApi;
@@ -3996,13 +4000,58 @@ export async function buildApp({
               : {}),
           };
         };
-        stepTargets = pipelineTargets ?? {
-          ssh: new SshTarget({
-            ...pipelineSsh,
-            pins: hostKeyPins,
+        // Agent steps (VM-1190): a run of the project with the step's instruction; its verdict is the result. Tests'
+        // fake targets keep the real one unless they pass their own.
+        const agentTarget = runService
+          ? {
+              agent: new AgentTarget({
+                start: (projectId, mode, step) => {
+                  const project = db.repos.projects.get(projectId);
+                  if (!project) throw new Error("the pipeline's project no longer exists");
+                  return runService.start(project, { mode }, 'pipeline', { pipelineStep: step });
+                },
+                get: (id) => db.repos.runs.get(id),
+                stop: async (id, why) => {
+                  const run = db.repos.runs.get(id);
+                  if (run) await runService.stop(run, 'pipeline', why);
+                },
+                summary: (run) => runSummaries?.find(run)?.body ?? null,
+                maxTokenCap: (projectId) =>
+                  resolveConfig({
+                    global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+                    project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+                  }).config.pipelines.agent.max_token_cap,
+                // A dry start (VM-1191): the model and account the run would get, and that account's headroom.
+                preview: async (projectId, mode) => {
+                  const project = db.repos.projects.get(projectId);
+                  if (!project) throw new Error("the pipeline's project no longer exists");
+                  let preview: RunPreview | undefined;
+                  await runService.start(project, { mode }, 'pipeline', {
+                    dryRun: true,
+                    onDryRun: (p) => (preview = p),
+                  });
+                  if (!preview) throw new Error('the run preview gave no answer');
+                  const account = preview.account ? db.repos.accounts.get(preview.account.id) : undefined;
+                  return {
+                    model: preview.model,
+                    account: preview.account?.name ?? null,
+                    headroom: account ? accountHeadroom(account, now()) : null,
+                  };
+                },
+                ...(pipelineTiming?.agentPollMs !== undefined ? { pollMs: pipelineTiming.agentPollMs } : {}),
+              }),
+            }
+          : {};
+        stepTargets = {
+          ...agentTarget,
+          ...(pipelineTargets ?? {
+            ssh: new SshTarget({
+              ...pipelineSsh,
+              pins: hostKeyPins,
+            }),
+            http: new HttpTarget(),
+            ...(nodeScripts ? nodeTargets(nodeScripts) : {}),
           }),
-          http: new HttpTarget(),
-          ...(nodeScripts ? nodeTargets(nodeScripts) : {}),
         };
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({

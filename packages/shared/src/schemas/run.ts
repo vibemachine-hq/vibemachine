@@ -394,6 +394,44 @@ export const RunPushedTip = named(
 export type RunPushedTip = z.infer<typeof RunPushedTip>;
 
 /**
+ * The pipeline step a run works on (task VM-1190, SPEC §17.45.10): an `agent` step's run gets its instruction and the
+ * inputs' values instead of the task loop, and reports a verdict. Set by the pipeline executor only, never by the API.
+ */
+export const RunPipelineStep = named(
+  'RunPipelineStep',
+  z.object({
+    pipeline_run_id: Ulid,
+    pipeline: z.string(),
+    step: z.string(),
+    instruction: z.string(),
+    /** Input name (a var, or `step.key` of an earlier step's output) → its value. */
+    inputs: z.record(z.string(), z.string()),
+  }),
+);
+export type RunPipelineStep = z.infer<typeof RunPipelineStep>;
+
+/** `vibem verdict pass|fail -m <why>` of a pipeline step's run (task VM-1190): the step's result. */
+export const RunVerdict = named(
+  'RunVerdict',
+  z.object({
+    result: z.enum(['pass', 'fail']),
+    message: z.string(),
+    at: Timestamp,
+  }),
+);
+export type RunVerdict = z.infer<typeof RunVerdict>;
+
+/** `POST /runs/:id/verdict` (task VM-1190): the run's own verdict; a later one replaces it. */
+export const RunVerdictRequest = named(
+  'RunVerdictRequest',
+  z.strictObject({
+    result: z.enum(['pass', 'fail']),
+    message: z.string().trim().min(1).max(4000),
+  }),
+);
+export type RunVerdictRequest = z.infer<typeof RunVerdictRequest>;
+
+/**
  * One writable repo of a running run's session, read by its node (task VM-944, protocol 39 `run.git_status`): the run
  * branch, its commits since the session base and the newest one. `shas` = the commit ids, newest first (at most
  * {@link RUN_GIT_STATUS_MAX_SHAS}); `error` = the node could not read the repo (the other fields are then empty).
@@ -651,6 +689,10 @@ export const Run = named(
      * and each push on demand; null/absent = no push recorded.
      */
     pushed: z.record(z.string(), RunPushedTip).nullable().optional(),
+    /** The pipeline step the run works on (task VM-1190); null/absent for every other run. */
+    pipeline_step: RunPipelineStep.nullable().optional(),
+    /** Its verdict (`vibem verdict`); null until it gives one. */
+    verdict: RunVerdict.nullable().optional(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );
@@ -881,6 +923,8 @@ export const RunPreview = named(
     overcommit: z.string().nullable(),
     /** One line per node: why it was taken or refused. */
     placement: z.array(z.string()),
+    /** The account the run would use (VM-1191: an agent step's headroom check); absent from older masters. */
+    account: z.object({ id: Ulid, name: z.string() }).nullable().optional(),
   }),
 );
 export type RunPreview = z.infer<typeof RunPreview>;

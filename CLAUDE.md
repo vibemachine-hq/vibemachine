@@ -118,6 +118,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine.
+- Self-update (task VM-1025): `scripts/self-update-it.sh` runs `scripts/self-update.sh` (the self-update pipeline's
+  host script) against a throwaway compose project `vibem-test-selfupdate` (alpine images with a real HEALTHCHECK,
+  32 MB): healthy update, unhealthy image (backup restore + previous tag), rollback. Runs inside runs too.
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
   tree's build copied in (no image build, no bind mounts; a base image whose node_modules lack a dependency of the tree

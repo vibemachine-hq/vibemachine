@@ -16,7 +16,9 @@
  * - **Results**: events `pipeline.started|succeeded|failed|cancelled`; a failed run keeps one open, non-blocking inbox
  *   item per pipeline (updated by later failures, resolved by the next success).
  * - A run interrupted by a master shutdown or restart fails and is never repeated on its own (a deploy must not run
- *   twice unasked); rerun it from the step.
+ *   twice unasked); rerun it from the step. Except a step marked `resume_after_restart` (a wait or a check that is safe
+ *   to repeat, VM-1025: a pipeline that updates this very master): interrupted there, the run goes back to the queue
+ *   and continues at that step after the restart.
  */
 import {
   PIPELINE_OUTPUT_MAX_BYTES,
@@ -639,6 +641,19 @@ export class PipelineRunService {
           ? !job || job.status !== 'running'
           : run.job_id !== null && (!job || job.status !== 'queued');
       if (!lost) continue;
+      const step = run.status === 'running' ? this.resumableStep(run, run.steps) : undefined;
+      if (step) {
+        // Interrupted in a step that is safe to repeat: back to the queue with a new job (dispatch below).
+        const requeued = this.runs.update(
+          run.id,
+          { status: 'queued', job_id: null, error: null, steps: this.resetFrom(run.steps, step) },
+          ['running'],
+        );
+        if (requeued) {
+          this.publishResumed(requeued, step);
+          continue;
+        }
+      }
       const ended = this.runs.update(run.id, {
         status: 'failed',
         error: 'interrupted by a master restart: rerun it from the step',
@@ -650,6 +665,69 @@ export class PipelineRunService {
       if (ended) this.finished(ended);
     }
     for (const id of pipelines) this.dispatch(id);
+  }
+
+  /**
+   * The step a restart interrupted when it is marked `resume_after_restart` (main steps only): the first main step
+   * that did not succeed (running, cancelled by the shutdown, or not started yet), every earlier one succeeded or
+   * skipped, and no rollback started.
+   */
+  private resumableStep(run: PipelineRun, steps: readonly PipelineRunStep[]): string | undefined {
+    if (steps.some((s) => s.phase === 'rollback' && s.status !== 'pending')) return undefined;
+    const current = steps.find((s) => s.phase === 'main' && s.status !== 'succeeded' && s.status !== 'skipped');
+    if (!current || !['running', 'cancelled', 'pending'].includes(current.status)) return undefined;
+    let def: PipelineDefinition;
+    try {
+      def = this.definition(run.pipeline_id, run.pipeline_version);
+    } catch {
+      return undefined;
+    }
+    const step = def.steps.find((s) => s.name === current.name);
+    return step?.resume_after_restart ? current.name : undefined;
+  }
+
+  /** The steps with `name` and every later one pending again; earlier results and outputs stay. */
+  private resetFrom(steps: readonly PipelineRunStep[], name: string): PipelineRunStep[] {
+    const at = steps.findIndex((s) => s.phase === 'main' && s.name === name);
+    return steps.map((s, i) =>
+      i < at
+        ? s
+        : {
+            ...s,
+            status: 'pending',
+            attempts: 0,
+            exit_code: null,
+            started_at: null,
+            ended_at: null,
+            duration_ms: null,
+            outputs: {},
+            error: null,
+          },
+    );
+  }
+
+  /** A shutdown aborted the run: requeue it at a resumable step (the step name), else undefined. */
+  private resumeAfterShutdown(ex: Execution): string | undefined {
+    const step = this.resumableStep(ex.run, ex.steps);
+    if (!step) return undefined;
+    const requeued = this.runs.update(
+      ex.run.id,
+      { status: 'queued', error: null, steps: this.resetFrom(ex.steps, step) },
+      ['running'],
+    );
+    if (!requeued) return undefined;
+    this.publishResumed(requeued, step);
+    return step;
+  }
+
+  private publishResumed(run: PipelineRun, step: string): void {
+    this.deps.events?.publish({
+      type: 'pipeline.resumed',
+      actor: `pipeline:${run.pipeline_id}`,
+      ...(run.project_id ? { project_id: run.project_id } : {}),
+      summary: `pipeline ${run.pipeline_name}: interrupted by a master restart, resumes at step ${step}`,
+      data: { id: run.id, pipeline_id: run.pipeline_id, pipeline: run.pipeline_name, step } as unknown as JsonObject,
+    });
   }
 
   // ── running ────────────────────────────────────────────────────────────────
@@ -682,6 +760,12 @@ export class PipelineRunService {
       status = 'cancelled';
       error = this.runs.get(runId)?.error ?? 'cancelled';
     } else if (reason === 'shutdown') {
+      const resumed = ex ? this.resumeAfterShutdown(ex) : undefined;
+      if (resumed) {
+        // The job service queues the job again: after the restart it runs the run from the resumable step.
+        ctx.log(`interrupted by master shutdown at step ${resumed}: the run resumes there after the restart`);
+        return { run_id: runId, status: 'queued', resume_at: resumed };
+      }
       status = 'failed';
       error = 'interrupted by master shutdown: rerun it from the step';
     }
@@ -824,6 +908,7 @@ export class PipelineRunService {
       save();
       log.note(`${rec.name}: attempt ${attempt}/${maxAttempts} on ${kind}`);
       let error: string | null = null;
+      let skipped: string | null = null;
       if (!target) {
         error = `no ${kind} target on this master yet (VM-848 and later add them)`;
       } else {
@@ -858,6 +943,8 @@ export class PipelineRunService {
           ]);
           if (res === 'gave_up') {
             error = `the ${kind} target did not stop within ${Math.round(this.graceMs / 1000)} s`;
+          } else if (res.skipped) {
+            skipped = res.skipped;
           } else {
             rec.exit_code = res.exit_code;
             if (res.exit_code !== 0) error = `exit code ${res.exit_code}`;
@@ -889,6 +976,19 @@ export class PipelineRunService {
         }
       }
       log.end();
+      if (skipped && !error) {
+        // The target decided not to run it (an agent step without enough token headroom, VM-1191): the run goes on.
+        rec.error = `skipped: ${ex.redactor.redact(skipped)}`;
+        log.note(`${rec.name}: ${rec.error}`);
+        rec.ended_at = this.iso();
+        rec.duration_ms = this.now() - started;
+        rec.status = 'skipped';
+        rec.outputs = {};
+        delete ex.outputs[rec.name];
+        log.flush();
+        save();
+        return true;
+      }
       rec.error = error ? ex.redactor.redact(error) : null;
       log.note(
         error

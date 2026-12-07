@@ -123,6 +123,14 @@ export function registerRunRoutes(
     });
   }
   if (runs) {
+    registerRoute(api, routes.writeRunVerdict, deps, ({ params, body, principal }) => {
+      const run = runs.load(params.id);
+      const grant = principal?.grant;
+      if (grant?.kind !== 'run' || grant.run !== run.id) {
+        throw new HttpError(403, 'forbidden', 'only the run itself gives its verdict');
+      }
+      return runs.verdict(run, body);
+    });
     registerRoute(api, routes.listRuns, deps, ({ query, principal }) => {
       // Run tokens (VM-883): research, design and chat runs list every run of their project; dev, test and merge
       // runs their own run and related runs (sharing a task they hold).

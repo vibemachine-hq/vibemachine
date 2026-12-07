@@ -3292,7 +3292,10 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts),
   `file-bug` (task VM-890: reproduce, evidence with ids, the code behind it, duplicate search, file, two lines to the
-  owner; the global controller harness section "Finding and filing VibeMachine bugs" points at it);
+  owner; the global controller harness section "Finding and filing VibeMachine bugs" points at it),
+  `pipeline-planning` (task VM-992, §17.45: read what exists, ask only the missing target, trigger and secrets in one
+  window, draft the §17.45.1 YAML with command steps, add it disabled and dry-run it, show the plan as a `diff` window,
+  enable it after the owner's OK, offer a first manual run);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
@@ -3314,8 +3317,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`, `file-bug`; chat none. The global controller additionally gets `project-setup`,
-  `node-and-accounts`, `owner-checks` and `file-bug` (kept when the owner's global `skills.controller` list drops it)
+  `troubleshoot-runs`, `file-bug`, `pipeline-planning`; chat none. The global controller additionally gets
+  `project-setup`, `node-and-accounts`, `owner-checks`, `file-bug` and `pipeline-planning` (the last two kept when the owner's global `skills.controller` list drops it)
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
@@ -6421,7 +6424,8 @@ rollback_steps:
   - {name: restore, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: WEB_DEPLOY_KEY}}, run: "./rollback.sh"}
 ```
 **Step** `{name (unique in the pipeline), target, run (command) | request (HTTP) | instruction (agent), env {k: v},
-timeout_minutes (15), retries (0) + retry_delay_seconds (30), on_failure stop | continue | rollback (stop)}`.
+timeout_minutes (15), retries (0) + retry_delay_seconds (30), on_failure stop | continue | rollback (stop),
+resume_after_restart (false; VM-1025: a step safe to repeat, see §17.45.5)}`.
 **Values reach steps as environment variables, never as text pasted into a command**: `vars`, the pipeline's
 `secrets`, the trigger (`VIBEM_TRIGGER_TYPE`, `VIBEM_TRIGGER_REF`, `VIBEM_TRIGGER_SHA`, `VIBEM_TRIGGER_JSON` — event
 text is agent-written, so it is never interpolated into shell text), the run (`VIBEM_PIPELINE`, `VIBEM_PIPELINE_RUN`)
@@ -6470,6 +6474,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   timeout_minutes, token_cap, account?}` starts a run of the project with the instruction and the inputs; the step
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
+  *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
+  pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
 
 *Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
 (problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small
@@ -6597,6 +6603,11 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
 
+- **Resume after a restart** (VM-1025): a run that a master shutdown or crash interrupts in a step marked
+  `resume_after_restart` (a wait or a check, safe to repeat), with every earlier main step succeeded or skipped and no
+  rollback started, goes back to `queued` at that step (event `pipeline.resumed`) and continues on the restarted
+  master with the earlier results and outputs; any other step still fails the run.
+
 *Implemented (VM-988):* `packages/master/src/pipelines/executor.ts`. The pipelines' job queue is a second
 `JobService` that takes only `pipeline_run` jobs (`kinds.only`; the main queue leaves them out and hands their cancel
 and retry to it); `pipelines.max_parallel` is read on every tick. A pipeline holds one job at a time: the next queued
@@ -6631,6 +6642,12 @@ API `/pipelines` (`GET|POST`, `GET|PATCH|DELETE /pipelines/:id`, `/history`, `/r
 (VM-987, VM-988), UI: a Pipelines page per project and a global one (list, editor with steps, targets, secrets,
 triggers and rules, a YAML view, runs with step logs, Rerun from here, Cancel; VM-990), the controller skill
 `vibem:pipeline-planning` (VM-992).
+*Implemented (VM-992):* `pipeline-planning` in `packages/master/src/skills/builtin.ts`, a default of
+`skills.controller` and of the global controller. There is no dry-run of an unsaved definition: the skill adds the
+draft with `enabled: false` (no trigger fires, no manual run) and enables it after the owner's OK. Both controller
+harnesses say that deploys and commands on servers are pipelines. *VM-997:* the skill asks choices in a `questions`
+window and credentials only through the `secret` window (pasted, picked or a generated SSH key pair whose public key
+the owner installs); the YAML names the secret, never a value (scenario `scenarios-pipeline-planning.e2e.test.ts`).
 *Implemented (VM-990):* `packages/web/src/pages/pipelines/`. The project tab sits behind More with the other setup
 tabs (`/projects/<slug>/pipelines[/<name>[/runs[/<run>]]]`, `_new` for a new one); `/pipelines` (main navigation)
 lists every pipeline and edits the global ones. The editor sends every definition field on save (so removing
@@ -6639,6 +6656,55 @@ takes its default. Test and Run use the saved version (disabled while there are 
 name from the vault (never a value); node and docker-target pickers come from the nodes, portainer/kubernetes from
 the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
 ended run whose earlier steps succeeded or were skipped, as the master allows.
+*VM-1192:* new steps are command steps (node; ssh in global pipelines); the target picker lists the agent check apart
+("Only when a script cannot check it", project pipelines only) and its form opens with a hint, modes test/research,
+the instruction, inputs (typed, or picked from the vars and `<step>.` of the steps before it) and a token cap
+(200,000 by default). Its note shows the expected cost: the cap and what a typical run of the mode used in the project
+over 30 days (`GET /runs/stats?group_by=mode`: input + output + cache writes per ended run), with a warning when that
+is above the cap. The `account` field is not offered (refused at save, §17.45.10).
+
+#### 17.45.9 Updating VibeMachine itself (VM-1025)
+The self-update pipeline replaces the manual redeploy: `docs/pipelines/self-update.yaml` (global, approval on, manual
+trigger with `--var TAG=<tag>`) runs `scripts/self-update.sh` on the master's host through `ssh` steps (a node never
+deploys its own instance, §17.12): `backup` (`POST /backup` with an owner token from the vault, waits for the job),
+`update` (records the running tag as output `previous`, starts the update detached so the master's restart does not
+end it), `wait` (`resume_after_restart`: the update's result; the script itself rolls back an unhealthy start by
+restoring the backup with `vibem-master restore --force` and starting the previous tag), `health` and `web` (http
+checks, resumable, `on_failure: rollback`) and the rollback step `restore` (the same restore and previous tag,
+detached). The update is `docker compose up -d` of the master service with `VIBEM_TAG=<tag>` (the compose project,
+directory and files from the container's labels), after an optional pull of a registry image per tag; healthy means
+the image's own health check (`images/vibemachine/healthcheck.sh`). Installation-specific builds replace the update
+and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). Nodes keep their own update path
+(§17.12, the node page's Update node). Runbook: `docs/OPERATIONS.md` "Upgrade through a pipeline". Scenario:
+`packages/master/test/pipeline-self-update.test.ts` (a throwaway master restarted by every compose up: healthy
+update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
+images; runs inside runs).
+
+#### 17.45.10 Agent steps (VM-1190)
+An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor
+`pipeline`) that carries `run.pipeline_step {pipeline_run_id, pipeline, step, instruction, inputs}`: the inputs are the
+values of the named vars (the run's vars over the pipeline's) and earlier steps' outputs (`step.key`), never secrets.
+Its prompt replaces the mode's harness and task loop with the step (`pipelines/agent-prompt.ts`: do only the
+instruction, take no tasks, give a verdict, write a summary): no task, no review queue, no test role, no last-summary
+of the mode; `tasks/next` answers such a run no task with the reason; its summary is tagged `pipeline` instead of
+the mode, and a test summary's "go on" nudge never applies. The run reports `vibem verdict pass|fail -m <why>`
+(`POST /runs/:id/verdict`, its own token only, 409 for any other run or an ended one; stored as `run.verdict
+{result, message, at}`, a later one replaces it; event `run.verdict`). The target polls the run until it ends and
+passes on `pass` only: `fail`, no verdict and a stopped or failed run fail the step. The step log gets the run id, how
+it ended, its summary (`vibem summary` or the generated one) and the verdict; outputs `run_id` and `verdict`
+(`pass|fail|none`). Timeout, cancel and shutdown stop the run. Scenario:
+`packages/master/test/scenarios-pipeline-agent.e2e.test.ts`.
+
+*Token cap (VM-1191).* Before the start the step is **skipped** with a note (step status `skipped`, the note as its
+`error`, the pipeline goes on; a target may answer `skipped` for that) when it has no `token_cap`, when the cap is above
+config `pipelines.agent.max_token_cap` (default 2,000,000), or when the account the run would get (a dry start:
+placement, model policy, account strategy) has less headroom than the cap costs: headroom = the tighter of its 5-hour
+and weekly provider windows, capacity × (1 − utilization), the capacity measured (VM-969) or the plan's nominal one
+when nothing is measured or the measurement is below 1/5 of it (as in the ranking, VM-1163); the cap's cost = cap ×
+the model's input price. API-key accounts and windows never reported are not bounded. During the run its tokens
+(input + output + cache writes; cache reads do not count) are watched: past the cap the run is stopped and the step
+fails (`token cap reached`); a run that ended past it (the last turn's usage arrives with the end) fails it too. The
+dry-run lists `token cap` and `headroom` checks (`warn` when the step would be skipped).
 
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):

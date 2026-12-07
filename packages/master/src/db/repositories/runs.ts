@@ -3,6 +3,7 @@ import {
   type Provider,
   type Run,
   type RunMode,
+  type RunPipelineStep,
   type RunResources,
   type RunStamps,
   type RunStatus,
@@ -42,6 +43,7 @@ export interface RunInput {
   runtime?: 'docker' | 'host';
   stamps?: Partial<RunStamps>;
   resources?: RunResources | null;
+  pipeline_step?: RunPipelineStep | null;
 }
 
 export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at' | 'stamps'>> & {
@@ -99,6 +101,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
             runtime: input.runtime ?? 'docker',
             stamps: { ...EMPTY_RUN_STAMPS, ...input.stamps },
             resources: input.resources ?? null,
+            pipeline_step: input.pipeline_step ?? null,
           })
           .returning()
           .get(),

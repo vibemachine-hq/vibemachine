@@ -38,6 +38,7 @@ describe('built-in skills', () => {
         'node-and-accounts',
         'node-provision',
         'owner-checks',
+        'pipeline-planning',
         'project-config',
         'project-setup',
         'roadmap-planning',

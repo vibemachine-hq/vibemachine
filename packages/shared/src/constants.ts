@@ -43,6 +43,7 @@ export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = [
   'node-and-accounts',
   'owner-checks',
   'file-bug',
+  'pipeline-planning',
 ];
 
 /** What a run asks the project controller to do (task VM-244); `other` for anything else. */

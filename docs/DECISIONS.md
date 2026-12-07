@@ -3997,3 +3997,36 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `notifications.allow_approvals` says; and while a Telegram turn runs (until its result, 30 min at most) the global
   controller answers no approval itself, whatever `controllers.allow_approvals` says. Messages and button presses from
   other chats are ignored and recorded as `telegram.ignored` activity (chat id only, no text).
+- **2026-12-07 — The pipeline-planning skill dry-runs a disabled draft (task VM-992).** `vibem pipeline test` takes a
+  saved pipeline (there is no dry-run of an unsaved definition), so "dry-run, show, create after the owner's OK" is
+  done as: add the draft with `enabled: false` (no trigger fires it, a manual run is refused), test it, show the plan
+  in a `diff` window, then `vibem pipeline set <name> --enable` on approval, or `vibem pipeline rm` on a rejection.
+  The draft is visible on the Pipelines page as disabled meanwhile. A dry-run endpoint for unsaved YAML was not added:
+  the saved draft also gives the owner the editor's view and history. The skill is a `skills.controller` default and a
+  global controller skill (kept when the owner's own list drops it, like `file-bug`).
+- **2026-12-07 — VibeMachine updates itself through a pipeline that survives its own restart (task VM-1025).** The
+  master that runs the pipeline is the one being replaced, and a run interrupted by a restart failed (a deploy step
+  must never run twice unasked). Steps now take `resume_after_restart`: only a step that is safe to repeat (a wait,
+  a check) puts the run back in the queue when a shutdown or crash interrupts it. The update itself runs detached on
+  the host (`scripts/self-update.sh start`), so the SSH session ending with the master does not stop it; the resumable
+  `wait` step reads its result. A rollback restores the backup taken first, not only the previous image, because an
+  older version cannot read a database a newer one migrated. The template is global and has approval on (an update
+  of the platform is the owner's call); it is a file to edit (`docs/pipelines/self-update.yaml`), not a built-in
+  pipeline, because hosts, users and image sources are installation-specific.
+- **2026-12-07 — An agent step is a work run with the step instead of the task loop; its verdict is an explicit call
+  (task VM-1190).** The run is a normal `research`/`test` run of the project (its mode's config, resources, network and
+  credentials; placement and limits as any run) marked with `run.pipeline_step`, which replaces the harness and the
+  task loop by the instruction and the inputs' values; it does not reuse chat sessions (they stay open after a turn and
+  have no mode config). The result is never read from prose: `vibem verdict pass|fail -m <why>` stores `run.verdict`,
+  and the step waits for the run to end and passes on `pass` only (no verdict = fail). The step's input values are in
+  the run's record and prompt, so only vars and outputs, never secrets, can be inputs (already enforced at save).
+  Chat mode, the `account` field and global pipelines are refused at save for now (a run belongs to a project;
+  account choice is the model policy's); the token cap and headroom skip follow in VM-1191, the editor in VM-1192.
+- **2026-12-07 — An agent step's token cap counts written tokens and is checked against the account's headroom in
+  dollars (task VM-1191).** The cap counts input, output and cache-write tokens: cache reads re-read the whole context
+  on every turn and would exhaust any cap that is meaningful for the written work, while costing a tenth of an input
+  token. Provider windows are known as a share used, so headroom is estimated in USD (the account's window capacity ×
+  what is not used, the tighter window) and the cap is priced at the model's input price — a lower bound of what the
+  tokens cost, so the check skips only when the account clearly cannot hold the step. A step without a cap is skipped,
+  not run uncapped: agent steps are the exception and must say what they may spend. Skipping (not failing) keeps a
+  pipeline going when only a check could not run; the note says why.

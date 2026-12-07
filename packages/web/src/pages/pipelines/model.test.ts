@@ -3,6 +3,10 @@ import type { Pipeline, PipelineRun, PipelineRunStep, PipelineStep } from '@vibe
 import { describe, expect, it } from 'vitest';
 import {
   agentCostText,
+  agentInputChoices,
+  DEFAULT_AGENT_TOKEN_CAP,
+  defaultTarget,
+  typicalUsage,
   blankDraft,
   cleanStep,
   conditionsText,
@@ -179,7 +183,36 @@ describe('pipelines page model (VM-990)', () => {
     expect(
       agentCostText({ name: 'a', target: { agent: { mode: 'test', instruction: 'check', token_cap: 200000 } } }),
     ).toContain('up to 200,000 tokens');
-    expect(agentCostText({ name: 'a', target: { agent: { mode: 'test', instruction: 'check' } } })).toContain('no cap');
+    expect(agentCostText({ name: 'a', target: { agent: { mode: 'test', instruction: 'check' } } })).toContain(
+      'No token cap: the step is skipped',
+    );
+  });
+
+  it('adds what a typical run of the mode uses, and warns when it is above the cap (VM-1192)', () => {
+    const typical = typicalUsage('test', { runs: 5, active: 1, input: 300_000, output: 50_000, cache_write: 50_000 });
+    expect(typical).toEqual({ mode: 'test', tokens: 100_000, runs: 4 });
+    expect(typicalUsage('test', { runs: 1, active: 1, input: 0, output: 0, cache_write: 0 })).toBeNull();
+    expect(typicalUsage('test', undefined)).toBeNull();
+    const step = (cap: number) => ({
+      name: 'a',
+      target: { agent: { mode: 'test' as const, instruction: 'x', token_cap: cap } },
+    });
+    expect(agentCostText(step(200_000), typical)).toBe(
+      "Expected cost: up to 200,000 tokens (the step's cap). A typical test run here uses about 100,000 tokens " +
+        '(4 runs, last 30 days). Skipped when the account has less headroom.',
+    );
+    expect(agentCostText(step(50_000), typical)).toContain('the cap may stop it before it is done');
+  });
+
+  it('starts agent steps with a cap and offers vars and earlier steps as inputs (VM-1192)', () => {
+    expect(defaultTarget('agent')).toEqual({
+      agent: { mode: 'test', instruction: '', token_cap: DEFAULT_AGENT_TOKEN_CAP },
+    });
+    expect(agentInputChoices({ URL: 'u', A: 'a' }, pipeline.steps)).toEqual([
+      'A',
+      'URL',
+      ...pipeline.steps.map((s) => `${s.name}.`),
+    ]);
   });
 
   it('offers Rerun from here on steps after which every earlier step succeeded, on ended runs only', () => {

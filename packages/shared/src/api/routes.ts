@@ -317,6 +317,7 @@ import {
   RunStart,
   RunSummary,
   RunSummaryResult,
+  RunVerdictRequest,
   RunTranscript,
   RunLog,
   RunLogQuery,
@@ -2944,6 +2945,19 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunSummary,
     response: RunSummaryResult,
+  },
+  writeRunVerdict: {
+    method: 'POST',
+    path: '/runs/:id/verdict',
+    summary:
+      "A pipeline agent step's verdict (task VM-1190, `vibem verdict pass|fail -m <why>`): the run itself, only a run " +
+      'of an `agent` step (409 otherwise); a later verdict replaces the earlier one. The step passes on `pass` once ' +
+      'the run ended',
+    tags: ['runs'],
+    scopes: [R],
+    params: IdParams,
+    body: RunVerdictRequest,
+    response: Run,
   },
 
   // ── Usage (SPEC §17.8) ────────────────────────────────────────────────────

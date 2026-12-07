@@ -823,6 +823,31 @@ export const taskCommands: Command[] = [
     },
   },
   textCommand('assume', 'record an assumption for the owner to review (runs; text, - or @file)'),
+  {
+    path: ['verdict'],
+    summary: "a pipeline agent step's result (its run only): pass|fail, with the evidence in one line",
+    args: [{ name: 'result', required: true }],
+    options: {
+      message: {
+        type: 'string',
+        short: 'm',
+        value: '<why>',
+        description: 'why: what was checked and found (required)',
+      },
+      run: { type: 'string', value: '<run-id>', description: 'the run (default $VIBEM_RUN_ID)' },
+    },
+    write: true,
+    async run(ctx) {
+      const result = ctx.arg('result');
+      if (result !== 'pass' && result !== 'fail') throw new UsageError('the verdict is pass or fail', ctx.command);
+      const run = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
+      if (!run) throw new UsageError('no run: pass --run or run inside a run ($VIBEM_RUN_ID)', ctx.command);
+      const message = (await textArg(ctx, ctx.str('message')))?.trim();
+      if (!message) throw new UsageError('-m "<why>" is required', ctx.command);
+      const r = await ctx.call('writeRunVerdict', { params: { id: run }, body: { result, message } });
+      ctx.print(r, () => [`verdict ${result} recorded for run ${run}`]);
+    },
+  },
 
   // ── Milestones ──────────────────────────────────────────────────────────
   {

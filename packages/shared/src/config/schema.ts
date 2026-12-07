@@ -1270,7 +1270,13 @@ function build() {
       placement_wait_minutes: z.number().int().min(1).max(1440),
     }),
     /** Pipeline runs (SPEC §17.45.5, task VM-988): at most this many at once on the master, a queue of their own. */
-    pipelines: obj({ max_parallel: z.number().int().min(1).max(8) }),
+    pipelines: obj({
+      max_parallel: z.number().int().min(1).max(8),
+      /**
+       * Agent steps (VM-1191): the highest `token_cap` a step may set; a step without a cap or above this is skipped.
+       */
+      agent: obj({ max_token_cap: z.number().int().min(1000).max(10_000_000) }),
+    }),
     guards: obj({
       /** Work runs by mode. */
       run: byMode(runGuardLimits),
@@ -1558,12 +1564,19 @@ export const DEFAULT_CONFIG: Config = {
     design: ['playwright'],
   },
   // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup,
-  // node-and-accounts, owner-checks and file-bug (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
+  // node-and-accounts, owner-checks, file-bug and pipeline-planning (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
   skills: {
     dev: ['vibem-protocol', 'ui-testing'],
     test: ['vibem-protocol', 'ui-testing', 'test-session'],
     merge: ['vibem-protocol', 'merge-resolution'],
-    controller: ['roadmap-planning', 'project-config', 'inbox-triage', 'troubleshoot-runs', 'file-bug'],
+    controller: [
+      'roadmap-planning',
+      'project-config',
+      'inbox-triage',
+      'troubleshoot-runs',
+      'file-bug',
+      'pipeline-planning',
+    ],
     chat: [],
     research: ['vibem-protocol'],
     design: ['vibem-protocol', 'ui-testing'],
@@ -1768,7 +1781,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
-  pipelines: { max_parallel: 2 },
+  pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {
     run: {
       dev: {
