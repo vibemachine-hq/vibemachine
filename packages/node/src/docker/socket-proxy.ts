@@ -4,7 +4,8 @@
  * The run sees and touches only objects labelled with its run (listings and events are scoped, everything else is
  * checked by inspecting it first — a foreign object is "not found"), creates are rewritten by `proxy-policy.ts`, and
  * networks it creates are joined by the run container so it reaches the stack by service name. At run end `cleanup()`
- * removes the run's containers, networks and volumes. Streams (logs, events, build contexts) are piped; attach and
+ * removes the run's containers, networks, volumes and images (those labelled `vibem.keep=true` stay; the master removes
+ * them after `runtime.run_image_ttl_hours`) and the tags it put on other images (VM-884). Streams (logs, events, build contexts) are piped; attach and
  * exec start (HTTP upgrade) are spliced raw after the ownership check.
  */
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -15,6 +16,9 @@ import type { Duplex } from 'node:stream';
 import {
   classify,
   isOwned,
+  KEEP_LABEL,
+  normalizeImageRef,
+  tagTarget,
   ownedLabelFilter,
   ProxyDenied,
   rewriteBuildQuery,
@@ -38,6 +42,26 @@ export interface RunDockerProxyOptions {
   log?: (msg: string) => void;
 }
 
+/** What `cleanup()` removed (and kept). */
+export interface RunDockerCleanup {
+  containers: number;
+  networks: number;
+  volumes: number;
+  /** Images labelled with the run. */
+  images: number;
+  /** Tags the run put on images it did not build, untagged. */
+  tags: number;
+  /** Images labelled `vibem.keep=true`, left for the TTL. */
+  kept: number;
+  errors: string[];
+}
+
+interface ImageInspect {
+  Id: string;
+  RepoTags?: string[] | null;
+  Config?: { Labels?: Record<string, string> | null };
+}
+
 interface DaemonReply {
   status: number;
   body: unknown;
@@ -46,6 +70,8 @@ interface DaemonReply {
 export class RunDockerProxy {
   private server: Server | undefined;
   private readonly sockets = new Set<Socket | Duplex>();
+  /** Tags the run created (normalized refs, VM-884): the run may untag them, and they go at run end. */
+  private readonly tags = new Set<string>();
 
   constructor(private readonly opts: RunDockerProxyOptions) {}
 
@@ -93,10 +119,23 @@ export class RunDockerProxy {
     await rm(this.opts.socketPath, { force: true });
   }
 
+  /** Tags the run created through the proxy (normalized). */
+  get createdTags(): ReadonlySet<string> {
+    return this.tags;
+  }
+
   /** Removes everything the run created through the proxy (run end). Never throws. */
-  async cleanup(): Promise<{ containers: number; networks: number; volumes: number; errors: string[] }> {
+  async cleanup(): Promise<RunDockerCleanup> {
     const label = encodeURIComponent(JSON.stringify({ label: ownedLabelFilter(this.opts.run.runId) }));
-    const out = { containers: 0, networks: 0, volumes: 0, errors: [] as string[] };
+    const out: RunDockerCleanup = {
+      containers: 0,
+      networks: 0,
+      volumes: 0,
+      images: 0,
+      tags: 0,
+      kept: 0,
+      errors: [],
+    };
     const tryDo = async (what: string, fn: () => Promise<DaemonReply>) => {
       const r = await fn().catch((err: Error) => ({ status: 599, body: { message: err.message } }));
       if (r.status >= 300 && r.status !== 404) {
@@ -134,7 +173,37 @@ export class RunDockerProxy {
         out.volumes++;
       }
     }
+    // Tags on images the run did not build go first (untag only), then its own images, all their tags with them.
+    for (const tag of [...this.tags]) {
+      const info = await this.daemon('GET', `/images/${encodeURIComponent(tag)}/json`).catch(() => null);
+      this.tags.delete(tag);
+      if (info?.status !== 200 || this.mine(this.labelsOf(info.body))) continue;
+      if (!this.untagOnly(info.body as ImageInspect, tag)) continue;
+      if (await tryDo(`tag ${tag}`, () => this.daemon('DELETE', `/images/${encodeURIComponent(tag)}?noprune=1`))) {
+        out.tags++;
+      }
+    }
+    const images = await this.daemon('GET', `/images/json?filters=${label}`).catch(() => null);
+    for (const i of (images?.body as { Id: string; Labels?: Record<string, string> | null }[] | undefined) ?? []) {
+      if (i.Labels?.[KEEP_LABEL] === 'true') {
+        out.kept++;
+        continue;
+      }
+      if (
+        await tryDo(`image ${i.Id.replace(/^sha256:/, '').slice(0, 12)}`, () =>
+          this.daemon('DELETE', `/images/${i.Id}?force=1`),
+        )
+      ) {
+        out.images++;
+      }
+    }
     return out;
+  }
+
+  /** Whether removing `ref` from an image the run did not build only untags it (another tag names the image). */
+  private untagOnly(info: ImageInspect, ref: string): boolean {
+    const tags = (info.RepoTags ?? []).map(normalizeImageRef);
+    return tags.includes(ref) && tags.length > 1;
   }
 
   // --- the daemon side -------------------------------------------------------------------------------------------
@@ -300,6 +369,10 @@ export class RunDockerProxy {
       }
       case 'build':
         return this.forward(req, res, target(path, rewriteBuildQuery(q, run)));
+      case 'image_tag':
+        return this.tagImage(req, res, q, target());
+      case 'image_remove':
+        return this.removeImage(req, res, route.ref, q, version);
       case 'create': {
         const body = await this.readBody(req);
         if (route.resource === 'volume') return this.forward(req, res, target(), rewriteVolumeCreate(body, run));
@@ -359,6 +432,56 @@ export class RunDockerProxy {
         return this.forward(req, res, target());
       }
     }
+  }
+
+  /**
+   * `POST /images/{name}/tag` (VM-884): a tag that already names an image the run did not build (and did not tag) is
+   * not moved; a new tag is recorded so the run may remove it again.
+   */
+  private async tagImage(req: IncomingMessage, res: ServerResponse, q: URLSearchParams, path: string): Promise<void> {
+    const ref = tagTarget(q);
+    if (!ref) throw new ProxyDenied('tag: repo is required', 400);
+    const existing = await this.daemon('GET', `/images/${encodeURIComponent(ref)}/json`);
+    if (existing.status === 200 && !this.mine(this.labelsOf(existing.body)) && !this.tags.has(ref)) {
+      throw new ProxyDenied(`tag ${ref} names an image of the node; a run does not move it (use a tag of its own)`);
+    }
+    return this.forward(req, res, path, undefined, async (status) => {
+      if (status < 300) this.tags.add(ref);
+    });
+  }
+
+  /**
+   * `DELETE /images/{name}` (VM-884): an image labelled with the run (by id or any tag), or a tag the run created on
+   * another image — then untag only (no force, no prune) and only while another tag still names that image.
+   */
+  private async removeImage(
+    req: IncomingMessage,
+    res: ServerResponse,
+    ref: string,
+    q: URLSearchParams,
+    version: string,
+  ): Promise<void> {
+    const r = await this.daemon('GET', `/images/${encodeURIComponent(ref)}/json`);
+    if (r.status !== 200) throw new ProxyDenied(`No such image: ${ref}`, 404);
+    const info = r.body as ImageInspect;
+    const path = `${version}/images/${encodeURIComponent(ref)}`;
+    if (this.mine(this.labelsOf(info))) {
+      return this.forward(req, res, `${path}${q.size ? `?${q}` : ''}`, undefined, async (status) => {
+        if (status < 300) for (const t of info.RepoTags ?? []) this.tags.delete(normalizeImageRef(t));
+      });
+    }
+    const tag = normalizeImageRef(ref);
+    if (!this.tags.has(tag)) {
+      throw new ProxyDenied(
+        `image ${ref} is shared by the node: a run removes only images it built and tags it created`,
+      );
+    }
+    if (!this.untagOnly(info, tag)) {
+      throw new ProxyDenied(`removing tag ${ref} would remove an image of the node (no other tag names it)`, 409);
+    }
+    return this.forward(req, res, `${path}?noprune=1`, undefined, async (status) => {
+      if (status < 300) this.tags.delete(tag);
+    });
   }
 
   private async createContainer(

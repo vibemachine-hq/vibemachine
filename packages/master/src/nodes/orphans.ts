@@ -5,9 +5,21 @@
  * is reported once as `run.leftover` activity (and by `leftovers(runId)` for the run summary).
  * Only containers labelled `vibem.node=<id of the reporting node>` count (task 232): nodes and other masters may share
  * one Docker daemon, and their containers (or unlabelled ones of older versions) are never this node's orphans.
+ *
+ * Kept run images (VM-884): a run's end removes the images it built through its Docker proxy except those labelled
+ * `vibem.keep=true`. Those (and any a crashed node left) are removed through the node's `docker.action` once the run
+ * ended `runtime.run_image_ttl_hours` (node setting, default 72) ago and no container uses them.
  */
 import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
-import { VIBEM_LABELS, type ContainerOrphan, type InventoryContainer, type ORPHAN_REASONS } from '@vibem/shared';
+import {
+  nodeSetting,
+  VIBEM_LABELS,
+  type ContainerOrphan,
+  type InventoryContainer,
+  type InventoryImage,
+  type Node,
+  type ORPHAN_REASONS,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from './service.js';
@@ -16,6 +28,8 @@ import type { NodeService } from './service.js';
 export const ORPHAN_GRACE_MS = 10 * 60_000;
 /** How often `start()` sweeps. */
 export const ORPHAN_SWEEP_MS = 60_000;
+/** A failed removal of an expired run image is tried again after this long. */
+export const RUN_IMAGE_RETRY_MS = 60 * 60_000;
 
 type Reason = (typeof ORPHAN_REASONS)[number];
 
@@ -47,6 +61,8 @@ export interface Leftover {
 export class OrphanTracker {
   private readonly tracked = new Map<string, Tracked>();
   private readonly reported = new Set<string>();
+  /** Expired run images whose removal was sent (`node/image id` → when), so a stale inventory sends it only once. */
+  private readonly expiredSent = new Map<string, number>();
   private timer: NodeJS.Timeout | undefined;
   private sweeping: Promise<void> | undefined;
   private readonly now: () => number;
@@ -154,6 +170,77 @@ export class OrphanTracker {
     }
     for (const key of [...this.tracked.keys()]) if (!seen.has(key)) this.tracked.delete(key);
     for (const { nodeId, nodeName, c, t } of due) await this.autoStop(nodeId, nodeName, c, t);
+    await this.removeExpiredImages(now);
+  }
+
+  /**
+   * Run images (`vibem.kind=test_stack` with a run label, created on that node) whose run ended at least
+   * `runtime.run_image_ttl_hours` ago and that no container uses (VM-884).
+   */
+  expiredImages(node: Pick<Node, 'id' | 'settings'>, images: InventoryImage[], now: number): InventoryImage[] {
+    const ttlMs = nodeSetting(node.settings, 'runtime.run_image_ttl_hours') * 3_600_000;
+    return images.filter((i) => {
+      if (!i.managed || i.kind !== 'test_stack' || i.containers > 0) return false;
+      if (i.labels[VIBEM_LABELS.node] !== node.id) return false;
+      const runId = i.labels[VIBEM_LABELS.run];
+      const run = runId ? this.opts.repos.runs.get(runId) : undefined;
+      if (!run || !TERMINAL_RUN_STATUSES.has(run.status)) return false;
+      const ended = Date.parse(run.ended_at ?? run.created_at);
+      return Number.isFinite(ended) && ended + ttlMs <= now;
+    });
+  }
+
+  private async removeExpiredImages(now: number): Promise<void> {
+    const present = new Set<string>();
+    for (const node of this.opts.nodes.list()) {
+      const inv = this.opts.nodes.inventory(node.id).inventory;
+      if (!inv) {
+        for (const key of this.expiredSent.keys()) if (key.startsWith(`${node.id}/`)) present.add(key);
+        continue;
+      }
+      for (const image of this.expiredImages(node, inv.images, now)) {
+        const key = `${node.id}/${image.id}`;
+        present.add(key);
+        const sent = this.expiredSent.get(key);
+        if (sent !== undefined && now - sent < RUN_IMAGE_RETRY_MS) continue;
+        this.expiredSent.set(key, now);
+        await this.removeImage(node, image);
+      }
+    }
+    for (const key of [...this.expiredSent.keys()]) if (!present.has(key)) this.expiredSent.delete(key);
+  }
+
+  private async removeImage(node: Pick<Node, 'id' | 'name'>, image: InventoryImage): Promise<void> {
+    let error: string | null = null;
+    try {
+      // Every tag goes (force); no container uses it (the inventory's count covers stopped ones too).
+      const res = await this.opts.nodes.dockerAction(node.id, { action: 'image.rm', target: image.id, force: true });
+      if (!res.ok) error = res.error?.message ?? 'remove failed';
+    } catch (err) {
+      error = (err as Error).message;
+    }
+    const name = image.tags[0] ?? image.id.replace(/^sha256:/, '').slice(0, 12);
+    const runId = image.labels[VIBEM_LABELS.run]!;
+    this.opts.log?.('expired run image removed', { node: node.name, image: name, run: runId, error });
+    this.opts.events?.publish({
+      type: 'docker.action',
+      actor: 'system',
+      ...(image.project_id ? { project_id: image.project_id } : {}),
+      run_id: runId,
+      node_id: node.id,
+      summary: `image rm ${name} on ${node.name} (run ${runId} ended over runtime.run_image_ttl_hours ago)${
+        error ? `: ${error}` : ''
+      }`,
+      data: {
+        node_id: node.id,
+        action: 'image.rm',
+        target: image.id,
+        name,
+        force: true,
+        reason: 'run_image_ttl',
+        error,
+      },
+    });
   }
 
   private reportLeftover(nodeId: string, nodeName: string, c: InventoryContainer): void {

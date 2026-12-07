@@ -47,6 +47,7 @@ export interface NodeSettingValues {
   'runtime.run_image': string | null;
   'runtime.docker_in_run': boolean;
   'runtime.docker_in_run_max_mb': number | null;
+  'runtime.run_image_ttl_hours': number;
   'runtime.network_ceiling': (typeof NETWORK_CEILINGS)[number];
   'runtime.dns': string[];
   'runtime.extra_hosts': string[];

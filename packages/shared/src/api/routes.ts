@@ -3880,9 +3880,11 @@ export const routes = defineRoutes({
   removeImage: {
     method: 'DELETE',
     path: '/nodes/:id/images/:image',
-    summary: 'Remove a managed image (?force=true even when tagged/used)',
+    summary:
+      'Remove a managed image (?force=true even when tagged/used). Run tokens: images their run or an ended run of ' +
+      'their project built through the Docker proxy (VM-884)',
     tags: ['nodes'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: ImageParams,
     query: DockerRemoveQuery,
     response: DockerActionResult,
@@ -3890,9 +3892,11 @@ export const routes = defineRoutes({
   removeVolume: {
     method: 'DELETE',
     path: '/nodes/:id/volumes/:volume',
-    summary: 'Remove a managed volume (?force=true even when in use)',
+    summary:
+      'Remove a managed volume (?force=true even when in use). Run tokens: volumes their run or an ended run of ' +
+      'their project created through the Docker proxy (VM-884)',
     tags: ['nodes'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     destructive: true,
     params: VolumeParams,
     query: DockerRemoveQuery,

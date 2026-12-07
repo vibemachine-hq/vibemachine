@@ -640,15 +640,17 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
       { row: 'nodes.read: list', expect: ALL_OK, call: () => ['GET', '/nodes'] },
       { row: 'nodes.inspect: inventory', expect: GC_ONLY, call: () => ['GET', `/nodes/${node.id}/inventory`] },
       {
-        // Controllers pass the rights check: the image is not there (pctl 404) or the node is not connected (gctl 409).
+        // VM-884: runs pass the rights check too (their run's or an ended run's images); the image is not in the
+        // inventory (404), the global controller's node is not connected (409).
         row: 'nodes.images_rm: remove an image',
-        expect: '403 403 403 403 403 403 403 404 409',
+        expect: '404 404 404 404 404 404 404 404 409',
         call: () => ['DELETE', `/nodes/${node.id}/images/${encodeURIComponent('vibem-test-x:dev')}`],
       },
       {
-        // Controllers: a destructive call needs the owner's confirmation (409 confirmation_required).
+        // Runs: the volume is not in the inventory (404, VM-884). Controllers: a destructive call needs the owner's
+        // confirmation (409 confirmation_required).
         row: 'nodes.volumes_rm: remove a volume',
-        expect: '403 403 403 403 403 403 403 409 409',
+        expect: '404 404 404 404 404 404 404 409 409',
         call: () => ['DELETE', `/nodes/${node.id}/volumes/vibem-test-x`],
       },
       {

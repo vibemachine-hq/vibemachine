@@ -71,7 +71,7 @@ export function registerNodeRoutes(
   /** The owner's inbox: join tokens of the global controller go there (task VM-437); absent = 503 for it. */
   inbox?: () => InboxService | undefined,
 ): void {
-  const docker = new DockerActionService(nodes, events, api.permissions);
+  const docker = new DockerActionService(nodes, events, api.permissions, deps.repos.runs);
   /** Enqueues a `docker.prune` job (task 247). */
   const prune = (nodeId: string, projectId: string | null, body: PruneRequest, principal: Principal | null) => {
     if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');

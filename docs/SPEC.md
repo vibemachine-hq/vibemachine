@@ -1001,6 +1001,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.allowed_runtimes`, `runtime.allowed_modes` | placement refuses other runs (and workspace terminals) naming the setting |
 | `runtime.run_image` | image of agent runs on the node (`run.start.image`) |
 | `runtime.docker_in_run` (true), `runtime.docker_in_run_max_mb` | drop / cap Docker-in-run |
+| `runtime.run_image_ttl_hours` (72) | images a run built and labelled `vibem.keep=true` are removed this long after the run ended, when unused (VM-884) |
 | `runtime.network_ceiling` (full) | a wider network policy is narrowed (full > allowlist > none); such a node takes no host runs |
 | `runtime.dns`, `runtime.extra_hosts` | Docker `Dns`, `ExtraHosts` of run containers |
 | `runtime.devices`, `runtime.gpus` (true) | host devices / GPUs are not passed into runs |
@@ -2802,6 +2803,14 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   the run container itself (and its browsers/terminals) is foreign to the proxy — no exec (as root), inspect, stop —
   and does not count against the budget (tasks 506/507). Foreign objects answer "not found". Everything the run created is removed when
   its container exits (every endpoint still attached to the run's networks is disconnected first). Image pulls are done by the node's daemon (not subject to the run's egress allowlist).
+  Images (VM-884): builds are labelled with the run; the run may remove its own images (by id or tag) and the tags it
+  created (`POST /images/{name}/tag`, recorded by the proxy) — on an image it did not build only as an untag (no
+  force, no prune) while another tag still names the image (else 409); every other image answers 403 (shared by the
+  node). A tag that already names an image the run neither built nor tagged is not moved (403). The one `vibem.*`
+  label a run sets itself is `vibem.keep=true|false`. At run end the proxy untags the tags it created on other images
+  and removes the run's images except those labelled `vibem.keep=true`; the master removes those (and any a crashed
+  node left) through `docker.action` once the run ended `runtime.run_image_ttl_hours` (node setting, default 72)
+  ago and no container uses them (audited `docker.action`, `reason: run_image_ttl`).
   The proxy stays strict about privileged containers: the only privileged container a run can obtain is a node-managed
   test machine (§17.43, owner opt-in per node and project), which the node creates and the run reaches through the API.
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the
@@ -2960,7 +2969,7 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 |---|---|---|---|---|---|---|---|---|---|
 | `nodes.read` (list, show) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (project controllers since VM-815) |
 | `nodes.containers_own` (logs, stop, rm) | own | own | own | own | own | own | proj | all | — |
-| `nodes.images_rm` / `nodes.volumes_rm` | ✗ → own + ended runs of proj | same | same | same | same | ✗ → own | proj (volumes confirmed by the owner) | all (same) | VM-884 (Q4): the run's end removes what it built unless labelled `vibem.keep=true`; images of running runs stay. |
+| `nodes.images_rm` / `nodes.volumes_rm` | own + ended runs of proj | same | same | same | same | own | proj (volumes confirmed by the owner) | all (same) | VM-884 (Q4): runs remove what their run or an ended run of the project built through its Docker proxy (`vibem.kind=test_stack`), never a running run's; the run's end removes what it built unless labelled `vibem.keep=true`. |
 | `nodes.exec` (node user) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | — |
 | `git.clone` / `git.fetch` (also branches pushed later) | proj | proj | proj | proj | proj | proj | proj | all | — (VM-804) |
 | `git.commit` (own run branch) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (VM-804; local to the checkout) |
@@ -3972,7 +3981,9 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   Dashboard: counts of running containers and disk used by images/volumes.
 - **Actions** (API, CLI `vibem container|image|volume …`, MCP, UI): logs (tail/follow), inspect, stop, restart,
   remove, exec into terminal (§14.1), rebuild project image, delete image/volume, prune per project/node (as jobs,
-  §17.20, with a preview of what will be removed). Agents may only act on containers of their own run (scope).
+  §17.20, with a preview of what will be removed). Agents may only act on containers of their own run (scope), and
+  remove images and volumes their run or an ended run of their project built through its Docker proxy
+  (`vibem.kind=test_stack`; chats only their own run's; VM-884, §12.1 `nodes.images_rm`/`volumes_rm`).
   Implemented (task 233): logs (tail), inspect, stop, restart, remove of containers and remove of images/volumes as
   `docker.action` requests over the node channel (protocol 4), authorised by the master against the node's last
   inventory (owner/global controllers: managed objects, unmanaged read-only unless the node label

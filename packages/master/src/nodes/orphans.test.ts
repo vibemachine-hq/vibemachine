@@ -1,6 +1,7 @@
 import {
   managedLabels,
   type InventoryContainer,
+  type InventoryImage,
   type NodeDockerResultMessage,
   type NodeInventory,
 } from '@vibem/shared';
@@ -8,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
-import { ORPHAN_GRACE_MS, OrphanTracker } from './orphans.js';
+import { ORPHAN_GRACE_MS, OrphanTracker, RUN_IMAGE_RETRY_MS } from './orphans.js';
 
 let mdb: MasterDatabase;
 beforeEach(() => {
@@ -33,7 +34,21 @@ function container(id: string, labels: Record<string, string>, state = 'running'
   };
 }
 
-function setup() {
+function image(id: string, labels: Record<string, string>, containers = 0): InventoryImage {
+  return {
+    id,
+    tags: [`img:${id}`],
+    size_bytes: 1,
+    created_at: '2026-11-25T10:00:00.000Z',
+    containers,
+    labels,
+    managed: labels['vibem.managed'] === 'true',
+    project_id: labels['vibem.project'] ?? null,
+    kind: labels['vibem.kind'] ?? null,
+  };
+}
+
+function setup(settings: Record<string, unknown> = {}) {
   let clock = Date.parse('2026-11-25T10:00:00.000Z');
   const project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
   const archived = mdb.repos.projects.create({ slug: 'old', name: 'Old' });
@@ -42,7 +57,7 @@ function setup() {
     mdb.repos.runs.create({ project_id: project.id, mode: 'dev', provider: 'claude', model: 'haiku', effort: 'low' });
   const live = newRun();
   const ended = newRun();
-  mdb.repos.runs.update(ended.id, { status: 'succeeded' });
+  mdb.repos.runs.update(ended.id, { status: 'succeeded', ended_at: '2026-11-25T10:00:00.000Z' });
   const lbl = (kind: 'run' | 'test_stack', project_id: string, run?: string) =>
     managedLabels({ kind, createdBy: 'agent', project: project_id, run, node: 'N1' });
   const containers = [
@@ -60,20 +75,28 @@ function setup() {
   const inventory: NodeInventory = {
     collected_at: '2026-11-25T10:00:00.000Z',
     containers,
-    images: [],
+    images: [
+      // VM-884: images runs built through their Docker proxy (kept ones and leftovers of a crashed node).
+      image('kept', { ...lbl('test_stack', project.id, ended.id), 'vibem.keep': 'true' }),
+      image('used', lbl('test_stack', project.id, ended.id), 1),
+      image('live-img', lbl('test_stack', project.id, live.id)),
+      image('built', managedLabels({ kind: 'image_build', createdBy: 'system', project: project.id, node: 'N1' })),
+      image('other-node-img', { ...lbl('test_stack', project.id, ended.id), 'vibem.node': 'N2' }),
+      image('pulled', {}),
+    ],
     volumes: [],
     networks: [],
     truncated: false,
     error: null,
   };
-  const node = { id: 'N1', name: 'pi' };
+  const node = { id: 'N1', name: 'pi', settings };
   const stops: string[] = [];
   let answer: Partial<NodeDockerResultMessage> = { ok: true };
   const nodes = {
     list: () => [node],
     inventory: () => ({ node_id: node.id, node_name: node.name, received_at: null, inventory }),
-    dockerAction: async (_id: string, a: { action: string; target: string }) => {
-      stops.push(`${a.action} ${a.target}`);
+    dockerAction: async (_id: string, a: { action: string; target: string; force?: boolean }) => {
+      stops.push(`${a.action} ${a.target}${a.force ? ' (force)' : ''}`);
       return { type: 'docker.result', request_id: 'x', ok: true, ...answer } as NodeDockerResultMessage;
     },
   };
@@ -154,5 +177,37 @@ describe('orphan detection (task 234)', () => {
     expect(t.tracker.leftovers(t.ended.id)).toEqual([
       { node_id: 'N1', node_name: 'pi', container_id: 'stack', name: 'ctr-stack', state: 'running' },
     ]);
+  });
+
+  describe('kept run images (VM-884)', () => {
+    const HOUR = 3_600_000;
+    const removed = (t: ReturnType<typeof setup>) => t.stops.filter((x) => x.startsWith('image.rm'));
+
+    it('removes unused images of ended runs once the run ended runtime.run_image_ttl_hours ago', async () => {
+      const t = setup();
+      t.tick(72 * HOUR - 60_000);
+      await t.tracker.sweep();
+      expect(removed(t)).toEqual([]);
+      t.tick(60_000);
+      await t.tracker.sweep();
+      // Not one in use, of a live run, not built by a run, of another node or unmanaged.
+      expect(removed(t)).toEqual(['image.rm kept (force)']);
+      const audit = t.activity().filter((e) => e.includes('"docker.action"'));
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toContain('run_image_ttl');
+      // The inventory still lists it (no fresh report yet): sent once, retried only after an hour.
+      await t.tracker.sweep();
+      expect(removed(t)).toHaveLength(1);
+      t.tick(RUN_IMAGE_RETRY_MS);
+      await t.tracker.sweep();
+      expect(removed(t)).toHaveLength(2);
+    });
+
+    it('follows the node setting', async () => {
+      const t = setup({ 'runtime.run_image_ttl_hours': 1 });
+      t.tick(HOUR);
+      await t.tracker.sweep();
+      expect(removed(t)).toEqual(['image.rm kept (force)']);
+    });
   });
 });
