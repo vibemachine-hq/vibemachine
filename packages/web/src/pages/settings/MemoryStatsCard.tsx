@@ -1,7 +1,9 @@
 /**
  * Memory from data (task VM-442): the peak memory of the project's last runs per mode (p50/p95/max), the memory request
  * and limit the project uses now, and a suggestion (request p50 × 1.25, limit p95 × 1.25) applied with one click as
- * project overrides `resources.requests.memory_mb` / `resources.limits.memory_mb`.
+ * project overrides `resources.requests.memory_mb` / `resources.limits.memory_mb`. VM-980: each mode's measured default
+ * (VM-974: p50/p95 × 1.25 of that mode's runs, used while neither the project nor the global config sets the key) in a
+ * "Default req / limit" column, and a line saying which layer overrides it when one does.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, PeakMemoryStats, Project, ProjectMemoryStats } from '@vibem/shared';
@@ -22,7 +24,68 @@ export function currentMemory(doc: ConfigDocument | undefined): { request: numbe
   return { request: r?.requests?.memory_mb ?? null, limit: r?.limits?.memory_mb ?? null };
 }
 
-function Row({ label, p }: { label: string; p: PeakMemoryStats }) {
+export type MemorySource = 'project' | 'global' | null;
+
+/** Which config layer sets the memory request and limit (VM-974: a set value wins over the measured default). */
+export function memorySetBy(doc: ConfigDocument | undefined): { request: MemorySource; limit: MemorySource } {
+  const src = (path: string): MemorySource => {
+    const s = doc?.explain?.find((e) => e.path === path)?.source;
+    return s === 'project' || s === 'global' ? s : null;
+  };
+  return { request: src('resources.requests.memory_mb'), limit: src('resources.limits.memory_mb') };
+}
+
+/** `The project config sets the request: runs of every mode get it instead of …` (null when neither is set). */
+export function overrideText(set: { request: MemorySource; limit: MemorySource }): string | null {
+  if (!set.request && !set.limit) return null;
+  const what = set.request && set.limit ? 'request and limit' : set.request ? 'request' : 'limit';
+  const lead =
+    set.request && set.limit && set.request !== set.limit
+      ? `The ${set.request} config sets the request, the ${set.limit} config the limit`
+      : `The ${set.request ?? set.limit} config sets the ${what}`;
+  const rest = set.request && set.limit ? '' : `; the measured ${set.request ? 'limit' : 'request'} still applies`;
+  return `${lead}: runs of every mode get it instead of the measured ${what}${rest}.`;
+}
+
+type ModeSuggestion = { request_mb: number; limit_mb: number } | null | undefined;
+
+function DefaultCell({ s, set }: { s: ModeSuggestion; set: { request: MemorySource; limit: MemorySource } }) {
+  if (s === undefined) return <td className="px-1.5 py-1.5 text-right" />;
+  if (s === null) {
+    return (
+      <td
+        className="px-1.5 py-1.5 text-right text-tx3"
+        title={`Fewer than ${MEMORY_SUGGESTION_MIN_RUNS} measured runs of this mode: the config's value applies`}
+      >
+        –
+      </td>
+    );
+  }
+  const part = (v: number, over: MemorySource) => (
+    <span className={over ? 'text-tx3 line-through' : ''} title={over ? `Overridden by the ${over} config` : undefined}>
+      {mbText(v)}
+    </span>
+  );
+  return (
+    <td className="px-1.5 py-1.5 text-right font-mono whitespace-nowrap">
+      {part(s.request_mb, set.request)}
+      <span className="text-tx3"> / </span>
+      {part(s.limit_mb, set.limit)}
+    </td>
+  );
+}
+
+function Row({
+  label,
+  p,
+  s,
+  set,
+}: {
+  label: string;
+  p: PeakMemoryStats;
+  s: ModeSuggestion;
+  set: { request: MemorySource; limit: MemorySource };
+}) {
   return (
     <tr className="border-t border-bd">
       <td className="py-1.5 pr-2 font-[600]">{label}</td>
@@ -30,6 +93,7 @@ function Row({ label, p }: { label: string; p: PeakMemoryStats }) {
       <td className="px-1.5 py-1.5 text-right font-mono whitespace-nowrap">{mbText(p.p50_mb)}</td>
       <td className="px-1.5 py-1.5 text-right font-mono whitespace-nowrap">{mbText(p.p95_mb)}</td>
       <td className="px-1.5 py-1.5 text-right font-mono whitespace-nowrap">{mbText(p.max_mb)}</td>
+      <DefaultCell s={s} set={set} />
       <td className="py-1.5 pl-1.5 text-right">
         {p.oom ? (
           <Pill tone="red" title={`${p.oom} run(s) killed for their memory limit`}>
@@ -40,6 +104,17 @@ function Row({ label, p }: { label: string; p: PeakMemoryStats }) {
         )}
       </td>
     </tr>
+  );
+}
+
+/** A key the config leaves unset follows each mode's measured default; the shipped value is the fallback. */
+function NowValue({ v, perMode }: { v: number | null; perMode: boolean }) {
+  if (!perMode) return <b className="text-tx">{mbText(v)}</b>;
+  return (
+    <>
+      <b className="text-tx">the mode&apos;s default</b>
+      {` (else ${mbText(v)})`}
+    </>
   );
 }
 
@@ -61,6 +136,10 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
     onSettled: () => void qc.invalidateQueries({ queryKey: ['config', 'project', project.id] }),
   });
   const now = currentMemory(doc);
+  const set = memorySetBy(doc);
+  const override = overrideText(set);
+  // Some mode has a measured default: an unset key follows it (VM-974).
+  const measured = !!q.data?.modes.some((m) => m.suggestion);
   const s = q.data?.suggestion;
   const applied = !!s && now.request === s.request_mb && now.limit === s.limit_mb;
   return (
@@ -89,14 +168,20 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
                   <th className="px-1.5 pb-1 text-right font-[600]">p50</th>
                   <th className="px-1.5 pb-1 text-right font-[600]">p95</th>
                   <th className="px-1.5 pb-1 text-right font-[600]">Max</th>
+                  <th
+                    className="px-1.5 pb-1 text-right font-[600] whitespace-nowrap"
+                    title="What runs of this mode get while the config leaves the memory unset: p50 / p95 × 1.25"
+                  >
+                    Default req / limit
+                  </th>
                   <th className="pb-1 pl-1.5 text-right font-[600]">OOM</th>
                 </tr>
               </thead>
               <tbody>
                 {q.data.modes.map((m) => (
-                  <Row key={m.mode} label={m.mode} p={m} />
+                  <Row key={m.mode} label={m.mode} p={m} s={m.suggestion ?? null} set={set} />
                 ))}
-                <Row label="All" p={q.data.overall} />
+                <Row label="All" p={q.data.overall} s={undefined} set={set} />
               </tbody>
             </table>
           </div>
@@ -105,9 +190,12 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-bd pt-3">
             <div className="min-w-0 flex-1 basis-[260px] text-tx2">
               <div>
-                Now: request <b className="text-tx">{mbText(now.request)}</b>, limit{' '}
-                <b className="text-tx">{mbText(now.limit)}</b>
+                Now: request <NowValue v={now.request} perMode={measured && !set.request} />, limit{' '}
+                <NowValue v={now.limit} perMode={measured && !set.limit} />
               </div>
+              {override && q.data.modes.some((m) => m.suggestion) ? (
+                <div data-testid="memory-override">{override}</div>
+              ) : null}
               {s ? (
                 <div data-testid="memory-suggestion">
                   Suggested: request <b className="text-tx">{mbText(s.request_mb)}</b> (p50 × 1.25), limit{' '}
