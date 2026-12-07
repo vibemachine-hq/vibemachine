@@ -330,7 +330,6 @@ export const chatRequestCommands: Command[] = [
   },
 ];
 
-
 /**
  * Rows from `--rows`: a JSON array of objects, or CSV with a header line (no quoted commas); CSV values that read as
  * numbers become numbers, empty ones null.
