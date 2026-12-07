@@ -197,10 +197,22 @@ async function until<T>(
   ms = 90_000,
 ): Promise<T> {
   const end = Date.now() + ms;
+  let last: unknown;
   for (;;) {
-    const v = await fn();
+    // A poll that hits a transient connection error (ECONNRESET from the master's port while it is busy, seen once
+    // during the join of two nodes) is retried like a not-yet answer; the last error is reported on timeout.
+    let v: T | undefined;
+    try {
+      v = await fn();
+    } catch (err) {
+      if (!(err instanceof TypeError && /fetch failed/.test(err.message))) throw err;
+      last = err;
+    }
     if (v !== undefined) return v;
-    if (Date.now() > end) throw new Error(`timed out ${await why()}`);
+    if (Date.now() > end) {
+      const cause = last instanceof Error ? ` (last error: ${String(last.cause ?? last.message)})` : '';
+      throw new Error(`timed out ${await why()}${cause}`);
+    }
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
