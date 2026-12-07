@@ -765,7 +765,9 @@ mints per-run tokens (else 400 `run_tokens_unsupported`): `gitlab` (VM-1206: a p
 workspace or first repo on the integration, `read_api` at Reporter or `api` at Developer, expiring the day after the
 lifetime ends; the integration's token needs Maintainer and `api`), `gitea`/`forgejo` (VM-1207: a machine account per
 run, collaborator with read or write on the project's repos on the integration, one token with the matching scopes,
-no expiry — the revoke deletes the account; needs a site-admin token); GitHub App follows), and switching it on needs `confirm_token_in_runs: true` once (400 `confirmation_required`; stored as
+no expiry — the revoke deletes the account; needs a site-admin token), `github` (VM-1208: only with a GitHub App on the row — settings `app_id`, optional
+`app_installation_id`, `auth.extra.app_private_key`; else 400 `run_tokens_unsupported` naming what is missing; one-hour
+installation tokens, `ttl_minutes` not used)), and switching it on needs `confirm_token_in_runs: true` once (400 `confirmation_required`; stored as
 `mcp.token_in_runs {confirmed_by, confirmed_at}`, dropped when the form changes). The generated entry is then a stdio
 entry run in the run container with `env.<token_env> = ${VIBEM_MCP_TOKEN_<integration id>}`; when the run's node asks
 for the session secrets the master mints a token for that variable (scoped to the project's repos on the integration,

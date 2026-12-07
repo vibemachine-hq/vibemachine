@@ -119,8 +119,26 @@ export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'co
 export interface McpToggleContext {
   /** The provider's adapter can mint per-run tokens (the `container` form). */
   canMint: boolean;
+  /** Why this integration cannot mint although its provider can (missing setup, VM-1208); null = it can. */
+  mintProblem?: string | null;
   actor: string;
   at: string;
+}
+
+/** The toggle context of a write: can the provider mint, and does this row have what its minter needs (VM-1208). */
+function mintContext(
+  adapter: IntegrationAdapter | undefined,
+  settings: Readonly<Record<string, unknown>>,
+  extra: readonly string[],
+  actor: string,
+): McpToggleContext {
+  const minter = adapter?.runTokens;
+  return {
+    canMint: !!minter,
+    mintProblem: minter?.unavailable?.({ settings, extra }) ?? null,
+    actor,
+    at: new Date().toISOString(),
+  };
 }
 
 /**
@@ -154,6 +172,9 @@ export function mcpToggle(
       field: 'mcp.server.transport',
       reason: 'run_tokens_unsupported',
     });
+  }
+  if (container && ctx.mintProblem) {
+    throw HttpError.badRequest(ctx.mintProblem, { field: 'mcp.server.transport', reason: 'run_tokens_unsupported' });
   }
   const wasContainer = (current.server as { transport?: unknown } | null | undefined)?.transport === 'container';
   const kept = container && wasContainer ? (current.token_in_runs ?? null) : null;
@@ -791,7 +812,7 @@ export class IntegrationService {
           ? mcpToggle(
               body.mcp,
               { enabled: false },
-              { canMint: !!adapter?.runTokens, actor, at: new Date().toISOString() },
+              mintContext(adapter, settings ?? {}, Object.keys(body.auth?.extra ?? {}), actor),
             )
           : { enabled: false },
         run_modes: runModes ?? null,
@@ -831,7 +852,16 @@ export class IntegrationService {
     this.checkNarrowing(row, kinds, allowed);
     const mcp =
       body.mcp !== undefined
-        ? mcpToggle(body.mcp, row.mcp, { canMint: !!adapter?.runTokens, actor, at: new Date().toISOString() })
+        ? mcpToggle(
+            body.mcp,
+            row.mcp,
+            mintContext(
+              adapter,
+              settings ?? row.settings,
+              Object.keys(body.auth?.extra === undefined ? row.auth.extra : body.auth.extra),
+              actor,
+            ),
+          )
         : undefined;
     const runModes = checkRunModes(kinds ?? row.kinds, body.run_modes);
     if (this.legacy?.handles(row)) {

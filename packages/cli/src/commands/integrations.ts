@@ -80,6 +80,13 @@ const options = {
     value: '<secret>',
     description: 'an existing vault secret with the credential, or a Vault ref <integration>:<mount>/<path>#<key>',
   },
+  'extra-secret': {
+    type: 'string',
+    multiple: true,
+    value: '<key=secret|key=@file>',
+    description:
+      'a further credential by purpose (github: app_private_key = the GitHub App key for per-run tokens): a vault secret name or @file (stored in the vault for you)',
+  },
   setting: {
     type: 'string',
     multiple: true,
@@ -157,10 +164,40 @@ function settings(ctx: Context): Record<string, unknown> | undefined {
   return out;
 }
 
-/** auth from --auth/--token/--token-secret/--username; undefined when none is given. */
-async function authInput(ctx: Context, required: boolean) {
+/** --extra-secret key=<vault name>|key=@file; undefined when none is given (VM-1208). */
+async function extraInput(ctx: Context): Promise<Record<string, SecretInput> | undefined> {
+  const raw = ctx.strs('extra-secret');
+  if (raw.length === 0) return undefined;
+  const out: Record<string, SecretInput> = {};
+  for (const pair of raw) {
+    const at = pair.indexOf('=');
+    if (at <= 0 || at === pair.length - 1) {
+      throw new UsageError(`--extra-secret takes key=secret or key=@file, got ${pair.slice(0, 40)}`, ctx.command);
+    }
+    const ref = pair.slice(at + 1);
+    if (ref.startsWith('@')) {
+      const value = (await ctx.io.readFile(ref.slice(1))).trim();
+      if (!value) throw new UsageError(`--extra-secret ${pair.slice(0, at)}: the file is empty`, ctx.command);
+      out[pair.slice(0, at)] = { value };
+    } else out[pair.slice(0, at)] = ref;
+  }
+  return out;
+}
+
+/**
+ * auth from --auth/--token/--token-secret/--username/--extra-secret; undefined when none is given. `current` (edits)
+ * keeps the method and the other extras when only --extra-secret is given (the API replaces extras as a whole).
+ */
+async function authInput(
+  ctx: Context,
+  required: boolean,
+  current?: () => Promise<{ method: string; extra: Record<string, string> }>,
+) {
   const secret = await tokenInput(ctx);
-  const method = ctx.str('auth') ?? (secret ? 'token' : required ? 'none' : undefined);
+  const given = await extraInput(ctx);
+  const base = given && current ? await current() : undefined;
+  const extra = given ? { ...(base?.extra ?? {}), ...given } : undefined;
+  const method = ctx.str('auth') ?? (secret ? 'token' : (base?.method ?? (required || given ? 'none' : undefined)));
   const username = ctx.str('username');
   if (method === undefined) {
     if (username !== undefined) throw new UsageError('--username needs --auth (and the credential)', ctx.command);
@@ -171,6 +208,7 @@ async function authInput(ctx: Context, required: boolean) {
     method: method as (typeof METHODS)[number],
     ...(secret ? { secret } : {}),
     ...(username !== undefined ? { username: username === '' ? null : username } : {}),
+    ...(extra ? { extra } : {}),
   };
 }
 
@@ -369,7 +407,10 @@ export const integrationCommands: Command[] = [
       if (ctx.flag('enable') && ctx.flag('disable'))
         throw new UsageError('--enable or --disable, not both', ctx.command);
       const kinds = kindsOf(ctx);
-      const auth = await authInput(ctx, false);
+      const auth = await authInput(ctx, false, async () => {
+        const i = await ctx.call('getIntegration', { params: { ref } });
+        return { method: i.auth.method, extra: { ...i.auth.extra } };
+      });
       const set = settings(ctx);
       const projects = list(ctx, 'projects');
       const runModes = runModesOf(ctx);

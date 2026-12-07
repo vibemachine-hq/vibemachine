@@ -189,6 +189,11 @@ export interface RunToken {
 
 /** Mints and revokes per-run tokens (task VM-1205); providers that cannot mint one have none. */
 export interface RunTokenMinter {
+  /**
+   * Why this integration cannot mint (missing setup on the row: settings, names of its extra secrets); null = it can.
+   * Absent = every integration of the provider can (VM-1208: GitHub needs an App besides the personal token).
+   */
+  unavailable?(setup: { settings: Readonly<Record<string, unknown>>; extra: readonly string[] }): string | null;
   mint(cfg: IntegrationConfig, req: RunTokenRequest): Promise<RunToken>;
   /** Revokes `ref`; resolves when it is gone (also when it was gone already). */
   revoke(cfg: IntegrationConfig, ref: string): Promise<void>;

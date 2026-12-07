@@ -4,7 +4,8 @@
  * VM-16/VM-781), so added GitHub hosts behave as they did; they are built through it (`extensions.ts`).
  *
  * Auth (owner decision recorded in DECISIONS 2026-12-07): a **personal access token**, classic or fine-grained, on
- * github.com or GitHub Enterprise Server. A GitHub App (installation tokens, per-run tokens) is a later auth method.
+ * github.com or GitHub Enterprise Server. A GitHub App on the same row (settings `app_id`, extra secret
+ * `app_private_key`) only mints per-run installation tokens for MCP servers in run containers (VM-1208, `github-app.ts`).
  *
  * `detect` asks GitHub nothing that changes state. A classic token's scopes come back in `X-OAuth-Scopes` on every
  * authenticated answer, so the capabilities follow from `/user` alone (`repo` → repos, pushes, pull requests, merges,
@@ -27,6 +28,7 @@ import type {
 import type { RegistryCatalog } from '../registry/catalog.js';
 import { ghcrCatalog, ghcrFacet } from '../registry/ghcr-adapter.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
+import { GitHubAppTokens } from './github-app.js';
 import { GitHubProvider } from './github.js';
 import type { GitProvider } from './provider.js';
 
@@ -80,8 +82,15 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
     registry: (cfg: IntegrationConfig): RegistryFacet => ghcrFacet(cfg, this.ghcr),
   };
   private readonly ghcr: RegistryCatalog;
+  /** Per-run tokens from a GitHub App on the integration (VM-1208); a personal token alone cannot mint. */
+  readonly runTokens: GitHubAppTokens;
 
   constructor(private readonly opts: GitHubAdapterOptions = {}) {
+    this.runTokens = new GitHubAppTokens({
+      apiBase: githubApiBase,
+      ...(opts.fetch ? { fetch: opts.fetch } : {}),
+      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+    });
     this.ghcr = ghcrCatalog({
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
       ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
