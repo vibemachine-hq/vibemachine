@@ -399,3 +399,40 @@ describe('git read proxy (task VM-236)', () => {
     });
   });
 });
+
+describe('SSH remotes: the repo key or the deploy key (VM-833)', () => {
+  const rows = [
+    { name: 'own', remote: 'git@git.example.com:o/own.git', credential: 'OWN_KEY', provider_access: false },
+    { name: 'deploy', remote: 'ssh://git@git.example.com/o/deploy.git', credential: null, provider_access: false },
+    { name: 'gone', remote: 'git@git.example.com:o/gone.git', credential: 'GONE', provider_access: false },
+  ];
+  const upstreamOf = (vault?: { reveal(name: string): string }) =>
+    projectReadProxyUpstream(
+      {
+        runs: { get: () => ({ project_id: 'p1' }) },
+        projects: { get: () => ({ id: 'p1', slug: 'shop' }), getBySlug: () => undefined },
+        repos: { list: () => rows },
+      },
+      () => ({}),
+      vault,
+      { key: () => 'DEPLOY-KEY', knownHosts: () => 'git.example.com ssh-ed25519 AAAA' },
+    );
+  const vault = {
+    reveal: (name: string) => {
+      if (name === 'OWN_KEY') return 'OWN-PRIVATE-KEY';
+      throw new Error(`secret ${name} not found`);
+    },
+  };
+  const target = (repo: string) => ({ runId: OWN_RUN, scope: 'project' as const, repo, write: false });
+
+  it('a repo with its own credential uses that vault key, others the project deploy key', async () => {
+    const up = upstreamOf(vault);
+    expect((await up.resolve(target('own')))?.ssh).toMatchObject({ key: 'OWN-PRIVATE-KEY' });
+    expect((await up.resolve(target('deploy')))?.ssh).toMatchObject({ key: 'DEPLOY-KEY' });
+  });
+
+  it('an unreadable key or no vault: not served (404), never the deploy key instead', async () => {
+    expect(await upstreamOf(vault).resolve(target('gone'))).toBeUndefined();
+    expect(await upstreamOf(undefined).resolve(target('own'))).toBeUndefined();
+  });
+});

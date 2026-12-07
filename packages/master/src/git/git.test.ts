@@ -595,3 +595,51 @@ describe('GiteaProvider.readFile (task VM-24)', () => {
     expect(await p.readFile({ repo: 'shop-workspace', path: 'docs' })).toBeNull();
   });
 });
+
+describe('GiteaProvider pull request list and one issue (task VM-1056)', () => {
+  const pull = (number: number, state: string, merged = false) => ({
+    number,
+    html_url: `u${number}`,
+    title: `T${number}`,
+    state,
+    merged,
+    merge_commit_sha: merged ? 'm' : null,
+    head: { ref: `h${number}` },
+    base: { ref: 'main' },
+  });
+
+  it('lists one page newest first with the state and a capped limit; an issue, never a pull request', async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'GET /repos/vibem/app/pulls': () => [200, [pull(2, 'open'), pull(5, 'closed', true)]],
+      'GET /repos/vibem/app/issues/4': () => [
+        200,
+        { number: 4, title: 'Bug', state: 'open', html_url: 'i4', updated_at: 'x', labels: [{ name: 'bug' }] },
+      ],
+      'GET /repos/vibem/app/issues/5': () => [200, { number: 5, title: 'PR', state: 'open', pull_request: {} }],
+    });
+    const p = provider(fetchFn);
+    const out = await p.listPullRequests('app', { state: 'all', limit: 500 });
+    expect(out.map((x) => [x.number, x.state])).toEqual([
+      [5, 'merged'],
+      [2, 'open'],
+    ]);
+    expect(calls.find((c) => c.path.startsWith('/repos/vibem/app/pulls'))!.path).toBe(
+      '/repos/vibem/app/pulls?state=all&limit=50&page=1',
+    );
+    await p.listPullRequests('app');
+    expect(calls.at(-1)!.path).toBe('/repos/vibem/app/pulls?state=open&limit=30&page=1');
+    expect(await p.getIssue('app', 4)).toEqual({
+      number: 4,
+      title: 'Bug',
+      body: '',
+      state: 'open',
+      labels: ['bug'],
+      url: 'i4',
+      author: '',
+      updatedAt: 'x',
+    });
+    expect(await p.getIssue('app', 5)).toBeNull();
+    expect(await p.getIssue('app', 6)).toBeNull();
+  });
+});

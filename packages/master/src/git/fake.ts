@@ -17,6 +17,8 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListPullRequestsOptions,
+  pullListLimit,
   type ProtectBranchesInput,
   type ReadFileInput,
   type RepoFile,
@@ -251,9 +253,24 @@ export class FakeGitProvider implements GitProvider {
     return [...(this.comments.get(`${repo}#${number}`) ?? [])];
   }
 
+  async listPullRequests(repo: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
+    this.guard(`listPullRequests:${repo}`);
+    const state = opts.state ?? 'open';
+    return (this.pulls.get(repo) ?? [])
+      .filter((p) => state === 'all' || (state === 'open' ? p.state === 'open' : p.state !== 'open'))
+      .sort((a, b) => b.number - a.number)
+      .slice(0, pullListLimit(opts.limit))
+      .map(pullInfo);
+  }
+
   async listIssues(repo: string): Promise<ProviderIssue[]> {
     this.guard(`listIssues:${repo}`);
     return [...(this.issues.get(repo) ?? [])];
+  }
+
+  async getIssue(repo: string, number: number): Promise<ProviderIssue | null> {
+    this.guard(`getIssue:${repo}#${number}`);
+    return this.issues.get(repo)?.find((i) => i.number === number) ?? null;
   }
 
   async commentIssue(repo: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {

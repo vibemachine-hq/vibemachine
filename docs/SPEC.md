@@ -4760,6 +4760,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   no read-only variant to give the run), and the node fetches and pushes the run branch with it, scoped to
   the remote's origin. Repos with a credential are never provisioned, protected or given provider tokens; post-run
   merges of them are node-side (task 333).
+  Owner keys (task VM-833): on an SSH remote `repo.credential` names a vault secret with the owner's own SSH private
+  key (unencrypted OpenSSH or PEM; checked on save), used instead of the project deploy key by the master's SSH bridge
+  and master-side merges; like the deploy key it never leaves the master. The Repos page card and `vibem repo show`
+  say what such a generic remote authenticates with and what it does not get (pull requests and issue sync, repo
+  creation, per-run tokens, branch protection, push events: polled only over http(s) with a credential).
 - **Merges without an API**: the node merges in a throwaway repo (fast-forward, else merge commit) and pushes `merge_to`
   with the remote's credential; conflicts → merge task as before.
   Implemented (task 333): node protocol 14 `git.merge` on the **run's node** (it has the credentials) for generic remotes
@@ -5863,6 +5868,53 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   issues, packages) and empty create bodies (`/user/repos`, `/orgs/<owner>/repos`, `/admin/users`) answer 403 naming
   the missing scope, else 404/422; machine accounts and per-run tokens need a site admin (`/user` `is_admin`). Both
   pass the contract suite (§17.44.9): Gitea on fixtures recorded with `scripts/gitea-it.sh` and live there.
+- **Forgejo and the Codeberg preset (task VM-829)**: the `forgejo` adapter shares the Gitea adapter's code (same
+  `/api/v1`, same scope probes, the git facet is the Gitea provider) and has its own server check: Forgejo reports
+  `<version>+gitea-<compatible Gitea version>` (or answers `/api/forgejo/v1/version`), so Test refuses a Gitea added as
+  Forgejo and says to add it as `gitea`. Preset `codeberg` = Forgejo at `https://codeberg.org` (the add dialog and
+  `vibem integration add <name> --preset codeberg --token -` ask only for the token). Hosted Forgejo gives no
+  site-admin token: machine accounts and per-run tokens show as missing (regular mode). Forgejo counts as the Gitea
+  version it names, so commit-status webhooks need a Forgejo that names Gitea ≥ 1.23 (9 and 11 name 1.22). It passes
+  the contract suite on fixtures recorded against Forgejo 9 and live against Forgejo 9 and 11
+  (`node scripts/it-services.mjs run forgejo -- pnpm vitest run packages/master/test/forgejo.contract.test.ts`), and
+  the Gitea provider IT passes against Forgejo 11.
+- **GitHub (task VM-830)**: the `github` adapter (kinds git, registry, tracker; URL optional = github.com, a GitHub
+  Enterprise Server URL uses `<url>/api/v3`; setting `owner`; preset `github.com`). **Auth: a personal access token**
+  (classic or fine-grained), decided over a GitHub App for now: it covers users and organisations without a public
+  callback URL or key management; an `app` auth method (installation tokens, which would also give per-run tokens,
+  §17.44.6) is a later addition. Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
+  webhooks, issues), and added GitHub hosts are built through it. `detect` makes no changing call: a classic token's
+  `X-OAuth-Scopes` on `/user` decide the capabilities (`repo` → repos, push, merge, pull requests, rulesets, deploy
+  keys, issues; `delete_repo`; `repo` or `admin:repo_hook` → webhooks; `read|write|delete:packages` → GHCR); a
+  fine-grained token has no such header and GitHub cannot list its permissions, so `repos.read` is probed and the
+  rest is reported available with a note that GitHub checks them per repo. `scoped_tokens` and `machine_account` are
+  never available with a personal token. Test also refuses an owner that does not exist or is another user. Contract
+  suite on fixtures (synthetic until re-recorded with a test account: `packages/master/test/github.contract.test.ts`).
+- **GitLab (task VM-831)**: the `gitlab` adapter for gitlab.com (default URL, preset `gitlab.com`) and self-managed
+  GitLab (`<url>/api/v4`), setting `owner` = group (`group/subgroup`) or user namespace; auth an access token
+  (personal, group or project), sent as `PRIVATE-TOKEN`. Its git facet is the existing GitLab provider, and added
+  GitLab hosts are built through it. `detect` reads the token's own scopes from `/personal_access_tokens/self` (`api`
+  → all API work; `read_api` → reads; `write_repository` → push; `read_registry`/`write_registry` → registry; GitLab
+  before 15.5 does not say: capabilities are then reported available, checked on use); `scoped_tokens` and
+  `machine_account` are never available. Test reports the version (`/version`), names group/project tokens and refuses
+  an owner namespace the token cannot see. Contract suite on fixtures (synthetic until re-recorded) and live against
+  GitLab CE (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run
+  packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — nightly through the
+  heavy runbook (VM-1149), never in the gate.
+- **Bitbucket Cloud (task VM-1160)**: the `bitbucket` adapter (kind git; no URL: api.bitbucket.org/2.0 only, Data
+  Center is not supported; setting `owner` = the workspace slug, required). Auth `basic` = the account name (or the
+  e-mail of an Atlassian API token) + the app password / API token; auth `token` = a workspace, project or repository
+  access token (Bearer). Its git facet is a new Bitbucket provider: repos in the workspace (create, read, delete,
+  emptiness), commits through `POST /src` (one multipart request per commit, unchanged files skipped), file reads,
+  branch heads, pull requests (open or update, read, list) and their comments plus the participants' verdicts as
+  reviews; git over HTTPS as `x-token-auth` (access token), `x-bitbucket-api-token-auth` (an e-mail user) or the
+  account name. `detect` changes nothing: a user credential is named by `/user`, an access token (no account) by the
+  workspace; when Bitbucket names the scopes (`X-OAuth-Scopes`, classic `repository:write` or API-token
+  `write:repository:bitbucket` spelling; admin ⊃ write ⊃ read) the capabilities follow from them, otherwise they are
+  reported available, checked on use. Branch restrictions and server-side merges (VM-1161) and webhooks (VM-1162)
+  are not supported yet — pull requests are polled, merges run on the node; per-run tokens and machine accounts never.
+  Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
+  (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
@@ -5936,9 +5988,11 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 /integrations/:ref/mcp`, `vibem integration mcp`) and the generated MCP entry. The capabilities are
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
-project's current git provider counts as named by a role. Not yet: friendly commands (`vibem pr`, `vibem issue`), MCP
-tools generated from the op catalog in vibem-mcp, the stdio sidecar, per-run tokens and the toggle on the card
-(follow-up tasks of VM-821).
+project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
+`vibem issue ls|show|comment` call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
+to the repo host until tracker adapters exist), with `repo` defaulting to the project's only repo on that integration,
+else its workspace repo. Not yet: MCP tools generated from the op catalog in vibem-mcp, the stdio sidecar, per-run
+tokens and the toggle on the card (follow-up tasks of VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
   `ci.status`, `ci.logs`, `registry.tags`, `deploy.status`, `deploy.logs`, … with a JSON schema for args and result.
@@ -6082,8 +6136,8 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    Conduit, Mailpit, Vault dev, Portainer CE and sshd in runs; docker-in-docker and kind need a privileged container,
    so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Harbor and Plane are multi-container and not wired
    yet). Ollama was dropped from the plan (owner 2026-12-06).
-3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Bitbucket, Docker Hub, Jira Cloud, Slack,
-   Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
+3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Codeberg (VM-829), Bitbucket, Docker Hub, Jira
+   Cloud, Slack, Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
    spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,
    secret names, spend cap and what runs). On demand or nightly; a missing token skips with one owner-check item.
    Paid APIs (Gemini, OpenRouter) run only below `integrations.smoke_spend_cap_usd.<provider>` (default 1 USD): the

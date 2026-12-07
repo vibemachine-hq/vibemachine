@@ -1,0 +1,91 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic: scripted from GitLab REST v4 answers (docs.gitlab.com, GitLab 17.5) without a test token (VM-831); re-record with VIBEM_FIXTURES_RECORD=1 against GitLab CE (scripts/it-services.mjs run gitlab --heavy)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242001,\"username\":\"group_9_bot_4f1c\",\"name\":\"group_9_bot_4f1c\",\"state\":\"active\",\"locked\":false,\"avatar_url\":null,\"web_url\":\"https://gitlab.com/group_9_bot_4f1c\",\"bot\":true,\"created_at\":\"2026-12-01T09:00:00.000Z\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/version",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"version\":\"17.5.2-ee\",\"revision\":\"a1b2c3d4e5f\",\"kas\":{\"enabled\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/personal_access_tokens/self",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":9001,\"name\":\"vibem\",\"revoked\":false,\"created_at\":\"2026-12-01T09:00:00.000Z\",\"scopes\":[\"api\",\"read_repository\",\"write_repository\"],\"user_id\":4242001,\"last_used_at\":\"2026-12-07T10:00:00.000Z\",\"active\":true,\"expires_at\":\"2027-12-01\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242001,\"username\":\"group_9_bot_4f1c\",\"name\":\"group_9_bot_4f1c\",\"state\":\"active\",\"locked\":false,\"avatar_url\":null,\"web_url\":\"https://gitlab.com/group_9_bot_4f1c\",\"bot\":true,\"created_at\":\"2026-12-01T09:00:00.000Z\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":4242001,\"username\":\"group_9_bot_4f1c\",\"name\":\"group_9_bot_4f1c\",\"state\":\"active\",\"locked\":false,\"avatar_url\":null,\"web_url\":\"https://gitlab.com/group_9_bot_4f1c\",\"bot\":true,\"created_at\":\"2026-12-01T09:00:00.000Z\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/personal_access_tokens/self",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":9001,\"name\":\"vibem\",\"revoked\":false,\"created_at\":\"2026-12-01T09:00:00.000Z\",\"scopes\":[\"api\",\"read_repository\",\"write_repository\"],\"user_id\":4242001,\"last_used_at\":\"2026-12-07T10:00:00.000Z\",\"active\":true,\"expires_at\":\"2027-12-01\"}"
+      }
+    }
+  ]
+}

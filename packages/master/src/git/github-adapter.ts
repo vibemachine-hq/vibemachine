@@ -1,0 +1,279 @@
+/**
+ * GitHub on the integration core (SPEC §17.44.3, task VM-830): the `github` integration adapter. Its `git` facet builds
+ * the same {@link GitHubProvider} the platform used before (repos, pull requests, merges, rulesets, webhooks, issues,
+ * VM-16/VM-781), so added GitHub hosts behave as they did; they are built through it (`extensions.ts`).
+ *
+ * Auth (owner decision recorded in DECISIONS 2026-12-07): a **personal access token**, classic or fine-grained, on
+ * github.com or GitHub Enterprise Server. A GitHub App (installation tokens, per-run tokens) is a later auth method.
+ *
+ * `detect` asks GitHub nothing that changes state. A classic token's scopes come back in `X-OAuth-Scopes` on every
+ * authenticated answer, so the capabilities follow from `/user` alone (`repo` → repos, pushes, pull requests, merges,
+ * rulesets and issues; `delete_repo`; `admin:repo_hook` or `repo` → webhooks; `read|write|delete:packages` → GHCR).
+ * A fine-grained token has no such header and GitHub cannot list its permissions: reading repos is probed
+ * (`/user/repos`), the other capabilities are reported as available with a detail saying GitHub checks them per repo
+ * on use. GitHub mints no repo-scoped tokens from a personal token and has no machine accounts: `scoped_tokens` and
+ * `machine_account` are never available (nodes clone and push with this token, runs fetch through the read proxy).
+ */
+import type {
+  IntegrationAdapter,
+  IntegrationCapability,
+  IntegrationConfig,
+  IntegrationHealthOutcome,
+  IntegrationKind,
+  IntegrationPreset,
+  IntegrationTestOutcome,
+} from '@vibem/shared';
+import { fetchFailure, type FetchLike } from './fetch.js';
+import { GitHubProvider } from './github.js';
+import type { GitProvider } from './provider.js';
+
+const TIMEOUT_MS = 10_000;
+const UA = 'VibeMachine';
+
+/** github.com as a preset (the web dialog offers it as "GitHub"; the URL may be left out). */
+export const GITHUB_PRESET: IntegrationPreset = { id: 'github.com', label: 'GitHub', url: 'https://github.com' };
+
+type Answer =
+  { status: number; message: string; body: unknown; scopes: string | null; rateLimited: boolean } | { error: string };
+
+export interface GitHubAdapterOptions {
+  fetch?: FetchLike;
+  timeoutMs?: number;
+}
+
+/** The REST base of a GitHub web URL: api.github.com for github.com, `<url>/api/v3` for Enterprise Server. */
+export function githubApiBase(url: string | null | undefined): string {
+  const web = (url || 'https://github.com').replace(/\/+$/, '');
+  let host: string;
+  try {
+    host = new URL(web).hostname.toLowerCase();
+  } catch {
+    return `${web}/api/v3`;
+  }
+  if (host === 'github.com' || host === 'www.github.com') return 'https://api.github.com';
+  return host.startsWith('api.') ? web : `${web}/api/v3`;
+}
+
+export class GitHubIntegrationAdapter implements IntegrationAdapter {
+  readonly name = 'github';
+  /** The spec's kinds for GitHub (git hosting, GHCR, its issues). */
+  readonly kinds: readonly IntegrationKind[] = ['git', 'registry', 'tracker'];
+  readonly authMethods = ['token'] as const;
+  readonly capabilities = { dryRun: true };
+  /** github.com is the default; a URL is only needed for GitHub Enterprise Server. */
+  readonly needsUrl = false;
+  readonly presets: readonly IntegrationPreset[] = [GITHUB_PRESET];
+  readonly facets = {
+    git: (cfg: IntegrationConfig): GitProvider =>
+      new GitHubProvider({
+        url: cfg.url || 'https://github.com',
+        ...(ownerOf(cfg) ? { owner: ownerOf(cfg)! } : {}),
+        // Read on every call: a vault-backed config sees rotations.
+        token: () => cfg.auth.secret ?? undefined,
+        ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
+        ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
+      }),
+  };
+
+  constructor(private readonly opts: GitHubAdapterOptions = {}) {}
+
+  private get timeoutMs(): number {
+    return this.opts.timeoutMs ?? TIMEOUT_MS;
+  }
+
+  private async call(cfg: IntegrationConfig, path: string, opts: { auth?: boolean } = {}): Promise<Answer> {
+    const headers: Record<string, string> = {
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28',
+      'user-agent': UA,
+    };
+    if (opts.auth !== false && cfg.auth.secret) headers.authorization = `Bearer ${cfg.auth.secret}`;
+    let res: Response;
+    try {
+      res = await (this.opts.fetch ?? fetch)(`${githubApiBase(cfg.url)}${path}`, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(this.timeoutMs),
+        redirect: 'error',
+      });
+    } catch (err) {
+      return { error: `GitHub unreachable (${fetchFailure(err, this.timeoutMs)})` };
+    }
+    const text = await res.text();
+    let body: unknown;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      body = undefined;
+    }
+    const message =
+      body && typeof body === 'object' && 'message' in body && typeof body.message === 'string'
+        ? body.message.slice(0, 200)
+        : '';
+    return {
+      status: res.status,
+      message,
+      body,
+      scopes: res.headers.get('x-oauth-scopes'),
+      rateLimited: (res.status === 403 || res.status === 429) && /rate limit/i.test(message),
+    };
+  }
+
+  /** `/user`: who the token is and its classic scopes (null = fine-grained); `revoked` on 401. */
+  private async whoami(
+    cfg: IntegrationConfig,
+  ): Promise<{ login: string; scopes: string[] | null } | { error: string; reachable: boolean; revoked: boolean }> {
+    if (!cfg.auth.secret) return { error: 'no GitHub token set', reachable: true, revoked: false };
+    const a = await this.call(cfg, '/user');
+    if ('error' in a) return { error: a.error, reachable: false, revoked: false };
+    if (a.status === 401) {
+      return { error: 'GitHub rejected the token (401): revoked, expired or wrong', reachable: true, revoked: true };
+    }
+    if (a.rateLimited) return { error: 'GitHub rate limit reached; try again later', reachable: true, revoked: false };
+    const login = (a.body as { login?: unknown } | undefined)?.login;
+    if (a.status !== 200 || typeof login !== 'string') {
+      return {
+        error: `GitHub answered ${a.status} for /user${a.message ? `: ${a.message}` : ''} (is the URL a GitHub server?)`,
+        reachable: true,
+        revoked: false,
+      };
+    }
+    const scopes =
+      a.scopes === null
+        ? null
+        : a.scopes
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+    return { login, scopes };
+  }
+
+  async detect(cfg: IntegrationConfig): Promise<readonly IntegrationCapability[]> {
+    const me = await this.whoami(cfg);
+    if ('error' in me) throw new Error(me.error);
+    return this.capabilitiesOf(cfg, me.scopes);
+  }
+
+  private async capabilitiesOf(cfg: IntegrationConfig, scopes: string[] | null): Promise<IntegrationCapability[]> {
+    const ok = (name: string, detail: string | null = null): IntegrationCapability => ({
+      name,
+      ok: true,
+      missing_scopes: [],
+      detail,
+    });
+    const no = (name: string, missing: string[], detail: string | null = null): IntegrationCapability => ({
+      name,
+      ok: false,
+      missing_scopes: missing,
+      detail,
+    });
+    const never = (name: string, detail: string) => no(name, [], detail);
+    const noRunTokens = 'GitHub mints no repo-scoped tokens from a personal token: nodes clone and push with it';
+    const noMachine = 'GitHub has no machine accounts for a personal token';
+    let need: (name: string, any: string[], missing: string) => IntegrationCapability;
+    if (scopes === null) {
+      // Fine-grained token (or an App token): permissions are per repository and not listed by GitHub.
+      const repos = await this.call(cfg, '/user/repos?per_page=1');
+      const readable = !('error' in repos) && repos.status === 200;
+      const unlisted = 'fine-grained token: GitHub does not list its permissions; they are checked per repo on use';
+      need = (name) =>
+        name === 'repos.read'
+          ? readable
+            ? ok(name)
+            : no(name, [], 'the token cannot list repositories (Metadata: read)')
+          : ok(name, unlisted);
+    } else {
+      const has = new Set(scopes);
+      // Write scopes include their read ones (write:packages → read:packages).
+      if (has.has('write:packages')) has.add('read:packages');
+      if (has.has('admin:repo_hook')) has.add('write:repo_hook');
+      need = (name, any, missing) => (any.some((s) => has.has(s)) ? ok(name) : no(name, [missing]));
+    }
+    const out: IntegrationCapability[] = [];
+    if (this.has(cfg, 'git')) {
+      out.push(
+        need('repos.read', ['repo', 'public_repo'], 'repo'),
+        need('repos.create', ['repo', 'public_repo'], 'repo'),
+        need('repos.delete', ['delete_repo'], 'delete_repo'),
+        need('push', ['repo', 'public_repo'], 'repo'),
+        never('scoped_tokens', noRunTokens),
+        need('branch_protection', ['repo'], 'repo'),
+        need('merge', ['repo', 'public_repo'], 'repo'),
+        need('pull_requests', ['repo', 'public_repo'], 'repo'),
+        need('webhooks', ['repo', 'write:repo_hook'], 'admin:repo_hook'),
+        need('push_events', ['repo', 'write:repo_hook'], 'admin:repo_hook'),
+        need('deploy_keys', ['repo'], 'repo'),
+        never('machine_account', noMachine),
+      );
+    }
+    if (this.has(cfg, 'tracker')) {
+      out.push(
+        need('issues.read', ['repo', 'public_repo'], 'repo'),
+        need('issues.write', ['repo', 'public_repo'], 'repo'),
+        need('comments', ['repo', 'public_repo'], 'repo'),
+        need('labels', ['repo', 'public_repo'], 'repo'),
+      );
+      if (!out.some((c) => c.name === 'webhooks'))
+        out.push(need('webhooks', ['repo', 'write:repo_hook'], 'admin:repo_hook'));
+    }
+    if (this.has(cfg, 'registry')) {
+      out.push(
+        need('registry.pull', ['read:packages'], 'read:packages'),
+        need('registry.push', ['write:packages'], 'write:packages'),
+        need('registry.delete', ['delete:packages'], 'delete:packages'),
+        need('registry.catalog', ['read:packages'], 'read:packages'),
+      );
+    }
+    return out;
+  }
+
+  private has(cfg: IntegrationConfig, kind: IntegrationKind): boolean {
+    return cfg.kinds.length === 0 || cfg.kinds.includes(kind);
+  }
+
+  async test(cfg: IntegrationConfig): Promise<IntegrationTestOutcome> {
+    // /meta is public: reachability first, and GitHub Enterprise Server's version (github.com has none).
+    const meta = await this.call(cfg, '/meta', { auth: false });
+    if ('error' in meta) return { ok: false, reachable: false, capabilities: [], error: meta.error };
+    const installed = (meta.body as { installed_version?: unknown } | undefined)?.installed_version;
+    const version = typeof installed === 'string' ? installed : null;
+    const me = await this.whoami(cfg);
+    if ('error' in me) return { ok: false, reachable: me.reachable, version, capabilities: [], error: me.error };
+    const owner = ownerOf(cfg);
+    if (owner && owner.toLowerCase() !== me.login.toLowerCase()) {
+      const missing = await this.ownerMissing(cfg, owner, me.login);
+      if (missing) return { ok: false, reachable: true, version, identity: me.login, capabilities: [], error: missing };
+    }
+    return {
+      ok: true,
+      reachable: true,
+      version,
+      identity: me.scopes === null ? `${me.login} (fine-grained token)` : me.login,
+      capabilities: await this.capabilitiesOf(cfg, me.scopes),
+      error: null,
+    };
+  }
+
+  /** The configured owner is an organisation (or the token user); another user cannot own project repos. */
+  private async ownerMissing(cfg: IntegrationConfig, owner: string, me: string): Promise<string | null> {
+    const a = await this.call(cfg, `/users/${encodeURIComponent(owner)}`);
+    if ('error' in a) return a.error;
+    if (a.status === 404) return `GitHub owner "${owner}" does not exist`;
+    const type = (a.body as { type?: unknown } | undefined)?.type;
+    if (a.status === 200 && type === 'User') {
+      return `GitHub creates repos only for the token user (${me}) or an organisation; ${owner} is another user`;
+    }
+    return null;
+  }
+
+  async health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome> {
+    const me = await this.whoami(cfg);
+    if ('error' in me) return { ok: false, error: me.error, revoked: me.revoked };
+    return { ok: true, error: null };
+  }
+}
+
+function ownerOf(cfg: IntegrationConfig): string | undefined {
+  const o = cfg.settings.owner;
+  return typeof o === 'string' && o.trim() ? o.trim() : undefined;
+}

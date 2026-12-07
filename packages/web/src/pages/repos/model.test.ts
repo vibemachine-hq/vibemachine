@@ -75,7 +75,13 @@ describe('repoHosting (task 324)', () => {
     expect(gh).toMatchObject({ label: 'generic', generic: true });
     expect(gh.features).toContain('credential GH_BOT');
     expect(gh.features).toContain('polled every 5 min');
+    expect(gh.features).toContain('Missing: pull requests and issue sync');
     expect(repoHosting({ remote: 'git@github.com:o/r.git', credential: null }, builtin).label).toBe('generic · ssh');
+    // An ssh remote with the owner's own key (VM-833): merged by the master, not polled.
+    const keyed = repoHosting({ remote: 'git@github.com:o/r.git', credential: 'OWNER_SSH' }, builtin).features;
+    expect(keyed).toContain('ssh key OWNER_SSH (vault)');
+    expect(keyed).toContain('merged by the master');
+    expect(keyed).not.toContain('polled every');
     expect(repoHosting({ remote: 'gitea:me/app', credential: null }, { ...builtin, kind: 'gitea' }).label).toBe(
       'gitea',
     );

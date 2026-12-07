@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { ExtensionRegistry, type GitProvider } from '@vibem/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import { contractConfig, describeIntegrationAdapterContract } from '../../test/integration-contract.js';
-import { giteaFactory, registerMasterBuiltins, vaultBackedConfig } from '../extensions.js';
+import { giteaFactory, hostedFactory, registerMasterBuiltins, vaultBackedConfig } from '../extensions.js';
 import { BuiltinGitProvider } from './builtin.js';
 import { BuiltinGitIntegrationAdapter } from './builtin-adapter.js';
 import { GiteaIntegrationAdapter } from './gitea-adapter.js';
+import { GitHubIntegrationAdapter } from './github-adapter.js';
 
 const dirs: string[] = [];
 const tempDir = () => {
@@ -50,21 +51,50 @@ describe('git adapters in the master registry (VM-828)', () => {
     giteaTokenSecret: 'GITEA_TOKEN',
   };
 
-  it('registers gitea always and vibemachine with the built-in server, whose facet is the registered provider', () => {
+  it('registers gitea, forgejo, github, gitlab and bitbucket always and vibemachine with the built-in server, whose facet is the registered provider', () => {
     const none = registerMasterBuiltins({ env: { ...env, giteaUrl: undefined }, vault: undefined, processEnv: {} });
-    expect(none.names('adapter').sort()).toEqual(['gitea']);
+    expect(none.names('adapter').sort()).toEqual(['bitbucket', 'forgejo', 'gitea', 'github', 'gitlab']);
     const reg = registerMasterBuiltins({
       env: { ...env, dataDir: tempDir(), gitBaseUrl: 'http://127.0.0.1:3100' },
       vault: undefined,
       processEnv: {},
     });
-    expect(reg.names('adapter').sort()).toEqual(['gitea', 'vibemachine']);
+    expect(reg.names('adapter').sort()).toEqual(['bitbucket', 'forgejo', 'gitea', 'github', 'gitlab', 'vibemachine']);
     const facet = reg.require('adapter', 'vibemachine').facets?.git;
     expect(facet?.(vaultBackedConfig({ ...cfgBase, vault: undefined }))).toBe(reg.require('git', 'builtin'));
     // A provider registered in place of the built-in one later is what the adapter uses.
     const replacement = builtin(join(tempDir(), 'git'));
     reg.register('git', Object.assign(replacement, { name: 'builtin' }), { replace: true });
     expect(facet?.(vaultBackedConfig({ ...cfgBase, vault: undefined }))).toBe(replacement);
+  });
+
+  it('builds added GitHub hosts through the github adapter facet, the token read on every call (VM-830)', async () => {
+    let token = 'gh-first-token';
+    const auth: string[] = [];
+    const fetchFn = (url: string, init: RequestInit) => {
+      auth.push(String((init.headers as Record<string, string>).authorization ?? ''));
+      const body = url.endsWith('/user') ? { login: 'octo' } : {};
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    };
+    const reg = new ExtensionRegistry().register('adapter', new GitHubIntegrationAdapter({ fetch: fetchFn }));
+    registerMasterBuiltins({ env, vault: undefined, registry: reg, processEnv: {} });
+    const gh = hostedFactory(
+      { reveal: () => token },
+      reg,
+    )({ kind: 'github', url: 'https://github.com', owner: null, tokenSecret: 'GH' });
+    expect((await gh.check()).ok).toBe(true);
+    token = 'gh-rotated-token';
+    await gh.check();
+    expect(new Set(auth)).toEqual(new Set(['Bearer gh-first-token', 'Bearer gh-rotated-token']));
+    // A registry without the adapter keeps the direct provider.
+    expect(
+      hostedFactory({ reveal: () => token })({
+        kind: 'github',
+        url: 'https://github.com',
+        owner: null,
+        tokenSecret: 'GH',
+      }).name,
+    ).toBe('github');
   });
 
   it('builds Gitea through the adapter facet, reading the token from the vault on every call', async () => {

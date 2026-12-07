@@ -822,7 +822,7 @@ export async function buildApp({
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
-          createHosted: hostedFactory(secretVault),
+          createHosted: hostedFactory(secretVault, registry),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           ...(bus ? { events: bus } : {}),
@@ -1868,8 +1868,10 @@ export async function buildApp({
                   const sshSource = (run: { id: string; project_id: string }): Record<string, string> => {
                     const project = db.repos.projects.get(run.project_id);
                     if (!project || !gitReadProxy || !deployKeys) return {};
-                    if (!db.repos.repos.list(project.id).some((r) => sshRemote(r.remote))) return {};
-                    deployKeys.ensure(project);
+                    const sshRepos = db.repos.repos.list(project.id).filter((r) => sshRemote(r.remote));
+                    if (sshRepos.length === 0) return {};
+                    // Repos with their own vault key (VM-833) need no deploy key.
+                    if (sshRepos.some((r) => !r.credential)) deployKeys.ensure(project);
                     const own = db.repos.runs.get(run.id);
                     // The branch the node may push: the run's own, a workspace terminal's (task 481); scripts read only.
                     const branch = own
@@ -2242,11 +2244,19 @@ export async function buildApp({
     if (!sshMerger || !project || !deployKeys || !knownHosts) {
       throw new HttpError(503, 'unavailable', 'SSH remotes need the secrets vault (the deploy key) on the master');
     }
-    deployKeys.ensure(project);
+    // The repo's own key from the vault (VM-833), else the project's deploy key.
+    let key: string;
+    if (repo.credential) {
+      if (!secretVault) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+      key = secretVault.reveal(repo.credential);
+    } else {
+      deployKeys.ensure(project);
+      key = deployKeys.privateKey(project.id) ?? '';
+    }
     return sshMerger.merge(
       {
         remote: repo.remote,
-        key: deployKeys.privateKey(project.id) ?? '',
+        key,
         knownHosts: knownHosts.lines([repo.remote]),
       },
       input,

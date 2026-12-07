@@ -14,6 +14,7 @@ import {
   remoteRepoNameCandidates,
   type GitProvider,
 } from '../git/index.js';
+import { generateDeployKey } from '../git/ssh.js';
 import { slugify, uniqueSlug } from './slug.js';
 import { templateFiles } from './template.js';
 
@@ -211,6 +212,47 @@ describe('projects API (task 15)', () => {
     expect(cleared.body).toMatchObject({ credential: null });
     // The workspace repo on the provider has none.
     expect(mdb.repos.repos.list(project.id)[0]).toMatchObject({ name: 'workspace', credential: null });
+  });
+
+  it("an ssh remote with the owner's own key from the vault; keys only on ssh remotes (VM-833)", async () => {
+    const key = generateDeployKey();
+    expect((await call('POST', '/secrets', { name: 'SSH_BOT', value: key })).status).toBe(201);
+    expect((await call('POST', '/secrets', { name: 'GH_BOT', value: 'bot:ghp_x' })).status).toBe(201);
+    const res = await call('POST', '/projects', {
+      name: 'Keyed',
+      repos: [{ name: 'code', remote: 'git@git.example.com:o/code.git', credential: 'SSH_BOT' }],
+    });
+    expect(res.status).toBe(201);
+    const project = res.body as unknown as Project;
+    expect(mdb.repos.repos.list(project.id).find((r) => r.name === 'code')).toMatchObject({ credential: 'SSH_BOT' });
+    // A key is no http(s) credential, a password no ssh key; switching the remote's kind re-checks the kept one.
+    const https = await call('POST', `/projects/${project.id}/repos`, {
+      name: 'lib',
+      remote: 'https://git.example.com/o/lib.git',
+      credential: 'SSH_BOT',
+    });
+    expect(https.status).toBe(400);
+    expect(JSON.stringify(https.body)).toContain('credential of an ssh remote');
+    expect((await call('PATCH', `/projects/${project.id}/repos/code`, { credential: 'GH_BOT' })).status).toBe(400);
+    expect(
+      (await call('PATCH', `/projects/${project.id}/repos/code`, { remote: 'https://git.example.com/o/code.git' }))
+        .status,
+    ).toBe(400);
+    // A pasted key goes to the vault; a passphrase-protected or non-key value is refused before it is stored.
+    const pasted = await call('POST', `/projects/${project.id}/repos`, {
+      name: 'tools',
+      remote: 'ssh://git@git.example.com/o/tools.git',
+      credential: { value: generateDeployKey() },
+    });
+    expect(pasted.status).toBe(201);
+    expect((pasted.body as unknown as Repo).credential).toBeTruthy();
+    const notKey = await call('POST', `/projects/${project.id}/repos`, {
+      name: 'docs',
+      remote: 'ssh://git@git.example.com/o/docs.git',
+      credential: { value: 'bot:password' },
+    });
+    expect(notKey.status).toBe(400);
+    expect(JSON.stringify(notKey.body)).toContain('not an SSH private key');
   });
 
   // Security session 30: a controller binds the owner's Claude token as a git credential and points the remote at its

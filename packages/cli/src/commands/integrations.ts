@@ -28,6 +28,24 @@ const ROLES: Record<string, boolean> = {
 };
 const METHODS = ['token', 'basic', 'ssh_key', 'app', 'device_login', 'none'];
 
+/** `--preset <id>` (VM-829): the preset an adapter of this master offers (`GET /integration-providers`). */
+async function presetOf(
+  ctx: Context,
+): Promise<{ id: string; provider: string; url: string | null; settings: Record<string, unknown> } | undefined> {
+  const id = ctx.str('preset');
+  if (id === undefined) return undefined;
+  const { items } = await ctx.call('getIntegrationProviders', {});
+  const all = items.flatMap((i) => i.presets.map((p) => ({ ...p, provider: i.provider })));
+  const found = all.find((p) => p.id.toLowerCase() === id.toLowerCase());
+  if (!found) {
+    throw new UsageError(
+      `unknown preset ${id}${all.length ? ` (this master offers ${all.map((p) => p.id).join(', ')})` : ''}`,
+      ctx.command,
+    );
+  }
+  return found;
+}
+
 const options = {
   kinds: {
     type: 'string',
@@ -217,28 +235,43 @@ export const integrationCommands: Command[] = [
   {
     path: ['integration', 'add'],
     summary:
-      'add an integration (owner): <name> --provider p [--url] [--kinds] [--token - | --token-secret s] [--auth m] [--setting k=v] [--projects] [--test]',
+      'add an integration (owner): <name> --provider p | --preset id [--url] [--kinds] [--token - | --token-secret s] [--auth m] [--setting k=v] [--projects] [--test]',
     args: [{ name: 'name', required: true }],
     write: true,
     options: {
-      provider: { type: 'string', value: '<provider>', description: 'gitea, github, gitlab, ntfy, telegram, …' },
+      provider: {
+        type: 'string',
+        value: '<provider>',
+        description: 'gitea, forgejo, github, gitlab, ntfy, telegram, …',
+      },
+      preset: {
+        type: 'string',
+        value: '<id>',
+        description: "an adapter's preset: provider, URL and settings filled in (codeberg = forgejo at codeberg.org)",
+      },
       ...options,
       disabled: { type: 'boolean', description: 'add it switched off' },
       test: { type: 'boolean', description: 'test the connection right after adding it' },
       'dry-run': { type: 'boolean', description: 'only test the connection; nothing is stored' },
     },
     async run(ctx) {
-      const provider = ctx.str('provider');
-      if (!provider) throw new UsageError('--provider is required', ctx.command);
+      const preset = await presetOf(ctx);
+      const provider = ctx.str('provider') ?? preset?.provider;
+      if (!provider) throw new UsageError('--provider or --preset is required', ctx.command);
+      if (preset && provider !== preset.provider) {
+        throw new UsageError(`--preset ${preset.id} is a ${preset.provider} preset, not ${provider}`, ctx.command);
+      }
       const kinds = kindsOf(ctx);
       const auth = await authInput(ctx, false);
-      const set = settings(ctx);
+      const set =
+        preset && Object.keys(preset.settings).length ? { ...preset.settings, ...settings(ctx) } : settings(ctx);
       const projects = list(ctx, 'projects');
+      const url = ctx.str('url') ?? preset?.url ?? undefined;
       const body = {
         name: ctx.arg('name') as string,
         provider,
         ...(kinds ? { kinds } : {}),
-        ...(ctx.str('url') ? { url: ctx.str('url') } : {}),
+        ...(url ? { url } : {}),
         ...(auth ? { auth } : {}),
         ...(set ? { settings: set } : {}),
         ...(projects ? { allowed_projects: projects } : {}),

@@ -14,7 +14,10 @@
  * - **Untrusted**: results carry text from outside (issue bodies, comments): marked `untrusted` (VM-844), redacted.
  */
 import {
+  INTEGRATION_ROLE_NAMES,
+  PULL_LIST_MAX,
   type GitProvider,
+  type IntegrationRole,
   type IntegrationConfig,
   type IntegrationOp,
   type IntegrationOpArg,
@@ -61,7 +64,12 @@ export interface OpsCaller {
   grant: Grant;
 }
 
-const repoArg: IntegrationOpArg = { name: 'repo', type: 'string', required: true, description: "the project's repo" };
+const repoArg: IntegrationOpArg = {
+  name: 'repo',
+  type: 'string',
+  required: false,
+  description: "the project's repo (default: its only repo on this integration, else its workspace repo)",
+};
 const numberArg = (what: string): IntegrationOpArg => ({
   name: 'number',
   type: 'integer',
@@ -77,6 +85,34 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
   const num = (args: Readonly<Record<string, unknown>>) => args.number as number;
   const repo = (t: IntegrationOpTarget) => t.repo!;
   return [
+    {
+      name: 'pr.list',
+      kind: 'git',
+      summary: 'Pull requests of a repo, newest first',
+      write: false,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'state', type: 'string', required: false, description: 'open (default), closed (incl. merged) or all' },
+        {
+          name: 'limit',
+          type: 'integer',
+          required: false,
+          description: `at most this many (default 30, max ${PULL_LIST_MAX})`,
+        },
+      ],
+      has: (g) => !!g.listPullRequests,
+      run: (cfg, args, t) => {
+        const state = args.state ?? 'open';
+        if (state !== 'open' && state !== 'closed' && state !== 'all') {
+          throw HttpError.badRequest('arg state must be open, closed or all', { field: 'args.state' });
+        }
+        return git(cfg).listPullRequests!(repo(t), {
+          state,
+          ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+        });
+      },
+    },
     {
       name: 'pr.get',
       kind: 'git',
@@ -106,6 +142,16 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       args: [repoArg, { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' }],
       has: (g) => !!g.listIssues,
       run: (cfg, args, t) => git(cfg).listIssues!(repo(t), typeof args.since === 'string' ? { since: args.since } : {}),
+    },
+    {
+      name: 'issue.get',
+      kind: 'git',
+      summary: 'One issue: title, state, labels, body',
+      write: false,
+      target: 'repo',
+      args: [repoArg, numberArg('issue')],
+      has: (g) => !!g.getIssue,
+      run: async (cfg, args, t) => (await git(cfg).getIssue!(repo(t), num(args))) ?? null,
     },
     {
       name: 'issue.comments',
@@ -183,9 +229,47 @@ export class IntegrationOpsService {
     return !!git && row.migrated_table === 'git_providers' && row.migrated_key === git;
   }
 
-  /** The integration for a caller: a confined caller sees only those its project may use (else 404). */
+  /**
+   * A role name as `:ref` (task VM-1056: runs cannot read the project's roles): the first usable integration the
+   * project's role resolves to. `repo_host` falls back to the project's current git provider (its repo host until the
+   * git code reads the roles), `issue_sources` to the repo host (issues come from the repos' git provider until the
+   * tracker adapters, §17.13). Not a role name → undefined.
+   */
+  roleRow(ref: string, projectId: string | null): IntegrationRow | undefined {
+    if (!(INTEGRATION_ROLE_NAMES as string[]).includes(ref)) return undefined;
+    const role = ref as IntegrationRole;
+    if (!projectId) {
+      throw HttpError.badRequest(`the role ${role} names a project's integration: give the project`, {
+        field: 'project',
+      });
+    }
+    const roles = this.deps.integrations.roles(projectId).roles;
+    const chain: IntegrationRole[] = role === 'issue_sources' ? ['issue_sources', 'repo_host'] : [role];
+    for (const r of chain) {
+      for (const e of roles.find((x) => x.role === r)?.effective ?? []) {
+        const row = safe(() => this.deps.integrations.rowOf(e.id, { projectId }));
+        if (row && this.usable(row, projectId)) return row;
+      }
+      if (r === 'repo_host') {
+        const git = this.deps.projectGitName?.(projectId);
+        const row = git
+          ? this.deps.integrations.rows().find((x) => x.migrated_table === 'git_providers' && x.migrated_key === git)
+          : undefined;
+        if (row && this.usable(row, projectId)) return row;
+      }
+    }
+    throw new HttpError(404, 'not_found', `the project's role ${role} names no integration this caller may use`, {
+      reason: 'no_role_integration',
+      hint: `the owner sets it with vibem integration use <name> --role ${role}`,
+    });
+  }
+
+  /**
+   * The integration for a caller (by id, name or project role): a confined caller sees only those its project may
+   * use (else 404).
+   */
   private rowFor(ref: string, caller: OpsCaller, projectId: string | null): IntegrationRow {
-    const row = this.deps.integrations.rowOf(ref, projectId ? { projectId } : {});
+    const row = this.roleRow(ref, projectId) ?? this.deps.integrations.rowOf(ref, projectId ? { projectId } : {});
     if (this.confined(caller) && projectId && !this.usable(row, projectId)) {
       throw new HttpError(404, 'not_found', `integration ${ref} not found`, {
         reason: 'not_usable',
@@ -354,17 +438,35 @@ export class IntegrationOpsService {
   /** `target: repo`: the project's repo (by name or id) hosted on this integration → its name at the provider. */
   private target(row: IntegrationRow, op: IntegrationOpDef, args: Record<string, unknown>, projectId: string | null) {
     if (op.target !== 'repo') return { target: {}, label: null };
-    const ref = String(args.repo);
     if (!projectId) {
       throw HttpError.badRequest(`${op.name} acts on a project's repo: give the project`, { field: 'project' });
     }
-    const repo = this.deps.repos.repos.list(projectId).find((r) => r.name === ref || r.id === ref);
-    if (!repo) {
-      throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
+    const repos = this.deps.repos.repos.list(projectId);
+    const base = row.url?.replace(/\/+$/, '').toLowerCase();
+    const hosted = (r: (typeof repos)[number]) =>
+      !!remoteName(r) && (!base || r.remote.toLowerCase().startsWith(`${base}/`));
+    let repo: (typeof repos)[number] | undefined;
+    if (args.repo === undefined) {
+      // VM-1056: without a repo, the project's only non-reference repo on this integration, else its workspace repo.
+      const here = repos.filter((r) => hosted(r) && r.role !== 'reference');
+      repo = here.length === 1 ? here[0] : here.find((r) => r.role === 'workspace');
+      if (!repo) {
+        throw HttpError.badRequest(
+          here.length
+            ? `${op.name} needs arg repo: one of ${here.map((r) => r.name).join(', ')}`
+            : `the project has no repo on integration ${row.name}`,
+          { field: 'args.repo' },
+        );
+      }
+    } else {
+      const ref = String(args.repo);
+      repo = repos.find((r) => r.name === ref || r.id === ref);
+      if (!repo) {
+        throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
+      }
     }
     const name = remoteName(repo);
-    const base = row.url?.replace(/\/+$/, '').toLowerCase();
-    if (!name || (base && !repo.remote.toLowerCase().startsWith(`${base}/`))) {
+    if (!name || !hosted(repo)) {
       throw HttpError.badRequest(`repo ${repo.name} is not hosted on integration ${row.name}`, {
         reason: 'not_project_resource',
       });
@@ -415,6 +517,7 @@ export class IntegrationOpsService {
       try {
         raw = await op.run(cfg, args, target);
       } catch (err) {
+        if (err instanceof HttpError) throw err; // the op refused its args
         const msg = err instanceof Error ? err.message : String(err);
         throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(msg, cfg, ERROR_MAX), {
           reason: 'integration_failed',

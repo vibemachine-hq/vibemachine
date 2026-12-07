@@ -156,6 +156,15 @@ export const LIVE_SMOKE_CHECKS: Record<LiveSmokeProvider, SmokeCheck> = {
     );
     return { ok: true, identity: str(a.json?.username) };
   },
+  async codeberg(ctx) {
+    // Forgejo's API (VM-829): the token user, like the forgejo adapter's own first authenticated call.
+    const a = expectOk(
+      await call(ctx, 'https://codeberg.org/api/v1/user', {
+        headers: { authorization: `token ${need(ctx, 'SMOKE_CODEBERG_TOKEN')}` },
+      }),
+    );
+    return { ok: true, identity: str(a.json?.login) };
+  },
   async bitbucket(ctx) {
     const token = need(ctx, 'SMOKE_BITBUCKET_TOKEN');
     const user = ctx.secret('SMOKE_BITBUCKET_USER');

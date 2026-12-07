@@ -3794,3 +3794,26 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   end of the row, the same toggle and second row that workshops use (VM-712). The row opens by itself while one of
   them is current. The other ten tabs (Controller · Board · Milestones · Lanes · Runs · Inbox · Chats · Workbench ·
   Memory · Settings) stay in DESIGN order. This deviates from DESIGN `ProjectTabs`, which lists all fourteen in one row.
+- **2026-12-07 — Friendly integration commands reach the project's integration by role (task VM-1056).** (1) Runs
+  cannot read a project's roles (`integrations.read` is controllers-only), so `:ref` of the ops endpoints also takes a
+  role name (`repo_host`, `issue_sources`, …): the first usable integration the project's role resolves to.
+  `repo_host` falls back to the project's current git provider and `issue_sources` to the repo host, since issues come
+  from the repos' git provider until the tracker adapters (M18). An integration named like a role is reached by its id
+  then. (2) The generic git ops take `repo` as optional: without it the master picks the project's only non-reference
+  repo on that integration, else its workspace repo, else it refuses with the choices. (3) New generic git ops
+  `pr.list` (`GitProvider.listPullRequests`: one page, newest first, at most 50; GitLab's `closed` includes merged and
+  locked merge requests, as on the other providers) and `issue.get` (`GitProvider.getIssue`), which `vibem pr show` and
+  `vibem issue show` need.
+- **2026-12-07 — Forgejo is the Gitea adapter with its own server check (task VM-829).** Forgejo keeps Gitea's API and
+  scope checks, so the `forgejo` adapter reuses the Gitea adapter and provider; what is its own: Test refuses a server
+  that is not Forgejo (version without `+gitea-` and no `/api/forgejo/v1/version`), and the Codeberg preset lives on
+  the adapter (`GET /integration-providers`), used by the web add dialog and `vibem integration add --preset`. Feature
+  checks that depend on the Gitea version use the Gitea version Forgejo names (commit-status webhooks: ≥ 1.23).
+  Projects still pick their repo host from the git providers until the git code reads `integrations.roles` (M15).
+- **2026-12-07 — GitHub integration authenticates with a personal access token; a GitHub App comes later (task
+  VM-830).** The task left PAT vs GitHub App to the spec. A personal token (classic or fine-grained) is what the GitHub
+  provider (VM-16) already uses, works for a user or an organisation and needs no public callback URL, app
+  registration or private key in the vault. Its limits stay visible as capabilities: no per-run tokens, no machine
+  accounts, fine-grained permissions not listable. A GitHub App (auth method `app`: installation tokens, per-run
+  tokens) is a follow-up. The fixtures in the tree are synthetic (GitHub's documented answers through the real
+  recorder) until the owner's test account re-records them.

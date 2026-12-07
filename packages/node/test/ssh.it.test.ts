@@ -3,7 +3,7 @@
 // and pushes through the master's git proxy (real SshBridge, real ssh) with its node token, the merge runs on the master
 // (SshMerger). Covers: the deploy key is refused until it is added, clone/push/merge with no key on the node, a node
 // without a proxy token refuses SSH remotes, a changed host key blocks pushes and merges, the master sees the change on
-// rescan, and accepting it unblocks.
+// rescan, and accepting it unblocks. And a repo with the owner's own key from the vault instead (VM-833).
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../master/test/db.js';
 import { startSshProxyStand } from '../../master/test/read-proxy-stand.js';
+import { projectReadProxyUpstream } from '../../master/src/git/read-proxy.js';
 import { SshMerger } from '../../master/src/git/ssh-merge.js';
 import { generateDeployKey, HOST_KEY_FAILURE, KnownHosts, publicKeyOf, sshKeyScan } from '../../master/src/git/ssh.js';
 import { WorkspaceManager, type SshCredentials, type WorkspaceRepo } from '../src/workspace.js';
@@ -145,6 +146,77 @@ describe.skipIf(!port)(
       expect(kh.accept(host)).not.toBeNull();
       const p = await wm.prepare({ ...input, ssh: ssh('S2') });
       expect(p.repos[0]!.base).toMatch(/^[0-9a-f]{40}$/);
+    });
+
+    it("an owner's own key from the vault instead of the deploy key: clone, push, merge (VM-833)", async () => {
+      // A key the owner made with ssh-keygen (OpenSSH format), stored as a vault secret and named as the repo credential.
+      const kdir = join(tmp, 'owner-key');
+      execFileSync('mkdir', ['-p', kdir]);
+      execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'owner', '-f', join(kdir, 'k')]);
+      const ownerKey = execFileSync('cat', [join(kdir, 'k')], { encoding: 'utf8' });
+      execFileSync(
+        'docker',
+        ['exec', '-i', '-u', 'git', container, 'sh', '-c', 'cat >> /home/git/.ssh/authorized_keys'],
+        {
+          input: execFileSync('cat', [join(kdir, 'k.pub')]),
+        },
+      );
+      await rm(kdir, { recursive: true, force: true });
+      const vault = { reveal: (name: string) => (name === 'OWNER_SSH' ? ownerKey : 'nope') };
+      // The master's real upstream: the repo row names the secret; the deploy key is never offered (it would work too).
+      const keyed = await startSshProxyStand(
+        join(tmp, 'master-keyed'),
+        projectReadProxyUpstream(
+          {
+            runs: { get: () => ({ project_id: 'p-p' }) },
+            projects: { get: (id) => ({ id, slug: 'p' }), getBySlug: () => undefined },
+            repos: { list: () => [{ name: 'r', remote, credential: 'OWNER_SSH', provider_access: false }] },
+          },
+          () => ({}),
+          vault,
+          {
+            key: () => {
+              throw new Error('the deploy key must not be used for a repo with its own key');
+            },
+            knownHosts: (r) => kh.lines([r]),
+          },
+        ),
+      );
+      try {
+        const creds: SshCredentials = {
+          url: keyed.proxyUrl,
+          token: keyed.proxy.issueNode('S3', 'p-p', { branch: 'vibem/run-S3' }).token,
+        };
+        const p = await wm.prepare({
+          projectSlug: 'p',
+          sessionId: 'S3',
+          branch: 'vibem/run-S3',
+          repos: [repo()],
+          ssh: creds,
+        });
+        await writeFile(join(p.dir, 'b.txt'), 'with the owner key\n');
+        execFileSync('git', ['-C', p.dir, 'add', 'b.txt']);
+        execFileSync('git', ['-C', p.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-m', 'k']);
+        await wm.push('p', 'S3', repo(), 'vibem/run-S3', undefined, creds);
+        expect(keyed.pushes.at(-1)).toMatchObject({ result: 'ok', node: true });
+        const head = inContainer('git', '-C', '/srv/r.git', 'rev-parse', 'vibem/run-S3');
+        expect(
+          execFileSync('sh', ['-c', `grep -rl "PRIVATE KEY" ${join(tmp, 'node')} || true`], { encoding: 'utf8' }),
+        ).toBe('');
+        // Merged into a throwaway base (removed below): main stays as the other suites on this container expect it.
+        inContainer('git', '-C', '/srv/r.git', 'branch', 'keyed-base', 'main');
+        const merged = await merger().merge(
+          { remote, key: vault.reveal('OWNER_SSH'), knownHosts: kh.lines([remote]) },
+          { head: 'vibem/run-S3', base: 'keyed-base', title: 'Merge', deleteHead: true },
+        );
+        expect(merged).toEqual({ status: 'fast_forward', sha: head });
+        expect(inContainer('git', '-C', '/srv/r.git', 'rev-parse', 'keyed-base')).toBe(head);
+        expect(inContainer('git', '-C', '/srv/r.git', 'branch', '--list', 'vibem/run-S3')).toBe('');
+        inContainer('git', '-C', '/srv/r.git', 'branch', '-D', 'keyed-base');
+        await wm.release('p', 'S3', [repo()]);
+      } finally {
+        await keyed.close();
+      }
     });
   },
 );

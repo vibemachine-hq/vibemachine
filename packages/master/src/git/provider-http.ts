@@ -71,7 +71,7 @@ export async function jsonRequest<T>(req: JsonRequest): Promise<JsonResponse<T>>
 }
 
 /**
- * Short server message for errors: `{message}` (GitHub, Gitea, GitLab) or GitLab's `{error}`/`{message: {field:
+ * Short server message for errors: `{message}` (GitHub, Gitea, GitLab), Bitbucket's `{error: {message}}` or GitLab's `{error}`/`{message: {field:
  * [..]}}`; capped, never echoes request bodies.
  */
 export function serverMessage(body: unknown): string {
@@ -85,6 +85,10 @@ export function serverMessage(body: unknown): string {
       .map(([k, v]) => `${k} ${Array.isArray(v) ? v.join(', ') : String(v)}`)
       .join('; ');
   } else if (typeof b.error === 'string') msg = b.error;
+  // Bitbucket: {type: "error", error: {message, detail}}.
+  else if (b.error && typeof b.error === 'object' && typeof (b.error as { message?: unknown }).message === 'string') {
+    msg = (b.error as { message: string }).message;
+  }
   if (Array.isArray(b.errors)) {
     const extra = b.errors
       .map((e) => (typeof e === 'string' ? e : e && typeof e === 'object' && 'message' in e ? String(e.message) : ''))

@@ -13,6 +13,7 @@ export const LIVE_SMOKE_PROVIDERS = {
   github: { label: 'GitHub', secrets: ['SMOKE_GITHUB_TOKEN'], optional: [] },
   ghcr: { label: 'GitHub Container Registry', secrets: ['SMOKE_GITHUB_TOKEN'], optional: [] },
   gitlab: { label: 'GitLab.com', secrets: ['SMOKE_GITLAB_TOKEN'], optional: [] },
+  codeberg: { label: 'Codeberg (Forgejo)', secrets: ['SMOKE_CODEBERG_TOKEN'], optional: [] },
   bitbucket: { label: 'Bitbucket Cloud', secrets: ['SMOKE_BITBUCKET_TOKEN'], optional: ['SMOKE_BITBUCKET_USER'] },
   dockerhub: { label: 'Docker Hub', secrets: ['SMOKE_DOCKERHUB_USER', 'SMOKE_DOCKERHUB_TOKEN'], optional: [] },
   jira: { label: 'Jira Cloud', secrets: ['SMOKE_JIRA_SITE', 'SMOKE_JIRA_EMAIL', 'SMOKE_JIRA_TOKEN'], optional: [] },

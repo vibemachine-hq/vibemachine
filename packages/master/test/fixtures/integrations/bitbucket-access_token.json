@@ -1,0 +1,52 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic: scripted from Bitbucket Cloud REST API 2.0 answers (developer.atlassian.com) without a test workspace (VM-1160); re-record with VIBEM_FIXTURES_RECORD=1 and VIBEM_IT_BITBUCKET_*",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/workspaces/vibem-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-oauth-scopes": "pullrequest:write repository:admin repository:delete"
+        },
+        "body": "{\"type\":\"workspace\",\"slug\":\"vibem-it\",\"name\":\"vibem-it\",\"uuid\":\"{9a1b2c3d-0000-4000-8000-0000000000aa}\",\"is_private\":true,\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-it/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/workspaces/vibem-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-oauth-scopes": "pullrequest:write repository:admin repository:delete"
+        },
+        "body": "{\"type\":\"workspace\",\"slug\":\"vibem-it\",\"name\":\"vibem-it\",\"uuid\":\"{9a1b2c3d-0000-4000-8000-0000000000aa}\",\"is_private\":true,\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-it/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/workspaces/vibem-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "x-oauth-scopes": "pullrequest:write repository:admin repository:delete"
+        },
+        "body": "{\"type\":\"workspace\",\"slug\":\"vibem-it\",\"name\":\"vibem-it\",\"uuid\":\"{9a1b2c3d-0000-4000-8000-0000000000aa}\",\"is_private\":true,\"links\":{\"html\":{\"href\":\"https://bitbucket.org/vibem-it/\"}},\"created_on\":\"2026-11-01T10:00:00.000000+00:00\"}"
+      }
+    }
+  ]
+}

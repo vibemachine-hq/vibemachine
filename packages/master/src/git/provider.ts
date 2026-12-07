@@ -2,6 +2,7 @@
 export {
   GitProviderError,
   NoGitProvider,
+  pullListLimit,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -13,6 +14,7 @@ export {
   type GitProviderErrorCode,
   type GitProviderKind,
   type GitProviderStatus,
+  type ListPullRequestsOptions,
   type MachineAccount,
   type MergeBranchInput,
   type MergeBranchResult,

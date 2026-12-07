@@ -91,7 +91,7 @@ describe('live smoke (VM-822)', () => {
     expect(requests).toEqual([]);
     const items = openItem('owner_task', LIVE_SMOKE_TOKENS_KEY);
     expect(items).toHaveLength(1);
-    expect(items[0]!.title).toBe('Live smoke: 11 providers need test-account tokens');
+    expect(items[0]!.title).toBe(`Live smoke: ${LIVE_SMOKE_PROVIDER_IDS.length} providers need test-account tokens`);
     expect(items[0]!.context).toContain('vibem secret set SMOKE_GITHUB_TOKEN');
     expect(items[0]!.context).toContain('never your main accounts');
     await s.run(['github'], 'owner');
@@ -123,6 +123,16 @@ describe('live smoke (VM-822)', () => {
     for (const q of requests) expect(q.url).not.toContain(GH);
   });
 
+  it('Codeberg (Forgejo, VM-829): the token user with a Forgejo token header', async () => {
+    const token = 'codeberg-smoke-token-not-real';
+    vault.put({ name: 'SMOKE_CODEBERG_TOKEN', value: token });
+    answers = { 'https://codeberg.org/api/v1/user': json(200, { login: 'vibem-smoke', is_admin: false }) };
+    const r = await service().run(['codeberg'], 'owner');
+    expect(r.results.map((x) => [x.provider, x.status, x.identity])).toEqual([['codeberg', 'ok', 'vibem-smoke']]);
+    expect(requests[0]?.headers.authorization).toBe(`token ${token}`);
+    expect(JSON.stringify(r)).not.toContain(token);
+  });
+
   it('a rejected token fails with a short error, raises one health item, the next full clean run resolves it', async () => {
     putAll();
     answers = { 'https://gitlab.com/api/v4/user': json(401, { message: '401 Unauthorized' }) };
@@ -132,7 +142,7 @@ describe('live smoke (VM-822)', () => {
       status: 'failed',
       error: 'token rejected (401)',
     });
-    expect(r).toMatchObject({ ok: 10, failed: 1, skipped: 0 });
+    expect(r).toMatchObject({ ok: LIVE_SMOKE_PROVIDER_IDS.length - 1, failed: 1, skipped: 0 });
     expect(openItem('health', LIVE_SMOKE_FAILING_KEY)[0]?.title).toBe('Live smoke failing: GitLab.com');
     // A subset run never resolves it; a full clean run does.
     await service(allOk).run(['github'], 'owner');

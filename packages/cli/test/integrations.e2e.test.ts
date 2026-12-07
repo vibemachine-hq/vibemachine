@@ -82,6 +82,23 @@ describe('vibem integration (VM-817)', () => {
   });
 });
 
+describe('vibem integration add --preset (VM-829)', () => {
+  it('codeberg fills in Forgejo and its URL: only the name and the token are asked for', async () => {
+    const add = await run(['integration', 'add', 'codeberg', '--preset', 'codeberg', '--token', '-'], `${TOKEN}\n`);
+    expect(add.code, add.err).toBe(0);
+    expect(add.out).toMatch(/^added forgejo integration codeberg \(git, registry, tracker\)$/m);
+    const show = await run(['integration', 'show', 'codeberg', '--json']);
+    expect(JSON.parse(show.out)).toMatchObject({ provider: 'forgejo', url: 'https://codeberg.org' });
+    expect(show.out).not.toContain(TOKEN);
+    const unknown = await run(['integration', 'add', 'x', '--preset', 'nowhere', '--token', '-'], `${TOKEN}\n`);
+    expect(unknown.code).toBe(2);
+    expect(unknown.err).toMatch(/unknown preset nowhere \(this master offers .*codeberg/);
+    const clash = await run(['integration', 'add', 'x', '--preset', 'codeberg', '--provider', 'gitea'], '');
+    expect(clash.code).toBe(2);
+    expect((await run(['integration', 'rm', 'codeberg'])).code).toBe(0);
+  });
+});
+
 describe('vibem integration use|roles (VM-818)', () => {
   it('picks integrations per role for a project and as the global default, and shows them', async () => {
     for (const n of ['tracker-a', 'tracker-b']) {

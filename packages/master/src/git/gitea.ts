@@ -18,6 +18,8 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListPullRequestsOptions,
+  pullListLimit,
   type ProtectBranchesInput,
   type ReadFileInput,
   type RepoFile,
@@ -429,22 +431,31 @@ export class GiteaProvider implements GitProvider {
     return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
   }
 
+  /** One page of pull requests, newest first (Gitea's default order; `closed` includes merged ones). */
+  async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
+    const repo = await this.repoPath(name);
+    const limit = pullListLimit(opts.limit);
+    const r = await this.request<GiteaPull[]>(
+      'GET',
+      `${repo}/pulls?state=${opts.state ?? 'open'}&limit=${limit}&page=1`,
+    );
+    return (r.body ?? [])
+      .map(toPull)
+      .sort((a, b) => b.number - a.number)
+      .slice(0, limit);
+  }
+
   async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
     const repo = await this.repoPath(name);
     const since = opts.since ? `&since=${enc(opts.since)}` : '';
     const issues = await this.pages<GiteaIssue>(`${repo}/issues?state=all&type=issues${since}`);
-    return issues
-      .filter((i) => !i.pull_request)
-      .map((i) => ({
-        number: i.number,
-        title: i.title,
-        body: i.body ?? '',
-        state: i.state === 'closed' ? 'closed' : 'open',
-        labels: (i.labels ?? []).map((l) => l.name),
-        url: i.html_url,
-        author: i.user?.login ?? '',
-        updatedAt: i.updated_at,
-      }));
+    return issues.filter((i) => !i.pull_request).map(toIssue);
+  }
+
+  async getIssue(name: string, number: number): Promise<ProviderIssue | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<GiteaIssue>('GET', `${repo}/issues/${number}`, { allow: [404] });
+    return r.status === 404 || !r.body || r.body.pull_request ? null : toIssue(r.body);
   }
 
   async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
@@ -844,6 +855,19 @@ interface GiteaIssue {
   user?: { login?: string };
   updated_at: string;
   pull_request?: unknown;
+}
+
+function toIssue(i: GiteaIssue): ProviderIssue {
+  return {
+    number: i.number,
+    title: i.title,
+    body: i.body ?? '',
+    state: i.state === 'closed' ? 'closed' : 'open',
+    labels: (i.labels ?? []).map((l) => l.name),
+    url: i.html_url,
+    author: i.user?.login ?? '',
+    updatedAt: i.updated_at,
+  };
 }
 
 function toPull(p: GiteaPull): PullRequestInfo {

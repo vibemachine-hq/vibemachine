@@ -2,7 +2,7 @@ import type { Project, ProjectAction, ProjectCreate, ProjectPatch, ProjectStatus
 import type { ResolvedRepoInput } from './repo-secrets.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
-import { isDeployKeySecret } from '../git/ssh.js';
+import { isDeployKeySecret, looksLikePrivateKey, sshPrivateKeyProblem, sshRemote } from '../git/ssh.js';
 import type { EventBus } from '../events/bus.js';
 import {
   createProjectRemote,
@@ -58,11 +58,14 @@ export interface ProjectServiceOptions {
 /** Enough of the vault to check that a repo's credential secret exists. */
 export interface SecretLookup {
   get(name: string): unknown;
+  /** The value, to check an SSH key credential (VM-833); absent = only existence is checked. */
+  reveal?(name: string): string;
 }
 
 /**
  * A repo credential (task 332) belongs to an http(s) remote that is not provisioned by the provider, and must name an
- * existing vault secret. SSH remotes use deploy keys instead (task 323).
+ * existing vault secret (`user:password` or a token). On an SSH remote it is the owner's own private key (VM-833),
+ * used instead of the project's deploy key (task 323).
  */
 export function checkRepoCredential(
   credential: string | null | undefined,
@@ -72,10 +75,20 @@ export function checkRepoCredential(
   if (!credential) return;
   refuseDeployKey(credential);
   if (!remote) throw new HttpError(400, 'validation_failed', 'a repo credential needs a remote URL');
-  if (!/^https?:\/\//i.test(remote)) {
-    throw new HttpError(400, 'validation_failed', 'credentials apply to http(s) remotes; ssh remotes use deploy keys');
+  if (!/^https?:\/\//i.test(remote) && !sshRemote(remote)) {
+    throw new HttpError(400, 'validation_failed', 'credentials apply to http(s) and ssh remotes');
   }
   if (secrets && !secrets.get(credential)) throw HttpError.notFound(`secret ${credential} not found`);
+  // An SSH remote's credential is a private key (VM-833); the value is checked where the vault can be read.
+  const value = secrets?.reveal?.(credential);
+  if (value !== undefined) {
+    const problem = sshRemote(remote)
+      ? sshPrivateKeyProblem(value)
+      : looksLikePrivateKey(value)
+        ? 'an SSH private key is the credential of an ssh remote, not of an http(s) one'
+        : undefined;
+    if (problem) throw new HttpError(400, 'validation_failed', `secret ${credential}: ${problem}`);
+  }
 }
 
 /**

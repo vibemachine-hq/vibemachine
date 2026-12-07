@@ -1,6 +1,6 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, PausePoint, Project, Repo, SecretInput } from '@vibem/shared';
-import { ApiError, EXPLICIT_NULL, integrationAlias, overrideAtPath } from '@vibem/shared/light';
+import { ApiError, EXPLICIT_NULL, genericRemoteInfo, integrationAlias, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import { rawValue, type Context } from '../context.js';
@@ -61,6 +61,16 @@ const repoDetail = (r: Repo) =>
     ['integration', r.integration === 'pull_request' ? 'pull request' : 'direct merge'],
     ['issue sync', r.issue_sync ? 'on' : ''],
     ['credential', r.credential ? `vault ${r.credential}` : ''],
+    // A remote without a provider integration (VM-833): how it authenticates and what it does not get.
+    ...((): [string, string][] => {
+      const g = genericRemoteInfo(r);
+      return g
+        ? [
+            ['generic remote', g.auth],
+            ['missing', g.missing.join(', ')],
+          ]
+        : [];
+    })(),
     [
       'mirrors',
       r.mirrors.map(
@@ -132,7 +142,8 @@ async function tokenInput(ctx: Context): Promise<SecretInput | undefined> {
 const credentialValueOpt = {
   type: 'string',
   value: '<-|@file>',
-  description: 'remote credential (user:password or token) from stdin (-) or a file, stored in the vault for you',
+  description:
+    'remote credential (https: user:password or token; ssh: a private key) from stdin (-) or a file, stored in the vault for you',
 } as const;
 
 const mirrorCredentialOpts = {
@@ -679,7 +690,7 @@ export const adminCommands: Command[] = [
       credential: {
         type: 'string',
         value: '<secret>',
-        description: 'vault secret with the remote credential (user:password or token)',
+        description: 'vault secret with the remote credential (https: user:password or token; ssh: a private key)',
       },
       'credential-value': credentialValueOpt,
     },
@@ -730,7 +741,7 @@ export const adminCommands: Command[] = [
       credential: {
         type: 'string',
         value: '<secret>',
-        description: 'vault secret with the remote credential (user:password or token)',
+        description: 'vault secret with the remote credential (https: user:password or token; ssh: a private key)',
       },
       'credential-value': credentialValueOpt,
       'no-credential': { type: 'boolean', description: 'remove the remote credential' },

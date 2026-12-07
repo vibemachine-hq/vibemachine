@@ -35,6 +35,8 @@ import {
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
+  type ListPullRequestsOptions,
+  pullListLimit,
   type RemoteRepo,
   type ScopedToken,
   type SeedFile,
@@ -550,22 +552,28 @@ export class GitHubProvider implements GitProvider {
     return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
   }
 
+  /** One page of pull requests, newest first (`closed` includes merged ones). */
+  async listPullRequests(name: string, opts: ListPullRequestsOptions = {}): Promise<PullRequestInfo[]> {
+    const repo = await this.repoPath(name);
+    const limit = pullListLimit(opts.limit);
+    const r = await this.request<GhPull[]>(
+      'GET',
+      `${repo}/pulls?state=${opts.state ?? 'open'}&sort=created&direction=desc&per_page=${limit}&page=1`,
+    );
+    return (r.body ?? []).map(toPull).slice(0, limit);
+  }
+
   async listIssues(name: string, opts: { since?: string } = {}): Promise<ProviderIssue[]> {
     const repo = await this.repoPath(name);
     const since = opts.since ? `&since=${enc(opts.since)}` : '';
     const issues = await this.pages<GhIssue>(`${repo}/issues?state=all&sort=updated&direction=desc${since}`);
-    return issues
-      .filter((i) => !i.pull_request)
-      .map((i) => ({
-        number: i.number,
-        title: i.title,
-        body: i.body ?? '',
-        state: i.state === 'closed' ? 'closed' : 'open',
-        labels: (i.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
-        url: i.html_url,
-        author: i.user?.login ?? '',
-        updatedAt: i.updated_at,
-      }));
+    return issues.filter((i) => !i.pull_request).map(toIssue);
+  }
+
+  async getIssue(name: string, number: number): Promise<ProviderIssue | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<GhIssue>('GET', `${repo}/issues/${number}`, { allow: [404, 410] });
+    return r.status >= 400 || !r.body || r.body.pull_request ? null : toIssue(r.body);
   }
 
   async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
@@ -688,6 +696,19 @@ export class GitHubProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+function toIssue(i: GhIssue): ProviderIssue {
+  return {
+    number: i.number,
+    title: i.title,
+    body: i.body ?? '',
+    state: i.state === 'closed' ? 'closed' : 'open',
+    labels: (i.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+    url: i.html_url,
+    author: i.user?.login ?? '',
+    updatedAt: i.updated_at,
+  };
 }
 
 function toPull(p: GhPull): PullRequestInfo {

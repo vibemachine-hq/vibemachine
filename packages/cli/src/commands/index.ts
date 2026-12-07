@@ -20,6 +20,7 @@ import { inboxCommands } from './inbox.js';
 import { chatRequestCommands } from './chat-requests.js';
 import { knowledgeCommands } from './knowledge.js';
 import { integrationCommands } from './integrations.js';
+import { forgeCommands } from './forge.js';
 import { mcpCommands } from './mcp.js';
 import { deviceCommands, nodeCommands } from './nodes.js';
 import { provisionCommands } from './provisions.js';
@@ -64,6 +65,7 @@ export const COMMANDS: readonly Command[] = [
   ...packageCommands,
   ...mcpCommands,
   ...integrationCommands,
+  ...forgeCommands,
   ...artifactCommands,
   ...automationCommands,
   ...scheduleCommands,
