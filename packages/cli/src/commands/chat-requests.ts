@@ -1,6 +1,7 @@
 // Chat requests (task VM-994, API.md "Runs"): a controller or chat session asks the owner through an inline window in
 // its chat; the answer comes back as a message (and to `--wait`).
-import type { ChatRequest, ChatRequestCreate, PlanResultStatus } from '@vibem/shared';
+import type { ChatRequest, ChatRequestCreate, FollowUpWhenInput, PlanResultStatus } from '@vibem/shared';
+import { FOLLOW_UP_RESULT_ITEM, parseFollowUpWhen } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { line, oneLine } from '../output.js';
@@ -101,7 +102,9 @@ export const chatRequestCommands: Command[] = [
       "the owner's Apply makes that owner-only call, without it make the change yourself after approved and report " +
       'it with vibem chat result <id> change applied|failed; kind progress = {ref: {type: job|run, id}, title?, ' +
       'what?} (or vibem chat progress) for a live card of a job or run you started, answered by the master when it ' +
-      'ends; the answer ' +
+      'ends; kind follow_up = {when: {on: time|cron|run_pushed|run_ended|task_review|task_merged|task_verified|' +
+      'task_done|inbox_answered|job_finished|deployed, …}, instruction, title?} (or vibem chat follow-up) to be woken ' +
+      'later with the instruction; the answer ' +
       'arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
@@ -162,6 +165,76 @@ export const chatRequestCommands: Command[] = [
         },
       });
       ctx.print(req, () => [`${req.id} ${req.state} — the outcome arrives as a message in this session when it ends`]);
+    },
+  },
+  {
+    path: ['chat', 'follow-up'],
+    summary:
+      'check back later (controller and chat sessions): when the condition holds the instruction arrives as a ' +
+      'message "[follow-up <id> fired] <title> → <what happened>" that wakes you, even asleep or after a refresh; the ' +
+      'chat shows a card with the condition and Cancel. --when: in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>] ' +
+      '(next match, once), pushed:<run>, ended:<run>, review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, ' +
+      'answered:<inbox id>, job:<id>, deployed[:<env>]. A condition that can no longer hold (task cancelled) fires ' +
+      'as "cannot happen"; unfired it expires after 7 days (or an hour after its time). Report what you did with ' +
+      'vibem chat follow-up result <id> "<one line>"',
+    args: [{ name: 'instruction', required: true }],
+    options: {
+      run: runOpt,
+      when: { type: 'string', value: '<condition>', description: 'when it fires (see above)' },
+      title: { type: 'string', value: '<text>', description: 'one line (default: Follow-up: <condition>)' },
+      expires: {
+        type: 'string',
+        value: '<seconds>',
+        description: 'stop waiting after this long (default 7 days or an hour after its time, at most 30 days)',
+      },
+    },
+    async run(ctx) {
+      const raw = ctx.str('when');
+      if (!raw) throw new UsageError('--when <condition> is required', ctx.command);
+      let when: FollowUpWhenInput;
+      try {
+        when = parseFollowUpWhen(raw, (ctx.io.now ?? Date.now)());
+      } catch (err) {
+        throw new UsageError((err as Error).message, ctx.command);
+      }
+      const instruction = await textArg(ctx, ctx.arg('instruction'));
+      if (!instruction?.trim()) throw new UsageError('instruction: what to do when it fires', ctx.command);
+      const title = ctx.str('title');
+      const expires = ctx.int('expires', { min: 60 });
+      const req = await ctx.call('createChatRequest', {
+        params: { id: runOf(ctx) },
+        body: {
+          kind: 'follow_up',
+          spec: { when, instruction, ...(title ? { title } : {}) },
+          ...(expires !== undefined ? { expires_in_s: expires } : {}),
+        },
+      });
+      ctx.print(req, () => [
+        `${req.id} waiting for ${oneLine(raw)}; the instruction arrives as a message when it fires`,
+      ]);
+    },
+  },
+  {
+    path: ['chat', 'follow-up', 'result'],
+    summary:
+      'record what you did when a follow-up fired, shown on its card (post it in the chat too); again replaces it',
+    args: [
+      { name: 'id', required: true },
+      { name: 'text', required: true },
+    ],
+    options: {
+      failed: { type: 'boolean', description: 'it did not work' },
+      skipped: { type: 'boolean', description: 'nothing to do after all' },
+    },
+    async run(ctx) {
+      const note = oneLine((await textArg(ctx, ctx.arg('text'))) ?? '', 500);
+      if (!note) throw new UsageError('text: the result in one line', ctx.command);
+      const status: PlanResultStatus = ctx.flag('failed') ? 'failed' : ctx.flag('skipped') ? 'skipped' : 'applied';
+      const r = await ctx.call('reportChatRequestResults', {
+        params: { id: ctx.arg('id') as string },
+        body: { results: [{ item: FOLLOW_UP_RESULT_ITEM, status, note }] },
+      });
+      ctx.print(r, () => [requestLine(r)]);
     },
   },
   {
